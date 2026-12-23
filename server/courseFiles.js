@@ -238,8 +238,8 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     // to the photo's card (server/photoCards.js).
     const insertPhoto = db.prepare(`
         INSERT INTO node_photos (node_id, position, subject, search, shows, answer, status, hash, width, height,
-            file_title, author, licence, licence_url, source_url, generated_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            file_title, author, licence, licence_url, source_url, generated_by, marks, marked_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     // The photo's file carries the course's words for it, so it reads aloud
     // and is not queued as an undescribed card picture.
@@ -292,6 +292,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
                 declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
             cardCount++;
         }
+        const markModel = (model) => (model ? { model, via: 'import' } : null);
         (node.photos || []).forEach((p, idx) => {
             // Only a file of a kind the app keeps a photo as: a course file
             // could name its audio or a huge picture as a "photo".
@@ -301,7 +302,9 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             const c = found ? p.credit : {};
             insertPhoto.run(newNodeId, idx, p.subject, p.search || '', p.shows || '', p.answer || null, found ? 'found' : 'none',
                 found?.hash ?? null, c.width ?? null, c.height ?? null, c.file_title ?? null, c.author ?? null,
-                c.licence ?? null, c.licence_url ?? null, c.source_url ?? null, declaredBy(p.generated_by));
+                c.licence ?? null, c.licence_url ?? null, c.source_url ?? null, declaredBy(p.generated_by),
+                found && p.marks ? JSON.stringify(p.marks) : null,
+                found && p.marks ? JSON.stringify({ placed: markModel(p.marked_by), checked: markModel(p.marks_checked_by) }) : null);
             if (found) describePhoto.run(photoAlt(p.subject, p.shows), newProjectId, found.hash);
         });
         node.children.forEach((child, idx) => walk(child, newNodeId, idx, path));

@@ -1,4 +1,5 @@
 import type { CardMediaRef } from './components/CardMedia';
+import type { PhotoMark } from './utils/photoMarks';
 
 /** Anki's four card states, which is the vocabulary a deck's owner already
  *  thinks in — and, unlike "0% complete", each is true of a specific card. */
@@ -732,7 +733,7 @@ export interface ChatConversationHit extends ChatConversation {
 // Every kind the server can put on the dock. `KIND_LABEL` in TaskDock.tsx is
 // keyed by this union, so a kind added here fails the build until it is named —
 // which is the only thing that catches the gap: a kind the client does not know
-// still draws a chip, it just draws it as the generic "AI task".
+// still draws a row, it just draws it as the generic "AI task".
 export type AITaskKind =
     | 'today_chat' | 'quiz' | 'mastery_check'
     | 'flashcards' | 'create_project' | 'widget' | 'visual' | 'feed' | 'embed'
@@ -765,6 +766,9 @@ export interface AITaskProgress {
     percent: number | null;
     phase: string | null;
     message: string | null;
+    /** The i18next key `message` was filled from, and its values: drawn with progressLine() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     /**
      * Milliseconds left, where the JOB itself can measure it (bulk generation
      * times its own calls on this machine's model). Null everywhere else — the
@@ -1110,6 +1114,10 @@ export interface TopicPhoto {
     sourceUrl: string | null;
     /** A model that sees images confirmed it shows the example. */
     checked: boolean;
+    /** The parts a model marked on it, each passed by a second look
+     *  (server/photoMarks.js). A lesson's photos carry them; practice never
+     *  does, where a label could give the answer away. */
+    marks?: PhotoMark[];
 }
 
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
@@ -1118,6 +1126,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** The course's run is marking photos, some of this topic's among them. */
+    marking?: boolean;
 }
 
 /** `GET /api/projects/:id/photo-practice`: offered when the photos show two or more kinds. */
@@ -2100,6 +2110,8 @@ export interface EvidenceTrail {
     status: string;
     projectKind: 'curriculum' | 'deck';
     threshold: number;
+    /** Whether proof is asked for here (Settings → Learning). Absent from an older server. */
+    gateMode?: 'off' | 'advisory' | 'enforced';
     estimate: {
         level: EstimateLevel;
         /** 0..1, what every learner-facing reader prints; null with no estimate. */
@@ -2730,6 +2742,8 @@ export interface OutlineBriefFields {
     goal?: string;
     depth?: string;
     language?: string;
+    /** YYYY-MM-DD: the brief then says how many topics fit before it. */
+    deadline?: string;
 }
 
 export interface AuthoringPhase {

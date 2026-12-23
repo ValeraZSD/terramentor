@@ -125,7 +125,8 @@ const headDir = join(scratch, 'head');
 const files = ['Modal', 'ConfirmDialog', 'Toast',
     'ScheduleModal', 'AnkiImportModal', 'BulkGenerateModal', 'PlacementModal',
     'ReportProblemDialog', 'TaskDetailModal', 'TaskFailureModal', 'visuals/ExportVisualModal', 'drills/DrillModal',
-    'SearchBar', 'MasteryGateModal', 'ExternalAuthoring', 'ModelPicker', 'settings/connections/AddConnectionDialog'];
+    'SearchBar', 'MasteryGateModal', 'ExternalAuthoring', 'ModelPicker', 'settings/connections/AddConnectionDialog',
+    'update/UpdateControl', 'update/WhatsNewDialog'];
 if (HEAD) {
     for (const f of files) {
         mkdirSync(dirname(join(headDir, `${f}.tsx`)), { recursive: true });
@@ -211,6 +212,7 @@ await esbuild.build({
             export { OutlineBriefPanel, MaterialPassPanel } from '${from('ExternalAuthoring')}';
             export { default as ModelPicker } from '${from('ModelPicker')}';
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
+            export { default as UpdateControl } from '${from('update/UpdateControl')}';
             export { focusableIn } from './src/hooks/useDialogFocus';
             export { setNumberPreference } from './src/utils/numberFormat';`,
         resolveDir: root,
@@ -636,6 +638,68 @@ section('a dialog of steps draws its ← before the title, and only when given o
     const last = head()?.lastElementChild;
     check('without the ✕, its aria-hidden box is still last', last?.tagName === 'SPAN' && last.getAttribute('aria-hidden') === 'true', last?.outerHTML?.slice(0, 80));
     renderModal(false);
+}
+
+// The header's "Updated" note and the dialog its menu opens: the footer's "Got it"
+// acknowledges the update as the menu's does, any other way out leaves the note.
+section('What\'s new: "Got it" takes the header\'s note away, closing keeps it');
+{
+    let dismissed = 0;
+    const status = () => ({
+        repoUrl: 'https://example.invalid/app', current: '9.9.9', latest: null, available: false,
+        install: {
+            supported: true, phase: 'idle', result: { ok: true, to: '9.9.9' },
+            notes: { releases: [{ version: '9.9.9', date: null, items: ['A change.'] }], omitted: 0 },
+        },
+    });
+    globalThis.__setState({
+        updateStatus: status(), aiTasks: [], refreshUpdates() { }, downloadUpdate() { },
+        // What the store does before the server answers.
+        dismissUpdateResult: async () => {
+            dismissed++;
+            const s = globalThis.__st.state.updateStatus;
+            globalThis.__setState({ updateStatus: { ...s, install: { ...s.install, result: null } } });
+        },
+    });
+    // jsdom lays nothing out: every element in the page counts as on screen.
+    const laidOut = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'offsetParent');
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.isConnected ? this.parentElement : null; } });
+    const place = doc.createElement('div'); doc.body.append(place);
+    const noteRoot = createRoot(place);
+    act(() => noteRoot.render(h('header', null, h('button', null, 'Search'), h(surfaces.UpdateControl), h('button', { id: 'after-note' }, 'Assistant'))));
+    const note = () => place.querySelector('button[aria-haspopup="menu"]');
+    const dialog = () => doc.querySelector('[role="dialog"]');
+    const click = (el) => act(() => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    const openNotes = () => {
+        click(note());
+        click([...doc.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === "What's new"));
+        return !!dialog();
+    };
+    const focused = () => doc.activeElement?.id || doc.activeElement?.outerHTML?.slice(0, 80);
+
+    for (const [way, close] of [
+        ['the ✕', () => click(dialog()?.querySelector('button[aria-label="Close dialog"]'))],
+        ['Escape', () => press('Escape')],
+    ]) {
+        const opened = openNotes();
+        close();
+        check(`${way} closes the dialog and keeps the note`, opened && !dialog() && !!note() && dismissed === 0, `opened ${opened}, ${dismissed} dismissal(s)`);
+        check('…with focus back on the note', !!note() && doc.activeElement?.getAttribute('aria-haspopup') === 'menu', focused());
+    }
+    const opened = openNotes();
+    const gotIt = [...(dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Got it');
+    check('the footer\'s button is "Got it"', opened && !!gotIt, [...(dialog()?.querySelectorAll('button') ?? [])].map(b => b.textContent).join(' | '));
+    click(gotIt);
+    check('pressing it closes the dialog, takes the note away and dismisses the result once',
+        !dialog() && !note() && dismissed === 1, `dialog ${!!dialog()}, note ${!!note()}, ${dismissed} dismissal(s)`);
+    check('…with focus on the header control after the note', doc.activeElement?.id === 'after-note', focused());
+    check('the store\'s dismissal posts to the server',
+        /dismissUpdateResult: async \(\) => \{[\s\S]{0,300}?await api\.dismissUpdateResult\(\)/.test(read('src/store.ts'))
+        && /dismissUpdateResult: \(\) => request<UpdateStatus>\('\/updates\/result\/dismiss', \{ method: 'POST' \}\)/.test(read('src/api.ts')));
+    act(() => noteRoot.unmount());
+    place.remove();
+    if (laidOut) Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', laidOut);
+    else delete window.HTMLElement.prototype.offsetParent;
 }
 
 // ---------------------------------------------------------------------------
@@ -1157,7 +1221,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const m = mountNode(h(surfaces.BulkGenerateModal, { projectId: 1, onClose() { } }));
         await settle();
         const dlg = () => dialogOf(BULK);
-        const capNote = () => /Capped at/.test(textOf(dlg()));
+        const capNote = () => /At most .+ topics at a time/.test(textOf(dlg()));
         const row = (n) => [...dlg().querySelectorAll('label')].find(l => l.textContent.includes(`Topic ${n}`))?.querySelector('input');
         const sectionBox = () => dlg().querySelector('input[aria-label^="Select every topic in"]');
         check('the opening selection of 3 topics under a cap of 2 says it is capped', capNote());
@@ -1289,7 +1353,8 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const runs = read('src/components/creation/creationRuns.ts');
         check('a stream that fails with no message is not "Unknown AI creation error"', !/Unknown AI creation error/.test(runs));
         const ext = read('src/components/ExternalAuthoring.tsx');
-        check('the prompt size is written through the number formatter', /num\(Math\.round\(prompt\.length \/ 1000\)\)/.test(ext));
+        check('the prompt size is written through the number formatter, in one counted sentence',
+            /tr\("Read it first \(\{\{fmt\}\} characters\)", \{ count: prompt\.length, fmt: num\(prompt\.length\) \}\)/.test(ext) && !/k characters\)/.test(ext.replace(/\{\/\*[\s\S]*?\*\/\}/g, '')));
         const fail = read('src/components/TaskFailureModal.tsx');
         check('"Ran for" is written with the interface language\'s decimal and the translated unit',
             !/toFixed\(/.test(fail) && /t\("\{\{ms\}\}ms"/.test(fail) && /t\("\{\{n\}\} s"/.test(fail));

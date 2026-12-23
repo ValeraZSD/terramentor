@@ -11,6 +11,7 @@ import type { ShapeBy, SizeChoice } from '../../api';
  *  Long); with Auto a course in phases gets no size word, since the plan's
  *  own size may be none of the form's. */
 export function shapeLine(shape: 'short' | 'phased' | null | undefined, by: ShapeBy | null | undefined, size?: SizeChoice | null): string | null {
+    if (shape === 'short' && by === 'date') return i18n.t("A short course, to fit before your deadline");
     if (shape === 'short') return i18n.t("A short course: a few topics on one level");
     if (shape !== 'phased') return null;
     // A learner who picked Short gets the smallest phased plan here (courseSize.js
@@ -34,15 +35,16 @@ export const SERVER_CREATION_MESSAGE_KEYS = [
     k("Checking the AI model..."),
     k('Model "{{model}}" is ready.'),
     k("Creating course…"),
-    k("Generating course summary…"),
-    k("Generating phases…"),
-    k('Generating topics for "{{category}}"…'),
+    k("Writing the course summary…"),
+    k("Planning the phases…"),
+    k('Writing the sections of “{{title}}”…'),
     k('Expanding "{{title}}"…'),
-    k('Generating details for "{{title}}"…'),
+    k('Writing the topics of “{{title}}”…'),
     k('Finding links for "{{title}}"…'),
     k("Picking up where it stopped"),
     k("Choosing the course size"),
     k("Writing the topics"),
+    k("Waiting for another course to be written"),
 ];
 
 // ACTIVITY LOG
@@ -104,7 +106,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
             } else {
                 message = event.messageKey
                     ? i18n.t(event.messageKey, event.params || undefined)
-                    : i18n.t("Generating course summary…");
+                    : i18n.t("Writing the course summary…");
                 status = 'running';
             }
             id = 'summary';
@@ -119,7 +121,7 @@ export function eventToLogEntry(event: any): LogEntry | null {
                 message = count > 0 ? i18n.t("{{count}} phases created", { count }) : message;
                 status = 'success';
             } else {
-                message = i18n.t("Generating phases…");
+                message = i18n.t("Planning the phases…");
                 status = 'running';
             }
             break;

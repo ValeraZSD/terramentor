@@ -566,8 +566,10 @@ different cases, covered with the other limits under "What is NOT protected".
   either way, and if OpenAI does not confirm the sign-out the app says so and points to ChatGPT's
   own settings, where the app can be disconnected. Because the callback is
   `127.0.0.1`, the sign-in works only in a browser on the computer the app runs on.
-- **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches and
-  compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
+- **AI-generated visuals run sandboxed, and cannot send anything out.** p5 sketches, 3D scenes
+  and compiled widgets execute in `<iframe sandbox="allow-scripts">` with no same-origin access.
+  A 3D scene's library, three.js, is bundled into the app at build time and written into the
+  frame's document with the scene; the frame loads nothing from an address to get it.
   The frame loads `/sandbox.html` (`server/sandboxFrame.js`), served with a policy of its own,
   and the page posts the sketch or widget document into it: a frame built from `srcdoc` would
   inherit the page's `script-src 'self'` and could not run the inline script it is made of.
@@ -580,8 +582,8 @@ different cases, covered with the other limits under "What is NOT protected".
   frame's own policy cannot. And the frame's
   first script removes WebRTC, which no Content-Security-Policy covers, and removes any frame
   the code writes inside its own, which would start with WebRTC intact
-  (`src/components/visuals/sandboxLockdown.ts`). A newly built widget or a sketch whose code
-  names one of these ways out is also sent back to be fixed before it runs
+  (`src/components/visuals/sandboxLockdown.ts`). A newly built widget, or a sketch or 3D scene
+  whose code names one of these ways out, is also sent back to be fixed before it runs
   (`server/leavingFrame.js`); a widget built before that check relies on the three layers
   alone. Pinned by `tools/widget-csp-gates.mjs`; the browser half was measured with a local
   listener: a navigation stopped in Edge, Firefox and WebKit; a WebRTC packet, sent directly,
@@ -1208,7 +1210,14 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  before it is kept (at most 24 a run). Marks on the photos (boxes, ovals, arrows naming the
+  parts to look at) are placed only when the vision job's model is one its server says sees
+  images (Ollama's own word, or an OpenAI-compatible catalogue such as OpenRouter's listing
+  image input): after the search, each photo not marked yet (at most 48 a run) is sent to that
+  model with what the photo shows, then sent again as a copy with the marks drawn on it, so a
+  second look keeps only the marks it confirms. Only the marks' shapes, positions and short
+  names are stored, with the names of the models that placed and checked them. A photo too
+  large to decode is never sent. In a lesson of several parts, before a part is written
   while photos have no part yet and more than one part could take them, the course's model is
   sent the topic's title, the parts' titles and focuses and what each of those photos shows
   (words only, no image), and answers which part shows each.
@@ -1257,12 +1266,28 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   the model and can echo text that was on the shared window, so a window built to steer the
   teacher can leave notes that keep steering it until the session ends. The notes are shown to
   you as they are written; the teacher stops being given them when the session ends.
-- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
-  said and the notes live in memory. The server drops them when the session ends; the page keeps
-  what was said and the notes in its memory until you start another session or leave the page,
-  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
-  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
-  audio, the pictures, the words or the notes.
+- **What is kept.** By default nothing of the session is written to disk: the audio, the
+  pictures, what was said and the notes live in memory. The server drops them when the session
+  ends; the page keeps what was said and the notes in its memory until you start another session
+  or leave the page, and shows the notes on the session's summary. Each session that went live
+  leaves one row of numbers in the library (`live_sessions`: when, how long, the help level, the
+  cost at Google's list prices, the counts of replies, marks and the like, and why it ended),
+  listed under Labs. When the activity log is on, it records one line per session: how long it
+  ran, its live minutes, the help level, how often you spoke, how many replies, marks, close-up
+  looks, notes and reconnects it had, the cost, and why it ended (such as `learner` or
+  `labs-off`), never the audio, the pictures, the words or the notes.
+- **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
+  Models → Labs, off by default), and only for a session started from a page that said so, the
+  server writes a record when the session ends, beside the library's database file
+  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
+  notes, pauses and level changes, and the picture of the window the teacher had as each of its
+  replies began. Never the audio. The switch is read when the session ends: off at that moment, and no record of
+  that session is kept.
+  You open or delete a record from the session list under Labs; the oldest sessions past 400 go
+  with their records. The record of a session on a window (the desktop helper, below) is for this
+  computer only: the session list on another device leaves such a session out, and that device
+  cannot open, read the pictures of or delete its record. The activity log's one line about it
+  (above), when that log is on, shows on every device that is signed in to the app.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
 
@@ -1331,7 +1356,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
   session, from any program. When another program already holds that key, the strip shows none.
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
-  window title or the words on a window. Nothing of the window is written to disk.
+  window title or the words on a window. Nothing of the window is written to disk, unless you
+  turned on the session record above.
 
 ## The MCP server (an agent in another app)
 
@@ -1641,7 +1667,13 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable).
+config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+`rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
+courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
+through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
+→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+`@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 

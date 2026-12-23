@@ -448,6 +448,28 @@ ok('the boot script applies the cached surface variables',
 ok('the store caches them for it',
     /themeVars\??:\s*Record<string, string>/.test(STORE_SRC) && /patchThemeCache\(\{[^}]*themeVars/.test(STORE_SRC),
     'nothing writes `themeVars` into the theme cache');
+// A device's first visit has no cache: it starts in the mode the system asks for, since an
+// app with no theme chosen follows the system, and a cached choice still wins.
+{
+    const boot = (cache, dark) => {
+        const seen = { dark: false, theme: null, surface: null };
+        const root = { classList: { toggle: (n, on) => { if (n === 'dark') seen.dark = on; } }, setAttribute: (n, v) => { if (n === 'data-theme') seen.theme = v; }, style: { setProperty() { } } };
+        const matchMedia = q => ({ matches: dark && q === '(prefers-color-scheme: dark)' });
+        new Function('document', 'window', 'localStorage', BOOT)(
+            { documentElement: root, querySelector: q => (/theme-color/.test(q) ? { setAttribute: (n, v) => { seen.surface = v; } } : null) },
+            { matchMedia }, { getItem: k => (k === 'terramentor-theme' && cache ? (typeof cache === 'string' ? cache : JSON.stringify(cache)) : null) });
+        return seen;
+    };
+    const first = boot(null, true);
+    ok('a first visit on a dark phone starts dark', first.dark === true && first.theme === 'dark', JSON.stringify(first));
+    ok('…under the untinted dark header\'s colour', first.surface === themeColorFor('dark', null), `${first.surface}, the ramp says ${themeColorFor('dark', null)}`);
+    ok('…and on a light phone light', boot(null, false).dark === false);
+    for (const [what, cache] of [['a damaged cache', '{"theme":'], ['an old theme name', { theme: 'warm' }], ['a cache without a mode', { uiScale: 110 }]]) {
+        ok(`${what} starts in the system's mode, as the store does`, boot(cache, true).theme === 'dark' && boot(cache, false).theme === 'light', JSON.stringify(boot(cache, true)));
+    }
+    ok('a light theme this device saw stays light on a dark phone', boot({ theme: 'light', themeChoice: 'light' }, true).dark === false);
+    ok('the store starts from the same mode', /cached : resolveTheme\('system'\);/.test(STORE_SRC), 'initialTheme must follow the system when nothing is cached');
+}
 ok('the boot script no longer knows any theme NAMES',
     !/'warm'|"warm"|'black'|"black"/.test(BOOT + read('index.html')),
     'a table of theme names in the boot script is the thing a tint invalidates');

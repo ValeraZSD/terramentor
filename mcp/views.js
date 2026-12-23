@@ -27,7 +27,7 @@ const LOCALES = new URL('../src/locales/', import.meta.url);
 const SHARED_STRINGS = ['Close', 'Continue', 'Loading…', 'Next', 'Previous', 'Undo'];
 const CHECK_STRINGS = [
     'Mastery check', 'Question {{n}} of {{total}}', '{{answeredCount}}/{{length}} answered',
-    'Submit mastery check', 'Checking every answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
+    'Submit mastery check', 'Checking the answer…', 'You scored {{score}}/{{total}} ({{round}}%)',
     'Mastery check passed', 'Not Yet Mastered', 'You need at least {{round}}% to pass this mastery check.',
     'You proved it — this topic will be marked completed.', 'You proved it — this topic is marked completed.',
     'You proved it again — the topic stays completed.',

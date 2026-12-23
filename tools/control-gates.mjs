@@ -35,7 +35,7 @@ import {
 } from './lib/tsxAst.mjs';
 
 // `new URL(import.meta.url).pathname` leaves the drive letter behind a slash and
-// the spaces in "3 - work" percent-encoded, so the glob silently matched nothing
+// the spaces in a folder's name percent-encoded, so the glob silently matched nothing
 // and the gate reported a clean run over zero files.
 // `--root DIR` reads another checkout (the pre-fix tree, to show the gate fails there).
 const rootArg = process.argv.indexOf('--root');
@@ -120,7 +120,7 @@ const MARKERS = [
     { attr: 'data-drag-handle', why: 'a drag handle — a grip glyph the row\'s height carries, pressed and held, never clicked' },
     { attr: 'data-link', why: 'an inline text link inside a sentence — the sentence\'s type, not a control size' },
     { attr: 'data-tile', why: 'a choice tile with a mark, a title and lines of text — its height is its content' },
-    { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'the background-task bar: a 40px floating strip whose chips and controls tools/dock-harness measures' },
+    { attr: 'data-dock', files: ['src/components/TaskDock.tsx'], why: 'a row of the background-task bar, pressed for the task\'s record or for the list of several: two lines of text, the row owns the height' },
     { attr: 'data-rating', files: ['src/components/flashcards/RatingButton.tsx'], why: 'one of the four rating tiles — icon, word and interval stacked' },
     { attr: 'data-lists', files: ['src/components/GlobalFlashcardReview.tsx'], why: 'a count on the finish screen that opens the cards behind it — the number stacked over its word, as wide as its share of the row' },
     { attr: 'data-handle', files: ['src/components/feed/PracticeCard.tsx'], why: 'a corner handle dragged over a photograph' },
@@ -431,6 +431,26 @@ for (const { file, from, to } of TOUCH_FLOOR) {
         const rowCls = rowOpen >= 0 ? dialog.slice(rowOpen, dialog.indexOf(')}', rowOpen)) : '';
         checked++;
         if (!/\bshrink-0\b/.test(rowCls)) fail('shrink-0 on the Create dialog\'s action row (a fixed foot the scroll region cannot squeeze)');
+    }
+}
+
+/**
+ * ONE CLOCK, ONE MEANING. A clock is time studied: Today's count and the "Time
+ * studied" section. It also stood for a topic in progress, a deadline and the
+ * plan, so the same glyph on one page answered three questions. A date is a
+ * calendar, a topic in progress a half-filled circle, an exam's countdown a
+ * `Timer`, "from earlier" a `History`.
+ */
+const CLOCK_FILES = ['src/components/feed/FeedHeader.tsx', 'src/components/studyTime/StudyTime.tsx'];
+for (const file of files) {
+    const rel = path.relative(ROOT, path.resolve(ROOT, file)).split(path.sep).join('/');
+    const src = readFileSync(path.resolve(ROOT, file), 'utf8');
+    const icons = [...src.matchAll(/import\s*\{([^}]*)\}\s*from\s*'lucide-react'/g)].flatMap(m => m[1].split(',').map(n => n.trim().split(/\s+as\s+/)[0]));
+    const clocks = icons.filter(n => /^(Alarm|Calendar)?Clock\w*$/.test(n));
+    if (!clocks.length) continue;
+    checked++;
+    if (!CLOCK_FILES.includes(rel) || clocks.some(n => n !== 'Clock')) {
+        findings.push({ file: rel, line: 1, tag: clocks.join(', '), missing: 'time studied to show: a clock means nothing else (CLOCK_FILES)' });
     }
 }
 

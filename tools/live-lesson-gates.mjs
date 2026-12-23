@@ -11,7 +11,7 @@
  * closes its chapter for later pages (chapter-end-gates), so the lesson was
  * never served: the page stayed on the Overview until a reload. A chapter that held only the stand-in was never
  * taught, so its real lessons still come; and on screen they go in BEFORE its
- * "End of chapter", never under it.
+ * "End of topic", never under it.
  *
  * And while that first lesson is being written, the topic's page holds still:
  * the server says so (`lessonWrite`) and serves no checkpoint and no notice;
@@ -125,7 +125,7 @@ const pull2 = composeFeed({ gate, nodeId: topic, excludeKeys: held }).items.filt
 check('the part written after it comes too', pull2.some(c => c.key === `fi-${part2}`), JSON.stringify(pull2.map(c => c.key)));
 for (const c of pull2) held.add(c.key);
 // Everything written is held now: the chapter closes again, or every later
-// pull tops the bank up above "End of chapter" (review of #161).
+// pull tops the bank up above "End of topic" (review of #161).
 db.prepare('INSERT INTO quizzes (node_id, title, questions) VALUES (?, ?, ?)').run(topic, 'Bank', JSON.stringify(
     Array.from({ length: 12 }, (_, i) => ({ type: 'multiple_choice', question: `B${i}?`, options: ['a', 'b', 'c', 'd'], correct_answer: 'a' }))));
 const pull3 = composeFeed({ gate, nodeId: topic, excludeKeys: held }).items.filter(c => c.nodeId === topic);
@@ -157,7 +157,7 @@ check('a later page adds nothing to it', later.length === 0, JSON.stringify(late
 
 console.log('\n--- Study on a topic whose lesson is being written: one stable page ---');
 // Without a write state the page passes through four layouts in its first
-// seconds: Overview + "That's all of this topic", then "End of chapter" +
+// seconds: Overview + "That's all of this topic", then "End of topic" +
 // "Writing more lessons · 0%", then the lesson landing under the Overview with
 // the checkpoint pushed below it. While the writer is on the topic's first
 // lesson the page is the Overview and the lesson's slot; nothing closes the
@@ -219,14 +219,14 @@ const keys = (cards) => cards.map(c => c.key).join(' ');
 const card = (key, kind, nodeId) => ({ key, kind, nodeId });
 const flash = (key, nodeId) => ({ key, kind: 'flashcard', card: { node_id: nodeId } });
 
-console.log('\n--- on screen, a new lesson goes in before its End of chapter ---');
+console.log('\n--- on screen, a new lesson goes in before its End of topic ---');
 {
     const screen = [card('notice-ai', 'notice'), card('read-1', 'lesson', 1), card('checkpoint-1', 'checkpoint', 1), card('read-2', 'lesson', 2)];
     const merged = placeCheckpoints(screen, [card('fi-7', 'lesson', 1), card('fi-8', 'question', 1), card('fi-9', 'lesson', 2)]);
     check('lesson and question before checkpoint-1, in order; topic 2 appended',
         keys(merged) === 'notice-ai read-1 fi-7 fi-8 checkpoint-1 read-2 fi-9', keys(merged));
     const nothingUnder = merged.findIndex(c => c.key === 'checkpoint-1');
-    check('no card of topic 1 under its End of chapter',
+    check('no card of topic 1 under its End of topic',
         !merged.slice(nothingUnder + 1).some(c => c.kind !== 'flashcard' && c.nodeId === 1), keys(merged));
 }
 
@@ -337,8 +337,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     check('a model that went round in circles is said so, and Try again may help',
         /round in circles/.test(plainCause(lessonFailureFacts(looped), { rawShown: false })?.messageKey || '') && retryMayHelp(lessonFailureFacts(looped)));
     check('an empty reply after reasoning says the model spent it thinking (tokens, or characters)',
-        /spent the reply thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
-        && /spent the reply thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
+        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
+        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
 
     // Source checks only: the behaviour is in the functions above; these pin
     // that the page and the store are wired to them, and the Edge walk shows
@@ -387,7 +387,7 @@ console.log('\n--- a page that showed "Writing the lesson" still gets what is wr
     // A page whose lesson replaced the unseen Overview must still send that
     // Overview's `read-N` as held: the server reopens a chapter that closed
     // over a stand-in only when it reads `read-N` among the held keys, so a
-    // page that stopped sending it got End of chapter on the next pull and
+    // page that stopped sending it got End of topic on the next pull and
     // never the question written after the lesson. The real composeFeed and
     // the shipped client merge, pull by pull.
     const { heldKeys, replacedKeys, lessonPending } = await import(pathToFileURL(out).href);
@@ -421,7 +421,7 @@ console.log('\n--- a page that showed "Writing the lesson" still gets what is wr
         .run(t, JSON.stringify({ type: 'multiple_choice', question: 'Which?', options: ['a', 'b', 'c', 'd'], correct_answer: 'a' })).lastInsertRowid);
     const got = pull();
     check('the question written after it still comes', got.includes(`fi-${question}`), JSON.stringify({ got, held: heldKeys(cards, replaced) }));
-    check('…in before the End of chapter', keys(cards).indexOf(`fi-${question}`) < keys(cards).indexOf(`checkpoint-${t}`), keys(cards));
+    check('…in before the End of topic', keys(cards).indexOf(`fi-${question}`) < keys(cards).indexOf(`checkpoint-${t}`), keys(cards));
     check('…and once held, a later pull adds nothing', pull().length === 0, keys(cards));
 }
 
@@ -530,7 +530,7 @@ console.log('\n--- the route: Study asks for the lesson, and says whether it is 
         check('…and the writer keeps attempts, looped, emptyReply, reasoningTokens and thinkingChars off the error', kept.every(s => writerSrc.includes(s)),
             JSON.stringify(kept.filter(s => !writerSrc.includes(s))));
     }
-    check('…and no End of chapter: Try again is the way on', !(p3?.items || []).some(c => c.kind === 'checkpoint'), JSON.stringify((p3?.items || []).map(c => c.key)));
+    check('…and no End of topic: Try again is the way on', !(p3?.items || []).some(c => c.kind === 'checkpoint'), JSON.stringify((p3?.items || []).map(c => c.key)));
     // The backoff belongs to the writer, the failure to the topic it was on: a
     // topic opened meanwhile was never tried, and is written when it ends.
     const other = mkTopic('The Weierstrass M-test', 10);

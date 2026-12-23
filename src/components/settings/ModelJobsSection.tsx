@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api, OllamaModel } from '../../api';
 import {
-    RefreshCw, Loader2, Search, Database, Workflow,
+    RefreshCw, Loader2, Search, Database,
     Image as ImageIcon, Map as MapIcon, FileText, Camera,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
@@ -243,10 +244,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 control that sets it, so nothing a reader would act on
                 hides behind a closed row. The long paragraphs keep
                 their keys by moving verbatim into the disclosure. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 {/* No intro: each row says its own state, and resource
                     hunting ships on, so no promise that nothing runs unasked. */}
-                <SectionHeader title={tr("Model jobs")} icon={Workflow} />
+                <SectionHeader title={tr("Model jobs")} />
                 {/* A full-strength divider, not the hairline the other lists
                     use: these rows OPEN, and two open neighbours are two grey
                     bodies that a `slate-100` line could not part. */}
@@ -446,7 +447,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     <div className="flex items-center justify-between gap-3">
                                         <p className="text-sm text-slate-600 dark:text-slate-300 flex items-center gap-2">
                                             <Loader2 className="w-4 h-4 animate-spin" />
-                                            {mediaStats.done ?? 0} {tr("done,")}{' '}{mediaStats.failed ?? 0} {tr("failed of")}{' '}{mediaStats.total ?? 0}
+                                            {/* One sentence, not "done," and "failed of" glued around
+                                                the numbers: no language could order those pieces. */}
+                                            {tr("{{done}} done, {{failed}} failed of {{total}}", { done: num(mediaStats.done ?? 0), failed: num(mediaStats.failed ?? 0), total: num(mediaStats.total ?? 0) })}
                                         </p>
                                         <Button
                                             onClick={async () => { await api.cancelMediaDescriptions().catch(() => { }); loadMediaStats(); }}
@@ -538,7 +541,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                             { value: 'ollama', label: tr("Ollama") },
                                             { value: 'openai', label: tr("OpenAI-compatible API") },
                                         ]}
-                                        className="max-w-full"
+                                        block="narrow"
                                     />
                                 </div>
 
@@ -619,14 +622,16 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         beside it is `shrink-0`, so at 375px in ru the
                                         pair was 34px wider than the panel and
                                         "Переиндексировать всё" was cut by it. A row that
-                                        cannot fit both puts the button on its own line. */}
+                                        cannot fit both puts the button on its own line,
+                                        which it then fills. */}
                                     {embStatus?.stats && (
                                         <div className="flex flex-wrap items-center justify-between gap-3">
-                                            <p className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                                            <p className={`${ACTION_LINE_TEXT} text-sm text-slate-600 dark:text-slate-300 tabular-nums`}>
                                                 <span className="font-medium">{embStatus.stats.indexed}</span> {tr("/ {{total}} files indexed", { count: embStatus.stats.total, total: embStatus.stats.total })}
                                                 <span className="text-slate-500 dark:text-slate-400"> {tr("· {{vectors}} vectors", { count: embStatus.stats.vectors, vectors: num(embStatus.stats.vectors) })}</span>
                                                 {embStatus.stats.error > 0 && <span className="text-red-500"> {tr("· {{error}} failed", { error: embStatus.stats.error })}</span>}
                                             </p>
+                                            <ActionLine>
                                             <Button
                                                 onClick={async () => {
                                                     setEmbReindexing(true);
@@ -643,11 +648,11 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                 disabled={!embStatus.config.enabled}
                                                 busy={embReindexing}
                                                 variant="subtle"
-                                                className="shrink-0"
                                                 icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                                             >
                                                 {tr("Re-index all")}
                                             </Button>
+                                            </ActionLine>
                                         </div>
                                     )}
                                 </div>

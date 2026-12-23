@@ -4,19 +4,23 @@
 // against a double write and turned into evidence alike.
 import db from './database.js';
 import { logScheduleEvent, writesSchedule } from './softDelete.js';
-import { hasAppReview, logReview, normalizeRating, undoLastReview, undoReview } from './reviewLog.js';
+import { appReviewsOf, hasAppReview, logReview, normalizeRating, reviewBefore, reviewSentAs, undoLastReview, undoReview } from './reviewLog.js';
+import { cameSince, removeReview } from './reviewReplay.js';
 import { recordCardEvidence } from './cardEvidence.js';
 import { cardEdited, parkedByReport, takenByReport } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
 import { apiError, keyed } from './clientError.js';
 import { marksStillTrue } from './speechMarks.js';
 import { checkScheduleWrite } from './scheduleBounds.js';
+import { SRS_STATE_FIELDS, srsSnapshot } from '../src/utils/srs.ts';
 
 /**
  * Apply `body` (the fields PUT /api/ai/flashcards/:id takes) to card `id`.
  * Returns `{ status, json }`: the HTTP status and the answer the route sends.
+ * `evidence: false` leaves the topic's estimate to the caller, which has more to
+ * store about a rating first (server/lateRating.js).
  */
-export function writeCard(id, body = {}) {
+export function writeCard(id, body = {}, { evidence = true } = {}) {
     const { front, back, extra, extra_front, difficulty, last_reviewed, next_review, ease_factor, last_interval,
         stability, stability_fast, fsrs_difficulty, state, lapses, learning_steps, review_count, rating, undo_review, undo_of } = body;
     // The row as it was: the review log needs the pre-update state.
@@ -47,14 +51,19 @@ export function writeCard(id, body = {}) {
         return { status: 200, json: before };
     }
     // An undo names the review it takes back by the stamp that rating wrote. If
-    // the card no longer holds that stamp, something rated it since and
-    // restoring the snapshot would erase that review, so nothing is written. The
-    // exception is this same undo arriving twice: the answer is the card as it
-    // stands.
+    // the card stands at another review, something rated it since and restoring
+    // the snapshot would erase that one, so nothing is written. The exception is
+    // a review that is not in the log, on a card with nothing newer than the page
+    // knows of: this undo has been here before, or its rating never was. The card
+    // is as the page wants it, and the answer is the card as it stands.
     // An undo WITHOUT `undo_of` restores the snapshot below and takes back the
     // newest app review.
-    if (undo_review === true && undo_of != null && String(before.last_reviewed ?? '') !== String(undo_of)) {
-        if (String(before.last_reviewed ?? '') === String(last_reviewed ?? '') && !hasAppReview(before.id, undo_of)) {
+    const named = undo_review === true && undo_of != null;
+    const taken = named ? reviewSentAs(before, undo_of) : null;
+    const standsAtIt = String(before.last_reviewed ?? '') === String(undo_of) || Date.parse(before.last_reviewed) === Date.parse(taken?.reviewed_at);
+    if (named && !standsAtIt) {
+        const newer = Date.parse(before.last_reviewed) > Date.parse(undo_of) && String(before.last_reviewed) !== String(last_reviewed ?? '');
+        if (!taken && !newer && Number.isFinite(Date.parse(undo_of))) {
             return { status: 200, json: before };
         }
         return { status: 409, json: {
@@ -70,11 +79,26 @@ export function writeCard(id, body = {}) {
     if (writesReview && parkedByReport(before)) {
         return { status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } };
     }
+    // An undo sends the card as it was before its rating. That copy is out of
+    // date once other ratings have arrived or were taken back since it was made,
+    // here or on another device. Three things tell: the rating found the card
+    // with another stability than the copy's, or at another review; a review came
+    // in after that rating; or the card no longer counts one review more than the
+    // copy. Then the review is taken out of the log as it now is
+    // (server/reviewReplay.js), and the copy is used only if it is whole and of
+    // the card the rating found. A rating dated by a slow clock, before the review
+    // it followed, says nothing of which that was, and one an earlier version
+    // logged tells its time to 43 ms.
+    const strange = !!taken && ((stability ?? null) !== (taken.stability_before ?? null)
+        || (taken.elapsed_days > 0 && !(Math.abs(Date.parse(last_reviewed) - reviewBefore(taken)) <= 100)));
+    const outdated = !!taken && (strange || cameSince(taken) || Number(review_count) !== (before.review_count ?? 0) - 1);
+    const rewritten = strange || (outdated && SRS_STATE_FIELDS.some(f => body[f] === undefined));
     // The schedule is the client's arithmetic. One no scheduler could have set
     // is refused before anything is written (server/scheduleBounds.js), and the
     // memory fields must be finite numbers. This runs after the retry and
     // conflict answers, so a rating sent twice still gets its first outcome.
-    const refused = checkScheduleWrite(before, body);
+    // Of a rewritten review nothing in the body is written, so nothing is judged.
+    const refused = rewritten ? null : checkScheduleWrite(before, body);
     if (refused) return refused;
     const updates = [];
     const values = [];
@@ -147,6 +171,7 @@ export function writeCard(id, body = {}) {
     // the events arrives at the same card.
     const stored = () => db.prepare('SELECT * FROM live_flashcards flashcards WHERE id = ?').get(before.id);
     db.transaction(() => {
+        if (outdated) return removeReview(before, taken, rewritten ? null : srsSnapshot(body));
         if (updates.length > 0) {
             db.prepare(`UPDATE flashcards SET ${updates.join(', ')} WHERE id = ?`).run(...values);
         }
@@ -159,17 +184,21 @@ export function writeCard(id, body = {}) {
             });
         } else if (undo_review === true) {
             // An event, naming the review taken back.
-            const taken = [];
-            if (undo_of != null) undoReview(before.id, undo_of, taken);
-            else undoLastReview(before.id, taken);
-            logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: taken[0] ?? null });
+            const removed = [];
+            if (undo_of != null) undoReview(before.id, taken?.reviewed_at ?? undo_of, removed);
+            else undoLastReview(before.id, removed);
+            logScheduleEvent(before.id, 'undo', { schedule: stored(), reviewUuid: removed[0] ?? null });
         } else if (updates.length > 0 && writesSchedule(body)) {
             // No review explains a schedule set without a rating, so the event
-            // is its record.
-            logScheduleEvent(before.id, 'set', { schedule: stored() });
+            // is its record. One that leaves no reviews counted (a card started
+            // over) counts from here: which reviews came before is written down,
+            // for a clock may date a later one earlier than those
+            // (server/reviewReplay.js).
+            const schedule = stored();
+            logScheduleEvent(before.id, 'set', { schedule, uncounted: schedule.review_count === 0 ? appReviewsOf(before.id) : [] });
         }
     })();
-    if (isReview) {
+    if (isReview && evidence) {
         // A batch of ratings is one observation about the topic the cards hang
         // off (server/cardEvidence.js). Never fatal: a rating that was taken
         // stands, whatever the estimate does.

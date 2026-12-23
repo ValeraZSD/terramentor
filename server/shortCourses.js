@@ -41,6 +41,7 @@ import * as tasks from './tasks.js';
 import vaultStorage from './vaultStorage.js';
 import { KeyedError, k } from './clientError.js';
 import { SHORT_TOPICS } from './courseSize.js';
+import { shortTopicsWithin, windowOf } from './courseTime.js';
 import { placeComparison, saveComparison, topicNumber } from './comparisonTopics.js';
 
 /**
@@ -508,7 +509,7 @@ export function asSourceRows(rows = []) {
  * only the staged material, which the window takes back on "Back".
  * Returns `{ projectId, name, topics: [{ title, description }] }`.
  */
-export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {} } = {}) {
+export async function writeShortCourseNow({ name = '', goal = '', color = '', icon = '', language: explicit = '', rows = [], acceptLanguage = '', signal, answered = {}, time = null, fill = false } = {}) {
     const given = cleanLine(name, 500);
     const shown = asSourceRows(rows);
     const src = creationSources(shown);
@@ -528,13 +529,17 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
         explicit: typeof explicit === 'string' ? explicit : '',
     });
     const sources = withText ? shortBlock(src) : null;
+    const most = shortTopicsWithin(SHORT.maxTopics, time);
     const prompt = AI_PROMPTS.short_course(promptTitle(title), {
-        topics: withText ? topicCountFor(words) : 4, proposed: [], fromTopic: !withText, lang: language.lang, sources, goal,
+        // With a date, no more than fit before it; `fill`: the subject is
+        // bigger than that, so the course takes the whole room (courseTime.js).
+        topics: fill ? most : shortTopicsWithin(withText ? topicCountFor(words) : 4, time),
+        proposed: [], fromTopic: !withText, lang: language.lang, sources, goal, time,
     });
     const text = await structureCall(prompt, { signal, label: 'Short course', answered, callId: 'short.write_now' });
     if (signal?.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
     const parsed = parseCreationJson(text);
-    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown });
+    const items = topicsFrom(parsed, { src: withText ? src : null, proposed: [], shown: sources?.shown, most });
     // Under three topics is not a short course; the run builds it in phases.
     if (items.length < SHORT.minTopics) throw new Error(`The model wrote ${items.length} topics for this short course.`);
 
@@ -547,10 +552,10 @@ export async function writeShortCourseNow({ name = '', goal = '', color = '', ic
     const afterCommit = [];
     db.transaction(() => {
         projectId = Number(db.prepare(`INSERT INTO projects
-            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from)
-            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?)`)
+            (name, description, color, icon, position, content_language, learning_language, ai_generating, generated_by, made_from, start_date, deadline, study_days)
+            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM live_projects projects), ?, ?, 0, NULL, ?, ?, ?, ?)`)
             .run(startName, String(goal || '').trim().slice(0, 5000), projectColour(color) || '#3B82F6', projectIconName(icon) || 'book',
-                language.code, language.learning, JSON.stringify(madeFrom)).lastInsertRowid);
+                language.code, language.learning, JSON.stringify(madeFrom), ...windowOf(time)).lastInsertRowid);
         // Every staged row goes into the course, a scan with no text included,
         // as a course in phases keeps them. One another creation claimed while
         // this one waited on the model throws, and the course is not written.
@@ -634,7 +639,7 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
         origin: { ...origin, projectId },
         run: async ({ emit, signal }) => {
             try {
-                emit({ phase: 'outline', message: 'Writing the topics…', percent: 10 });
+                emit({ phase: 'outline', message: 'Writing the topics…', messageKey: 'Writing the topics…', percent: 10 });
                 const sources = src ? shortBlock(src) : null;
                 const prompt = AI_PROMPTS.short_course(promptTitle(title), {
                     topics: count, proposed, fromTopic, lang, sources,
@@ -670,12 +675,13 @@ function startBuild({ projectId, name, keepName, title, proposed, src, documentI
     return task.id;
 }
 
-/** The topics from the model's answer: titles clean of § marks, cut to SHORT.maxTopics,
- *  each citing parts of the source (in order, when the model cited none).
+/** The topics from the model's answer: titles clean of § marks, cut to `most`,
+ *  each citing parts of the source (in order, when the model cited none). A part
+ *  only a cut topic cited goes to the last kept one, so no part is left without a topic.
  *  A topic that compares others comes last and carries `compares`
  *  (comparisonTopics.js `placeComparison`).
  *  `shown`: the § ids the model was shown, when the source was cut short. */
-function topicsFrom(parsed, { src, proposed, shown }) {
+export function topicsFrom(parsed, { src, proposed, shown, most = SHORT.maxTopics }) {
     const raw = Array.isArray(parsed?.topics) ? parsed.topics : Array.isArray(parsed) ? parsed : [];
     let items = raw.map((t, i) => ({
         n: i + 1,
@@ -708,7 +714,8 @@ function topicsFrom(parsed, { src, proposed, shown }) {
             return { n: i + 1, title: p, description: match?.description || '', sections: match?.sections || [], compares };
         });
     }
-    items = placeComparison(items, SHORT.maxTopics);
+    const cited = new Set(items.flatMap(t => t.sections));
+    items = placeComparison(items, most);
     if (hasSources(src)) {
         // A topic that cites nothing is given the parts at its place in the
         // reading order, so its lesson is still taught from the source: only
@@ -721,6 +728,10 @@ function topicsFrom(parsed, { src, proposed, shown }) {
             const b = Math.max(a + 1, Math.floor(((i + 1) * ids.length) / items.length));
             t.sections = ids.slice(a, b);
         });
+        for (const t of items) for (const id of t.sections) cited.delete(id);
+        // A comparison teaches from the topics it compares, not from parts of its own.
+        const last = items.findLast(t => !t.compares);
+        if (last && cited.size) last.sections = [...last.sections, ...cited];
     }
     return items;
 }

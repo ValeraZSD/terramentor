@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import { Copy, Check, Loader2, ArrowRight, AlertTriangle, BookOpen, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -111,7 +111,9 @@ function PromptBox({ prompt, loading, error, onRetry }: {
                 {/* The app's own chevron, not the browser's ▸. */}
                 <summary className="text-sm text-slate-500 dark:text-slate-400 cursor-pointer min-h-[44px] flex items-center gap-1.5 list-none hover:text-slate-700 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
                     <ChevronRight className="w-4 h-4 shrink-0 transition-transform [details[open]>summary>&]:rotate-90" aria-hidden="true" />
-                    {tr("Read it first (")}{num(Math.round(prompt.length / 1000))}{tr("k characters)")}
+                    {/* One string with its count: "(" and "k characters)" glued around a
+                        number left every language an English "k" and a half sentence. */}
+                    {tr("Read it first ({{fmt}} characters)", { count: prompt.length, fmt: num(prompt.length) })}
                 </summary>
                 <pre className="mt-2 max-h-64 overflow-auto text-2xs leading-relaxed whitespace-pre-wrap break-words bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl p-3 text-slate-600 dark:text-slate-300">
                     {prompt}
@@ -223,12 +225,16 @@ const DEPTHS = [
 export type BriefKept = { level: string; goal: string; reply: string };
 
 export function OutlineBriefPanel({
-    subject, setSubject, language, onImported, kept, onKeep,
+    subject, setSubject, language, deadline = '', deadlineField, onImported, kept, onKeep,
 }: {
     subject: string;
     setSubject: (v: string) => void;
     /** The modal's language selection, so the two tabs cannot disagree. */
     language: string;
+    /** The window's deadline (YYYY-MM-DD, '' for none): said in the prompt,
+     *  and the imported course's own. `deadlineField` is its row. */
+    deadline?: string;
+    deadlineField?: ReactNode;
     onImported: (projectId: number, name: string) => void;
     /** What was typed here the last time the panel was open: a step back
      *  and in again finds the level, the goal and the pasted reply still there. */
@@ -263,7 +269,7 @@ export function OutlineBriefPanel({
     // Rebuilt as the brief is typed, debounced — the prompt on screen must be
     // the prompt the button copies, and a stale one is a silently wrong course.
     useEffect(() => {
-        const fields: OutlineBriefFields = { subject, level, goal, depth, language };
+        const fields: OutlineBriefFields = { subject, level, goal, depth, language, deadline };
         let cancelled = false;
         setLoading(true);
         const t = setTimeout(() => {
@@ -274,14 +280,23 @@ export function OutlineBriefPanel({
         }, 300);
         return () => { cancelled = true; clearTimeout(t); };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [subject, level, goal, depth, language, attempt]);
+    }, [subject, level, goal, depth, language, deadline, attempt]);
 
     const handleReply = async (parsed: unknown) => {
         setBusy(true);
         setError('');
         try {
             const project = await api.importProject(parsed as never);
-            const warnings = (project as { warnings?: string[] }).warnings || [];
+            const warnings = [...((project as { warnings?: string[] }).warnings || [])];
+            // The course is in the library whatever happens to its date, so a
+            // failed write is said beside it and can be set in the plan.
+            if (deadline) {
+                try {
+                    const { today, studyDays } = await api.newCoursePace();
+                    await api.updateProject(project.id, { start_date: today, deadline, study_days: JSON.stringify(studyDays) });
+                }
+                catch { warnings.push(tr("The deadline was not saved. Set it in the course's plan.")); }
+            }
             // The grid, the workspace header and the dashboard all read the
             // store's project list — every other creation path refreshes it
             // (`createProject`), and this one did not, so opening the new
@@ -341,7 +356,7 @@ export function OutlineBriefPanel({
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("A chat model writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
+                {tr("A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.")}
             </p>
 
             <Step n={1} title={tr("Describe the course")}>
@@ -372,6 +387,7 @@ export function OutlineBriefPanel({
                     <Select value={depth} onChange={setDepth} aria-label={tr("Depth")}>
                         {DEPTHS.map(d => <option key={d} value={d}>{tr(d)}</option>)}
                     </Select>
+                    {deadlineField}
                 </div>
             </Step>
 
@@ -381,7 +397,7 @@ export function OutlineBriefPanel({
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"project\": { … }, \"nodes\": [ … ] }")}
                     busy={busy}
                     error={error}
@@ -486,7 +502,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
     return (
         <div className="space-y-5">
             <p className="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {tr("One phase per reply. A chat model cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
+                {tr("One phase per reply. A chatbot cannot write a whole course's teaching in one go. Come back and do the next phase whenever you like.")}
             </p>
 
             {/* The phase list could not be read again (after a merge, say): the
@@ -537,7 +553,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
 
             <Step n={3} title={tr("Paste the reply back")}>
                 <ReplyBox
-                    label={tr("The model's reply")}
+                    label={tr("The chatbot's reply")}
                     placeholder={tr("{ \"leaves\": [ { \"title\": \"…\", \"overview\": \"…\" } ] }")}
                     busy={busy}
                     error={error}

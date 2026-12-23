@@ -22,14 +22,17 @@ import { parseJsonWithRepair, readReplyObject } from './jsonRepair.js';
 import { buildNodeContext, questionSource, charsWithin, manifestFacts, languageLine } from './promptContext.js';
 import { stripSendStamp } from './chatContext.js';
 import { PROJECT_ICON_NAMES, PROJECT_PALETTE } from './projectFields.js';
-import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText } from './courseSize.js';
+import { COURSE_SIZES, DEFAULT_COURSE_SIZE, SHORT_TOPICS, rangeText, topicRange } from './courseSize.js';
+import { rangesWithin, sizesFor } from './courseTime.js';
 import { LEAVING_FRAME } from './leavingFrame.js';
-import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue } from './aiWire.js';
+import { isSceneCode } from './scene3dCheck.js';
+import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
+import { keywordPassages } from './passageSearch.js';
 
 export const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 // The OpenAI-compatible provider with no address saved talks to OpenAI, the
@@ -914,6 +917,12 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         signal,
     }, { signal, label: `chat stream ${settings.model}`, fetchImpl: wireFetch(settings) });
     const attempts = priorAttempts + (res.attemptsUsed || 1);
+    // Reasoning sent back that this endpoint will not take (a signature or an
+    // encrypted block another host made): the turn goes on without it.
+    const withoutIt = (used) => {
+        console.log(`[AI] chat stream ${settings.model} got 400 over the reasoning sent back; asking once more without it`);
+        return openAIChatStreamOnce(settings, withoutReasoning(messages), { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused, maxTokens }, used);
+    };
     if (!res.ok) {
         const body = withoutKey(await res.text().catch(() => ''), settings);
         // A server that does not know the usage request refuses the whole
@@ -921,6 +930,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         // finish (for the usage wait) for whatever it sends anyway.
         if (countsTokens && !usageRefused && res.status === 400 && /stream_options/.test(body)) {
             yield* openAIChatStreamOnce(settings, messages, { temperature, top_p, signal, operation, tools, onUsage, countsTokens, usageRefused: true, maxTokens }, attempts);
+            return;
+        }
+        if (refusesReasoning(wireOf(settings), messages, res.status, body)) {
+            yield* withoutIt(attempts);
             return;
         }
         const affordable = maxTokens ? null : affordableMaxTokens(res.status, body);
@@ -954,6 +967,9 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
     // 20-character pieces). Parallel calls are keyed by `index`. Some
     // aggregators omit the index — the array position then stands in.
     const callFragments = new Map();
+    // Reasoning in OpenRouter's own blocks (some signed or encrypted), handed
+    // on with the calls: the next round sends it back (aiWire.js).
+    const reasoningDetails = [];
     const finalizeToolCalls = () => [...callFragments.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => ({ id: call.id, name: call.name, arguments: call.arguments }));
@@ -964,7 +980,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
         throw emptyReplyError(settings, { finishReason, reasoningTokens: 0, thinkingChars }, { endpoint: base, streamed: true });
     };
     const flushToolCalls = function* () {
-        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls() };
+        if (callFragments.size) yield { type: 'tool_calls', calls: finalizeToolCalls(), model: settings.model, reasoningDetails };
     };
     // On the wires in USAGE_AFTER_FINISH the usage block (tokens, and
     // OpenRouter's cost) comes on a chunk of its own AFTER the one with the
@@ -1032,6 +1048,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 if (json.error) {
                     const code = Number(json.error?.code);
                     const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+                    if (!produced && !thinkingChars && !callFragments.size && refusesReasoning(wireOf(settings), messages, httpStatus, JSON.stringify(json.error))) {
+                        yield* withoutIt(attempts);
+                        return;
+                    }
                     throw tagAIError(
                         new Error(withoutKey(typeof json.error === 'string' ? json.error : json.error?.message || 'API error mid-stream', settings)),
                         { provider: 'openai', model: settings.model, endpoint: base, httpStatus, attempts, streamed: true,
@@ -1042,6 +1062,7 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
                 const choice = json.choices?.[0];
                 const delta = choice?.delta || {};
                 const reasoning = delta.reasoning_content ?? delta.reasoning;
+                addReasoningDetails(reasoningDetails, delta.reasoning_details);
                 if (reasoning) { thinkingChars += reasoning.length; yield { type: 'thinking', content: reasoning }; }
                 if (delta.content) { produced += delta.content.length; yield { type: 'content', content: delta.content }; }
                 if (Array.isArray(delta.tool_calls)) {
@@ -1089,8 +1110,10 @@ async function* openAIChatStreamOnce(settings, messages, { temperature, top_p, s
 // it makes Ollama error, so every caller must gate on this. Cached per model name
 // (capabilities are static at runtime); any failure caches as false, so a flaky or
 // older Ollama silently falls back to non-thinking rather than breaking chat.
+// `signal`, when given, rides on the `show` request; a probe it stopped
+// answers no for this call and caches nothing, so the next call asks again.
 const thinkingSupportCache = new Map();
-export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings()) {
+export async function modelSupportsThinking(model = getAISettings().model, settings = getAISettings(), signal = null) {
     // The capability probe is an Ollama API (`show`). OpenAI-compatible servers
     // have no equivalent — we never send `think`, but reasoning models behind
     // llama.cpp/OpenRouter surface their channel as `reasoning_content` in the
@@ -1101,9 +1124,10 @@ export async function modelSupportsThinking(model = getAISettings().model, setti
     if (thinkingSupportCache.has(key)) return thinkingSupportCache.get(key);
     let supported = false;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const info = await createOllamaClient(settings, signal).show({ model });
         supported = Array.isArray(info?.capabilities) && info.capabilities.includes('thinking');
     } catch { supported = false; }
+    if (signal?.aborted) return supported;
     thinkingSupportCache.set(key, supported);
     return supported;
 }
@@ -1157,15 +1181,20 @@ export function catalogueVisionVerdict(body) {
 // different Ollama instance) is picked up without a server restart.
 const VISION_CACHE_TTL_MS = 10 * 60 * 1000;
 const visionSupportCache = new Map(); // model (or `base|model`) → { result, at }
+/** How long a probe waits for its answer: one that never comes must not hold
+ *  a run, which a learner may be stopping, or the runs queued behind it. */
+const VISION_PROBE_MS = 8000;
 // `unknown`: what an Ollama probe that failed answers; 'no' for the callers
 // about to send a picture, 'maybe' for a screen that only describes the model.
-export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no' } = {}) {
+// `signal`: the caller's run; stopping it ends the probe at once.
+export async function visionAvailability(model = getAISettings().model, settings = getAISettings(), { unknown = 'no', signal = null } = {}) {
     if (!settings.enabled || !model || nothingConnected(settings)) return 'no';
-    if (settings.provider !== 'ollama') return catalogueVision(settings, model);
+    if (settings.provider !== 'ollama') return catalogueVision(settings, model, signal);
     const cached = visionSupportCache.get(`${settings.ollamaUrl}|${model}`);
     if (cached && Date.now() - cached.at < VISION_CACHE_TTL_MS) return cached.result;
     try {
-        const info = await createOllamaClient(settings).show({ model });
+        const probe = AbortSignal.any([AbortSignal.timeout(VISION_PROBE_MS), ...(signal ? [signal] : [])]);
+        const info = await createOllamaClient(settings, probe).show({ model });
         const caps = Array.isArray(info?.capabilities) ? info.capabilities : [];
         const result = caps.includes('vision') ? 'yes' : 'no';
         visionSupportCache.set(`${settings.ollamaUrl}|${model}`, { result, at: Date.now() });
@@ -1206,7 +1235,7 @@ export function knownVision(model, settings, { stale = false } = {}) {
 // outbound host. A route the endpoint does not publish is an ANSWER and is
 // cached ('maybe'); a failed request is not, for the reason the Ollama branch
 // gives above.
-async function catalogueVision(settings, model) {
+async function catalogueVision(settings, model, signal = null) {
     const base = normalizeOpenAIBaseUrl(settings.baseUrl);
     const key = `${base}|${model}`;
     const cached = visionSupportCache.get(key);
@@ -1214,7 +1243,10 @@ async function catalogueVision(settings, model) {
     const path = modelEndpointPath(model);
     if (path === null) return 'maybe';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), VISION_PROBE_MS);
+    const stop = () => controller.abort();
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) controller.abort();
     try {
         const res = await wireFetch(settings)(`${base}/models/${path}/endpoints`, {
             headers: settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {},
@@ -1229,6 +1261,7 @@ async function catalogueVision(settings, model) {
         return cached?.result ?? 'maybe';
     } finally {
         clearTimeout(timer);
+        signal?.removeEventListener('abort', stop);
     }
 }
 
@@ -1257,12 +1290,15 @@ const VISION_TRANSCRIBE_PROMPT =
 // vision model chosen on the connection in use) applies when that job has no
 // list of its own. Each model in the list gets its own timer, and the next is
 // asked only after a failure another model could fix (aiJobs.js `fallsOver`).
+// `wanted`, when given, is asked right before each model's request leaves,
+// after its probes: once it answers no, nothing is sent and the call ends with
+// an `UnwantedError` no other model is asked to fix.
 export async function transcribeImageToText(png, options = {}) {
     const { signal, model, answered, seenOnly = false } = options;
     const { chainFor } = await aiJobs();
     let chain = chainFor('vision', { model: model || null });
     if (!chain[0].enabled) throw learnerError('AI features are disabled');
-    if (seenOnly) chain = await seeingOnly(chain);
+    if (seenOnly) chain = await seeingOnly(chain, seenOnly === 'listed' ? ['yes', 'listed'] : ['yes'], signal);
     const last = chain[chain.length - 1];
     return withFallback('vision', chain, signal, answered, async (settings) => {
         const text = await transcribeOnce(settings, png, options);
@@ -1335,13 +1371,19 @@ function tellUsage(onUsage, usage, settings) {
 /** The vision list narrowed to the models known to see ('yes'), for work
  *  nobody is watching: a model further down that the catalogue only lists, or
  *  that nothing is known about, is skipped instead of being sent the picture
- *  when the first one fails. Keeps the list's stamp and each model's place. */
-async function seeingOnly(chain) {
+ *  when the first one fails. Keeps the list's stamp and each model's place.
+ *  `accept`: the verdicts that count as seeing; the photo marks pass, which
+ *  runs only in a photo run the learner started, also takes 'listed'
+ *  (server/photoMarks.js), never 'maybe'. */
+async function seeingOnly(chain, accept = ['yes'], signal = null) {
     const places = [];
     for (let i = 0; i < chain.length; i++) {
+        // A stopped run asks no further model what it sees.
+        signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && await visionAvailability(s.model, s).catch(() => 'no') === 'yes') places.push(i);
+        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal }).catch(() => 'no'))) places.push(i);
     }
+    signal?.throwIfAborted();
     if (!places.length) throw new Error('No model in the vision list is known to see pictures');
     const seeing = places.map(i => chain[i]);
     for (const [key, value] of [['listsSet', chain.listsSet], ['places', places], ['of', chain.length]]) {
@@ -1418,7 +1460,15 @@ function logFallback(job, index, chain, err) {
     });
 }
 
-async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt, mime = 'image/png' } = {}) {
+/** A picture call's `wanted()`, asked right before a request leaves: a no
+ *  sends nothing, and its error is final, so no other model is asked either. */
+function stillWanted(wanted) {
+    if (typeof wanted === 'function' && !wanted()) {
+        throw Object.assign(new Error('The picture is no longer wanted'), { name: 'UnwantedError', final: true });
+    }
+}
+
+async function transcribeOnce(settings, png, { signal, wanted, timeout = 120000, prompt, mime = 'image/png' } = {}) {
     const instruction = prompt || VISION_TRANSCRIBE_PROMPT;
     const visionModel = settings.model;
     if (!visionModel) throw learnerError('No model selected — choose one in Settings → AI & Models');
@@ -1436,6 +1486,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
         if (settings.provider === 'openai') {
             const baseUrl = normalizeOpenAIBaseUrl(settings.baseUrl);
             await routingReady(settings);
+            stillWanted(wanted);
             const res = await wireFetch(settings)(`${baseUrl}/chat/completions`, {
                 method: 'POST',
                 headers: openAIHeaders(settings),
@@ -1464,19 +1515,27 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
             return json?.choices?.[0]?.message?.content?.trim() || '';
         }
         // Ollama: images ride on the message as an array of base64 strings.
-        // The SDK has no per-request signal, but this client is created per call,
-        // so client.abort() cancels exactly this request — without it a timed-out
-        // page keeps grinding on the model behind the next page's call.
-        const ollama = new Ollama({ host: settings.ollamaUrl });
-        timeoutController.signal.addEventListener('abort', () => {
-            try { ollama.abort(); } catch { /* already settled */ }
-        }, { once: true });
+        // The client carries this call's signal, so a stop or the timeout closes
+        // the request itself (the SDK's own `abort()` reaches streamed requests
+        // only): without it a timed-out page keeps grinding on the model behind
+        // the next page's call.
+        const ollama = createOllamaClient(settings, timeoutController.signal);
         const messages = [{ role: 'user', content: instruction, images: [base64] }];
+        // A stop or the timeout ends the wait at once, the capability probe's
+        // too: its `show` is sent with this call's signal and so ends with it,
+        // and a run stopped while it asks does not wait for the server's answer,
+        // nor does the next run behind it.
+        const stopped = new Promise((_, reject) => timeoutController.signal.addEventListener('abort',
+            () => reject(timeoutController.signal.reason), { once: true }));
+        timeoutController.signal.throwIfAborted();
         // Reading a page is copying, not reasoning: a model that thinks by
         // default is asked not to, or it spends the window on reasoning and
         // returns an empty reading. A model without the capability is sent no
         // `think` at all. The room after the prompt covers the whole num_predict.
-        const canThink = await modelSupportsThinking(visionModel, settings);
+        const canThink = await Promise.race([modelSupportsThinking(visionModel, settings, timeoutController.signal), stopped]);
+        // A probe stopped mid-question answers no; the stop still ends the call here.
+        timeoutController.signal.throwIfAborted();
+        stillWanted(wanted);
         const numPredict = 8192;
         const response = await Promise.race([
             ollama.chat({
@@ -1489,7 +1548,7 @@ async function transcribeOnce(settings, png, { signal, timeout = 120000, prompt,
                 },
                 messages,
             }),
-            new Promise((_, reject) => timeoutController.signal.addEventListener('abort', () => reject(timeoutController.signal.reason))),
+            stopped,
         ]);
         return response.message?.content?.trim() || '';
     } finally {
@@ -2268,6 +2327,8 @@ async function* streamResponseRaw(
     // The Ollama provider keeps the text protocol — its OpenAI-compatible
     // tool surface differs enough that the native loop does not attempt it.
 
+    // A tool loop that fell over to Ollama mid-turn: another model's reasoning stays here.
+    messages = withoutReasoning(messages);
     const ollama = createOllamaClient(settings, signal);
 
     // Honor the caller's abort signal: ollama.abort() cancels the client's
@@ -2323,9 +2384,9 @@ export async function* streamProjectThinking(
     projectName,
     projectDescription,
     signal,
-    { lang = null, sources = '' } = {}
+    { lang = null, sources = '', time = null } = {}
 ) {
-    const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources });
+    const { system, user } = AI_PROMPTS.project_thinking(projectName, projectDescription, { lang, sources, time });
     yield* streamResponse(user, system, [], { signal, think: true, job: 'courses', callId: 'create.thinking' });
 }
 
@@ -2439,37 +2500,6 @@ const itemSourceRule = (n, subjectRule) => `\n${n}. SOURCE TEXT: the material th
 
 // Document Search
 
-// Keyword (lexical) retrieval — FTS5 BM25 with a LIKE fallback. Returns chunk
-// rows including `chunk_id` so results can be fused with the semantic side.
-function keywordSearch(query, { nodeId = null, projectId = null } = {}, limit = 5) {
-    // Scope: when BOTH a node and its project are given, retrieve docs attached
-    // to this node OR to the whole project — project-vault files carry
-    // node_id=NULL, so a node-only filter would hide them. Falls back to
-    // whichever single scope is provided.
-    let scope = '';
-    const scopeParams = [];
-    if (nodeId && projectId) { scope = ' AND (d.node_id = ? OR d.project_id = ?)'; scopeParams.push(nodeId, projectId); }
-    else if (nodeId) { scope = ' AND d.node_id = ?'; scopeParams.push(nodeId); }
-    else if (projectId) { scope = ' AND d.project_id = ?'; scopeParams.push(projectId); }
-
-    try {
-        const ftsSql = `SELECT dc.id AS chunk_id, dc.content, d.title as doc_title, dc.chunk_index, dc.document_id
-            FROM documents_fts fts
-            JOIN document_chunks dc ON dc.id = fts.rowid
-            JOIN live_documents d ON d.id = dc.document_id
-            WHERE documents_fts MATCH ?${scope}
-            ORDER BY rank LIMIT ?`;
-        return db.prepare(ftsSql).all(query, ...scopeParams, limit);
-    } catch {
-        const sql = `SELECT dc.id AS chunk_id, dc.content, d.title as doc_title, dc.chunk_index, dc.document_id
-            FROM document_chunks dc
-            JOIN live_documents d ON d.id = dc.document_id
-            WHERE dc.content LIKE ?${scope}
-            LIMIT ?`;
-        return db.prepare(sql).all(`%${query}%`, ...scopeParams, limit);
-    }
-}
-
 // Hybrid RAG retrieval: fuse FTS5 keyword ranking with sqlite-vec semantic
 // (KNN) ranking via Reciprocal Rank Fusion. Keyword search nails exact tokens
 // (acronyms, identifiers); vector search nails paraphrase/concept matches. RRF
@@ -2484,7 +2514,7 @@ const RRF_K = 60;
 export async function searchDocuments(query, nodeId = null, projectId = null, limit = 5) {
     const scope = { nodeId, projectId };
     // Over-fetch each list a bit so fusion has material to work with.
-    const keyword = keywordSearch(query, scope, Math.max(limit * 2, 10));
+    const keyword = keywordPassages(query, scope, Math.max(limit * 2, 10));
 
     let semantic = [];
     try {
@@ -2912,6 +2942,7 @@ You can embed live visuals with fenced code blocks — the app renders them inli
 - \`\`\`smiles — chemical structures, one SMILES string per line.
 - \`\`\`animation — something that MOVES or changes over time: a wave travelling, a pointer walking an array, phases of a process. You write ONLY a short SCENE BRIEF in plain words — what is drawn, what moves and how, what the learner should notice — and a specialist pass draws the animated SVG. Never write SVG or SMIL yourself. Use the lesson's own names and symbols in the brief, and let the prose around it mention only what the drawing shows. The drawer sees only the brief, so its Draw line names every part with the name your prose gives it (the left atrium and the mitral valve; the hastati, principes and triarii), never "a chamber", "three rows of blocks" or a letter code: a name the brief leaves out cannot appear on the picture. To show a threshold or a before and after, have ONE thing move through the states and name in the Moves line where it holds (the angle rises from 30° to 60°, holding at 30°, at the critical angle and at 60°), rather than drawing the cases side by side.
 - \`\`\`p5 — a live SIMULATION, RESERVED for genuinely stochastic or emergent behaviour (diffusing particles, random walks, flocking, cellular automata) — many agents following one simple rule, with the pattern emerging. Anything deterministic that merely moves (a wave, a pendulum, an orbit) is an \`\`\`animation instead. Again you write ONLY a short SCENE BRIEF in plain words; a specialist pass writes the sketch. Never write JavaScript yourself.
+- \`\`\`scene3d — a 3D MODEL the learner turns. A flat drawing is the default; 3D is RESERVED for a shape in space a flat drawing would hide (a double helix, a lattice, a molecule's geometry, a solid cut open). Orbits, seasons and moon phases, a slice through the ground and anything one flat diagram explains are an \`\`\`animation instead. When in doubt, draw it flat. Write ONLY a SCENE BRIEF with a Views: line (two to four viewpoints). Never write JavaScript yourself.
 - \`\`\`widget — an INTERACTIVE widget (sliders/buttons driving a live simulation or calculator). You write ONLY a short functional SPEC in plain text; a builder turns it into a running app after your reply finishes. Reserve it for concepts where the learner CHANGING a parameter and watching the outcome genuinely deepens understanding; at most ONE per reply.
 - \`\`\`drill — a PRACTICE MINI-GAME the learner plays: you supply ONLY a JSON item bank of SHORT prompt→answer pairs (a term, symbol, name, date — never a sentence-long question or a paragraph answer) and the app runs a scored, timed recognition/recall game over it. Reserve it for skills built by REPETITION — recognising symbols/characters/signs, recalling vocabulary/terms/facts/dates, matching names to things — where DOING reps beats reading about them; a conceptual how/why question belongs in prose or a quiz, not a drill. It is data, not code, so it is reliable on any model and cheap (no build step): use it freely whenever a topic is fundamentally a set of items to commit to memory. At most ONE per reply.
 - <Timeline> — a CHRONOLOGY as readable content rather than a picture: a syllabus week by week, a project or revision plan, a reign or a war, the stages of a life-cycle with dates, an exam day hour by hour. NOT a fenced block and NOT a visual (it does not spend your one visual): write the tags directly in the prose. Each <TimelineEvent> takes time="…" (the date, deadline or range — shown as a badge) and title="…", and its BODY is ordinary markdown, so bullets, **bold**, links and $formulas$ all work inside it. Use it instead of a mermaid timeline whenever an entry needs more than a handful of plain words. Attributes carry NO markdown and no math — plain text only.
@@ -3004,6 +3035,14 @@ Draw: about 240 small dots, all starting at the centre of the canvas.
 Moves: every frame, each dot steps a random small distance in a random direction, independently of the others. Dots stay inside the canvas.
 Notice: nothing pushes the dots outward, yet the cloud grows and thins from the middle — diffusion is the sum of independent random walks.
 \`\`\`
+Example — a \`\`\`scene3d SCENE BRIEF:
+\`\`\`scene3d
+Shows: why methane's bonds are 109.5° apart, not 90°.
+Draw: a carbon atom at the centre, four hydrogens at a tetrahedron's corners, each joined to it by a rod.
+Moves: none; the learner turns it.
+Notice: on paper the bonds look 90° apart; in space each pair is 109.5°.
+Views: Side: one bond straight up; Down a bond: three hydrogens in a triangle.
+\`\`\`
 Example — the widget SPEC technique (reuse the Title/Objective/Data/Inputs/Behavior shape for ANY concept a learner should PROBE by changing a parameter — an interest rate, a dosage, a tempo, a tax band, a projectile angle, an epidemic's R number — plain functional text, no code):
 \`\`\`widget
 Title: Why compounding runs away
@@ -3075,7 +3114,7 @@ export function aiConcurrency() {
  * gallery shows them. `timeline` (the <Timeline> tag) is content, not a
  * visual, and is never switched off.
  */
-export const VISUAL_KIND_IDS = ['mermaid', 'vega-lite', 'plot', 'smiles', 'drill', 'animation', 'p5', 'widget'];
+export const VISUAL_KIND_IDS = ['mermaid', 'vega-lite', 'plot', 'smiles', 'drill', 'animation', 'p5', 'scene3d', 'widget'];
 
 /** Kinds the learner switched off in Settings → Advanced visuals (`visual_kinds_off`, comma-separated). */
 export function disabledVisualKinds() {
@@ -3089,13 +3128,13 @@ export function disabledVisualKinds() {
 
 /**
  * May the model be offered this kind right now? A switched-off kind is never
- * offered; p5 and widget additionally need a model the tier gate trusts. What
+ * offered; p5, scene3d and widget additionally need a model the tier gate trusts. What
  * is already generated still RENDERS whatever this says — the gate decides
  * what the model is told about, never what the page can draw.
  */
 export function visualKindAllowed(kind, model) {
     if (disabledVisualKinds().has(kind)) return false;
-    if (kind === 'p5' || kind === 'widget') return p5Allowed(model);
+    if (kind === 'p5' || kind === 'scene3d' || kind === 'widget') return p5Allowed(model);
     return true;
 }
 
@@ -3111,6 +3150,7 @@ const VISUAL_KIND_GUIDE_LINES = {
     drill: { prefixes: ['- ```drill', '- drill:'], examples: ['\nExample — a ```drill'] },
     animation: { prefixes: ['- ```animation'], examples: ['\nExample — an ```animation'] },
     p5: { prefixes: ['- ```p5', '- p5:'], examples: ['\nExample — the p5', '\nExample — a ```p5'] },
+    scene3d: { prefixes: ['- ```scene3d'], examples: ['\nExample — a ```scene3d'] },
     widget: { prefixes: ['- ```widget', '- widget:'], examples: ['\nExample — the widget'] },
 };
 
@@ -3194,7 +3234,7 @@ function dropGuideExample(guide, marker) {
  * every part after the first asks for the guide with `widget: false` rather
  * than tempting the model into a second (expensive) build.
  */
-export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), widget = visualKindAllowed('widget'), off = disabledVisualKinds() } = {}) {
+export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), scene3d = visualKindAllowed('scene3d'), widget = visualKindAllowed('widget'), off = disabledVisualKinds() } = {}) {
     let g = VISUALS_GUIDE;
     const dropPrefixes = [];
     const drop = (kind) => {
@@ -3204,8 +3244,9 @@ export function buildVisualsGuide({ p5 = visualKindAllowed('p5'), widget = visua
         dropPrefixes.push(...spec.prefixes);
     };
     if (!p5) drop('p5');
+    if (!scene3d) drop('scene3d');
     if (!widget) drop('widget');
-    for (const kind of off) if (kind !== 'p5' && kind !== 'widget') drop(kind);
+    for (const kind of off) if (kind !== 'p5' && kind !== 'scene3d' && kind !== 'widget') drop(kind);
     if (!dropPrefixes.length) return g;
     return g
         .split('\n')
@@ -3228,6 +3269,7 @@ const VISUAL_REPAIR_HINTS = {
     widget: 'The block is a functional SPEC in plain labeled text — never code, never JSON. Output ONLY corrected spec lines in exactly this shape: "Title: a few words" · "Objective: one sentence stating what the widget teaches" · "Data: name = value pairs with units" · "Inputs: each control with its range (a slider, a button …)" · "Behavior: the mechanics in chronological order, with the governing formulas, and what changes when each input changes". If anything is drawn to scale, state that its axes stay FIXED over the full range the inputs can reach — a plot re-fitted to its current values looks identical at every setting, so moving a control appears to do nothing. If the error says a build kept failing, SIMPLIFY the spec: fewer controls, one canvas, one core interaction. Describe function only — no JavaScript, no colors, no pixel coordinates, no layout instructions.',
     animation: 'Output ONE complete, well-formed <svg> element with xmlns="http://www.w3.org/2000/svg" and a viewBox that holds everything it draws (for a scene drawn afresh, viewBox="0 0 360 240"). Close every tag, quote every attribute. Animate with SMIL tags only — <animate>, <animateTransform>, <animateMotion> — each with dur (2s–8s) and repeatCount="indefinite". To move/rotate/scale, the tag is <animateTransform attributeName="transform" type="translate" values="0 0; 0 -20; 0 0">, NEVER <animate attributeName="transform"> (transform is not animatable by <animate>; "type" belongs to <animateTransform>) and the values are bare arguments, not translate(...) calls. Keep every drawn coordinate inside the viewBox — never draw off-canvas (negative coordinates) expecting a translate to bring it into view. When a change spreads along a row of elements, animate each element separately with the same dur and a staggered POSITIVE begin increasing along the row ("0s", "0.1s", "0.2s", …) so each LAGS its neighbour and the change travels in that direction; a negative begin makes it lead, running the propagation backwards. Something that cycles about a resting state must pass through it and out the other side (values="60;40;60;80;60" — rest, one way, rest, the other way, rest), never one-sided ("60;40;60;40;60" is a twitch, not a cycle). Any shape you draw around the moving parts (an envelope, a curve, an outline) must itself move: <animateTransform type="translate"> it by exactly one repeat of its pattern over the dur, extended one repeat past each edge — a frozen outline beside moving parts reads as broken. A SMIL animation moves its PARENT element, so put <animateTransform> as a CHILD of the <g>/shape it should transform, NEVER as a child of the root <svg> (that animates nothing). For an orbit, rotate the group about the circle centre: <animateTransform type="rotate" from="0 cx cy" to="360 cx cy">, with the object placed ON the circle. Give every <line>/<path> an explicit stroke="#colour" and stroke-width — never a class= you did not define (undefined class renders invisible) — and marker-end="url(#id)" for arrowheads. No <script>, no on* attributes, no external hrefs, no CSS @import.',
     p5: 'Output plain p5.js JavaScript in GLOBAL mode — this is JavaScript, NOT Processing/Java: use let/const and function setup(){} / function draw(){}, never float/int/void/double. setup() calls createCanvas(600, 340) once; draw() renders one frame and its FIRST line MUST clear the canvas with background(r, g, b) so frames do not smear on top of each other. Fix the reported error. Set fill()/stroke()/strokeWeight() BEFORE the shape they style. Compute positions directly in pixels (e.g. x = 300 + cos(angle) * r) and keep every point inside 0..600 by 0..340 — do NOT rescale by width/r or translate the origin off-screen; call translate() at most once and pair every push() with a pop(). Actually draw every quantity you compute. These helpers are PRE-LOADED — use them instead of writing your own arrowhead/label math: arrow(x1,y1,x2,y2); vec(x,y,dx,dy,len) draws an arrow from (x,y) along direction (dx,dy) normalized to len pixels; legend([["label",r,g,b],...]) draws a fixed top-left legend. Vectors show DIRECTION, not magnitude: draw every vector as vec(x, y, dx, dy, L) with fixed L of 40-60 pixels, NEVER scaled by a physical value (v*v/r pixels flies off-canvas) and NEVER with a constant added to one component; every vector starts at the object it acts on. Label only via legend(), never text() at positions computed from moving quantities. A full circle is ellipse(x,y,d), not arc(). No HTML tags, no import/require, no fetch, no external assets, no document/window DOM calls — p5 drawing functions only.',
+    scene3d: 'Output plain JavaScript that builds the scene with the pre-loaded toolkit, nothing else: shapes sphere/box/cylinder/cone/torus/plane({…, at: [x, y, z], color: \'blue\'}), rod(from, to), arrow(from, to), line(points), tube(points), ring({r}); label(shape, \'name\'); title(\'…\'); caption(\'…\'); views({\'Above\': [0, 1, 0.01], \'Side\': [1, 0.3, 0]}); onFrame((t) => { … }) with every position set from t alone, never accumulated. Fix the reported error. Never make a renderer, camera, light, controls or animation loop: the stage has them. No import, no fetch, no HTML, no document or window calls.',
 };
 
 export function stripCodeFence(text) {
@@ -3303,9 +3345,9 @@ export function reviseVisualPrompt(kind, code, feedback, { brief = false, theme 
     // hint alone produces.
     const specialist = !brief && VISUAL_SPECIALIST_SYSTEM[kind];
     if (specialist) {
-        const what = kind === 'p5' ? 'sketch' : 'animation';
-        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${kind === 'p5' ? 'sketch' : '<svg> element'} and nothing else.${drawingLanguage(lang)}`;
-        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+        const what = authoredNoun(kind);
+        const system = `${specialist}\n\nREVISION MODE: you are given a FINISHED ${what} that renders, and a reader's words about what is wrong with it. Make the change they ask for, keep everything they did not mention exactly as it is, and then re-check EVERY rule above against the result — a revision that fixes one thing and breaks the clock, the z-order or a label is worse than no revision. Output the whole revised ${authoredOutput(kind)} and nothing else.${drawingLanguage(lang)}`;
+        const user = `A reader looked at this ${what} and said:\n"""\n${note}\n"""\n\n${readerColourNote(theme)}\n\nCurrent ${what}:\n${code}\n\nRevise it as they ask. Output only the ${authoredOutput(kind)}.`;
         return { system, user };
     }
     const hint = brief ? VISUAL_BRIEF_REVISE_HINT : (VISUAL_REPAIR_HINTS[kind] || 'Output a corrected, valid spec.');
@@ -3495,7 +3537,7 @@ export function finalizeWidgetHtml(raw) {
 // only has to say "describe the scene in words".
 
 /** Kinds authored from a brief rather than written inline. */
-export const VISUAL_BRIEF_KINDS = new Set(['animation', 'p5']);
+export const VISUAL_BRIEF_KINDS = new Set(['animation', 'p5', 'scene3d']);
 
 const ANIMATION_SPECIALIST = `You are an SVG/SMIL animation engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE complete, animated <svg> element and NOTHING else — no prose, no markdown fences, no comments, no planning notes.
 
@@ -3597,10 +3639,59 @@ HARD RULES (each of these renders WITHOUT throwing, which is why they are listed
 - A HEAT MAP OR DENSITY FIELD CANNOT RAMP FROM NEAR-WHITE. Measured: a twelve-step ramp starting at fill(255, 255, 255) arrives as ONE flat colour, because every step under the contrast floor is pushed onto it; a grey ramp arrives as three levels. If the sketch colours cells or particles by a value, map it into a band that is already dark enough — fill(105 - 85*k, 145 - 110*k, 215 - 120*k) for k in 0..1 works and stays one hue — or encode the value with dot size or count instead of lightness.
 - Self-contained and under ~45 lines: no external images, fonts or sounds, no fetch, no import/require, no document/window DOM calls. p5 drawing functions only.`;
 
+const SCENE3D_SPECIALIST = `You are a 3D scene engineer for a study app. You are given a SCENE BRIEF in plain words and you output ONE short JavaScript program that builds the scene with the TOOLKIT below, and NOTHING else — no prose, no markdown fences, no HTML, no comments explaining your reasoning.
+
+The app runs your code on a stage it has already set up: a camera that frames the whole scene by itself, lights that follow the camera so no side is ever dark, the learner's theme colours, labels pinned to points that stay upright and readable from any angle, a caption line, one button for each view you name, and the reader's own hands (drag to turn, pinch or Ctrl+wheel to zoom). Your job is only the CONTENT: the right shapes in the right places, their names, the viewpoints worth seeing from, and what moves.
+
+TOOLKIT (globals; a position is [x, y, z]; y is UP; build the scene around the origin with sizes of about 0.2 to 5 units; angles in degrees):
+- sphere({r, at, color, opacity}) · box({size: [w, h, d], at, color, opacity, rot: [x, y, z]}) · cylinder({r, h, at, color, opacity, rot}) standing along y · cone({r, h, at, color, rot}) point up · torus({r, tube, at, color, rot}) lying in the x-y plane · plane({size: [w, d], at, color, opacity}) a flat horizontal surface.
+- rod(from, to, {r, color}) a solid stick between two points (a bond, a beam, an axis, a bone) · arrow(from, to, {color}) a 3D arrow with its head at "to" (a vector, a force, a direction of flow) · line(points, {color, dashed}) a thin line through points (a path, a guide, a field line) · tube(points, {r, color, closed}) a smooth solid tube through points (a strand, a vessel, a wire) · ring({r, at, color, dashed, rot}) a circle in the x-z plane (an orbit, an equator).
+- helix({r, height, turns, phase, at}) returns the points of a helix along y, for tube() or line(); along(points, k) is the point a fraction k (0 to 1) along a path.
+- group(a, b, …) holds shapes that move together; pivot(at, a, b, …) does the same and turns about the point at (a hinge, a joint, an axle).
+- label(target, 'name') names a shape (or a point [x, y, z]) with a pinned label; it returns a handle with .text('new words') and .show(true or false).
+- title('A few words') names the scene. caption('One sentence') says what to notice; call it inside onFrame to change it with the stage.
+- views({'Name': [dx, dy, dz], …}) the viewpoints the reader switches between. Each is the DIRECTION to look from: [0, 1, 0.01] from above, [0, 0, 1] from the front, [1, 0.5, 1] from the side and a little above. The camera frames the whole scene from there by itself, so never give a distance. {from: [dx, dy, dz], look: [x, y, z], zoom: 2} looks closer at one point. The FIRST view is where the scene opens.
+- onFrame((t) => { … }) runs every frame with t in seconds; loop(seconds) makes t start again from 0 after that long. fade(shape, k) shows a shape at strength k (0 hidden, 1 full). progress(t, a, b) is 0 before a, 1 after b and smooth between. lerp(a, b, k), ease(k), deg(x) (degrees to radians).
+- Every shape returns a three.js object: place it with .position.set(x, y, z), turn it with .rotation.y = deg(a), size it with .scale.setScalar(s). THREE and scene are there for anything the toolkit lacks.
+
+HARD RULES (each of these renders WITHOUT an error, which is why they are listed):
+- Plain JavaScript only: no import, no require, no fetch, no HTML, no document or window calls, and never a renderer, camera, light, controls or requestAnimationFrame of your own. The stage has all of them, and a second camera or loop draws nothing.
+- POSITIONS COME FROM t ALONE. Inside onFrame, set each moving thing's position, angle or strength directly from t (x = 2 * Math.cos(t * 0.5)), never by adding to it each frame (x += v). The app samples your scene at chosen moments to frame it and to check it, and a scene that accumulates is somewhere else each time.
+- Build every shape ONCE, before onFrame. Never create shapes inside onFrame.
+- Motion only where the brief has motion. A structure to look at (a molecule, a lattice, an organ, a solid) has no onFrame at all: the reader turns it by hand. Never spin the whole scene: a scene that turns by itself is hard to study, and the reader can turn it.
+- What moves moves ENOUGH TO SEE: across at least a tenth of the scene, or through a real angle, never a twitch.
+- What moves stays CLOSE. The camera frames everything at every moment of the loop, so a part that flies in from far away or leaves far the other way shrinks the whole model to a thin strip: what comes in or leaves starts or ends about the model's own size from it, and a guide line is only as long as the motion. A model that is wide and flat opens on a view from the side and a little above, so its depth shows.
+- Every part the brief names gets a label() in the lesson's own words and symbols: at most eight labels, one to three words each. A label is a NAME and stays one: .text() renames a part that becomes something else, and a number that changes or an explanation goes in the caption, never in a label. Never build words out of 3D shapes.
+- Put each label on the copy of its part that stands clearest in the first view, spread over the model: never every name on one end, one rung or one corner, where the words pile up on a phone and the rest of the model is left unnamed.
+- views() gives two to four viewpoints that each SHOW something the others do not (down a bond: the three atoms in a triangle; from the side: the bond angle), each named in one or two plain words ("Above", "Side", "Along the axis"). Use the brief's Views line when it has one. A view down an axis or a bond looks about 20 degrees off it ([-1, 0.35, 0.2], not [-1, 0, 0]), so the part standing at the near end does not hide the middle behind it, and no view looks along a helix, a stack or a row, where the parts lie over each other and read as a tangle.
+- title() once, at most five words. caption() names the idea the brief's Notice line teaches; when the scene goes through stages, the caption changes with the stage, one short sentence at a time.
+- The shape on screen says what its caption says. A caption that calls a line curved, lifted, leaning, bent or cracked shows that line curved, lifted, leaning, bent or cracked enough to see at that moment; a profile that only slopes straight down under "a gentle curve, a slight lift" teaches the wrong shape.
+
+DESIGN RULES:
+- Colours by NAME: blue, red, green, orange, purple, teal, pink, yellow, brown, cyan, grey, ink, night. Night is the unlit side of a body or a shadow and stays dark on every page; ink is the page's text colour and turns white on a dark page, so never draw a dark side in ink. At most four hues, ONE meaning each, the same hue for the same kind of thing (every oxygen red, every force arrow red), and everything structural (axes, guides, floors, rest positions, orbits) grey. The app adapts every colour to the learner's theme, so never guess whether the page is light or dark, and never use white or black.
+- A REGION or MEDIUM (a membrane, glass, water, a zone of a field) is a see-through shape, opacity 0.15 to 0.35, so what is inside it shows. Solid objects are opacity 1.
+- True proportions where they are the idea (an axis tilted 23.4°, a bond angle of 104.5°, a turn of the helix every ten base pairs). Where true sizes would make a part invisible (a planet beside its star, a nucleus beside its atom), enlarge the small part and keep the arrangement true.
+- Thin things are rods and tubes of radius 0.03 to 0.1. Arrows are arrow(), never a rod and a cone placed by hand.
+- Short: under about 80 lines. Build repeated parts (the atoms of a lattice, the rungs of a ladder, the field lines) with a loop or a small function, never the same line copied out.
+
+TECHNIQUES (syntax to reuse, never scenes to copy):
+- A lattice: for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) sphere({r: (x + y + z) % 2 ? 0.2 : 0.32, at: [x * 1.2, y * 1.2, z * 1.2], color: (x + y + z) % 2 ? 'purple' : 'green'});
+- A double strand: const A = helix({r: 1, height: 6, turns: 2}), B = helix({r: 1, height: 6, turns: 2, phase: 180}); tube(A, {r: 0.08, color: 'blue'}); tube(B, {r: 0.08, color: 'orange'}); for (let i = 0; i < A.length; i += 5) rod(A[i], B[i], {r: 0.04, color: 'grey'});
+- A part swinging about a joint: const arm = pivot([0, 2, 0], rod([0, 2, 0], [0, 0, 0], {r: 0.08, color: 'ink'}), sphere({r: 0.25, at: [0, 0, 0], color: 'red'})); onFrame(t => { arm.rotation.z = deg(30 * Math.sin(t * 2)); });
+- Stages on one clock, a caption each: loop(12); onFrame(t => { fade(lid, 1 - progress(t, 3, 4)); caption(t < 3 ? 'The closed box' : 'Opened: what is inside'); });`;
+
+
 const VISUAL_SPECIALIST_SYSTEM = {
     animation: ANIMATION_SPECIALIST,
     p5: P5_SPECIALIST,
+    scene3d: SCENE3D_SPECIALIST,
 };
+
+/** What each authored kind's drawing is called in a prompt, and what the model outputs. */
+const AUTHORED_NOUN = { animation: 'animation', p5: 'sketch', scene3d: 'scene' };
+const AUTHORED_OUTPUT = { animation: '<svg> element', p5: 'sketch', scene3d: 'scene code' };
+const authoredNoun = (kind) => AUTHORED_NOUN[kind] ?? 'animation';
+const authoredOutput = (kind) => AUTHORED_OUTPUT[kind] ?? '<svg> element';
 
 /**
  * Cap on the previous drawing fed back on a fix pass: a runaway scene must not
@@ -3619,8 +3710,8 @@ const VISUAL_PREV_SPEC_CAP = 16000;
 export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '', readerNote = '', theme = '' } = {}) {
     const system = VISUAL_SPECIALIST_SYSTEM[kind];
     if (!system) throw new Error(`No specialist prompt for visual kind "${kind}".`);
-    const what = kind === 'p5' ? 'sketch' : 'animation';
-    let user = `Scene brief:\n${String(brief).trim()}\n\nBuild the ${what} now. Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+    const what = authoredNoun(kind);
+    let user = `Scene brief:\n${String(brief).trim()}\n\nBuild the ${what} now. Output only the ${authoredOutput(kind)}.`;
     if (readerNote) {
         // A PERSON said what was wrong with the previous drawing of this brief.
         // Their words go to the drawer along with the previous drawing: a
@@ -3634,7 +3725,7 @@ export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '',
             : '';
         user = `Scene brief:\n${String(brief).trim()}\n\nA reader looked at the previous ${what} of this brief and said:\n"""\n${String(readerNote).slice(0, 2000)}\n"""\n\n${readerColourNote(theme)}${prev}\n\n${previousSpec
             ? 'Revise that drawing: make the change the reader asks for, keep everything they did not mention exactly as it is, then re-check every rule against the result. If the previous drawing is beyond saving, rebuild it cleanly from the brief, honouring their note.'
-            : 'Build the drawing from the brief, honouring their note.'} Output only the ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+            : 'Build the drawing from the brief, honouring their note.'} Output only the ${authoredOutput(kind)}.`;
         return { system, user };
     }
     if (error) {
@@ -3643,7 +3734,7 @@ export function visualAuthorPrompt(kind, brief, { error = '', previousSpec = '',
                 ? previousSpec.slice(0, VISUAL_PREV_SPEC_CAP) + '\n…(truncated)…'
                 : previousSpec}`
             : '';
-        user = `Scene brief:\n${String(brief).trim()}\n\nA previous attempt FAILED with this error:\n${error}${prev}\n\nOutput only the corrected ${kind === 'p5' ? 'sketch' : '<svg> element'}.`;
+        user = `Scene brief:\n${String(brief).trim()}\n\nA previous attempt FAILED with this error:\n${error}${prev}\n\nOutput only the corrected ${authoredOutput(kind)}.`;
     }
     return { system, user };
 }
@@ -3680,6 +3771,16 @@ export function finalizeAuthoredSpec(kind, raw) {
         }
         if (!/\b(background|clear)\s*\(/.test(text)) {
             throw new Error('draw() never clears the canvas — call background(r, g, b) as the FIRST line of draw(), or every frame smears on top of the last.');
+        }
+        return text;
+    }
+
+    if (kind === 'scene3d') {
+        if (/^\s*</.test(text) || /<script[\s>]/i.test(text)) {
+            throw new Error('the output is HTML. Return only the JavaScript that builds the scene with the toolkit (sphere(), label(), views() and the rest): no HTML, no <script> tag.');
+        }
+        if (!isSceneCode(text)) {
+            throw new Error('the output does not build a scene. Return JavaScript that calls the toolkit: shapes such as sphere(), box() or rod(), a label() for each named part, title() and views().');
         }
         return text;
     }
@@ -4064,13 +4165,30 @@ function curriculumLanguageRule(lang) {
 // ---- how big a created course is (server/courseSize.js) ----------------------------
 // The phase plan judges the size; every later call is told its own range and
 // the code keeps at most the top of it (creationStages.js).
-const sizeOf = (size) => COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
+// `size` is a size's name, or its ranges already cut to a date (courseTime.js).
+const sizeOf = (size) => (typeof size === 'object' && size) || COURSE_SIZES[size] || COURSE_SIZES[DEFAULT_COURSE_SIZE];
 
-const SIZE_LINES = {
-    small: `- "small": one chapter or one topic of a subject, one unit of an exam, a single method or skill: ${rangeText(COURSE_SIZES.small.phases)} phases;`,
-    standard: `- "standard": several connected topics, about a term's worth of study: ${rangeText(COURSE_SIZES.standard.phases)} phases;`,
-    full: `- "full": a whole subject, a complete syllabus or a long book: ${rangeText(COURSE_SIZES.full.phases)} phases.`,
+const SIZE_MEANS = {
+    small: 'one chapter or one topic of a subject, one unit of an exam, a single method or skill',
+    standard: "several connected topics, about a term's worth of study",
+    full: 'a whole subject, a complete syllabus or a long book',
 };
+/** The sizes offered, a line each, with the phases each may have by the course's date. */
+const sizeLines = (sizes, time) => sizes.map((size, i) =>
+    `- "${size}": ${SIZE_MEANS[size]}: ${rangeText(phasesWithin(size, time))} phases${i === sizes.length - 1 ? '.' : ';'}`).join('\n');
+const phasesWithin = (size, time) => (time ? rangesWithin(size, time.fit) : COURSE_SIZES[size]).phases;
+
+/**
+ * The course has a date: how much room there is, and what to do with too
+ * little or too much of it. '' without one, so a course with no date sends the
+ * prompts it always sent. `fewest`: the fewest topics this course can have,
+ * which stands even when the date leaves room for less; `picked`: because the
+ * learner chose the size; `phases`: false for a short course, which has none.
+ */
+function timeRule(time, { fewest = 0, picked = false, phases = true } = {}) {
+    if (!time) return '';
+    return `TIME: the learner needs this by ${time.deadline}. They start on ${time.from} and study ${time.studyDays.length} days a week: ${time.days} study days, room for about ${time.fit} topics in the WHOLE course${phases ? ', every phase together' : ''}. Fit the course in that room: teach what matters most for the goal first and leave out what there is no room for. The room is a limit, not a target: a small request stays small however far off the date is.${fewest > time.fit ? ` ${picked ? 'The learner asked for this size all the same: keep' : 'Keep'} every count at its fewest.` : ''}\n`;
+}
 const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. Background the learner needs first is a short review inside the first phase, never a phase of its own, unless the description says they lack it. No two phases teach the same thing: a later phase USES what an earlier one taught and moves on.
 `;
 
@@ -4079,29 +4197,33 @@ const PHASE_SCOPE_RULE = `Teach what was asked for and leave out what was not. B
  * SIZE_CHOICES): with Auto the plan judges among all three sizes; Medium is
  * the learner's and fixes the count; Long ('full') leaves the plan standard or full.
  * The size key it must put in "size" goes with it, for the format line.
+ * `time` (courseTime.js): the course has a date, so only sizes that fit before
+ * it are offered, with their phases cut to it.
  */
-export function courseSizeRule(choice) {
+export function courseSizeRule(choice, time = null) {
     if (choice === 'short') {
         return {
             keys: 'small',
-            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(COURSE_SIZES.small.phases)} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for the smallest course: write ${rangeText(phasesWithin('small', time))} phases, and put "small" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('small')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'medium') {
         return {
             keys: 'medium',
-            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(COURSE_SIZES.medium.phases)} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${PHASE_SCOPE_RULE}`,
+            rule: `SIZE: the learner asked for a medium course, smaller than a whole subject: write ${rangeText(phasesWithin('medium', time))} phases, and put "medium" in "size". Cover the core of what was asked for in that room.\n${timeRule(time, { fewest: topicRange('medium')[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
     if (choice === 'full') {
+        const sizes = sizesFor(choice, time);
         return {
-            keys: 'standard or full',
-            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+            keys: sizes.join(' or '),
+            rule: `SIZE: the learner asked for a long course. Judge how much the subject needs, from the name, the description and the notes above, and put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0], picked: true })}${PHASE_SCOPE_RULE}`,
         };
     }
+    const sizes = sizesFor('auto', time);
     return {
-        keys: 'small, standard or full',
-        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${SIZE_LINES.small}\n${SIZE_LINES.standard}\n${SIZE_LINES.full}\n${PHASE_SCOPE_RULE}`,
+        keys: sizes.join(', ').replace(/, (\w+)$/, ' or $1'),
+        rule: `SIZE: first judge how much the learner asked for, from the name, the description and the notes above, and size the course to that, never larger. Put your judgement in "size":\n${sizeLines(sizes, time)}\n${timeRule(time, { fewest: topicRange(sizes[0])[0] })}${PHASE_SCOPE_RULE}`,
     };
 }
 
@@ -4778,7 +4900,7 @@ CHANGING A SETTING: when the learner asks you to change one of the settings belo
 [[set:KEY:VALUE]]
 The keys you may set, and ONLY these:
 - theme — light | dark | system  (the mode; system follows the computer's own light or dark setting)
-- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, cream, sepia, black, oled, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "Warm"/"sepia" is a cream page and "black"/"OLED" a true-black one — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for cream, dark for black).
+- theme_tint — what colour the page itself is, which is SEPARATE from the mode: a colour name (none, warm, black, sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal) or a #RRGGBB hex. "warm" is a cream page and "black" a true-black one ("cream" and "sepia" are warm, "OLED" is black) — each is a TINT, so asked for either, set this and set \`theme\` to the mode that goes with it (light for warm, dark for black), and call the colour by the name you set.
 - accent_color — a colour name (sky, blue, indigo, violet, purple, fuchsia, pink, rose, red, orange, amber, green, emerald, teal, ink, paper) or a #RRGGBB hex
 - ui_scale — a whole percent from 80 to 160 (how large the whole interface is; "bigger text" means raising this)
 - ui_language — the language of the app's own buttons and labels: a code (en, ar, de, es, fa, fr, hi, id, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi, zh), the language's own name (Nederlands, العربية) or its English name (Dutch, Arabic), or auto to follow the browser. This changes the INTERFACE only — it does not translate the learner's courses, their notes or their cards.
@@ -5465,9 +5587,10 @@ Rules:
     // or '' for both — so a creation without files sends the prompts with no
     // files block at all.
     // `sizeChoice` is the learner's pick in the New course form (courseSize.js
-    // SIZE_CHOICES); 'auto' or none leaves the size to the plan.
-    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto' } = {}) => {
-        const sizeRule = courseSizeRule(sizeChoice);
+    // SIZE_CHOICES); 'auto' or none leaves the size to the plan. `time` is what
+    // the course's date leaves (courseTime.js), null without one.
+    generate_categories: (projectName, projectDescription, thinkingContext, projectSummary, { lang = null, sources = null, sizeChoice = 'auto', time = null } = {}) => {
+        const sizeRule = courseSizeRule(sizeChoice, time);
         return {
         system: `Create the top-level categories (phases) for a learning project.\nCRITICAL: Output ONLY a JSON object with a "size" and a "categories" array.\nGenerate chronological learning phases that align with the strategic planning notes above.\n${sizeRule.rule}${GOAL_SCOPE_RULE}Format:\n{\n  "size": "<${sizeRule.keys}>",\n  "categories": [\n    { "title": "Phase 1: Foundations", "description": "What this covers" }\n  ]\n}\n${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `PROJECT CONTEXT:\n  Project Name: ${projectName}\n  Description: ${projectDescription}\n  Your previous thoughts: ${thinkingContext}\n  Summary: ${projectSummary}${sources?.user || ''}`
@@ -5503,6 +5626,34 @@ List ONLY the topics learned by sight; {"topics": []} when none is.`,
 TOPICS:
 ${topics.map((t, i) => `${i + 1}. ${String(t.title || '').replace(/\s+/g, ' ').trim().slice(0, 200)}${t.description ? ` — ${String(t.description).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`).join('\n')}`,
     }),
+    // Marks on a lesson photo (server/photoMarks.js): a model that sees the
+    // photo points at the parts its "look at" line names. One picture call:
+    // the words go beside the photo. Nothing here names a subject; the
+    // subject and what to look at come last, after the instructions.
+    photo_marks: (subject, shows, lang = null) => `You mark a photo for a lesson, but only where the learner needs the help. Most photos need no mark: a mark covers part of the photo, so it must be worth it.
+First give "subject": the box that just holds the whole SUBJECT in this photo.
+Then look at the parts named in LOOK AT, and at no others (with no LOOK AT, the parts that tell the SUBJECT apart from things like it). Copy the words LOOK AT names each part with into its "words", exactly as they stand there. For each of at most 3 of them, "needed" is true only when a learner who has read its name would still have trouble finding it: it is small, thin, faint, half hidden, easy to take for another part, or lost in a busy photo. "needed" is false when the part is plain to see: it is large, stands out, or the photo is a close view of it. Give each part one mark:
+- "box": a rectangle fitted closely around a part with clear edges;
+- "circle": an oval fitted closely around a small or rounded part;
+- "arrow": for a thin or tiny part (a line, a tip, a spot, a mark on a surface): give only the point on the part that the arrow touches; the app draws the arrow to it.
+Give each mark "from": the side ("left", "right", "top" or "bottom") a straight arrow to the part would come from so that it crosses the least of the SUBJECT, and never its face or another part named here.
+Positions are in thousandths of the photo: x from its left edge (0) to its right edge (1000), y from its top edge (0) to its bottom edge (1000).
+Each "label" names its part in one to four words, as the learner should read it on the photo: never a sentence, never the SUBJECT's own name. Two marks never point at the same part.
+Mark only what you can see clearly in this photo: leave out a part that is hidden, cut off or too small to see, and give no marks at all when the photo does not show the SUBJECT.${lang ? `\n${languageLine(lang)}` : ''}
+CRITICAL: Output ONLY a JSON object: {"subject": {"left": 90, "top": 60, "right": 880, "bottom": 940}, "marks": [{"words": "...", "kind": "box", "left": 120, "top": 80, "right": 260, "bottom": 200, "label": "...", "from": "left", "needed": false}, {"words": "...", "kind": "arrow", "x": 610, "y": 420, "label": "...", "from": "right", "needed": true}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}${String(shows || '').trim() ? `\nLOOK AT: ${String(shows).replace(/\s+/g, ' ').trim().slice(0, 300)}` : ''}`,
+    // The second look at those marks, drawn on the photo, each numbered in its
+    // own colour (server/photoMarks.js drawMarked). A mark with no plain true
+    // is not kept.
+    photo_mark_check: (subject, marks) => `You check marks drawn on a photo for a lesson, before a learner sees them. Each mark is drawn in its own colour with its number on a disc beside it: a box or an oval drawn around a part, or an arrow whose point touches a part. MARKS says what each one should point at.
+For each mark, look at what is inside its box or oval, or right under its arrow's point, and decide whether it is the part its words name on this SUBJECT.
+"ok" is true only when the mark is on that part, so a learner reading its words looks at the right place. It is false when the mark sits on something else, on empty background or beside the part, cuts most of the part off, or covers so much more than the part that a learner could not tell which part is meant.
+CRITICAL: Output ONLY a JSON object with one entry for every mark: {"marks": [{"mark": 1, "ok": true}, {"mark": 2, "ok": false}]}
+
+SUBJECT: ${String(subject || '').replace(/\s+/g, ' ').trim().slice(0, 160)}
+MARKS:
+${marks.map((m, i) => `${i + 1}. ${m.colour} ${m.shape}: ${String(m.label || '').replace(/\s+/g, ' ').trim().slice(0, 80)}`).join('\n')}`,
     // Pick, for each example, the archive's candidate that is a clear photo of
     // exactly that thing. Candidates are numbered; the answer names numbers
     // only, and anything else in it is ignored (server/topicPhotos.js).
@@ -5523,8 +5674,8 @@ ${e.candidates.length ? e.candidates.map((c, k) => `  ${k + 1}. ${c.label}`).joi
     // nothing in the prompt says where that came from.
     // `goal`: what the learner wrote they want from it (the New course
     // window's Goal), when they wrote anything.
-    short_course: (title, { topics = 4, proposed = [], fromTopic = false, lang = null, sources = null, goal = '' } = {}) => ({
-        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates, learned in a few sittings.
+    short_course: (title, { topics = 4, proposed = [], fromTopic = false, lang = null, sources = null, goal = '', time = null } = {}) => ({
+        system: `You plan a SHORT COURSE: one level of topics, no phases and no dates${time ? ' in it' : ''}, learned in a few sittings.
 CRITICAL: Output ONLY a JSON object:
 { "name": "...", "description": "...", "topics": [ { "title": "...", "description": "..." } ] }
 Rules:
@@ -5534,7 +5685,7 @@ Rules:
 4. "name" names the course after what it teaches, in a few words. "description" is one or two sentences: what the learner can do after it.
 5. ${fromTopic ? 'There is no source material: write the topics from what the subject itself needs. Name no video, channel, website or author.' : 'Teach the subject of the source, not the source: never "In this video" or "the article says".'}
 ${String(goal || '').trim() ? '6. Choose and order the topics for the learner\'s GOAL.\n' : ''}${String(goal || '').trim() ? '7' : '6'}. ${comparisonTopicRule(proposed.length > 0)}
-${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
+${timeRule(time, { fewest: SHORT_TOPICS[0], phases: false })}${DESCRIPTION_PROMISE_RULE}${DESCRIPTION_MATH_RULE}${curriculumLanguageRule(lang)}${sources?.system || ''}`,
         user: `${fromTopic ? 'SUBJECT' : 'SOURCE TITLE'}: ${String(title || '').replace(/\s+/g, ' ').trim().slice(0, 300)}${String(goal || '').trim() ? `\nGOAL: ${String(goal).replace(/\s+/g, ' ').trim().slice(0, 600)}` : ''}${proposed.length ? `\n\nPROPOSED TOPICS:\n${proposed.map((t, i) => `${i + 1}. ${String(t).replace(/\s+/g, ' ').trim().slice(0, 200)}`).join('\n')}\n\n` : ''}${sources?.user || ''}`,
     }),
     generate_sub_elements: (projectName, projectSummary, projectDescription, categoryTitle, categoryDescription, allElements, elementTitle, elementDescription, { lang = null, sources = null, size = null, earlier = null } = {}) => ({
@@ -5606,7 +5757,7 @@ Rules:
         system: `Summarize this learning project in a few sentences (~40 words). Make it clear what it will be about, what's inside, and what the user will learn. Stay inside what the name and description ask for: name no skill or area they did not ask for.${creationProseRule(lang)}`,
         user: `Project Name: ${name}\nDescription: ${description || 'No description provided. Write your own based on the name.'}${sources || ''}`
     }),
-    project_thinking: (projectName, projectDescription, { lang = null, sources = '' } = {}) => ({
+    project_thinking: (projectName, projectDescription, { lang = null, sources = '', time = null } = {}) => ({
         system: `Write out your thoughts and plan the project creation ahead.${creationProseRule(lang)}`,
         user: `You are about to create a structured learning project called "${projectName}".
 ${projectDescription ? `The user described it as: "${projectDescription}"` : ''}
@@ -5617,7 +5768,7 @@ Cover, briefly:
 2. The knowledge domains that scope needs, and the order they should come in.
 3. The tricky parts — ambiguous scope, prerequisites, common misconceptions.
 4. Your strategy for splitting this into phases.
-
+${time ? `\n${timeRule(time)}` : ''}
 Do not repeat this prompt. Write in first person, dense and analytical — notes, not an essay. This is your scratchpad before you begin building.${sources || ''}`
     })
 };

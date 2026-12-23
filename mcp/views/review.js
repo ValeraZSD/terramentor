@@ -141,12 +141,15 @@
         ];
     }
 
+    /** The view's language for Intl, in the Western digits every {{count}} uses (Persian would bring its own). */
+    const intlTag = () => `${document.documentElement.lang || 'en'}-u-nu-latn`;
+
     /** "2 months" under a rating, "in 9 minutes" in a sentence: the app's own words (src/utils/comesBack.ts), in the view's language. */
     function gapInWords({ n, unit }) {
-        return new Intl.NumberFormat(document.documentElement.lang || 'en', { style: 'unit', unit: unit.slice(0, -1), unitDisplay: 'long' }).format(n);
+        return new Intl.NumberFormat(intlTag(), { style: 'unit', unit: unit.slice(0, -1), unitDisplay: 'long' }).format(n);
     }
     function comesBackIn({ n, unit }) {
-        return new Intl.RelativeTimeFormat(document.documentElement.lang || 'en', { numeric: 'always' }).format(n, unit);
+        return new Intl.RelativeTimeFormat(intlTag(), { numeric: 'always' }).format(n, unit);
     }
 
     function doneScreen(v) {

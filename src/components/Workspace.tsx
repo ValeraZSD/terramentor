@@ -7,13 +7,13 @@ import DetailPanel from './DetailPanel';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
-import FeedView from './feed/FeedView';
+import FeedScreen from './feed/FeedScreen';
 import DeckStudy from './deck/DeckStudy';
 import PaceIndicator from './PaceIndicator';
-import { LABEL as VERDICT_LABEL, VerdictDot } from './plan/verdict';
+import { LABEL as VERDICT_LABEL, VerdictDot, dotOf } from './plan/verdict';
 import MockExamView from './mockExam/MockExamView';
 import PhotoPractice from './PhotoPractice';
-import { LayoutGrid, CalendarClock, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
+import { LayoutGrid, CalendarDays, BarChart3, Library, Layers, Menu, BookOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { countsInCards, treeIsOneRow } from '../utils/projectShape';
 import { outlineShape } from '../utils/outlineShape';
@@ -238,13 +238,16 @@ export default function Workspace() {
     const barRef = useRef<HTMLDivElement | null>(null);
     const scheduleBtnRef = useRef<HTMLButtonElement | null>(null);
     const paceGhostRef = useRef<HTMLDivElement | null>(null);
-    // null until the row is first measured: the Dashboard says the verdict
-    // itself only once it is KNOWN not to fit here, so a wide screen never
-    // flashes a second copy while the header measures.
+    // null until the row is first measured.
     const [paceFull, setPaceFull] = useState<boolean | null>(null);
-    // Where the pill does not fit, the verdict rides on the plan button.
-    // A phone has no pill at all, whatever the wide row last measured.
-    const dotVerdict = (phoneNav || !paceFull) && verdict && verdict.band !== 'no_date' ? verdict : null;
+    // The Dashboard says the verdict itself, beside the next step
+    // (`CourseStanding`); the row says it on the other views, and where a
+    // topic's panel stands in the Dashboard's place.
+    const dashboardSays = workspaceView === 'dashboard' && !cardsOnly && fit.center;
+    const paceShown = paceFull === true && !dashboardSays;
+    // Where the pill is not shown, a date that will be missed is a dot on the
+    // plan button. A phone has no pill, whatever the wide row last measured.
+    const dotVerdict = phoneNav || (!paceShown && !dashboardSays) ? dotOf(verdict) : null;
     const tabKeys = viewTabs.map(t => t.key).join();
     // On a phone the drawer serves a deck only: its sections are listed
     // nowhere else, while a course's topics are its Outline view.
@@ -317,7 +320,7 @@ export default function Workspace() {
                 The Outline view is the list of topics, so the drawer is drawn
                 only for a deck, whose sections have no other list. */}
             {phoneNav && !examFocus && (
-                <div className="relative flex items-stretch gap-1 px-2 py-1 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
+                <div className="relative flex items-stretch gap-1 px-2 py-1 border-b border-line bg-surface">
                     <div ref={rowGhostRef} aria-hidden="true" className="absolute inset-x-2 top-0 flex gap-1 overflow-hidden invisible pointer-events-none">
                         {phoneDrawer && <span className="w-11 shrink-0" />}
                         <span className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${viewTabs.length}, minmax(0, 1fr))` }}>
@@ -355,12 +358,12 @@ export default function Workspace() {
                                     onClick={() => setWorkspaceView(tab.key)}
                                     className={`flex min-w-0 flex-col items-center justify-center gap-0.5 min-h-12 px-0.5 py-1 rounded-lg transition-colors ${FOCUS_RING} ${on
                                         ? 'bg-accent/10 text-accent-fg'
-                                        : 'text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700'}`}
+                                        : 'text-secondary can-hover:hover:bg-fill'}`}
                                 >
                                     <span className="relative flex">
                                         <Icon className="w-5 h-5" aria-hidden="true" />
                                         {tab.key === 'dashboard' && dueFlashcardCount > 0 && (
-                                            <span className="absolute -top-1.5 start-3.5 px-1 py-0.5 leading-none text-3xs font-bold rounded-full bg-amber-600 text-white">
+                                            <span className="absolute -top-1.5 start-3.5 px-1 py-0.5 leading-none text-3xs font-bold rounded-full bg-amber-600 text-on-accent">
                                                 {dueFlashcardCount}
                                             </span>
                                         )}
@@ -370,16 +373,16 @@ export default function Workspace() {
                             );
                         })}
                     </nav>
-                    <span aria-hidden="true" className="w-px my-2 bg-slate-200 dark:bg-slate-700" />
+                    <span aria-hidden="true" className="my-2 border-s border-line" />
                     <button
                         type="button"
                         data-tab=""
                         onClick={() => setShowScheduleModal(true, currentProjectId)}
                         title={dotVerdict ? tr(VERDICT_LABEL[dotVerdict.band]) : undefined}
-                        className={`flex min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 min-h-12 px-2 py-1 rounded-lg text-slate-600 dark:text-slate-300 can-hover:hover:bg-slate-100 dark:can-hover:hover:bg-slate-700 ${FOCUS_RING}`}
+                        className={`flex min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 min-h-12 px-2 py-1 rounded-lg text-secondary can-hover:hover:bg-fill ${FOCUS_RING}`}
                     >
                         <span className="relative flex">
-                            <CalendarClock className="w-5 h-5" aria-hidden="true" />
+                            <CalendarDays className="w-5 h-5" aria-hidden="true" />
                             {dotVerdict && <VerdictDot verdict={dotVerdict} />}
                         </span>
                         <PhoneRowName name={planName} shown={rowWords} className="text-center text-xs font-medium leading-tight whitespace-nowrap" />
@@ -402,7 +405,7 @@ export default function Workspace() {
                 a second line rather than taking the rail's width. Nothing
                 changes at the default scale, where it all still fits on one
                 row. */}
-            <div ref={barRef} className={`relative ${examFocus || phoneNav ? 'hidden' : 'flex'} flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800`}>
+            <div ref={barRef} className={`relative ${examFocus || phoneNav ? 'hidden' : 'flex'} flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-line bg-surface`}>
                 {/* The full pace pill's measure (see `fit` above): laid out
                     at its own width, never seen, and nothing in it focuses. */}
                 <div ref={paceGhostRef} aria-hidden="true" className="invisible absolute start-0 top-0 w-max pointer-events-none">
@@ -432,7 +435,7 @@ export default function Workspace() {
                                 onClick={() => setWorkspaceView(tab.key)}
                                 className={`relative flex items-center gap-1.5 shrink-0 px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${tabView === tab.key
                                     ? 'bg-accent/10 text-accent-fg'
-                                    : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    : 'text-muted hover:bg-fill'
                                     }`}
                             >
                                 <Icon className="w-4 h-4" />
@@ -458,8 +461,8 @@ export default function Workspace() {
                                     project may show it. */}
                                 {isDashboardTab && dueFlashcardCount > 0 && (
                                     <span className={`ms-0.5 px-1.5 py-0.5 leading-none text-3xs font-bold rounded-full ${tabView === 'dashboard'
-                                        ? 'bg-accent text-white'
-                                        : 'bg-amber-600 text-white'
+                                        ? 'bg-accent text-on-accent'
+                                        : 'bg-amber-600 text-on-accent'
                                         }`}>
                                         {dueFlashcardCount}
                                     </span>
@@ -470,20 +473,17 @@ export default function Workspace() {
                 </nav>
 
                 <div className="flex items-center gap-3 shrink-0">
-                    <PaceIndicator full={paceFull === true} />
+                    <PaceIndicator full={paceShown} />
 
                     <Button
                         ref={scheduleBtnRef}
                         size="sm"
                         onClick={() => setShowScheduleModal(true, currentProjectId)}
-                        // A project with nothing being taught is not urged to
-                        // pick a deadline. It can have one (a language exam in
-                        // December is a real date), but a pile of cards has no
-                        // end to schedule towards, so the accent-filled "you
-                        // have not done this yet" treatment is a nudge in the
-                        // wrong direction.
-                        variant={hasSchedule || cardsOnly || topicsOnly || studyIsPrimary ? 'quiet' : 'primary'}
-                        icon={<CalendarClock className="w-4 h-4" aria-hidden="true" />}
+                        // Never the accent: the page's one primary is the next
+                        // step (Start Studying), and a course can be studied
+                        // without a date.
+                        variant={hasSchedule || cardsOnly || topicsOnly || studyIsPrimary ? 'quiet' : 'neutral'}
+                        icon={<CalendarDays className="w-4 h-4" aria-hidden="true" />}
                         className="relative shrink-0"
                         title={dotVerdict ? tr(VERDICT_LABEL[dotVerdict.band]) : undefined}
                     >
@@ -507,7 +507,7 @@ export default function Workspace() {
                 {isMobile && !studyView && !examFocus && !nothingToNavigate && !noPhoneDrawer && (
                     <>
                         <div
-                            className={`fixed inset-0 bg-black/50 z-30 transition-opacity ${navDrawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+                            className={`fixed inset-0 bg-scrim z-30 transition-opacity ${navDrawerOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
                             onClick={() => setNavDrawerOpen(false)}
                             aria-hidden="true"
                         />
@@ -521,7 +521,7 @@ export default function Workspace() {
                             // The sidebar's own surface behind the strips it is
                             // padded clear of (status bar, home indicator, the
                             // left corners held sideways).
-                            className={`fixed inset-y-0 start-0 z-40 w-[85vw] max-w-xs safe-pt-0 safe-pb-0 safe-ps-0 bg-white dark:bg-slate-800 outline-none transition-[transform,box-shadow] duration-300 ${navDrawerOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full rtl:translate-x-full'}`}
+                            className={`fixed inset-y-0 start-0 z-40 w-[85vw] max-w-xs safe-pt-0 safe-pb-0 safe-ps-0 bg-surface outline-none transition-[transform,box-shadow] duration-300 ${navDrawerOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full rtl:translate-x-full'}`}
                         >
                             <Sidebar isDrawer />
                         </div>
@@ -533,8 +533,8 @@ export default function Workspace() {
                     a dashboard helps nobody. Kept mounted, so its React state
                     (loaded data, open sections) survives; a scroll position
                     inside it does not, as with any display:none box. */}
-                <div data-workspace-center="" className={`flex-1 ${fit.center ? 'flex' : 'hidden'} flex-col overflow-hidden bg-slate-100 dark:bg-slate-900 min-w-0`}>
-                    {workspaceView === 'dashboard' && (cardsOnly ? <DeckDashboard /> : <StudyDashboard paceInHeader={!phoneNav && paceFull !== false} />)}
+                <div data-workspace-center="" className={`flex-1 ${fit.center ? 'flex' : 'hidden'} flex-col overflow-hidden bg-canvas min-w-0`}>
+                    {workspaceView === 'dashboard' && (cardsOnly ? <DeckDashboard /> : <StudyDashboard />)}
                     {workspaceView === 'tree' && <NodeTree />}
                     {workspaceView === 'vault' && <VaultProjectView />}
                     {workspaceView === 'exam' && currentProjectId != null && <MockExamView key={currentProjectId} projectId={currentProjectId} />}
@@ -546,7 +546,7 @@ export default function Workspace() {
                         the keys or undo. */}
                     {workspaceView === 'study' && (cardsOnly && currentProjectId != null
                         ? <DeckStudy projectId={currentProjectId} nodeId={studyNodeId} />
-                        : <FeedView studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
+                        : <FeedScreen studyNodeId={studyNodeId} studyProjectId={studyNodeId == null ? currentProjectId : null} />)}
                 </div>
 
                 {/* Detail panel: resizable aside on desktop, full-screen overlay on
@@ -555,13 +555,20 @@ export default function Workspace() {
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
                     isMobile ? (
-                        <div className="fixed inset-0 z-40 safe-p-0 flex flex-col bg-white dark:bg-slate-800">
+                        // It ends above the task bar, which then has the
+                        // home indicator's strip under it (`TaskDock`), and
+                        // stacks over the bar at rest, so a dialog opened in
+                        // here covers it.
+                        <div
+                            className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
+                            style={{ bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }}
+                        >
                             <DetailPanel />
                         </div>
                     ) : (
                         <aside
                             ref={panelRef}
-                            className={`bg-white dark:bg-slate-800 ${fit.center ? 'border-s border-slate-200 dark:border-slate-700' : ''} flex flex-col shrink-0 overflow-hidden relative`}
+                            className={`bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
                             style={{ width: fit.panel }}
                         >
                             {/* Only while there is width to trade with the

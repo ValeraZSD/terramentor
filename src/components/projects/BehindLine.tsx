@@ -56,7 +56,7 @@ export function BehindLine({ items, onRescheduled, className }: {
             <Explain
                 summary={(
                     <span className="inline-flex items-center gap-1.5">
-                        <TrendingDown className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+                        <TrendingDown className="w-4 h-4 shrink-0 text-warning" aria-hidden="true" />
                         {t("{{count}} courses are behind schedule", { count: items.length })}
                     </span>
                 )}
@@ -71,7 +71,7 @@ export function BehindLine({ items, onRescheduled, className }: {
                         const pillId = `${idBase}-${project.id}-pill`, lineId = `${idBase}-${project.id}-line`;
                         const describedBy = [verdict && pillId, line && lineId].filter(Boolean).join(' ') || undefined;
                         return (
-                            <li key={project.id} className="py-1 border-t border-slate-200 dark:border-slate-700 first:border-t-0">
+                            <li key={project.id} className="py-1 border-t border-line first:border-t-0">
                                 <button
                                     type="button"
                                     data-row="behind"
@@ -83,14 +83,14 @@ export function BehindLine({ items, onRescheduled, className }: {
                                     {/* Up to two lines: this list's job is to name the
                                         courses, and one line on a phone cut every name. */}
                                     <span className="flex items-start gap-2 min-w-0">
-                                        <bdi className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-slate-800 dark:text-slate-100" title={project.name}>{project.name}</bdi>
+                                        <bdi className="min-w-0 flex-1 line-clamp-2 break-words font-medium leading-snug text-strong" title={project.name}>{project.name}</bdi>
                                         {verdict && <VerdictPill verdict={verdict} t={t} id={pillId} />}
                                     </span>
-                                    {line && <span id={lineId} className="text-pretty text-sm text-slate-500 dark:text-slate-400">{line}</span>}
+                                    {line && <span id={lineId} className="text-pretty text-sm text-muted">{line}</span>}
                                 </button>
                                 {drift && (
                                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-1">
-                                        <span className="text-pretty text-sm text-slate-500 dark:text-slate-400">{t("Some topics are planned outside the course's dates.")}</span>
+                                        <span className="text-pretty text-sm text-muted">{t("Some topics are planned outside the course's dates.")}</span>
                                         <Button
                                             variant="neutral"
                                             size="sm"

@@ -6,7 +6,10 @@
 import db, { NOW_ISO } from '../database.js';
 import { clearProjectSetting } from '../projectSettings.js';
 import { PROJECT_SETTING_PREFIXES } from '../settingsSchema.js';
-import { clearStoredOpenDates, daysBetween, isScheduleDate, lockedDeadlineError, MAX_SCHEDULE_DAYS, readStudyDays } from '../scheduling.js';
+import { clearStoredOpenDates, daysBetween, isScheduleDate, lockedDeadlineError, MAX_SCHEDULE_DAYS, readStudyDays, scheduleWindowError } from '../scheduling.js';
+import { newCourseTime } from '../pace.js';
+import { windowOf } from '../courseTime.js';
+import { studyToday } from '../studyDay.js';
 import { invalidateProjectLanguage, isSupportedLanguage } from '../language.js';
 import { logActivity } from '../activityLog.js';
 import { loadProjectSummaries } from '../projectSummary.js';
@@ -65,12 +68,18 @@ app.get('/api/projects/:id', (req, res) => {
 });
 
 app.post('/api/projects', (req, res) => {
-    const { name, description, color, icon, content_language } = req.body;
+    const { name, description, color, icon, content_language, deadline } = req.body;
     const fieldError = projectFieldError({ name: name ?? null, description, color, icon });
     if (fieldError) return res.status(400).json(fieldError);
+    // A date makes the course a dated one from today, on the learner's own
+    // study week; its plan then spreads whatever topics it is given.
+    if (deadline) {
+        const windowError = scheduleWindowError(studyToday(), deadline);
+        if (windowError) return res.status(400).json(keyed(windowError));
+    }
     const lang = isSupportedLanguage(content_language) ? (content_language || '') : '';
-    const result = db.prepare('INSERT INTO projects (name, description, color, icon, position, content_language) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(name, description || '', color || '#3B82F6', icon || 'folder', nextProjectPosition(), lang);
+    const result = db.prepare('INSERT INTO projects (name, description, color, icon, position, content_language, start_date, deadline, study_days) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(name, description || '', color || '#3B82F6', icon || 'folder', nextProjectPosition(), lang, ...windowOf(newCourseTime(deadline)));
     const project = db.prepare('SELECT * FROM live_projects projects WHERE id = ?').get(result.lastInsertRowid);
     // The id, not the name: the name is the learner's.
     logActivity({ area: 'project', event: 'project.created', projectId: project.id });
