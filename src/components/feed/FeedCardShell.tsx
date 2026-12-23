@@ -11,6 +11,8 @@ interface Props {
     nodeTitle?: string | null;
     /** Small line under the project name, e.g. "Part 2 of 3 · Derivatives". */
     subtitle?: ReactNode;
+    /** The small line runs the card's full width, under the badge too. */
+    wideSubtitle?: boolean;
     /** Chip rendered at the top-right (e.g. "Overdue", "New card"). */
     badge?: ReactNode;
     done?: boolean;
@@ -25,7 +27,7 @@ interface Props {
  * check and let the reader scroll on.
  */
 const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
-    { projectColor, projectName: courseName, nodeTitle, subtitle, badge, done = false, onOpenNode, children }, ref,
+    { projectColor, projectName: courseName, nodeTitle, subtitle, wideSubtitle = false, badge, done = false, onOpenNode, children }, ref,
 ) {
     const { t } = useTranslation();
     const projectName = useCourseLine(courseName);
@@ -37,6 +39,10 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
     // class and turns the rail grey in dark mode.
     const accent = useAccentVars(projectColor);
     const accentStyle = accent && { ...accent, borderInlineStartColor: 'rgb(var(--accent-rgb))' } as CSSProperties;
+
+    const line = subtitle && (
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
+    );
 
     return (
         // An article, not a section: a named section is a landmark, and the
@@ -55,7 +61,7 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                     // line. Too wide, the badge takes a row of its own; the rows
                     // stack in reverse (cross-end is then the top) so it sits
                     // over the title at the end, where the flag always is.
-                    <div className="flex flex-wrap-reverse items-end justify-between gap-x-3 gap-y-1 mb-3">
+                    <div className={`flex flex-wrap-reverse items-end justify-between gap-x-3 gap-y-1${wideSubtitle ? '' : ' mb-3'}`}>
                         <div className="min-w-0 flex-[1_1_12rem]">
                             {projectName && (
                                 <p className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
@@ -77,9 +83,7 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                                     </Heading>
                                 )
                             )}
-                            {subtitle && (
-                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>
-                            )}
+                            {!wideSubtitle && line}
                         </div>
                         {/* Left out when empty: its gap would still keep the
                             title (and a flag floated in it) off the card's edge. */}
@@ -91,6 +95,9 @@ const FeedCardShell = forwardRef<HTMLElement, Props>(function FeedCardShell(
                         )}
                     </div>
                 )}
+                {/* Above the badge where a control floated in the line reaches
+                    up into its row: under it, that part took no press. */}
+                {wideSubtitle && <div className="relative mb-3">{line}</div>}
                 {children}
             </div>
         </article>
