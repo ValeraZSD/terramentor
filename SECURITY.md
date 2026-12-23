@@ -1671,8 +1671,8 @@ config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
-7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
-→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing; a chart's `$schema` reaches it,
+so this one was reachable), `postcss-selector-parser` 6.1.5 → 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
 `@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
