@@ -520,6 +520,11 @@ if (!M.ConnectionLine || !M.reach) {
                 await back(P);
                 await gone(P, 'i');
                 check('…nor is it counted in later', told(counts, [1]), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('j', 'check')); });
+                await back(P);
+                await gone(P, 'j');
+                check('…nor is one said that follows other answers', told(counts, [1]), JSON.stringify(counts));
             }
             {
                 const P = opened({}), counts = await sent(P);
@@ -532,6 +537,15 @@ if (!M.ConnectionLine || !M.reach) {
                 await back(P);
                 await act(async () => { await P.writeAnswer({ ...f, refused: 'Not that card.' }); });
                 check('one of two sent, the other refused, the connection lost between: the one that is there is said', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('k', 'rating')); });
+                await back(P);
+                await away(P);
+                await gone(P, 'k');
+                check('taken back with the connection lost again: it was not sent, and nothing says so', told(counts, []), JSON.stringify(counts));
             }
             {
                 const P = opened({ courses: [] }), counts = await sent(P);

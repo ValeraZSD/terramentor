@@ -1541,7 +1541,9 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('…and so is a new course; there is no order to change', same(await newCourse(), [true]) && !await reorder(), [await newCourse(), await reorder()]);
     await p.press('Finished');
     c.check('a finished one that is not here is counted and greyed too', await until(async () => greyed(await card(done))), await cards());
-    c.check('…after the one that is here', same(await order(ended, done), [0, 1]), await cards());
+    // Another scenario may have finished one too: the one here is first, whatever follows.
+    const finished = await order(ended, done);
+    c.check('…after the one that is here', finished[0] === 0 && finished[1] > 0, await cards());
     const kept = await p.tab.run(onCard.menu, ended.name);
     await p.tab.run(onCard.shut);
     c.check('…whose menu has what works', same(kept, ['Remove download']), kept);
