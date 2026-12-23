@@ -205,7 +205,8 @@ export function createTalkSession({
         ...topic, turns, passages: passages.filter(p => p.n <= first.length || p.n > passages.length - FOUND_KEPT),
     });
     const isPassage = (/** @type {number} */ n) => passages.some(p => p.n === n);
-    const tidy = (/** @type {string} */ s) => s.replace(/\s+/g, ' ').trim();
+    // A pause to think comes written at both of its ends ("I think... ...the oxygen"): one is enough.
+    const tidy = (/** @type {string} */ s) => s.replace(/(?:\.{3}|…)(?:\s*(?:\.{3}|…))+/g, '…').replace(/\s+/g, ' ').trim();
 
     /** The learner's words so far stop in the middle of a sentence. */
     const isHalf = () => { const words = tidy(asked); return words !== '' && misses < HOLD_MISSES && !FINISHED.test(words); };

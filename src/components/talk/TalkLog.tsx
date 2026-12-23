@@ -6,6 +6,9 @@ import { useTalk } from './talk';
 /** A sentence that is whole as it stands: an ellipsis after its full stop would read as a slip. */
 const ENDED = /[.?!…。！？।؟]["'”’»)]*$/;
 
+/** A pause to think comes written at both of its ends, as `tidy` in server/talk/session.js has it. */
+const onePause = (text: string) => text.replace(/(?:\.{3}|…)(?:\s*(?:\.{3}|…))+/g, '…').trim();
+
 /** The learner's words, as the assistant's log draws a question; still being said, they end in an ellipsis. */
 function Mine({ text, open = false }: { text: string; open?: boolean }) {
     const { t } = useTranslation();
@@ -50,7 +53,7 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
     return (
         <div data-talk-log="" className="space-y-4">
             {waiting.map(turn => (turn.role === 'user' ? <Mine key={turn.key} text={turn.text} /> : <Tutors key={turn.key} text={turn.text} />))}
-            {heard.trim() && <Mine open text={heard.trim()} />}
+            {heard.trim() && <Mine open text={onePause(heard)} />}
             {looking !== null && (
                 <p className="flex items-center gap-2 text-sm text-secondary">
                     <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -58,7 +61,7 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
                 </p>
             )}
             {said.trim() && <Tutors text={said.trim()} />}
-            {next.trim() && <Mine open text={next.trim()} />}
+            {next.trim() && <Mine open text={onePause(next)} />}
         </div>
     );
 }

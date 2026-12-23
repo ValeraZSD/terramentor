@@ -265,6 +265,11 @@ try {
             words(t) === 'L:If there was no water, then I think... um … the oxygen would stop. | T:Right.' && t.sounds() === 1 && t.ended === null, words(t));
 
         t = await half();
+        heard(t.f, 'If there was no water, then I think...'); heard(t.f, ' ... the oxygen would stop.');
+        speaks(t.f, 'Right.'); t.f.emit({ type: 'turn' });
+        ok('a pause written at both of its ends is kept as one', words(t).startsWith('L:If there was no water, then I think… the oxygen would stop.'), words(t));
+
+        t = await half();
         heard(t.f, 'It is green because'); t.f.emit({ type: 'tool', id: 'h1', name: 'show_source', args: { sources: [1] } });
         speaks(t.f, 'Go ahead.'); t.f.emit({ type: 'turn' });
         heard(t.f, ' it reflects green.');
