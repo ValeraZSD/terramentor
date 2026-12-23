@@ -97,6 +97,10 @@ a course, and on its card, the accent is that course's colour (`Layout` and
 accent has no variable of its own: `ring-focus` reads `--accent-rgb` where it
 is drawn, and a variable declared on `:root` would have kept the app's colour.
 
+Marks drawn on a photo are the one thing no theme changes: the photo is the
+same in all of them. They take `--photo-mark` (the yellow line), `--photo-mark-dark`
+(its rim and the label's chip) and `--photo-mark-text`, set once in `index.css`.
+
 The gate measures, in all 68 themes (2 modes x 17 tints x "More contrast"):
 every text tier on each background it is drawn on, each status colour on
 `canvas`, `surface` and `field`, and danger, warning and success on their own

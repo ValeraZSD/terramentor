@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import {
     MessageSquare, BookOpen, ListChecks, ShieldCheck, Image as ImageIcon, Tag, Plus,
 } from 'lucide-react';
@@ -206,7 +207,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
     // One connection and nothing chosen: one line and a button.
     if (!opened && !anyChosen && conns.length < 2) {
         return (
-            <section className="mb-section">
+            <section id={settingTargetId('job-models')} className="mb-section">
                 <SectionHeader title={tr("Which model does each job")}>
                     {tr("Every job uses the main model.")}
                 </SectionHeader>
@@ -359,7 +360,7 @@ export default function JobModelsSection({ active }: { active: boolean }) {
 
     const backupList = drafts[backupsName] ?? [];
     return (
-        <section className="mb-section">
+        <section id={settingTargetId('job-models')} className="mb-section">
             <SectionHeader title={tr("Which model does each job")}>
                 {tr("A job uses the main model unless you give it its own. Its own list is tried in order: the next model only when the one before it fails.")}
             </SectionHeader>

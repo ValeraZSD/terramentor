@@ -32,7 +32,7 @@ export type LiveProblem =
     | { kind: 'server'; text: string; reason?: string } | null;
 
 export interface LiveLine { who: 'teacher' | 'learner'; text: string; open: boolean }
-export interface LiveSummary { liveMs: number; notes: string[]; why: string; error: string | null }
+export interface LiveSummary { liveMs: number; notes: string[]; why: string; usd: number; error: string | null }
 
 /** The helper's window list as the page has it: the last list stays while a new one is asked for. */
 export interface LiveWindowList {
@@ -194,7 +194,8 @@ export function useLiveTeacher() {
     const readAtRef = useRef(0);
     readAtRef.current = readAt;
     const statusRef = useRef<LiveStatus | null>(null);
-    statusRef.current = status;
+    // Committed status only: whether a start offers the window list follows the screen.
+    useEffect(() => { statusRef.current = status; }, [status]);
     const chosenRef = useRef<string | null>(null);
     chosenRef.current = chosen;
     /** The microphone sends nothing while this is true. */
@@ -361,7 +362,7 @@ export function useLiveTeacher() {
         void api.liveControl(id, 'end').catch(() => { });
         const s = sessionRef.current;
         const sinceRead = phaseRef.current === 'live' ? Date.now() - readAtRef.current : 0;
-        finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone' });
+        finish(id, { liveMs: (s?.liveMs ?? 0) + sinceRead, notes: s?.notes ?? [], why: 'page-gone', usd: s?.usd ?? 0 });
     }, [finish]);
 
     /** The state events' handler, for answers taken as events are (defined below it). */
@@ -437,7 +438,7 @@ export function useLiveTeacher() {
             case 'note': setSession(prev => (prev ? { ...prev, notes: [...prev.notes, e.text] } : prev)); return;
             case 'error': lastError.current = e.kind; return;
             case 'ended':
-                finish(id, { liveMs: e.summary.liveMs, notes: e.summary.notes, why: e.summary.why });
+                finish(id, { liveMs: e.summary.liveMs, notes: e.summary.notes, why: e.summary.why, usd: e.summary.usd ?? 0 });
                 return;
         }
     }, [addMark, closeLines, dropMark, finish, play, say, show, silence, takeState]);
@@ -757,6 +758,9 @@ export function useLiveTeacher() {
         setProblem(null);
         const resuming = phaseRef.current === 'share-stopped' && idRef.current;
         const desktop = resuming ? sessionRef.current?.mode === 'window' : !!statusRef.current?.helper;
+        // What the notice on screen said when Start was pressed: this press's render drew it, and
+        // nothing that lands during the awaits below changes what the start sends.
+        const recordShown = status?.record === 'on';
         const pick = desktop && !resuming ? chosenRef.current : null;
         if (desktop && !resuming && !pick) return;
         const gen = ++startGen.current;
@@ -790,7 +794,7 @@ export function useLiveTeacher() {
             if (!resuming || !id) {
                 setLines([]); setSummary(null); lastError.current = null;
                 const look = { theme: isDarkTheme(theme) ? 'dark' as const : 'light' as const, accent, dir: i18n.dir() === 'rtl' ? 'rtl' as const : 'ltr' as const };
-                const s = await api.liveStart(level, pick ? { window: pick, labels: stripLabels(t), look } : undefined);
+                const s = await api.liveStart(level, recordShown,pick ? { window: pick, labels: stripLabels(t), look } : undefined);
                 opened = id = s.id;
                 if (cancelled()) throw stopped;
                 idRef.current = id;
@@ -859,7 +863,7 @@ export function useLiveTeacher() {
             if (resuming) await refresh();
             else show('ready');
         }
-    }, [accent, askPause, capture, captureMic, claim, follow, i18n, level, refresh, releaseLock, show, stopMedia, t, takeState, theme, wire]);
+    }, [accent, askPause, capture, captureMic, claim, follow, i18n, level, refresh, releaseLock, show, status, stopMedia, t, takeState, theme, wire]);
 
     const pause = useCallback(async () => {
         const id = idRef.current;
@@ -908,7 +912,7 @@ export function useLiveTeacher() {
         if (!id) return;
         try {
             const s = await api.liveControl(id, 'end');
-            finish(id, { liveMs: s.liveMs, notes: s.notes, why: s.why });
+            finish(id, { liveMs: s.liveMs, notes: s.notes, why: s.why, usd: s.usd ?? 0 });
         } catch { lost(id); }
     }, [finish, lost, stopMedia]);
 

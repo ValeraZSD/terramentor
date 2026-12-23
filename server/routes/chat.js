@@ -114,6 +114,7 @@ app.post('/api/ai/assistant/stream', (req, res) => {
                     conversationId, message: String(message), page, attachments,
                     untyped: untypedSpans(String(message), req.body.untyped, req.body.picked === true),
                     emit, signal, timeZone: req.body.timeZone,
+                    acceptLanguage: req.headers['accept-language'],
                 });
             } finally {
                 if (!known) dropIfEmpty(conversationId);

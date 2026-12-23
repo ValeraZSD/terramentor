@@ -11,7 +11,9 @@ import WebSettings from './settings/WebSettings';
 import DevicesSettings from './settings/DevicesSettings';
 import LibrarySettings from './settings/LibrarySettings';
 import AISettings from './settings/AISettings';
-import { SETTINGS_SECTIONS, sectionOf, isRenamedSection, TWO_PANE_REM, type SettingsSection } from './settings/sections';
+import SyncSettings from './settings/SyncSettings';
+import { SETTINGS_SECTIONS, sectionOf, sectionShown, isRenamedSection, TWO_PANE_REM, type SettingsSection } from './settings/sections';
+import { useSyncState } from '../hooks/useSyncState';
 import { parseSettingsHash, revealSetting } from '../utils/settingTarget';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
@@ -25,7 +27,7 @@ import { useAppBack } from '../utils/appBack';
  * Two shapes, chosen by Settings' OWN width (`TWO_PANE_REM`), the way every
  * phone and tablet settings app does it:
  *  - narrow (a phone, a narrow window): one pane at a time. `/settings` is a
- *    list of the seven sections; a row opens its section as a page of its own,
+ *    list of the sections; a row opens its section as a page of its own,
  *    a history entry, so the phone's back returns to the list. On a section
  *    the header's back arrow goes UP to the list (`useAppBack`), even when a
  *    link elsewhere in the app opened it.
@@ -50,7 +52,13 @@ export default function Settings() {
     const narrow = width > 0 && width < TWO_PANE_REM * rootPx;
 
     const { tab, target } = parseSettingsHash(location.hash);
-    const chosen = sectionOf(tab);
+    // "Account & sync" is offered only where this copy can connect. A link to
+    // it is followed while that is not known yet, so it does not open General
+    // first and then jump.
+    const sync = useSyncState();
+    const sections = SETTINGS_SECTIONS.filter(s => sectionShown(s.id, sync));
+    const named = sectionOf(tab);
+    const chosen = named && (sectionShown(named, sync) || (named === 'sync' && sync === null)) ? named : null;
     // What the content area shows: the chosen section, else General beside the
     // rail, else (narrow, nothing chosen) the list and no section.
     const shown: SettingsSection | null = chosen ?? (narrow ? null : 'general');
@@ -91,14 +99,19 @@ export default function Settings() {
     // hash, so the same link followed twice flashes twice and an address typed
     // into the bar is followed too. The target then leaves the
     // address: a reload is a visit to the section, not a second arrival.
+    // The wait for a row outlives that rewrite (it is the same section), and
+    // ends when the reader leaves the section or Settings.
+    const stopReveal = useRef<() => void>(() => {});
     useEffect(() => {
         if (!target || !chosen || isRenamedSection(tab)) return;
         const raf = requestAnimationFrame(() => {
-            revealSetting(target, scrollerRef.current);
+            stopReveal.current();
+            stopReveal.current = revealSetting(target, scrollerRef.current);
             navigate(`/settings#${chosen}`, { replace: true, state: location.state });
         });
         return () => cancelAnimationFrame(raf);
     }, [location.key, location.hash]);  // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => () => stopReveal.current(), [shown]);
 
     // Read once here and handed to the sections that start from it.
     const snapshot = useSettingsSnapshot();
@@ -154,7 +167,7 @@ export default function Settings() {
                         !current && (
                             <nav ref={listRef} aria-label={tr("Settings sections")}>
                                 <ListSection list className="mb-0">
-                                    {SETTINGS_SECTIONS.map(s => {
+                                    {sections.map(s => {
                                         const Icon = s.icon;
                                         return (
                                             <ListRow
@@ -174,7 +187,7 @@ export default function Settings() {
                     ) : (
                         // THE RAIL, beside the section; the open one is lit.
                         <nav aria-label={tr("Settings sections")} className="flex flex-col gap-1 w-48 shrink-0 sticky top-2">
-                            {SETTINGS_SECTIONS.map(s => {
+                            {sections.map(s => {
                                 const active = shown === s.id;
                                 const Icon = s.icon;
                                 return (
@@ -199,6 +212,7 @@ export default function Settings() {
 
                     <div className="flex-1 min-w-0">
                         <GeneralSettings active={shown === 'general'} />
+                        <SyncSettings active={shown === 'sync'} />
                         <AccessibilitySettings active={shown === 'accessibility'} />
                         <LearningSettings active={shown === 'learning'} snapshot={snapshot} />
                         <AISettings active={shown === 'ai'} snapshot={snapshot} />

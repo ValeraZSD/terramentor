@@ -138,6 +138,31 @@ different cases, covered with the other limits under "What is NOT protected".
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
     picked and its pop-ups).
+  - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
+    & sync → "Sync with my account"). It reaches one server: `https://learn.terramentor.com`, the
+    server named by `TERRAMENTOR_SYNC_MASTER`, or the address you type under "Use a server of
+    your own". That address must be `https`; plain `http` is
+    accepted only on this machine or with `TERRAMENTOR_SYNC_ALLOW_HTTP=1`. Connecting opens
+    that server's sign-in page in your browser and then sends it the one-time code, a PKCE
+    verifier, this library's device ID and the computer name you see in Settings; the server
+    answers with a key for this computer. The browser's way back
+    (`/api/sync-client/return`, which needs no sign-in and no same-origin header because the
+    browser arrives from the server's page) is accepted only from this computer and only with
+    the secret of the connection it started, so another device cannot finish it with an account
+    of its own. On Linux and macOS it must also come from a program of the account the app runs
+    under, since other accounts on the computer can read a browser's command line; inside WSL a
+    browser on Windows arrives through a relay that runs as root, which is accepted too.
+    While connected, the server receives the library's
+    changes (courses, cards, notes, progress and the library's own settings) and the stored files
+    they use, and sends back the changes and files made on your other devices, plus the
+    account label and storage used shown on the Sync screen. The key and the address live in
+    the credentials file (`server/secrets.js`), never in the library, and go only to that
+    address as a `Bearer` header. Every request goes through `localEndpointFetch`
+    (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
+    followed. **Turn off** stops all of it at once and asks the server to drop this computer's
+    key; when the server cannot be reached then, the key stays listed there until it is
+    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
   "Verifying the no-telemetry claim" below shows how to check it yourself.
@@ -278,7 +303,9 @@ different cases, covered with the other limits under "What is NOT protected".
     With a password set, saving or clearing the model key or a search key, adding a model
     connection, giving one a new key, address or region, removing one, starting the OpenRouter
     or ChatGPT sign-in, changing the model provider (`ai_provider`) or the model's, Ollama's or
-    SearXNG's address in the settings, and choosing the embeddings provider are refused until
+    SearXNG's address in the settings, choosing the embeddings provider, connecting this library
+    to a sync server, choosing which of two libraries to keep, and giving another computer a key
+    to this library are refused until
     that sign-in (or that API key) has typed the password within the last five minutes. The
     window belongs to the one sign-in that typed it and is not extended by use; a password
     change, **Sign out everywhere** or removing the password closes every window. Wrong
@@ -381,7 +408,7 @@ different cases, covered with the other limits under "What is NOT protected".
   `terramentor.db.pre-<version>.bak`, or a copy you took yourself) still hold the keys of their
   time: the app does not change them; the three it keeps itself are replaced by later snapshots
   over the next upgrades. If one has left your machine, revoke the keys it holds.
-- **Two ways in without the password** (`server/devices.js`), each holding a proof a stranger
+- **Three ways in without the password** (`server/devices.js`), each holding a proof a stranger
   on the network does not have:
   - A **connected device**: Settings shows a QR code holding a one-time code (24 random bytes,
     in the URL fragment so it reaches no log, ten minutes, one use, a new one retires the old,
@@ -404,6 +431,16 @@ different cases, covered with the other limits under "What is NOT protected".
     key cannot lock the owner's other devices out. On the plain-HTTP local-network path the
     key crosses the network in clear, like a password does, and like every cookie it is sent to any other
     site on the same host name whatever its port.
+  - A **computer that syncs with this library**: another Terramentor desktop connected to it from
+    this library's `/connect` page (a one-time code, ten minutes, bound to that computer by PKCE;
+    with a password set, the page takes the password again first, and with none, a machine that
+    only reached an app opened with `AUTH_ALLOW_OPEN_REMOTE` gets no code). The computer gets a
+    32-byte key, of which the library stores only the SHA-256. The key opens the sync routes
+    (`/api/sync/*`) and nothing else of the app, and only for the computer it was made for; there
+    it reads and writes the whole library and may replace it, after a backup is saved here. It is listed
+    with a Remove that ends it on its next request, and a changed password or **Sign out
+    everywhere** ends it too. It does not run out when unused: a laptop back after half a year
+    still holds its edits, so remove a computer you no longer have.
   - The **computer's own Tailscale account**, **only while no password is set**:
     `tailscale serve` strips any incoming `Tailscale-User-Login` and sets the real one (none for
     tagged devices or Funnel). The app believes it only on a request that arrived over loopback
@@ -1147,6 +1184,18 @@ you set it up and under every message box while it is on.
   and vault documents) and read one course in depth to answer questions about what you already
   have. That is a query against your own SQLite file: it opens no socket and is not part of
   anything above.
+- **The assistant can find a setting and say what it is set to** (`find_setting` and
+  `read_settings`, `server/settingsTools.js`). They read only the settings on a fixed list
+  (`server/settingsIndex.js`), never a password, an API key, a token, a pairing code or
+  anything in the credentials file: those settings are found and said to be private, never
+  read. A saved AI connection is read as its provider and model only (no key, account or
+  address), and a model name that looks like a key, or is not a plain name, is withheld. A
+  search engine's address is read only as set or not set, and sync only as on, off, or
+  not possible because other computers sync with this library. Free text such as your learner
+  profile is read as one line of at most 400 characters. Both only read; the
+  answer may carry a button that opens the setting, and changing it stays yours
+  (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails
+  if any comes out).
 - **Nothing the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,
@@ -1210,7 +1259,14 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  before it is kept (at most 24 a run). Marks on the photos (boxes, ovals, arrows naming the
+  parts to look at) are placed only when the vision job's model is one its server says sees
+  images (Ollama's own word, or an OpenAI-compatible catalogue such as OpenRouter's listing
+  image input): after the search, each photo not marked yet (at most 48 a run) is sent to that
+  model with what the photo shows, then sent again as a copy with the marks drawn on it, so a
+  second look keeps only the marks it confirms. Only the marks' shapes, positions and short
+  names are stored, with the names of the models that placed and checked them. A photo too
+  large to decode is never sent. In a lesson of several parts, before a part is written
   while photos have no part yet and more than one part could take them, the course's model is
   sent the topic's title, the parts' titles and focuses and what each of those photos shows
   (words only, no image), and answers which part shows each.
@@ -1259,12 +1315,28 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   the model and can echo text that was on the shared window, so a window built to steer the
   teacher can leave notes that keep steering it until the session ends. The notes are shown to
   you as they are written; the teacher stops being given them when the session ends.
-- **What is kept.** Nothing of the session is written to disk: the audio, the pictures, what was
-  said and the notes live in memory. The server drops them when the session ends; the page keeps
-  what was said and the notes in its memory until you start another session or leave the page,
-  and shows the notes on the session's summary. When the activity log is on, it records one line per session: how long it ran, its
-  live minutes, marks and turns, and why it ended (such as `learner` or `labs-off`), never the
-  audio, the pictures, the words or the notes.
+- **What is kept.** By default nothing of the session is written to disk: the audio, the
+  pictures, what was said and the notes live in memory. The server drops them when the session
+  ends; the page keeps what was said and the notes in its memory until you start another session
+  or leave the page, and shows the notes on the session's summary. Each session that went live
+  leaves one row of numbers in the library (`live_sessions`: when, how long, the help level, the
+  cost at Google's list prices, the counts of replies, marks and the like, and why it ended),
+  listed under Labs. When the activity log is on, it records one line per session: how long it
+  ran, its live minutes, the help level, how often you spoke, how many replies, marks, close-up
+  looks, notes and reconnects it had, the cost, and why it ended (such as `learner` or
+  `labs-off`), never the audio, the pictures, the words or the notes.
+- **The record, when you ask for one.** With "Keep a record of each session" on (Settings → AI &
+  Models → Labs, off by default), and only for a session started from a page that said so, the
+  server writes a record when the session ends, beside the library's database file
+  (`live-records/<library>/<session>/`): what you and the teacher said, as text, the teacher's marks and
+  notes, pauses and level changes, and the picture of the window the teacher had as each of its
+  replies began. Never the audio. The switch is read when the session ends: off at that moment, and no record of
+  that session is kept.
+  You open or delete a record from the session list under Labs; the oldest sessions past 400 go
+  with their records. The record of a session on a window (the desktop helper, below) is for this
+  computer only: the session list on another device leaves such a session out, and that device
+  cannot open, read the pictures of or delete its record. The activity log's one line about it
+  (above), when that log is on, shows on every device that is signed in to the app.
 - **Cost.** Gemini Live bills your key per token of audio and pictures; the session clock in the
   app is the live time it was connected.
 
@@ -1333,7 +1405,8 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **The pause key.** While a window is watched it holds Ctrl+Alt+Shift+P, which only pauses the
   session, from any program. When another program already holds that key, the strip shows none.
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
-  window title or the words on a window. Nothing of the window is written to disk.
+  window title or the words on a window. Nothing of the window is written to disk, unless you
+  turned on the session record above.
 
 ## The MCP server (an agent in another app)
 
@@ -1516,6 +1589,9 @@ about ten minutes:
    connection still being opened at that moment closes as soon as it opens). If the AI features
    above also use a Gemini key, they reach the same host: check the teacher with them pointed
    elsewhere.
+   With a desktop library connected under Settings → Account & sync, the app also reaches the
+   sync server it connected to (`learn.terramentor.com`, unless `TERRAMENTOR_SYNC_MASTER` or
+   "Use a server of your own" named another), and nothing after the one request **Turn off** sends.
 6. Optional, to check the update-check paragraph rather than believe it: turn "Check automatically"
    on. You should see exactly one connection, to `api.github.com`, and no others. Turn it off
    again and the connection should not recur.

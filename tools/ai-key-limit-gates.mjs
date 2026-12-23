@@ -220,7 +220,7 @@ try {
             check(`${name}: a job stopped by the limit says so`, /spending limit/i.test(cause), cause);
             check(`${name}: …and does not lead with Try again`, !retryMayHelp(inUse(status, body)));
         }
-        check('a plain 403 in use is still the key', /rejected the API key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
+        check('a plain 403 in use is still the key', /did not accept the API key/.test(plainCause({ message: 'failed (403): Forbidden', httpStatus: 403 })?.messageKey ?? ''));
 
         // An account with no credit left, as each provider says it: the chat
         // card once printed the request line and the JSON body for it.

@@ -79,7 +79,8 @@ export function deviceForToken(token) {
     // identifyRemoteAccess, still answers a rejection with "not let in").
     try { row = q().byHash.get(sha256(token)); }
     catch (e) { console.error('[devices] device lookup failed:', e.message); throw e; }
-    if (!row) return null;
+    // A computer's sync key opens the sync routes only (computerForKey), never the app.
+    if (!row || isComputer(row)) return null;
     const now = Date.now();
     const seen = Date.parse(row.last_seen_at || row.created_at);
     if (!Number.isFinite(seen) || now - seen > DEVICE_IDLE_MS) {
@@ -102,7 +103,47 @@ export function addDevice({ name, via }) {
 }
 
 export function listDevices() {
-    return q().list.all().map(r => ({ id: r.id, name: r.name, via: r.via, createdAt: r.created_at, lastSeenAt: r.last_seen_at }));
+    return q().list.all().map(r => ({
+        id: r.id, name: r.name, via: isComputer(r) ? 'sync' : r.via, createdAt: r.created_at, lastSeenAt: r.last_seen_at,
+    }));
+}
+
+// ---- computers that sync with this library (server/routes/sync.js) ----------
+//
+// A desktop app connected to this copy as its sync master keeps a key of its
+// own, stored here as a hash beside the phones', listed with Remove. Its `via`
+// names the computer's sync device (`sync:<device uuid>`), so connecting the
+// same computer again replaces its key instead of adding another. A computer's
+// key is good for the sync routes only, and a phone's cookie never for them.
+// No idle limit: a laptop back after half a year still holds its edits, and a
+// key that should go is removed here, or by a new password (removeDevicesExcept).
+
+const COMPUTER = 'sync:';
+const isComputer = (row) => typeof row?.via === 'string' && row.via.startsWith(COMPUTER);
+
+/** Record a computer's key, replacing any key the same computer had. Returns the key (never stored). */
+export function addComputer({ name, device }) {
+    const via = COMPUTER + device;
+    const token = crypto.randomBytes(32).toString('base64url');
+    const at = nowIso();
+    const id = db.transaction(() => {
+        db.prepare('DELETE FROM auth_devices WHERE via = ?').run(via);
+        return Number(q().insert.run(String(name || 'Computer').slice(0, 80), via, sha256(token), at, at).lastInsertRowid);
+    })();
+    return { id, key: token };
+}
+
+/** The computer a sync key belongs to, with its device id, or null. */
+export function computerForKey(key) {
+    if (!key || typeof key !== 'string' || key.length < 32 || key.length > 256) return null;
+    const row = q().byHash.get(sha256(key));
+    if (!isComputer(row)) return null;
+    const now = Date.now();
+    if (now - (lastTouched.get(row.id) || 0) > TOUCH_EVERY_MS) {
+        lastTouched.set(row.id, now);
+        try { q().touch.run(nowIso(), row.id); } catch { /* "last used" is a courtesy */ }
+    }
+    return { id: row.id, name: row.name, device: row.via.slice(COMPUTER.length) };
 }
 
 export function removeDevice(id) {

@@ -135,8 +135,8 @@
   "dark": 8
  },
  "src/components/GlobalFlashcardReview.tsx": {
-  "raw": 71,
-  "dark": 44,
+  "raw": 55,
+  "dark": 36,
   "hex": 1,
   "tiny": 4
  },
@@ -153,8 +153,8 @@
   "dark": 6
  },
  "src/components/Markdown.tsx": {
-  "raw": 60,
-  "dark": 31
+  "raw": 58,
+  "dark": 30
  },
  "src/components/MarkdownNotes.tsx": {
   "raw": 50,
@@ -162,8 +162,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 74,
-  "dark": 43
+  "raw": 72,
+  "dark": 42
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -700,7 +700,7 @@
   "hex": 2
  },
  "src/components/live/TeacherView.tsx": {
-  "raw": 91,
+  "raw": 90,
   "dark": 52
  },
  "src/components/mockExam/AddPaperDialog.tsx": {
@@ -795,8 +795,8 @@
   "dark": 18
  },
  "src/components/settings/LabsPanel.tsx": {
-  "raw": 6,
-  "dark": 4
+  "raw": 4,
+  "dark": 2
  },
  "src/components/settings/LearningSettings.tsx": {
   "raw": 18,
@@ -926,8 +926,8 @@
   "dark": 2
  },
  "src/components/visuals/VisualBlock.tsx": {
-  "raw": 64,
-  "dark": 35,
+  "raw": 60,
+  "dark": 33,
   "tiny": 2
  },
  "src/components/visuals/chartTitle.ts": {
