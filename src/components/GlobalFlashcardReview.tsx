@@ -17,7 +17,7 @@ import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
-import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { cardsAsRated, rateCard, stillWaiting, unrateCard, useDeletedMeanwhile, useRatingsWait, type GivenRating } from '../offline/ratings';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
@@ -384,12 +384,18 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // the queue tracks its position by INDEX, so removing an element mid-session
     // would silently renumber every card it has already seen.
     // Its own undo steps go with it: a step back to it would offer to restore a
-    // row that isn't there. The other cards' steps stay.
+    // row that isn't there. The other cards' steps stay. Once per card: one
+    // rated twice while the computer was away is refused twice.
+    const dropped = useRef(new Set<number>());
     const dropCard = useCallback((index: number) => {
+        const id = cards[index]?.id;
+        if (id === undefined || dropped.current.has(id)) return;
+        dropped.current.add(id);
         setRemoved(n => n + 1);
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
-    }, [queue]);
+    }, [queue, cards]);
+    useDeletedMeanwhile(saving || undoing || editing || moreOpen, (id) => dropCard(cards.findIndex(c => c.id === id)));
     const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
@@ -458,6 +464,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 // Deleted elsewhere since it was rated: nothing to give back.
                 dropCard(step.index);
                 addToast('info', t("Flashcard deleted"));
+                return;
+            }
+            // Reported since: once the report is undone it can be taken back,
+            // so the step stays.
+            if (e?.data?.conflict === 'reported') {
+                addToast('error', t("Couldn't undo that"), e.message);
                 return;
             }
             // The server will not take this one back, so the step leaves the
