@@ -14,7 +14,7 @@ import { noteCancelledRefusal } from './cancelledRefusal';
 import type { Cover, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -918,6 +918,17 @@ export interface CoverSet extends CoverSetEdit {
     cards: { id: number; n: number; name: string; reviews: number }[];
     /** The highest number the picture ever gave a part, removed ones included. */
     highest: number;
+}
+
+/** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPicture {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    /** The archive's name. */
+    source: string;
+    credit: PhotoCreditFields;
 }
 
 export const api = {
@@ -2246,7 +2257,7 @@ export const api = {
     // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
     createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit): Promise<CoverSet & { added: number }> => {
         const form = new FormData();
-        form.append('data', JSON.stringify(data));
+        form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
         form.append('picture', picture.blob, picture.name);
         const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
         if (!res.ok) {
@@ -2255,6 +2266,14 @@ export const api = {
             throw new Error(msg);
         }
         return res.json();
+    },
+    findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
+        request<{ pictures: FoundPicture[] }>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+    foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
+    foundPicture: async (id: string): Promise<Blob> => {
+        const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
+        if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
+        return res.blob();
     },
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>

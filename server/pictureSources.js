@@ -1,0 +1,216 @@
+// server/pictureSources.js — pictures a learner looks for, from the archives the app may ask.
+//
+// One interface, so a second archive is one more entry in `SOURCES` and nothing
+// else changes: the routes, the page and the credit line know only this file.
+//
+//   { id, name, host, search(words, ask), download(candidate, ask) }
+//
+// `search` answers candidates that are already allowed here: a free licence,
+// an author where the licence asks for one, a page to link to. A source that
+// cannot tell the licence of each picture has no place in the list.
+//
+// ## What leaves this computer
+//
+// The words in the search field, when the learner presses Search, and the
+// addresses of the pictures that came back. Nothing is asked for on its own.
+//
+// ## What is kept
+//
+// Nothing, until cards are made: a found picture waits in memory. The page
+// sends its credit back with the cards, and it is held to the archive's rules
+// again there (`checkedCredit`): the memory may be gone by then, and an hour of
+// covering is not lost for it.
+
+import { randomUUID } from 'node:crypto';
+import { downloadPhoto, licenceLink, searchCommons } from './topicPhotos.js';
+import { FREE_PHOTO_LICENCE, NOT_FREE } from './curriculumSchema.js';
+import { pictureCredit } from './pictureCovers.js';
+import { statusError } from './clientError.js';
+
+/**
+ * Commons for a learner's words. Its full search is often too busy to answer,
+ * its title lookup hardly ever is: the lookup answers then, and the full search
+ * is asked again only when no file's name starts with the words.
+ */
+async function searchTitlesToo(words, ask) {
+    const many = { ...ask, results: 20, shown: 20 };
+    try {
+        return await searchCommons(words, { ...many, patient: false });
+    } catch (err) {
+        if (err?.name !== 'ArchiveBusy') throw err;
+    }
+    const named = await searchCommons(titleWords(words), { ...many, titles: true });
+    return named.length ? named : searchCommons(words, many);
+}
+
+const commons = {
+    id: 'commons',
+    name: 'Wikimedia Commons',
+    host: 'commons.wikimedia.org',
+    // Diagrams come in many sizes of label; twenty asked leave about a dozen after the licence rules.
+    search: searchTitlesToo,
+    download: (candidate, ask) => downloadPhoto(candidate, { ...ask, onScreen: true }),
+};
+
+export const SOURCES = [commons];
+
+/** Pictures one search shows. */
+export const PICTURES_SHOWN = 12;
+const WORDS_MAX = 120;
+/** A found picture is kept in memory this long after it was last asked for. */
+const KEEP_MS = 60 * 60 * 1000;
+/** Downloaded pictures held at once; past it the oldest is let go, and asked for again when needed. */
+const HELD_BYTES = 64 * 1024 * 1024;
+
+const found = new Map();
+
+function sweep(now = Date.now()) {
+    let held = 0;
+    for (const [id, f] of [...found].reverse()) {
+        if (now - f.at > KEEP_MS) { found.delete(id); continue; }
+        held += f.file?.buf.length ?? 0;
+        if (held > HELD_BYTES) f.file = null;
+    }
+}
+
+/** The words as an archive is sent them: no search syntax, one line. */
+export function searchWords(raw) {
+    return String(raw ?? '')
+        .replace(/["*|<>[\]{}()~\\/^!?]/g, ' ')
+        .replace(/(?:(?<=^|[^\p{L}\p{N}])[a-z]+:(?=\S))+/giu, '')
+        .replace(/(^|\s)-+/g, '$1')
+        .replace(/\s+/g, ' ').trim()
+        .slice(0, WORDS_MAX);
+}
+
+/** The words a file's name would start with: "The heart diagram" to "heart diagram". */
+const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
+
+/** Languages by their English names and codes, as file names give them. */
+const LANGUAGES = new Map(('ar az be bg bn bs ca cs cy da de el en eo es et eu fa fi fr ga gl gu he hi hr hu hy id is it ja ka kk km kn ko '
+    + 'ku la lt lv mk ml mn mr ms nb ne nl nn no pa pl ps pt ro ru si sk sl sq sr sv sw ta te th tl tr uk ur uz vi zh').split(' ')
+    .map(code => [new Intl.DisplayNames(['en'], { type: 'language' }).of(code).toLowerCase(), code]));
+LANGUAGES.set('farsi', 'fa');
+const CODES = new Set(LANGUAGES.values());
+/** Three-letter codes that end a file name as an English word. */
+const WORDS = new Set(['arm', 'cat', 'man', 'men', 'min', 'new', 'sun']);
+const languageName = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
+const isLanguage = (code) => CODES.has(code) || (code.length === 3 && !WORDS.has(code) && !!languageName.of(code));
+
+/** "Heart diagram-de.svg" is `{ base: 'heart diagram', lang: 'de' }`: one drawing kept once per language. */
+export function languageOf(title) {
+    const name = String(title).replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ').trim();
+    const m = name.match(/^(.{3,}?)(?:[\s-]+|\s*\()([a-z]{2,3})(?:-[a-z]{2,4})?\)?$/);
+    return m && isLanguage(m[2]) ? { base: m[1].toLowerCase(), lang: m[2] } : { base: name.toLowerCase(), lang: null };
+}
+
+/**
+ * The search's order, with the pictures of less use after the others: one that
+ * says it has no labels has nothing to cover, one that moves cannot be covered,
+ * and one labelled in a language that is neither the course's nor English cannot
+ * be read. A word the learner typed counts against no picture.
+ */
+export function usefulFirst(list, words, language = 'en') {
+    const typed = new Set(words.toLowerCase().split(/\s+/));
+    const less = (c) => {
+        const { base, lang } = languageOf(c.title);
+        const said = base.split(/[^\p{L}]+/u).find(w => LANGUAGES.has(w) && !typed.has(w));
+        const inLang = lang ?? (said ? LANGUAGES.get(said) : null);
+        const bare = /\b(unlabell?ed|blank|no labels?|(without|no) (labels?|text)|textless)\b|\(clean\)/.test(base) && !/\b(unlabell?ed|blank|without|textless)\b/i.test(words);
+        return (bare || /\.gif$/i.test(c.title) ? 2 : 0) + (inLang && inLang !== language && inLang !== 'en' ? 1 : 0);
+    };
+    return list.map((c, i) => ({ c, i, less: less(c) })).sort((a, b) => a.less - b.less || a.i - b.i).map(x => x.c);
+}
+
+/**
+ * The same drawing in other languages is one picture: the course's language
+ * first, then English, then the one the search liked best. A drawing whose
+ * name states no language stands as itself.
+ */
+export function oneOfEach(list, language = 'en') {
+    const best = new Map();
+    const rank = (lang) => (lang === language ? 0 : lang === 'en' ? 1 : lang === null ? 2 : 3);
+    for (const c of list) {
+        const { base, lang } = languageOf(c.title);
+        const had = best.get(base);
+        if (!had) best.set(base, { c, lang });
+        else if (rank(lang) < rank(had.lang)) { had.c = c; had.lang = lang; }
+    }
+    return [...best.values()].map(x => x.c);
+}
+
+/** A file's name for the page, without its ending and the code of a language the learner reads anyway. */
+function nameOf(title, language) {
+    const name = String(title).replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ').trim();
+    const { base, lang } = languageOf(title);
+    return (lang && (lang === language || lang === 'en') ? name.slice(0, base.length) : name).slice(0, 120);
+}
+
+const creditOf = (c) => ({ author: c.author ?? null, licence: c.licence.name, licenceUrl: c.licence.url ?? null, sourceUrl: c.source });
+
+/** What the page is told of a found picture. */
+const shown = (id, f, language) => ({
+    id, name: nameOf(f.candidate.title, language), width: f.candidate.width, height: f.candidate.height,
+    source: f.source.name, credit: creditOf(f.candidate),
+});
+
+const ask = (signal) => ({ signal, stats: { requests: 0, waited: 0 } });
+
+/** The archive's trouble, not this server's: `expose` keeps the sentence, which a 5xx otherwise loses. */
+const archiveError = (status, key) => Object.assign(statusError(status, key), { expose: true });
+const settle = (err) => {
+    if (err?.name === 'AbortError') throw err;
+    if (err?.name === 'ArchiveBusy') throw archiveError(503, 'The picture archive is busy. Try again in a minute.');
+    throw archiveError(502, 'Could not reach the picture archive.');
+};
+
+/** Pictures for the learner's words, from every source, best first. Throws a sentence to show. */
+export async function findPictures(raw, { language = 'en', signal } = {}) {
+    const words = searchWords(raw);
+    if (!words) throw statusError(400, 'Type what the picture should show.');
+    sweep();
+    const lists = await Promise.allSettled(SOURCES.map(s => s.search(words, ask(signal)).then(list => list.map(c => ({ ...c, from: s })))));
+    const good = lists.filter(l => l.status === 'fulfilled').flatMap(l => l.value);
+    if (!good.length) {
+        const failed = lists.find(l => l.status === 'rejected');
+        if (failed) settle(failed.reason);
+    }
+    return usefulFirst(oneOfEach(good, language), words, language).slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
+        const id = randomUUID();
+        const f = { candidate, source: from, file: null, at: Date.now(), pending: null };
+        found.set(id, f);
+        return shown(id, f, language);
+    });
+}
+
+/** A found picture's file, asked for once however many wait for it; null when it is no longer known here. */
+export async function foundFile(id, { signal } = {}) {
+    const f = found.get(String(id));
+    if (!f) return null;
+    f.at = Date.now();
+    if (!f.file) {
+        // One page closing its picture must not end the download another waits for, so it keeps no signal.
+        f.pending ??= f.source.download(f.candidate, ask()).then(file => { f.file = file; sweep(); return file; }).finally(() => { f.pending = null; });
+        try { return await f.pending; } catch (err) { if (signal?.aborted) return null; settle(err); }
+    }
+    return f.file;
+}
+
+/**
+ * The credit of a found picture as a card keeps it: a free licence, its page on
+ * an archive the app asks, an author unless the licence needs none. Null for a
+ * picture of the learner's own; throws for a credit that breaks a rule.
+ */
+export function checkedCredit(raw) {
+    const credit = pictureCredit(raw);
+    if (!credit) return null;
+    const free = FREE_PHOTO_LICENCE.test(credit.licence ?? '') && !NOT_FREE.test((credit.licence ?? '').replace(/-/g, ' '));
+    const named = !!credit.author || /^(cc0|public domain)\b/i.test(credit.licence ?? '');
+    let host = null;
+    try { host = new URL(credit.sourceUrl).host; } catch { /* no page */ }
+    if (!free || !named || !SOURCES.some(s => s.host === host)) throw statusError(400, 'This picture cannot be used: its licence is not known.');
+    return { ...credit, licenceUrl: licenceLink(credit.licenceUrl) };
+}
+
+/** For the suite. */
+export const forgetFound = () => found.clear();

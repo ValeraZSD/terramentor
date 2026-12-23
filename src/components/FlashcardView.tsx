@@ -12,12 +12,14 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, requeueAt, isStaleUndo, isCardGone, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isCardGone, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
-import { RATING_ORDER } from './flashcards/ratingStyles';
+import { RATING_ORDER, RATING_STYLES } from './flashcards/ratingStyles';
+import { cx } from './ui/vocabulary';
 import { RatingButton } from './flashcards/RatingButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
@@ -171,17 +173,19 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             undoSnapshots.current.pop();
             queue.back();
         } catch (e: any) {
-            if (isStaleUndo(e)) {
+            const stays = whyRatingStays(e);
+            if (isCardGone(e)) {
+                // Deleted since it was rated, in another tab or on another
+                // device: nothing to give back, so the card leaves the run.
+                dropCard(step.index);
+                addToast('info', t("Flashcard deleted"), stays ? t(stays) : undefined);
+            } else if (stays) {
                 // Rated again since, in another tab or on another device: that
                 // rating stands and this one can no longer be taken back, so
                 // the step leaves the undo stack — the one before it still undoes.
                 undoSnapshots.current.pop();
                 queue.forgetLast();
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
-            } else if (isCardGone(e)) {
-                // Deleted elsewhere since it was rated: nothing to give back.
-                dropCard(step.index);
-                addToast('info', t("Flashcard deleted"));
+                addToast('error', t("Couldn't undo that"), t(stays));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
@@ -219,9 +223,13 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         onUndo: () => void handleUndo(),
     });
 
+    // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+    // One deleted on the way is counted neither as done nor in the number to do.
+    const total = flashcards.length - deleted;
+    const done = queue.reviewedCount - deleted;
+
     if (queue.isComplete) {
-        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
-        const reviewed = flashcards.length - deleted;
+        const reviewed = total;
         return (
             <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -274,8 +282,16 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                             {t("Undo")}
                         </Button>
                     )}
+                    {/* A card rated Again, Hard or Good can be due again within minutes: it is not
+                        counted yet, and without these words the press seemed to do nothing. */}
+                    {queue.pendingCount > 0 && (
+                        <span className={cx('flex items-center gap-1 rounded-md px-1.5 py-0.5 text-help font-medium', RATING_STYLES.again.tint, RATING_STYLES.again.color)}>
+                            <RATING_STYLES.again.icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            {t("{{count}} coming back", { count: queue.pendingCount })}
+                        </span>
+                    )}
                     <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("{{min}} of {{length}}", { min: Math.min(queue.reviewedCount + 1, flashcards.length), length: flashcards.length })}
+                        {t("{{min}} of {{length}}", { min: Math.min(done + 1, total), length: total })}
                     </span>
                 </div>
             </div>
@@ -283,7 +299,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             {/* Progress reflects cards actually reviewed, not the current card's
                 position — otherwise the bar reads as already-full before the
                 last card is rated. */}
-            <ProgressBar value={queue.reviewedCount} max={flashcards.length} decorative />
+            <ProgressBar value={done} max={total} decorative />
 
             {/* Card. CONTENT, not a button, as in the review session: a
                 button's children are read as one name, the card's own audio

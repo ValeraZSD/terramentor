@@ -1314,6 +1314,25 @@ The assistant can show a real photo in an answer when the look of something is t
   attachment is, to choose among them; a model that does not is told their names and
   descriptions only. Both go to your configured endpoint, like the rest of the conversation.
 
+## Pictures found for covered cards
+
+Cards can hide the parts of a picture and ask for them. The picture is your own file, or one you
+look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
+
+- **Only when you press Search.** The field starts with the topic's title; nothing is sent before
+  the press. No model writes the words or picks the picture.
+- **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. When the
+  archive's search is too busy to answer, the start of a file's name is looked up instead at the
+  same address, and the search is asked again only when that finds nothing. The pictures shown,
+  at most 12, are fetched one at a time without the pause a course's photos keep.
+- **What it sends.** The words in the field, with the archive's search operators taken out, at
+  most 120 characters, and your IP, as a browser would.
+- **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
+  itself. One you make cards of is stored in the library with its author, licence and source page,
+  each checked again when the cards are saved: a picture that is not free, or names no author where
+  its licence asks for one, makes no card.
+
 ## The screen teacher
 
 A Labs feature: a teacher that watches one window or tab you share, listens to you, talks back
@@ -1614,6 +1633,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   Pressing **Search** where you make cards from a picture reaches the same three hosts, for the
+   words in the field only.
    With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
    hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks

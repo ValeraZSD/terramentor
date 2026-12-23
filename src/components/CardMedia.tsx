@@ -8,7 +8,8 @@ import { api } from '../api';
 import { storedInfo as keptInfo, forgetStoredInfo } from '../utils/mediaDescriptions';
 import type { MediaInfo } from '../types';
 import { imageAltText, needsStoredDescription } from './cardImageAlt';
-import { PhotoOpener, creditedPicture, type PhotoCreditFields } from './TopicPhoto';
+import type { PhotoCreditFields } from '../types';
+import { PhotoOpener, creditedPicture } from './TopicPhoto';
 import { FOCUS_RING } from './ui/vocabulary';
 import { fitPictureHeight } from '../utils/fitPicture';
 
@@ -113,6 +114,9 @@ interface AudioEngine {
     stop: () => void;
 }
 
+/** The provider that is playing: several cards can be on one screen, and one sound plays at a time. */
+let sounding: { owner: object; stop: () => void } | null = null;
+
 const AudioCtx = createContext<AudioEngine | null>(null);
 
 /**
@@ -161,6 +165,7 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         refs.current.forEach(a => { if (a) { a.pause(); a.currentTime = 0; } });
         chaining.current = false;
         current.current = null;
+        if (sounding?.owner === refs) sounding = null;
         setPlaying(null);
     };
 
@@ -170,6 +175,8 @@ export function CardAudioProvider({ items: own, replay, autoPlay = false, lineOf
         if (!el) return;
         // One sound at a time: a clip silences a line the device was saying.
         stopSpeaking();
+        if (sounding && sounding.owner !== refs) sounding.stop();
+        sounding = { owner: refs, stop: stopAll };
         el.currentTime = 0;
         chaining.current = chain;
         current.current = i;
@@ -365,6 +372,7 @@ export function SpeakLineButton({ text, lang }: { text: string; lang: string }) 
     const press = () => {
         if (speaking) { stopSpeaking(); return; }
         engine?.stop();
+        sounding?.stop();
         speak(id, text, lang, rate);
     };
     return (
@@ -442,7 +450,7 @@ function MediaRegion({ media, size = 'feed', title, className = '' }: Props) {
  * itself. Keyed on the element: a flip can swap the <img> (the back's opener
  * wraps it), and the new one must be fitted, not the detached old one.
  */
-export function useFitInCard(img: HTMLImageElement | null, on: boolean) {
+function useFitInCard(img: HTMLImageElement | null, on: boolean) {
     useLayoutEffect(() => {
         const plate = img?.closest<HTMLElement>('[data-card-scroll]');
         if (!on || !img || !plate) return;

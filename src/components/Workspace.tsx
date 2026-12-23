@@ -554,35 +554,34 @@ export default function Workspace() {
                     DetailPanel's header carries both on every platform, so the phone
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
-                    isMobile ? (
-                        // It ends above the task bar, which then has the
-                        // home indicator's strip under it (`TaskDock`), and
-                        // stacks over the bar at rest, so a dialog opened in
-                        // here covers it.
-                        <div
-                            className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
-                            style={{ bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }}
-                        >
-                            <DetailPanel />
-                        </div>
-                    ) : (
-                        <aside
-                            ref={panelRef}
-                            className={`bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
-                            style={{ width: fit.panel }}
-                        >
-                            {/* Only while there is width to trade with the
-                                middle view: standing in its place, the panel
-                                already has the whole room. */}
-                            {fit.panelMax > PANEL_MIN && (
-                                <div
-                                    className="absolute top-0 start-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors z-10"
-                                    onMouseDown={handleMouseDown}
-                                />
-                            )}
-                            <DetailPanel />
-                        </aside>
-                    )
+                    // ONE element at every width: a phone turned on its side, or a
+                    // window dragged narrower, crosses the breakpoint, and a second
+                    // element would mount the panel anew, with the open tab, the
+                    // dialog over it and everything unsaved in them gone.
+                    <aside
+                        ref={panelRef}
+                        className={isMobile
+                            // It ends above the task bar, which then has the
+                            // home indicator's strip under it (`TaskDock`), and
+                            // stacks over the bar at rest, so a dialog opened in
+                            // here covers it.
+                            ? 'fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface'
+                            : `bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
+                        style={isMobile
+                            ? { bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }
+                            : { width: fit.panel }}
+                    >
+                        {/* Only while there is width to trade with the
+                            middle view: standing in its place, the panel
+                            already has the whole room. */}
+                        {!isMobile && fit.panelMax > PANEL_MIN && (
+                            <div
+                                className="absolute top-0 start-0 w-1 h-full cursor-col-resize hover:bg-accent transition-colors z-10"
+                                onMouseDown={handleMouseDown}
+                            />
+                        )}
+                        <DetailPanel />
+                    </aside>
                 )}
             </div>
         </div>

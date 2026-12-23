@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
-import { fitCover, MIN_DRAWN_PX, moveCover, nameFits, nameOfCover, type Box, type Cover } from '../../utils/covers';
+import { drawnBox, fitCover, moveCover, nameFits, nameOfCover, partOrder, type Box, type Cover } from '../../utils/covers';
 import { CoverShape } from './CoverLayer';
 
 const ZOOM_MAX = 6;
@@ -24,12 +24,12 @@ type Press =
  * move it, its corners to resize it. Two fingers (or Ctrl and the wheel) zoom,
  * so a small label on a phone can be covered exactly.
  *
- * Everything a drag does has a key and a button: "Add a cover" puts one in the
+ * Everything a drag does has a key and a button: "Add a box" puts one in the
  * middle of what is on screen, the arrow keys move the focused cover, with
  * Shift they resize it, Delete takes it off.
  *
  * A cover shows its part's name when it fits, else its number, the one its row
- * carries. The chosen one is see-through, to read the label it lies on.
+ * carries: its place in the list, not the number its card keeps for good. The chosen one is see-through, to read the label it lies on.
  */
 export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoose, onAdd, onStart, onShape, onRemove, onUndo, onName, className }: {
     src: string;
@@ -59,6 +59,8 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
     const [drawing, setDrawing] = useState<Box | null>(null);
     const press = useRef<Press | null>(null);
     const fingers = useRef(new Map<number, [number, number]>());
+    /** The place in `shapes` of a box made with a key, which takes the focus once it is drawn. */
+    const focusNew = useRef<number | null>(null);
     const pinch = useRef<{ gap: number; mid: [number, number]; was: View } | null>(null);
 
     useLayoutEffect(() => {
@@ -161,7 +163,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         if (!p || p.id !== e.pointerId) return;
         const [x, y] = at(e);
         if (p.does === 'pan') setView(settle({ ...p.was, x: p.was.x + e.clientX - p.px[0], y: p.was.y + e.clientY - p.px[1] }));
-        else if (p.does === 'draw') setDrawing([p.from[0], p.from[1], x, y]);
+        else if (p.does === 'draw') setDrawing(drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s));
         else if (p.does === 'move') {
             // A press on a cover chooses it; only a real drag moves it.
             if (!p.moved && Math.hypot(e.clientX - p.px[0], e.clientY - p.px[1]) < 4) return;
@@ -186,20 +188,25 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         setDrawing(null);
         if (e.type === 'pointercancel') return;
         const [x, y] = at(e);
-        if (Math.abs(e.clientX - p.px[0]) < MIN_DRAWN_PX || Math.abs(e.clientY - p.px[1]) < MIN_DRAWN_PX) { onChoose(null); return; }
-        const box = fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, [p.from[0], p.from[1], x, y]).at;
-        if (box[2] - box[0] < 0.005 || box[3] - box[1] < 0.005) return;
-        onAdd(box, p.mouse);
+        const box = drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s);
+        if (box) onAdd(box, p.mouse); else onChoose(null);
     };
 
-    const addInView = () => {
+    /** The button's box, about a word's size. A mouse goes on to its name; a key stays with the box, to move it. */
+    const addInView = (e: MouseEvent) => {
         const s = stage.current!.getBoundingClientRect();
         const [cx, cy] = at({ clientX: s.left + s.width / 2, clientY: s.top + s.height / 2 });
-        // About a label's size on the screen, whatever the zoom.
-        const hw = Math.min(0.45, 56 / (fw * view.s)), hh = Math.min(0.45, 16 / (fh * view.s));
+        const hw = Math.min(0.45, 40 / (fw * view.s)), hh = Math.min(0.45, 12 / (fh * view.s));
         const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
-        onAdd([x - hw, y - hh, x + hw, y + hh], false);
+        const byKey = e.detail === 0;
+        if (byKey) focusNew.current = shapes.length;
+        onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && matchMedia('(pointer: fine)').matches);
     };
+    useEffect(() => {
+        if (focusNew.current == null || !shapes[focusNew.current]) return;
+        frame.current?.querySelector<HTMLElement>(`[data-cover-at="${focusNew.current}"]`)?.focus();
+        focusNew.current = null;
+    }, [shapes]);
 
     const keys = (i: number) => (e: KeyboardEvent) => {
         const c = shapes[i];
@@ -215,7 +222,8 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
         else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onName(i); }
     };
 
-    const box = drawing && fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, drawing).at;
+    const box = drawing;
+    const order = partOrder(shapes);
     const pct = (v: number) => `${v * 100}%`;
     return (
         <div className={cx('flex min-h-0 min-w-0 flex-col', className)}>
@@ -248,7 +256,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                             const [x0, y0, x1, y1] = s.at;
                             const pw = (x1 - x0) * fw * view.s, ph = (y1 - y0) * fh * view.s;
                             const name = nameOfCover(shapes, s.n);
-                            const fits = !!name && nameFits(name, pw, ph);
+                            const fits = !!name && nameFits(name, pw, ph), number = order.get(s.n)!;
                             return (
                                 <div
                                     key={i}
@@ -256,17 +264,17 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                                     tabIndex={0}
                                     data-cover-at={i}
                                     aria-pressed={i === chosen}
-                                    aria-label={name ? t("Cover {{number}}: {{name}}", { number: s.n, name }) : t("Cover {{number}}", { number: s.n })}
+                                    aria-label={name ? t("Cover {{number}}: {{name}}", { number, name }) : t("Cover {{number}}", { number })}
                                     aria-describedby="cover-keys"
                                     onFocus={() => { if (!press.current) onChoose(i); }}
                                     onKeyDown={keys(i)}
                                     className={cx('absolute flex cursor-move items-center justify-center rounded', FOCUS_RING)}
                                     style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), transform: s.angle ? `rotate(${s.angle}deg)` : undefined }}
                                 >
-                                    {i !== chosen && ph >= 10 && (
-                                        <span dir="auto" className="flex max-h-full shrink-0 items-center justify-center overflow-hidden text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
+                                    {i !== chosen && ph >= 7 && (
+                                        <span dir="auto" className="flex shrink-0 items-center justify-center text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
                                             style={{ width: pw, transform: `scale(${1 / view.s})` }}>
-                                            {fits ? name : s.n}
+                                            {fits ? name : number}
                                         </span>
                                     )}
                                 </div>
@@ -291,7 +299,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
             </div>
             <p id="cover-keys" className="sr-only">{t("Arrow keys move the cover. Shift and an arrow key resize it. Delete removes it. Enter goes to its name.")}</p>
             <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2 [@media(max-height:30rem)]:py-1">
-                <Button size="sm" onClick={addInView} icon={<Plus className="h-4 w-4" />}>{t("Add a cover")}</Button>
+                <Button size="sm" onClick={addInView} icon={<Plus className="h-4 w-4" />}>{t("Add a box")}</Button>
                 <IconButton size="sm" onClick={onUndo} disabled={!canUndo} label={t("Undo")} icon={<Undo2 className="h-4 w-4" />} />
                 <span className="flex-1" />
                 <IconButton size="sm" onClick={() => zoomAbout(view.s / 1.5, 0, 0)} disabled={view.s <= 1} label={t("Zoom out")} icon={<ZoomOut className="h-4 w-4" />} />

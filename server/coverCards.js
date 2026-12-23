@@ -11,7 +11,7 @@
 
 import { randomUUID } from 'node:crypto';
 import db from './database.js';
-import { softDelete } from './softDelete.js';
+import { now, softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
 import { cardEdited } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
@@ -182,25 +182,26 @@ export function updateCoverSet(cardId, body) {
                 if (own(was?.shapes ?? []) !== own(shapes)) cardEdited(card.id);
             }
         }
-        for (const card of live.values()) removed += softDelete('flashcards', card.id) ? 1 : 0;
+        const at = now();
+        for (const card of live.values()) removed += softDelete('flashcards', card.id, { at }) ? 1 : 0;
     })();
     const left = cardsOfSet(set, projectId)[0];
     return { ...readCoverSet(left.id), added, removed };
 }
 
 /**
- * A card of a picture came back from Recently deleted: the picture's cards hold
- * one drawing again. Without this the others would show the returned part
- * uncovered, and it would show parts taken away since.
+ * Cards of a picture came back from Recently deleted: the picture's cards hold
+ * one drawing again. Without this the others would show the returned parts
+ * uncovered, and those would show parts taken away since.
  */
-export function rejoinCoverSet(cardId) {
-    const back = readCoverSet(cardId);
-    const others = back ? cardsOfSet(back.set, back.projectId).filter(c => c.id !== back.cardId) : [];
-    // The others hold the drawing as last saved; only the returned card knows its own part.
-    const drawing = others.map(c => parseCovers(c.covers)).find(Boolean);
+export function rejoinCoverSet(cardIds) {
+    const back = readCoverSet(cardIds[0]);
+    // The others hold the drawing as last saved; only a returned card knows its own part.
+    const other = back && cardsOfSet(back.set, back.projectId).find(c => !cardIds.includes(c.id));
+    const drawing = other && parseCovers(other.covers);
     if (!drawing) return;
-    const own = back.shapes.filter(s => s.n === back.cards.find(c => c.id === back.cardId)?.n);
-    const shapes = [...drawing.shapes.filter(s => !own.some(o => o.n === s.n)), ...own];
+    const returned = new Set(back.cards.filter(c => cardIds.includes(c.id)).map(c => c.n));
+    const shapes = [...drawing.shapes.filter(s => !returned.has(s.n)), ...back.shapes.filter(s => returned.has(s.n))];
     db.transaction(() => {
         for (const c of back.cards) {
             const covers = coversColumn({ ask: c.n, hide: drawing.hide, w: drawing.w, h: drawing.h, shapes });
@@ -209,13 +210,14 @@ export function rejoinCoverSet(cardId) {
     })();
 }
 
-/** Delete every card of the picture; each can be brought back from Recently deleted. */
+/** Delete every card of the picture: one entry in Recently deleted. */
 export function deleteCoverSet(cardId) {
     const found = readCoverSet(cardId);
     if (!found) throw statusError(404, 'Flashcard not found');
     return db.transaction(() => {
+        const at = now();
         let removed = 0;
-        for (const c of cardsOfSet(found.set, found.projectId)) removed += softDelete('flashcards', c.id) ? 1 : 0;
+        for (const c of cardsOfSet(found.set, found.projectId)) removed += softDelete('flashcards', c.id, { at }) ? 1 : 0;
         return { removed, ids: found.cards.map(c => c.id) };
     })();
 }
