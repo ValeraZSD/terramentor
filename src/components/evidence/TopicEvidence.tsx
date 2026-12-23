@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Gauge, History, ListChecks, Repeat } from 'lucide-react';
+import { Gauge, History, ListChecks, Loader2, Repeat } from 'lucide-react';
 import { api, EVIDENCE_CHANGED } from '../../api';
 import { barLine } from './barLine';
 import { levelLine } from './levelLine';
 import type { EstimateLevel, EvidenceRow, EvidenceTrail, ShakyQuestion } from '../../types';
+import { useStore } from '../../store';
 import { uiLocale } from '../../utils/locale';
 import { k } from '../../i18n';
 import Modal from '../Modal';
@@ -81,8 +82,12 @@ function useDay() {
     }, [i18n.language]);
 }
 
-/** The word, the number and the line: the same block on the panel and atop the dialog. */
-function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
+/**
+ * The word, the number and the line: the same block on the panel and atop the
+ * dialog. The panel shows one number (`full` off); how practice moved it is a
+ * second one, and stands in the dialog beside the answers it is about.
+ */
+function EstimateSummary({ trail, full = false }: { trail: EvidenceTrail; full?: boolean }) {
     const { t } = useTranslation();
     const day = useDay();
     const { estimate } = trail;
@@ -157,13 +162,14 @@ function EstimateSummary({ trail }: { trail: EvidenceTrail }) {
                         {/* The line goes with the bar: a fading topic has none and is already proven. */}
                         {bar && !deck && <> · {barLine(t, trail)}</>}
                     </p>
-                    {lifted && estimate.answersScore != null && (
+                    {full && lifted && estimate.answersScore != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
                             {/* "Practice": cards, drills, or a right answer to the assistant (an agent claim) */}
                             {t("Your answers alone give {{pct}}%; practice lifted it.", { pct: pct(estimate.answersScore) })}
                         </p>
                     )}
-                    {lowered && lastStep != null && (
+                    {/* Without the level line below, this is the panel's only explanation. */}
+                    {lowered && (full || estimate.level === 'early') && lastStep != null && (
                         <p className="text-xs tabular-nums text-slate-600 dark:text-slate-300">
                             {/* "Practice" as in the line above: a wrong card, drill, or a wrong
                                 answer to the assistant (an agent claim) can be what lowered it */}
@@ -353,7 +359,7 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
                 />
             ) : (
                 <div>
-                    <EstimateSummary trail={trail} />
+                    <EstimateSummary trail={trail} full />
                     {chart && (
                         <div className="mt-5">
                             <EstimateChart
@@ -392,6 +398,72 @@ function EvidenceDialog({ trail, onClose, onChanged }: { trail: EvidenceTrail; o
                 </div>
             )}
         </Modal>
+    );
+}
+
+/**
+ * Opens a topic's evidence from a screen that shows none of it (the end-of-topic
+ * card): the trail is read on the press. `answers` is how many answers it lists;
+ * with none there is nothing to open, and the caller draws no button.
+ */
+export function EvidenceButton({ nodeId, answers, onOpenChange }: { nodeId: number; answers: number; onOpenChange?: (open: boolean) => void }) {
+    const { t } = useTranslation();
+    const addToast = useStore(s => s.addToast);
+    const [trail, setTrail] = useState<EvidenceTrail | null>(null);
+    const [loading, setLoading] = useState(false);
+    // What the caller has to hear if this button goes while its dialog is up.
+    const shown = useRef(false);
+    const mounted = useRef(true);
+    const tell = useRef(onOpenChange);
+    tell.current = onOpenChange;
+    const show = (open: boolean) => { shown.current = open; tell.current?.(open); };
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; if (shown.current) { shown.current = false; tell.current?.(false); } };
+    }, []);
+    const open = async () => {
+        if (loading) return;
+        setLoading(true);
+        try {
+            const read = await api.getEvidenceTrail(nodeId);
+            // Read too late: the button is gone, or the check opened over the page.
+            if (!mounted.current || useStore.getState().masteryGate.isOpen) return;
+            show(true);
+            setTrail(read);
+        } catch (e: any) {
+            addToast('error', t("Couldn't load the evidence"), e?.message);
+        } finally {
+            setLoading(false);
+        }
+    };
+    // Read again for the open dialog; one closed meanwhile stays closed.
+    const reread = () => {
+        api.getEvidenceTrail(nodeId).then(d => setTrail(now => now && d)).catch(() => { /* it keeps what it shows */ });
+    };
+    return (
+        <>
+            <Button
+                variant="quiet"
+                size="sm"
+                className="-my-1.5 -me-2 ms-auto"
+                onClick={open}
+                // Not `busy`: that disables it, a disabled button drops the
+                // focus, and the dialog could not give it back on closing.
+                aria-busy={loading || undefined}
+                icon={loading
+                    ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    : <History className="h-4 w-4" aria-hidden="true" />}
+            >
+                {t("See the evidence ({{n}})", { n: answers })}
+            </Button>
+            {trail && (
+                <EvidenceDialog
+                    trail={trail}
+                    onClose={() => { setTrail(null); show(false); }}
+                    onChanged={reread}
+                />
+            )}
+        </>
     );
 }
 
