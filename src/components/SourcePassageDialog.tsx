@@ -25,6 +25,8 @@ const Runs = ({ runs }: { runs: PassageRun[] }) => (
         : <span key={i}>{r.text}</span>))}</>
 );
 
+const siteOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+
 /** The words a source said, kept with the answer, where the source cannot show them itself. */
 const Quote = ({ children }: { children: string }) => (
     <blockquote dir="auto" className="whitespace-pre-line border-s-4 border-line ps-3 text-base leading-relaxed text-normal sm:text-sm">{children}</blockquote>
@@ -125,12 +127,16 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
         ? layOutPassage(doc.content, doc.start, doc.end, doc.firstPage) : null), [doc]);
 
     const seconds = doc?.address?.seconds ?? null;
+    // Read from the web: named by its site, so an article never passes for a file of one's own.
+    const page = citation?.url ?? (doc && !doc.original && seconds == null ? doc.address?.url : null);
     const place = seconds != null ? clock(seconds)
+        : page ? siteOf(page)
         : layout?.n == null ? ''
         : layout.unit === 'slide' ? t("Slide {{n}}", { n: layout.n }) : t("Page {{n}}", { n: layout.n });
     const says = citation?.url ? t("The page said:")
         : passage?.status === 'found' ? t("This came from the marked text.")
-        : passage?.status === 'part' ? t("The exact words weren't found. This came from the part with a line beside it.")
+        : passage?.status === 'part' ? t("The exact words weren't found, so check this yourself. It was written from the part with a line beside it.")
+        : passage?.status === 'changed' && page ? (text ? t("This page has changed since. It said:") : t("This page has changed since."))
         : passage?.status === 'changed' ? (text ? t("This file has changed since. It said:") : t("This file has changed since."))
         : passage?.status === 'missing' ? (text ? t("This file is no longer in your library. It said:") : t("This file is no longer in your library."))
         : '';

@@ -283,13 +283,31 @@ async function extractXlsx(buffer) {
     return { text: parts.join('\n'), meta: { sheetNames } };
 }
 
+/** A cell longer than this holds paragraphs: its table lays out a page. */
+const DOCX_CELL_MAX = 200;
+
+/** A Word document's text: a paragraph to a block, and a table row on one line, `a | b | c`, as a spreadsheet's. */
+function docxText(el) {
+    if (el.type === 'text') return el.value;
+    if (el.type === 'tab') return '\t';
+    if (el.type === 'tableRow') {
+        const cells = (el.children || []).map(c => docxText(c).trim());
+        const said = cells.filter(Boolean);
+        if (said.length > 1 && said.every(c => c.length <= DOCX_CELL_MAX)) return `${cells.map(c => c.replace(/\s+/g, ' ')).join(' | ')}\n\n`;
+    }
+    return (el.children || []).map(docxText).join('') + (el.type === 'paragraph' ? '\n\n' : '');
+}
+
 /** mammoth / ExcelJS, in whichever process calls it. `officeProcess.js` is the
  *  only caller; everything else goes through `parseOfficeIsolated`. */
 export async function parseOffice(kind, buffer) {
     if (kind === 'docx') {
         const mammoth = await parser('mammoth');
-        const res = await mammoth.extractRawText({ buffer });
-        return { text: res.value || '', meta: {} };
+        // mammoth's own raw text puts every table cell on a line of its own, so the
+        // document it read is taken here, and nothing is left for it to convert.
+        let doc = null;
+        await mammoth.convertToHtml({ buffer }, { transformDocument: (d) => { doc = d; return { ...d, children: [] }; } });
+        return { text: doc ? docxText(doc) : '', meta: {} };
     }
     return extractXlsx(buffer);
 }

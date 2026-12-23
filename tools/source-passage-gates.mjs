@@ -364,6 +364,38 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('...and it is not coloured as a link in the text', /\.prose a:not\([^)]*\[data-cite-number\]/.test(css));
 }
 
+{
+    console.log('\nA table keeps its rows');
+    const { parseOffice } = await import(B + 'extract.js');
+    const JSZip = (await import('jszip')).default;
+    const p = (s) => `<w:p><w:r><w:t>${s}</w:t></w:r></w:p>`;
+    const row = (...cells) => `<w:tr>${cells.map(c => `<w:tc>${c}</w:tc>`).join('')}</w:tr>`;
+    const long = 'A long paragraph that lays out the page. '.repeat(6).trim();
+    const zip = new JSZip();
+    zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    zip.file('_rels/.rels', '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+    zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${p('Before the table.')}<w:tbl>${row(p('Agent'), p('Strength'), p('Time'))}${row(p('Chlorine'), p('1,000 ppm'), p('10 minutes'))}${row(p('Alcohol'), p(''), p('1 minute'))}</w:tbl><w:tbl>${row(p(long), p('Side note'))}</w:tbl>${p('After the table.')}</w:body></w:document>`);
+    const { text } = await parseOffice('docx', await zip.generateAsync({ type: 'nodebuffer' }));
+    check('a Word table row is one line', text.includes('Agent | Strength | Time\n\nChlorine | 1,000 ppm | 10 minutes\n\n'), JSON.stringify(text));
+    check('...an empty cell keeps its column', text.includes('Alcohol |  | 1 minute'), JSON.stringify(text));
+    check('...a table that lays out the page stays paragraphs', text.includes(`${long}\n\nSide note\n\n`));
+    check('...and the text round it is as it was', text.startsWith('Before the table.\n\n') && text.endsWith('After the table.\n\n'));
+    check('words from a row mark that row alone', at(text, { quote: 'Chlorine 1,000 ppm 10 minutes' }) === 'Chlorine | 1,000 ppm | 10 minutes', at(text, { quote: 'Chlorine 1,000 ppm 10 minutes' }));
+    check('...and so does one cell', at(text, { quote: '10 minutes' }) === 'Chlorine | 1,000 ppm | 10 minutes', at(text, { quote: '10 minutes' }));
+    const cells = 'Two visitors.\n\nAgent\n\nStrength\n\nTime\n\nChlorine\n\n1,000 ppm\n\n10 minutes\n\nAlcohol\n\n70 percent\n\n1 minute\n\nThe end of it.';
+    check('a table stored a cell to a line marks the quoted cells', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }) === 'Chlorine\n\n1,000 ppm\n\n10 minutes', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }));
+}
+
+{
+    console.log('\nA source that is not certain says so');
+    const read = (f) => readFileSync(new URL('../src/components/' + f, import.meta.url), 'utf8');
+    const number = read('CiteNumber.tsx'), dialog = read('SourcePassageDialog.tsx');
+    check('a number whose words were not found is an outline', /c\.text \? 'bg-fill' : 'border border-dashed border-strong'/.test(number));
+    check('...and is named so', number.includes(`t("Source {{n}}: the exact words weren't found", { n })`));
+    check('a web page is named by its site', /: page \? siteOf\(page\)/.test(dialog));
+    check('...and is called a page when it changed', dialog.includes('t("This page has changed since. It said:")'));
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 await new Promise(r => { server.close(r); server.closeAllConnections?.(); });
 db.close();

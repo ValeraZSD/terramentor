@@ -151,7 +151,7 @@ export function sentencesOf(text) {
         if (b > a) out.push({ start: a, end: b });
     };
     let start = 0;
-    const END = /[.!?\u061F\u0964]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
+    const END = /[.!?\u061F\u0964]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|\n(?=[^\n]* \| )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
     for (const m of s.matchAll(END)) {
         const end = m.index + m[0].length;
         // "e.g. ", "Fig. 3", "(See Sec. 10)" end no sentence.
@@ -175,9 +175,10 @@ export function sentencesOf(text) {
  * `units` with every run of table cells as one: "10 minutes" on its own says
  * nothing, beside "Chlorine" and "Contact time" it does. A run too long to
  * show whole stays in its cells, each knowing its neighbours (`wholeSentence`).
+ * A row written on one line (`a | b`) says it by itself.
  */
 function withTables(text, units) {
-    const cell = (u) => u.end - u.start <= CELL_MAX && !/[.!?:;\u3002]$|^(?:[-*\u2013\u2014\u2022\u25CF\u25AA#[]|\d+[.)]\s)/.test(text.slice(u.start, u.end));
+    const cell = (u) => u.end - u.start <= CELL_MAX && !/ \| |[.!?:;\u3002]$|^(?:[-*\u2013\u2014\u2022\u25CF\u25AA#[]|\d+[.)]\s)/.test(text.slice(u.start, u.end));
     const out = [];
     for (let i = 0; i < units.length;) {
         let j = i;
@@ -253,8 +254,12 @@ export function matchSentence(text, quote) {
 
 /** A quoted stretch grown to the sentence it stands in, so the reader meets a whole statement. */
 export function wholeSentence(text, span) {
-    const units = withTables(text, sentencesOf(text)).filter(u => u.end > span.start && u.start < span.end);
+    const over = (list) => list.filter(u => u.end > span.start && u.start < span.end);
+    const plain = sentencesOf(text), units = over(withTables(text, plain));
     if (!units.length) return span;
+    // Words copied from several cells name their row: the rest of the table stays unmarked.
+    const cells = over(plain);
+    if (units.length < cells.length || units[0].table && cells.length > 1) return { start: Math.min(span.start, cells[0].start), end: Math.max(span.end, cells[cells.length - 1].end) };
     const first = units[0], last = units[units.length - 1];
     const start = Math.min(span.start, (first.table ?? first).start);
     const end = Math.max(span.end, (last.table ?? last).end);
