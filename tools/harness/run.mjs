@@ -307,7 +307,7 @@ const sheetProps = {
     onOpenTopic: (t) => opened.push(t.id),
     matches: null,
     dark: true,
-    themeTint: '',
+    themeTint: '', pageTint: '',
     accent: '#8b5cf6',
     trace: null,
     journeyStep: null,
