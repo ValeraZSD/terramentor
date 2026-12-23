@@ -356,11 +356,12 @@ section('a course file');
     ok('a full file without its pictures: the cards are left out, counted out and said to be', pictures.length > 0 && without.body?.cardCount === 1
         && without.body.warnings.some(w => w.startsWith(`${cardsOf(project).length} card(s) that ask for a covered part`)), without.body);
 
-    // To Anki: a covered card's front would be the bare picture.
+    // To Anki: one note a picture, never the bare picture as a card's front.
     const { exportProjectApkg } = await import(`${B}ankiExport.js`);
     const { mediaStorage } = await import(`${B}vaultStorage.js`);
     const apkg = await exportProjectApkg({ db, mediaStorage }, project);
-    same('an Anki file does not show a covered picture uncovered', [apkg.stats.notes, apkg.stats.mediaFiles], [1, 0]);
+    const sets = new Set(cardsOf(project).map(c => c.cover_set)).size;
+    same('an Anki file holds each covered picture as one note with its covers', [apkg.stats.notes, apkg.stats.cards], [sets + 1, cardsOf(project).length + 1]);
 
     // A file someone wrote or broke by hand.
     const bad = structuredClone(edition);
