@@ -269,6 +269,8 @@ const FLICK_MIN_PX = 900;
 const NAME_GROUND_PX = 3;
 /** How long the map holds still before the names look for better places. */
 const SETTLE_MS = 90;
+/** Longer than this without a move, and the hand is not carrying the map. */
+const NEXT_MOVE_MS = 40;
 /**
  * …and a release is only a throw if the planet was still moving when the hand
  * came off. A hand that stops on the thing it was looking for sends no further
@@ -2421,7 +2423,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             requestDraw();
         } else {
             lastFrame.current = 0;
-            if (sliding || waiting) settleTimer.current = window.setTimeout(() => { settledRef.current = true; requestDraw(); }, SETTLE_MS);
+            // A slide only waits to see whether the hand brings the next frame.
+            if (sliding || waiting) settleTimer.current = window.setTimeout(() => {
+                settledRef.current = !sliding;
+                requestDraw();
+            }, sliding ? NEXT_MOVE_MS : SETTLE_MS);
         }
     };
 
