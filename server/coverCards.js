@@ -15,7 +15,7 @@ import { now, softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
 import { cardEdited } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
-import { coverCardUuid } from './syncTables.js';
+import { derivedUuid } from './syncTables.js';
 import { LEAF_NODE } from './today.js';
 import { statusError } from './clientError.js';
 import { imageSize } from './imageHeader.js';
@@ -37,6 +37,13 @@ const PICTURE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/g
 
 const line = (raw, max) => (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const block = (raw, max) => (typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
+
+/**
+ * The card of cover `n` in one course has this uuid in every copy of the
+ * library, so two that made it have one card. The course is part of it: one deck
+ * or file added twice holds one set in two courses.
+ */
+const coverCardUuid = (projectId, set, n) => derivedUuid(['cover-card', stmt('SELECT uuid FROM live_projects projects WHERE id = ?').pluck().get(projectId), set, n]);
 
 function topicFor(nodeId) {
     const node = stmt(`SELECT n.id, n.project_id, n.is_note, (${LEAF_NODE}) AS leaf FROM live_nodes n WHERE n.id = ?`).get(Number(nodeId));
@@ -146,7 +153,7 @@ export function createCoverSet({ nodeId, keep, body, generatedBy = null, set = r
     const ids = db.transaction(() => coverNumbers(shapes).map(n => Number(
         stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(node.id, heading, nameOfCover(shapes, n), note || null, media, generatedBy,
-            coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes }), set, coverCardUuid(set, n)).lastInsertRowid)))();
+            coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes }), set, coverCardUuid(node.project_id, set, n)).lastInsertRowid)))();
     return { ...readCoverSet(ids[0]), added: ids.length };
 }
 
@@ -172,9 +179,8 @@ export function updateCoverSet(cardId, body) {
             const card = live.get(n);
             if (!card) {
                 // Its uuid is taken when the card stands deleted (an edit made on a
-                // page that still showed it) or in another copy of the course: then
-                // the row's own trigger names it.
-                const uuid = coverCardUuid(set, n);
+                // page that still showed it): then the row's own trigger names it.
+                const uuid = coverCardUuid(projectId, set, n);
                 const taken = stmt('SELECT 1 FROM flashcards /* with deleted */ WHERE uuid = ?').get(uuid);
                 stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, heading, nameOfCover(shapes, n), note || null,
