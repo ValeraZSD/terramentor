@@ -4,8 +4,10 @@ import { useStore } from '../../store';
 import { api } from '../../api';
 import { ArrowDownUp, Download, Upload, Trash2, Layers, Terminal, MessageSquareWarning } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
 import { ExpandableSection } from '../ui/Disclosure';
+import { cx } from '../ui/vocabulary';
 import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
@@ -94,7 +96,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
     return (
         <>
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Import & Export")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>
@@ -106,7 +108,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     Picking a file IS the import, as on the Projects page,
                     with no second step. Which project, the format and what to add are the
                     project card's Export dialog, opened from here too.
-                    Narrow, the buttons wrap under the text and stay right. */}
+                    Narrow, the buttons go under the text and share that line. */}
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -115,7 +117,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     className="hidden"
                 />
                 <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4 flex flex-wrap items-center gap-x-4 gap-y-3">
-                    <div className="flex min-w-[12rem] flex-1 items-center gap-4">
+                    <div className={cx('flex items-center gap-4', ACTION_LINE_TEXT)}>
                         <div className="p-2 bg-accent rounded-lg shrink-0">
                             <ArrowDownUp className="w-5 h-5 text-white" aria-hidden="true" />
                         </div>
@@ -124,7 +126,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             <p className="text-sm text-slate-500 dark:text-slate-400">{tr(".studyvault or .json")}</p>
                         </div>
                     </div>
-                    <div className="ms-auto flex shrink-0 items-center gap-2">
+                    <ActionLine>
                         <Button
                             busy={importing}
                             onClick={() => fileInputRef.current?.click()}
@@ -140,7 +142,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                         >
                             {tr("Export")}
                         </Button>
-                    </div>
+                    </ActionLine>
                 </div>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
             </section>
@@ -150,30 +152,30 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 people arriving with an existing collection, and
                 burying it next to "export as JSON" would hide the
                 one thing that gives a new user content on day one. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <h2 className={GROUP_CAPTION}>{tr("Coming from Anki?")}</h2>
                 <div className="mb-2 px-1">
                     <SettingNote>
                         {tr("Your review history comes across intact.")}
                     </SettingNote>
                 </div>
-                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm flex items-center gap-4">
-                    <div className="p-2 bg-accent rounded-lg shrink-0">
-                        <Layers className="w-5 h-5 text-white" />
+                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm flex flex-wrap items-center gap-x-4 gap-y-3">
+                    <div className={cx('flex items-center gap-4', ACTION_LINE_TEXT)}>
+                        <div className="p-2 bg-accent rounded-lg shrink-0">
+                            <Layers className="w-5 h-5 text-white" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                            <p className="font-semibold text-slate-900 dark:text-white">{tr("Import an Anki deck")}</p>
+                            <p className="text-sm text-slate-500 dark:text-slate-400">
+                                {tr(".apkg file · you see a preview before anything is added")}
+                            </p>
+                        </div>
                     </div>
-                    <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-900 dark:text-white">{tr("Import an Anki deck")}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {tr(".apkg file · you see a preview before anything is added")}
-                        </p>
-                    </div>
-                    <Button
-                        onClick={() => openAnkiImport()}
-                        variant="primary"
-                        className="shrink-0"
-                    >
-                        {tr("Choose file")}
-                    </Button>
+                    <ActionLine>
+                        <Button onClick={() => openAnkiImport()} variant="primary">
+                            {tr("Choose file")}
+                        </Button>
+                    </ActionLine>
                 </div>
             </section>
 
@@ -192,7 +194,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 a hairline between the records, each laid out as name
                 (+ switch), what it is, then count left and actions
                 right. No card nested in a card. */}
-            <div className={active ? 'mb-8' : 'hidden'}>
+            <div className={active ? 'mb-section' : 'hidden'}>
                 <ExpandableSection
                     icon={Terminal}
                     title={tr("Records & diagnostics")}
@@ -239,7 +241,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                 file on the left, what you can do with it
                                 on the right. */}
                             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <div className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400">
+                                <div className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>
                                     {visualFeedback && visualFeedback.count > 0 ? (
                                         <>
                                             {/* A path is a place, not a fact to read:
@@ -269,7 +271,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         </p>
                                     )}
                                 </div>
-                                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                <ActionLine>
                                     <ButtonLink
                                         href="/api/visual-feedback/export"
                                         download="visual-feedback.jsonl"
@@ -301,7 +303,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                     >
                                         {tr("Delete")}
                                     </Button>
-                                </div>
+                                </ActionLine>
                             </div>
                         </section>
                     </div>

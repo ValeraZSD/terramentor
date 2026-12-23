@@ -2790,18 +2790,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 </div>)}
             </div>
             {!showList && moreBelow && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-0 bottom-3 px-3 flex justify-end">
                     {/* Filled, not the outline: it floats over the text, and
-                        an outline shows the line under it through the label. */}
-                    <Button
-                        size="sm"
+                        an outline shows the line under it. An arrow at the end
+                        of the lines, not words in their middle: the words hid
+                        the very text they pointed to. */}
+                    <IconButton
                         variant="subtle"
                         icon={<ArrowDown />}
+                        label={streaming ? tr("Still writing below") : tr("More below")}
                         onClick={scroll.nextPage}
                         className="pointer-events-auto shadow-md"
-                    >
-                        {streaming ? tr("Still writing below") : tr("More below")}
-                    </Button>
+                    />
                 </div>
             )}
             </div>

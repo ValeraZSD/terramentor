@@ -2601,6 +2601,13 @@ addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');
 // the practice round's options and the card's back (server/photoPractice.js).
 // NULL = the photo is named by its topic's title, as before it was kept.
 addColumnIfMissing('node_photos', 'answer', 'TEXT DEFAULT NULL');
+// The marks a model that sees placed on the photo and a second look passed
+// (server/photoMarks.js): JSON `[{ kind, at, label }]` in fractions of the
+// photo (server/photoMarkShapes.js). NULL = not marked yet; `[]` = marked,
+// nothing kept. `marked_by` names the models that placed and checked them
+// (`{ placed, checked }`, provenance JSON), or a course file's claim.
+addColumnIfMissing('node_photos', 'marks', 'TEXT DEFAULT NULL');
+addColumnIfMissing('node_photos', 'marked_by', 'TEXT DEFAULT NULL');
 
 // Every change to a card's schedule that is not a review: a report parking the
 // card, the edit that unparks it, a schedule written directly, a rating taken

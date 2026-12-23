@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, CheckCircle2, ExternalLink, LogIn } from 'lucide-react';
 import Modal from '../../Modal';
 import { Button } from '../../ui/Button';
+import ActionLine from '../../ui/ActionLine';
 import { Field, PasswordInput, Select, TextInput } from '../../ui/Field';
 import ModelPicker from '../../ModelPicker';
 import { api, type ConnectionKind, type ConnectionKindRules, type ConnectionTest, type ConnectionsResponse, type OllamaModel, type SavedConnection } from '../../../api';
@@ -318,13 +319,15 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                             {!phoneApp() && <p className="text-sm text-slate-600 dark:text-slate-300">
                                 {t("OpenRouter has no subscription: you add credit on openrouter.ai, and each model charges its own price for the text it reads and writes (a few are free, with a daily limit).")}
                             </p>}
-                            <Button
-                                variant="primary"
-                                onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
-                                icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
-                            >
-                                {phoneApp() ? t("Open the website") : t("Sign in with OpenRouter")}
-                            </Button>
+                            <ActionLine>
+                                <Button
+                                    variant="primary"
+                                    onClick={() => { connectOpenRouter('/settings#ai').catch((e: any) => setError(e?.message || t("Could not connect OpenRouter"))); }}
+                                    icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}
+                                >
+                                    {phoneApp() ? t("Open the website") : t("Sign in with OpenRouter")}
+                                </Button>
+                            </ActionLine>
                             <p className="text-sm text-slate-500 dark:text-slate-400">{phoneApp() ? t("OpenRouter is connected on the website, not in the app. Or paste a key you already have:") : t("Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:")}</p>
                         </div>
                     )}

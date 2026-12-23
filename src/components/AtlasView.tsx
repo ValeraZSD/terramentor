@@ -85,9 +85,11 @@ let lastAtlas: AtlasData | null = null;
 const SHEET_BELOW_REM = 44;
 
 /**
- * What the phone's sheet keeps clear for the floating task dock: its published
- * height (`--task-dock-h`, 0px when it is not shown) and the 0.75rem it stands
- * off the bottom edge, which `min` counts only while the dock is there.
+ * What the sheet keeps clear for the floating task card, where a narrow atlas
+ * sits in a wider window (beside the assistant, a phone on its side): its
+ * published height (`--task-dock-h`, 0px when it is not shown, and on
+ * a phone, where the task bar is a row of the page) and the 0.75rem it stands
+ * off the bottom edge, which `min` counts only while the card is there.
  */
 const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';
 
@@ -261,6 +263,13 @@ export default function AtlasView() {
     // is unsupported for arbitrary elements on iOS Safari, so on the phone this
     // is meant for it would silently do nothing.
     const [fullscreen, setFullscreen] = useState(false);
+    // Told to the bars around the page, which the map then covers. Only while
+    // there is a map: the empty page in its place has no way out of full screen.
+    const mapCovers = fullscreen && !!data?.available;
+    useEffect(() => {
+        useStore.setState({ mapFullscreen: mapCovers });
+        return () => useStore.setState({ mapFullscreen: false });
+    }, [mapCovers]);
     // Which course is being traced, and how far along its journey the replay
     // has got. `journeyStep === null` means the whole path is drawn, which is
     // the resting state — the replay is a way of watching a path that is
@@ -1047,9 +1056,10 @@ export default function AtlasView() {
             key="stage"
             aria-label={tr("Topic map")}
             // Full screen lifts the map out of the page entirely. Below the
-            // TaskDock's z-40 on purpose: a background generation must stay
-            // visible and clickable rather than being buried by the thing the
-            // learner is looking at.
+            // TaskDock's z-40 on purpose: the floating card of a background
+            // generation must stay visible and clickable rather than being
+            // buried by the thing the learner is looking at. On a phone the
+            // task bar is a row of the page, which full screen covers whole.
             // On a phone the map keeps a floor of its own: the sheet gives
             // way first, so at 160% scale held sideways there is still a map.
             // Full screen on a phone it pads clear of the status bar and the

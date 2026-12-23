@@ -18,6 +18,7 @@ import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { Button } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import { useRovingGrid } from '../ui/useRovingGrid';
 import { Chip, LABEL, SliderLine, TopLayer, cornerLayers } from './patternControls';
 import BackgroundEditor from './BackgroundEditor';
@@ -315,15 +316,15 @@ export function PageBackground() {
                     void takePhoto(file, back);
                 }}
             />
-            {photoError && <p role="alert" className="px-0.5 text-sm text-red-700 dark:text-red-400">{photoError}</p>}
+            {photoError && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{photoError}</p>}
             {chosen !== 'none' && contrastMore && (
-                <SettingNote className="px-0.5">{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
+                <SettingNote>{tr("Off while Contrast is Higher (Settings → Accessibility).")}</SettingNote>
             )}
             {chosen !== 'none' && !contrastMore && (
                 // One label column for the lines, so their controls start at one
                 // edge; on a narrow container each label sits above its control
                 // instead, which then has the whole width.
-                <div className={stacked ? 'space-y-3 px-0.5' : 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3 px-0.5'}>
+                <div className={stacked ? 'space-y-3' : 'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-3'}>
                     {isPhoto && !noPhoto && (
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Look")}</span>
@@ -353,11 +354,11 @@ export function PageBackground() {
                         // to set here: each shape carries them, in the editor.
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Design")}</span>
-                            <div>
+                            <ActionLine>
                                 <Button variant="neutral" icon={<PenLine className="h-4 w-4" aria-hidden="true" />} onClick={() => setEditing(true)}>
                                     {tr("Edit design")}
                                 </Button>
-                            </div>
+                            </ActionLine>
                         </div>
                     )}
                     {isTile && <>
@@ -417,7 +418,7 @@ export function PageBackground() {
                         // with one, another in its place or none.
                         <div className={stacked ? 'space-y-1' : 'contents'}>
                             <span aria-hidden="true" className={LABEL}>{tr("Photo")}</span>
-                            <div className="flex flex-wrap gap-2">
+                            <ActionLine>
                                 <Button variant="neutral" busy={uploading} icon={<ImagePlus className="h-4 w-4" aria-hidden="true" />} onClick={() => pickPhoto()}>
                                     {noPhoto ? tr("Choose photo") : tr("Change photo")}
                                 </Button>
@@ -426,7 +427,7 @@ export function PageBackground() {
                                         {tr("Remove photo")}
                                     </Button>
                                 )}
-                            </div>
+                            </ActionLine>
                         </div>
                     )}
                 </div>

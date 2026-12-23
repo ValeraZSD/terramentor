@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { ImageOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { safeHref } from '../utils/url';
+import { listFormat } from '../utils/locale';
 import type { TopicPhoto } from '../types';
 import ImageViewer, { type ViewerPicture } from './attachments/ImageViewer';
+import PhotoMarks, { markLabels } from './PhotoMarks';
 import { cx } from './ui/vocabulary';
 
 /**
@@ -62,6 +65,22 @@ export function creditedPicture(photo: { hash: string; uuid?: string; width?: nu
 }
 
 /**
+ * A lesson's photo for the viewer: credited, with the marks a model placed on
+ * it, and a text that names them (the drawn layer is hidden from a screen
+ * reader). Practice and cards open photos through `creditedPicture` alone.
+ */
+function lessonPicture(photo: TopicPhoto, text: string): ViewerPicture {
+    return { ...creditedPicture(photo, photo.subject), marks: photo.marks, alt: text };
+}
+
+/** The photo's text: the example, what to look at, and what is marked on it. */
+function photoText(photo: TopicPhoto, t: TFunction): string {
+    const base = photo.shows ? `${photo.subject}. ${photo.shows}` : photo.subject;
+    const labels = markLabels(photo.marks);
+    return labels.length ? `${base} ${t("Marked on the photo: {{parts}}.", { parts: listFormat(labels) })}` : base;
+}
+
+/**
  * The press target around a photo: it looks pressable (a zoom pointer, a focus
  * ring) and opens the viewer. The press stops here: a flash card's plate turns
  * on any click inside it. `className` carries the photo's rounding.
@@ -102,7 +121,8 @@ export function TopicPhotoFigure({ photo, onOpen }: { photo: TopicPhoto; onOpen?
     const [broken, setBroken] = useState(false);
     const [open, setOpen] = useState(false);
     if (!HASH.test(photo.hash)) return null;
-    const alt = photo.shows ? `${photo.subject}. ${photo.shows}` : photo.subject;
+    const alt = photoText(photo, t);
+    const marks = photo.marks ?? [];
     const w = photo.width && photo.width > 0 ? photo.width : undefined;
     const h = photo.height && photo.height > 0 ? photo.height : undefined;
     return (
@@ -114,23 +134,27 @@ export function TopicPhotoFigure({ photo, onOpen }: { photo: TopicPhoto; onOpen?
                 </div>
             ) : (
                 <OpenButton onOpen={onOpen ?? (() => setOpen(true))} className="mx-auto w-fit rounded-lg">
-                    <img
-                        src={`/api/media/${photo.hash}`}
-                        alt={alt}
-                        width={w}
-                        height={h}
-                        loading="lazy"
-                        decoding="async"
-                        onError={() => setBroken(true)}
-                        className="block w-auto h-auto max-w-full max-h-[28rem] rounded-lg bg-slate-100 dark:bg-slate-800"
-                    />
+                    {/* Exactly the photo's box, so the marks (in fractions of it) sit on what they mark. */}
+                    <span className="relative block overflow-hidden rounded-lg">
+                        <img
+                            src={`/api/media/${photo.hash}`}
+                            alt={alt}
+                            width={w}
+                            height={h}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => setBroken(true)}
+                            className="block w-auto h-auto max-w-full max-h-[28rem] rounded-lg bg-slate-100 dark:bg-slate-800"
+                        />
+                        {marks.length > 0 && <PhotoMarks marks={marks} />}
+                    </span>
                 </OpenButton>
             )}
             <figcaption className="mt-2 space-y-0.5">
                 <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{photo.subject}</p>
                 {photo.shows && <p className="text-sm text-slate-600 dark:text-slate-300">{photo.shows}</p>}
             </figcaption>
-            {!onOpen && <ImageViewer items={[creditedPicture(photo, photo.subject)]} index={open ? 0 : null} onClose={() => setOpen(false)} />}
+            {!onOpen && <ImageViewer items={[lessonPicture(photo, alt)]} index={open ? 0 : null} onClose={() => setOpen(false)} />}
         </figure>
     );
 }
@@ -153,7 +177,7 @@ export function TopicPhotoGrid({ photos, className = '' }: { photos: TopicPhoto[
                 </div>
             ))}
             <ImageViewer
-                items={shown.map(p => creditedPicture(p, p.subject))}
+                items={shown.map(p => lessonPicture(p, photoText(p, t)))}
                 index={viewing}
                 albumLabel={t("Photos")}
                 onClose={() => setViewing(null)}

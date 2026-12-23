@@ -1210,7 +1210,14 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   this app.
 - **Models.** The course's model names the examples and picks among the search results by
   number. When the vision job's model is known to see images, it also looks at each photo
-  before it is kept (at most 24 a run). In a lesson of several parts, before a part is written
+  before it is kept (at most 24 a run). Marks on the photos (boxes, ovals, arrows naming the
+  parts to look at) are placed only when the vision job's model is one its server says sees
+  images (Ollama's own word, or an OpenAI-compatible catalogue such as OpenRouter's listing
+  image input): after the search, each photo not marked yet (at most 48 a run) is sent to that
+  model with what the photo shows, then sent again as a copy with the marks drawn on it, so a
+  second look keeps only the marks it confirms. Only the marks' shapes, positions and short
+  names are stored, with the names of the models that placed and checked them. A photo too
+  large to decode is never sent. In a lesson of several parts, before a part is written
   while photos have no part yet and more than one part could take them, the course's model is
   sent the topic's title, the parts' titles and focuses and what each of those photos shows
   (words only, no image), and answers which part shows each.
@@ -1643,7 +1650,13 @@ proxy's path rules; the MCP server's listener handles no upgrade, answers `/mcp`
 refuses a relayed request). For 1.8.0: `dompurify` 3.4.18 → 3.5.1 (a nested `<form>` lets a
 template expression reassemble when output sanitized with `SAFE_FOR_TEMPLATES` is parsed again;
 neither the app's own sanitizer in `src/components/visuals/sanitizeSvgAnim.ts` nor mermaid's
-config sets that option, so it was not reachable).
+config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 8.1.1 through
+`rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
+courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
+through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
+→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+`@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:
 
