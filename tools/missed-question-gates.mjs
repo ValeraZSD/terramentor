@@ -710,10 +710,15 @@ section('reports, sweeps, the page that holds the cards');
     const beside = buildPageContext({ feedItemId: lentRow }).text;
     check('a second go that names no part gives the assistant the parts reached, none ahead', [1, 2, 3, 4, 5].map(i => beside.includes(`The lesson of Lent, part ${i}.`)), [true, false, false, false, false]);
 
+    // Both in one millisecond, as a fast computer gives them: already stored is settled.
+    const clock = Date.now;
+    const moment = clock();
+    Date.now = () => moment;
     logAnswers('mastery_check', randomUUID(), [{ nodeId: borrower.nodeId, itemRef: 'q:lent-1', format: 'multiple_choice', response: 'this one', verdict: 'right' }]);
     check('a saved question answered right in another topic\'s check settles its miss', [!!lentMiss, ofLent().length], [true, 0]);
     const counted = feedEvidence(lent.n.nodeId).length;
     answer(lentRow, lent.n.nodeId, true, { kind: 'reask' });
+    Date.now = clock;
     check('...and its second go, still open in a tab, counts for nothing', feedEvidence(lent.n.nodeId).length, counted);
 
     const { heldKeys } = await bundleTs('src/utils/feedPlacement.ts', scratch, { what: 'the held keys', needs: ['heldKeys'] }) ?? {};
