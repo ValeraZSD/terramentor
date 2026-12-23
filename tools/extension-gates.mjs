@@ -285,7 +285,7 @@ export default {
     setupCode: () => globalThis.__setupCode ?? 'abcd-1234',
     settingRefusal(spec, key) {
         if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
-        if (key === 'theme_tint') return 'Not on this copy';
+        if (key === 'theme_tint' || key === 'feed_due_per_day') return 'Not on this copy';
         if (globalThis.__labsRefused && key === 'labs_screen_teacher') return 'Not on this copy';
         if (globalThis.__recordRefused && key === 'labs_screen_teacher_record') return 'Not on this copy';
         if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
@@ -293,6 +293,7 @@ export default {
     },
     serverControls: false,
     modelChain(chain, job) {
+        if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
         if (job === 'conversation' && globalThis.__chainFinal) {
@@ -433,6 +434,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     const refused = await call('/api/settings/theme_tint', { method: 'PUT', body: { value: '#336699' } });
     const stored = db.prepare("SELECT value FROM settings WHERE key = 'theme_tint'").get();
     ok('a setting the module refuses: 403 with its keyed sentence, nothing written', refused.status === 403 && refused.json?.messageKey === 'Not on this copy' && !stored, JSON.stringify(refused.json));
+    const { parseValue } = await import('../server/settingChanges.js');
+    ok('...and the assistant is given that reason, not "a bad value"', parseValue('feed_due_per_day', '40').refused === 'Not on this copy' && parseValue('feed_new_per_project', '40').value === '40', JSON.stringify(parseValue('feed_due_per_day', '40')));
     const allowed = await call('/api/settings/theme', { method: 'PUT', body: { value: 'dark' } });
     ok('...and the others are written as before', allowed.status === 200, JSON.stringify(allowed.json));
 
@@ -495,6 +498,36 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
         foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
     ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
+
+    // The status names the assistant's model, which asks the chain hook.
+    globalThis.__chainBroken = true;
+    let chainThrew, probe = null;
+    try {
+        chainThrew = await call('/api/ai/status');
+        try { aiJobs.firstChoice('conversation'); } catch (e) { probe = e; }
+    } finally { globalThis.__chainBroken = false; }
+    ok('a chain hook that breaks costs the status only the name of the chat model', probe instanceof TypeError && chainThrew.status === 200 && chainThrew.json?.chatModel === null, `${probe} ${chainThrew.status} ${JSON.stringify(chainThrew.json?.chatModel)}`);
+
+    // A chat turn the module refuses reaches no model: the question, asked
+    // again word for word, keeps the one it was really sent to.
+    {
+        const asked = JSON.stringify({ provider: 'openai', model: 'asked-before', host: 'example.com' });
+        const conv = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Paused', ?, ?)").run(new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+        const question = Number(db.prepare("INSERT INTO chat_messages (conversation_id, role, content, asked_with) VALUES (?, 'user', 'Why?', ?)").run(conv, asked).lastInsertRowid);
+        db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'true') ON CONFLICT(key) DO UPDATE SET value = 'true'").run();
+        const mainRows = [['ai_provider', 'openai'], ['ai_openai_base_url', 'http://127.0.0.1:9/v1'], ['ai_openai_model', 'main-model']];
+        for (const [k, v] of mainRows) db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+        globalThis.__chainFinal = true;
+        let paused;
+        try { paused = await call('/api/ai/assistant/stream', { method: 'POST', body: { message: 'Why?', conversationId: conv, timeZone: 'UTC' } }); } finally { globalThis.__chainFinal = false; }
+        const left = db.prepare('SELECT id, asked_with FROM chat_messages WHERE conversation_id = ?').all(conv);
+        db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(conv);
+        db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(conv);
+        for (const [k] of mainRows) db.prepare('DELETE FROM settings WHERE key = ?').run(k);
+        db.prepare("DELETE FROM settings WHERE key IN ('ai_enabled', 'ai_active_connection')").run();
+        db.prepare('DELETE FROM ai_connections').run();
+        ok('a chat turn the module refuses leaves the question with the model it was sent to before', /Paused/.test(paused.text) && left.length === 1 && left[0].id === question && left[0].asked_with === asked, `${paused.status} ${paused.text.slice(-200)} ${JSON.stringify(left)}`);
+    }
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));

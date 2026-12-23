@@ -95,6 +95,7 @@ const stub = createServer((req, res) => {
         const msgs = body.messages || [];
         if (script.refusePictures && msgs.some(m => Array.isArray(m.content) && m.content.some(c => c.type === 'image_url'))) {
             refusals += 1;
+            if (script.lookOnce) script.query = null;
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end(JSON.stringify({ error: { message: 'This model does not support image input.' } }));
         }
@@ -212,11 +213,11 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = `http://127.0.0.1:${server.address().port}`;
 
 /** One assistant turn, read to its end. */
-async function ask(message, { conversationId, context } = {}) {
+async function ask(message, { conversationId, context, picked } = {}) {
     requests.length = 0;
     const res = await fetch(`${base}/api/ai/assistant/stream`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message, conversationId, context, timeZone: 'UTC' }),
+        body: JSON.stringify({ message, conversationId, context, ...(picked && { picked, untyped: [] }), timeZone: 'UTC' }),
     });
     const text = await res.text();
     const frames = text.split('\n').filter(l => l.startsWith('data: ')).map(l => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });
@@ -353,8 +354,10 @@ section('5. web search off: the library only');
 setSetting.run('ai_web_search', 'off');
 archive.requests.length = 0;
 script.query = 'great tit';
-script.answer = 'Here is one from your course.\n\n[[photo:1]]';
-r = await ask('Show me a great tit.');
+// A change to a setting beside the photo: the answer carries both.
+script.answer = 'Here is one from your course.\n\n[[photo:1]] [[set:theme:dark]]';
+setSetting.run('theme', 'light');
+r = await ask('Show me a great tit, and make it dark.');
 ok('the archive is asked nothing', archive.requests.length === 0, archive.requests.map(q => q.url.toString()).join(' '));
 const offSecond = chatCalls().find(b => (b.messages || []).some(m => m.role === 'tool'));
 const offText = textOf((offSecond?.messages || []).find(m => m.role === 'tool')?.content);
@@ -364,6 +367,12 @@ const offStored = lastAnswer(r.conversationId);
 const offRow = db.prepare('SELECT * FROM chat_photos WHERE message_id = ?').get(offStored?.id);
 ok('placed, it is kept with the course\'s credit and its own copy of the bytes', offRow?.source_url === KEPT_SOURCE && offRow?.author === 'Bea Smit' && offRow?.licence === 'CC BY 4.0'
     && vault.readBuffer(offRow.file_hash).equals(KEPT_BYTES), JSON.stringify(offRow));
+
+const offListed = (await messagesOf(r.conversationId)).find(m => m.id === offStored?.id);
+ok('a setting change beside a photo: the stored answer holds both, and the turn and the history hand over the photo and what the setting was',
+    offStored?.content.includes(`[[photo:${offRow?.uuid}]]`) && offStored.content.includes('[[set:theme:dark]]')
+    && [[r.done.photos, r.done.settingsBefore], [offListed?.photos, offListed?.settings_before]].every(([p, before]) => p?.length === 1 && p[0].uuid === offRow?.uuid && before?.theme === 'light'),
+    JSON.stringify({ content: offStored?.content, done: r.done, listed: offListed }));
 
 // ---- 6. a topic's kept photos on its page ---------------------------------------
 section('6. a topic\'s kept photos, offered on its page');
@@ -943,6 +952,16 @@ r = await ask('The give way sign again, please.');
 const live = r.frames.filter(f => typeof f.chunk === 'string').map(f => f.chunk).join('');
 ok('the answer grows on screen as it is stored, the lead-in once and a paragraph of its own', live === 'Let me find a photo.\n\nHere it is.\n\n[[photo:1]]'
     && /^Let me find a photo\.\n\nHere it is\.\n\n\[\[photo:[0-9a-f-]{36}\]\]$/.test(lastAnswer(r.conversationId)?.content || ''), JSON.stringify({ live, stored: lastAnswer(r.conversationId)?.content }));
+// A setting named beside that lookup was written with a photo's description in
+// front of the model: the retry forgets the lookup, not that it was read.
+setModel('stub-vision-held');
+const [leadInWas, queryWas, refusedWas] = [script.leadIn, script.query, refusals];
+script.lookOnce = true;
+script.leadIn = 'Dark it is.\n\n[[set:theme:dark]]';
+r = await ask('Dark', { picked: true });
+ok('a setting written before a photo was refused still waits for a press', refusals === refusedWas + 1 && r.done.content?.includes('[[set:theme:dark]]') && r.done.settingsBefore?.held === true, JSON.stringify({ refusals, done: r.done }));
+script.lookOnce = false;
+[script.leadIn, script.query] = [leadInWas, queryWas];
 // The retry fails too: the question and what was shown stay.
 setModel('stub-vision-d');
 refusals = 0;

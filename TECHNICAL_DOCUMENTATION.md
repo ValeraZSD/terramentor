@@ -81,7 +81,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 | `resources` | Links attached to a node. |
 | `settings` | Global key/value. Every tunable lives here. |
 | `chat_conversations` | The assistant's conversations: a title (the first question's first line), the topic it began on (`ON DELETE SET NULL`, a label only), `updated_at` for the list's order. |
-| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
+| `chat_messages` | The assistant's messages, by `conversation_id`. Persists reasoning traces, the turn's lookups (`actions`), what its setting changes replaced (`settings_before`) and, on a learner's message, the model it was sent to (`asked_with`) and the text in it they did not type (`untyped`: a JSON list of pasted, dropped or app-written spans; `[]` all typed, NULL unknown and counted as not typed). `node_id`/`project_id` are only set on rows from before conversations, until the migration files them. |
 | `chat_messages_fts`, `chat_search_stale` | Searching the conversations (`server/chatSearch.js`): an FTS5 index of each message's words as the learner reads them (no app markers, no chart specs, a card's two sides), and the queue of messages written or edited since it was last brought up to date. Triggers queue a write and take an edited or deleted message's old words out at once; a search indexes what is queued, at most 2,000 messages, and a background pass after start-up indexes an older library in batches. |
 | `documents`, `document_chunks`, `documents_fts` | The Vault. FTS5 external-content index with sync triggers. |
 | `vec_chunks` | sqlite-vec KNN over chunks. Lazily created; rowid = chunk id; **not a real FK**. |
@@ -138,8 +138,9 @@ missing at a start is made again and its table marked for a compare. A column
 that holds another row's id with no foreign key behind it is declared in
 `LOOSE_POINTERS`, so a handed-over uuid reaches the rows that point at it; a
 REPLACE on a travelling table is refused by the guard, since its delete fires no
-trigger. `enableSync()` is the switch; no setting or screen calls it in this
-build. Guard: `node tools/sync-change-gates.mjs`.
+trigger. `enableSync()` is the switch; connecting a computer under Settings →
+Account & sync turns it on, both there and in the library on the server. Guard:
+`node tools/sync-change-gates.mjs`.
 
 **Rows on the wire (protocol 1).** `server/syncWire.js` turns a row of a
 travelling table into `{ t, k, v }` and back: `t` the table, `k` its uuid (a
@@ -921,7 +922,8 @@ table dimension is fixed, so switching models drops and recreates **every** vec
 table and forces a re-index.
 
 **Lookups the model decides on** (`server/aiTools.js`). Before it answers, a turn
-may make up to `MAX_CALLS_PER_TURN` calls to read-only tools: `search_web` (only
+may make up to `MAX_CALLS_PER_TURN` calls to tools, all of them read-only except the
+ones that change a setting (below): `search_web` (only
 when "Let answers use the web" is on), `find_in_library` (local search over projects, topics, saved links
 and documents) and `project_state` (`server/projectState.js`: one course in depth,
 its progress, pace, open topics in order with their mastery, due cards and recent
@@ -931,7 +933,8 @@ lookup inside a fence marked as reference material; a deleted conversation is go
 from the index with it). An OpenAI-compatible endpoint gets native `tool_calls`; one that refuses
 them, and Ollama, get a short text protocol whose parser is the safety boundary.
 The rounds are bounded too: at most `NATIVE_MAX_ROUNDS` with native tools, and
-`MAX_ROUNDS` of up to `MAX_CALLS_PER_ROUND` calls on the text protocol, all inside
+`MAX_ROUNDS` of up to `MAX_CALLS_PER_ROUND` calls on the text protocol
+(`MAX_SETTING_ROUNDS` once a setting was opened), all inside
 the one per-turn budget. Only pages and documents are numbered as citable sources.
 
 **Listing and reading the library** (`server/libraryReads.js`). Three more
@@ -941,6 +944,23 @@ document in order, a bounded window at a time, by its PDF pages where the import
 recorded them; citable) and `read_topic` (a topic's Overview, Material, the
 learner's notes and the topics under it). Reads are capped per call and per turn.
 The assistant holds all three on every turn; only the web is a setting.
+
+**Settings and search links it can change** (`server/settingActions.js`). A turn starts
+with three lookups: `find_setting` and `read_settings` (`server/settingsTools.js`), and
+`open_setting`, which reads one setting out in full from `server/settingsGuide.js`: what it
+does, what changing it changes, what it holds, what it takes. Only then does a tool that
+changes anything exist in the turn: `open_setting` brings `change_setting`, or
+`add_search_link`, `switch_search_link` and `remove_search_link`. The guide gives every
+setting a level. *At once, with Undo*: looks, reading and operation, a link added or switched,
+and only when `server/askedFor.js` finds the request in the words the learner typed (pasted,
+attached and tapped text is taken out first; an address must be typed whole or be in
+`server/knownSearchSites.js`). *Prepared*: scheduling, measuring, teaching, the AI switch, web
+answers, the activity log, and every removal wait for Apply. *Never*: passwords, keys, pairing,
+devices, network, AI connections, updates, import and restore. `server/settingChanges.js`
+judges each value with the settings writer's own rules, compares it with what is stored,
+writes it and records it in `assistant_edits`. The change travels on the lookup's stored row;
+the press is `POST /api/assistant/settings` (409 with the change as it would be now), Undo is
+`POST /api/assistant/edits/:id/undo`, and `src/components/AssistantChanges.tsx` draws both.
 
 **One assistant, the page decides** (`server/pageContext.js`). The client sends
 where the learner is as ids; the server reads what is there. With a topic open,
@@ -957,13 +977,24 @@ them in its header, and the answer shows lookups made mid-answer between its
 paragraphs. Older rows without a position draw above the answer as before.
 
 **Writes the learner presses** (`server/assistantWrites.js`,
-`src/utils/assistantWrites.ts`). The assistant never writes on its own. It may
+`src/utils/assistantWrites.ts`). Apart from the settings and links above, the assistant
+writes nothing on its own. It may
 propose a mastery check on a topic, one flashcard (shown as a preview, added by
 `POST /api/assistant/cards`, deduplicated on its front), a short course from a link, or a
 problem report that opens the app's own *Report a problem* dialog prefilled; each
-appears as a button under the answer. Separately, it may change seven appearance and
-locale settings at once, each with an Undo (`server/assistantSettings.js`,
-`SETTABLE_KEYS`), and nothing that changes what the engine measures. Undo on an
+appears as a button under the answer. The appearance and locale settings of
+`server/assistantSettings.js` (`SETTABLE_KEYS`) are changed by a marker in the answer that
+the page applies as it lands, after the same typed-words check; a marker without that yes
+waits for Apply, and so does an answer with a marker the server cannot read or two values for
+one setting. Only an answer the learner tapped goes without the check, in a conversation that
+holds no text but theirs and the app's. A press on Apply is kept with the message, for a setting the server reads
+(`POST /api/assistant/settings/pressed`), so the next turn knows what it replaced. All of
+these are drawn in one block
+(`src/components/ActionBlock.tsx`): what it changes, its state, and its button. A setting
+or a change to a course or outline goes between Undo and Apply again; an offer keeps its
+own verb (Add card, Save link). An old chat re-applies nothing. Where a chat
+changed model, a line names the one that answered so far and the one it switched to
+(`src/utils/modelNames.ts`). Undo on an
 added card removes it only while it has no review history.
 
 It may draw **two related texts as one card** (a ```compare block,
@@ -1183,7 +1214,11 @@ covers a landscape frame, `flatUnit`). Regions are
 countries with borders and sea (`globeTerritories.ts`); each country is cut
 into equal-area cities, one per topic (`globeCities.ts`, a capacity-constrained
 power diagram), built for the whole library in a worker (`cityBuild.ts`,
-`citiesWorker.ts`) so the page never waits on it. Where each surface opens is
+`citiesWorker.ts`) so the page never waits on it. What a country looks like at
+each distance is `cityLook.ts`: one colour, the average of its topics, until it
+opens into borders, city grounds, a circle per topic (empty, half, full) and
+names; the colour key and the lists beside the map take their colours from the
+same place. `countryNames.ts` places the country names. Where each surface opens is
 `homeView.ts`. The dot products, the power iteration and the neighbour lists
 both layouts use live in `server/vectors.js`. Guards: `tools/globe-gates.mjs`,
 `tools/atlas-world-gates.mjs` (the sheet's shape, the cities, the home view,

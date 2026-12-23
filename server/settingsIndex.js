@@ -222,7 +222,7 @@ export const SETTINGS_INDEX = [
     { id: 'advanced-search', page: 'web', group: k("Answering with the web"), label: k("Advanced search"), within: 'web-answers',
         words: k("own search engine, search server"), terms: ['SearXNG'], keys: ['searxng_url'] },
     { id: 'search-links', page: 'web', group: k("Search links"), label: k("Search links"),
-        words: k("search engines, look up a word, add a search site"), terms: ['Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
+        words: k("search engines, look up a word, add a search site"), terms: ['Google', 'Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
 
     // ---- Devices & security ---------------------------------------------------
     { id: 'connect-phone', page: 'devices', group: k("Other devices"), label: k("Connect a phone"),
@@ -278,6 +278,7 @@ export const NOT_INDEXED_KEYS = {
     atlas_surface: 'set on the Atlas screen',
     atlas_viewer: 'set on the Atlas screen',
     welcome_done: 'a first-run screen seen',
+    about_you_ask: 'whether Today still asks for About you',
     ai_setup_dismissed: 'a notice dismissed',
     library_notice_dismissed: 'a notice dismissed',
     app_placement_notice_dismissed: 'a notice dismissed',
@@ -319,6 +320,8 @@ export const NOT_INDEXED_ROWS = [
     { page: 'sync', label: '{{count}} changes waiting to go up', why: 'what sync has left, not a setting' },
     { page: 'sync', label: 'Backup before syncing', why: 'where the last backup is, not a setting' },
     { page: 'sync', label: 'Could not load this list', why: 'a list that did not load, with Try again' },
+    { page: 'sync', label: 'Remove a computer', why: 'a link to the page that lists the computers, drawn while sync is on; that switch is the entry' },
+    { page: 'sync', label: 'Add another computer', why: 'how another computer joins, not a setting' },
 ];
 
 /**
@@ -330,6 +333,7 @@ export const NOT_INDEXED_ROWS = [
 export const STATE_ROW_FILES = [
     { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date)' },
     { file: 'src/components/settings/SyncKeptList.tsx', why: 'the versions sync kept on this computer' },
+    { file: 'src/components/settings/SyncComputers.tsx', why: 'the computers that sync, each by its name' },
 ];
 
 /**

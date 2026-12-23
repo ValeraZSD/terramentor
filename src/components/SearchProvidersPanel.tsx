@@ -3,6 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { SearchProvider, providerName, providerDescription, providerHost } from '../utils/searchProviders';
 import { useTranslation } from 'react-i18next';
+import { providerIdFor } from '../../server/providerId.js';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
 import { Button, IconButton } from './ui/Button';
 import { AddRow, ListRow, ListSection } from './ui/List';
@@ -90,24 +91,10 @@ export default function SearchProvidersPanel() {
         setDraft(''); setName(''); setUrl(''); setIcon('search');
     };
 
-    /**
-     * A provider's id is machine-readable and the form never asks for one: it
-     * is the name, slugged, with a number if that id is taken. An id that
-     * collides with a built-in is refused by the server (a third-party manifest
-     * must not be able to repoint "youtube"), so it is avoided here too.
-     */
-    const idFor = (label: string): string => {
-        const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'provider';
-        const taken = new Set(providers.map(p => p.id));
-        if (!taken.has(base)) return base;
-        for (let n = 2; n < 100; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
-        return `${base}-${Date.now()}`;
-    };
-
     const handleAddForm = async () => {
         setBusy(true);
         const ok = await addSearchProvider({
-            id: idFor(name),
+            id: providerIdFor(name, providers.map(p => p.id)),
             kind: 'search_provider',
             // `label` is what the link says, `name` what the place is called.
             // A person typing "PubChem" means both, and inventing an English

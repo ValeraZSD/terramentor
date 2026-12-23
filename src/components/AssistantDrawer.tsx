@@ -4,7 +4,8 @@ import { api } from '../api';
 import { useStore } from '../store';
 import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
-import { splitSettingChanges } from '../utils/assistantSettings';
+import { plainSettingWords, splitSettingChanges } from '../utils/assistantSettings';
+import { modelLine, modelMarks, sameModel, type ModelIdentity, type ModelMark } from '../utils/modelNames';
 import { inlineArrow, isRtl } from '../utils/direction';
 import { splitChecks, splitWriteBlocks, untypedOfSend } from '../utils/assistantWrites';
 import {
@@ -33,10 +34,11 @@ import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
 import { taskStateKey } from '../utils/taskList';
-import SettingChangeChips from './SettingChangeChips';
+import SettingChanges from './SettingChanges';
+import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
 import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
-import AiModelBadge from './AiModelBadge';
+import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
 import { isAIUsable, isAINotConnected } from '../utils/aiStatus';
@@ -54,7 +56,6 @@ import { useDialogFocus } from '../hooks/useDialogFocus';
 import { holdReload } from '../utils/freshness';
 import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, RefreshCw, RotateCcw, Search, Send, Square, SquarePen, Trash2, UserRound, X } from 'lucide-react';
 import { DEFAULT_WIDTH, MIN_WIDTH } from './assistantPanel';
-import { BrandMark } from './BrandMark';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { FOCUS_RING } from './ui/vocabulary';
@@ -197,6 +198,26 @@ function DateBlob({ iso }: { iso: string }) {
             <span className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-700/70 text-2xs font-medium text-slate-500 dark:text-slate-300">
                 {label}
             </span>
+        </div>
+    );
+}
+
+/**
+ * Where a chat changed model: a centred line between two hairlines, above the
+ * message it starts at (`modelMarks`). The name wraps and is never cut: two
+ * models of one family differ in their last characters.
+ */
+function ModelMarkLine({ mark }: { mark: ModelMark }) {
+    const { t } = useTranslation();
+    // Isolated, so a model id keeps its own order inside a right-to-left line.
+    const name = `\u2068${modelLine(mark.model)}\u2069`;
+    return (
+        <div data-model-mark={mark.kind} className="flex items-center gap-3 text-caption text-muted">
+            <span aria-hidden="true" className="min-w-4 flex-1 border-t border-line" />
+            <span className="min-w-0 max-w-[80%] text-center [overflow-wrap:anywhere]">
+                {mark.kind === 'switched' ? t("Switched to {{model}}", { model: name }) : name}
+            </span>
+            <span aria-hidden="true" className="min-w-4 flex-1 border-t border-line" />
         </div>
     );
 }
@@ -659,8 +680,6 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // up to four times a second while any model writes.
     const chatTasks = useStore(s => taskStateKey(s.aiTasks, 'today_chat'));
     const chatTaskRunning = useStore(s => s.aiTasks.some(t => t.kind === 'today_chat' && (t.status === 'running' || t.status === 'queued')));
-    // The header's mark is the app icon's CUT (Detailed/Simple), in the accent.
-    const iconDetailed = useStore(s => s.appIcon.style === 'full');
 
     const [messages, setMessages] = useState<ChatMessage[]>([]);
     /**
@@ -823,6 +842,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const trackActions = useCallback((next: AiAction[]) => {
         actionsRef.current = next;
         setActions(next);
+        adoptSaved(next);
     }, []);
     // The id the in-flight turn is accumulating under. Allocated when the turn
     // starts, so its reasoning has somewhere to live before there is a message,
@@ -863,7 +883,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     };
     /** Which model is answering, and whether it can be reached at all. */
     const [status, setStatus] = useState<AIStatus | null>(null);
-    const [statusLoading, setStatusLoading] = useState(false);
+    /** The model a message sent now goes to, for async code that must read it late. */
+    const chatModelRef = useRef<ModelIdentity | null>(null);
+    chatModelRef.current = status?.chatModel ?? null;
+    /** Until the first check ends: a later one that fails must not move the title. */
+    const [statusLoading, setStatusLoading] = useState(true);
+    /** The last check got no answer: the name stays, and its dot stops vouching for it. */
+    const [statusStale, setStatusStale] = useState(false);
+    /** Any check is on its way: a question that sends itself waits for what it says. */
+    const [checking, setChecking] = useState(false);
 
     const abortRef = useRef<AbortController | null>(null);
     /** The task the panel is showing live, sent or followed — what Stop cancels. */
@@ -1070,7 +1098,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (!aiConfigRev) return;
         const { aiProvider, aiModel } = useStore.getState();
-        setStatus(s => (s && aiModel && s.provider === aiProvider ? { ...s, model: aiModel } : s));
+        setStatus(s => {
+            if (!s || !aiModel || s.provider !== aiProvider) return s;
+            // The assistant follows the main model unless it has one of its own.
+            const follows = !!s.chatModel && sameModel(s.chatModel, { provider: s.provider, model: s.model });
+            return { ...s, model: aiModel, ...(follows ? { chatModel: { ...s.chatModel, model: aiModel } } : {}) };
+        });
     }, [aiConfigRev]);
     // The server keeps a reachable answer for 30 s; right after a turn, which
     // may have failed because the provider just went away, the drawer asks for
@@ -1085,13 +1118,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!open) return;
         let alive = true;
         const check = () => {
-            setStatusLoading(true);
+            setChecking(true);
             const asked = api.getAIStatus({ fresh: freshCheckOwed.current });
             freshCheckOwed.current = false;
             asked
-                .then(s => { if (alive) setStatus(s); })
-                .catch(() => { if (alive) setStatus(null); })
-                .finally(() => { if (alive) setStatusLoading(false); });
+                .then(s => { if (alive) { setStatus(s); setStatusStale(false); } })
+                .catch(() => { if (alive) setStatusStale(true); })
+                .finally(() => { if (alive) { setStatusLoading(false); setChecking(false); } });
         };
         check();
         const id = window.setInterval(check, 60_000);
@@ -1468,6 +1501,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
+        // Who wrote it, and what the settings it changes held before.
+        let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         try {
             for await (const evt of api.attachTask(taskId, controller.signal)) {
                 if (evt.done || evt.cancelled) {
@@ -1475,10 +1510,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     stopped = !!evt.cancelled;
                     if (typeof evt.content === 'string' && evt.content.trim()) {
                         settledContent = evt.content;
-                        settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
                     }
+                    settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
+                    wroteIt = { answered_by: evt.answeredBy ?? null, settings_before: evt.settingsBefore ?? null };
                     break;
                 }
                 if (typeof evt.thinkingChunk === 'string') appendReasoning(assistantId, evt.thinkingChunk);
@@ -1518,13 +1554,15 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             }
             // A FINISHED answer goes into the list under the same id before the
             // history comes back to replace it, so it does not blink out. A
-            // partial one never does: it would read as the whole answer.
-            if (terminal && full.trim()) {
-                const looked = actionsRef.current;
+            // partial one never does: it would read as the whole answer. A turn
+            // that changed a setting and said nothing is an answer too.
+            const looked = actionsRef.current;
+            const changed = changesOf(settledActions ?? looked).length > 0;
+            if (terminal && (full.trim() || changed)) {
                 // The stored pair when the server sent it; the streamed pair
                 // otherwise. Never one of each.
                 const shown = settledContent ?? full;
-                const rows = settledContent != null ? settledActions : (looked.length ? looked : null);
+                const rows = settledContent != null || (settledActions && !full.trim()) ? settledActions : (looked.length ? looked : null);
                 // Followed live, so fresh as a turn this panel sent: a
                 // `[[set:…]]` change is applied once, with Undo. Under both ids,
                 // as `send` does, so the history reload below keeps the turn
@@ -1537,6 +1575,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant', content: shown,
                     actions: rows,
+                    ...wroteIt,
                     ...(settledContent != null && settledPhotos?.length ? { photos: settledPhotos } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
@@ -1571,7 +1610,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         const bubbleId = -Date.now() - 2;
                         splicedUserIdsRef.current.set(bubbleId, question);
                         setMessages(prev => [...prev, {
-                            id: bubbleId, role: 'user', content: question,
+                            id: bubbleId, role: 'user', content: question, asked_with: chatModelRef.current,
                             created_at: new Date().toISOString(),
                         } as ChatMessage]);
                     }
@@ -1799,8 +1838,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // and the conversation is read again once the turn settles.
         const outdated = loadsInFlightRef.current > 0;
         shownLoadRef.current = ++loadSeqRef.current;
-        if (!asksAgain) setMessages(prev => [...prev, {
-            id: userId, role: 'user', content: message, created_at: new Date().toISOString(),
+        // The model it goes to, for the mark above it if that is a new one.
+        const askedWith = chatModelRef.current;
+        if (asksAgain) setMessages(prev => prev.map(m => (m.id === lastShown.id ? { ...m, asked_with: askedWith } : m)));
+        else setMessages(prev => [...prev, {
+            id: userId, role: 'user', content: message, asked_with: askedWith, created_at: new Date().toISOString(),
             ...(sentAttachments.length ? { attachments: sentAttachments.map(a => ({ ...a, sent: true })) } : {}),
         } as ChatMessage]);
 
@@ -1837,6 +1879,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         // the rows streamed live are measured in the streamed text, and cutting
         // the stored one at their positions lands a few characters off.
         let settledActions: AiAction[] | null = null;
+        // Who wrote it, and what the settings it changes held before.
+        let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         // …and the photos THAT text places (server/chatPhotos.js).
         let settledPhotos: ChatPhoto[] | null = null;
         // Reasoning arrived: the server keeps a failed turn that got this far
@@ -1858,7 +1902,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -1878,7 +1922,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // settled here and the card below says why. A turn that wrote or
             // reasoned first is kept by the server; it stays on the follow-up
             // path, which reads it back and raises the card under it.
-            if (e?.turnEnded && !full.trim() && !reasoned) terminal = true;
+            // One that changed a setting is kept too (server/chatTurn.js `saveAssistant`).
+            if (e?.turnEnded && !full.trim() && !reasoned && !changesOf(actionsRef.current).length) terminal = true;
             if (!controller.signal.aborted) {
                 // A send that never reached the computer: said at once, not
                 // after the probe raises the line (up to its eight seconds),
@@ -1931,7 +1976,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     const task = useStore.getState().aiTasks.find(t => t.id === lost);
                     if (task?.status === 'done' && last?.role === 'assistant' && last.content) say(last.content);
                 }).catch(() => { });
-            } else if (full.trim()) {
+            } else if (full.trim() || changesOf(settledActions ?? actionsRef.current).length) {
                 // Stored RAW, markers and all — exactly what the server persists,
                 // so this message and the same one re-read from history resolve
                 // their buttons through one code path. Display strips them.
@@ -1959,10 +2004,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
                 const settledPics = settledPhotos as ChatPhoto[] | null;
-                const stored = !!settledText?.trim();
+                const stored = !!settledText?.trim() || (!full.trim() && !!settledRows);
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
-                    content: stored ? settledText : full,
+                    content: stored ? settledText ?? '' : full,
                     // What it looked up rides with it, so the rows stay exactly
                     // where they were rather than disappearing at the moment
                     // the answer lands. A history reload replaces this message
@@ -1970,6 +2015,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // stored rows go with the stored text, the streamed with
                     // the streamed — never one of each.
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
+                    ...wroteIt,
                     ...(stored && settledPics?.length ? { photos: settledPics } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
@@ -2065,10 +2111,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (asking === null) return;
         const mine = open && input === asking && !holdsFiles;
-        if (mine && !turnRunning && (loadingHistory || statusLoading)) return;
+        if (mine && !turnRunning && (loadingHistory || checking)) return;
         setAsking(null);
-        if (mine && !unreadRef.current && status && !cannotAnswer && !turnRunning) void send(asking);
-    }, [asking, open, input, holdsFiles, loadingHistory, status, statusLoading, cannotAnswer, turnRunning, send]);
+        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning) void send(asking);
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -2359,6 +2405,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             created_at: '',
         } as ChatMessage]
         : messages;
+    // The model set now stands in for a running turn this screen did not send.
+    const marks = modelMarks(displayMessages, streaming ? status?.chatModel ?? null : null);
     // The newest message offers answers to tap: the composer says that typing
     // one's own still works, rather than a line of text saying so.
     const newest = displayMessages.length - 1;
@@ -2423,34 +2471,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 />
             )}
 
-            {/* `select-none` on the chrome is load-bearing, not cosmetic. Dragging
-                a selection out of the message list hit-tests whatever is above or
-                below it, and the browser then extends the range to that point —
-                so reaching for one line of an answer would swallow the header
-                title, the model badge and every message in between, which reads
-                as the selection "jumping to the whole page". Chrome that cannot
-                hold a selection endpoint clamps the range to the message list
-                instead, and the list auto-scrolls the way a scroll container
-                should.
-
-                `h-14` is not a style choice, it is the APP HEADER's height. When
-                the panel is docked the two headers are side by side across the
-                top of the screen, so their bottom borders are read as one line;
-                padding that made this one taller than the app's 56px would be a
-                step in a rule that runs the full width of the display. The stack
-                inside is 36px, so it sits inside 56 with room to spare. */}
-            <header className="flex h-14 items-center justify-between gap-2 px-4 border-b border-slate-200 dark:border-slate-700 shrink-0 select-none">
-                    <div className="flex items-center gap-2 min-w-0">
-                        {/* 20px in a 28px chip: the detailed cut's grid needs
-                            ~20px to read as lines. */}
-                        <span className="p-1 rounded-lg bg-accent/10 shrink-0">
-                            <BrandMark grid={iconDetailed} className="w-5 h-5 text-accent-fg" />
-                        </span>
-                        <div className="min-w-0">
-                            <h2 className="font-semibold text-strong truncate leading-tight">{tr("Assistant")}</h2>
-                            <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
-                        </div>
-                    </div>
+            <AssistantHeader status={status} loading={status ? statusStale : statusLoading}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams: the answer being written
                         belongs to the conversation on screen. */}
@@ -2478,7 +2499,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         icon={<X className="w-5 h-5" />}
                     />
                 </div>
-            </header>
+            </AssistantHeader>
             {/* Over the page (not docked beside it), the panel covers the
                 line under the page's header, so it carries its own, in the
                 same place: under its header. */}
@@ -2557,14 +2578,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length
+                        + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
+                    const mark = marks.get(m.id);
+                    const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
                     return (
                     <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
+                        {mark && <ModelMarkLine mark={mark} />}
                         {/* `relative`: "You said:" / "Assistant said:" are
                             `sr-only` (absolute); placed against the turn they
                             stay inside the list's scroller. */}
@@ -2577,7 +2602,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                         <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-sm whitespace-pre-wrap break-words select-text">
                                             {/* Who is speaking, for a screen reader reading the log. */}
                                             <span className="sr-only">{tr("You said:")} </span>
-                                            {m.content}
+                                            {/* In its own direction: an English question in the Arabic interface. */}
+                                            <span dir="auto" className="block">{m.content}</span>
                                         </p>
                                     ) : null}
                                 </div>
@@ -2624,7 +2650,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     if (seg.kind === 'photo') {
                                                         return <ChatPhotoFigure key={seg.uuid} photo={m.photos?.find(p => p.uuid === seg.uuid)} album={m.photos} />;
                                                     }
-                                                    const shown = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
+                                                    const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
+                                                    const shown = settings.length ? plainSettingWords(drawn) : drawn;
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
@@ -2686,24 +2713,23 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     else scroll.ref.current?.focus({ preventScroll: true });
                                                 }}
                                             />
-                                            {/* Settings this answer changed, with the way
-                                                back. Fresh turns only: re-reading an old
-                                                conversation must not re-apply what it did. */}
-                                            <SettingChangeChips
-                                                changes={splitSettingChanges(m.content).changes}
-                                                // The TURN, not the row: the provisional
-                                                // id and the stored one name the same
-                                                // turn, or a history reload counts it as
-                                                // a second one and its Undo stops working.
-                                                messageKey={String(dbIdRef.current.get(m.id) ?? m.id)}
-                                                // Fresh turns APPLY and offer Undo; a
-                                                // re-read of an old one only states what
-                                                // it did. Without the second half, "I am
-                                                // switching the interface now:" would
-                                                // reopen as a sentence ending in a colon
-                                                // and nothing after it, though the change
-                                                // had happened.
-                                                record={!freshIdsRef.current.has(m.id)}
+                                            {/* Settings and search links it changed on the
+                                                server, or prepared for a press there
+                                                (server/settingActions.js). */}
+                                            <AssistantChanges actions={m.actions} fresh={freshIdsRef.current.has(m.id)} />
+                                            {/* Settings this answer changed. Keyed on the TURN,
+                                                not the row: the provisional id and the stored
+                                                one name the same turn, or a history reload
+                                                counts it as a second one. A fresh turn applies;
+                                                a re-read one shows where each setting stands,
+                                                and so does one the server held: nothing the
+                                                learner typed asks for the change (`held`). */}
+                                            <SettingChanges
+                                                changes={settings}
+                                                turnKey={turnKey}
+                                                record={!freshIdsRef.current.has(m.id) || m.settings_before == null || !!m.settings_before.held}
+                                                stored={m.settings_before}
+                                                heldIn={m.settings_before?.held ? savedMessageId(m.id) : undefined}
                                             />
                                             {/* What it PREPARED for the learner to press:
                                                 a mastery check, cards

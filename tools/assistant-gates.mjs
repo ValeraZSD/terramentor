@@ -34,6 +34,22 @@ const esbuild = require('esbuild');
 const scratch = mkdtempSync(join(tmpdir(), 'assistant-gates-'));
 const out = join(scratch, 'assistantSettings.mjs');
 
+// The module imports the store only for its constants; the store pulls in
+// the whole app. Stub it with the same values index.css and store.ts hold.
+const storeStub = {
+    name: 'stub-store',
+    setup(build) {
+        build.onResolve({ filter: /\/store$/ }, () => ({ path: 'store-stub', namespace: 'stub' }));
+        build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+            contents: `
+                export const THEME_CHOICES = ['system', 'light', 'dark'];
+                export const MIN_UI_SCALE = 80;
+                export const MAX_UI_SCALE = 160;
+            `,
+            loader: 'js',
+        }));
+    },
+};
 await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/assistantSettings.ts', import.meta.url))],
     bundle: true,
@@ -41,22 +57,7 @@ await esbuild.build({
     platform: 'node',
     outfile: out,
     logLevel: 'silent',
-    // The module imports the store only for its constants; the store pulls in
-    // the whole app. Stub it with the same values index.css and store.ts hold.
-    plugins: [{
-        name: 'stub-store',
-        setup(build) {
-            build.onResolve({ filter: /\/store$/ }, () => ({ path: 'store-stub', namespace: 'stub' }));
-            build.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
-                contents: `
-                    export const THEME_CHOICES = ['system', 'light', 'dark'];
-                    export const MIN_UI_SCALE = 80;
-                    export const MAX_UI_SCALE = 160;
-                `,
-                loader: 'js',
-            }));
-        },
-    }],
+    plugins: [storeStub],
 });
 
 const { validateSettingChange, splitSettingChanges } = await import(pathToFileURL(out).href);
@@ -132,9 +133,23 @@ check('reading speed in range, refused outside it',
     validateSettingChange('speech_rate', '140%')?.value === 140 && validateSettingChange('speech_rate', '20') === null
     && validateSettingChange('speech_rate', '300') === null);
 
-check('every accepted change carries a human label',
-    ['theme:dark', 'accent:red', 'ui_scale:100', 'number_format:auto']
-        .every(s => (validateSettingChange(...s.split(':'))?.label || '').length > 4));
+const { plainSettingWords, sameSettingValue, settingName, settingValueName, storedSettingValue } = await import(pathToFileURL(out).href);
+/** A change in words, as its row says it. */
+const said = (key, value) => { const c = validateSettingChange(key, value); return c ? `${settingName(c.key)}: ${settingValueName(c.key, c.value)}` : null; };
+for (const [key, value, words] of [
+    ['theme', 'dark', 'Theme: Dark'], ['theme', 'auto', 'Theme: Match your system'], ['accent', 'red', 'Accent: Red'], ['accent', '#ABCDEF', 'Accent: #ABCDEF'],
+    ['page_colour', 'sky', 'Background colour: Sky'], ['tint', 'cream', 'Background colour: Warm'], ['tint', 'none', 'Background colour: Paper'], ['tint', 'black', 'Background colour: Ink'],
+    ['ui_scale', '120', 'Interface size: 120%'], ['number_format', 'auto', 'Numbers: Automatic'], ['language', 'nl', 'Language: Nederlands'],
+    ['motion', 'reduce', 'Motion: Reduced'], ['read_aloud', 'yes', 'Read aloud: On'], ['speech_rate', '140', 'Reading speed: 140%'],
+]) check(`${key} ${value} is said as "${words}"`, said(key, value) === words, String(said(key, value)));
+check('a colour is one value however it is written', sameSettingValue('accent_color', '#B91C1C', '#b91c1c') && !sameSettingValue('accent_color', '#b91c1c', '#b91c1d'));
+check('a size read back as text is the same size', sameSettingValue('ui_scale', 120, '120') && !sameSettingValue('ui_scale', 120, 100));
+check('what the server stored comes back in the setter\'s shape, and a value no setting takes is unknown',
+    storedSettingValue('ui_scale', '100') === 100 && storedSettingValue('theme', 'light') === 'light'
+    && storedSettingValue('theme', 'plaid') === null && storedSettingValue('theme', null) === null && storedSettingValue('theme', { a: 1 }) === null);
+check('a value in code style reads as the plain word', plainSettingWords('Background colour: `sky`, size `120%`, theme `Dark`.') === 'Background colour: sky, size 120%, theme Dark.');
+check('...and other code, fenced code and double ticks stay as written',
+    plainSettingWords('Run `npm test` or ``sky``.\n```\n`sky`\n```\nThen `none`.') === 'Run `npm test` or ``sky``.\n```\n`sky`\n```\nThen none.');
 
 section('anything off the whitelist produces NOTHING');
 // These are the ones that decide what the engine MEASURES or teaches. A model
@@ -259,36 +274,107 @@ check('every app-only marker is still stripped from a paste',
     copied('Do this. [[go:calendar]][[set:theme:dark]][[open:1:2]][[src:1]]', LOOKUPS).startsWith('Do this.')
     && !copied('Do this. [[go:calendar]]', LOOKUPS).includes('[['));
 
-section('a change is applied once per TURN, and its Undo outlives the chip');
-// "dark mode, OLED tint" must not draw two identical chip rows, and Undo must
-// put the page back. Two failure modes, both gated here. A drawer that renders
-// the row twice lets the second copy capture "before" AFTER the first has
-// already switched the theme. And a chip whose apply-once guard and before-values
-// live in the component loses them when a history reload swaps the turn's
-// provisional id for its database id and remounts it — the remount takes the
-// new values as "before", its Undo restores what is already on screen, and an
-// Undo pressed earlier is RE-APPLIED.
+section('a change is applied once per TURN, and its way back outlives the block');
+// "dark mode, OLED tint" must not draw two identical blocks, and Undo must put
+// the page back. Two failure modes, both gated here. A drawer that renders the
+// block twice lets the second copy capture "before" AFTER the first has already
+// switched the theme. And a block whose apply-once guard and before-values live
+// in the component loses them when a history reload swaps the turn's provisional
+// id for its database id and remounts it: the remount takes the new values as
+// "before", its Undo restores what is already on screen, and an Undo pressed
+// earlier is RE-APPLIED.
 const { readFileSync } = await import('node:fs');
 const drawerSrc = readFileSync(new URL('../src/components/AssistantDrawer.tsx', import.meta.url), 'utf8');
-check('the drawer draws one chip row per message',
-    (drawerSrc.match(/<SettingChangeChips\b/g) || []).length === 1, String((drawerSrc.match(/<SettingChangeChips\b/g) || []).length));
+check('the drawer draws one settings block per message',
+    (drawerSrc.match(/<SettingChanges\b/g) || []).length === 1, String((drawerSrc.match(/<SettingChanges\b/g) || []).length));
 check('its key is the turn, the same under the provisional id and the stored one',
-    /messageKey=\{[^}]*dbIdRef\.current\.get\(m\.id\)/.test(drawerSrc));
-const chipsSrc = readFileSync(new URL('../src/components/SettingChangeChips.tsx', import.meta.url), 'utf8');
-check('the chip keeps nothing of the turn in a ref or its own state',
-    !/useRef/.test(chipsSrc) && /beginRun\(/.test(chipsSrc) && /markRunUndone\(/.test(chipsSrc));
+    /const savedId = dbIdRef\.current\.get\(m\.id\) \?\? m\.id;\s*const turnKey = String\(savedId\);/.test(drawerSrc) && /<SettingChanges\s+changes=\{settings\}\s+turnKey=\{turnKey\}/.test(drawerSrc));
+const blockSrc = readFileSync(new URL('../src/components/SettingChanges.tsx', import.meta.url), 'utf8');
+check('the block keeps nothing of the turn in a ref or its own state',
+    !/useRef/.test(blockSrc) && /beginRun\(/.test(blockSrc) && /patchRow\(/.test(blockSrc));
 const outRuns = join(scratch, 'settingRuns.mjs');
 await esbuild.build({
     entryPoints: [fileURLToPath(new URL('../src/utils/settingRuns.ts', import.meta.url))],
     bundle: true, format: 'esm', platform: 'node', outfile: outRuns, logLevel: 'silent',
 });
-const { beginRun, runOf, markRunUndone } = await import(pathToFileURL(outRuns).href);
-check('the first mount of a turn claims it', beginRun('41', { theme: 'light' }) === true);
+const { beginRun, runOf, patchRow, settingState, subscribeRuns } = await import(pathToFileURL(outRuns).href);
+check('the first mount of a turn claims it', beginRun('41', { theme: 'light', ui_scale: 100 }) === true);
 check('a remount of the same turn does not apply it again', beginRun('41', { theme: 'dark' }) === false);
-check('...and still restores what came BEFORE the first mount', runOf('41')?.before.theme === 'light');
-markRunUndone('41');
-check('an Undo is remembered across the remount', runOf('41')?.undone === true && beginRun('41', { theme: 'dark' }) === false);
-check('another turn is its own', beginRun('42', { ui_scale: 100 }) === true && runOf('42')?.undone === false);
+check('...and still restores what came BEFORE the first mount', runOf('41')?.theme.before === 'light');
+let heard = 0;
+const unhear = subscribeRuns(() => { heard++; });
+const wasRun = runOf('41');
+patchRow('41', 'theme', { undone: true });
+unhear();
+check('an Undo is remembered across the remount, for its own row only',
+    runOf('41')?.theme.undone === true && runOf('41')?.theme.before === 'light' && !runOf('41')?.ui_scale.undone && beginRun('41', { theme: 'dark' }) === false);
+check('...and the screen hears of it, as a new record', heard === 1 && runOf('41') !== wasRun);
+check('another turn is its own', beginRun('42', { ui_scale: 100 }) === true && !runOf('42')?.ui_scale.undone);
+
+const same = (x, y) => String(x) === String(y);
+const stands = (row, now) => settingState(row, 'dark', now, same);
+for (const [label, got, want] of [
+    ['it holds what the change set', stands({ before: 'light' }, 'dark'), 'applied'],
+    ['...even where nothing is known of before', stands({}, 'dark'), 'applied'],
+    ['it held that before as well', stands({ before: 'dark' }, 'dark'), 'same'],
+    ['put back here', stands({ before: 'light', undone: true }, 'light'), 'undone'],
+    ['put back here, then changed in Settings', stands({ before: 'light', undone: true }, 'system'), 'other'],
+    ['put back here, then set to the same value in Settings', stands({ before: 'light', undone: true }, 'dark'), 'applied'],
+    ['changed since, with no press here', stands({ before: 'light' }, 'system'), 'other'],
+    ['the save did not go through', stands({ before: 'light', failed: true }, 'light'), 'failed'],
+    ['the save failed, and the value arrived another way', stands({ before: 'light', failed: true }, 'dark'), 'applied'],
+]) check(`where a change stands: ${label}`, got === want, got);
+
+section('which model a chat was talking to: named only where it changed');
+const outModels = join(scratch, 'modelNames.mjs');
+await esbuild.build({
+    entryPoints: [fileURLToPath(new URL('../src/utils/modelNames.ts', import.meta.url))],
+    bundle: true, format: 'esm', platform: 'node', outfile: outModels, logLevel: 'silent',
+});
+const { hostName, modelLine, modelMarks, sameModel } = await import(pathToFileURL(outModels).href);
+for (const [host, name] of [
+    ['openrouter.ai', 'OpenRouter'], ['api.anthropic.com', 'Anthropic'], ['api.openai.com', 'OpenAI'], ['chatgpt.com', 'ChatGPT'],
+    ['generativelanguage.googleapis.com', 'Google'], ['api.deepseek.com', 'DeepSeek'], ['api.z.ai', 'Z.ai'], ['open.bigmodel.cn', 'Z.ai'],
+    ['dashscope-intl.aliyuncs.com', 'Alibaba'], ['cn-hongkong.dashscope.aliyuncs.com', 'Alibaba'], ['api.moonshot.cn', 'Moonshot AI'],
+    ['localhost', 'Local'], ['127.0.0.1', 'Local'], ['models.example.org', 'models.example.org'],
+]) check(`${host} is called ${name}`, hostName(host) === name, hostName(host));
+check('a name inside another domain is not taken for the provider',
+    hostName('openrouter.ai.example.org') === 'openrouter.ai.example.org' && hostName('notopenai.com') === 'notopenai.com');
+check('provider and model on one line', modelLine({ provider: 'openai', model: 'claude-x', host: 'api.anthropic.com' }) === 'Anthropic · claude-x');
+check('Ollama needs no host to be named', modelLine({ provider: 'ollama', model: 'qwen:9b' }) === 'Ollama · qwen:9b');
+check('a row stored before hosts were kept names the model alone, never a guess', modelLine({ provider: 'openai', model: 'old-model' }) === 'old-model');
+
+const A = { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' };
+const B = { provider: 'openai', model: 'model-b', host: 'openrouter.ai' };
+const askedOf = (id, who) => ({ id, role: 'user', ...(who ? { asked_with: who } : {}) });
+const saidBy = (id, who) => ({ id, role: 'assistant', answered_by: who ?? null });
+/** The marks as text: `id:kind:model`. */
+const marks = (rows, live) => [...modelMarks(rows, live)].map(([id, m]) => `${id}:${m.kind}:${m.model.model}`).join(' ');
+check('one model all the way through says nothing', marks([askedOf(1), saidBy(2, A), askedOf(3), saidBy(4, A)]) === '');
+check('a second model: the first is named where it began, the switch above the message that made it',
+    marks([askedOf(1), saidBy(2, A), askedOf(3), saidBy(4, A), askedOf(5), saidBy(6, B)]) === '1:named:model-a 5:switched:model-b');
+check('back and forth marks every change, and names the first model once',
+    marks([askedOf(1), saidBy(2, A), askedOf(3), saidBy(4, B), askedOf(5), saidBy(6, A), askedOf(7), saidBy(8, A)]) === '1:named:model-a 3:switched:model-b 5:switched:model-a');
+check('the mark is there the moment the message is sent, before any answer',
+    marks([askedOf(1), saidBy(2, A), askedOf(-9, B)]) === '1:named:model-a -9:switched:model-b');
+check('a turn followed from another device uses the model the chat is set to now',
+    marks([askedOf(1), saidBy(2, A), askedOf(3)], B) === '1:named:model-a 3:switched:model-b' && marks([askedOf(1), saidBy(2, A), askedOf(3)]) === '');
+check('a switch before the first message has nothing to say', marks([askedOf(-1, B)]) === '' && marks([], B) === '');
+check('who ANSWERED outranks who was asked: a backup that took over is what is named',
+    marks([askedOf(1), saidBy(2, A), askedOf(-3, A), saidBy(-4, B)]) === '1:named:model-a -3:switched:model-b');
+check('…and while the pick has not changed, the next message does not flash a switch that is not one',
+    marks([askedOf(1, A), saidBy(2, B), askedOf(-3, A)]) === '' && marks([askedOf(1, A), saidBy(2, B), askedOf(-3, B)]) === '');
+check('…the same for a chat read back from the server, whose questions carry the model they were sent to',
+    marks([askedOf(1, A), saidBy(2, A), askedOf(3, A), saidBy(4, B), askedOf(5, A), saidBy(6, B), askedOf(-7, A)]) === '1:named:model-a 3:switched:model-b');
+check('a question no model answered is still under the model it was sent to',
+    marks([askedOf(-1, A), askedOf(3), saidBy(4, B)]) === '-1:named:model-a 3:switched:model-b');
+check('an old chat with no names says nothing, and naming starts at the first turn that has one',
+    marks([askedOf(1), saidBy(2), askedOf(3), saidBy(4)]) === ''
+    && marks([askedOf(1), saidBy(2), askedOf(3), saidBy(4, A), askedOf(5), saidBy(6, B)]) === '3:named:model-a 5:switched:model-b');
+check('a turn with no name between two of one model is not a switch', marks([askedOf(1), saidBy(2, A), askedOf(3), saidBy(4), askedOf(5), saidBy(6, A)]) === '');
+check('an answer that opens the log carries its own mark', marks([saidBy(2, A), askedOf(3), saidBy(4, B)]) === '2:named:model-a 3:switched:model-b');
+check('the same model at another provider is a switch; a missing host is not one',
+    !sameModel(A, { ...A, host: 'openrouter.ai' }) && sameModel(A, { provider: 'openai', model: 'model-a' }) && !sameModel(A, { ...A, provider: 'ollama' }));
 
 section('controls the learner presses: a mastery check, a card');
 const outWrites = join(scratch, 'assistantWrites.mjs');
@@ -536,7 +622,7 @@ section('the chat draws the timeline, and the terminal frame pairs text with row
     check('the drawer keeps the streamed text RAW (rows are measured in it) and strips markers per piece',
         // A piece is a paragraph run, or (since attachments) the text between
         // two pictures the answer pointed into — stripped one piece at a time either way.
-        /setStreamed\(full\)/.test(drawerSrc) && !/setStreamed\(stripCitationMarkers/.test(drawerSrc) && /const shown = renderBody\((?:part|seg)\.text, arriving/.test(drawerSrc));
+        /setStreamed\(full\)/.test(drawerSrc) && !/setStreamed\(stripCitationMarkers/.test(drawerSrc) && /const drawn = renderBody\((?:part|seg)\.text, arriving/.test(drawerSrc));
     check('…including the old tutor\'s markers in the conversations it left behind', /splitTutorActions\(withoutPhotoDrafts\(content, streaming\), streaming\)/.test(drawerSrc));
     check('the tutor panel is gone, so there is one chat surface', !existsSync(fileURLToPath(new URL('../src/components/AIPanel.tsx', import.meta.url))));
 }
@@ -687,7 +773,7 @@ section('the server records only the changes the client applies');
     const namesIn = (table) => [...(settingsSrc.match(new RegExp(`const ${table}[^=]*= \\{([\\s\\S]*?)\\n\\};`))?.[1] ?? '')
         .matchAll(/(\w+): '#/g)].map(m => m[1]);
     const accentNames = namesIn('ACCENT_NAMES');
-    const tintNames = namesIn('TINT_NAMES');
+    const tintNames = [...namesIn('TINT_NAMES'), ...namesIn('TINT_WORDS')];
     check('the name tables were read off the client', accentNames.length >= 16 && tintNames.length >= 20, `${accentNames.length} accents, ${tintNames.length} tints`);
 
     check('a value the client refuses records nothing: theme purple',
@@ -729,6 +815,35 @@ section('the server records only the changes the client applies');
         const server = settingKeysIn(`[[set:${key}:${value}]]`)[0] ?? null;
         if (client !== server) disagree.push(`${key}:${value} client=${client} server=${server}`);
     }
+    // A language by its name on screen ("Chinees" in Dutch) is read by the page alone, so an
+    // answer that holds one is not this side's to wave through.
+    const { markersUnclear } = await import('../server/assistantSettings.js');
+    const onScreen = LANGUAGES.flatMap(ui => LANGUAGES.map(l => new Intl.DisplayNames([ui.code], { type: 'language' }).of(l.code)));
+    // The page itself, in each interface language: what it takes, this side reads or calls unclear.
+    const outPage = join(scratch, 'page.mjs');
+    await esbuild.build({
+        stdin: {
+            contents: "export { default as i18n } from './src/i18n'; export { validateSettingChange } from './src/utils/assistantSettings';",
+            resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'ts',
+        },
+        bundle: true, format: 'esm', platform: 'node', outfile: outPage, logLevel: 'silent', plugins: [storeStub],
+    });
+    const onPage = await import(pathToFileURL(outPage).href);
+    const past = []; let pageOnly = 0;
+    for (const ui of LANGUAGES) {
+        onPage.i18n.language = ui.code; onPage.i18n.resolvedLanguage = ui.code;
+        for (const name of onScreen) {
+            const marker = `[[set:language:${name}]]`;
+            if (!onPage.validateSettingChange('language', name) || settingKeysIn(marker).length) continue;
+            pageOnly++;
+            if (!markersUnclear(`[[set:theme:dark]] ${marker}`)) past.push(`${ui.code}:${name}`);
+        }
+    }
+    check(`no language name the page takes slips past the server (${pageOnly} it reads alone)`, pageOnly > 200 && past.length === 0, past.slice(0, 5).join());
+    const waved = onScreen.filter(name => !settingKeysIn(`[[set:language:${name}]]`).length && !markersUnclear(`[[set:theme:dark]] [[set:language:${name}]]`));
+    check(`a marker only the page reads makes the answer unclear, in ${onScreen.length} names`, onScreen.length > 300 && waved.length === 0, waved.slice(0, 5).join());
+    check('…so do two values for one key, and a plain answer is clear', markersUnclear('[[set:language:Chinees]] [[set:language:en]]') && markersUnclear('[[set:theme:dark]] [[set:theme:light]]')
+        && !markersUnclear('[[set:theme:dark]] [[set:theme:Dark]] [[set:language:Dutch]]') && !markersUnclear('No marker.'));
     check(`the server's table agrees with the client's on ${keys.length * values.length} markers`, disagree.length === 0,
         `${disagree.length} disagree, e.g. ${disagree.slice(0, 4).join('; ')}`);
 }

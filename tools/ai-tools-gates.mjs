@@ -461,6 +461,13 @@ check('a reply that ends INSIDE a code fence never ends in a request',
     extractToolTail('```js\nsearch_web: inside', tailTools).calls.length === 0);
 check('a closed fence above the tail does not hide it',
     extractToolTail('```js\nlet x = 1;\n```\nsearch_web: after the fence', tailTools).calls.length === 1);
+{
+    // The line's last bracket is the call's own only when the argument did not open it.
+    const said = (line) => extractToolTail(`Answer.\n${line}`, tailTools).calls[0]?.arg;
+    check('a bracket the argument opened stays in it', said('search_web: sodium (chemistry)') === 'sodium (chemistry)' && said('search_web(sodium (chemistry))') === 'sodium (chemistry)'
+        && said('search_web(sodium)') === 'sodium' && said('search_web: sodium)') === 'sodium'
+        && parseToolCalls('search_web: sodium (chemistry)', tailTools)[0]?.arg === 'sodium (chemistry)', said('search_web: sodium (chemistry)'));
+}
 check('no tools means no tail', extractToolTail('search_web: x', []).calls.length === 0);
 check('an empty reply has no tail', extractToolTail('', tailTools).calls.length === 0 && extractToolTail(null, tailTools).calls.length === 0);
 
@@ -1162,6 +1169,12 @@ check('a library lookup for an echoed schema word is not a call',
 check('the native rule says a setting change needs no lookup',
     /change a setting[^.]*needs? no lookup/i.test(nativeToolRule(chatTools({ web: true }))));
 
+{
+    const opener = { name: 'open_setting', arg: 'one setting', why: 'x', brings: ['change_setting'] };
+    check('...unless it can open a setting: then only the ones with a set marker need none',
+        /has a set marker[^.]*needs? no lookup/i.test(nativeToolRule([...chatTools({ web: true }), opener])) && /open_setting/.test(nativeToolRule([opener])));
+}
+
 section('the assistant knows what the settings are, and what its own last change replaced');
 // "undo" answered with "I don't have an undo control myself — tap the button"
 // means the model was never told what any setting held, so it cannot put one
@@ -1776,7 +1789,8 @@ section('a stored turn keeps each row at its place in the STORED text');
     check('the turn stores and returns the moved rows, beside the stored text',
         /actions: toolCalls\.length \? storedActions\(calls, \{ raw: placedText\.text, stored: content/.test(serverSrc)
         && /\(\{ content: finalContent, actions: finalActions \} = stored\(photos\)\)/.test(serverSrc)
-        && /return \{ assistantMessageId, content: finalContent \|\| null, actions: finalActions, photos: finalPhotos \}/.test(serverSrc));
+        && /const terminal = \(\) => \(\{ content: finalContent \|\| null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos \}\);/.test(serverSrc)
+        && /return \{ assistantMessageId, \.\.\.terminal\(\) \}/.test(serverSrc));
     check('a late lookup is placed where the answer stopped', /at: \{ reasoning: thinkingText\.length, content: fullResponse\.length \}/.test(serverSrc));
     check('the text protocol\'s continuation opens a new paragraph too', /paragraphBreak\(tail\.head, chunkText\)/.test(serverSrc));
 }

@@ -27,7 +27,14 @@ import { KeyedError, k } from './clientError.js';
 /** A value the reader would not understand; the words are a message key. */
 export class SettingValueError extends KeyedError {}
 
-/** @typedef {(value: unknown) => string} Validate A value in, the string to store out; throws a SettingValueError. */
+/**
+ * What a validator takes, said as data: the assistant's description of a setting
+ * (server/settingActions.js) reads the allowed values from here, so what it tells
+ * the model and what the writer accepts are one rule.
+ * @typedef {{ kind: 'text' | 'choice' | 'switch' | 'number' | 'fraction' | 'colour' | 'data' | 'address' | 'language' | 'list',
+ *   values?: readonly string[], min?: number, max?: number }} Allows
+ */
+/** @typedef {((value: unknown) => string) & { allows: Allows }} Validate A value in, the string to store out; throws a SettingValueError. */
 /** @typedef {'ui' | 'learning' | 'ai' | 'network' | 'desktop' | 'internal'} Sensitivity */
 /** @typedef {{ writable: 'client' | 'server', sensitivity: Sensitivity, validate?: Validate, apiOnly?: boolean }} SettingSpecEntry */
 
@@ -51,25 +58,40 @@ const asText = (value) => {
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
 /**
+ * A check and what it takes, as one validator.
+ * @param {Allows} allows
+ * @param {(value: unknown) => string} check
+ * @returns {Validate}
+ */
+const taking = (allows, check) => Object.assign(check, { allows: Object.freeze(allows) });
+
+/**
  * @param {number} max
  * @returns {Validate}
  */
-const text = (max, { lines = false } = {}) => (value) => {
+const text = (max, { lines = false } = {}) => taking({ kind: 'text', max }, (value) => {
     // Word and some PDFs paste a vertical tab or a form feed where a line ends.
     const s = lines ? asText(value).replace(/[\u000b\u000c]/g, '\n') : asText(value);
     if (s.length > max) refuse(k('At most {{count}} characters'), { count: max });
     if (CONTROL.test(s) || (!lines && /[\r\n]/.test(s))) refuse(k('The value holds characters a setting cannot'));
     return s;
-};
+});
 
 /**
  * @param {...string} allowed
  * @returns {Validate}
  */
-const oneOf = (...allowed) => (value) => {
+const oneOf = (...allowed) => taking({ kind: isSwitch(allowed) ? 'switch' : 'choice', values: Object.freeze(allowed) }, (value) => {
     const s = asText(value);
     return allowed.includes(s) ? s : refuse(k('One of: {{values}}'), { values: allowed.map(a => a || '(empty)').join(', ') });
-};
+});
+/**
+ * Two rows spell on and off differently ('true'/'false', 'on'/'off'); both are one switch.
+ * @param {readonly string[]} allowed
+ */
+function isSwitch(allowed) {
+    return allowed.length === 2 && ((allowed.includes('true') && allowed.includes('false')) || (allowed.includes('on') && allowed.includes('off')));
+}
 
 const bool = oneOf('true', 'false');
 
@@ -78,40 +100,40 @@ const bool = oneOf('true', 'false');
  * @param {number} max
  * @returns {Validate}
  */
-const int = (min, max) => (value) => {
+const int = (min, max) => taking({ kind: 'number', min, max }, (value) => {
     const s = asText(value).trim();
     if (!/^-?\d+$/.test(s)) refuse(k('A whole number'));
     const n = Number(s);
     return n >= min && n <= max ? String(n) : refuse(k('A whole number from {{min}} to {{max}}'), { min, max });
-};
+});
 
 /** @type {Validate} */
-const fraction = (value) => {
+const fraction = taking({ kind: 'fraction', min: 0, max: 1 }, (value) => {
     const s = asText(value).trim();
     const n = Number(s);
     return s !== '' && Number.isFinite(n) && n >= 0 && n <= 1 ? String(n) : refuse(k('A number from 0 to 1'));
-};
+});
 
 /** @type {Validate} */
-const hex = (value) => {
+const hex = taking({ kind: 'colour' }, (value) => {
     const s = asText(value).trim();
     // Six digits: the readers (appIcon.js hex6) take nothing shorter, and the
     // colour field always writes six (utils/color.ts toHex).
     return /^#[0-9a-fA-F]{6}$/.test(s) ? s : refuse(k('A colour written #rrggbb'));
-};
+});
 
 /**
  * @param {number} max
  * @param {(parsed: unknown) => boolean} isShape
  * @returns {Validate}
  */
-const json = (max, isShape) => (value) => {
+const json = (max, isShape) => taking({ kind: 'data', max }, (value) => {
     const s = asText(value);
     if (s.length > max) refuse(k('At most {{count}} characters'), { count: max });
     let parsed;
     try { parsed = JSON.parse(s); } catch { refuse(k('Not valid JSON')); }
     return isShape(parsed) ? s : refuse(k('Not the expected shape'));
-};
+});
 /** @param {unknown} v */
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 /** @param {unknown} c */
@@ -180,7 +202,7 @@ const isCustomDesign = (v) => {
  * missing `/v1` (normalizeOpenAIBaseUrl).
  * @returns {Validate}
  */
-const address = ({ allowEmpty = false } = {}) => (value) => {
+const address = ({ allowEmpty = false } = {}) => taking({ kind: 'address' }, (value) => {
     const s = asText(value).trim();
     if (s === '' && allowEmpty) return '';
     if (s.length > 2048) refuse(k('That address is too long'));
@@ -189,7 +211,7 @@ const address = ({ allowEmpty = false } = {}) => (value) => {
     if (u.protocol !== 'http:' && u.protocol !== 'https:') refuse(k('Enter a full address starting with http:// or https://'));
     if (u.username || u.password) refuse(k('Put the key in its own field, not inside the address'));
     return s;
-};
+});
 
 const FEED_NUMBERS = {
     // The bounds Settings → Feed clamps to (FeedSettingsPanel.tsx NUMBER_BOUNDS).
@@ -242,10 +264,10 @@ export const SETTINGS = {
     // Your photo and its look, kept while another pattern is chosen (isPagePhoto).
     page_pattern_photo: client('ui', json(256, isPagePhoto)),
     ui_scale: client('ui', int(80, 160)),
-    ui_language: client('ui', (value) => {
+    ui_language: client('ui', taking({ kind: 'language' }, (value) => {
         const s = asText(value).trim();
         return s === '' || s === 'auto' || /^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8}){0,3}$/.test(s) ? s : refuse(k('A language code such as en or pt-BR'));
-    }),
+    })),
     number_format: client('ui', text(16)),
     // Single-key shortcuts (src/utils/escapeKey.ts); 'false' turns them all off.
     key_shortcuts: client('ui', bool),
@@ -274,6 +296,9 @@ export const SETTINGS = {
     phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
+    // Today still has About you to ask for: written as the welcome ends ('true' when it was
+    // skipped there), then 'false' once answered or put away. An older library has no row.
+    about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.
     library_notice_dismissed: client('ui', text(4096)),
@@ -310,10 +335,10 @@ export const SETTINGS = {
     // A typed fill-in answer one or two letters off a long word is marked right,
     // with the spelling shown (server/answerFormats.js, spellingSlipOf). Off by default.
     forgive_spelling: client('learning', oneOf('on', 'off')),
-    visual_kinds_off: client('learning', (value) => {
+    visual_kinds_off: client('learning', taking({ kind: 'list' }, (value) => {
         const s = text(1000)(value);
         return /^[a-z0-9_,-]*$/.test(s) ? s : refuse(k('A comma-separated list of visual kinds'));
-    }),
+    })),
     visual_tier: client('learning', oneOf('auto', 'basic', 'full')),
     pdf_math_recovery: client('learning', oneOf('auto', 'off')),
     pdf_recovery_vision: client('learning', oneOf('auto', 'always', 'never')),
@@ -430,7 +455,7 @@ export const PROJECT_SETTING_PREFIXES = SETTING_FAMILIES.filter(f => f.perProjec
  */
 export const SETTING_SCOPES = Object.freeze({
     library: [
-        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done',
+        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done', 'about_you_ask',
         // What a person needs to use the app at all travels with them.
         'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
         'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',

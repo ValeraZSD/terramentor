@@ -156,7 +156,8 @@ other limits.
     While connected, the server receives the library's
     changes (courses, cards, notes, progress and the library's own settings) and the stored files
     they use, and sends back the changes and files made on your other devices, plus the
-    account label and storage used shown on the Sync screen. The key and the address live in
+    account label, storage used and the names and last activity of the computers on the account,
+    shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
@@ -440,7 +441,10 @@ other limits.
     only reached an app opened with `AUTH_ALLOW_OPEN_REMOTE` gets no code). The computer gets a
     32-byte key, of which the library stores only the SHA-256. The key opens the sync routes
     (`/api/sync/*`) and nothing else of the app, and only for the computer it was made for; there
-    it reads and writes the whole library and may replace it, after a backup is saved here. It is listed
+    it reads and writes the whole library and may replace it, after a backup is saved here. It also
+    reads the names of the computers that sync here and when each was last active, and it can end
+    only itself: removing another computer takes this library's own Settings, so a key from a stolen
+    laptop cannot cut your other computers off. It is listed
     with a Remove that ends it on its next request, and a changed password or **Sign out
     everywhere** ends it too. It does not run out when unused: a laptop back after half a year
     still holds its edits, so remove a computer you no longer have.
@@ -1202,10 +1206,51 @@ you set it up and under every message box while it is on.
   search engine's address is read only as set or not set, and sync only as on, off, or
   not possible because other computers sync with this library. Free text such as your learner
   profile is read as one line of at most 400 characters. Both only read; the
-  answer may carry a button that opens the setting, and changing it stays yours
+  answer may carry a button that opens the setting
   (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails
   if any comes out).
-- **Nothing the model says writes to your library.** What the assistant proposes is a button
+- **The assistant can change a setting you ask it to change, from a written list, and no other**
+  (`server/settingsGuide.js`, one line per setting with what it does and who may change it).
+  Three levels:
+  - **At once, with Undo:** how the app looks, reads and is operated (theme, text, spacing,
+    motion, language, read aloud, single-key shortcuts, icon, background), adding a search link
+    and turning one on or off.
+  - **Prepared, for you to press Apply:** removing a search link you added, and every change to
+    how you are scheduled, measured or taught, to the AI switch, to whether answers may use the
+    web, or to the activity log.
+  - **Never:** passwords, keys, pairing, devices, network settings, sync with your account, AI
+    connections and which model is used, the screen teacher and its session records, updates,
+    import, export and restore. It says where they are and gives you the button.
+
+  Every value is judged by the server under the rules your own edits pass, and compared with
+  what is stored at that moment: a press on a change that no longer fits writes nothing and shows
+  what is there now. (An appearance setting named in an answer is set by the page itself, as its
+  own control in Settings sets it; what it replaced is kept with the answer.) Every other change is recorded with what it replaced
+  (`server/settingChanges.js`, `tools/setting-changes-gates.mjs`).
+- **"At once" needs your own typed words.** An answer reads web pages, documents, attachments
+  and old conversations, and any of them can hold a sentence that asks for a change. So before a
+  change is made without a press, one separate model call is shown only what you typed (this
+  message and up to two before it, without anything pasted, dropped in or tapped) and the change,
+  and says whether you asked for exactly that (`server/askedFor.js`). An earlier message whose
+  change was already made does not ask for another. No typed words, no clear
+  yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
+  is held to the same check, and an answer that names one in a way the server does not read, or
+  one setting twice with two values, changes none of them without a press. The one case without it: you tapped an answer the assistant offered,
+  in a conversation with no such text on record. The call is a model's verdict and not a
+  proof, which is why everything it opens can be undone and why no deletion and nothing that
+  schedules, measures or grades you is behind it. Two things are never on that record: an answer
+  you got earlier in the same conversation may have been written from library excerpts, and the
+  names of your courses and topics are always in front of the model. After a tap they could name
+  an appearance setting, which is applied with its Undo beside it; everywhere else your typed
+  words are asked for.
+- **A search link sends what you look up to its site, so its address is held to more.** It must
+  be https, may hold nothing that a browser reads as another site than the one shown (a
+  backslash, a line break, an escaped host), and is shown whole in the box under the answer. It
+  is added at once only when you typed that whole address yourself, with nothing added or left out, or named a site whose
+  search address the app knows and the address is exactly that one (the list is
+  `server/knownSearchSites.js`, about thirty sites). A trusted site is not enough: a form or a
+  redirect can stand on any of them. Every other address waits for your press.
+- **Nothing else the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,
   colour, description, status (including archiving it) or daily new cards, a topic's title, a
@@ -1213,10 +1258,8 @@ you set it up and under every message box while it is on.
   topic, and a new course, which only fills in the New course dialog for you to create. A change
   shows its before and after, Apply writes only if the fields still hold what the preview
   showed, and Undo puts back what was there (`server/assistantEdits.js`). Each value passes the
-  same rules as your own edits, never the model's word. The one thing it changes by itself is a short list of
-  appearance and locale settings (theme, tint, accent, interface size, week start, interface
-  language, number format), each shown at once with an Undo; it can never change the AI,
-  sign-in or learning settings.
+  same rules as your own edits, never the model's word. What it may change without a press is the
+  list above, each shown with an Undo.
 
 ## Photos for topics learned by sight
 
@@ -1289,8 +1332,8 @@ The assistant can show a real photo in an answer when the look of something is t
 
 - **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
   courses already keep, which opens no connection. Only while "Let answers use the web" is on
-  does it also search Wikimedia Commons. With the switch off, no connection is made for photos
-  in a chat; a topic that keeps photos can still have them shown, from the library.
+  does it also search Wikimedia Commons. With the switch off, no connection is made to find
+  photos in a chat; a topic that keeps photos can still have them shown, from the library.
 - **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
   as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
   `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
@@ -1313,6 +1356,15 @@ The assistant can show a real photo in an answer when the look of something is t
 - **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
   attachment is, to choose among them; a model that does not is told their names and
   descriptions only. Both go to your configured endpoint, like the rest of the conversation.
+- **Marking a part you ask for.** When you ask where a part is on a photo, the `mark_photo`
+  lookup sends that photo (the open topic's, one shown earlier in the conversation, one
+  `find_photos` has just found, or one you attached) to the model that does the app's picture work,
+  on the endpoint you configured for it, with the photo's subject and the names of the parts. It is
+  sent twice: once to find the parts, and once with the marks drawn on it to check them. When you
+  set more than one model for pictures, the next one is sent it if the first fails. An attachment's
+  file name is not sent with it. At most 3 such lookups an answer; the chat model is told to use
+  it only when you ask for a part to be shown. The marks belong to
+  the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
 ## The screen teacher
 
