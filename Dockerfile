@@ -29,6 +29,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
+# The label finder's engine ships 130 MB of browser builds beside the 15 MB Node loads.
+COPY tools/lib/packageStrip.mjs ./
+RUN node packageStrip.mjs --engine node_modules
 
 # ---- build: the SPA ----------------------------------------------------------
 # A separate stage because `vite build` needs devDependencies that must not end
