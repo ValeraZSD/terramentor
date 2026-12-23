@@ -31,26 +31,29 @@ import { writePictureSearches } from './pictureSearches.js';
 import { findLabels } from './labelFinder.js';
 
 /**
- * Commons for a few searches, its answers in turn: the best of each first. Its
- * full search is often too busy to answer, its title lookup hardly ever is: the
- * lookup answers then, and the full search is asked again only when nothing at
- * all was found.
+ * Commons for a few searches, its answers in turn: the best of each first, ranked
+ * by the words, as a diagram's file name and description say what it shows. The
+ * full search can still be too busy to answer, its title lookup hardly ever is:
+ * the lookup answers then, and the full search is asked again only when nothing
+ * at all was found. An archive that stops answering halfway keeps what it gave.
  */
 async function searchTitlesToo(phrases, ask) {
-    const many = { ...ask, results: 20, shown: 20 };
+    const many = { ...ask, results: 20, shown: 20, byText: true };
     const lists = [];
-    let refused = null;
+    let refused = null, failed = null;
     for (const phrase of phrases) {
         try {
-            lists.push(await searchCommons(phrase, { ...many, patient: false }));
-        } catch (err) {
-            if (err?.name !== 'ArchiveBusy') throw err;
-            refused ??= phrase;
-            lists.push(await searchCommons(titleWords(phrase), { ...many, titles: true }));
-        }
+            lists.push(await searchCommons(phrase, { ...many, patient: false }).catch(err => {
+                if (err?.name !== 'ArchiveBusy') throw err;
+                refused ??= phrase;
+                return searchCommons(titleWords(phrase), { ...many, titles: true });
+            }));
+        } catch (err) { failed = err; break; }
     }
     const all = inTurn(lists);
-    return all.length || !refused ? all : searchCommons(refused, many);
+    if (all.length) return all;
+    if (failed) throw failed;
+    return refused ? searchCommons(refused, many) : all;
 }
 
 /** The first of each list, then the second of each; a file met twice stays where it was met first. */

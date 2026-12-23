@@ -19,8 +19,9 @@ import { Field, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { coverParts, labelsLeft, labelUnder, nextCoverNumber, type Box, type Cover, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, labelsLeft, labelUnder, nextCoverNumber, type Box, type Cover, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
 import type { PictureSearch } from './FindPictures';
 import CoverStage from './CoverStage';
@@ -221,7 +222,9 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         const made = boxes.map(({ at, label }): Cover => ({ n: n++, kind: 'box', at, ...(label?.name ? { name: label.name } : {}) }));
         setShapes([...shapes, ...made]);
         if (made.some(s => s.name)) setNamesRead(true);
-        setUnsure(was => new Set([...was, ...made.filter((s, i) => s.name && !boxes[i].label!.sure).map(s => s.n)]));
+        // Undo gives a number free again, and the doubt about its old name with it.
+        const doubted = new Set(made.filter((s, i) => s.name && !boxes[i].label!.sure).map(s => s.n));
+        setUnsure(was => new Set([...[...was].filter(x => !made.some(s => s.n === x)), ...doubted]));
         setChosen(made.length === 1 ? shapes.length : null);
         if (typing && made.length === 1 && !made[0].name) setTypeIn(made[0].n);
     };
@@ -245,7 +248,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         const field = chosenN != null ? fields.current.get(chosenN) : undefined;
         if (!field || document.activeElement === field) return;
         if ([...fields.current.values()].some(f => f === document.activeElement)) field.focus();
-        else field.closest('li')?.scrollIntoView({ block: 'nearest' });
+        else scrollIntoViewWithin(field.closest('li'), { boundary: dialogRef.current });
     }, [chosenN]);
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -263,7 +266,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const save = async () => {
         setBusy(true);
         try {
-            const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note };
+            const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
             const saved = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
             const ids = new Set(saved.cards.map(c => c.id));
             // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
@@ -291,7 +294,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             {picture && labels === null ? (
                 <p role="status" className="flex h-9 items-center gap-2 text-body text-secondary"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />{t("Looking for labels…")}</p>
             ) : left.length > 0 && (
-                <Button block onClick={() => cover(left.map(label => ({ at: label.at, label })), false)}>
+                <Button block onClick={() => { cover(left.map(label => ({ at: label.at, label })), false); dialogRef.current?.focus(); }}>
                     {parts.length ? t("Cover the other {{count}} labels", { count: left.length }) : t("Cover all {{count}} labels", { count: left.length })}
                 </Button>
             )}
@@ -307,7 +310,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                             <TextInput
                                 ref={el => { if (el) fields.current.set(p.n, el); else fields.current.delete(p.n); }}
                                 value={p.name}
-                                maxLength={300}
+                                maxLength={COVER_NAME_MAX}
                                 dir="auto"
                                 enterKeyHint={i < parts.length - 1 ? 'next' : 'done'}
                                 aria-label={t("Name of part {{number}}", { number: num(i + 1) })}

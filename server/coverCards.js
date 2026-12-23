@@ -9,7 +9,7 @@
 // keeps its card, with every review of it. A cover taken away puts its card in
 // Recently deleted; a new one makes a new card.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import db from './database.js';
 import { now, softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
@@ -22,7 +22,7 @@ import { imageSize } from './imageHeader.js';
 import { sniffMediaType } from './fileKinds.js';
 import { keepFile } from './storageRoom.js';
 import { statementCache } from './statements.js';
-import { cleanCovers, coverMedia, coverNumbers, coversColumn, nameOfCover, parseCovers } from './pictureCovers.js';
+import { MAX_COVERS, cleanCovers, coverMedia, coverName, coverNumbers, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -69,7 +69,9 @@ const cardsOfSet = (set, projectId) => stmt(`SELECT f.* FROM live_flashcards f J
 /**
  * A covered card's picture as the editor opens it, or null when the card is no
  * such card. Each card says what its own cover is: one restored from Recently
- * deleted comes back with its cover, whatever the others hold.
+ * deleted comes back with its cover, whatever the others hold. A part is called
+ * what its card's answer says: an imported deck, a connected app and a version
+ * put back from sync write there and not on the drawing.
  */
 export function readCoverSet(cardId) {
     const card = stmt('SELECT f.*, n.project_id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE f.id = ?').get(Number(cardId));
@@ -81,23 +83,31 @@ export function readCoverSet(cardId) {
         const own = parseCovers(c.covers);
         if (!own || cards.some(x => x.n === own.ask)) continue;
         cards.push({ id: c.id, n: own.ask, name: c.back, reviews: c.review_count ?? 0 });
-        shapes.push(...own.shapes.filter(s => s.n === own.ask));
+        const name = coverName(c.back);
+        shapes.push(...own.shapes.filter(s => s.n === own.ask).map(({ name: _, ...s }, i) => (name && !i ? { ...s, name } : s)));
     }
-    return {
+    // A cover that never had a card still hides its part (an imported picture can
+    // hold some). One whose card was deleted does not come back.
+    const known = new Set(numbersOf(card.cover_set));
+    shapes.push(...covers.shapes.filter(s => !known.has(s.n) && !shapes.some(x => samePlace(x, s))));
+    const read = {
         set: card.cover_set, cardId: card.id, nodeId: card.node_id, projectId: card.project_id,
         heading: card.front, note: card.extra ?? '', hide: covers.hide,
         picture: { ...pictureOf(card), w: covers.w, h: covers.h },
         shapes, cards,
         // A new cover's number starts past every number the set ever gave out.
-        highest: highestNumber(card.cover_set, covers),
+        highest: Math.max(...covers.shapes.map(s => s.n), ...known),
     };
+    return { ...read, revision: revisionOf(read) };
 }
 
-/** The highest number a set gave its covers, removed ones included. */
-const highestNumber = (set, covers) => Math.max(
-    ...covers.shapes.map(s => s.n),
-    ...stmt('SELECT covers FROM flashcards /* with deleted */ WHERE cover_set = ?').all(set).map(r => parseCovers(r.covers)?.ask ?? 0),
-);
+/** Every number the set's cards ever had, deleted cards included. */
+const numbersOf = (set) => stmt('SELECT covers FROM flashcards /* with deleted */ WHERE cover_set = ?').all(set)
+    .map(r => parseCovers(r.covers)?.ask ?? 0);
+
+/** What an edit is made on. A save made on another one would delete the cards added since. */
+const revisionOf = ({ heading, note, hide, shapes, cards }) => createHash('sha256')
+    .update(JSON.stringify([heading, note, hide, shapes, cards.map(c => [c.id, c.n])])).digest('hex').slice(0, 16);
 
 /** The picture's bytes checked and kept in the store: `{ hash, w, h, name }`. */
 export function keepCoverPicture(projectId, buf, { filename = null, description = null, describedBy = null } = {}) {
@@ -114,6 +124,7 @@ export function keepCoverPicture(projectId, buf, { filename = null, description 
 
 /** What the page sent, checked: throws a sentence the learner can act on. */
 function drawingOf(body) {
+    if (body?.shapes?.length > MAX_COVERS) throw statusError(400, 'A picture can have at most {{max}} covered parts.', { max: MAX_COVERS });
     const shapes = cleanCovers(body?.shapes);
     if (!shapes.length) throw statusError(400, 'Cover at least one part of the picture.');
     return {
@@ -143,12 +154,16 @@ export function createCoverSet({ nodeId, keep, body, generatedBy = null, set = r
 }
 
 /**
- * Save an edited picture: `body` as `createCoverSet` takes it. Returns the set,
- * with how many cards were added and removed.
+ * Save an edited picture: `body` as `createCoverSet` takes it, with the
+ * `revision` it was read at. Returns the set, with how many cards were added
+ * and removed.
  */
 export function updateCoverSet(cardId, body) {
     const before = readCoverSet(cardId);
     if (!before) throw statusError(404, 'Flashcard not found');
+    if (body?.revision !== undefined && body.revision !== before.revision) {
+        throw statusError(409, 'These cards were changed in another window or on another device. Close this and open it again.');
+    }
     const { shapes, hide, heading, note } = drawingOf(body);
     const { set, projectId, nodeId, picture } = before;
     let added = 0, removed = 0;
@@ -172,8 +187,14 @@ export function updateCoverSet(cardId, body) {
             }
             live.delete(n);
             const was = parseCovers(card.covers);
-            const text = { front: heading, back: nameOfCover(shapes, n), extra: note || null };
-            const own = (list) => JSON.stringify(list.filter(s => s.n === n));
+            const name = nameOfCover(shapes, n);
+            // An answer longer than a name on a cover, or a card's own note, stays as it is until it is changed here.
+            const text = {
+                front: heading,
+                back: name === coverName(card.back) ? card.back : name,
+                extra: (card.extra ?? '') === before.note ? note || null : card.extra,
+            };
+            const own = (list) => JSON.stringify(list.filter(s => s.n === n).map(({ name: _, ...s }) => s));
             // The words go through the card writer, which settles a report, keeps
             // the speech marks and tells a course update the learner changed them.
             const { status, json } = writeCard(card.id, text);

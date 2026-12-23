@@ -134,6 +134,8 @@ other limits.
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
     "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
+    Also when you press **Search** for a picture to make cards from, described under "Pictures
+    found for covered cards".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures

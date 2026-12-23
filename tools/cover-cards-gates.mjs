@@ -30,8 +30,10 @@
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createCanvas } from '@napi-rs/canvas';
+import JSZip from 'jszip';
 import { bundleTs } from './lib/bundleTs.mjs';
 
 const scratch = mkdtempSync(join(tmpdir(), 'cover-cards-gates-'));
@@ -109,6 +111,8 @@ section('the shapes');
     const covers = { ask: 2, hide: 'all' };
     same('hide all: the asked part, the others covered on both sides', [[1, false], [2, false], [1, true], [2, true]].map(([n, f]) => coverState({ n }, covers, f)), ['covered', 'asked', 'covered', 'answer']);
     same('hide one: only the asked part is covered', [[1, false], [2, false], [1, true]].map(([n, f]) => coverState({ n }, { ask: 2, hide: 'one' }, f)), [null, 'asked', null]);
+    const twice = { ask: 2, hide: 'all', shapes: [box(1, 0.1), box(2, 0.1), box(3, 0.5)] };
+    same('a part two cards ask is not left covered by the other card\'s cover', [false, true].map(f => twice.shapes.map(s => coverState(s, twice, f))), [[null, 'asked', 'covered'], [null, 'answer', 'covered']]);
     ok('a new cover takes a number past every one used', nextCoverNumber([{ n: 1 }, { n: 4 }], [6]) === 7);
 }
 
@@ -124,6 +128,7 @@ section('refusals leave nothing behind');
         ['an SVG', () => send(topic, { shapes: [box(1, 0.1)] }, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')), 400],
         ['a section', () => send(sectionNode, { shapes: [box(1, 0.1)] }), 400],
         ['a note', () => send(note, { shapes: [box(1, 0.1)] }), 400],
+        ['more covers than a picture can have', () => send(topic, { shapes: Array.from({ length: 201 }, (_, i) => box(i + 1, 0.1)) }), 400],
         ['a topic that is not there', () => send(99999, { shapes: [box(1, 0.1)] }), 404],
     ];
     for (const [label, run, status] of cases) {
@@ -199,6 +204,45 @@ section('editing keeps the reviews');
     ok('an edit that covers nothing is refused and changes nothing', none.status === 400 && all('SELECT id FROM live_flashcards WHERE cover_set = ?', set).length === 4, none);
     const plain = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'What pumps blood?', 'The heart')").run(topic).lastInsertRowid);
     same('an ordinary card is not one of these', [(await call('GET', `/api/covered-pictures/${plain}`)).status, (await call('PUT', `/api/covered-pictures/${plain}`, { shapes: [box(1, 0.1)] })).status], [404, 404]);
+}
+
+// ---------------------------------------------------------------------------
+section('two pages on one picture');
+{
+    const r = await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Left lung'), box(2, 0.3, 'Right lung')] }, picture(640, 480, '#393'));
+    const id = r.body.cards[0].id, own = r.body.set;
+    const open = async (card = id) => (await call('GET', `/api/covered-pictures/${card}`)).body;
+    const put = (page, change = {}) => call('PUT', `/api/covered-pictures/${id}`, { shapes: page.shapes, hide: page.hide, heading: page.heading, note: page.note, revision: page.revision, ...change });
+    const live = () => all('SELECT id, back, extra, covers FROM live_flashcards WHERE cover_set = ? ORDER BY id', own);
+    const [a, b] = [await open(), await open()];
+    const third = (await put(a, { shapes: [...a.shapes, box(3, 0.5, 'Trachea')] })).body.cards.find(c => c.n === 3).id;
+    const late = await put(b, { shapes: [...b.shapes, box(3, 0.7, 'Diaphragm')] });
+    same('a save on an older drawing is refused with a sentence', [late.status, typeof late.body?.error], [409, 'string']);
+    same('…and the card added meanwhile stays what it is', live().find(c => c.id === third)?.back, 'Trachea');
+    ok('a review meanwhile is no change of the picture', (db.prepare('UPDATE flashcards SET review_count = 4 WHERE id = ?').run(id), true) && (await put(await open())).status === 200);
+    const page = await open();
+    db.prepare('UPDATE flashcards SET review_count = 5 WHERE id = ?').run(id);
+    same('…nor for a page already open', (await put(page)).status, 200);
+
+    // Names and notes written on the cards and not on the drawing: an imported deck, a connected app, a version put back.
+    const long = `The main airway ${'x'.repeat(150)}`;
+    db.prepare('UPDATE flashcards SET back = ?, extra = ? WHERE id = ?').run(long, 'Its own note', third);
+    const told = await open();
+    ok('the editor shows what the answer says now', told.cards.find(c => c.n === 3).name === long && told.shapes.find(s => s.n === 3).name === long.slice(0, 120), told.shapes);
+    await put(told, { note: 'For every card' });
+    same('a save keeps the answer it did not change and a card\'s own note', live().map(c => [c.back, c.extra]),
+        [['Left lung', 'For every card'], ['Right lung', 'For every card'], [long, 'Its own note']]);
+
+    // A cover that never had a card, as an imported picture can hold.
+    const bare = { ...box(9, 0.85), at: [0.85, 0.5, 0.95, 0.6] };
+    for (const c of live()) db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(c.covers), shapes: [...JSON.parse(c.covers).shapes, bare] }), c.id);
+    const held = await open();
+    ok('a cover without a card is in the editor, so a save does not uncover its part', held.shapes.some(s => s.n === 9) && !held.cards.some(c => c.n === 9), held);
+    // Deleted alone, a card's part is gone from the drawing the editor opens.
+    await call('DELETE', `/api/ai/flashcards/${third}`);
+    ok('…and one whose card was deleted is not', !(await open()).shapes.some(s => s.n === 3), await open());
+
+    await call('DELETE', `/api/covered-pictures/${id}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +322,35 @@ section('a course file');
     applyCourseUpdate(freshId, plan(move));
     ok('covers the author moved move here, the picture stays', cardsOf(freshId).every(c => parseCovers(c.covers).shapes.filter(s => s.n === 1).every(s => s.at[0] === 0.01) && JSON.parse(c.media).front.length === 1), shape(cardsOf(freshId)));
 
+    // An update made before cards could hold covers, undone by this version. The stored
+    // fingerprint named the card columns of that time, so it is worked out here from those.
+    const undo = JSON.parse(one('SELECT undo FROM course_upstream WHERE project_id = ?', freshId).undo);
+    db.prepare('UPDATE flashcards SET covers = NULL, cover_set = NULL WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(freshId);
+    const then = createHash('sha256').update(JSON.stringify(one('SELECT name, description, content_language, learning_language, version FROM projects WHERE id = ?', freshId)));
+    const topics = 'SELECT id FROM live_nodes nodes WHERE project_id = ?';
+    for (const [t, sql, cols] of [
+        ['nodes', 'SELECT * FROM live_nodes nodes WHERE project_id = ?', ['title', 'description', 'is_note', 'role', 'parent_id', 'position', 'generated_by']],
+        ['resources', `SELECT * FROM live_resources resources WHERE node_id IN (${topics})`, ['node_id', 'title', 'url', 'type', 'position']],
+        ['flashcards', `SELECT * FROM live_flashcards flashcards WHERE node_id IN (${topics}) AND photo_uuid IS NULL`, ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'generated_by']],
+        ['quizzes', `SELECT * FROM live_quizzes quizzes WHERE node_id IN (${topics})`, ['node_id', 'title', 'questions']],
+    ]) for (const r of all(`${sql} ORDER BY id`, freshId)) then.update(JSON.stringify([t, r.id, ...cols.map(c => r[c] ?? null)]));
+    db.prepare('UPDATE course_upstream SET undo = ? WHERE project_id = ?').run(JSON.stringify({ ...undo, after: then.digest('hex') }), freshId);
+    same('an update made by an earlier version can still be undone', (await call('GET', `/api/course-updates/${freshId}/undo`)).body?.available, true);
+
+    // The full file with its picture taken out.
+    const zip = await JSZip.loadAsync(bundle);
+    const pictures = Object.keys(zip.files).filter(n => /media\/.+/.test(n) && !zip.files[n].dir);
+    for (const n of pictures) zip.remove(n);
+    const without = await upload('/api/import/bundle', 'bundle', await zip.generateAsync({ type: 'nodebuffer' }), 'anatomy.zip');
+    ok('a full file without its pictures: the cards are left out, counted out and said to be', pictures.length > 0 && without.body?.cardCount === 1
+        && without.body.warnings.some(w => w.startsWith(`${cardsOf(project).length} card(s) that ask for a covered part`)), without.body);
+
+    // To Anki: a covered card's front would be the bare picture.
+    const { exportProjectApkg } = await import(`${B}ankiExport.js`);
+    const { mediaStorage } = await import(`${B}vaultStorage.js`);
+    const apkg = await exportProjectApkg({ db, mediaStorage }, project);
+    same('an Anki file does not show a covered picture uncovered', [apkg.stats.notes, apkg.stats.mediaFiles], [1, 0]);
+
     // A file someone wrote or broke by hand.
     const bad = structuredClone(edition);
     const [first] = cardsIn(bad.nodes ?? bad.project?.nodes ?? bad.curriculum?.nodes).filter(c => c.covers);
@@ -328,6 +401,8 @@ section('deleting the whole picture');
 
     await edit([...moved, extra[0]]);
     same('a part removed alone goes by its own name', (await call('GET', '/api/deleted')).body.items.find(i => i.id === pair[1])?.title, 'Extra two');
+    // Parts deleted at one moment are one entry: a clock that has not moved since would make these one.
+    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/covered-pictures/${ids[0]}`);
     ok('removed for good as one', (await call('DELETE', `/api/deleted/flashcards/${ids[0]}`)).status === 200
         && !one(`SELECT 1 AS x FROM flashcards WHERE id IN (${ids.join(',')})`) && !!one('SELECT 1 AS x FROM flashcards WHERE id = ?', pair[1]));
@@ -392,6 +467,7 @@ section('a picture found in the archive');
     same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
     const searched = () => asked.map(a => new URL(a).searchParams.get('gsrsearch')?.replace(/ filetype:.*/, '') ?? null);
     same('only the archive was asked, once, for words that name a kind of picture', searched(), ['heart labels x']);
+    same('…and for its light ranking', new URL(asked[0]).searchParams.get('gsrqiprofile'), 'classic_noboostlinks');
     same('…and what it was asked is said', [hits.body?.searches, hits.body?.written], [['heart labels x'], false]);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
@@ -431,6 +507,11 @@ section('a picture found in the archive');
     let tries = 0;
     answer = byLookup([], () => (tries++ ? { query: { pages: [page(1, 'Vulcan.png')] } } : tooBusy()));
     same('…and is asked again when no name starts so', [(await find('Volcano diagram')).body?.pictures?.map(p => p.name), asked.length], [['Vulcan'], 3]);
+
+    // The archive gives an answer for the first search and stops there.
+    asked.length = 0;
+    answer = () => { if (asked.length > 1) throw new Error('cut off'); return { query: { pages: [page(1, 'Heart.png')] } }; };
+    same('an archive that stops answering halfway keeps what it gave', [(await find('heart')).body?.pictures?.map(p => p.name), asked.length > 1], [['Heart'], true]);
 
     same('no words is said plainly', (await find('  ')).status, 400);
     answer = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
