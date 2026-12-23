@@ -996,8 +996,11 @@ async function realPhone(c, name) {
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
-        await until(() => p.tab.run(() => !!navigator.serviceWorker.controller));
-        return p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
+        await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000);
+        const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
+        // Every row after it would be about a phone without the course.
+        if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
+        return kept;
     };
     return p;
 }
