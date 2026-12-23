@@ -74,8 +74,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // the exercise while the learner works it, and then the mark counts.
     const [unproven, setUnproven] = useState(false);
     // The photo and the ticks are on this page alone until they are sent.
-    const marking = phase !== 'brief' && phase !== 'result';
-    useEffect(() => (marking ? holdReload('paper-exercise') : undefined), [marking]);
+    const holding = busy || (phase !== 'brief' && phase !== 'result');
+    useEffect(() => (holding ? holdReload('paper-exercise') : undefined), [holding]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);

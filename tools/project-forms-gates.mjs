@@ -527,6 +527,13 @@ section('the page does not load itself again under a form that holds a chosen fi
     const card = { type: 'practice', key: 'p1', feedItemId: 1, mode: 'text', title: 'Solve', prompt: 'Solve for x.', rubric: [{ id: 'a', text: 'Isolates x', weight: 1 }], projectId: 1, nodeId: 1, nodeTitle: 'Algebra' };
     got = await held(g.h(g.PracticeCard, { card, done: false, onDone() { } }), () => { button(/solution|mark/i)?.click(); });
     check('an exercise on paper being marked', got === want, got);
+    w.createImageBitmap = () => new Promise(() => { });
+    got = await held(g.h(g.PracticeCard, { card: { ...card, key: 'p2' }, done: false, onDone() { } }), () => {
+        const input = w.document.querySelector('input[type="file"]');
+        Object.defineProperty(input, 'files', { value: [new w.File(['x'], 'work.jpg', { type: 'image/jpeg' })] });
+        input.dispatchEvent(new w.Event('change', { bubbles: true }));
+    });
+    check('a photo of the work that is still being read', got === want, got);
     w.close();
 }
 
