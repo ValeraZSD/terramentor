@@ -505,13 +505,13 @@ console.log('--- a file put here for a row that comes later ---');
     freed.freeUnnamed?.(siteDb, site.stores, { rounds: false, now: Date.now() + LIMIT_MS });
     check('...an hour later, with no row come for it, it goes', which(site, c.files), []);
 
-    // Every caller that stores a file and writes its row after an await says so.
+    // Every caller that stores a file (keepFile, storageRoom.js) and writes its row after an await says so.
     const later = { 'ankiMedia.js': 1, 'paper.js': 1, 'routes/bundle.js': 1 };
     const sameTick = { 'chatAttachments.js': 2, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
     const found = { later: {}, sameTick: {} };
     const files = (dir, at = '') => readdirSync(new URL(dir, B), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(`${dir}${e.name}/`, `${at}${e.name}/`) : e.name.endsWith('.js') ? [`${at}${e.name}`] : []));
     for (const f of files('./')) {
-        for (const [, args] of readFileSync(new URL(f, B), 'utf8').matchAll(/(?:vaultStorage|mediaStorage)\.put\(([^)]*)\)/g)) {
+        for (const [, args] of readFileSync(new URL(f, B), 'utf8').matchAll(/(?:(?:vaultStorage|mediaStorage)\.put|(?<!function )\bkeepFile)\(([^)]*)\)/g)) {
             const kind = /rowLater: true/.test(args) ? 'later' : 'sameTick';
             found[kind][f] = (found[kind][f] ?? 0) + 1;
         }

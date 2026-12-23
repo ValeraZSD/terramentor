@@ -2,9 +2,12 @@
 // what happened and, where there is one, what to do (the button beside it is
 // the source's `fix`). The keys are linkReader.js READ_REASONS plus the file
 // path's own; `k()` here, `t()` where it is drawn.
+import type { TFunction } from 'i18next';
 import { k } from '../../i18n';
+import { serverText } from '../../utils/serverText';
+import { LINK_MAX_BYTES } from '../../utils/uploadLimits';
 
-export const READ_REASON: Record<string, string> = {
+const READ_REASON: Record<string, string> = {
     not_a_link: k("That is not a link. Paste an address, like https://example.com/page, or choose a file."),
     refused: k("The app does not open addresses on this computer or its network."),
     no_such_site: k("No site answers at this address. Check the link."),
@@ -27,4 +30,12 @@ export const READ_REASON: Record<string, string> = {
     no_captions: k("This video has no captions to read. A course can be written from its title alone, without the video."),
 };
 
-export const READ_REASON_OTHER = k("The link could not be read.");
+const READ_REASON_OTHER = k("The link could not be read.");
+
+/** Why a source was not taken, as one sentence. A file with no room for it says
+ *  its own: the server's words carry how much is used and what makes room. So
+ *  does one the app could not keep: the file is not damaged. */
+export function readReason(fail: { reason: string }, t: TFunction): string {
+    const own = fail.reason === 'no_room' || fail.reason === 'not_kept' ? serverText(fail) : undefined;
+    return own ?? t(READ_REASON[fail.reason] ?? READ_REASON_OTHER, { size: Math.round(LINK_MAX_BYTES / 1024 / 1024) });
+}

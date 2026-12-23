@@ -10,7 +10,7 @@ import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
 import { ListSection } from '../ui/List';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import DesktopQuitScreen from '../DesktopQuitScreen';
-import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
+import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
@@ -19,6 +19,7 @@ import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
 import { failureText } from '../../utils/failureText';
+import { fileNotice } from '../../utils/serverText';
 
 /** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
@@ -81,16 +82,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             // course already held, a card's missing media) is reported, never
             // silent; a library adds which of its projects did not come.
             const notes = (result.warnings ?? []).join('\n');
+            const noRoom = importNoRoom(result);
             if (result.library) {
                 const count = result.imported?.length ?? 1;
                 addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} courses imported", { count }), notes || undefined);
+                if (noRoom) addToast('error', ...noRoom);
             } else if (notes) {
                 addToast('info', tr("Imported \"{{name}}\" with {{count}} notes", { name: result.name, count: result.warnings!.length }), notes);
             } else {
                 addToast('success', tr("Course \"{{name}}\" imported successfully", { name: result.name }));
             }
         } catch (e: any) {
-            addToast('error', tr("Import failed"), e.message);
+            addToast('error', ...fileNotice(tr("Import failed"), e));
         } finally {
             setImporting(false);
         }

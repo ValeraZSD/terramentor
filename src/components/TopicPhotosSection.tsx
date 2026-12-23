@@ -7,6 +7,7 @@ import { useStore } from '../store';
 import { Button } from './ui/Button';
 import { TopicPhotoGrid } from './TopicPhoto';
 import type { TopicPhotos } from '../types';
+import { serverText } from '../utils/serverText';
 
 /**
  * A topic's photos on its page, for a topic learned by sight
@@ -126,7 +127,7 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
             )}
             {data.state === 'none' && (
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                    {t("No photo was found for this topic yet.")}
+                    {serverText(data.refusal) ?? t("No photo was found for this topic yet.")}
                 </p>
             )}
         </div>

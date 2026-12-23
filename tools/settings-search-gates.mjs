@@ -379,10 +379,10 @@ console.log('\n5. the assistant\'s readers');
 {
     // A library that never touched a setting: the answer is what the app does,
     // not that nothing is stored. The expected words are written out here.
-    const fresh = readSettings('ai-enabled, run-code, spelling, resource-hunting, photos, activity-log, updates, labs-screen-teacher, time-limits, background').context;
+    const fresh = readSettings('ai-enabled, run-code, spelling, resource-hunting, photos, activity-log, updates, labs-screen-teacher, time-limits, background, remember-offers').context;
     const expected = ['ai_enabled = on', 'code_runner = on', 'forgive_spelling = off', 'creation_find_resources = on', 'lesson_reads_links = on',
         'creation_find_photos = on', 'activity_log_enabled = on', 'update_check = off', 'update_channel = stable', 'labs_screen_teacher = off',
-        'drill_time_scale = 1', 'page_pattern = none'];
+        'drill_time_scale = 1', 'page_pattern = none', 'remember_offers = on'];
     const wrong = expected.filter(e => !fresh.includes(e));
     check('a setting never touched is read as what the app does', wrong.length === 0, `${wrong.join(', ')} in ${fresh}`);
     // The desktop rows are offered only there, so they are read as the desktop app reads them.
