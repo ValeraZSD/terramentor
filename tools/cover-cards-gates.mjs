@@ -236,6 +236,10 @@ section('two pages on one picture');
     for (const c of live()) db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...JSON.parse(c.covers), shapes: [...JSON.parse(c.covers).shapes, bare] }), c.id);
     const held = await open();
     ok('a cover without a card is in the editor, so a save does not uncover its part', held.shapes.some(s => s.n === 9) && !held.cards.some(c => c.n === 9), held);
+    // The same picture in another course, where that part has a card.
+    const elsewhere = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Copy')").run(db.prepare("INSERT INTO projects (name) VALUES ('Copy')").run().lastInsertRowid).lastInsertRowid;
+    db.prepare(`INSERT INTO flashcards (node_id, front, back, media, covers, cover_set) SELECT ?, front, back, media, json_set(covers, '$.ask', 9), cover_set FROM flashcards WHERE id = ?`).run(elsewhere, id);
+    same('…also when another course has a card for it', (await open()).shapes.map(s => s.n), held.shapes.map(s => s.n));
     // Deleted alone, a card's part is gone from the drawing the editor opens.
     await call('DELETE', `/api/ai/flashcards/${third}`);
     ok('…and one whose card was deleted is not', !(await open()).shapes.some(s => s.n === 3), await open());
