@@ -375,14 +375,16 @@ async function archiveRequest(url, { signal, read, stats, mayAsk, patient = true
  * `results` are asked for and at most `shown` come back. `titles: true` finds
  * only files whose name starts with the words, through the lookup behind the
  * archive's search box: it still answers when the full search is too busy to.
+ * `byText: true` ranks by the words alone. The archive's own ranking of files is
+ * dear, and it lets few programs use that at once; this one is answered more often.
  */
-export async function searchCommons(search, { signal, stats, mayAsk, patient, titles = false, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
+export async function searchCommons(search, { signal, stats, mayAsk, patient, titles = false, byText = false, results = SEARCH_RESULTS, shown = CANDIDATES_SHOWN }) {
     const url = new URL(COMMONS_API);
     const params = {
         action: 'query', format: 'json', formatversion: '2', maxlag: '5',
         ...(titles
             ? { generator: 'prefixsearch', gpssearch: search, gpsnamespace: '6', gpslimit: String(results) }
-            : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results) }),
+            : { generator: 'search', gsrsearch: `${search} filetype:bitmap|drawing`, gsrnamespace: '6', gsrlimit: String(results), ...(byText ? { gsrqiprofile: 'classic_noboostlinks' } : {}) }),
         prop: 'imageinfo', iiprop: 'url|size|mime|extmetadata', iiurlwidth: String(PHOTO_WIDTH),
         iiextmetadatafilter: 'LicenseShortName|License|LicenseUrl|Artist|Attribution|NonFree|Restrictions|ImageDescription|Categories',
         iiextmetadatalanguage: 'en',
