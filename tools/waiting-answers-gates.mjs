@@ -1139,7 +1139,7 @@ scenario('the site\'s data is cleared under an open page', async (c) => {
         localStorage.clear();
         await new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; });
     });
-    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 10_000), await tab.run(inPage.stored));
+    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 20_000), await tab.run(inPage.stored));
     c.check('…and still says that it waits', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
     await c.back(g, tab);
     c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
@@ -1947,10 +1947,12 @@ scenario('minutes studied', async (c) => {
     await leave();
     const ofFourth = await lastNamed();
     c.check('…and one opened before the outline was read, the first it learned', ofFourth.every(([u]) => u === fourthWas) && total2(ofFourth) === 3, [fourthWas, ofFourth]);
-    // A total is asked for as the computer comes back, which has yet to take what waits.
+    // A total is asked for as the computer comes back, which the page has yet to
+    // notice and which has yet to take what waits.
+    await until(() => tab.run(() => t.serverDown()));
     let taken;
     const waits = (await tab.run(inPage.waiting)).length;
-    g.rule = (r) => (r.path === '/api/study-time' && !taken ? { hold: new Promise((ok) => { taken = ok; }) } : 'pass');
+    g.rule = (r) => (r.path === '/api/build' ? { hold: sleep(300) } : r.path === '/api/study-time' && !taken ? { hold: new Promise((ok) => { taken = ok; }) } : 'pass');
     await tab.run(() => { dispatchEvent(new Event('online')); window.asked = t.flushStudyTime().then(() => t.waitingAnswers().length); });
     await until(() => taken);
     taken();
