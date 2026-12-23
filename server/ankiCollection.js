@@ -9,7 +9,8 @@
 //     index (a view, a trigger, a virtual table) or a generated column refuses
 //     the whole file (`assertPlainCollection`).
 //  2. No trust in the schema: `trusted_schema` off, `query_only` on, cell sizes
-//     checked, better-sqlite3's defensive mode left on.
+//     checked, better-sqlite3's defensive mode left on. One step writes, to our
+//     own temporary copy and after 1 has passed it (`declareKnownCollation`).
 //  3. A process of its own (`ankiCollectionProcess.js`, started by
 //     `readCollectionIsolated` with a heap ceiling and a time limit,
 //     server/isolatedProcess.js), so what the first two miss ends that process,
@@ -69,8 +70,42 @@ export function assertPlainCollection(handle) {
     }
 }
 
-/** Open a collection file for reading, with nothing in it trusted. */
+/**
+ * Anki declares its names `COLLATE unicase`, an ordering only Anki has, and
+ * SQLite refuses every query on a table whose key index needs one it does not
+ * know. better-sqlite3 cannot add an ordering, so the file (our own temporary
+ * copy) has it declared as SQLite's `nocase` instead. Nothing here reads by name
+ * order. The one handle here that writes, and it runs one fixed statement on a
+ * file `assertPlainCollection` has passed: only tables and indexes are left. The
+ * file is checked again when it is reopened for reading.
+ */
+function declareKnownCollation(path) {
+    const handle = new Database(path, { fileMustExist: true });
+    try {
+        handle.pragma('trusted_schema = OFF');
+        handle.pragma('cell_size_check = ON');
+        handle.unsafeMode(true);   // writable_schema is refused without it
+        handle.pragma('writable_schema = ON');
+        handle.exec("UPDATE sqlite_master SET sql = replace(sql, 'COLLATE unicase', 'COLLATE nocase') WHERE type IN ('table', 'index')");
+    } finally {
+        handle.close();
+    }
+}
+
+/**
+ * Open a collection file for reading, with nothing in it trusted. `path` is a
+ * temporary copy: a file in Anki's own ordering is rewritten in place first.
+ */
 export function openCollection(path) {
+    const handle = openPlain(path);
+    const foreign = handle.prepare("SELECT 1 FROM sqlite_master WHERE sql LIKE '%COLLATE unicase%' LIMIT 1").get();
+    if (!foreign) return handle;
+    handle.close();
+    declareKnownCollation(path);
+    return openPlain(path);
+}
+
+function openPlain(path) {
     const handle = new Database(path, { readonly: true, fileMustExist: true });
     try {
         // Defensive mode is better-sqlite3's default; said here so it stays so.
@@ -132,6 +167,39 @@ function readNoteTypes(handle) {
 }
 
 /**
+ * When the collection was made: `{ sec, minutesWest }`, the instant Anki counts
+ * its day numbers from and the zone it was made in (`creationOffset`, minutes
+ * west of UTC), or null for a file that does not say.
+ */
+function readCreated(handle) {
+    let sec = 0, offset = null;
+    try { sec = Number(handle.prepare('SELECT crt FROM col LIMIT 1').get()?.crt) || 0; } catch { /* no such column */ }
+    if (!(sec > 0)) return null;
+    try {
+        offset = hasTable(handle, 'config')
+            ? JSON.parse(String(handle.prepare("SELECT val FROM config WHERE key = 'creationOffset'").get()?.val ?? 'null'))
+            : JSON.parse(handle.prepare('SELECT conf FROM col LIMIT 1').get()?.conf || '{}').creationOffset;
+    } catch { /* unreadable settings: the learner's own zone stands in (ankiDates.js) */ }
+    return { sec, minutesWest: Number.isInteger(offset) && Math.abs(offset) < 24 * 60 ? offset : null };
+}
+
+/**
+ * When each card was last really answered, by card id. Not a manual reschedule
+ * (`ease` 0) and not a cram in a filtered deck that leaves the schedule alone
+ * (`type` 3 with no `factor`), as Anki's own count has it.
+ */
+function readLastReviews(handle) {
+    if (!hasTable(handle, 'revlog')) return new Map();
+    try {
+        return new Map(handle.prepare(`
+            SELECT cid, MAX(id) AS at FROM revlog
+            WHERE ease BETWEEN 1 AND 4 AND type != 4 AND NOT (type = 3 AND factor = 0)
+            GROUP BY cid
+        `).all().map(r => [Number(r.cid), Number(r.at)]));
+    } catch { return new Map(); }
+}
+
+/**
  * Every row the importer uses, read in one pass. Runs in the child process;
  * called directly only by the child and by gates.
  */
@@ -143,7 +211,7 @@ export function readCollection(path) {
         // trap 2), so nothing else of it is read: Anki's placeholder collection
         // need not hold every table.
         if (noteCount === 0) {
-            return { noteCount, decks: new Map(), noteTypes: new Map(), cardTemplates: new Map(), cardRows: [], noteRows: [], revlog: [] };
+            return { noteCount, decks: new Map(), noteTypes: new Map(), cardTemplates: new Map(), cardRows: [], noteRows: [], revlog: [], created: null, lastReviews: new Map() };
         }
         const decks = readDecks(handle);
         const noteTypes = readNoteTypes(handle);
@@ -171,7 +239,10 @@ export function readCollection(path) {
                 ).all();
             } catch { revlog = []; }
         }
-        return { noteCount, decks, noteTypes, cardTemplates, cardRows, noteRows, revlog };
+        return {
+            noteCount, decks, noteTypes, cardTemplates, cardRows, noteRows, revlog,
+            created: readCreated(handle), lastReviews: readLastReviews(handle),
+        };
     } finally {
         handle.close();
     }
@@ -180,11 +251,11 @@ export function readCollection(path) {
 /**
  * What the reader's process sends back: the notes already turned into cards
  * (`notesToCards`), so the server never parses the deck's text, plus the
- * review history and the note count.
+ * review history, the note count and the day the collection was made.
  */
 export function readDeckCards(path) {
     const rows = readCollection(path);
-    return { noteCount: rows.noteCount, revlog: rows.revlog, ...notesToCards(rows) };
+    return { noteCount: rows.noteCount, revlog: rows.revlog, created: rows.created, ...notesToCards(rows) };
 }
 
 // The ceilings the child runs under. The collection is at most 512 MB
