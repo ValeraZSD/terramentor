@@ -242,13 +242,20 @@ console.log('\n--- FlashcardView: no card on screen, nothing rated ---');
     respond = saved;
     for (let i = 0; i < 3; i++) { await key(' '); await key('4'); }
     check('every card rated: Session complete', text(doc.body).includes('Session complete'));
-    await key(' '); await key('4');
+    // Again: the one key that writes for a card just rated and not due.
+    await key(' '); await key('1');
     check('Space and 1-4 there rate nothing', ratingCalls().length === 3, `${ratingCalls().length} ratings sent for 3 cards`);
+    let release;
+    respond = (id, data) => new Promise(r => { release = () => r({ ...mkCards()[id - 1], ...data }); });
     await key('z');
+    check('Study again waits for an undo in flight', button(doc.body, 'Study again')?.disabled === true);
+    await act(async () => { release?.(); });
+    await flush();
     check('z there still takes back the last rating', undoCalls().length === 1 && text(doc.body).includes('Question 3'), `${undoCalls().length} undos`);
     m.unmount();
 
     reset();
+    respond = saved;
     m = globalThis.__mount('view', mkCards());
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     await click(button(doc.body, 'Edit this card'));

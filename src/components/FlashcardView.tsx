@@ -236,7 +236,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     )}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                        {/* An undo landing in the new run would open it on the old card. */}
+                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>
