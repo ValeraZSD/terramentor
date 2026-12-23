@@ -600,8 +600,8 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
         });
 
-        // A computer's width shows cards, a phone's shows rows. The switch must be the
-        // same element in both, or a keyboard user loses their place when the pane changes.
+        // The kinds are rows in a narrow pane and cards in a wide one. The switch must be
+        // the same element in both, or a keyboard user loses their place when it changes.
         panelW = 358;
         await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true }), async (el) => {
             await settle();

@@ -319,9 +319,9 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
     // A card's width follows the pane (the assistant opening beside it), and most
     // renderers draw for one width: a drawing left at the old one is cut at the
     // edge. It is drawn again once the pane has stopped moving, not on every step.
-    // A closed page measures 0, so a theme change there draws for a guessed width,
-    // which is what is kept here: opening the page then finds it wrong. Null while
-    // a draw is still to come, which will measure for itself.
+    // A closed page measures 0 and draws for a guessed width; the 0 is what is kept
+    // here, so opening the page draws it again. Null while a draw is still to come,
+    // which will measure for itself.
     const drawnAt = useRef<number | null>(null);
     const [redraw, setRedraw] = useState(0);
     useEffect(() => {
@@ -348,7 +348,7 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
                 const palette = readVisualPalette(theme);
                 const scratch = document.createElement('div');
                 const stage = el.clientWidth || 320;
-                drawnAt.current = stage;
+                drawnAt.current = el.clientWidth;
                 cleanup = await render(scratch, code, {
                     isDark: palette.dark,
                     palette,
@@ -386,7 +386,11 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
                     holdSampleStill(el, ANIMATION_STILL_S);
                 }
             })
-            .catch(() => { if (!cancelled) setFailed(true); });
+            .catch(() => {
+                if (cancelled) return;
+                drawnAt.current = el.clientWidth;   // the next change of width tries again
+                setFailed(true);
+            });
         return () => {
             cancelled = true;
             abort.abort();
