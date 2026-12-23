@@ -127,6 +127,9 @@ async function serveChild({ mode, dir, port }) {
         put.run('update_check', 'off');
         // Answered, or the app asks about it in a strip over every screen.
         put.run('update_check_asked', '1');
+        // The pictures show the app as it arrives, whatever icon the copied library was given.
+        put.run('app_icon_style', 'full');
+        db.prepare(`DELETE FROM settings WHERE key IN ('app_icon_bg', 'app_icon_radius')`).run();
         cast = JSON.parse(readFileSync(join(dir, 'docs-shots.json'), 'utf8'));
         cast.ids = resolveCast(db, cast);
         if (cast.prove?.seed !== undefined) {

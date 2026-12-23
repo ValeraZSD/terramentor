@@ -105,8 +105,14 @@ async function mount(el) {
     return { host, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 const button = (host, label) => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === label);
-/** The element holding `label`'s button: the foot's row. */
-const rowOf = (host, label) => button(host, label)?.parentElement ?? null;
+/** The foot `label`'s button stands in: the state in words, then the control. */
+const footOf = (b) => b?.closest('[data-action-foot]') ?? null;
+const rowOf = (host, label) => footOf(button(host, label));
+/** jsdom draws nothing, so the order and the class are the evidence: the words come first and
+ *  the row wraps, so a narrow one puts them ABOVE the button, never under it, where they read
+ *  as what pressing it did. */
+const wordsWrapAbove = (row) => row?.firstElementChild?.getAttribute('role') === 'status' && row.children.length === 2
+    && /\bflex-wrap\b(?!-)/.test(row.className) && !!row.lastElementChild.querySelector('button');
 
 /** A card preview whose check answers `verdict` (a Promise that never settles = still checking). */
 async function card(verdict) {
@@ -136,9 +142,7 @@ console.log('--- a card the assistant offers ---');
     const row = rowOf(m.host, 'Add card');
     check('a card the check agreed with: Add card is live', !!button(m.host, 'Add card') && !button(m.host, 'Add card').disabled);
     check('...and the row holds the button alone: a passed check says nothing', /^Add card$/.test(row?.textContent ?? '') && !/Double-checked|second AI|Checked:/.test(m.host.textContent), row?.textContent);
-    // jsdom draws nothing, so the class is the evidence: a narrow row puts
-    // the line ABOVE the button, never under it, where it reads as a result.
-    check('...and a narrow row wraps it above the button, not under it', /\bflex-wrap-reverse\b/.test(row?.className ?? ''), row?.className);
+    check('...and a narrow row wraps it above the button, not under it', wordsWrapAbove(row), row?.outerHTML);
     check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
     await act(async () => { button(m.host, 'Add card').click(); });
     await wait(20);
@@ -146,9 +150,15 @@ console.log('--- a card the assistant offers ---');
     check('...then says Added, offers Undo, and drops the check line', /Added/.test(m.host.textContent) && !!button(m.host, 'Undo') && !/Double-checked/.test(m.host.textContent), m.host.textContent);
     await act(async () => { button(m.host, 'Undo').click(); });
     await wait(20);
-    check('Undo removes it and offers Add card again, with Removed beside it',
-        m.calls.at(-1)?.[0] === 'undo' && !!button(m.host, 'Add card') && /Removed/.test(rowOf(m.host, 'Add card')?.textContent ?? '') && !/Double-checked/.test(m.host.textContent),
+    check('Undo removes it and offers Add again, with Removed beside it',
+        m.calls.at(-1)?.[0] === 'undo' && !!button(m.host, 'Add again') && /Removed/.test(rowOf(m.host, 'Add again')?.textContent ?? '') && !/Double-checked/.test(m.host.textContent),
         m.host.textContent);
+    // Back and forth, on one button: what was pressed is never taken off the page.
+    const toggle = button(m.host, 'Add again');
+    await act(async () => { toggle.click(); });
+    await wait(20);
+    check('Add again adds it again, and the same button is Undo', m.calls.map(c => c[0]).join() === 'add,undo,add' && toggle.isConnected && button(m.host, 'Undo') === toggle && /Added/.test(m.host.textContent),
+        `${JSON.stringify(m.calls)} ${m.host.textContent}`);
     m.done();
 }
 {
@@ -156,7 +166,7 @@ console.log('--- a card the assistant offers ---');
     check('a card the check disputed has no Add card', !button(m.host, 'Add card'), m.host.textContent);
     check('...and says why, naming the other answer', /Not offered: this answer looks wrong/.test(m.host.textContent) && /A tea, please/.test(m.host.textContent), m.host.textContent);
     const refusal = [...m.host.querySelectorAll('p')].find(p => /Not offered/.test(p.textContent));
-    check('...once, alone in the foot row', m.host.textContent.split('Not offered').length === 2 && refusal?.parentElement?.children.length === 1, m.host.textContent);
+    check('...once, alone in the foot row', m.host.textContent.split('Not offered').length === 2 && footOf(refusal)?.textContent === refusal?.textContent && !footOf(refusal)?.querySelector('button'), m.host.textContent);
     m.done();
 }
 {
@@ -198,7 +208,7 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     let adds = addButtons(m.host);
     check('the message grows a second card: its own check is asked', q.asked.length === 2 && q.asked[1].body.cards?.some(c => c.front === tea.front), JSON.stringify(q.asked.map(a => a.body)));
     check('...the new card is held until that check returns, never lent the first card\'s verdict', adds.length === 2 && adds[1].disabled, adds.map(b => b.disabled).join());
-    check('...and its row says it is checking', /Checking the answer…/.test(adds[1]?.parentElement?.textContent ?? ''), adds[1]?.parentElement?.textContent);
+    check('...and its row says it is checking', /Checking the answer…/.test(footOf(adds[1])?.textContent ?? ''), footOf(adds[1])?.textContent);
     check('...while the first card keeps its own verdict: Add card stays live', adds[0] && !adds[0].disabled, adds.map(b => b.disabled).join());
     await q.answer(1, [{ verdict: 'ok' }, { verdict: 'disputed', reason: 'x', detail: { answer: 'A coffee, please' } }]);
     adds = addButtons(m.host);
@@ -219,7 +229,7 @@ const addButtons = (host) => [...host.querySelectorAll('button')].filter(b => b.
     check('a late answer for the one-card request does not offer the card it never asked about',
         adds.length === 2 && adds[1].disabled, adds.map(b => b.disabled).join());
     await q.fail(1, 'the server is down');
-    const rows = addButtons(m.host).map(b => b.parentElement?.textContent ?? '');
+    const rows = addButtons(m.host).map(b => footOf(b)?.textContent ?? '');
     check('the two-card request fails: the card it alone asked about says it was not checked, the first keeps the verdict it was given',
         addButtons(m.host).length === 2 && addButtons(m.host).every(b => !b.disabled)
         && /^Add card$/.test(rows[0]) && /Not checked: the server is down\./.test(rows[1]), JSON.stringify(rows));
@@ -280,7 +290,7 @@ async function link(found) {
     const m = await link({ verdict: 'unchecked', unopened: true, reason: 'not opened' });
     const save = button(m.host, 'Save link');
     check('a link not opened yet: Save link is live', !!save && !save.disabled, m.host.textContent);
-    check('...and beside it the row says saving checks the page', /^Save link\s*Saving checks that the page opens\.$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), rowOf(m.host, 'Save link')?.textContent);
+    check('...and beside it the row says saving checks the page', /^Saving checks that the page opens\.\s*Save link$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), rowOf(m.host, 'Save link')?.textContent);
     check('...and no line says nothing has changed yet', !NOT_YET.test(m.host.textContent), m.host.textContent);
     await act(async () => { button(m.host, 'Save link').click(); });
     check('while Save opens the page, the row says so beside the held button', /Opening the page…/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
@@ -289,7 +299,7 @@ async function link(found) {
 {
     const m = await link({ verdict: 'ok' });
     check('a link whose page opened: the row holds Save link alone', /^Save link$/.test(rowOf(m.host, 'Save link')?.textContent ?? ''), m.host.textContent);
-    check('...and a narrow row wraps it above the button, as a card does', /\bflex-wrap-reverse\b/.test(rowOf(m.host, 'Save link')?.className ?? ''), rowOf(m.host, 'Save link')?.className);
+    check('...and a narrow row wraps it above the button, as a card does', wordsWrapAbove(rowOf(m.host, 'Save link')), rowOf(m.host, 'Save link')?.outerHTML);
     m.done();
 }
 {
@@ -331,7 +341,12 @@ console.log('--- a course change the assistant offers ---');
     await act(async () => { button(m.host, 'Undo').click(); });
     await wait(20);
     check('undone: it says it is back as it was, and offers the change again',
-        /Undone: it is back as it was\./.test(m.host.textContent) && !!button(m.host, 'Rename the course'), m.host.textContent);
+        /Undone: it is back as it was\./.test(m.host.textContent) && !!button(m.host, 'Apply again'), m.host.textContent);
+    const toggle = button(m.host, 'Apply again');
+    await act(async () => { toggle.click(); });
+    await wait(20);
+    check('...and Apply again applies it, on the same button, which is Undo again',
+        toggle.isConnected && button(m.host, 'Undo') === toggle && /Applied/.test(m.host.textContent) && !/Undone/.test(m.host.textContent), m.host.textContent);
     m.done();
 }
 {
@@ -364,25 +379,29 @@ console.log('--- a course change the assistant offers ---');
     await wait(20);
     check('undone, read back after a reload: the record is read, the change is offered again, with no "back as it was"',
         reads.length === 1 && reads[0] === '4101:project:0'
-        && !!button(m.host, 'Rename the course') && !/Undone: it is back as it was\./.test(m.host.textContent), `${JSON.stringify(reads)} ${m.host.textContent}`);
+        && !!button(m.host, 'Apply again') && /Undone/.test(m.host.textContent) && !/Undone: it is back as it was\./.test(m.host.textContent), `${JSON.stringify(reads)} ${m.host.textContent}`);
     m.done();
 }
-{
+for (const back of ['Dutch', 'Dutch A1']) {
     // An Undo the server finds already done (another tab undid it first,
     // perhaps keeping a field): its answer names no fields, so the foot
     // claims nothing about what came back.
+    let name = 'Dutch';
     globalThis.__api = {
-        getAssistantTarget: async () => ({ name: 'Dutch', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
-        applyAssistantEdit: async () => ({ current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, id: 6 }),
-        undoAssistantEdit: async () => ({ alreadyUndone: true }),
+        getAssistantTarget: async () => ({ name, icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }),
+        applyAssistantEdit: async () => (name = 'Dutch A1', { current: { name: 'Dutch A1', icon: 'book', color: '#3b82f6', status: 'active', description: 'Everyday Dutch for a café.' }, id: 6 }),
+        undoAssistantEdit: async () => (name = back, { alreadyUndone: true }),
     };
     const m = await mount(h(ProjectChangeProposals, { projects: [{ projectId: 3, changes: { name: 'Dutch A1' }, refused: [] }], turnKey: `t${++turn}` }));
     await act(async () => { button(m.host, 'Rename the course').click(); });
     await wait(20);
     await act(async () => { button(m.host, 'Undo').click(); });
     await wait(20);
-    check('an Undo already done elsewhere: the change is offered again, with no "back as it was"',
-        !!button(m.host, 'Rename the course') && !/Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent);
+    if (back === 'Dutch') check('an Undo already done elsewhere: the change is offered again, with no "back as it was"',
+        !!button(m.host, 'Apply again') && !/Undone: it is back as it was\./.test(m.host.textContent), m.host.textContent);
+    // ...and where the course already reads as the change would make it, there is nothing to press.
+    else check('an Undo already done elsewhere, the name since typed by hand: it says it is already like this, with no button',
+        /Already like this/.test(m.host.textContent) && !button(m.host, 'Apply again') && !button(m.host, 'Undo'), m.host.textContent);
     m.done();
 }
 {
@@ -463,6 +482,83 @@ console.log('--- a topic rename the assistant offers ---');
         JSON.stringify(runs(0, 'del')) === '["in a café"]' && JSON.stringify(runs(1, 'ins')) === '["coffee politely"]',
         JSON.stringify([runs(0, 'del'), runs(1, 'ins')]));
     m.done();
+}
+
+console.log('--- a double-click ---');
+{
+    const calls = [];
+    globalThis.__api = {
+        getAssistantTarget: async () => ({ title: 'Koffie' }),
+        applyAssistantEdit: async () => { calls.push('apply'); return { current: { title: 'Thee' }, id: 12 }; },
+        undoAssistantEdit: async () => { calls.push('undo'); return { current: { title: 'Koffie' }, kept: [] }; },
+    };
+    const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: 'Thee' }], labels, turnKey: `t${++turn}` }));
+    // `detail` is the click's number in a row: 2 is a double-click's second, 0 a key press.
+    const click = async (label, detail) => {
+        await act(async () => { button(m.host, label)?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, detail })); });
+        await wait(20);
+    };
+    await click('Rename', 1);
+    await click('Undo', 2);
+    check('a double-click applies once and does not undo it', calls.join(' ') === 'apply' && !!button(m.host, 'Undo'), calls.join(' '));
+    await click('Undo', 1);
+    check('...and the next single click undoes it', calls.join(' ') === 'apply undo', calls.join(' '));
+    await click('Apply again', 0);
+    check('...and so does the keyboard, either way', calls.join(' ') === 'apply undo apply', calls.join(' '));
+    m.done();
+}
+
+console.log('--- a pair in a narrow box: side by side when both sides fit on one line ---');
+{
+    // jsdom lays nothing out: 8px a letter, a given box, and a side's natural
+    // width only while it is asked for unwrapped. Names held invisibly count.
+    const proto = window.HTMLElement.prototype;
+    const kept = ['clientWidth', 'getBoundingClientRect'].map(n => [n, Object.getOwnPropertyDescriptor(proto, n)]);
+    let box = 0, loose = 0;
+    const lines = (el) => [...el.querySelectorAll('p, [dir="auto"]')].flatMap(e => [e.textContent.replace(/(Added|Removed): /g, ''), e.dataset.other ?? '']);
+    Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.hasAttribute('data-change-pair') ? box : 0; } });
+    proto.getBoundingClientRect = function () {
+        const asked = this.hasAttribute('data-change-text') && this.style.width === 'max-content';
+        if (asked && !this.closest('[data-change-pair]').style.height) loose++;
+        const w = asked ? 8 * Math.max(...lines(this).map(s => s.length)) : 0;
+        return { x: 0, y: 0, top: 0, left: 0, right: w, bottom: 0, width: w, height: 0 };
+    };
+    const sideBySide = (host) => /\bgrid-cols-/.test(host.querySelector('[data-change-pair]')?.className ?? '');
+    const rename = async (width, from, to) => {
+        box = width;
+        globalThis.__api = {
+            getAssistantTarget: async () => ({ title: from }),
+            applyAssistantEdit: async () => ({ current: { title: to }, id: 9 }),
+            undoAssistantEdit: async () => ({ current: { title: from }, kept: [] }),
+        };
+        const m = await mount(h(TopicChangeProposals, { topics: [{ projectId: 3, nodeId: 11, title: to }], labels, turnKey: `t${++turn}` }));
+        const seen = [sideBySide(m.host)];
+        let pressed = 0;
+        for (const label of ['Rename', 'Undo', 'Apply again']) {
+            await act(async () => { const b = button(m.host, label); if (b) { b.click(); pressed++; } });
+            await wait(20);
+            seen.push(sideBySide(m.host));
+        }
+        check(`(${width}px: applied, undone and applied again)`, pressed === 3 && !!button(m.host, 'Undo'), m.host.textContent);
+        m.done();
+        return seen.join(' ');
+    };
+    const LONG = 'Ordering coffee and cake in a busy café';
+    let got = await rename(326, 'Koffie', 'Koffie kopen');
+    check('a short rename on a phone is side by side, through Undo and back', got === 'true true true true', got);
+    got = await rename(326, 'Koffie', LONG);
+    check('a title that would wrap keeps the whole width, one above the other', got === 'false false false false', got);
+    got = await rename(326, LONG, 'Koffie');
+    check('...whichever side is the long one', got === 'false false false false', got);
+    got = await rename(500, 'Koffie', LONG);
+    check('a wide box is side by side whatever the length', got === 'true true true true', got);
+    // "After" would fit where "After you apply" does not: the press must not turn the pair.
+    got = await rename(260, 'Thee', 'Koffie');
+    check('a press never turns the pair, though its names get shorter', got === 'false false false false', got);
+    got = await rename(0, 'Koffie', 'Koffie kopen');
+    check('a box not measured yet is one above the other', got === 'false false false false', got);
+    check('the box keeps its height while it is measured, so the chat does not scroll', loose === 0, loose);
+    for (const [n, d] of kept) { if (d) Object.defineProperty(proto, n, d); else delete proto[n]; }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
