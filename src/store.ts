@@ -3879,6 +3879,10 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     // The screen that waits for it says so itself.
     if (watched || QUIET.has(answer.kind)) return;
     if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
+    if (answer.kind === 'rating') {
+        const id = Number(/^\/ai\/flashcards\/(\d+)$/.exec(answer.path)?.[1]);
+        for (const c of useStore.getState().feedCards) if (c.kind === 'flashcard' && c.card.id === id) useStore.getState().unmarkFeedCardDone(c.key);
+    }
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */

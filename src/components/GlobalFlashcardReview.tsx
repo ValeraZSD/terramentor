@@ -395,9 +395,10 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
 
     /**
      * Take back the last rating — the one control that makes a mis-tap
-     * reversible. The rating may be on the server already, so it is taken back
-     * there before the queue steps: undo that only moved the cursor would leave
-     * the card scheduled by a rating the learner has just been told was undone.
+     * reversible. The rating may be on the server already, so its undo is sent,
+     * or kept to be sent, before the queue steps: undo that only moved the
+     * cursor would leave the card scheduled by a rating the learner has just
+     * been told was undone.
      */
     const handleUndo = useCallback(async () => {
         if (writing.current || !queue.canGoBack) return;

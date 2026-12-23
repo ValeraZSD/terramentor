@@ -658,8 +658,40 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait();
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
-    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /failed to save/i.test(m)) && !p.g.canReloadNow() && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
+    check('one refused before does not make the next answer, which is stored, unsaved', p.toasts().some(m => /failed to save/i.test(m)) && MAY_CLOSE.test(c.host.textContent) && !KEEP_OPEN.test(c.host.textContent), `${p.toasts().join(' | ')}; ${c.host.textContent.slice(-160)}`);
+    check('...nor keeps a new build of the app from loading', p.g.canReloadNow());
     p.close();
+}
+{
+    // A rating that waited is refused when it is sent at last: its card was
+    // deleted on the computer meanwhile. Nothing on it may look saved.
+    for (const away of [false, true]) {
+        let says = 200;
+        const p = page({ routes: { '/api/ai/flashcards/9': () => (says === 200 ? json(FC) : json({ error: 'Card not found' }, says)) } });
+        p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD] }));
+        const card = () => p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+        let c = card();
+        await p.wait();
+        await p.goAway();
+        await p.click(c.host.querySelector('[data-card-plate]'));
+        await p.wait();
+        await p.click(ratingButtons(c.host)[0]);
+        await p.wait(200);
+        const stream = () => p.g.useStore.getState().feedCards.length;
+        check(`fixture: a card rated Again${away ? ', and scrolled away' : ''}: it waits, and comes back further down`, p.kept().length === 1 && stream() === 2, `${p.kept().length} kept, ${stream()} in the stream`);
+        if (away) c.done();
+        says = 404;
+        await p.comeBack();
+        if (away) { c = card(); await p.wait(); }
+        check('a rating refused in the end is said, once', p.toasts().filter(m => /failed to save/i.test(m)).length === 1, p.toasts().join(' | '));
+        check('...and its card has no tick', !ticked(c.host) && !p.g.useStore.getState().feedDone[FCARD.key]);
+        if (!away) {
+            check('...no word on when it comes back, and nothing to undo', !/coming back|next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0, c.host.textContent.slice(-200));
+            check('...it can be rated again', ratingButtons(c.host).length === 4 && ratingButtons(c.host).every(b => !b.disabled));
+            check('...and the copy the rating put further down is gone', stream() === 1, `${stream()} in the stream`);
+        }
+        p.close();
+    }
 }
 {
     // A rating that waits is taken back, and the computer is slow to say so: it

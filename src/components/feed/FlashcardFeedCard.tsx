@@ -12,6 +12,7 @@ import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, formatInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
 import { KeptNote } from '../ConnectionLine';
 import { useProjectRetention } from '../../utils/projectRetention';
@@ -137,6 +138,31 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         }
     };
 
+    /** No rating of this card stands: it is offered to be rated, with no trace of the one that was given. */
+    const reopen = useCallback(() => {
+        setGiven(null);
+        setRatedWith(null);
+        const { dropRequeuedFeedCards, feedHeader: header } = useStore.getState();
+        dropRequeuedFeedCards(card.key);
+        if (header) {
+            const s = header.stats;
+            updateFeedStats({
+                ...s,
+                itemsDoneToday: Math.max(0, s.itemsDoneToday - 1),
+                cardsReviewedToday: Math.max(0, s.cardsReviewedToday - 1),
+                newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday - (card.isNew ? 1 : 0)),
+            });
+        }
+        unmarkFeedCardDone(card.key);
+    }, [card.key, card.isNew, updateFeedStats, unmarkFeedCardDone]);
+
+    // A rating that waited and that the server then refuses (its card was
+    // deleted on the computer, say): the toast says so (`store.ts`), and here
+    // nothing may look saved.
+    useEffect(() => (given ? onAnswerSettled((s) => {
+        if (s.outcome === 'refused' && !s.watched && s.answer.id === given.name) reopen();
+    }) : undefined), [given, reopen]);
+
     /**
      * Take the rating back, as Undo does in a review session: a tap on the
      * wrong tile (a phone, a thumb) is otherwise final. This rating goes and no
@@ -150,21 +176,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         setUndoing(true);
         try {
             const restored = await unrateCard(given);
-            setGiven(null);
             setEdited({ ...fc, ...restored });
-            useStore.getState().dropRequeuedFeedCards(card.key);
-            const header = useStore.getState().feedHeader;
-            if (header) {
-                const s = header.stats;
-                updateFeedStats({
-                    ...s,
-                    itemsDoneToday: Math.max(0, s.itemsDoneToday - 1),
-                    cardsReviewedToday: Math.max(0, s.cardsReviewedToday - 1),
-                    newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday - (card.isNew ? 1 : 0)),
-                });
-            }
-            setRatedWith(null);
-            unmarkFeedCardDone(card.key);
+            reopen();
             setRefocus(true);
         } catch (e: any) {
             addToast('error', t("Couldn't undo that"), e?.message);
