@@ -34,7 +34,7 @@ import { LAB_RULES, hostWire, warmOpenRouterCatalogue, openRouterEffortsFor, wir
 import { anthropicModelEfforts } from './anthropicWire.js';
 import { safeFetch } from './netSafety.js';
 import { ERROR_BODY_BYTES, errorSummary, readCappedText } from './httpBody.js';
-import { statusError } from './clientError.js';
+import { clientError, statusError } from './clientError.js';
 import { writeSetting } from './statements.js';
 
 /** Every kind of connection, and what it fixes. `baseUrl` is fixed for a
@@ -505,7 +505,7 @@ export function describeConnectionFailure({ status, body = '', message = '', cau
 
 function failureOf(err) {
     // Never sent, for want of the learner's yes (modelPermission.js): no verdict on the connection.
-    if (err?.modelPermission === true) return { reason: 'other', detail: err.message, notTried: true };
+    if (err?.modelPermission === true) return { reason: 'other', detail: clientError(err, 403), notTried: true };
     return describeConnectionFailure({
         status: err?.httpStatus ?? (Number(/\((\d{3})\)/.exec(err?.message || '')?.[1]) || undefined),
         body: err?.responseBody || '',
