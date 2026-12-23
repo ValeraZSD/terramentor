@@ -11,8 +11,9 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, spokenInterval, keepsItsDate, ReviewRating } from '../utils/srs';
-import { rateCard, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { computeNextInterval, keepsItsDate, ReviewRating } from '../utils/srs';
+import { gapInWords } from '../utils/comesBack';
+import { rateCard, stillWaiting, unrateCard, useRatingsWait, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -27,7 +28,13 @@ interface Props {
     onDelete: (id: number) => void;
 }
 
-export default function FlashcardView({ flashcards, onClose, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose, onDelete }: Props) {
+    // The run's cards, fixed as it opens: the queue counts by position, and the
+    // caller takes a deleted card out of its own list, which would move every
+    // card after it up one and skip the next.
+    const [flashcards, setFlashcards] = useState(given);
+    /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
+    const [deleted, setDeleted] = useState(0);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -50,9 +57,9 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
      */
     const writing = useRef(false);
     const [saving, setSaving] = useState(false);
-    /** Every rating given in this run, by name: one that waits to be sent is said to. */
-    const [given, setGiven] = useState<string[]>([]);
-    const waits = useRatingsWait(given);
+    /** Every rating given in this run, by name, and those before it that wait: one that waits to be sent is said to. */
+    const [ratingsGiven, setRatingsGiven] = useState<string[]>([]);
+    const waits = useRatingsWait(ratingsGiven);
     const [editing, setEditing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
     const stored = flashcards[queue.index];
@@ -96,7 +103,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             // second rating from the pre-review state would restart the ladder.
             // `edits` is already the local-override layer `currentCard` reads.
             setEdits(prev => ({ ...prev, [currentCard.id]: rated.card }));
-            setGiven(prev => [...prev, rated.given.name]);
+            setRatingsGiven(prev => [...prev, rated.given.name]);
             // A rating the server refuses throws above and does not move the
             // session, or it could end "all reviewed" over ratings that count
             // nowhere; the card stays on screen, as in the full session.
@@ -163,6 +170,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
     });
 
     if (queue.isComplete) {
+        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+        const reviewed = flashcards.length - deleted;
         return (
             <div className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -173,16 +182,18 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                     <div className="w-20 h-20 mx-auto bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-4">
                         <ThumbsUp className="w-10 h-10 text-green-500" />
                     </div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session Complete!")}</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: flashcards.length, length: flashcards.length })}</p>
-                    {waits && <KeptNote many={waits === 'ratings'} className="mt-3 justify-center" />}
+                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session complete")}</h2>
+                    {reviewed > 0 && (
+                        <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
+                    )}
+                    {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button variant="quiet" onClick={onClose}>
-                            {t("Done")}
+                        <Button onClick={() => { setFlashcards(given); setDeleted(0); setRatingsGiven(stillWaiting); queue.reset(); }}>
+                            {t("Study again")}
                         </Button>
-                        <Button variant="primary" onClick={() => queue.reset()}>
-                            {t("Study Again")}
+                        <Button variant="primary" onClick={onClose}>
+                            {t("Done")}
                         </Button>
                     </div>
                 </div>
@@ -280,14 +291,14 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         ratings of this run wait to be sent it says so, on both
                         sides of the card; what one not due yet needs said
                         comes first. */}
-                    {waits && !notDueYet ? <KeptNote many={waits === 'ratings'} className="justify-center" /> : (
+                    {waits && !notDueYet ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
                             {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")
                                 : t("How well did you know this?")}
                         </p>
                     )}
-                    <div className="relative">
+                    <div data-rating-row className="relative">
                     {!queue.flipped && (
                         <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}
                             className="absolute inset-0 z-10 h-full">
@@ -295,7 +306,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         </Button>
                     )}
                     <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!queue.flipped}
-                        className={`flex gap-2 outline-none ${queue.flipped ? '' : 'invisible'}`}>
+                        data-rating-grid={notDueYet ? undefined : ''}
+                        className={`${notDueYet ? 'flex gap-2 ' : ''}outline-none ${queue.flipped ? '' : 'invisible'}`}>
                         {ratings.map(rating => {
                             const days = notDueYet ? 0 : computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
                             return (
@@ -304,14 +316,12 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 rating={rating}
                                 label={notDueYet && rating === 'good' ? t("Knew it") : undefined}
                                 when={notDueYet
-                                    // In words here: "<10m" beside "3.3mo" read as the
-                                    // run's own verdict, when one is the run re-asking
-                                    // and the other is the date the card already had.
+                                    // Not two intervals: one is the run re-asking, the
+                                    // other the date the card already had.
                                     ? (rating === 'again'
                                         ? t("Back in this run")
                                         : t("Still due {{day}}", { day: dayLabel(currentCard.next_review ?? '') }))
-                                    : formatInterval(days, t)}
-                                spoken={notDueYet ? undefined : spokenInterval(days, t)}
+                                    : gapInWords(days)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 disabled={!queue.flipped || saving}
@@ -327,7 +337,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             {/* Fix it where you met it — editing and deleting are the same
                 door, because a card you want gone and a card you want corrected
                 are noticed at the same moment and by the same glance. */}
-            <Button size="sm" variant="quiet" onClick={() => setEditing(true)} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
+            <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
                 {t("Edit this card")}
             </Button>
 
@@ -341,6 +351,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         // row is already gone from the server by now, so this
                         // only tells it to stop counting the card.
                         onDelete(id);
+                        setDeleted(n => n + 1);
                         queue.advance();
                         // Nothing before this can be stepped back to: the card
                         // is still in `flashcards` (indices must stay stable)

@@ -81,7 +81,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         setGateMode(mode);
         try {
             await api.setSetting('mastery_gate_mode', mode);
-            addToast('success', tr("Saved"), tr("Mastery gating updated."));
+            addToast('success', tr("Saved"), tr("Mastery check settings updated."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -177,7 +177,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     at each call site: a fourth control height on a
                                     page that has exactly three, and the only fields
                                     in Settings that did not come from `ui/Field`. */}
-                                <Field label={tr("Mastery estimate to pass (%)")} hint={tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this clears the check without a fresh quiz.")}>
+                                <Field label={tr("Mastery estimate to pass (%)")} hint={tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         value={masteryThreshold}
@@ -185,7 +185,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                         onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
                                     />}
                                 </Field>
-                                <Field label={tr("Mastery check score to pass (%)")} hint={tr("One quiz at this score proves the topic on the spot, whatever the estimate says.")}>
+                                <Field label={tr("Mastery check score to pass (%)")} hint={tr("One mastery check at this score proves the topic on the spot, whatever the estimate says.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         value={checkPass}

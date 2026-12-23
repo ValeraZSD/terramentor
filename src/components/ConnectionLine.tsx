@@ -1,4 +1,4 @@
-import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Hourglass, MonitorUp, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
 import { useMustStay } from '../offline/answerStore';
@@ -42,21 +42,35 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * It says where the answer is and whether the page can be closed: for as long as
- * any answer of this page is in no storage of the device, it must stay open.
+ * It says where the answer is, that the page can be closed and what has to be
+ * so for it to be sent: this page open, here and not on the computer, and the
+ * computer on. One that is on and does not save is not told to be switched on.
+ * For as long as any answer of this page is in no storage of
+ * the device the page must stay open, and that is a warning: another colour
+ * and another icon, not the same line with other words. Its last word is that
+ * the answer was saved (`saved`), in the same place: whoever was told that it
+ * was not yet would otherwise have to guess it from a line that went. (A rating
+ * taken back has none: its card is asked again.)
  * That the computer cannot be reached is the line above's to say.
  * `many`: ratings of a review session, where it stands under the next card and
  * speaks of those before it.
+ * `centred`: under centred lines. The icon is then part of the first line: a
+ * column of its own would leave the text, which fills the row on a phone,
+ * looking left-aligned.
  */
-export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
+export function KeptNote({ saved = false, many = false, centred = false, className = '' }: { saved?: boolean; many?: boolean; centred?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const mustStay = useMustStay();
+    const mustStay = useMustStay() && !saved;
+    const down = useServerDown();
+    const Icon = saved ? CheckCircle2 : mustStay ? AlertTriangle : MonitorUp;
     return (
-        <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
-            <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+        <p data-kept-note={saved ? 'saved' : 'waits'} role="status" className={`text-sm ${centred ? 'text-center text-balance' : 'flex items-start gap-1.5 text-pretty'} ${mustStay ? 'font-medium text-warning' : 'text-secondary'} ${className}`}>
+            <Icon className={`w-4 h-4 ${saved ? 'text-success' : ''} ${centred ? 'inline-block me-1.5 -mt-0.5' : 'mt-0.5 shrink-0'}`} aria-hidden="true" />
             <span className="min-w-0">
-                {mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
-                    : many ? t("Ratings kept on this device. You can close this page.") : t("Kept on this device. You can close this page.")}
+                {saved ? (many ? t("Ratings saved on your computer.") : t("Saved on your computer."))
+                    : mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open until your computer saves them, or they will be lost.") : t("Not saved yet. Keep this page open until your computer saves it, or it will be lost."))
+                    : many ? (down ? t("Ratings kept on this device. You can close this page. They're sent once your computer is on and this page is open.") : t("Ratings kept on this device. You can close this page. They're sent once your computer can save them and this page is open."))
+                        : down ? t("Kept on this device. You can close this page. It's sent once your computer is on and this page is open.") : t("Kept on this device. You can close this page. It's sent once your computer can save it and this page is open.")}
             </span>
         </p>
     );

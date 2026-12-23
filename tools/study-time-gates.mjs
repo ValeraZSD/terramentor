@@ -232,12 +232,7 @@ section('1. the clock: what counts');
     const taken = c.take();
     eq('take() hands the entries over and empties the clock', [taken.length, c.pending().length], [1, 0]);
     c.act(T0 + 90 * S);
-    c.restore(taken);
-    eq('restore() merges a failed batch back with what came since', c.pending().map(e => e.ms), [90 * S]);
-    eq('…but not with another topic that has the same number', (() => { c.restore([{ ...taken[0], uuid: 'other' }]); return c.pending().map(e => [e.uuid ?? null, e.ms]); })(), [[null, 90 * S], ['other', 60 * S]]);
-    c.take();
-    c.restore([{ ...taken[0], ms: 90 * S }]);
-    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 90 * S);
+    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 30 * S);
     eq('…and not another', sumForDay(c.pending(), '2026-10-05'), 0);
 }
 {

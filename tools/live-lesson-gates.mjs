@@ -337,8 +337,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     check('a model that went round in circles is said so, and Try again may help',
         /round in circles/.test(plainCause(lessonFailureFacts(looped), { rawShown: false })?.messageKey || '') && retryMayHelp(lessonFailureFacts(looped)));
     check('an empty reply after reasoning says the model spent it thinking (tokens, or characters)',
-        /spent the reply thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
-        && /spent the reply thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
+        /whole reply on thinking/.test(plainCause(lessonFailureFacts(thought), { rawShown: false })?.messageKey || '')
+        && /whole reply on thinking/.test(plainCause(lessonFailureFacts(thoughtChars), { rawShown: false })?.messageKey || ''));
 
     // Source checks only: the behaviour is in the functions above; these pin
     // that the page and the store are wired to them, and the Edge walk shows

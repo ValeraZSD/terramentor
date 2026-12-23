@@ -1,4 +1,6 @@
 import { CSSProperties, useEffect, useRef, useState } from 'react';
+import type { PhotoMark } from '../../utils/photoMarks';
+import PhotoMarks from '../PhotoMarks';
 
 /** A box in fractions of the picture: `[x0, y0, x1, y1]`. */
 export type ImageBox = [number, number, number, number];
@@ -17,13 +19,16 @@ const LABEL_ROOM_PX = 26;
  *
  * `maxWidth` and `maxHeight` are CSS lengths. The shape comes from the stored
  * width and height until the file has loaded, then from the file.
+ *
+ * `marks`: a lesson photo's marks (`PhotoMarks`), drawn over it in the same frame.
  */
-export default function MarkedImage({ src, width, height, box, label, maxWidth = '100%', maxHeight, alt = '', className = '' }: {
+export default function MarkedImage({ src, width, height, box, label, marks, maxWidth = '100%', maxHeight, alt = '', className = '' }: {
     src: string;
     width?: number | null;
     height?: number | null;
     box?: ImageBox | null;
     label?: string;
+    marks?: PhotoMark[] | null;
     maxWidth?: string;
     maxHeight: string;
     alt?: string;
@@ -84,6 +89,7 @@ export default function MarkedImage({ src, width, height, box, label, maxWidth =
                 className={w && h ? 'absolute inset-0 block w-full h-full' : 'block max-w-full h-auto'}
                 style={w && h ? undefined : { maxHeight }}
             />
+            {marks && marks.length > 0 && <PhotoMarks marks={marks} />}
             {box && (
                 <span
                     aria-hidden="true"

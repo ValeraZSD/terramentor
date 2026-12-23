@@ -96,7 +96,7 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
         // actionable message and surface the reasoning as raw output.
         if (!aiResponse.trim()) {
             throw Object.assign(
-                new KeyedError('The AI model returned no answer text — it may have spent its whole budget "thinking". Try again, lower the question count, or switch to a model that emits a final answer.'),
+                new KeyedError('The model wrote no questions. Try again, ask for fewer questions, or pick another model in Settings → AI & Models.'),
                 { rawResponse: thinkingText || null }
             );
         }
@@ -123,10 +123,15 @@ async function runQuizGeneration({ nodeId, questionCount, questionType, includeG
 }
 
 app.post('/api/ai/quiz/stream', (req, res) => {
-    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false } = req.body;
+    const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false, joinOnly = false } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
     if (!info) return res.status(404).json(keyed('Node not found'));
+    // The draw said a generation was running and it has ended since: the caller
+    // draws again. Starting one here would write and bill a second bank.
+    if (joinOnly && !tasks.findByDedupeKey(`quiz:${nodeId}`)) {
+        return res.status(409).json({ ...apiError('No generation is running for this topic'), code: 'not_writing' });
+    }
 
     // Deduped on the node: reopening reattaches to the running generation,
     // replaying progress.
@@ -182,8 +187,11 @@ app.get('/api/nodes/:nodeId/mastery-check/draw', (req, res) => {
     // completed and is never offered Skip). `unverified` counts questions held
     // back for want of a verdict, so an empty draw from an existing bank is not
     // taken for "no bank". `minQuestions` is the smallest check the submission
-    // will judge (MIN_GATE_QUESTIONS).
-    res.json({ size, bankSize, unverified, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
+    // will judge (MIN_GATE_QUESTIONS). `writing`: a generation for this topic
+    // is still going. Its row is saved before its questions are checked, so
+    // they count as held back here while the dialog should rejoin the work.
+    const writing = !!tasks.findByDedupeKey(`quiz:${nodeId}`);
+    res.json({ size, bankSize, unverified, writing, minQuestions: MIN_GATE_QUESTIONS, status: target.status, questions: questions.map(q => ({ ...q.question, quizId: q.quizId, index: q.index })) });
 });
 
 /**

@@ -39,7 +39,7 @@ export function chromium(asked) {
  *   'wordless'     the reply arrives without the word on what became of the answer
  *   {hold}         reaches the server once that promise resolves
  *   {reply}        the server has it, and its reply arrives once that promise resolves
- *   {status, type, body, headers?, after?}   something else answers, after so many ms
+ *   {status, type, body, headers?, after?}   something else answers, after so many ms or once that promise resolves
  */
 export async function gateway(appPort, own = () => false) {
     const g = { rule: () => 'pass', log: [], url: '' };
@@ -58,7 +58,7 @@ export async function gateway(appPort, own = () => false) {
             if (how?.hold) { await how.hold; how = 'pass'; }
             if (how === 'cut') return req.socket.destroy();
             if (how?.status) {
-                if (how.after) await sleep(how.after);
+                if (how.after) await (typeof how.after === 'number' ? sleep(how.after) : how.after);
                 res.writeHead(how.status, { 'content-type': how.type ?? 'application/json', ...how.headers });
                 return res.end(how.body ?? '{"error":"not now"}');
             }

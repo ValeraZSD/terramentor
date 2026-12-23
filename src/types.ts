@@ -1,4 +1,5 @@
 import type { CardMediaRef } from './components/CardMedia';
+import type { PhotoMark } from './utils/photoMarks';
 
 /** Anki's four card states, which is the vocabulary a deck's owner already
  *  thinks in — and, unlike "0% complete", each is true of a specific card. */
@@ -767,6 +768,9 @@ export interface AITaskProgress {
     percent: number | null;
     phase: string | null;
     message: string | null;
+    /** The i18next key `message` was filled from, and its values: drawn with progressLine() (src/utils/serverText.ts). */
+    messageKey?: string | null;
+    params?: Record<string, unknown> | null;
     /**
      * Milliseconds left, where the JOB itself can measure it (bulk generation
      * times its own calls on this machine's model). Null everywhere else — the
@@ -1112,6 +1116,10 @@ export interface TopicPhoto {
     sourceUrl: string | null;
     /** A model that sees images confirmed it shows the example. */
     checked: boolean;
+    /** The parts a model marked on it, each passed by a second look
+     *  (server/photoMarks.js). A lesson's photos carry them; practice never
+     *  does, where a label could give the answer away. */
+    marks?: PhotoMark[];
 }
 
 /** `GET /api/nodes/:id/photos`. `state` null = the topic is not learned by sight. */
@@ -1120,6 +1128,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** The course's run is marking photos, some of this topic's among them. */
+    marking?: boolean;
 }
 
 /** `GET /api/projects/:id/photo-practice`: offered when the photos show two or more kinds. */
@@ -2105,6 +2115,8 @@ export interface EvidenceTrail {
     status: string;
     projectKind: 'curriculum' | 'deck';
     threshold: number;
+    /** Whether proof is asked for here (Settings → Learning). Absent from an older server. */
+    gateMode?: 'off' | 'advisory' | 'enforced';
     estimate: {
         level: EstimateLevel;
         /** 0..1, what every learner-facing reader prints; null with no estimate. */

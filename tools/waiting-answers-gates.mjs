@@ -70,7 +70,7 @@ const script = (await build({
     stdin: {
         contents: `
             export { giveAnswer, sendWaiting, onAnswerSettled } from './src/offline/answerSender';
-            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, waitingAnswers } from './src/offline/answerStore';
+            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, savedAnswers, waitingAnswers } from './src/offline/answerStore';
             export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
             export { flushStudyTime } from './src/hooks/useStudyClock';
@@ -116,6 +116,8 @@ function phone() {
     const options = Intl.DateTimeFormat.prototype.resolvedOptions;
     if (zone) Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...options.call(this), timeZone: zone }; };
     const denied = () => { throw new DOMException('no room', 'QuotaExceededError'); };
+    // Before the app listens: a window calls its listeners in the order they came.
+    addEventListener('storage', (e) => { if (window.deaf && e.key === null) e.stopImmediatePropagation(); });
     // Its IndexedDB: not there, never answering, not answering until `wakeDisk()`, refusing to open, refusing to write.
     const disk = q.get('disk');
     if (disk === 'none') Object.defineProperty(window, 'indexedDB', { value: undefined });
@@ -154,6 +156,17 @@ function phone() {
     // Its localStorage: full, or forbidden.
     const storage = q.get('storage');
     if (storage === 'full') Storage.prototype.setItem = denied;
+    // Room for so many characters more than it holds now. What is taken out makes room.
+    if (q.has('room')) {
+        const own = Storage.prototype.setItem;
+        const size = () => Object.keys(localStorage).reduce((n, k) => n + k.length + localStorage.getItem(k).length, 0);
+        const most = size() + Number(q.get('room'));
+        Storage.prototype.setItem = function (k, v) {
+            const there = this.getItem(k);
+            if (size() - (there === null ? 0 : k.length + there.length) + k.length + String(v).length > most) denied();
+            own.call(this, k, v);
+        };
+    }
     if (storage === 'none') Object.defineProperty(window, 'localStorage', { get: denied });
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
@@ -251,6 +264,8 @@ const giveInPage = async (a, rate, card) => {
 const inPage = {
     all: () => t.allAnswers().map((a) => a.id),
     waiting: () => t.waitingAnswers().map((a) => a.id),
+    /** Those a screen may call saved. */
+    saved: () => t.savedAnswers().map((a) => a.id),
     settled: () => t.settled,
     /** What both storages hold, read past the modules. */
     stored: async () => {
@@ -588,6 +603,11 @@ for (const [title, query] of [
     g.rule = UP;
     await Promise.all([one, two].map((tab) => tab.run(() => t.sendWaiting().then(() => t.api.getBuild()).then(() => t.sendWaiting()))));
     c.check('both tabs are rid of them', await until(async () => (await one.run(inPage.all)).length + (await two.run(inPage.all)).length === 0));
+    // Minutes were never on a screen.
+    const shown = all.filter((a) => a.answer.kind !== 'study-time').map((a) => a.id).sort();
+    const said = [];
+    for (const tab of [one, two]) said.push((await tab.run(inPage.saved)).sort());
+    c.check('both can say that they are saved, whichever tab sent them', said.every((ids) => same(ids, shown)), said);
     if (query !== 'locks=none') c.check('each reached the server once', all.every((a) => g.sendsOf(a.id).filter((r) => r.reached).length === 1), all.map((a) => g.sendsOf(a.id).filter((r) => r.reached).length));
 });
 
@@ -921,29 +941,328 @@ scenario('an answer given while the storages are being read, with room in neithe
     await c.back(g, tab);
 });
 
+// The list of an earlier version: what it kept, oldest first, with no time on any of it.
+const OLD_LIST = 'terramentor.keptAnswers';
+const inOldList = (a) => (a.answer.kind === 'drill'
+    ? { kind: 'drill', id: a.id, nodeId: a.node, score: 2, total: 2, drillKey: 'cards', tries: 4 }
+    : { kind: 'feed', id: a.id, key: a.answer.body.key, payload: a.answer.body, shown: { correct: true, answer: 'de' }, tries: 1 });
+/** Written by a tab of that version, which other tabs hear of. */
+const writeOldList = (tab, list) => tab.run((key, all) => localStorage.setItem(key, JSON.stringify(all)), OLD_LIST, list.map(inOldList));
+/** So many answers on one topic, in an order their names do not have. */
+const inARow = (n) => { const node = topic(); return Array.from({ length: n }, () => feed(node)).sort((a, b) => (a.id < b.id ? 1 : -1)); };
+
 scenario('answers an earlier version of the page kept', async (c) => {
     const g = await c.device();
-    const [arrived, waiting, round, late] = [feed(), feed(), drill(), feed()];
-    c.expect(arrived, waiting, round, late);
+    const [arrived, round, late] = [feed(), drill(), feed()];
+    const row = inARow(6);
+    const all = [arrived, ...row, round];
+    c.expect(...all, late);
     // The first had reached the server, and the reply was lost.
     await fetch(`${g.url}/api/feed/consume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(arrived.answer.body) });
     c.check('one of them is at the server already', arrived.held() === 1);
-    const old = (a) => { const { attemptId: _, ...payload } = a.answer.body; return { kind: 'feed', id: a.id, payload, shown: { correct: true }, tries: 1 }; };
-    const oldRound = { kind: 'drill', id: round.id, nodeId: round.node, score: 2, total: 2, drillKey: 'cards', tries: 4 };
     const tab = await browser.open(`${g.url}/blank`);
-    await tab.run((list) => localStorage.setItem('terramentor.keptAnswers', JSON.stringify(list)), [old(arrived), old(waiting), oldRound]);
+    await writeOldList(tab, all);
     g.rule = GONE;
     await tab.go(g.url + '/');
-    c.check('they are there at once, before any storage is read', same((await tab.run(inPage.all)).sort(), [arrived.id, waiting.id, round.id].sort()));
+    c.check('they are there at once, before any storage is read, in the order given', same(await tab.run(inPage.all), all.map((a) => a.id)));
     await tab.run(() => t.answersRead);
-    c.check('…and the old list is gone', await tab.run(() => localStorage.getItem('terramentor.keptAnswers')) === null);
+    c.check('…and the old list is gone', await tab.run((key) => localStorage.getItem(key), OLD_LIST) === null);
     // A tab of the earlier version is still open and writes its list again.
     const oldTab = await browser.open(`${g.url}/blank`);
-    await oldTab.run((list) => localStorage.setItem('terramentor.keptAnswers', JSON.stringify(list)), [old(late)]);
+    await writeOldList(oldTab, [late]);
     c.check('one written later by a tab of that version is taken over too', await until(async () => (await tab.run(inPage.all)).includes(late.id), 10_000));
     await c.back(g, tab);
     c.check('all are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    const order = g.log.filter((r) => r.id && r.reached).map((r) => r.id);
+    c.check('…in the order they were given, the later one last', same(order, [...all, late].map((a) => a.id)), order);
     await Promise.all([tab.close(), oldTab.close()]);
+});
+
+scenario('an answer kept by an open tab of an earlier version, with the computer there', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const late = feed();
+    c.expect(late);
+    const oldTab = await browser.open(`${g.url}/blank`);
+    // That tab may be asleep by now, and nothing else happens in this one.
+    await writeOldList(oldTab, [late]);
+    c.check('this tab sends it by itself', await until(() => late.held() === 1, 10_000), await tab.run(inPage.all));
+    await oldTab.close();
+});
+
+for (const [title, query, moved] of [
+    ['no room to copy any', 'room=0', false],
+    ['no room to copy any, and a disk that fails', 'room=0&disk=refused', false],
+    ['room to copy two at a time, and a disk that fails', 'room=1400&disk=refused', true],
+]) scenario(`answers an earlier version kept: ${title}`, async (c) => {
+    const g = await c.device();
+    const all = inARow(5);
+    c.expect(...all);
+    const tab = await browser.open(`${g.url}/blank`);
+    await writeOldList(tab, all);
+    g.rule = GONE;
+    await tab.go(`${g.url}/?${query}`);
+    await tab.run(() => t.answersRead);
+    c.check('they are there, in the order given', same(await tab.run(inPage.all), all.map((a) => a.id)), await tab.run(inPage.all));
+    c.check('…and the page may be closed', await tab.run(() => t.allAnswers().every((a) => t.isStored(a.id))));
+    const left = () => tab.run((key) => JSON.parse(localStorage.getItem(key) ?? '[]').length, OLD_LIST);
+    if (!query.includes('refused')) {
+        c.check('the disk has them, and then the old list lets them go', await until(async () => (await tab.run(inPage.stored)).disk?.length === 5 && await left() === 0), [await tab.run(inPage.stored), await left()]);
+    } else if (moved) {
+        const { first } = await tab.run(inPage.stored);
+        c.check('all are moved: what has gone over makes room for the next', first.length === 5 && await left() === 0, [first.length, await left()]);
+    } else {
+        c.check('they stay in the old list', await left() === 5, await left());
+    }
+    await c.back(g, tab);
+    c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    c.check('…in the order given', same(g.log.filter((r) => r.id && r.reached).map((r) => r.id), all.map((a) => a.id)));
+    c.check('…and the old list is gone', await until(async () => await left() === 0, 5_000), await left());
+    await tab.close();
+});
+
+scenario('answers an earlier version kept: room for the later one only, and a disk that fails', async (c) => {
+    const g = await c.device();
+    const all = [feed(), drill()];
+    c.expect(...all);
+    const tab = await browser.open(`${g.url}/blank`);
+    await writeOldList(tab, all);
+    g.rule = GONE;
+    const order = () => tab.run(inPage.all);
+    const left = () => tab.run((key) => JSON.parse(localStorage.getItem(key) ?? '[]').length, OLD_LIST);
+    // More than the round takes, less than the answer to the question.
+    const [small, big] = [370, 550];
+    await tab.go(`${g.url}/?room=${small}&disk=refused`);
+    await tab.run(() => t.answersRead);
+    c.check('the later one does not go ahead', await left() === 2, await left());
+    await tab.go(`${g.url}/?room=0&disk=refused`);
+    await tab.run(() => t.answersRead);
+    c.check('…so the next start of the page has them in the order given', same(await order(), all.map((a) => a.id)), await order());
+    await tab.go(`${g.url}/?room=${big}&disk=refused`);
+    await tab.run(() => t.answersRead);
+    c.check('with room for the first, both go over', await left() === 0, await left());
+    await c.back(g, tab);
+    c.check('back: they are sent in that order', await until(() => all.every((a) => a.held() === 1), 10_000) && same(g.log.filter((r) => r.id && r.reached).map((r) => r.id), all.map((a) => a.id)));
+    await tab.close();
+});
+
+scenario('the site\'s data is cleared under an open page', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const all = [feed(), rating(newCard()), drill()];
+    c.expect(...all);
+    for (const a of all) await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 3);
+    const other = await browser.open(`${g.url}/blank`);
+    await other.run(async () => {
+        localStorage.clear();
+        await new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; });
+    });
+    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 10_000), await tab.run(inPage.stored));
+    c.check('…and still says that it waits', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
+    await c.back(g, tab);
+    c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+    await other.close();
+});
+
+/** From now on this page is told of no clearing (`phone` listens for it). */
+const deaf = () => { window.deaf = true; };
+/** The site's data goes from under the page's own feet: no other page did it, so no `storage` event says so. */
+const clearUnheard = () => new Promise((ok) => {
+    localStorage.clear();
+    const r = indexedDB.deleteDatabase('terramentor-answers');
+    r.onsuccess = r.onerror = ok;
+});
+scenario('the site\'s data is cleared, which the page is not told, and one more answer is given', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const before = [feed(), rating(newCard()), drill()], next = feed();
+    c.expect(...before, next);
+    for (const a of before) await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 3);
+    await tab.run(clearUnheard);
+    const all = [...before, next].map((a) => a.id);
+    const first = await tab.run((a) => { void t.giveAnswer(a); return t.allAnswers().filter(({ id }) => localStorage.getItem(`terramentor.answer.${id}`)).map(({ id }) => id); }, next.answer);
+    c.check('before the press returns, what the page held is written down again', same(first, all), first);
+    c.check('…and then it is on the disk', await until(async () => (await tab.run(inPage.stored)).disk?.length === 4, 10_000), await tab.run(inPage.stored));
+    c.check('…and holds all four, in the order given', same(await tab.run(inPage.waiting), all), await tab.run(inPage.waiting));
+    await c.back(g, tab);
+    c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+});
+
+scenario('the site\'s data is cleared, which the page is not told, and the learner comes back to it', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
+    // From here on nothing is tried: only the learner's return makes the page look.
+    c.check('the page has found no connection', await until(() => tab.run(() => t.serverDown())));
+    await tab.run(clearUnheard);
+    await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    c.check('the page writes down again what it held', await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 10_000), await tab.run(inPage.stored));
+    await tab.go(g.url + '/');
+    await c.back(g, tab);
+    c.check('…so it can be closed: the next start sends it', await until(() => a.held() === 1, 10_000));
+});
+
+scenario('the site\'s data is cleared while the page reads, or a moment later on the disk', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
+    const first = await tab.run(async () => {
+        const read = t.readAnswers();
+        localStorage.clear();
+        await read;
+        return Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).length;
+    });
+    c.check('cleared after the read began: written down again when it ends', first === 1, first);
+    // The disk has it by now, and is cleared only then.
+    await tab.run(() => t.readAnswers());
+    await sleep(500);
+    await tab.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
+    await tab.go(g.url + '/');
+    await c.back(g, tab);
+    c.check('the disk cleared later: the next start of the page still sends it', await until(() => a.held() === 1, 10_000));
+});
+
+scenario('the site\'s data is cleared, and one tab holds an answer the other has not read', async (c) => {
+    const g = await c.device();
+    const [one, two] = [await c.open(g), await c.open(g)];
+    g.rule = GONE;
+    const [early, hers, his] = [feed(), feed(), feed()];
+    c.expect(early, hers, his);
+    await c.give(one, early);
+    await until(() => one.run(() => t.serverDown()));
+    // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
+    await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
+    await c.give(two, hers);
+    await c.give(one, his);
+    const all = [early.id, hers.id, his.id];
+    c.check('one tab knows all three, the other its own', await until(async () => same(await two.run(inPage.all), all), 10_000) && same(await one.run(inPage.all), [early.id, his.id]), await one.run(inPage.all));
+    // Nobody tells this tab. The other has seen it, and has put the number back before this one looks.
+    await two.run(deaf);
+    await one.run(clearUnheard);
+    await one.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await sleep(1_000);
+    await two.run(() => t.readAnswers());
+    c.check('it is not lost', same(await two.run(inPage.all), all), await two.run(inPage.all));
+    await c.back(g, two);
+});
+
+for (const [title, sinceOpen] of [['one tab sees it, and another was open too', false], ['one tab sees it, and another is opened right after', true]]) {
+    scenario(`the site's data is cleared, on the disk a moment later: ${title}`, async (c) => {
+        const g = await c.device();
+        const one = await c.open(g);
+        let two = sinceOpen ? null : await c.open(g);
+        g.rule = GONE;
+        const all = [feed(), rating(newCard())], ids = all.map((a) => a.id);
+        c.expect(...all);
+        for (const a of all) await c.give(one, a);
+        await until(async () => (await one.run(inPage.stored)).disk?.length === 2);
+        if (two) c.check('both hold what waits', await until(async () => same(await two.run(inPage.all), ids), 10_000), await two.run(inPage.all));
+        await two?.run(deaf);
+        await one.run(() => { localStorage.clear(); document.dispatchEvent(new Event('visibilitychange')); });
+        two ??= await c.open(g);
+        await sleep(1_000);
+        await two.run(() => t.readAnswers());
+        await one.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
+        for (const tab of [one, two]) await tab.run(() => t.readAnswers());
+        const held = [await one.run(inPage.all), await two.run(inPage.all)];
+        c.check('each still holds what waits', held.every((h) => same(h, ids)), held);
+        await one.close();
+        await two.go(g.url + '/');
+        await c.back(g, two);
+        c.check('…and the next start of the page sends it', await until(() => all.every((a) => a.held() === 1), 10_000));
+    });
+}
+
+scenario('the site\'s data is cleared, and the storage never had room for the number', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    await tab.run(() => { const own = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'terramentor.lastAnswer') throw new DOMException('no room', 'QuotaExceededError'); own.call(this, k, v); }; });
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => { const s = await tab.run(inPage.stored); return s.disk?.length === 1 && s.first.length === 0; });
+    const other = await browser.open(`${g.url}/blank`);
+    await other.run(clearUnheard);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 5_000);
+    await tab.run(() => t.readAnswers());
+    c.check('what the page holds is not lost', same(await tab.run(inPage.all), [a.id]) && (await tab.run(inPage.stored)).disk?.length === 1, await tab.run(inPage.stored));
+    await c.back(g, tab);
+    await other.close();
+});
+
+/** Counts how often a page turns to its two storages. */
+const countUse = () => {
+    window.used = 0;
+    for (const [of, act] of [[Storage.prototype, 'setItem'], [Storage.prototype, 'removeItem'], [IDBObjectStore.prototype, 'put'], [IDBObjectStore.prototype, 'getAll']]) {
+        const own = of[act];
+        of[act] = function (...a) { window.used++; return own.apply(this, a); };
+    }
+};
+scenario('the site\'s data is cleared under two open pages, and a third is opened', async (c) => {
+    const g = await c.device();
+    const tabs = [await c.open(g), await c.open(g)];
+    g.rule = GONE;
+    const all = [feed(), rating(newCard()), drill()], ids = all.map((a) => a.id);
+    c.expect(...all);
+    for (const [i, a] of all.entries()) await c.give(tabs[i % 2], a);
+    const bothHold = async () => (await Promise.all(tabs.map((tab) => tab.run(inPage.all)))).every((held) => same(held, ids));
+    c.check('both hold all three', await until(async () => await bothHold() && (await tabs[0].run(inPage.stored)).disk?.length === 3, 10_000));
+    await Promise.all(tabs.map((tab) => tab.run(countUse)));
+    /** Do they come to rest: two and a half seconds in which none turns to its storages? */
+    const rest = async () => {
+        const uses = () => Promise.all(tabs.map((tab) => tab.run(() => window.used)));
+        let before = await uses();
+        const quiet = await until(async () => { await sleep(2_500); const now = await uses(); const still = same(now, before); before = now; return still; }, 12_000);
+        return [quiet, before];
+    };
+    const onDisk = async () => same((await tabs[0].run(inPage.stored)).disk?.sort(), [...ids].sort());
+    await tabs[0].run(clearUnheard);
+    await Promise.all(tabs.map((tab) => tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); })));
+    c.check('all are on the disk again', await until(onDisk, 10_000), await tabs[0].run(inPage.stored));
+    let [quiet, uses] = await rest();
+    c.check('…and the two come to rest', quiet, uses);
+    const third = await c.open(g);
+    await third.run(countUse);
+    tabs.push(third);
+    [quiet, uses] = await rest();
+    c.check('…with a third beside them too', quiet, uses);
+    // The first copies stay while the disk may still be cleared; later the next look takes them away.
+    await Promise.all(tabs.map((tab) => tab.run(() => { const own = performance.now.bind(performance); performance.now = () => own() + 11_000; return t.readAnswers(); })));
+    [quiet, uses] = await rest();
+    c.check('…and once the clearing is over', quiet, uses);
+    const { first } = await tabs[0].run(inPage.stored);
+    c.check('the disk has them all, and nothing is left beside it', await onDisk() && first.length === 0, await tabs[0].run(inPage.stored));
+    c.check('each page holds them, in the order given', await bothHold(), await Promise.all(tabs.map((tab) => tab.run(inPage.all))));
+    await c.back(g, tabs[0]);
+    c.check('back: they are sent', await until(async () => (await tabs[0].run(inPage.all)).length === 0), await tabs[0].run(inPage.all));
+});
+
+scenario('the site\'s data is cleared, and the disk fails', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'disk=refused');
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    const other = await browser.open(`${g.url}/blank`);
+    await other.run(() => localStorage.clear());
+    c.check('what the page holds is in localStorage again', await until(async () => same((await tab.run(inPage.stored)).first, [a.id]), 5_000), await tab.run(inPage.stored));
+    c.check('…and the learner is not asked to keep the page open', await tab.run((id) => t.isStored(id) && !t.isOnlyHere(id), a.id) && same(await tab.run(() => t.unkept), []));
+    await c.back(g, tab);
+    await other.close();
 });
 
 scenario('entries this version cannot read', async (c) => {
@@ -1004,6 +1323,66 @@ scenario('an answer the server refuses', async (c) => {
     c.expect(lateOne);
     await tab.go(g.url + '/');
     c.check('its card comes back out of the bin: the next start of the page sends it', await until(async () => lateOne.held() === 1 && (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
+});
+
+scenario('an answer refused while another tab was sending', async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g), await c.open(g)];
+    g.rule = GONE;
+    const card = newCard(), late = rating(card);
+    await c.give(mine, late);
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    softDelete('flashcards', card);
+    g.rule = UP;
+    await other.run(() => t.sendWaiting());
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === late.id);
+    c.check('that tab hears it', await until(async () => (await told(other)).length === 1));
+    c.check('the tab it was given in hears it too, with the server\'s words', await until(async () => (await told(mine)).length === 1, 5_000) && same(await told(mine), await told(other)), await told(mine));
+    await mine.run(() => t.sendWaiting());
+    await other.run(() => t.sendWaiting());
+    c.check('…once each, and the server is asked once', (await told(mine)).length === 1 && (await told(other)).length === 1 && g.sendsOf(late.id).filter((r) => r.reached).length === 1, g.sendsOf(late.id));
+    await mine.go(g.url + '/');
+    await until(() => g.sendsOf(late.id).filter((r) => r.reached).length === 2);
+    await mine.run(() => t.sendWaiting());
+    c.check('the next start of the page asks once more, and says nothing', (await told(mine)).length === 0, await told(mine));
+});
+
+for (const [title, query, how] of [
+    ['its own send fails', '', { status: 500 }],
+    ['its own send is lost, and the screen has gone on', 'hurry', { status: 502, type: 'text/html', body: '<h1>Bad gateway</h1>' }],
+    ['its own send of what waited fails', 'locks=none', { status: 500 }],
+    ['its own send of what waited meets a server that wants none now', 'locks=none', { status: 429 }],
+]) scenario(`an answer refused in another tab while this one is sending it: ${title}`, async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g, query), await c.open(g, query)];
+    const card = newCard(), late = rating(card);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === late.id);
+    const waited = query === 'locks=none';
+    if (waited) {
+        g.rule = GONE;
+        await c.give(mine, late);
+    }
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === late.id && !tries++ ? { ...how, after: ended } : 'pass');
+    // What the screen has been told of it by the time it has its reply.
+    const given = waited ? mine.run(() => { dispatchEvent(new Event('online')); }) : mine.run(async (a, rate, of) => {
+        const at = new Date();
+        const { saved } = await t.giveAnswer({ ...a, body: t.computeSrsUpdate(of, rate, at), at: at.getTime() });
+        return { saved, told: t.settled.length };
+    }, late.answer, late.rate, late.card);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    softDelete('flashcards', card);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab hears the refusal', await until(async () => (await told(other)).length === 1, 10_000), g.sendsOf(late.id));
+    c.check('this one knows of it, and waits for its own word', await until(() => mine.run((id) => !!t.allAnswers().find((a) => a.id === id)?.refused, late.id), 10_000) && (await told(mine)).length === 0, await told(mine));
+    end();
+    if (!waited) c.check('the screen first gets its reply: the answer waits', same(await given, { saved: false, told: 0 }), await given);
+    c.check('its own send has ended without one: the learner is told, in the server\'s words', await until(async () => (await told(mine)).length === 1, 10_000) && same(await told(mine), await told(other)), await told(mine));
+    await c.back(g, mine);
+    await mine.run(() => t.sendWaiting());
+    c.check('…once, and the server is not asked again', (await told(mine)).length === 1 && g.sendsOf(late.id).filter((r) => r.reached).length === 1, g.sendsOf(late.id));
 });
 
 scenario('a refused answer whose card never comes back', async (c) => {

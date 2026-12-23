@@ -503,12 +503,17 @@ globalThis.fetch = realFetchForDialog;
     const realFetch = globalThis.fetch;
     let release = null;
     const asked = [];
+    // Modules loaded earlier may still send requests of their own; only asks
+    // about this block's items are counted.
+    const isAsk = (url) => /\/item-reports\?refs=fi%3A/.test(String(url));
+    const unrelated = () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
     const answer = (url, model) => {
         const refs = new URL(url, 'http://localhost/').searchParams.get('refs').split(',');
         return new Response(JSON.stringify({ reports: [], written: Object.fromEntries(refs.map(r => [r, { model }])) }),
             { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
     globalThis.fetch = async (url) => {
+        if (!isAsk(url)) return unrelated();
         asked.push(String(url));
         if (asked.length === 1) { await new Promise(r => { release = r; }); return answer(String(url), 'before-update'); }
         return answer(String(url), 'after-update');
@@ -543,6 +548,7 @@ globalThis.fetch = realFetchForDialog;
     let holdSecond = null;
     let call = 0;
     globalThis.fetch = async (url) => {
+        if (!isAsk(url)) return unrelated();
         call += 1;
         if (call === 1) return new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
         if (call === 2) { await new Promise(r => { holdSecond = r; }); return answer(String(url), 'before-update'); }

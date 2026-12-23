@@ -312,7 +312,7 @@ export default function StudyDashboard() {
                 <ToolRow
                     icon={FileText}
                     title={tr("Add teaching material")}
-                    hint={tr("One phase per reply, written by a chat model you already use")}
+                    hint={tr("One phase per reply, written by a chatbot you already use")}
                     onClick={() => setShowMaterial(true)}
                 />
                 {currentProjectId != null && (

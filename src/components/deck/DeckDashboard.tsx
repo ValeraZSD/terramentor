@@ -163,7 +163,7 @@ export default function DeckDashboard() {
                                     {t("This collection names its own topics")}
                                 </h3>
                                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                                    {t("{{count}} of them. Switch teaching on and they get lessons, questions and a checkpoint like any other course — its cards carry on exactly as they are.", { count: project?.topic_count ?? 0 })}
+                                    {t("{{count}} of them. Switch teaching on and they get lessons, questions and a mastery check like any other course — its cards carry on exactly as they are.", { count: project?.topic_count ?? 0 })}
                                 </p>
                             </div>
                             <Button variant="primary" onClick={turnTeachingOn} busy={switching} className="shrink-0">

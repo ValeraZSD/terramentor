@@ -40,6 +40,7 @@
 import { randomBytes } from 'node:crypto';
 import { LIVE_TOOLS, describeMark, readToolCall } from './tools.js';
 import { proactiveVideoFor, teacherInstructions } from './instructions.js';
+import { addUsage, emptyUsage } from './price.js';
 
 /** At most one changed frame a second reaches the engine (its documented rate for video). */
 const FRAME_GAP_MS = 1000;
@@ -83,13 +84,17 @@ const CAPTION_MAX = 400;
  *   unheardMs?: number,
  *   later?: (fn: () => void, ms: number) => () => void,
  *   onUsage?: (usage: Record<string, unknown>) => void,
+ *   onRecord?: (entry: { t: number, kind: string, [k: string]: unknown }) => void,
  *   onEnd?: (summary: Record<string, unknown>) => void,
  *   surface?: Surface,
  *   window?: { app: string, title: string, key?: string | null },
  * }} opts
  */
-export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onEnd, surface, window: watched }) {
+export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now, orphanMs = 30_000, idleMs = 600_000, unheardMs = 1_800_000, later = runLater, onUsage, onRecord, onEnd, surface, window: watched }) {
     const id = randomBytes(12).toString('hex');
+    const bornAt = now();
+    /** Tells the record (server/live/record.js), when one is kept, what happened and when. @param {Record<string, unknown>} e */
+    const record = (e) => { if (onRecord) { try { onRecord({ t: now() - bornAt, ...e }); } catch { /* a record that fails never stops the session */ } } };
     let level = helpLevel;
     const mode = surface ? 'window' : 'page';
     /** The window being watched (window mode), and the pause key while the helper holds it; null while the learner picks another. */
@@ -155,6 +160,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let speaking = false;
     let markCount = 0;
     const help = { marks: 0, turns: 0 };
+    /** What the app saw besides help: the learner's turns, close-ups, notes and dropped links. */
+    const counts = { spoke: 0, looks: 0, noted: 0, reconnects: 0 };
+    /** Whether the learner is mid-turn: words heard since the teacher last spoke. */
+    let hearing = false;
+    /** The engine's token counts, summed and priced (server/live/price.js). */
+    const usage = emptyUsage();
     /** @type {string[]} */
     const notes = [];
     /** @type {Engine} */
@@ -194,7 +205,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
     let seq = 0;
     const snapshot = () => ({
         id, seq: ++seq, state, why, epoch, helpLevel: level, liveMs: liveNow(), link: linkUpAt !== null, help: { ...help }, notes: [...notes],
-        mode, window: windowNow ? { ...windowNow } : null, muted, held, pausedBy,
+        mode, window: windowNow ? { ...windowNow } : null, muted, held, pausedBy, usd: usage.usd,
     });
     /** Whether media the page captured in epoch `e` may still be taken (none named: the current one). */
     const inEpoch = (/** @type {number | undefined} */ e) => e === undefined || e === epoch;
@@ -226,6 +237,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             try { drawn = await surface.mark(mark, sentNum); } catch { drawn = { shown: false, why: 'the window did not answer' }; }
             if (state === 'ended') return;
             if (!drawn?.shown) return refuse(`not shown: ${drawn?.why || 'the window could not show it'}`);
+            record({ kind: 'mark', mark });
             help.marks++;
             return answer({ shown: describeMark(mark, { on: 'window', element: drawn.element }), id: mark.id }, 'SILENT');
         }
@@ -233,22 +245,28 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (!pages.size) return refuse('not shown: the learner\'s copy of the window is not open');
             const mark = { ...call.mark, id: `m${++markCount}` };
             send({ type: 'mark', mark });
+            record({ kind: 'mark', mark });
             help.marks++;
             return answer({ shown: describeMark(mark), id: mark.id }, 'SILENT');
         }
         if (call.kind === 'clear') {
             if (surface) { try { surface.clear(call.id); } catch { } } else send({ type: 'clear', id: call.id });
+            record({ kind: 'clear', id: call.id });
             return answer({ cleared: call.id || 'all' }, 'SILENT');
         }
         if (call.kind === 'note') {
+            counts.noted++;
             notes.push(call.text);
             if (notes.length > MAX_NOTES) notes.shift();
             send({ type: 'note', text: call.text });
+            record({ kind: 'note', text: call.text });
             engine.instruct(instructions());
             return answer({ noted: true }, 'SILENT');
         }
         if (call.kind === 'look') {
             if (!lastFrame) return refuse('no picture of the window yet');
+            counts.looks++;
+            record({ kind: 'look', box: call.box });
             const from = epoch;
             looking.add(callId);
             let closeUp;
@@ -279,7 +297,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         switch (e.type) {
             case 'link':
                 if (e.up && linkUpAt === null) linkUpAt = now();
-                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
+                if (!e.up && linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; if (state === 'live' && !e.planned) counts.reconnects++; }
                 // A link down while live is a reconnect the page shows; a
                 // pause or an end takes it down on purpose and says so itself.
                 // The state goes first, so the page's clock stops (or starts
@@ -288,17 +306,23 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 if (state === 'live') { sayState(); send({ type: 'link', up: !!e.up }); }
                 return;
             case 'audio':
-                if (!speaking) { speaking = true; help.turns++; }
+                hearing = false;
+                // A reply begins: the record keeps the picture the teacher had last been sent.
+                if (!speaking) { speaking = true; help.turns++; if (lastSent) record({ kind: 'picture', jpeg: lastSent }); }
                 return send({ type: 'audio', data: e.data });
             case 'turn':
                 speaking = false;
+                hearing = false;
                 captionTurnOver = true;
+                record({ kind: 'turn' });
                 return send({ type: 'turn' });
             case 'interrupted':
                 speaking = false;
                 captionTurnOver = true;
+                record({ kind: 'turn' });
                 return send({ type: 'interrupted' });
             case 'said':
+                record({ kind: 'teacher', text: String(e.text ?? '') });
                 toCaption(String(e.text ?? ''));
                 return send({ type: 'said', text: e.text });
             case 'heard':
@@ -306,6 +330,8 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 if (!String(e.text ?? '').trim()) return;
                 lastActivity = now();
                 lastHeard = now();
+                if (!hearing) { hearing = true; counts.spoke++; }
+                record({ kind: 'you', text: String(e.text) });
                 return send({ type: 'heard', text: e.text });
             case 'tool':
                 onTool(e).catch((err) => console.error('[live] tool failed:', err?.message || err));
@@ -314,7 +340,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
                 for (const callId of e.ids || []) looking.delete(String(callId));
                 return;
             case 'usage':
+                addUsage(usage, e.usage);
                 onUsage?.(e.usage);
+                // The page's meter moves once a turn (one usage per turn, measured 15 Dec 2026). The summary is
+                // built at the end, so a reply cut off by the end or a pause may be missing from it.
+                if (state !== 'ended') sayState();
                 return;
             case 'closed':
                 if (state === 'ended') return;
@@ -344,9 +374,12 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         // A new epoch: audio and pictures still on their way from before the pause are refused.
         epoch++;
         engine.pause();
-        // A turn cut off by the pause never completes; the next reply is a turn of its own, on the strip too.
+        // A turn cut off by the pause never completes; the next reply (on the strip too), and what
+        // the learner says after the pause, are turns of their own.
         speaking = false;
+        hearing = false;
         captionTurnOver = true;
+        record({ kind: 'state', state: 'paused', why: reason });
         sayState();
         pausedSeq = seq;
         unmarkedPauseSeq = by ? 0 : seq;
@@ -357,11 +390,15 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
         if (state === 'ended') return;
         state = 'ended';
         why = reason;
+        record({ kind: 'state', state: 'ended', why: reason });
         stopFrameTimer();
         try { engine?.close(); } catch { }
         if (linkUpAt !== null) { liveMs += now() - linkUpAt; linkUpAt = null; }
         lastFrame = null;
-        const summary = { liveMs, help: { ...help }, notes: [...notes], why };
+        const summary = {
+            liveMs, help: { ...help }, notes: [...notes], why, helpLevel: level, mode,
+            usd: usage.usd, usage: { in: { ...usage.in }, out: { ...usage.out }, thoughts: usage.thoughts }, counts: { ...counts },
+        };
         send({ type: 'ended', summary });
         onEnd?.(summary);
     }
@@ -434,8 +471,11 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             if (state === 'ended' || next === level) return;
             const before = proactiveVideoFor(level);
             level = next;
-            if (proactiveVideoFor(level) !== before) engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            if (proactiveVideoFor(level) !== before) {
+                engine.reconfigure({ instructions: instructions(), proactiveVideo: proactiveVideoFor(level) });
+            }
             else engine.instruct(instructions());
+            record({ kind: 'state', level });
             sayState();
         },
         pause,
@@ -481,6 +521,7 @@ export function createLiveSession({ startEngine, helpLevel, crop, now = Date.now
             // The page sends the window whole on its next beat, so the teacher sees it as it is now;
             // nothing from before the pause goes ahead of it, and no gap from then holds it back.
             lastFrameSent = -Infinity;
+            record({ kind: 'state', state: 'live' });
             sayState();
         },
         end,
