@@ -99,8 +99,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // Which list is being written to, so only that section's button spins
     // and the other stays usable as a view.
     const [generating, setGenerating] = useState<'questions' | 'cards' | null>(null);
-    // Live reasoning/output character counts while a thinking-capable model
-    // generates questions or cards — mirrors AIPanel's "Reasoning… (N chars)".
+    // Characters thought and written so far: whether either is over zero says
+    // which step the line under the section names.
     const [thinkingChars, setThinkingChars] = useState(0);
     const [progressChars, setProgressChars] = useState(0);
     const [practising, setPractising] = useState(false);
@@ -241,16 +241,13 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
     };
 
-    // Live counter shown under the section that is being written to:
-    // "Reasoning… (N chars)" during the model's thinking phase, then
-    // "Generating… (N chars)" once content starts arriving.
-    const generationCounter = (section: 'questions' | 'cards') => {
+    // Under the section being written to: "Thinking…" until the first words
+    // arrive, then "Writing…".
+    const generationStep = (section: 'questions' | 'cards') => {
         if (generating !== section || (thinkingChars === 0 && progressChars === 0)) return null;
         return (
-            <p className="text-xs font-mono tabular-nums text-accent-fg">
-                {progressChars > 0
-                    ? t("Generating… ({{progressChars}} chars)", { count: progressChars, progressChars: num(progressChars) })
-                    : t("Reasoning… ({{thinkingChars}} chars)", { count: thinkingChars, thinkingChars: num(thinkingChars) })}
+            <p className="text-xs text-accent-fg">
+                {progressChars > 0 ? t("Writing…") : t("Thinking…")}
             </p>
         );
     };
@@ -437,7 +434,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                 {t("Generate {{count}} questions", { count: questionCount })}
                             </Button>
                         </div>
-                        {generationCounter('questions')}
+                        {generationStep('questions')}
                     </div>
                 )}
 
@@ -522,7 +519,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 ), runnable.length > 0
                     ? t("Study shows each card on the day it is due. Practise all goes through every one now.")
                     : t("Study shows each card on the day it is due."))}
-                {generationCounter('cards')}
+                {generationStep('cards')}
 
                 {failed.cards != null && (
                     <LoadFailed compact title={t("Couldn't load these cards")} waiting={t("Waiting for these cards")} error={failed.cards} onRetry={() => loadData('cards')} />

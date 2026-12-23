@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock, Gauge } from 'lucide-react';
-import { TextInput } from '../ui/Field';
-import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
+import { Field, TextInput } from '../ui/Field';
+import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain, ExpandableSection } from '../ui/Disclosure';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -81,7 +81,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         setGateMode(mode);
         try {
             await api.setSetting('mastery_gate_mode', mode);
-            addToast('success', tr("Saved"), tr("Mastery gating updated."));
+            addToast('success', tr("Saved"), tr("Mastery check settings updated."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -155,13 +155,13 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                             stop a reader learning what a chevron means here. So
                             the sentence is read and the three numbers behind it
                             close, under their own short name. */
-                        <div className="rounded-lg border border-slate-300 px-3 py-2.5 dark:border-slate-600">
+                        <div className="space-y-2">
                             <p className="text-sm text-slate-700 dark:text-slate-200">
                                 {tr("A topic counts as proven at {{threshold}}% estimated mastery, or {{pass}}% on one mastery check. A proven topic starts fading after {{days}} days.", { count: Number(decayDays || 14),
                                     threshold: masteryThreshold || '85', pass: checkPass || '80', days: decayDays || '14',
                                 })}
                             </p>
-                            <Explain summary={tr("Fine-tune these numbers")} className="mt-1">
+                            <Explain summary={tr("Fine-tune these numbers")}>
                             {/* Two by two while the box has room, one per line
                                 when not; measured on the box (`auto-fit`, at
                                 most two since a column takes 45%). Three
@@ -177,54 +177,38 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                     at each call site: a fourth control height on a
                                     page that has exactly three, and the only fields
                                     in Settings that did not come from `ui/Field`. */}
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1 mt-2">{tr("Mastery estimate to pass (%)")}</span>
-                                    <TextInput
+                                <Field label={tr("Mastery estimate to pass (%)")} hint={tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         value={masteryThreshold}
                                         onChange={(e) => setMasteryThreshold(e.target.value)}
                                         onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
-                                    />
-                                    <SettingNote>
-                                        {tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this clears the check without a fresh quiz.")}
-                                    </SettingNote>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1 mt-2">{tr("Mastery check score to pass (%)")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Mastery check score to pass (%)")} hint={tr("One mastery check at this score proves the topic on the spot, whatever the estimate says.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
                                         value={checkPass}
                                         onChange={(e) => setCheckPass(e.target.value)}
                                         onBlur={() => saveGateNumber('mastery_check_pass', checkPass)}
-                                    />
-                                    <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1">
-                                        {tr("One quiz at this score proves the topic on the spot, whatever the estimate says.")}
-                                    </span>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1 mt-2">{tr("Questions in a mastery check")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Questions in a mastery check")} hint={tr("Drawn from the topic's question bank, the ones you have not been asked first. A topic with a bigger bank is asked the rest next time.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={4} max={30}
                                         value={checkSize}
                                         onChange={(e) => setCheckSize(e.target.value)}
                                         onBlur={() => saveGateNumber('mastery_check_size', checkSize)}
-                                    />
-                                    <SettingNote>
-                                        {tr("Drawn from the topic's question bank, the ones you have not been asked first. A topic with a bigger bank is asked the rest next time.")}
-                                    </SettingNote>
-                                </label>
-                                <label className="block">
-                                    <span className="block text-sm font-medium text-slate-600 dark:text-slate-400 mb-1 mt-2">{tr("Days before a proven topic fades")}</span>
-                                    <TextInput
+                                    />}
+                                </Field>
+                                <Field label={tr("Days before a proven topic fades")} hint={tr("After this long without practice, the estimate starts dropping and the feed brings the topic back as a quick recall question.")}>
+                                    {(id) => <TextInput id={id}
                                         type="number" min={1} max={365}
                                         value={decayDays}
                                         onChange={(e) => setDecayDays(e.target.value)}
                                         onBlur={() => saveGateNumber('decay_days', decayDays)}
-                                    />
-                                    <SettingNote>
-                                        {tr("After this long without practice, the estimate starts dropping and the feed brings the topic back as a quick recall question.")}
-                                    </SettingNote>
-                                </label>
+                                    />}
+                                </Field>
                             </div>
                         </Explain>
                         </div>
@@ -234,14 +218,14 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
             </section>
 
             {/* YOUR FEED — the home stream's dials (src/components/settings/FeedSettingsPanel.tsx). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <FeedSettingsPanel active={active} />
             </section>
 
             {/* TYPED ANSWERS — spelling slips forgiven on request
                 (server/answerFormats.js, spellingSlipOf). Off by default:
                 in a language course the spelling is often the skill. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Typed answers")}>
                     <SettingRow
                         label={tr("Forgive spelling slips")}
@@ -254,7 +238,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
 
             {/* CODE ANSWERS — run on this device (src/runner/), or judged by the
                 model as before. One switch: on unless switched off. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={tr("Code answers")}>
                     <SettingRow
                         label={tr("Run code answers")}
@@ -275,7 +259,7 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 Learning tab, so the numbers are there the moment the
                 group is opened. Open, it is ONE card with a hairline
                 between the two engines (`TuningBlock`). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section className={active ? 'mb-section' : 'hidden'}>
                 <ExpandableSection
                     icon={Gauge}
                     title={tr("Fit the engine to your history")}

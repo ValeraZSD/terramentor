@@ -375,7 +375,7 @@ export async function planPhases(ctx, { thinkingText = '' } = {}) {
     send({
         phase: 'generating_categories',
         message: `Generating category structure for "${ctx.name}"...`,
-        messageKey: 'Generating phases…',
+        messageKey: 'Planning the phases…',
     });
     ctx.startCall('phases');
     const answered = {};
@@ -424,9 +424,9 @@ export async function writeSections(ctx, catIdx, category) {
     checkCancelled(ctx);
     send({
         phase: 'generating_elements',
-        message: `Generating elements for ${category.title}...`,
-        messageKey: 'Generating topics for "{{category}}"…',
-        params: { category: category.title },
+        message: `Writing the sections of ${category.title}...`,
+        messageKey: 'Writing the sections of “{{title}}”…',
+        params: { title: category.title },
         currentCategory: category.title,
         categoryIndex: catIdx,
         totalCategories: ctx.counts.categories,
@@ -532,6 +532,9 @@ export function sendBatchDone(ctx, category, batched) {
         message: batched > 0
             ? `${category.title}: ${batched} topics expanded`
             : `${category.title}: expanding topics one by one`,
+        ...(batched > 0
+            ? { messageKey: '{{label}}: topics for {{count}} sections', params: { label: category.title, count: batched } }
+            : { messageKey: 'Writing topics section by section…' }),
     });
 }
 
@@ -548,8 +551,8 @@ export async function writeTopics(ctx, catIdx, elIdx, category, element, sibling
     if (subElements.length === 0) {
         send({
             phase: 'generating_sub_elements',
-            message: `Generating sub-elements for ${element.title}...`,
-            messageKey: 'Generating details for "{{title}}"…',
+            message: `Writing the topics of ${element.title}...`,
+            messageKey: 'Writing the topics of “{{title}}”…',
             params: { title: element.title },
             currentElement: element.title,
             currentCategory: category.title,

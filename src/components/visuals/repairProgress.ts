@@ -1,5 +1,5 @@
 /**
- * The percentage under "Rebuilding animation…", and the character counter beside it.
+ * The percentage under "Rebuilding animation…".
  *
  * Rebuilding a brief-backed drawing is TWO model calls — the words, then the
  * drawing — and scaling the bar against the BRIEF's length for both breaks on
@@ -19,12 +19,8 @@
  *     the top of the band without arriving — an estimate that turns out short
  *     makes the bar slow down instead of stop.
  *   - Reasoning gets the first slice of its band, because "it is still working"
- *     is exactly what the reader cannot otherwise tell. The character counter
- *     says which of the two is being counted, so a bar that is crawling is
- *     visibly crawling rather than possibly dead.
+ *     is exactly what the reader cannot otherwise tell.
  */
-
-import { num } from '../../utils/numberFormat';
 
 export interface RepairProgress {
     /** Which model call is running: one pass, or the words then the drawing. */
@@ -76,17 +72,4 @@ export function repairPercent(p: RepairProgress): number {
     const writePart = writeSpan * (r < 1 ? KNEE * r : 1 - (1 - KNEE) / (1 + (r - 1) * 3));
 
     return Math.max(0, Math.min(99, Math.round(lo + thinkPart + writePart)));
-}
-
-/**
- * "2,140 chars" / "thinking 1,234 chars" — the anti-stall half. The percentage
- * can legitimately hold still for a few seconds near the knee; a number that
- * keeps climbing is what says the connection is alive.
- */
-export function progressCounter(p: RepairProgress): string {
-    const chars = Math.max(0, p.chars || 0);
-    const thinking = Math.max(0, p.thinking || 0);
-    if (chars > 0) return `${num(chars)} chars`;
-    if (thinking > 0) return `thinking ${num(thinking)} chars`;
-    return '';
 }
