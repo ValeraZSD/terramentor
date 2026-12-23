@@ -1,0 +1,403 @@
+// tools/sync-restore-gates.mjs — Restore on a version "Kept on this computer":
+// what comes back for each reason it was kept, and that nothing is lost by it
+// (server/syncRestore.js, server/syncDriver.js `restoreKept`).
+//
+// Run:  node tools/sync-restore-gates.mjs
+//
+// Each computer is the real driver on its own library; its master is the real
+// one (syncMaster.js), answering in this process, so an entry gets on the list
+// as it does in use: by a round that lost.
+//
+// What must hold:
+//   - the kept text becomes a new edit, goes up, and stays;
+//   - the text it replaces takes its place on the list, so a Restore can be
+//     taken back, and a newer edit is never lost to an older one;
+//   - only text comes back: never a schedule, a counter, progress or a place;
+//   - a removed topic, card or link is made again where it belongs, when there
+//     is somewhere to put it; where there is not, no Restore is offered;
+//   - what the server refused is not sent round again;
+//   - a second press, a dismissed entry, a reused number and a round running at
+//     the same time each end in one clear answer.
+//
+// No model calls, no network, no app server.
+
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+
+const B = new URL('../server/', import.meta.url).href;
+const scratch = mkdtempSync(join(tmpdir(), 'sync-restore-gates-'));
+process.env.DB_PATH = join(scratch, 'app.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+process.env.SECRETS_PATH = join(scratch, 'secrets.json');
+
+const S = await import(new URL('./lib/syncSim.mjs', import.meta.url).href);
+const { createSyncDriver, CONNECTION_SECRET } = await import(B + 'syncDriver.js');
+const { deviceId, enableSync } = await import(B + 'syncChanges.js');
+const { enableMaster, masterHello, masterPull, masterPush } = await import(B + 'syncMaster.js');
+const { masterFiles } = await import(B + 'syncFiles.js');
+const { librarySummary } = await import(B + 'syncLibrary.js');
+const { keepVersion, ensureKept } = await import(B + 'syncProtocol.js');
+
+let pass = 0, fail = 0;
+const check = (name, got, want) => {
+    const ok = JSON.stringify(got) === JSON.stringify(want);
+    if (ok) pass++; else fail++;
+    console.log(`${ok ? '  ok  ' : ' FAIL '} ${name}${ok ? '' : `\n        got  ${JSON.stringify(got)?.slice(0, 1500)}\n        want ${JSON.stringify(want)?.slice(0, 600)}`}`);
+};
+
+const DAY = 86_400_000;
+const template = S.bootTemplate();
+const open = () => { const db = new Database(template); db.pragma('foreign_keys = ON'); return db; };
+const iso = (ms = Date.now()) => new Date(ms).toISOString();
+
+function master() {
+    const m = { db: open(), hook: null, now: () => Date.now() };
+    enableMaster(m.db);
+    const stores = { vault: new S.MemoryStore(), media: new S.MemoryStore() };
+    const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const routes = {
+        '/api/sync/news': () => ({ mark: null }),
+        '/api/sync/account': () => ({ label: null, storage: null }),
+        '/api/sync/hello': (b) => masterHello(m.db, b, { now: m.now() }),
+        '/api/sync/push': (b) => masterPush(m.db, b, { now: m.now() }),
+        '/api/sync/pull': (b) => masterPull(m.db, b, { now: m.now() }),
+        '/api/sync/summary': () => ({ ...librarySummary(m.db), master: deviceId(m.db) }),
+        '/api/sync/files': (b) => masterFiles(m.db, stores, b, { allow: () => null }),
+    };
+    m.fetch = async (u, o = {}) => {
+        const url = new URL(String(u));
+        const hooked = await m.hook?.(url.pathname, o, url);
+        if (hooked) return hooked;
+        const answer = routes[url.pathname];
+        return answer ? json(answer(o.body ? JSON.parse(o.body) : null)) : json({ error: 'no such route here' }, 404);
+    };
+    m.json = json;
+    return m;
+}
+
+let serial = 0;
+function computer(m, hooks = {}) {
+    const db = open();
+    const dir = join(scratch, `computer-${++serial}`);
+    mkdirSync(dir);
+    enableSync(db);
+    const secrets = new Map([[CONNECTION_SECRET, JSON.stringify({ url: 'https://master.test', key: 'k'.repeat(43), label: null, name: 'pc', connectedAt: iso() })]]);
+    const c = { db };
+    c.driver = createSyncDriver({
+        db, stores: { vault: new S.MemoryStore(), media: new S.MemoryStore() }, appBase: 'http://127.0.0.1:47001',
+        readSecret: (k) => secrets.get(k) ?? '', writeSecret: (k, v) => (v ? secrets.set(k, v) : secrets.delete(k)),
+        openBrowser: () => true, fetch: (u, o) => m.fetch(u, o), backupDir: dir, computerName: 'pc', ...hooks,
+    });
+    c.sync = async () => { c.driver.syncNow(); await c.driver._idle(); };
+    c.list = () => c.driver.kept();
+    c.one = (reason) => c.list().find(k => k.reason === reason);
+    c.press = (k) => c.driver.restoreKept(k.id, k.keptAt);
+    return c;
+}
+
+const run = (db, sql, ...a) => db.prepare(sql).run(...a);
+const get = (db, sql, ...a) => db.prepare(sql).get(...a);
+const val = (db, sql, ...a) => db.prepare(sql).pluck().get(...a);
+/** A course with one topic, one card and one link, the same on both sides. */
+async function pair(hooks) {
+    const m = master(), c = computer(m, hooks);
+    const pid = run(c.db, "INSERT INTO projects (name, description, created_at, updated_at, status) VALUES ('Biology', 'Cells', ?, ?, 'active')", iso(), iso()).lastInsertRowid;
+    const nid = run(c.db, "INSERT INTO nodes (project_id, title, description, notes, position, created_at, updated_at) VALUES (?, 'Respiration', 'How cells get energy', '', 0, ?, ?)", pid, iso(), iso()).lastInsertRowid;
+    run(c.db, "INSERT INTO flashcards (node_id, front, back, created_at) VALUES (?, 'What makes ATP?', 'Mitochondria', ?)", nid, iso());
+    run(c.db, "INSERT INTO resources (node_id, title, url, type, position) VALUES (?, 'Khan', 'https://example.org/a', 'article', 0)", nid);
+    await c.sync();
+    if (val(m.db, 'SELECT COUNT(*) FROM flashcards') !== 1) throw new Error('the fixture did not go up');
+    return { m, c, pid, nid };
+}
+const pause = () => new Promise(r => setTimeout(r, 15));
+/** The same row edited here first and there after: ours loses and is kept. */
+async function lose(m, c, table, here, there) {
+    const set = (v) => Object.keys(v).map(k => `${k} = ?`).join(', ');
+    run(c.db, `UPDATE ${table} SET ${set(here)}`, ...Object.values(here));
+    await pause();
+    run(m.db, `UPDATE ${table} SET ${set(there)}`, ...Object.values(there));
+    await pause();
+    await c.sync();
+}
+const shown = (k) => k && Object.fromEntries(k.fields.map(f => [f.column, f.text]));
+
+try {
+// ============================================================================
+console.log('--- changed on another device at the same time ---');
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    check('ours lost and is on the list, with Restore', [c.list().length, shown(k)?.description, k?.restore], [1, 'my words', 'ready']);
+    check('Restore puts our text back', [c.press(k), val(c.db, 'SELECT description FROM nodes')], [{ ok: true, table: 'nodes', made: false, replaced: true }, 'my words']);
+    const r = c.list();
+    check('…what it replaced takes its place on the list, by its own reason', r.map(x => [x.reason, shown(x), x.title, x.restore]), [['replaced', { description: 'their words' }, 'Respiration', 'ready']]);
+    await c.sync();
+    check('…and it goes up as a new edit, and stays', [val(m.db, 'SELECT description FROM nodes'), val(c.db, 'SELECT description FROM nodes'), c.list().length], ['my words', 'my words', 1]);
+    check('the other text can be put back the same way', [c.press(c.list()[0]).ok, val(c.db, 'SELECT description FROM nodes'), c.list().map(x => shown(x))], [true, 'their words', [{ description: 'my words' }]]);
+}
+{
+    // A line carries its whole group: the fields ours never held stay as they are now.
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { title: 'Cell respiration' }, { notes: 'written elsewhere' });
+    const k = c.one('conflict');
+    check('a field empty in the kept version does not empty the one written since', [c.press(k).ok, get(c.db, 'SELECT title, notes FROM nodes')],
+        [true, { title: 'Cell respiration', notes: 'written elsewhere' }]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    run(c.db, "UPDATE nodes SET description = 'newer still'");
+    check('the topic edited since: that text is kept, not lost', [c.press(k).ok, val(c.db, 'SELECT description FROM nodes'), c.list().map(x => shown(x))],
+        [true, 'my words', [{ description: 'newer still' }]]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    run(c.db, "UPDATE nodes SET description = 'my words'");
+    check('copied back by hand already: nothing to restore, and it says so', [c.one('conflict').restore, c.press(k), c.list().length], ['same', { ok: false, why: 'same' }, 1]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'flashcards', { front: 'My question', back: 'My answer' }, { front: 'Their question', back: 'Their answer' });
+    // Rated here since: a schedule is not text.
+    run(c.db, "UPDATE flashcards SET review_count = 4, stability = 12.5, state = 2, last_reviewed = ?, next_review = ?", iso(), iso(Date.now() + DAY));
+    check('a card: both sides come back', [c.press(c.one('conflict')).ok, get(c.db, 'SELECT front, back FROM flashcards')], [true, { front: 'My question', back: 'My answer' }]);
+    check('…its schedule and its count stand', get(c.db, 'SELECT review_count, stability, state FROM flashcards'), { review_count: 4, stability: 12.5, state: 2 });
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'projects', { name: 'Mine', color: '#112233' }, { name: 'Theirs', color: '#445566' });
+    check('a course: its name comes back, not its colour', [c.press(c.one('conflict')).ok, get(c.db, 'SELECT name, color FROM projects')], [true, { name: 'Mine', color: '#445566' }]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'resources', { url: 'https://example.org/mine' }, { url: 'https://example.org/theirs' });
+    check('a link: its address comes back', [c.press(c.one('conflict')).ok, val(c.db, 'SELECT url FROM resources')], [true, 'https://example.org/mine']);
+    ensureKept(c.db);
+    keepVersion(c.db, { table: 'resources', key: val(c.db, 'SELECT uuid FROM resources'), group: 'row', reason: 'conflict', at: iso(), data: { title: 'Bad', url: 'javascript:alert(1)' } });
+    const bad = c.list()[0];
+    check('…an address the link editor refuses is not put in', [bad.restore, c.press(bad), val(c.db, 'SELECT url FROM resources')], ['by_hand', { ok: false, why: 'by_hand' }, 'https://example.org/mine']);
+}
+{
+    // Nothing a person wrote: a rating that lost, a place in the outline.
+    const { m, c } = await pair();
+    ensureKept(c.db);
+    const card = val(c.db, 'SELECT uuid FROM flashcards');
+    keepVersion(c.db, { table: 'flashcards', key: card, group: 'schedule', reason: 'conflict', at: iso(), data: { review_count: 9, stability: 99 } });
+    check('a kept schedule is not restored, and Restore is not offered', [c.list()[0].restore, c.list()[0].title, c.press(c.list()[0]).ok, val(c.db, 'SELECT review_count FROM flashcards')],
+        ['no_text', 'What makes ATP?', false, 0]);
+}
+
+// ============================================================================
+console.log('--- removed for good on another device ---');
+{
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM flashcards');
+    run(c.db, "UPDATE flashcards SET back = 'my words', review_count = 3, stability = 9");
+    await c.sync();
+    check('the card is gone here too, one entry whatever changed in it, with all its text', [val(c.db, 'SELECT COUNT(*) FROM flashcards'), c.list().map(k => [k.reason, shown(k), k.restore])],
+        [0, [['gone', { front: 'What makes ATP?', back: 'my words' }, 'ready']]]);
+    const was = get(c.db, 'SELECT row_key FROM sync_kept').row_key;
+    check('Restore makes it again under its topic', c.press(c.list()[0]), { ok: true, table: 'flashcards', made: true, replaced: false });
+    check('…the same card, its reviews not counted: it starts as a new one', get(c.db, 'SELECT uuid, front, back, review_count, stability, last_reviewed FROM flashcards'),
+        { uuid: was, front: 'What makes ATP?', back: 'my words', review_count: 0, stability: null, last_reviewed: null });
+    await c.sync();
+    check('…and it goes up and stays', [val(m.db, 'SELECT back FROM flashcards'), val(c.db, 'SELECT back FROM flashcards'), c.list()], ['my words', 'my words', []]);
+}
+{
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM nodes');
+    run(c.db, "UPDATE nodes SET notes = 'my notes', status = 'completed', completed_at = ?", iso());
+    run(c.db, "UPDATE flashcards SET back = 'my answer'");
+    run(c.db, "UPDATE resources SET title = 'My link'");
+    await c.sync();
+    const by = (t) => c.list().find(k => k.table === t);
+    check('a topic removed: it can come back, the card and the link in it not yet', [by('nodes')?.restore, by('flashcards')?.restore, by('resources')?.restore], ['ready', 'topic_first', 'topic_first']);
+    check('…pressed anyway, the card says why and stays on the list', [c.press(by('flashcards')), !!by('flashcards')], [{ ok: false, why: 'topic_first' }, true]);
+    check('the topic comes back', c.press(by('nodes')).ok, true);
+    check('…with its text, not marked done', get(c.db, 'SELECT title, notes, status, completed_at FROM nodes'), { title: 'Respiration', notes: 'my notes', status: 'not_started', completed_at: null });
+    check('…and now the card and the link can too', [by('flashcards')?.restore, c.press(by('flashcards')).ok, c.press(by('resources')).ok], ['ready', true, true]);
+    await c.sync();
+    check('…all three go up', [val(m.db, 'SELECT notes FROM nodes'), val(m.db, 'SELECT back FROM flashcards'), val(m.db, 'SELECT title FROM resources'), c.list()], ['my notes', 'my answer', 'My link', []]);
+}
+{
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM nodes');
+    run(c.db, "UPDATE flashcards SET back = 'my answer'");
+    await c.sync();
+    check('only a card in it was changed here: the topic is not on the list, and the card has no place', c.list().map(k => [k.table, k.restore]), [['flashcards', 'no_place']]);
+}
+{
+    // The section it stood in went too, the course did not.
+    const { m, c, pid, nid } = await pair();
+    const top = run(c.db, "INSERT INTO nodes (project_id, title, position, created_at, updated_at) VALUES (?, 'Section', 1, ?, ?)", pid, iso(), iso()).lastInsertRowid;
+    run(c.db, 'UPDATE nodes SET parent_id = ? WHERE id = ?', top, nid);
+    await c.sync();
+    run(m.db, "DELETE FROM nodes WHERE title = 'Section'");
+    run(c.db, "UPDATE nodes SET notes = 'my notes' WHERE id = ?", nid);
+    await c.sync();
+    check('its section removed with it: it comes back at the top level of its course', [c.press(c.list().find(k => k.table === 'nodes')).ok, get(c.db, 'SELECT title, parent_id, notes FROM nodes')],
+        [true, { title: 'Respiration', parent_id: null, notes: 'my notes' }]);
+}
+{
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM projects');
+    run(c.db, "UPDATE projects SET description = 'my goal'");
+    run(c.db, "UPDATE nodes SET notes = 'my notes'");
+    await c.sync();
+    check('a course removed: no shell of it is made, and nothing in it has a place', c.list().map(k => [k.table, k.restore]).sort(), [['nodes', 'no_place'], ['projects', 'no_place']]);
+    check('…the words are still there to copy', shown(c.list().find(k => k.table === 'nodes'))?.notes, 'my notes');
+}
+
+// ============================================================================
+console.log('--- in Recently deleted ---');
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    run(c.db, 'UPDATE nodes SET deleted_at = ?', iso());
+    const k = c.one('conflict');
+    check('its topic is in Recently deleted: said, not written into it unseen', [k.restore, c.press(k), val(c.db, 'SELECT description FROM nodes')], ['deleted', { ok: false, why: 'deleted' }, 'their words']);
+    run(c.db, 'UPDATE nodes SET deleted_at = NULL');
+    check('…put back from there, it can be restored', [c.one('conflict').restore, c.press(k).ok], ['ready', true]);
+}
+
+// ============================================================================
+console.log('--- refused by the server ---');
+{
+    const { m, c } = await pair();
+    m.hook = (path, o) => (path === '/api/sync/push' && o.body.includes('far too long') ? m.json({ refused: 'too_large' }, 413) : null);
+    run(c.db, "UPDATE nodes SET notes = 'far too long'");
+    await c.sync();
+    const k = c.one('too_large');
+    check('too large: the text is still in the course, so there is nothing to restore', [k?.restore, val(c.db, 'SELECT notes FROM nodes')], ['same', 'far too long']);
+    m.hook = null;
+    await pause();
+    run(m.db, "UPDATE nodes SET notes = 'shorter, from elsewhere'");
+    await c.sync();
+    check('…a later version came over it: not sent round again, there to copy', [c.one('too_large').restore, c.press(k)], ['by_hand', { ok: false, why: 'by_hand' }]);
+}
+{
+    const { c, pid } = await pair();
+    run(c.db, "INSERT INTO nodes (project_id, title, position, created_at, updated_at) VALUES (?, ?, 5, ?, ?)", pid, 'Bad\u0000title', iso(), iso());
+    await c.sync();
+    check('a new topic the server does not take: it is still in the course', c.list().map(k => [k.reason, k.restore]), [['bad_value', 'same']]);
+}
+{
+    const { m, c } = await pair();
+    // A whole row sent for a compare (a server restored from a backup), dated days ahead.
+    ensureKept(c.db);
+    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'new', reason: 'too_far_ahead', at: iso(),
+        data: { title: 'Respiration', description: 'my words', updated_at: iso(Date.now() + 3 * DAY) } });
+    const k = c.one('too_far_ahead');
+    check('saved under a clock days ahead: Restore dates it now', [k?.restore, c.press(k).ok, val(c.db, 'SELECT description FROM nodes'), Date.parse(val(c.db, 'SELECT updated_at FROM nodes')) <= Date.now()], ['ready', true, 'my words', true]);
+    await c.sync();
+    check('…so it goes up this time', [val(m.db, 'SELECT description FROM nodes'), c.list().map(x => x.reason)], ['my words', ['replaced']]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    m.now = () => Date.now() - 2 * DAY;
+    await c.sync();
+    const k = c.one('conflict');
+    check('this computer\'s clock is wrong: Restore waits, or it would be refused again', [c.driver.status().clockWarning, k.restore, c.press(k), c.list().length], [true, 'clock', { ok: false, why: 'clock' }, 1]);
+    m.now = () => Date.now();
+    await c.sync();
+    check('…the clock right again, it can', [c.one('conflict').restore, c.press(k).ok], ['ready', true]);
+}
+
+// ============================================================================
+console.log('--- two presses, a dismissed entry, a round at the same time ---');
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    c.press(k);
+    check('a second press changes nothing', [c.press(k), val(c.db, 'SELECT description FROM nodes'), c.list().length], [{ ok: false, why: 'not_listed' }, 'my words', 1]);
+    const r = c.list()[0];
+    check('a dismissed entry is not restored', [c.driver.forgetKept(r.id, r.keptAt), c.press(r), val(c.db, 'SELECT description FROM nodes')], [true, { ok: false, why: 'not_listed' }, 'my words']);
+    // SQLite hands a freed number out again.
+    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: iso(Date.now() + 1000), data: { description: 'another version' } });
+    const other = c.list()[0];
+    check('a later entry under the first one\'s number is another entry', [other.id === k.id, c.press(k), c.driver.forgetKept(k.id, k.keptAt), c.list().length],
+        [true, { ok: false, why: 'not_listed' }, false, 1]);
+    check('nonsense for a number is no entry', [c.driver.restoreKept('x', 1), c.driver.restoreKept(null, null)], [{ ok: false, why: 'not_listed' }, { ok: false, why: 'not_listed' }]);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    // An edit is on its way up when Restore is pressed.
+    run(c.db, "UPDATE nodes SET description = 'on its way'");
+    let pressed = null;
+    m.hook = (path) => { if (path === '/api/sync/push' && !pressed) pressed = c.press(k); return null; };
+    await c.sync();
+    m.hook = null;
+    check('pressed while a round runs: it is written', [pressed?.ok, val(c.db, 'SELECT description FROM nodes')], [true, 'my words']);
+    await c.sync();
+    check('…goes up with the next one, and what was on its way is on the list', [val(m.db, 'SELECT description FROM nodes'), val(c.db, 'SELECT description FROM nodes'), c.list().map(x => shown(x))],
+        ['my words', 'my words', [{ description: 'on its way' }]]);
+}
+{
+    // The write fails half way: everything is as it was.
+    const { m, c } = await pair({ restoreHooks: { written() { throw new Error('disk full'); } } });
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const k = c.one('conflict');
+    let threw = null;
+    try { c.press(k); } catch (e) { threw = e.message; }
+    check('a restore that fails leaves the entry and the course as they were', [threw, c.list().map(x => x.reason), val(c.db, 'SELECT description FROM nodes')], ['disk full', ['conflict'], 'their words']);
+}
+{
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { description: 'my words' }, { description: 'their words' });
+    const before = c.driver.status().changes;
+    c.press(c.one('conflict'));
+    check('the open screens are told to read again', c.driver.status().changes, before + 1);
+    const long = 'x'.repeat(5000);
+    keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason: 'conflict', at: iso(), data: { notes: long } });
+    const k = c.list()[0];
+    check('a long text is shown cut, and marked so', [k.fields[0].text.length, k.fields[0].text.endsWith('…')], [2001, true]);
+    check('…and comes back whole', [c.press(k).ok, val(c.db, 'SELECT length(notes) FROM nodes')], [true, 5000]);
+}
+
+// ============================================================================
+console.log('--- in the app: a restored text is an edit like any other ---');
+{
+    const { default: app } = await import(B + 'database.js');
+    const { restoreHooks } = await import(B + 'restoreHooks.js');
+    enableSync(app);
+    const c = { db: app, driver: createSyncDriver({ db: app, stores: {}, appBase: '', readSecret: () => '', writeSecret() {}, backupDir: scratch, restoreHooks }) };
+    const pid = run(app, "INSERT INTO projects (name, description, search_words, search_words_by, created_at, updated_at) VALUES ('Biology', 'Cells', '[\"cells\"]', 'model', ?, ?)", iso(), iso()).lastInsertRowid;
+    const nid = run(app, "INSERT INTO nodes (project_id, title, position, created_at, updated_at) VALUES (?, 'Respiration', 0, ?, ?)", pid, iso(), iso()).lastInsertRowid;
+    const say = JSON.stringify([{ at: 'gone', text: 'gone', lang: 'en', voices: 1 }]);
+    run(app, "INSERT INTO flashcards (node_id, front, back, say, created_at) VALUES (?, 'gone', 'A', ?, ?)", nid, say, iso());
+    const uuid = (t) => val(app, `SELECT uuid FROM ${t} /* with deleted */`);
+    for (const [kind, t, f] of [['project', 'projects', 'name'], ['node', 'nodes', 'title'], ['card', 'flashcards', 'front']]) {
+        run(app, "INSERT INTO course_base (project_id, kind, uuid, field, base_hash, edited) VALUES (?, ?, ?, ?, 'x', 0)", pid, kind, uuid(t), f);
+    }
+    ensureKept(app);
+    const keep = (table, data, reason = 'conflict') => keepVersion(app, { table, key: uuid(table), group: 'row', reason, at: iso(), data });
+    keep('projects', { name: 'Mine' }); keep('nodes', { title: 'My title' }); keep('flashcards', { front: 'My question' });
+    const said = c.driver.kept().map(k => c.driver.restoreKept(k.id, k.keptAt).ok);
+    check('course, topic and card come back', [said, val(app, 'SELECT name FROM live_projects'), val(app, 'SELECT title FROM live_nodes'), val(app, 'SELECT front FROM live_flashcards')], [[true, true, true], 'Mine', 'My title', 'My question']);
+    check('…each counts as the learner\'s own edit to a later course update', app.prepare('SELECT edited FROM course_base').pluck().all(), [1, 1, 1]);
+    check('…a speech mark for words the card no longer has is dropped', [said[0], val(app, 'SELECT say FROM live_flashcards')], [true, null]);
+    check('…and search words made from the old name go', val(app, 'SELECT search_words FROM live_projects'), null);
+    // A topic does not come back under one that is studied by now: that one would stop counting.
+    const home = get(app, 'SELECT p.uuid AS course, n.uuid AS topic FROM live_nodes n JOIN live_projects p ON p.id = n.project_id');
+    run(app, "INSERT INTO mastery_evidence (node_id, evidence_type, score, total, created_at) VALUES (?, 'quiz', 1, 1, ?)", nid, iso());
+    keepVersion(app, { table: 'nodes', key: '11111111-1111-4111-8111-111111111111', group: 'row', reason: 'gone', at: iso(), data: { project_id: home.course, parent_id: home.topic, title: 'Made again', is_note: 0 } });
+    const k = c.driver.kept()[0];
+    check('a topic whose place is a studied topic now goes to the top level', [c.driver.restoreKept(k.id, k.keptAt).ok, get(app, "SELECT parent_id, position FROM live_nodes WHERE title = 'Made again'")], [true, { parent_id: null, position: 1 }]);
+    app.close();
+}
+} finally {
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a temp dir */ }
+}
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

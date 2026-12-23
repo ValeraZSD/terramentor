@@ -50,6 +50,7 @@ import { NEWS_FILE_NAME, markFor, newsOf, writeNews } from '../syncNews.js';
 import { backupName, emptyLibrary, libraryBytes, librarySummary, takeBackup } from '../syncLibrary.js';
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
+import { restoreHooks } from '../restoreHooks.js';
 import { isUuid } from '../syncWire.js';
 
 const app = routeTable('sync');
@@ -365,7 +366,11 @@ app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
 app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
 app.post('/api/sync-client/disconnect', withDriver(async (req) => stateFor(req, await driver.disconnect())));
 app.get('/api/sync-client/kept', withDriver(() => ({ kept: driver.kept() })));
-app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id) })));
+// An entry is named by its number and the time it was kept: a freed number is
+// used again. Without the time, a Dismiss is of the number alone (an open
+// page from before this version).
+app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id, typeof req.query.at === 'string' ? req.query.at : null) })));
+app.post('/api/sync-client/kept/:id/restore', withDriver((req) => driver.restoreKept(Number(req.params.id), req.body?.keptAt)));
 
 export const routes = app.takeRoutes();
 
@@ -419,6 +424,7 @@ export function startSync({ port = null, proto = 'http' } = {}) {
         backupDir: dirname(DB_PATH),
         computerName: hostname(),
         log: (line) => console.log(line),
+        restoreHooks,
     });
     driver.start();
     return driver;

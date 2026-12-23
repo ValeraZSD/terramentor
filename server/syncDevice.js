@@ -354,9 +354,13 @@ function takeAnswers(ctx, batch, res, tally, now) {
             const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule'
                 && wire.v?.last_reviewed !== a.row?.last_reviewed;
             if (lost && wire.v && !ratedApart) {
+                // Removed for good there: the row goes here too, so the whole of it is
+                // kept (Restore makes it again from that), once, whatever lines it had.
+                const whole = a.reason === 'gone' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
+                if (whole) cached(db, "DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone'").run(wire.t, wire.k);
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
-                    detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: wire.v,
+                    detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: whole ?? wire.v,
                 });
             }
             if (a.row || a.gone) toInbox(db, wire.t, wire.k, a.seq, a.gone ? null : a.row);
