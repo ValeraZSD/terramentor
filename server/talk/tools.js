@@ -10,7 +10,7 @@ const MAX_CITED = 6;
 export const TALK_TOOLS = Object.freeze([
     {
         name: 'find_in_files',
-        description: 'Search the learner\'s own files for passages about something. Use it when they ask what their file, book or notes say, or when you are about to state something their material may put differently and the passages you already have do not cover it. Say a few words first ("let me look that up"), because the search takes a moment.',
+        description: 'Search the learner\'s own files for passages about something. Use it when they ask you to look or check in their files, and when the passages you already have do not cover what they ask or what you are about to state. Say a few words as you call it ("let me look that up"), because the search takes a moment, and never say them without calling it.',
         parameters: { type: 'object', properties: { query: { type: 'string', description: `What to look for, in the language of the files: the key words, at most ${QUERY_MAX} characters.` } }, required: ['query'] },
     },
     {
