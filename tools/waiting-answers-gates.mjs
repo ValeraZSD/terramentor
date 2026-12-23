@@ -120,6 +120,8 @@ function phone() {
     const options = Intl.DateTimeFormat.prototype.resolvedOptions;
     if (zone) Intl.DateTimeFormat.prototype.resolvedOptions = function () { return { ...options.call(this), timeZone: zone }; };
     const denied = () => { throw new DOMException('no room', 'QuotaExceededError'); };
+    // Before the app listens: a window calls its listeners in the order they came.
+    addEventListener('storage', (e) => { if (window.deaf && e.key === null) e.stopImmediatePropagation(); });
     // Its IndexedDB: not there, never answering, not answering until `wakeDisk()`, refusing to open, refusing to write.
     const disk = q.get('disk');
     if (disk === 'none') Object.defineProperty(window, 'indexedDB', { value: undefined });
@@ -1131,6 +1133,8 @@ scenario('the site\'s data is cleared under an open page', async (c) => {
     await other.close();
 });
 
+/** From now on this page is told of no clearing (`phone` listens for it). */
+const deaf = () => { window.deaf = true; };
 /** The site's data goes from under the page's own feet: no other page did it, so no `storage` event says so. */
 const clearUnheard = () => new Promise((ok) => {
     localStorage.clear();
@@ -1211,13 +1215,59 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     await c.give(one, his);
     const all = [early.id, hers.id, his.id];
     c.check('one tab knows all three, the other its own', await until(async () => same(await two.run(inPage.all), all), 10_000) && same(await one.run(inPage.all), [early.id, his.id]), await one.run(inPage.all));
-    // The other tab clears it, and has put the number back before this one looks.
+    // Nobody tells this tab. The other has seen it, and has put the number back before this one looks.
+    await two.run(deaf);
     await one.run(clearUnheard);
     await one.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
     await sleep(1_000);
     await two.run(() => t.readAnswers());
     c.check('it is not lost', same(await two.run(inPage.all), all), await two.run(inPage.all));
     await c.back(g, two);
+});
+
+for (const [title, sinceOpen] of [['one tab sees it, and another was open too', false], ['one tab sees it, and another is opened right after', true]]) {
+    scenario(`the site's data is cleared, on the disk a moment later: ${title}`, async (c) => {
+        const g = await c.device();
+        const one = await c.open(g);
+        let two = sinceOpen ? null : await c.open(g);
+        g.rule = GONE;
+        const all = [feed(), rating(newCard())], ids = all.map((a) => a.id);
+        c.expect(...all);
+        for (const a of all) await c.give(one, a);
+        await until(async () => (await one.run(inPage.stored)).disk?.length === 2);
+        if (two) c.check('both hold what waits', await until(async () => same(await two.run(inPage.all), ids), 10_000), await two.run(inPage.all));
+        await two?.run(deaf);
+        await one.run(() => { localStorage.clear(); document.dispatchEvent(new Event('visibilitychange')); });
+        two ??= await c.open(g);
+        await sleep(1_000);
+        await two.run(() => t.readAnswers());
+        await one.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
+        for (const tab of [one, two]) await tab.run(() => t.readAnswers());
+        const held = [await one.run(inPage.all), await two.run(inPage.all)];
+        c.check('each still holds what waits', held.every((h) => same(h, ids)), held);
+        await one.close();
+        await two.go(g.url + '/');
+        await c.back(g, two);
+        c.check('…and the next start of the page sends it', await until(() => all.every((a) => a.held() === 1), 10_000));
+    });
+}
+
+scenario('the site\'s data is cleared, and the storage never had room for the number', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    await tab.run(() => { const own = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'terramentor.lastAnswer') throw new DOMException('no room', 'QuotaExceededError'); own.call(this, k, v); }; });
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => { const s = await tab.run(inPage.stored); return s.disk?.length === 1 && s.first.length === 0; });
+    const other = await browser.open(`${g.url}/blank`);
+    await other.run(clearUnheard);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 5_000);
+    await tab.run(() => t.readAnswers());
+    c.check('what the page holds is not lost', same(await tab.run(inPage.all), [a.id]) && (await tab.run(inPage.stored)).disk?.length === 1, await tab.run(inPage.stored));
+    await c.back(g, tab);
+    await other.close();
 });
 
 /** Counts how often a page turns to its two storages. */
@@ -1368,6 +1418,7 @@ for (const [title, query, how] of [
     ['its own send fails', '', { status: 500 }],
     ['its own send is lost, and the screen has gone on', 'hurry', { status: 502, type: 'text/html', body: '<h1>Bad gateway</h1>' }],
     ['its own send of what waited fails', 'locks=none', { status: 500 }],
+    ['its own send of what waited meets a server that wants none now', 'locks=none', { status: 429 }],
 ]) scenario(`an answer refused in another tab while this one is sending it: ${title}`, async (c) => {
     const g = await c.device();
     const [mine, other] = [await c.open(g, query), await c.open(g, query)];

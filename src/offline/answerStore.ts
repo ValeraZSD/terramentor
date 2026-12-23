@@ -55,6 +55,8 @@ const PREFIX = 'terramentor.answer.';
 const PING = 'terramentor.answers';
 /** The last `seq` given on this device: a disk that cannot be read now may hold higher ones than this page knows. */
 const LAST_SEQ = 'terramentor.lastAnswer';
+/** When a page last saw that the site's data had been cleared: the other pages see it here (`mendCleared`). */
+const CLEARED = 'terramentor.answersCleared';
 /** Where builds before this one kept feed answers and drill rounds. */
 const OLD_LIST = 'terramentor.keptAnswers';
 
@@ -72,6 +74,16 @@ const onlyHere = new Set<string>();
 const inOldList = new Set<string>();
 let every: readonly WaitingAnswer[] = [];
 let unsent: readonly WaitingAnswer[] = [];
+
+/** Of each subject the last answer, if the server took it only after the screen had said that it waits. */
+const savedLate = new Map<string, WaitingAnswer>();
+let late: readonly WaitingAnswer[] = [];
+/** The server has it. To be said before it is forgotten: that is when the screens look. */
+export function noteSaved(answer: WaitingAnswer, afterAll: boolean): void {
+    if (afterAll) savedLate.set(answer.subject, answer);
+    else if (!savedLate.delete(answer.subject)) return;
+    late = [...savedLate.values()];
+}
 
 /** What goes with this page when it closes. A refused one is not sent from here again, so staying does not save it. */
 const lostWithPage = (): WaitingAnswer[] => [...loose].flatMap(id => held.get(id) ?? []).filter(a => a.refused === undefined);
@@ -362,8 +374,10 @@ export function nextSeq(): number {
 
 // ---- the site's data is cleared under an open page ----------------------------------
 
-/** The highest `LAST_SEQ` this page has seen in localStorage, where nothing in the app lowers it. */
+/** `LAST_SEQ` as this page last found it in localStorage, or put it there. Nothing in the app lowers it. */
 let seen = 0;
+/** `CLEARED` as this page last found it, or put it there. */
+let mark: string | null = null;
 let clearedAt = -Infinity;
 /** The disk may be cleared a moment after localStorage: for so long the first copies stay. */
 const CLEARING_MS = 10_000;
@@ -380,17 +394,24 @@ function writeAllDown(): void {
 
 /**
  * Has the site's data been cleared, and nobody seen to it? A browser need not
- * say so, but the number is lower than it was, or gone. It is put back first:
- * a second tab must find nothing to mend, or the two would wake each other
- * without end. One that has numbered a later answer still finds it too low.
+ * say so, but the number is lower than it was, or gone. It is put back before
+ * anything else is written: a second tab must not find it too low as well, or
+ * the two would wake each other without end. That tab may hold answers this one
+ * has not read, and the disk may still be cleared under both: the mark tells it.
  */
 function mendCleared(): boolean {
-    let last: number;
+    let last: number, left: string | null;
     // No storage: nothing was cleared.
-    try { last = Number(window.localStorage.getItem(LAST_SEQ)) || 0; } catch { return false; }
-    if (last >= seen) { seen = last; return false; }
-    // Without room for it this is not asked again.
-    try { window.localStorage.setItem(LAST_SEQ, String(seen)); } catch { seen = last; }
+    try { last = Number(window.localStorage.getItem(LAST_SEQ)) || 0; left = window.localStorage.getItem(CLEARED); } catch { return false; }
+    if (last < seen) {
+        left = String(Date.now());
+        // Without room for them this is not asked again.
+        try { window.localStorage.setItem(CLEARED, left); window.localStorage.setItem(LAST_SEQ, String(seen)); } catch { seen = last; }
+    } else {
+        seen = last;
+        if (left === mark) return false;
+    }
+    mark = left;
     writeAllDown();
     return true;
 }
@@ -411,9 +432,12 @@ export function onAnswersChange(fn: () => void): () => void {
     return () => { listeners.delete(fn); };
 }
 
-/** What `read` makes of the waiting answers, live. It must return the same value for the same answers. */
-export function useWaiting<T>(read: (answers: readonly WaitingAnswer[]) => T): T {
-    const now = () => read(unsent);
+/**
+ * What `read` makes of the waiting answers, live, and of those saved since that
+ * had waited (`noteSaved`). It must return the same value for the same answers.
+ */
+export function useWaiting<T>(read: (answers: readonly WaitingAnswer[], saved: readonly WaitingAnswer[]) => T): T {
+    const now = () => read(unsent, late);
     return useSyncExternalStore(onAnswersChange, now, now);
 }
 
@@ -435,14 +459,16 @@ if (typeof window !== 'undefined') {
     // What localStorage holds is known at once, so a card mounted in the first
     // render already shows its answer.
     takeOldList();
+    try { mark = window.localStorage.getItem(CLEARED); } catch { /* no storage */ }
+    if (Date.now() - Number(mark) < CLEARING_MS) clearedAt = performance.now();
     for (const a of spilled()) held.set(a.id, a);
     publish();
     answersRead = readAnswers();
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && mendCleared()) readSoon(); });
     window.addEventListener('storage', (e) => {
-        // Cleared. Another tab may have put the number back by now, but not an answer it had not read.
-        if (e.key === null) { if (!mendCleared()) writeAllDown(); }
-        else if (e.key !== PING && e.key !== OLD_LIST && !e.key.startsWith(PREFIX)) return;
+        // Cleared, whatever the number says: a full storage may never have held it.
+        if (e.key === null) { mendCleared(); writeAllDown(); }
+        else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
         readSoon();
     });
 }
