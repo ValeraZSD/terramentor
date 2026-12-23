@@ -682,6 +682,8 @@ export default function MasteryGateModal({
     const unmarkedCount = Object.values(answerResults).filter(r => r.unmarked).length;
     // Answers given after Explain on their question, left out of it too.
     const helpedCount = Object.values(answerResults).filter(r => r.helped && !r.unmarked).length;
+    // Reported, before Submit or on the result: left out as well.
+    const reportedCount = questions.filter((_, i) => isReported(i)).length;
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
@@ -1041,6 +1043,11 @@ export default function MasteryGateModal({
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-help text-secondary mt-3">
                                         {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                    </p>
+                                )}
+                                {!result.tooFew && reportedCount > 0 && (
+                                    <p className="text-help text-secondary mt-3">
+                                        {t("{{count}} questions you reported as wrong are left out.", { count: reportedCount })}
                                     </p>
                                 )}
                                 {!result.tooFew && helpedCount > 0 && (

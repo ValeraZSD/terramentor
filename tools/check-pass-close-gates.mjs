@@ -225,10 +225,10 @@ const buttons = (host, label) => [...host.querySelectorAll('button')].filter(b =
  * `answer` and submit; the server says `passed`. Returns the mounted dialog
  * and a log of which callback each way out called.
  */
-async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0, props: more = {}, reply = {} } = {}) {
+async function sitCheck({ status = 'in_progress', answer = '4', passed = true, set = 0, size = 4, before = null, props: more = {}, reply = {} } = {}) {
     const calls = [];
     globalThis.__api = {
-        drawMasteryCheck: async () => ({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status, questions: [0, 1, 2, 3].map(i => mcq(i, set)) }),
+        drawMasteryCheck: async () => ({ size, bankSize: size, unverified: 0, minQuestions: 4, status, questions: Array.from({ length: size }, (_, i) => mcq(i, set)) }),
         submitMasteryCheck: async (_p, _n, score, total) => ({ passed, pass_threshold: 0.8, score, total, completed: passed || status === 'completed', ...reply }),
     };
     const host = document.createElement('div'); document.body.append(host);
@@ -246,13 +246,24 @@ async function sitCheck({ status = 'in_progress', answer = '4', passed = true, s
     act(() => root.render(h(MasteryGateModal, props)));
     await settle();
     const frame = host.querySelector('[role="dialog"]')?.className;
-    for (let i = 0; i < 4; i++) {
+    if (before) await before(host);
+    for (let i = 0; i < size; i++) {
         act(() => { buttons(host, [answer].flat()[i] ?? [answer].flat()[0])[0]?.click(); });
-        if (i < 3) act(() => { buttons(host, 'Next')[0]?.click(); });
+        if (i < size - 1) act(() => { buttons(host, 'Next')[0]?.click(); });
     }
     await act(async () => { buttons(host, 'Submit mastery check')[0]?.click(); });
     await settle();
     return { host, calls, frame, done: () => { act(() => root.unmount()); host.remove(); } };
+}
+/** Report the check's first question from the flag on screen. */
+async function reportFirst(host, set) {
+    const ref = `q:${mcq(0, set).uuid}`;
+    globalThis.__api.itemReportTarget = () => Promise.resolve({ item: null, kind: 'question', canRewrite: false, report: null });
+    globalThis.__api.reportItem = () => Promise.resolve({ report: { id: 9, ref, kind: 'question', reason: 'wrong', note: null, surface: 'quiz', editable: false, undoneAt: null, canRewrite: false, rewrite: null } });
+    await act(async () => { host.querySelector('button[aria-label="This is wrong"]')?.click(); });
+    await settle();
+    await act(async () => { [...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Report')?.click(); });
+    await settle();
 }
 /** The footer's buttons on a result, in order. */
 const footer = (host) => [...host.querySelectorAll('button')].map(b => b.textContent.trim()).filter(x => ['Study more', 'Skip topic', 'Mark done without the check', 'Retry the mastery check', 'Continue'].includes(x));
@@ -293,13 +304,7 @@ console.log('--- a pass, then a question reported on the result screen ---');
 // offers to skip or complete what is completed.
 for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(host, 'Close')[0]?.click(); })], [2, 'Escape', pressEscape], [3, 'Study more', (host) => act(() => { buttons(host, 'Study more')[0]?.click(); })]]) {
     const m = await sitCheck({ set });
-    const ref = `q:${mcq(0, set).uuid}`;
-    globalThis.__api.itemReportTarget = () => Promise.resolve({ item: null, kind: 'question', canRewrite: false, report: null });
-    globalThis.__api.reportItem = () => Promise.resolve({ report: { id: 9, ref, kind: 'question', reason: 'wrong', note: null, surface: 'quiz', editable: false, undoneAt: null, canRewrite: false, rewrite: null } });
-    await act(async () => { m.host.querySelector('button[aria-label="This is wrong"]')?.click(); });
-    await settle();
-    await act(async () => { [...document.querySelectorAll('[role="dialog"] button')].find(b => b.textContent.trim() === 'Report')?.click(); });
-    await settle();
+    await reportFirst(m.host, set);
     const reported = !!m.host.querySelector('button[aria-label="Undo report"]');
     check(`reported after the pass (${way}): the report is filed and the screen says the topic stays completed`,
         reported && /The topic stays completed/.test(m.host.textContent), `reported ${reported}; ${m.host.textContent.slice(0, 300)}`);
@@ -308,6 +313,22 @@ for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(ho
     check(`...and ${way} still finishes the topic, never a bare close`, m.calls.join() === 'passed', m.calls.join() || 'nothing called');
     check('...and no longer says it is proven', m.calls.proven === false, String(m.calls.proven));
     m.done();
+}
+
+console.log('--- why the score counts fewer than were asked ---');
+// A question reported before Submit is not read back in the list at all; one
+// reported on the result has its row far below the score.
+{
+    const LEFT_OUT = /1 questions? you reported as wrong (is|are) left out\./;
+    const m = await sitCheck({ set: 4, size: 6, before: host => reportFirst(host, 4) });
+    check('reported before Submit: the score counts five of six and says why',
+        m.host.textContent.includes('You scored 5/5 (100%)') && LEFT_OUT.test(m.host.textContent), m.host.textContent.slice(0, 400));
+    m.done();
+    const after = await sitCheck({ set: 5, size: 6 });
+    await reportFirst(after.host, 5);
+    check('...and the same for one reported on the result',
+        after.host.textContent.includes('You scored 5/5 (100%)') && LEFT_OUT.test(after.host.textContent), after.host.textContent.slice(0, 400));
+    after.done();
 }
 
 // Controls. Before the fix the X and Escape only ever closed, so every
