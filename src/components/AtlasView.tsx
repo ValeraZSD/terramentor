@@ -77,6 +77,8 @@ import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
+/** Which request is the newest, counted across visits like the map it fills: an older one that answers late is dropped. */
+let lastAsked = 0;
 
 /**
  * Below this page width the index stops being a column beside the map and
@@ -292,20 +294,18 @@ export default function AtlasView() {
      */
     const stageRef = useRef<AtlasStage | null>(null);
 
-    /** Which request is the newest: an older one that answers late is dropped. */
-    const asked = useRef(0);
     const load = async (refresh = false) => {
-        const turn = ++asked.current;
+        const turn = ++lastAsked;
         setLoading(true);
         setError(null);
         try {
             const next = await api.getAtlas({ refresh });
-            if (turn !== asked.current) return;
+            if (turn !== lastAsked) return;
             lastAtlas = next;
             setData(next);
             setAnsweredFor(linked);
         } catch (e: any) {
-            if (turn !== asked.current) return;
+            if (turn !== lastAsked) return;
             // No newer map is coming: a link waiting for one opens the drawn map plain.
             if (lastAtlas) setAnsweredFor(linked);
             // A revalidation that fails behind an already-drawn map is not an
@@ -315,7 +315,7 @@ export default function AtlasView() {
             // it did not happen, or the press reads as nothing changed.
             else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
-            if (turn === asked.current) setLoading(false);
+            if (turn === lastAsked) setLoading(false);
         }
     };
 

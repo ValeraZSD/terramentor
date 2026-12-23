@@ -560,6 +560,21 @@ console.log('--- the Atlas line opens the map on the topic ---');
         p.close();
     }
     {
+        // Left and opened again while the first visit's request is still out: that one answers last.
+        const p = await atlasPage(['/atlas'], MAP);
+        const slow = p.hold();
+        await p.again(['/atlas'], MAP);
+        const quick = p.hold();
+        await p.again(['/atlas'], MAP);
+        await quick({ ...MAP, regions: [...MAP.regions, region(3, [88])] });
+        await slow(MAP);
+        const next = p.hold();
+        await p.again(['/atlas'], MAP);
+        check('an answer to a visit already left does not replace the newer map the next visit opens on', /Region 3/.test(p.text()), p.text().slice(0, 200));
+        await next(MAP);
+        p.close();
+    }
+    {
         const p = await atlasPage(['/atlas?topic=10'], 'gone');
         check('the atlas could not be read: the page says so and keeps the address for its own retry', p.at() === '/atlas?topic=10' && /Couldn't load the atlas|Waiting for the atlas/.test(p.text()), `${p.at()} ${p.text().slice(0, 200)}`);
         p.close();
