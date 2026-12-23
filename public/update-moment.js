@@ -541,11 +541,11 @@
         s.color = 'inherit'; s.background = record.dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.6)'; s.border = '1px solid currentColor'; s.borderRadius = '0.5rem'; s.cursor = 'pointer';
         words.appendChild(title); words.appendChild(line); words.appendChild(action);
         box.appendChild(words);
-        settle();
         // Beside the body, not in it: on the new page this runs before there
         // is one, and the app never sees a stranger among its own.
         root.appendChild(box);
         title.textContent = record.title; line.textContent = record.line;
+        settle();
         self.addEventListener('keydown', keys, true);
         self.addEventListener('resize', resized);
         self.addEventListener('pagehide', leaveOff);
@@ -625,6 +625,7 @@
             reel.heard = heard;
             canvas = reel.canvas;
             box.insertBefore(canvas, words);
+            if (record.told) settle();
             // Drawn in this page, it has already said so.
             if (reel.early) heard(reel.early);
             if (kept) kept.send({ go: true });
@@ -642,10 +643,22 @@
         settle();
         box.insertBefore(still, words);
     }
-    /** The words, and the still mark if it is up, where this window has them. */
+    /** The words, and the still mark if it is up, where this window has them.
+     *  What is said after the first lines can be long, in large text or a low
+     *  window: then it moves up until its button is in view, over a mark that
+     *  steps back, and scrolls if the window is lower than the words. */
     function settle() {
-        var w = self.innerWidth, h = self.innerHeight, at = Scene.place(w, h);
-        words.style.top = at.text * 100 + '%';
+        var w = self.innerWidth, h = self.innerHeight, at = Scene.place(w, h), edge = 16, top = at.text * h, l = words.style;
+        l.maxHeight = 'none'; l.overflowY = 'visible';
+        var tall = words.offsetHeight, over = !!record.told && top + tall + edge > h;
+        if (over) {
+            top = Math.max(edge, h - edge - tall);
+            if (tall > h - 2 * edge) { l.maxHeight = h - 2 * edge + 'px'; l.overflowY = 'auto'; l.touchAction = 'pan-y'; }
+        }
+        l.top = top / h * 100 + '%';
+        var back = over && top < (at.mark + at.size * .475) * h;
+        if (back) box.style.background = backdrop();
+        [canvas, still].forEach(function (el) { if (el) el.style.opacity = back ? '0.2' : ''; });
         if (!still) return;
         var n = at.size * h, s = still.style;
         s.position = 'absolute'; s.left = '50%'; s.top = at.mark * 100 + '%'; s.width = s.height = n + 'px'; s.margin = -n / 2 + 'px 0 0 ' + -n / 2 + 'px';
@@ -727,12 +740,15 @@
         /** The second line, and (`press`) a button under it. */
         say: function (text, label, press) {
             if (!api.active || !line) return;
+            // Asked for again on every wait: laid out anew only when it changed, or a scroll would jump back.
+            var fresh = line.textContent !== text || action.textContent !== (label || '');
             if (line.textContent !== text) line.textContent = text;
-            record.line = text; save();
+            record.line = text; record.told = true; save();
             action.style.display = label ? 'block' : 'none';
             // Only a new word: writing the same one makes a screen reader say it all again.
             if (action.textContent !== (label || '')) action.textContent = label || '';
             action.onclick = label ? press : null;
+            if (fresh) settle();
         },
 
         /** It worked: both lines change under one short fade. */
@@ -742,6 +758,7 @@
             setTimeout(function () {
                 if (!title || leaving) return;
                 title.textContent = head; line.textContent = text;
+                settle();
                 box.setAttribute('aria-label', head);
                 fade(words, '1', 220);
             }, 150);
@@ -775,6 +792,7 @@
                     return;
                 }
                 box.style.background = 'none';
+                if (canvas) canvas.style.opacity = '';
                 gone = clear;
                 reel.send({ done: true });
                 // A film that stalls half way never keeps the app covered.
