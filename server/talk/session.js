@@ -79,7 +79,7 @@ const FINISHED = /(?:^|[^.])[.!?。！？؟।॥]["'”’»)\]]*$/;
  *  `silenceMs`, so a pause of about four seconds is never talked into. */
 const HOLD_MS = 3000;
 /** Somebody is speaking when it runs out: it waits on, up to this long in all. */
-const HOLD_MAX_MS = 8000;
+const HOLD_MAX_MS = 15_000;
 const LOUD_MS = 400;
 /** Louder than this is a voice rather than a room (RMS, 0 to 1), as on the page. */
 const VOICE_LEVEL = 0.015;
@@ -182,7 +182,7 @@ export function createTalkSession({
     /** A typed turn cut the tutor off: what is left of the old answer is not played or written down. */
     let dropping = false;
     /** An answer to a sentence that sounds unfinished, kept back from the page: the engine's events in
-     *  order, and whether it had all of it. @type {{ events: any[], over: boolean, since: number, timer: ReturnType<typeof setTimeout> } | null} */
+     *  order, and whether it had all of it. @type {{ events: any[], over: boolean, since: number, voiced: number, timer: ReturnType<typeof setTimeout> } | null} */
     let held = null;
     /** This turn's answer was held once and is let through. */
     let heldOut = false;
@@ -236,14 +236,16 @@ export function createTalkSession({
 
     /** Keeps back the answer to half a sentence. @param {any} e */
     function hold(e) {
-        held = { events: [e], over: false, since: now(), timer: setTimeout(ripe, holdMs) };
+        held = { events: [e], over: false, since: now(), voiced: 0, timer: setTimeout(ripe, holdMs) };
         held.timer.unref?.();
     }
 
     /** The learner did not go on: the answer is theirs after all. */
     function ripe() {
         if (!held) return;
-        if (now() - lastLoud < LOUD_MS && now() - held.since < HOLD_MAX_MS) {
+        // They went on: a breath inside that is no end, and their words are written down up to three seconds late.
+        const calm = held.voiced >= VOICED_MS ? holdMs : LOUD_MS;
+        if (now() - lastLoud < calm && now() - held.since < HOLD_MAX_MS) {
             held.timer = setTimeout(ripe, LOUD_MS);
             held.timer.unref?.();
             return;
@@ -590,6 +592,7 @@ export function createTalkSession({
                 if (isVoice(pcm)) {
                     lastLoud = now();
                     voicedMs += pcm.length / 32;
+                    if (held) held.voiced += pcm.length / 32;
                     // No words come while the link is down, so the voice itself says they went on.
                     if (linkUpAt === null && (voicedApart += pcm.length / 32) >= VOICED_MS) resay = '';
                 }

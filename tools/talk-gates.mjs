@@ -345,6 +345,22 @@ try {
         speaks(t.f, 'Yes.'); t.f.emit({ type: 'turn' });
         ok('typing drops a waiting answer too', words(t) === 'L:It is green because | L:it reflects green | T:Yes.' && t.shown() === 'Yes.', words(t));
 
+        // Real timing: the other half begins, stops for a comma, and is written down only after its end.
+        t = await half({ holdMs: 900 });
+        heard(t.f, 'If there was no water, then I think'); speaks(t.f, 'Go ahead.'); t.f.emit({ type: 'turn' });
+        t.s.audio(voiceFor(1000), t.s.state().epoch);
+        t.clock += 500;
+        await wait(1000);
+        ok('a breath inside the other half is not its end', t.sounds() === 0, words(t));
+        heard(t.f, 'the oxygen would stop, because it comes from the water.'); speaks(t.f, 'Right.'); t.f.emit({ type: 'turn' });
+        ok('...so both halves are one turn', words(t) === 'L:If there was no water, then I think … the oxygen would stop, because it comes from the water. | T:Right.', words(t));
+        t = await half({ holdMs: 900 });
+        heard(t.f, 'It is green because'); speaks(t.f, 'Because what?'); t.f.emit({ type: 'turn' });
+        t.s.audio(voiceFor(1000), t.s.state().epoch);
+        t.clock += 1000;
+        await wait(1000);
+        ok('a voice that stopped and was never written down is answered', t.sounds() === 1, words(t));
+
         t = await half();
         heard(t.f, 'It is green because'); speaks(t.f, 'Go on.');
         t.s.pause();
