@@ -3019,7 +3019,8 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     reopenFeedTopic: (nodeId) => {
-        computerSaid(nodeId, { nodeStatus: 'in_progress', eligible: false });
+        const skipped = get().feedCards.some(c => c.kind === 'checkpoint' && c.nodeId === nodeId && c.nodeStatus === 'skipped');
+        computerSaid(nodeId, { nodeStatus: skipped ? 'skipped' : 'in_progress', eligible: false });
         for (const c of get().feedCards) if (c.kind === 'checkpoint' && c.nodeId === nodeId) get().unmarkFeedCardDone(c.key);
         // A new card, also when it said nothing of this itself: what a card has heard is kept with it (`CheckpointCard`).
         set(state => ({
@@ -3422,7 +3423,7 @@ export const useStore = create<AppState>((set, get) => ({
             // Completed because it is proven, or because nothing asks for that: a course kept here cannot know.
             if (updates.status === 'completed' && !updates.override && coursesOpen()) {
                 const at = Date.now();
-                void api.getCheckpointFacts(id).then(f => { if (!fromDevice(f)) computerSaid(id, f, at); }).catch(() => { /* then it is not said to be proven */ });
+                void api.getCheckpointFacts(id).then(f => { if (!fromDevice(f)) computerSaid(id, f, at); }).catch(() => { /* then it is as proven as it was */ });
             }
             rememberNodeText(id, updates);
             await get().refreshNodes();

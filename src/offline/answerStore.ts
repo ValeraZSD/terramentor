@@ -274,6 +274,13 @@ export function onRefusedElsewhere(fn: (answer: WaitingAnswer) => void): () => v
     return () => { refusals.delete(fn); };
 }
 
+const savers = new Set<(answer: WaitingAnswer) => void>();
+/** Told of an answer that waited on this page too and that another tab has brought to the server. */
+export function onSavedElsewhere(fn: (answer: WaitingAnswer) => void): () => void {
+    savers.add(fn);
+    return () => { savers.delete(fn); };
+}
+
 /** The disk could not be read: what it holds is not known here. */
 let unread = false;
 const readers = new Set<() => void>();
@@ -512,7 +519,11 @@ if (typeof window !== 'undefined') {
         if (e.key === null) { mendCleared(); writeAllDown(); }
         else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
         const saved = e.key === PING ? e.newValue?.split(' ')[1] : '';
-        if (saved && !fresh.has(saved)) noteSaved(saved);
+        if (saved && !fresh.has(saved)) {
+            const answer = held.get(saved);
+            noteSaved(saved);
+            if (answer) for (const l of savers) l(answer);
+        }
         readSoon();
     });
 }

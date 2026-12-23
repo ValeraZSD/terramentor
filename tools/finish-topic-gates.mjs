@@ -75,7 +75,7 @@ export const api = new Proxy({
     drawMasteryCheck: async (id) => h().draw(id),
     streamGenerateQuiz: async () => { throw new Error('No model selected'); },
     submitMasteryCheck: async (...a) => h().submit(...a),
-    sendAnswer: checkSender((...a) => h().submit(...a)),
+    sendAnswer: (a, head, said) => (h().sendAnswer ? h().sendAnswer(said) : checkSender((...b) => h().submit(...b))(a, head, said)),
     getLessonCards: async () => ({ cards: [], words: false }),
 }, { get: (t, k) => k in t ? t[k] : record(String(k)) });
 export default api;
@@ -126,6 +126,7 @@ try {
                 import { MARK, noteSource } from './src/offline/fromDevice';
                 import { noteSilence, noteAnswered } from './src/utils/serverReach';
                 import { writeAnswer, forgetAnswer } from './src/offline/answerStore';
+                import { giveAnswer } from './src/offline/answerSender';
                 export const computer = (there) => React.act(async () => { if (there) noteAnswered(); else noteSilence(); });
                 export { CONTROL_VARIANT } from './src/components/ui/vocabulary';
                 export const ready = () => i18nReady;
@@ -174,12 +175,23 @@ try {
                     await useStore.getState().resolveMasteryGate('completed', true, true);
                     useStore.setState({ currentProjectId: null });
                 });
+                /** Skipped in the dialog that another screen than the course or the stream opened. */
+                export const skippedElsewhere = (id) => React.act(async () => {
+                    useStore.getState().openMasteryGate(id, 'Oven spring', false, 1);
+                    await useStore.getState().resolveMasteryGate('skipped');
+                });
                 /** The feed read again: the same place gets a newly composed card. \`done\`: closed on another screen. */
                 export const readAgain = (card, done) => React.act(async () => useStore.setState(s => ({ feedCards: [card], feedDone: done ? { [card.key]: true } : s.feedDone })));
                 /** The stream loaded anew, as \`getFeed\` has it. */
                 export const loadFeed = () => React.act(() => useStore.getState().loadFeed());
                 export const keepAnswer = (a) => React.act(() => writeAnswer(a));
                 export const dropAnswer = (id) => React.act(async () => { forgetAnswer(id); });
+                export const giveNow = (a) => React.act(() => giveAnswer(a).catch(() => null));
+                /** What waits here went to the computer from another tab. */
+                export const sentElsewhere = (id) => React.act(async () => {
+                    window.dispatchEvent(new window.StorageEvent('storage', { key: 'terramentor.answers', newValue: '1.1 ' + id }));
+                    forgetAnswer(id);
+                });
                 /** Facts as a course kept on this device has them. */
                 export const byDevice = (facts) => { noteSource(new Response(null, { headers: { [MARK]: '1' } }), facts); return facts; };
                 export const mountModal = (el, props) => mount(el, h(MasteryGateModal, {
@@ -921,22 +933,23 @@ try {
         ['its check was passed in the course', async (el, h) => { h.facts = silent; await taken('/projects/1/mastery/mastery-check', { nodeId: 11 }); await settle(5); await app.passedInCourse(11); }, COMPLETED_PROVEN],
         ['it was marked done in the course', (el, h) => { h.facts = silent; return app.updateTopic(11, { status: 'completed', override: true }); }, UNPROVEN],
         ['it was skipped in the course', (el, h) => { h.facts = silent; return app.skipTopic(11); }, SKIPPED_CHECK],
+        ['it was skipped in the check that another screen opened', (el, h) => { h.facts = silent; return app.skippedElsewhere(11); }, SKIPPED_CHECK],
     ]) {
         for (const newer of [false, true]) {
             const h = harness({ skipNode: async () => ({ id: 11 }) });
             keep(1);
-            app.reopenTopic(11);
             app.seedFeed(enforced());
+            app.reopenTopic(11);
             await inFeed(async (el) => {
                 await first(el, h);
                 if (newer) keep(1, Date.now() + 60_000);
                 await composedHere(h);
                 check(newer ? '...and in a copy made after that it is open: so it is on the card' : `closed (${what}), and the stream composed here from the older copy: it stays closed`, said(el) === (newer ? TO_PROVE : line), `${said(el)} ${describe(buttonsIn(el))}`);
                 if (newer) return;
-                await app.act(async () => { app.reopenTopic(11); });
+                await asked(h, OLDER);
                 await app.loadFeed();
                 await settle(20);
-                check('...until the computer opens it again: then that copy has it right', said(el) === TO_PROVE, said(el));
+                check('...until the computer has it open again: then that copy has it right', said(el) === TO_PROVE, said(el));
             });
             await app.computer(true);
         }
@@ -949,6 +962,9 @@ try {
         ['the computer has it open, and the copy as skipped', (el, h) => asked(h, OLDER), TO_PROVE, { nodeStatus: 'skipped' }],
         ['it was opened again in the course', (el, h) => { h.facts = silent; return app.updateTopic(11, { status: 'in_progress' }); }, TO_PROVE],
         ['its check was not passed after all', () => app.act(async () => { app.reopenTopic(11); }), TO_PROVE],
+        ['it was skipped, and its check was not passed after all', async () => { app.seedFeed(enforced({ nodeStatus: 'skipped' })); await app.act(async () => { app.reopenTopic(11); }); }, SKIPPED_CHECK, { nodeStatus: 'skipped', ...WON }],
+        ['its check was not passed after all, and another topic is skipped', async () => { app.seedFeed(enforced({ key: 'checkpoint-12', nodeId: 12, nodeStatus: 'skipped' })); await app.act(async () => { app.reopenTopic(11); }); }, TO_PROVE],
+        ['the computer has it open, and took a report since', async (el, h) => { await asked(h, OLDER); await settle(5); await taken('/item-reports', { kind: 'question' }); }, TO_PROVE],
         ['the computer has it completed, and not proven', (el, h) => asked(h, { ...FACTS, eligible: false }), UNPROVEN],
         ['the computer has it skipped, and not proven', (el, h) => asked(h, { ...OLDER, nodeStatus: 'skipped' }), SKIPPED_CHECK, { nodeStatus: 'skipped', ...WON }],
     ]) {
@@ -961,6 +977,31 @@ try {
             check(`${what}, and the older copy has it further: "${line}"`, said(el) === line, said(el));
         });
         await app.computer(true);
+    }
+    // Skipping a topic, or opening it again, changes nothing of what proves it.
+    let another = 20;
+    for (const [what, write, proven, unproven] of [
+        ['skipped', (id) => app.skipTopic(id), (el) => said(el) === SKIPPED_PROVEN, SKIPPED_CHECK],
+        ['opened again', (id) => app.updateTopic(id, { status: 'in_progress' }), (el) => describe(buttonsIn(el)) === `${T.complete}[primary]`, TO_PROVE],
+    ]) {
+        for (const [known, word, copied] of [
+            ['the older copy has it proven', null, DONE],
+            ['the computer had said that it is proven', FACTS, {}],
+            ['the computer had said that it is not proven', { ...FACTS, eligible: false }, DONE],
+        ]) {
+            const id = ++another;
+            const its = { key: `checkpoint-${id}`, nodeId: id };
+            const h = harness({ skipNode: async () => ({ id }), facts: silent });
+            app.seedFeed(enforced(its));
+            await inFeed(async (el) => {
+                if (word) { h.facts = async () => word; await app.answerSaved(id); await settle(20); h.facts = silent; }
+                await write(id);
+                await composedHere(h, { ...copied, ...its });
+                // Without the computer the line says only that the topic can be finished later.
+                await app.computer(true);
+                check(`${what} in the course, and ${known}: so it is on the card`, word?.eligible === false ? said(el) === unproven : proven(el), `${said(el)} ${describe(buttonsIn(el))}`);
+            });
+        }
     }
     // With the gate off the computer completes a topic that nothing proves.
     {
@@ -980,7 +1021,7 @@ try {
         let come;
         app.seedFeed(enforced());
         await inFeed(async (el) => {
-            await app.act(async () => { app.reopenTopic(11); });
+            await asked(h, OLDER);
             h.getFeed = () => new Promise(r => { come = r; });
             const late = app.loadFeed();
             await settle(5);
@@ -1013,7 +1054,7 @@ try {
             check('renamed in the course: it is as closed as it was', said(el) === COMPLETED_PROVEN, said(el));
             await app.updateTopic(11, { status: 'in_progress' });
             await load();
-            check('opened again in the course: it is open in the stream composed here', said(el) === TO_PROVE, said(el));
+            check('opened again in the course: it is open in the stream composed here, and as proven as it was', describe(buttonsIn(el)) === `${T.complete}[primary]`, `${said(el)} ${describe(buttonsIn(el))}`);
         });
     }
     // What was answered here since goes further than what the computer said.
@@ -1061,6 +1102,20 @@ try {
             check('...and what it says once it has all of them', said(el) === COMPLETED_PROVEN, said(el));
         });
     }
+    for (const [what, given, facts, line] of [
+        ['it did not take the check passed here, and has the topic skipped', passed({ refused: 'no' }), { ...OLDER, nodeStatus: 'skipped' }, SKIPPED_CHECK],
+        ['a check passed here is on its way, and it has the topic proven without that', passed({}), FACTS, COMPLETED_PROVEN],
+    ]) {
+        const h = harness();
+        app.seedFeed(enforced());
+        app.reopenTopic(11);
+        await app.keepAnswer(given);
+        await inFeed(async (el) => {
+            await asked(h, facts);
+            check(`the computer is asked: ${what}: "${line}"`, said(el) === line, said(el));
+        });
+        await app.dropAnswer(given.id);
+    }
     {
         const h = harness({ facts: async () => ({ ...OLDER }), getFeed: async () => app.byDevice(stream(enforced({ nodeStatus: 'completed', ...WON }))) });
         app.reopenTopic(11);
@@ -1096,15 +1151,31 @@ try {
         await app.dropAnswer('given-here');
     }
     // Completed without proof in the copy, and proven on the computer since.
-    for (const [what, since, line] of [
+    const drill = (over) => about({ kind: 'drill', path: '/nodes/11/mastery/drill', subject: 'drill:given-here', body: {}, ...over });
+    const study = about({ kind: 'study-time', path: '/study-time', subject: 'study-time:x', body: { flushId: 'x', entries: [] } });
+    let given = 0;
+    /** An answer that has left this device, and how. */
+    const left = (how, answer) => ({ ...answer, id: `left-${++given}`, how });
+    for (const [what, since, line, copied = {}] of [
         ['nothing was answered here since', null, COMPLETED_PROVEN],
+        ['an answer in the topic waits here, and that copy has it open', about({}), UNPROVEN, OLDER],
+        ['the computer took an answer in the topic, and its reply was lost', left('recorded', about({})), UNPROVEN],
+        ['the computer took a drill in the topic, and its reply was lost', left('recorded', drill({})), UNPROVEN],
+        ['the computer took study time, and its reply was lost', left('recorded', study), COMPLETED_PROVEN],
+        ['the computer refused an answer in the topic at once', left('refused', about({})), COMPLETED_PROVEN],
+        ['another tab sent the answer in the topic that waited', left('elsewhere', about({})), UNPROVEN],
+        ['another tab sent the drill in the topic that waited', left('elsewhere', drill({})), UNPROVEN],
+        ['another tab sent the answer in another topic that waited', left('elsewhere', about({ body: { key: 'x', nodeId: 12 } })), COMPLETED_PROVEN],
+        ['another tab sent the study time that waited', left('elsewhere', study), COMPLETED_PROVEN],
+        ['the answer in the topic that waited was taken back', left('dropped', about({})), COMPLETED_PROVEN],
         ['an answer in another topic waits here', about({ body: { key: 'x', nodeId: 12 } }), COMPLETED_PROVEN],
         ['an answer in the topic waits here', about({}), UNPROVEN],
-        ['a drill in the topic waits here', about({ kind: 'drill', path: '/nodes/11/mastery/drill', subject: 'drill:given-here', body: {} }), UNPROVEN],
+        ['a drill in the topic waits here', drill({}), UNPROVEN],
         ['one the computer refused is still here', about({ refused: 'no' }), COMPLETED_PROVEN],
         ['the computer took an answer in it, and was gone before it said more', ['/feed/consume', { key: 'x', nodeId: 11 }], UNPROVEN],
         ['the computer took a drill in it', ['/nodes/11/mastery/drill', {}], UNPROVEN],
         ['the computer took a report, which names no topic', ['/item-reports', { kind: 'question' }], UNPROVEN],
+        ['the computer took a report, and that copy has it as proven too', ['/item-reports', { kind: 'question' }], COMPLETED_PROVEN, { eligible: true }],
         ['another device sent something', [], UNPROVEN],
         ['the computer took an answer in another topic', ['/feed/consume', { key: 'x', nodeId: 12 }], COMPLETED_PROVEN],
         ['the computer took a rating', ['/ai/flashcards/11', { ease: 3 }], COMPLETED_PROVEN],
@@ -1117,12 +1188,21 @@ try {
             await settle(5);
             if (since?.length === 0) await app.act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
             else if (Array.isArray(since)) await taken(...since);
+            const word = ['recorded', 'refused'].find(w => w === since?.how);
+            if (word) {
+                // Its card asks for the facts at once, and by then the computer is gone.
+                h.facts = silent;
+                h.sendAnswer = async (tell) => { tell(word); throw new Error('cut off'); };
+                await app.giveNow(since);
+            }
             await app.computer(false);
-            if (since?.id) await app.keepAnswer(since);
-            h.facts = async () => app.byDevice({ ...FACTS, eligible: false });
+            if (since?.id && !word) await app.keepAnswer(since);
+            if (since?.how === 'elsewhere') await app.sentElsewhere(since.id);
+            if (since?.how === 'dropped') await app.dropAnswer(since.id);
+            h.facts = async () => app.byDevice({ ...FACTS, eligible: false, ...copied });
             await app.answerSaved(11);
             await settle(20);
-            check(`an older copy has it as completed and not proven, and ${what}: "${line}"`, said(el) === line, said(el));
+            check(`${copied.eligible ? 'nothing in the older copy is against it' : 'an older copy has it as not proven'}, and ${what}: "${line}"`, said(el) === line, said(el));
             if (since?.id) await app.dropAnswer(since.id);
         });
         await app.computer(true);
