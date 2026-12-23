@@ -54,7 +54,7 @@ flashcards, but their own pages describe no reviews timed so you remember what y
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
-course; the Atlas shows the whole library it sits in.
+course; the Atlas shows a library of nine.
 
 ### Discover
 
@@ -135,15 +135,21 @@ and a card not yet scheduled a day or more ahead goes as new.
 ### The atlas
 
 Every topic in your library on a map, or on a planet you can turn, placed by what it is about
-rather than which course it belongs to. Each region is a country, coloured by how much of it you
-have proven; zoom in and it opens into cities, one per topic, each with a circle that is empty,
-half full or full. Pick a course and it replays the order you finished its topics in,
+rather than which course it belongs to. Each region is a country, stronger in colour the more
+of it you have proven, in one colour or a colour per course. Zoom in and it opens into cities, one
+per topic, each with a circle: empty before you start, half full while you study, full once you
+have proven it. Pick a course and it replays the order you finished its topics in,
 and can save the replay as a video or a GIF. The list beside it opens with up to three topics to study next,
 each close in meaning to one you have finished. Drawing it takes an embedding model, a second,
 small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
 everything else works without it.
 
-![The course's topics as named territories on a planet, darker where more is proven, beside a list of regions that opens with three topics to study next.](docs/screenshots/atlas.webp)
+The clip shows nine example courses taking their own colours, then Physics replaying its 14 finished topics in order:
+
+<picture>
+  <source type="image/avif" srcset="docs/screenshots/atlas-replay.avif">
+  <img src="docs/screenshots/atlas.webp" alt="A library of nine courses as named territories on a planet, stronger in colour where more is proven, beside a list of regions that opens with three topics to study next.">
+</picture>
 
 ### Built like a course, not a chatbot
 

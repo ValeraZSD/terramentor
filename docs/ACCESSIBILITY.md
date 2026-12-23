@@ -217,7 +217,7 @@ a page that did not do the thing fails it.
 **axe in a real browser.** `tools/axe-gates.mjs` builds the app, opens it in headless Edge or
 Chrome on an invented course, and runs [axe-core](https://github.com/dequelabs/axe-core) with
 the WCAG 2.0, 2.1 and 2.2 A and AA rules plus Deque's best practices. It covers 19 screens:
-Today, Projects, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
+Today, Courses, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
 cards tab, a lesson, the course's files, the atlas, the front and back of a flashcard in review, the assistant, and the
 General, Accessibility, Learning, AI & Models and Web & research sections of Settings. Each is
 scanned in light and dark, at desktop width (1,280 px) and phone width (390 px): 76 scans. The
@@ -287,7 +287,7 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
 - `tolerant-grading-gates.mjs`: spelling slips are forgiven only when the setting is on, and
   the same way on the device and the server.
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
-  above their contrast floors in light and dark, and a project colour is darkened until white
+  above their contrast floors in light and dark, and a course colour is darkened until white
   text on it meets AA.
 - `page-pattern-gates.mjs`: a background pattern (Settings → General → Background pattern or photo)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
