@@ -11,10 +11,6 @@
   "dark": 3,
   "tiny": 1
  },
- "src/components/AiModelBadge.tsx": {
-  "raw": 6,
-  "dark": 3
- },
  "src/components/AnkiImportModal.tsx": {
   "raw": 90,
   "dark": 49,
@@ -25,13 +21,12 @@
   "dark": 3
  },
  "src/components/AssistantDrawer.tsx": {
-  "raw": 65,
-  "dark": 38,
+  "raw": 63,
+  "dark": 37,
   "tiny": 1
  },
  "src/components/AssistantProposals.tsx": {
-  "raw": 235,
-  "dark": 126,
+  "raw": 1,
   "hex": 1
  },
  "src/components/AtlasView.tsx": {
@@ -101,8 +96,8 @@
   "dark": 4
  },
  "src/components/DetailPanel.tsx": {
-  "raw": 54,
-  "dark": 32
+  "raw": 49,
+  "dark": 30
  },
  "src/components/DocumentTextDialog.tsx": {
   "raw": 12,
@@ -135,8 +130,8 @@
   "dark": 8
  },
  "src/components/GlobalFlashcardReview.tsx": {
-  "raw": 71,
-  "dark": 44,
+  "raw": 55,
+  "dark": 36,
   "hex": 1,
   "tiny": 4
  },
@@ -153,8 +148,8 @@
   "dark": 6
  },
  "src/components/Markdown.tsx": {
-  "raw": 60,
-  "dark": 31
+  "raw": 58,
+  "dark": 30
  },
  "src/components/MarkdownNotes.tsx": {
   "raw": 50,
@@ -162,8 +157,8 @@
   "tiny": 6
  },
  "src/components/MasteryGateModal.tsx": {
-  "raw": 74,
-  "dark": 43
+  "raw": 72,
+  "dark": 42
  },
  "src/components/Modal.tsx": {
   "raw": 7,
@@ -183,8 +178,7 @@
   "dark": 13
  },
  "src/components/OtherDevices.tsx": {
-  "raw": 40,
-  "dark": 21
+  "raw": 3
  },
  "src/components/PasswordAgainDialog.tsx": {
   "raw": 2,
@@ -254,21 +248,9 @@
   "dark": 35,
   "hex": 4
  },
- "src/components/SearchProvidersPanel.tsx": {
-  "raw": 41,
-  "dark": 21
- },
- "src/components/SecuritySettings.tsx": {
-  "raw": 12,
-  "dark": 11
- },
  "src/components/SelectionExplain.tsx": {
   "raw": 20,
   "dark": 13
- },
- "src/components/SettingChangeChips.tsx": {
-  "raw": 6,
-  "dark": 3
  },
  "src/components/Sidebar.tsx": {
   "raw": 36,
@@ -291,11 +273,6 @@
  "src/components/TaskDetailModal.tsx": {
   "raw": 25,
   "dark": 13
- },
- "src/components/TaskDock.tsx": {
-  "raw": 54,
-  "dark": 29,
-  "tiny": 2
  },
  "src/components/TaskFailureModal.tsx": {
   "raw": 47,
@@ -448,7 +425,7 @@
   "dark": 1
  },
  "src/components/atlas/TopicRow.tsx": {
-  "raw": 11,
+  "raw": 10,
   "dark": 5,
   "tiny": 1
  },
@@ -574,7 +551,7 @@
  },
  "src/components/drills/DrillLauncher.tsx": {
   "raw": 8,
-  "dark": 8
+  "dark": 5
  },
  "src/components/drills/DrillModal.tsx": {
   "raw": 6,
@@ -662,8 +639,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 53,
-  "dark": 33,
+  "raw": 41,
+  "dark": 23,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {
@@ -698,14 +675,14 @@
   "dark": 2
  },
  "src/components/flashcards/ratingStyles.ts": {
-  "dark": 28
+  "dark": 16
  },
  "src/components/live/MarksLayer.tsx": {
   "raw": 1,
   "hex": 2
  },
  "src/components/live/TeacherView.tsx": {
-  "raw": 91,
+  "raw": 90,
   "dark": 52
  },
  "src/components/mockExam/AddPaperDialog.tsx": {
@@ -752,134 +729,28 @@
   "raw": 4,
   "dark": 2
  },
- "src/components/settings/AISettings.tsx": {
-  "raw": 24,
-  "dark": 15
- },
- "src/components/settings/AboutSection.tsx": {
-  "raw": 6,
-  "dark": 5
- },
- "src/components/settings/AccessibilitySettings.tsx": {
-  "raw": 4,
-  "dark": 2
- },
- "src/components/settings/ActivityLogPanel.tsx": {
-  "raw": 24,
-  "dark": 12
- },
  "src/components/settings/AppIconPanel.tsx": {
-  "raw": 2,
-  "dark": 1,
   "hex": 16
  },
  "src/components/settings/AppearanceControls.tsx": {
-  "raw": 7,
-  "dark": 3,
-  "tiny": 1
+  "raw": 1
  },
  "src/components/settings/BackgroundEditor.tsx": {
   "raw": 66,
   "dark": 31,
   "hex": 1
  },
- "src/components/settings/ColourFields.tsx": {
-  "raw": 6,
-  "dark": 4
- },
- "src/components/settings/FeedSettingsPanel.tsx": {
-  "raw": 14,
-  "dark": 7
- },
- "src/components/settings/ImageDescriptionsDialog.tsx": {
-  "raw": 12,
-  "dark": 9
- },
- "src/components/settings/JobModelsSection.tsx": {
-  "raw": 20,
-  "dark": 18
- },
- "src/components/settings/LabsPanel.tsx": {
-  "raw": 6,
-  "dark": 4
- },
- "src/components/settings/LearningSettings.tsx": {
-  "raw": 30,
-  "dark": 16
- },
- "src/components/settings/LibrarySettings.tsx": {
-  "raw": 22,
-  "dark": 10
- },
- "src/components/settings/ModelJobsSection.tsx": {
-  "raw": 74,
-  "dark": 42
- },
  "src/components/settings/PageBackground.tsx": {
-  "raw": 27,
-  "dark": 13
- },
- "src/components/settings/ProvingModeCards.tsx": {
-  "raw": 8,
-  "dark": 4
- },
- "src/components/settings/RecentlyDeletedSection.tsx": {
-  "raw": 14,
-  "dark": 7
- },
- "src/components/settings/ServingEndpointsPicker.tsx": {
-  "raw": 30,
-  "dark": 16
- },
- "src/components/settings/SettingsParts.tsx": {
-  "raw": 6,
-  "dark": 6
- },
- "src/components/settings/SrsTuningPanel.tsx": {
-  "raw": 7,
-  "dark": 4
- },
- "src/components/settings/ThinkingSlider.tsx": {
-  "raw": 4,
-  "dark": 2
- },
- "src/components/settings/ThisComputerSection.tsx": {
-  "raw": 8,
-  "dark": 5
+  "raw": 5,
+  "dark": 1
  },
  "src/components/settings/VisualKindsPanel.tsx": {
-  "raw": 34,
-  "dark": 18,
+  "raw": 1,
   "hex": 3,
   "tiny": 1
  },
- "src/components/settings/WebAnswersSection.tsx": {
-  "raw": 16,
-  "dark": 9
- },
  "src/components/settings/connections/AddConnectionDialog.tsx": {
-  "raw": 14,
-  "dark": 13
- },
- "src/components/settings/connections/ConnectionsPanel.tsx": {
-  "raw": 18,
-  "dark": 12
- },
- "src/components/settings/connections/ProviderPicker.tsx": {
-  "raw": 10,
-  "dark": 5
- },
- "src/components/settings/connections/ProviderTile.tsx": {
-  "raw": 13,
-  "dark": 7
- },
- "src/components/settings/patternControls.tsx": {
-  "raw": 4,
   "dark": 3
- },
- "src/components/settings/tuningParts.tsx": {
-  "raw": 14,
-  "dark": 7
  },
  "src/components/studyTime/StudyTime.tsx": {
   "hex": 1
@@ -907,8 +778,8 @@
   "dark": 7
  },
  "src/components/update/UpdateDialog.tsx": {
-  "raw": 16,
-  "dark": 10
+  "raw": 14,
+  "dark": 8
  },
  "src/components/update/UpdateHoverCard.tsx": {
   "raw": 2,
@@ -931,8 +802,8 @@
   "dark": 2
  },
  "src/components/visuals/VisualBlock.tsx": {
-  "raw": 64,
-  "dark": 35,
+  "raw": 60,
+  "dark": 33,
   "tiny": 2
  },
  "src/components/visuals/chartTitle.ts": {
@@ -981,8 +852,8 @@
   "dark": 4
  },
  "src/components/welcome/WelcomeFlow.tsx": {
-  "raw": 46,
-  "dark": 24
+  "raw": 18,
+  "dark": 10
  },
  "src/store.ts": {
   "hex": 6

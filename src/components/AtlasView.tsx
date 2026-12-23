@@ -8,12 +8,14 @@ import RegionList from './atlas/RegionList';
 import StudyNext from './atlas/StudyNext';
 import BridgeList from './atlas/BridgeList';
 import CourseList from './atlas/CourseList';
+import TopicMark from './atlas/TopicMark';
 import TracePanel from './atlas/TracePanel';
 import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
-import { ColourSurface, courseHues, courseSwatches, globeRamp } from './atlas/atlasColors';
+import { accentHue, courseFill, courseHues } from './atlas/atlasColors';
+import { courseSwatches, keySteps } from './atlas/cityLook';
 import { SegmentedControl } from './ui/SegmentedControl';
 import { Button } from './ui/Button';
 import { TextInput } from './ui/Field';
@@ -85,18 +87,13 @@ let lastAtlas: AtlasData | null = null;
 const SHEET_BELOW_REM = 44;
 
 /**
- * What the phone's sheet keeps clear for the floating task dock: its published
- * height (`--task-dock-h`, 0px when it is not shown) and the 0.75rem it stands
- * off the bottom edge, which `min` counts only while the dock is there.
+ * What the sheet keeps clear for the floating task card, where a narrow atlas
+ * sits in a wider window (beside the assistant, a phone on its side): its
+ * published height (`--task-dock-h`, 0px when it is not shown, and on
+ * a phone, where the task bar is a row of the page) and the 0.75rem it stands
+ * off the bottom edge, which `min` counts only while the card is there.
  */
 const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';
-
-/**
- * Which ladder the index's swatches and bars are painted in. Both surfaces are
- * the planet (the Map is it unrolled), so land stands on sea on both and both
- * paint Terra's ladder; the index has to show the colours the map uses.
- */
-const colourSurface: ColourSurface = 'globe';
 
 /**
  * Measures the box it draws and hands its children the answer.
@@ -191,7 +188,7 @@ export default function AtlasView() {
     const dark = isDarkTheme(theme);
     // Not read here: handed to the canvas so its palette memo re-resolves when
     // the surfaces change. See `GlobeMap`'s prop doc.
-    const themeTint = useStore(s => s.themeTint);
+    const themeTint = useStore(s => s.pageTint);
     // The two dials the replay's arithmetic takes, rebuilt only when they move:
     // the surfaces hold it in a ref that is read every frame, and the clock
     // schedules on it, so a new object each render would rearm the timeout.
@@ -261,6 +258,13 @@ export default function AtlasView() {
     // is unsupported for arbitrary elements on iOS Safari, so on the phone this
     // is meant for it would silently do nothing.
     const [fullscreen, setFullscreen] = useState(false);
+    // Told to the bars around the page, which the map then covers. Only while
+    // there is a map: the empty page in its place has no way out of full screen.
+    const mapCovers = fullscreen && !!data?.available;
+    useEffect(() => {
+        useStore.setState({ mapFullscreen: mapCovers });
+        return () => useStore.setState({ mapFullscreen: false });
+    }, [mapCovers]);
     // Which course is being traced, and how far along its journey the replay
     // has got. `journeyStep === null` means the whole path is drawn, which is
     // the resting state — the replay is a way of watching a path that is
@@ -307,22 +311,6 @@ export default function AtlasView() {
 
     const q = query.trim().toLowerCase();
 
-    // Filtering is on the whole library, so a search matches a topic buried in a
-    // region whose name says nothing about it — which is most of them.
-    const regions = useMemo(() => {
-        if (!data) return [];
-        if (!q) return data.regions;
-        return data.regions
-            .map(r => {
-                const hitsLabel = r.label.toLowerCase().includes(q);
-                const topics = r.topics.filter(t =>
-                    t.title.toLowerCase().includes(q) || t.projectName.toLowerCase().includes(q));
-                if (!hitsLabel && topics.length === 0) return null;
-                return hitsLabel ? r : { ...r, topics };
-            })
-            .filter((r): r is NonNullable<typeof r> => r !== null);
-    }, [data, q]);
-
     // The map keeps every region drawn and highlights the hits instead of
     // filtering: a map that deletes everything you didn't search for stops
     // being a map, and "where is this in the library" is the question.
@@ -339,6 +327,13 @@ export default function AtlasView() {
         }
         return ids;
     }, [data, q]);
+
+    // The index lists the regions a search found something in: on the whole
+    // library, so it finds a topic buried in a region whose name says nothing
+    // about it, which is most of them.
+    const regions = useMemo(
+        () => (data?.regions ?? []).filter(r => !matches || r.topics.some(t => matches.has(t.id))),
+        [data, matches]);
 
     // ---- tracing a course ----------------------------------------------------
     // Derived from the drawn regions, not fetched: the map already holds
@@ -450,8 +445,8 @@ export default function AtlasView() {
         }
         return courseSwatches(
             [...byId.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
-            hues, dark, colourSurface);
-    }, [data, hues, dark, colorMode]);
+            hues, accentColor, dark);
+    }, [data, hues, accentColor, dark, colorMode]);
 
     const selectFromList = (id: number | null) => {
         setSelectedId(id);
@@ -669,7 +664,7 @@ export default function AtlasView() {
                         variant="primary"
                         // Straight to the field, opened and flashed — not to
                         // whichever Settings tab was last open.
-                        onClick={() => navigate('/settings#ai/embeddings')}
+                        onClick={() => navigate('/settings#jobs/embeddings')}
                         icon={<SettingsIcon className="w-4 h-4" aria-hidden="true" />}
                     >
                         {tr("Set it up in Settings")}
@@ -684,9 +679,8 @@ export default function AtlasView() {
 
     if (!data) return null;
     const { stats } = data;
-    // The ladder the map paints in the app's colour — the progress bar is drawn
-    // in it, which makes the bar the map's key without a legend of its own.
-    const steps = globeRamp(accentColor, dark);
+    // The bar is drawn in the app's colour, not started to proven.
+    const bar = (rung: number) => courseFill(accentHue(accentColor), rung, dark);
     const total = stats.proven + stats.learning + stats.untouched;
     const share = (n: number) => (total > 0 ? `${(n / total) * 100}%` : '0%');
 
@@ -774,31 +768,32 @@ export default function AtlasView() {
         />
     );
 
-    // How much of the library is proven: one line and one bar, the bar in the
-    // map's own ladder (proven at the top rung, in progress mid-way, the rest
-    // the bottom rung). The line is the information; the bar is its picture,
-    // so a screen reader reads the line once and skips the bar.
+    // How much of the library is proven: one line and one bar. The line is the
+    // information, each number beside the circle its topics wear on the map;
+    // the bar is its picture, so a screen reader reads the line and skips it.
     const progress = (
         <div className="space-y-1.5">
-            <p className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
-                {tr("{{proven}} proven · {{learning}} in progress · {{untouched}} not started", {
-                    proven: num(stats.proven), learning: num(stats.learning), untouched: num(stats.untouched),
-                })}
+            <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                {([['completed', tr("{{proven}} proven", { proven: num(stats.proven) })],
+                    ['in_progress', tr("{{learning}} in progress", { learning: num(stats.learning) })],
+                    ['not_started', tr("{{untouched}} not started", { untouched: num(stats.untouched) })]] as const).map(([status, words]) => (
+                    <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap"><TopicMark status={status} />{words}</span>
+                ))}
             </p>
             <div
                 aria-hidden="true"
                 className="flex h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10"
-                style={{ background: steps[0] }}
+                style={{ background: bar(0) }}
             >
-                <span style={{ width: share(stats.proven), background: steps[4] }} />
-                <span style={{ width: share(stats.learning), background: steps[2] }} />
+                <span style={{ width: share(stats.proven), background: bar(4) }} />
+                <span style={{ width: share(stats.learning), background: bar(2) }} />
             </div>
         </div>
     );
 
     // What the colours on the map mean, in one line, under the switch that
-    // changes them. In the app's colour that is the ladder itself, from none of
-    // a region proven to all of it. In course colour the hue is the course and
+    // changes them. In the app's colour that is a country's own five colours,
+    // from none of it proven to all of it. In course colour the hue is the course and
     // the strength of it is still how much is proven ("stronger", not "deeper":
     // on a dark page a proven region is the BRIGHTER one); which course is which is the
     // Courses tab directly under this line, each course beside its own ladder,
@@ -809,7 +804,7 @@ export default function AtlasView() {
             {colorMode === 'mastery' ? (<>
                 <span className="shrink-0">{tr("None proven")}</span>
                 <span aria-hidden="true" className="flex flex-1 max-w-[9rem] h-2 rounded-full overflow-hidden ring-1 ring-black/5 dark:ring-white/10">
-                    {steps.map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
+                    {keySteps(undefined, 'mastery', accentColor, dark).map((c, i) => <span key={i} className="flex-1" style={{ background: c }} />)}
                 </span>
                 <span className="shrink-0">{tr("All proven")}</span>
             </>) : (<>
@@ -867,13 +862,13 @@ export default function AtlasView() {
                     {!query.trim() && <StudyNext next={data.next} regions={data.regions} />}
                     <RegionList
                         regions={regions}
+                        matches={matches}
                         selectedId={selectedId}
                         onSelect={selectFromList}
                         dark={dark}
                         accent={accentColor}
                         colorMode={colorMode}
                         hues={hues}
-                        surface={colourSurface}
                         onRename={renameRegion}
                         onResetName={resetRegionName}
                     />
@@ -1047,15 +1042,17 @@ export default function AtlasView() {
             key="stage"
             aria-label={tr("Topic map")}
             // Full screen lifts the map out of the page entirely. Below the
-            // TaskDock's z-40 on purpose: a background generation must stay
-            // visible and clickable rather than being buried by the thing the
-            // learner is looking at.
+            // TaskDock's z-40 on purpose: the floating card of a background
+            // generation must stay visible and clickable rather than being
+            // buried by the thing the learner is looking at. On a phone the
+            // task bar is a row of the page, which full screen covers whole.
             // On a phone the map keeps a floor of its own: the sheet gives
             // way first, so at 160% scale held sideways there is still a map.
             // Full screen on a phone it pads clear of the status bar and the
-            // home indicator, on the map's own colour.
+            // home indicator, on the map's own colour. A docked assistant keeps
+            // its strip of the screen (`--assistant-w`, 0px with none docked).
             className={fullscreen ? 'fixed inset-0 z-30 safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex-1 min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
-            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)' } : undefined}
+            style={fullscreen ? { paddingBottom: 'var(--safe-bottom)', insetInlineEnd: 'var(--assistant-w, 0px)' } : undefined}
         >
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the

@@ -1,4 +1,4 @@
-import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX } from 'lucide-react';
+import { Globe, FolderSearch, Gauge, Loader2, Check, X, Search, Files, FileText, BookOpen, MessagesSquare, Calculator, ListX, Images, ScanSearch, SlidersHorizontal } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import type { AiAction } from '../types';
@@ -35,13 +35,17 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     read_document: FileText,
     read_topic: BookOpen,
     find_in_chats: MessagesSquare,
+    find_photos: Images,
+    mark_photo: ScanSearch,
     // Not `History`: that clock is the drawer header's chat-list button.
     past_mistakes: ListX,
     calculate_exact: Calculator,
+    find_setting: SlidersHorizontal,
+    read_settings: SlidersHorizontal,
 };
 
 /** Tools whose single result is the thing named on the row, never "1 result". */
-const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact']);
+const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact', 'read_settings']);
 
 export default function AiActions({ actions, className = '', compact = false }: {
     actions: AiAction[] | null | undefined;
@@ -57,6 +61,11 @@ export default function AiActions({ actions, className = '', compact = false }: 
     return (
         <ul className={`space-y-1 ${className}`}>
             {actions.map((a, i) => {
+                // "4 found", not "4 photos": the answer places only the ones
+                // that fit, so "4 photos" over one shown photo reads as three lost.
+                // A plain value, so the key stays one string with no plural forms.
+                const photosFound = (n: number) => tr("{{photos}} found", { photos: num(n) });
+                const partsMarked = (n: number) => tr("{{marks}} marked", { marks: num(n) });
                 const Icon = TOOL_ICON[a.tool] ?? Search;
                 const running = a.state === 'running';
                 // A lookup that could not run (an engine that refused, a tool
@@ -70,6 +79,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const verb = a.tool === 'search_web' ? tr("Searched the web")
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
+                    : a.tool === 'find_photos' ? tr("Looked for photos of")
+                    : a.tool === 'mark_photo' ? tr("Looked on the photo for")
                         // A label, not a verb: "Read the state of" before a
                         // quoted name has an English word order.
                         : a.tool === 'project_state' ? tr("Course state")
@@ -78,6 +89,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
                                     : a.tool === 'read_topic' ? tr("Read the topic")
                                         : a.tool === 'past_mistakes' ? tr("Looked through your past answers")
                                             : a.tool === 'calculate_exact' ? tr("Calculated")
+                                            : a.tool === 'find_setting' ? tr("Looked for a setting")
+                                            : a.tool === 'read_settings' ? tr("Read the settings")
                                                 : a.tool;
                 // A read or a project has one answer, not "1 result": the row
                 // names the thing it read, and says so only when there was none.
@@ -92,10 +105,12 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 const outcome = running ? ''
                     : failed ? tr("failed")
                     : typeof a.count !== 'number' ? ''
-                    : a.count === 0 ? tr("nothing")
+                    : a.count === 0 ? (a.tool === 'mark_photo' ? tr("not marked") : tr("nothing"))
                         : oneThing ? partText
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
+                                : a.tool === 'find_photos' ? photosFound(a.count)
+                                : a.tool === 'mark_photo' ? (/[;\uff1b\n]/.test(a.arg) ? partsMarked(a.count) : '')
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,
@@ -107,7 +122,10 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     : failed
                         ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
-                const quoted = a.label || a.arg;
+                // read_settings is asked by id ("text-size, theme"): the row waits
+                // for the names the lookup sends back, and never shows the ids.
+                // mark_photo is asked "photo | parts": only the parts are words for the learner.
+                const quoted = a.label || (a.tool === 'read_settings' ? '' : a.tool === 'mark_photo' ? a.arg.slice(a.arg.indexOf('|') + 1).trim() : a.arg);
                 return (
                     <li
                         key={`${a.tool}:${a.arg}:${i}`}
@@ -117,17 +135,17 @@ export default function AiActions({ actions, className = '', compact = false }: 
                         <span className="min-w-0 break-words">
                             <span className="text-slate-600 dark:text-slate-300">{verb}</span>
                             {' '}
-                            {/* The dot and the count with its word wrap as one
-                                (never "· 7" ending a line and "wrong answers"
-                                starting the next), and the mark wraps with
-                                whatever ends the row, never alone. */}
+                            {/* The count and its word wrap as one (never "7"
+                                ending a line and "wrong answers" starting the
+                                next), and the mark wraps with whatever ends the
+                                row, never alone. A colon, which stays with the
+                                name: a dot between them began the next line. */}
                             {outcome ? (
                                 <>
-                                    <span className="text-slate-500 dark:text-slate-400">“{quoted}”</span>
-                                    {' '}
-                                    <span className="whitespace-nowrap">· {outcome}{mark}</span>
+                                    {quoted ? <><span className="text-slate-500 dark:text-slate-400">“{quoted}”:</span>{' '}</> : '· '}
+                                    <span className="whitespace-nowrap">{outcome}{mark}</span>
                                 </>
-                            ) : (
+                            ) : !quoted ? mark : (
                                 <span className="text-slate-500 dark:text-slate-400">
                                     “{quoted}<span className="whitespace-nowrap">”{mark}</span>
                                 </span>
@@ -159,10 +177,18 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });
+            case 'find_photos':
+                return tr("looked for photos {{count}} times", { count });
+            case 'mark_photo':
+                return tr("looked for parts on a photo {{count}} times", { count });
             case 'past_mistakes':
                 return tr("looked through your past answers {{count}} times", { count });
             case 'calculate_exact':
                 return tr("calculated {{count}} times", { count });
+            case 'find_setting':
+                return tr("looked for a setting {{count}} times", { count });
+            case 'read_settings':
+                return tr("read the settings {{count}} times", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })

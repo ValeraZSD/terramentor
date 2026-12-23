@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Check, Copy, Power } from 'lucide-react';
 import { useDesktop } from '../../hooks/useDesktop';
@@ -41,12 +42,13 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                     {/* The intro paragraph that stood here said what the two
                         rows under it already say. */}
                     <h2 className={GROUP_CAPTION}>{tr("This computer")}</h2>
-                    <div className="mb-6 bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/60">
+                    <div className="mb-6 bg-surface rounded-xl shadow-sm divide-y divide-hairline">
                         {/* Every row is a `SettingRow`: its control beside the
                             name while the row has room, under it when it has
                             not. They stacked below `sm:`, a viewport width,
                             which put a phone's every switch under its text. */}
                         <SettingRow
+                            id={settingTargetId('your-data')}
                             label={tr("Your data")}
                             alignTop
                             detail={<>
@@ -59,7 +61,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                 </p>
                                 <Explain summary={tr("Show the full path")} className="mt-1">
                                     <div className="flex flex-wrap items-center gap-2">
-                                        <code className="text-xs break-all font-mono text-slate-500 dark:text-slate-400">{desktop.dataDir}</code>
+                                        <code className="text-xs break-all font-mono text-muted">{desktop.dataDir}</code>
                                         <Button
                                             size="sm"
                                             onClick={async () => {
@@ -71,7 +73,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                                 setTimeout(() => setCopiedPath(false), 1500);
                                             }}
                                             icon={copiedPath
-                                                ? <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                                ? <Check className="w-3.5 h-3.5 text-success" aria-hidden="true" />
                                                 : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
                                         >
                                             {copiedPath ? tr("Copied") : tr("Copy path")}
@@ -109,7 +111,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                                 : tr("Whether the app keeps serving when you close it, starts with the computer, and how to stop it for good.")}
                             flushBody
                         >
-                            <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                            <div className="divide-y divide-hairline">
                         {/* KEEP RUNNING — a row only where it is a CHOICE. Under a
                             tray icon it is not one: the icon IS the app's presence,
                             so the server outliving its window is what makes the icon
@@ -122,6 +124,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             summary, where a statement belongs. */}
                         {!desktop.trayHosted && (
                             <SettingRow
+                                id={settingTargetId('keep-running')}
                                 label={tr("Keep running in the background")}
                                 detail={tr("Off: closing the last window stops the app. On: it keeps serving — for your phone, or to open the window again instantly — until you quit it here.")}
                                 control={
@@ -146,6 +149,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             nothing is worse than no switch. */}
                         {desktop.canStartAtLogin && (
                             <SettingRow
+                                id={settingTargetId('autostart')}
                                 label={tr("Start when I sign in")}
                                 // Only point at "keep running" where the reader
                                 // can see it. Behind a tray icon that row is not
@@ -200,6 +204,7 @@ export default function ThisComputerSection({ active, onQuit }: { active: boolea
                             next start, because a window cannot be maximised from
                             inside the page it is showing. */}
                         <SettingRow
+                            id={settingTargetId('window-mode')}
                             label={tr("How the window opens")}
                             detail={tr("Takes effect the next time the app starts — a window cannot resize itself once it is open.")}
                             fill

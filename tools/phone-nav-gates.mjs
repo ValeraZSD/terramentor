@@ -66,14 +66,36 @@ check('the phone header keeps the update\'s watcher without its button (progress
 check('the top bar keeps its tabs off a phone only (no places twice)',
     layout.split('shownTabs.map').length === 2 && layout.indexOf(') : (<>') > layout.indexOf('{phoneNav ? (')
     && layout.indexOf('shownTabs.map') > layout.indexOf(') : (<>'));
+{
+    // The full-screen map lies over everything around the page: the header, the
+    // notices under it, and on a phone the task row and the places (each
+    // checked where it is drawn).
+    const atlas = read('src/components/AtlasView.tsx');
+    check('the atlas says when its map covers the page, only with a map drawn, and takes it back on leaving',
+        /mapCovers = fullscreen && !!data\?\.available;/.test(atlas)
+        && /setState\(\{ mapFullscreen: mapCovers \}\);\s*return \(\) => useStore\.setState\(\{ mapFullscreen: false \}\);\s*\}, \[mapCovers\]\)/.test(atlas));
+    const notices = /<div className="contents" data-page-notices="" inert=\{mapFullscreen\}>([\s\S]*?)<\/div>/.exec(layout)?.[1] ?? '';
+    check('the header and every notice under it take no Tab press then',
+        /<header ref=\{headerRef\} inert=\{mapFullscreen\}/.test(layout)
+        && ['ExposedBanner', 'UpdateNotice', 'AppPlacementNotice', 'HomeScreenTip'].every(n => notices.includes(`<${n} />`)), notices.trim().slice(0, 120));
+}
 check('the bar is in the page flow, never laid over it',
     barSource !== '' && !/\bfixed\b/.test(barSource.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '')));
 check('the page under the bar leaves the bottom safe area to the bar (main pads it only off a phone)',
     /phoneNav && !examFocus \? '' : 'safe-pb-0'/.test(layout));
-check('the task dock stands on the bar (bottom counts --phone-nav-h)',
-    /var\(--phone-nav-h, 0px\)/.test(dock));
-check('a bottom sheet menu stands on the bar too (Popover counts --phone-nav-h)',
-    /max\(var\(--safe-bottom\), var\(--phone-nav-h, 0px\)\)/.test(read('src/components/ui/Popover.tsx')));
+check('on a phone the task bar is a row of the page between main and the places, not laid over either',
+    /<\/main>[\s\S]*?<TaskDock \/>[\s\S]*?<PhoneNavBar \/>/.test(layout) && layout.split('<TaskDock />').length === 2
+    && /className=\{phone\s[\s\S]*?overTopic \? 'fixed inset-x-0 bottom-0[^']*' : 'relative'/.test(dock));
+// An open topic fills a phone's screen, so there the bar stands at its foot
+// and the topic ends above it: neither hides the other. The topic is stacked
+// over the bar at rest, so a dialog opened inside it covers the bar, and under
+// the bar's open list.
+check('...and over an open topic it is at the foot of the screen, with the topic ending above it',
+    /const overTopic = useTopicOverPage\(\);/.test(dock)
+    && /fixed inset-0 z-\[41\] safe-p-0[^>]*?bottom: 'var\(--phone-task-h, 0px\)'/.test(workspace)
+    && /expanded \? 'z-\[42\]'/.test(dock));
+check('a bottom sheet menu stands on the bar and on the task row above it (Popover counts both)',
+    /max\(var\(--safe-bottom\), (?:calc\()?var\(--phone-nav-h, 0px\) \+ var\(--phone-task-h, 0px\)\)?\)/.test(read('src/components/ui/Popover.tsx')));
 check('a course on a phone has one row of views (the wide bar hides)',
     /examFocus \|\| phoneNav \?/.test(workspace) && /phoneNav && !examFocus && \(/.test(workspace));
 
@@ -118,7 +140,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     const dom = new JSDOM('<!doctype html><html><head></head><body><input id="field"><button id="plain">x</button><div id="root"></div></body></html>',
         { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
     const w = dom.window;
-    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : /pointer: fine/.test(q) ? pointer : false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+    w.matchMedia = (q) => ({ matches: /hover: hover/.test(q) ? hover : /pointer: fine/.test(q) ? pointer : /min-width: 640px/.test(q), addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
     // jsdom lays nothing out: the bar is 64px tall here.
     Object.defineProperty(w.HTMLElement.prototype, 'offsetHeight', { configurable: true, get() { return this.matches?.('[data-phone-nav]') ? 64 : 0; } });
@@ -321,6 +343,15 @@ section('Out of the way of typing');
     check('...and gives its height back (0px), so the dock drops to the edge', p.navH() === '0px', p.navH());
     await p.act(async () => { p.w.document.getElementById('plain').focus(); await settle(); await new Promise(r => setTimeout(r, 5)); await settle(); });
     check('focus on a button brings it back', p.nav() !== null);
+    const before = { view: p.useStore.getState().view, selectedNodeId: p.useStore.getState().selectedNodeId };
+    await p.act(async () => { p.useStore.setState({ view: 'workspace', selectedNodeId: 9 }); await settle(); });
+    check('under an open topic it asks for no room (a menu there stands on the screen\'s edge)', p.navH() === '0px', p.navH());
+    await p.act(async () => { p.useStore.setState(before); await settle(); });
+    check('...and asks for it again once the topic closes', p.navH() === '64px', p.navH());
+    await p.act(async () => { p.useStore.setState({ mapFullscreen: true }); await settle(); });
+    check('under the full-screen map it takes no Tab press', p.nav()?.hasAttribute('inert') === true);
+    await p.act(async () => { p.useStore.setState({ mapFullscreen: false }); await settle(); });
+    check('...and does again after', p.nav()?.hasAttribute('inert') === false);
 }
 {
     const p = page({ keyboard: false });
@@ -393,6 +424,8 @@ section('What floats at the foot keeps clear of the bar');
     root.style.setProperty('--safe-bottom', '20px');
     const withSafe = p.touchBottomKeep();
     check('...less the bottom safe area the bar pads, which the bounds already leave out', withSafe - without === 44, `${withSafe} vs ${without}`);
+    root.style.setProperty('--phone-task-h', '56px');
+    check('...and the row of background tasks standing on the bar', p.touchBottomKeep() - withSafe === 56, `${p.touchBottomKeep()} vs ${withSafe}`);
 }
 
 section('An update waiting');

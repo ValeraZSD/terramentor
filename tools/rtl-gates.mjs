@@ -80,6 +80,8 @@ const STAYS = {
     // Playback glyphs keep the direction of the tape in every language, as
     // Play does (the convention of Material and Apple's guidelines).
     SkipForward: 'a playback glyph', SkipBack: 'a playback glyph', FastForward: 'a playback glyph', Rewind: 'a playback glyph',
+    // The mark on the Enter key itself, which Arabic and Persian keyboards print the same way.
+    CornerDownLeft: 'the Enter key',
 };
 const SIDEWAYS = /Left|Right|Chevron|Arrow|Undo|Redo|Send|LogIn|LogOut|Reply|Forward|Corner|ListTree|Indent|Outdent/;
 
@@ -331,7 +333,7 @@ for (const [file, why, pattern, times] of [
     // a 200px column. `anywhere` lets it break, and only when it cannot fit.
     const card = code(readFileSync(path.join(ROOT, 'src/components/CardFace.tsx'), 'utf8'));
     ok('a flashcard\'s question, answer and context lines break a word wider than the card',
-        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/max-w-lg \$\{wrap\}/g) ?? []).length === 3);
+        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/(?:max-w-lg|\$\{width\}) \$\{wrap\}/g) ?? []).length === 3);
 }
 
 // The direction of a piece of course text is the script most of its words

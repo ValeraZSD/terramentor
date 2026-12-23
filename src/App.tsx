@@ -17,8 +17,10 @@ import FeedScreen from './components/feed/FeedScreen';
 import UpdatePrompt from './components/UpdatePrompt';
 import { useDesktop } from './hooks/useDesktop';
 import { useUpdateStatusRefresh } from './hooks/useUpdateStatusRefresh';
+import { useSyncWatch } from './hooks/useSyncState';
 import { k } from './i18n';
 import { isOpenRouterReturn } from './utils/openRouterConnect';
+import { isSyncConnectPage } from './utils/syncConnectPage';
 import { isSaveShortcut, saveFocusedField } from './utils/escapeKey';
 
 // Every route except the feed is loaded when it is first opened.
@@ -46,6 +48,7 @@ const importTeacher = () => import('./components/live/TeacherView');
 // Seen once per library, so it is not in the entry chunk either.
 const importWelcome = () => import('./components/welcome/WelcomeFlow');
 const importOpenRouterReturn = () => import('./components/welcome/OpenRouterReturn');
+const importSyncConnectPage = () => import('./components/SyncConnectPage');
 
 // The screen the app was opened on starts downloading with the app itself,
 // beside the sign-in and settings reads, rather than after them.
@@ -61,7 +64,7 @@ preloadOpeningRoute(window.location.pathname);
 /** Deliberately blank rather than a spinner: a chunk off the local disk arrives
  *  in a few milliseconds, and a spinner that flashes for one frame reads as the
  *  app stuttering. The header and rail are already painted around it. */
-const RouteFallback = () => <div className="h-full" aria-busy="true" />;
+const RouteFallback = () => <div className="h-full" aria-busy="true" data-code-loading />;
 
 /** A course's Timeline and Calendar tabs are gone; an old link or bookmark to
  *  either opens that course's Dashboard, with the same topic open if it named one. */
@@ -94,6 +97,11 @@ export default function App() {
 
     // An update the server's automatic check finds after the page loaded.
     useUpdateStatusRefresh(authChecked && (!authEnabled || authenticated));
+
+    // Sync with an account: its state, read for the Settings section, the
+    // window's focus told to the computer, and the screens read again when a
+    // round brought changes (hooks/useSyncState.ts). Past the lock screen only.
+    useSyncWatch(authChecked && (!authEnabled || authenticated));
 
     useEffect(() => {
         // A 401 on any protected request flips us to the locked screen.
@@ -146,9 +154,9 @@ export default function App() {
     const welcomeWaits = welcome === 'needed' && arrivedByCourseLink();
     // A course link the app was opened with is offered on Projects, where the
     // New course dialog lives; it waits through a lock screen.
-    const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn();
+    const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn() && !isSyncConnectPage();
     // On the entry's key, not the path: the welcome's last step navigates
-    // right after this one, and the two can land in one render with the path
+    // as it ends, and the two can land in one render with the path
     // back where it was, which would not run this again. A link opened in this
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();
@@ -180,6 +188,9 @@ export default function App() {
     // Back from openrouter.ai with a code — before anything else, whichever
     // screen started it (utils/openRouterConnect.ts).
     if (isOpenRouterReturn()) return <RouteChunk name={k("Connect OpenRouter")} load={importOpenRouterReturn} />;
+    // A computer connecting to this library opened its page here: it is about
+    // that computer, whatever this library's own welcome still has to ask.
+    if (isSyncConnectPage()) return <><RouteChunk name={k("Connect this computer")} load={importSyncConnectPage} /><PasswordAgainDialog /></>;
     // A new library is set up before the app is shown; until the settings say
     // which it is, nothing is drawn rather than the wrong one (store `welcome`).
     if (welcome === 'unknown') return null;

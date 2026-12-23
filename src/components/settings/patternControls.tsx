@@ -6,21 +6,25 @@ import type { PatternColour } from '../../utils/pagePattern';
 /** The pieces Settings → Background and its design editor share: a slider
  *  line and a colour switch's chip, one shape on both screens. */
 
-export const LABEL = 'shrink-0 text-sm text-slate-700 dark:text-slate-200';
+export const LABEL = 'shrink-0 text-sm text-normal';
 
 /** One slider line: its name, the track, the number and a way back to the
  *  default, the same on every line so their tracks share both ends. The number
  *  is the slider's own (0 to 100), with `unit` after it where one means
- *  something (degrees). */
-export function SliderLine({ stacked, name, label, min, max, step, value, fallback, onChange, resetLabel, unit = '', glide = true }: {
+ *  something (degrees). Its box is as wide as the longest number the line can
+ *  show and no wider, so it reads as the track's; `room` is that length for a
+ *  group whose lines differ, or their tracks would end in different places. */
+export function SliderLine({ stacked, name, label, min, max, step, value, fallback, onChange, resetLabel, unit = '', room, glide = true }: {
     stacked: boolean; name: string; label: string; min: number; max: number; step: number;
-    value: number; fallback: number; onChange: (v: number) => void; resetLabel: string; unit?: string; glide?: boolean;
+    value: number; fallback: number; onChange: (v: number) => void; resetLabel: string; unit?: string; room?: number; glide?: boolean;
 }) {
     const said = `${value}${unit}`;
+    const chars = room ?? Math.max(...[min, max].map(n => `${n}${unit}`.length));
     return (
         <div className={stacked ? 'space-y-1' : 'contents'}>
             <span aria-hidden="true" className={LABEL}>{name}</span>
-            <div className="flex items-center gap-3 min-w-0">
+            {/* With large text the number and the reset go under the track. */}
+            <div className="flex flex-wrap items-center gap-3 min-w-0">
                 <Slider
                     min={min} max={max} step={step} value={value}
                     // The thumb and the page behind slide with the hand; the
@@ -31,14 +35,16 @@ export function SliderLine({ stacked, name, label, min, max, step, value, fallba
                     valueText={said}
                     className="flex-1 min-w-[6rem]"
                 />
-                <span aria-hidden="true" className="shrink-0 w-[3.25rem] text-end text-sm tabular-nums text-slate-700 dark:text-slate-200">{said}</span>
-                <IconButton
-                    variant="neutral"
-                    onClick={() => onChange(fallback)}
-                    disabled={value === fallback}
-                    label={resetLabel}
-                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                />
+                <span className="ms-auto flex shrink-0 items-center gap-3">
+                    <span aria-hidden="true" data-slider-value="" style={{ width: `${chars}ch` }} className="shrink-0 text-end text-sm tabular-nums text-normal">{said}</span>
+                    <IconButton
+                        variant="neutral"
+                        onClick={() => onChange(fallback)}
+                        disabled={value === fallback}
+                        label={resetLabel}
+                        icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+                    />
+                </span>
             </div>
         </div>
     );
@@ -51,7 +57,7 @@ export function Chip({ label, paint }: { label: string; paint: string | CornerLa
         <span className="inline-flex items-center gap-2">
             <span
                 aria-hidden="true"
-                className="relative w-4 h-4 rounded shrink-0 overflow-hidden shadow-[inset_0_0_0_1px_rgb(0_0_0/0.35)] dark:shadow-[inset_0_0_0_1px_rgb(255_255_255/0.4)]"
+                className="relative w-4 h-4 rounded shrink-0 overflow-hidden ring-1 ring-inset ring-strong"
                 style={{ background: typeof paint === 'string' ? paint : paint.bottom }}
             >
                 {typeof paint !== 'string' && <TopLayer paint={paint.top} />}

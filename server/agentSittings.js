@@ -36,7 +36,7 @@ import { ambiguousProjectText, findProject } from './projectState.js';
 import { writeCard } from './cardWrite.js';
 import { noTopicText, topicFor } from './agentReads.js';
 import {
-    computeNextInterval, computeSrsUpdate, configureSrs, formatInterval, requeueAt, srsSnapshot,
+    computeNextInterval, computeSrsUpdate, configureSrs, plainStep, requeueAt, srsSnapshot,
 } from '../src/utils/srs.ts';
 import { stripCardMarkup } from '../src/utils/cardText.ts';
 
@@ -439,12 +439,22 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
 `)).get(id);
 
 /**
+ * An interval as `{ unit, n }`, which the view says in the learner's language,
+ * and as plain words: a view of another version of the app prints those as they are.
+ */
+function gapBothWays(days) {
+    const gap = plainStep(days);
+    return { gap, words: `${gap.n} ${gap.n === 1 ? gap.unit.slice(0, -1) : gap.unit}` };
+}
+
+/**
  * Session counts; `undoable` is the presentationId `reviewUndo` wants, or null
- * when none.
+ * when none. `reviewed` is how far the session is; a card deleted on the way is
+ * behind the learner but was not reviewed, so what is said counts `finished`.
  */
 function reviewCounts(s) {
     return {
-        total: s.queue.length, reviewed: s.reviewed.size, comingBack: s.pending.size, rated: s.ratedCount,
+        total: s.queue.length, reviewed: s.reviewed.size, finished: s.reviewed.size - s.gone.size, comingBack: s.pending.size, rated: s.ratedCount,
         undoable: s.undo.length ? s.undo[s.undo.length - 1].presentationId : null,
     };
 }
@@ -495,7 +505,7 @@ export function startReview({ project = '' }) {
         return { token: null, ...where, text: `No cards are due in ${scope ? `"${scope.name}"` : 'any active project'} right now.` };
     }
     const token = open({
-        kind: 'review', ...where, queue, reviewed: new Set(), pending: new Map(),
+        kind: 'review', ...where, queue, reviewed: new Set(), gone: new Set(), pending: new Map(),
         current: null, undo: [], undone: new Map(), rated: new Map(), ratedCount: 0,
     });
     const s = sittings.get(token);
@@ -519,15 +529,17 @@ export function reviewNext(token, { anyway = false } = {}) {
         if (card) return { kind: 'review', ...reviewCounts(s), card: cardFront(card, s.current.presentationId), revealed: s.current.revealed };
         // Deleted since the session opened: it is not owed any more.
         s.reviewed.add(s.current.idx);
+        s.gone.add(s.current.idx);
         s.pending.delete(s.current.idx);
         const idx = nextIndex(s, now, anyway === true);
         s.current = idx === null ? null : { idx, presentationId: newAttemptId(), revealed: false };
     }
     let soonest = null;
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
+    const wait = soonest === null ? null : gapBothWays(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440);
     return {
         kind: 'review', ...reviewCounts(s), done: true,
-        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: formatInterval(Math.max(0, soonest - now) / 86_400_000) } } : {}),
+        ...(wait ? { waiting: { count: s.pending.size, readyIn: `in ${wait.words}`, readyInGap: wait.gap } } : {}),
     };
 }
 
@@ -540,7 +552,7 @@ function currentCard(s, presentationId) {
     return card;
 }
 
-/** The answer side, and what each rating would schedule (the hint under each button). */
+/** The answer side, and what each rating would schedule. */
 export function reviewReveal(token, presentationId) {
     const s = find(token, 'review');
     const card = currentCard(s, presentationId);
@@ -548,11 +560,13 @@ export function reviewReveal(token, presentationId) {
     configureScheduler();
     const now = new Date();
     const retention = getRetention(card.project_id);
-    const intervals = Object.fromEntries(RATINGS.map(r => [r, formatInterval(computeNextInterval(card, r, now, retention).intervalDays)]));
+    const both = RATINGS.map(r => [r, gapBothWays(computeNextInterval(card, r, now, retention).intervalDays)]);
+    const intervals = Object.fromEntries(both.map(([r, { words }]) => [r, words]));
+    const gaps = Object.fromEntries(both.map(([r, { gap }]) => [r, gap]));
     return {
         kind: 'review', ...reviewCounts(s),
         card: { ...cardFront(card, presentationId), back: plain(card.back), ...(card.extra ? { extra: plain(card.extra) } : {}) },
-        revealed: true, intervals,
+        revealed: true, intervals, gaps,
     };
 }
 
@@ -585,15 +599,15 @@ export function reviewRate(token, presentationId, rating) {
     if (back != null) s.pending.set(idx, back);
     else { s.pending.delete(idx); s.reviewed.add(idx); }
     s.current = null;
-    const result = { kind: 'review', rated: outcome.rating, comesBackIn: back != null ? formatInterval(Math.max(0, back - now.getTime()) / 86_400_000) : null };
+    const result = { kind: 'review', rated: outcome.rating };
     s.rated.set(presentationId, result);
     return { ...result, ...reviewCounts(s), ...(duplicate ? { duplicate: true } : {}) };
 }
 
 /**
  * Take back the session's last rating: the card's whole prior state is restored
- * (`srsSnapshot`) and it is on screen again. A card rated since elsewhere keeps
- * that rating.
+ * (`srsSnapshot`) and it is on screen again. A card rated since elsewhere, or
+ * deleted since, keeps that rating, and Undo moves on to the one before it.
  *
  * The request names the rating (`undoable`), so a retry gets the first answer
  * and never takes back a second rating.
@@ -608,11 +622,23 @@ export function reviewUndo(token, presentationId) {
     if (last.presentationId !== presentationId) throw new SittingError(409, 'That is not the last rating any more.');
     s.undo.pop();
     const written = writeCard(last.cardId, last.snapshot);
-    // Rated again since: that rating stays, for good. Any other refusal (a
-    // reported card) keeps the undo for when the refusal is lifted.
-    if (written.status === 409 && written.json?.conflict === 'reviewed_since') {
-        const kept = { undone: false, message: 'This card was reviewed again since, so that rating stays.' };
+    // Rated again or deleted since: that rating stays, for good, and must not
+    // block the ratings before it. Any other refusal (a reported card) keeps the
+    // undo for when the refusal is lifted.
+    const reason = written.json?.conflict;
+    if (written.status !== 200 && (reason === 'deleted' || reason === 'reviewed_since')) {
+        const kept = { undone: false, reason, message: reason === 'deleted'
+            ? 'This card has been deleted since, so that rating stays.'
+            : 'This card was reviewed again since, so that rating stays.' };
         s.undone.set(presentationId, kept);
+        if (reason === 'deleted') {
+            // Out of the session, as when it is met on the way: not owed, not
+            // counted as finished, and none of its ratings left to take back.
+            s.reviewed.add(last.idx);
+            s.gone.add(last.idx);
+            s.pending.delete(last.idx);
+            s.undo = s.undo.filter(u => u.idx !== last.idx);
+        }
         return { kind: 'review', ...kept, ...reviewCounts(s) };
     }
     if (written.status !== 200) {
@@ -620,6 +646,7 @@ export function reviewUndo(token, presentationId) {
         throw new SittingError(written.status, written.json?.error || 'The rating could not be taken back.');
     }
     s.reviewed.delete(last.idx);
+    s.gone.delete(last.idx); // back from the trash
     if (last.wasPendingAt != null) s.pending.set(last.idx, last.wasPendingAt);
     else s.pending.delete(last.idx);
     s.ratedCount = Math.max(0, s.ratedCount - 1);

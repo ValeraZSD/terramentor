@@ -36,8 +36,49 @@ export function storedError(row: { error?: unknown; errorKey?: unknown; errorPar
     return serverText({ error: row.error, messageKey: row.errorKey, params: row.errorParams });
 }
 
+/** The step a running job says it is on, in the interface language. */
+export function progressLine(p: { message?: unknown; messageKey?: unknown; params?: unknown }): string | undefined {
+    return serverText({ error: p.message, messageKey: p.messageKey, params: p.params });
+}
+
+/** What the model is doing for a job that reports no step and no percentage. */
+export function progressWord(p: { phase?: string | null; content: number; thinking: number }): string {
+    if (p.phase === 'loading_model') return i18n.t("starting…");
+    // A quiz's second pass: everything is written, each answer is worked out again.
+    if (p.phase === 'verifying') return i18n.t("checking…");
+    if (p.content > 0) return i18n.t("writing…");
+    if (p.thinking > 0) return i18n.t("thinking…");
+    return i18n.t("starting…");
+}
+
 /** A failure record's sentence (`message`, `messageKey`, `params`; server/tasks.js describeFailure), in the interface language. */
 export function failureMessage(record: { message?: unknown; messageKey?: unknown; params?: unknown } | null | undefined): string | undefined {
     if (!record) return undefined;
     return serverText({ error: record.message, messageKey: record.messageKey, params: record.params });
+}
+
+/**
+ * The notice for files refused for room: which ones, then the sentence that
+ * holds for them all, how full the library is and how to make room. The names
+ * keep two batches of one upload apart, where the sentence alone is the same.
+ * With more than three, every name is in the details.
+ */
+export function noRoomNotice(files: ({ title: string } & Parameters<typeof serverText>[0])[]): [message: string, details?: string] | undefined {
+    // The last one asked about: files taken before it are in its numbers.
+    const said = serverText(files[files.length - 1]);
+    if (!said) return undefined;
+    const message = `${files.slice(0, 3).map(f => `"${f.title}"`).join(', ')}${files.length > 3 ? '…' : ''}: ${said}`;
+    return files.length > 3 ? [message, files.map(f => f.title).join(', ')] : [message];
+}
+
+/**
+ * What a notice says of a file that did not come in: its message and its
+ * details. A file refused for room says so on the notice itself, how full the
+ * library is and how to make room; any other failure is `title`, its reason
+ * behind a press.
+ */
+export function fileNotice(title: string, e: unknown): [message: string, details?: string] {
+    const said = e instanceof Error ? e.message : String(e);
+    const reason = (e as { data?: { reason?: unknown } } | null)?.data?.reason;
+    return reason === 'no_room' ? [said] : [title, said];
 }

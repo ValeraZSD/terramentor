@@ -1,17 +1,18 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
-import { SettingNote, SettingRow } from '../ui/SettingRow';
+import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
-import DesktopQuitScreen from '../DesktopQuitScreen';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
 import { uiLocale } from '../../utils/locale';
 import { storedError } from '../../utils/serverText';
-import { SectionHeader, Panel } from './SettingsParts';
+import { Panel } from './SettingsParts';
 import { Select } from '../ui/Field';
 import UpdateDialog from '../update/UpdateDialog';
 import { isOfflineError, updateView } from '../update/updateView';
@@ -21,13 +22,8 @@ import type { UpdateChannel } from '../../types';
 // AGPL-3.0 §13 requires network users be offered it; update this if the repo moves.
 const SOURCE_URL = 'https://github.com/ValeraZSD/terramentor';
 
-/** Settings → Library & about → About. It also draws the desktop quit screen, which
- *  This computer starts. */
-export default function AboutSection({ active, quitting, onStillRunning }: {
-    active: boolean;
-    quitting: boolean;
-    onStillRunning: () => void;
-}) {
+/** Settings → Library & about → About. */
+export default function AboutSection() {
     const { t: tr } = useTranslation();
     // About: identity, the update check, and the bug-report door. State is local
     // to the panel; the facts themselves live in the store so the banner and the
@@ -60,13 +56,13 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                 requires they be offered the Corresponding Source, and the GPL's own
                 "How to Apply" section names a Source link in the interface as the
                 way a web application does it. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <SectionHeader icon={Code2} title={tr("About")} />
+            <section className="mb-section">
+                <h2 className={GROUP_CAPTION}>{tr("About")}</h2>
                 {/* `flush` + the divider classes, matching the model-tier
                     card: four rows with nothing between them read as one
                     continuous block, and "Updates" and "Found a problem?"
                     are separate concerns that happen to share a card. */}
-                <Panel flush className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                <Panel flush className="divide-y divide-hairline">
                     {/* WHICH BUILD IS THIS. Until this row existed a bug
                         report said "latest", which could mean a
                         three-week-old clone or this morning's pull — and
@@ -78,6 +74,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         phone put every button under its text with the right
                         half of the card empty beside the Channel menu. */}
                     <SettingRow
+                        id={settingTargetId('version')}
                         label={appVersion ? tr("Version {{version}}", { version: appVersion.version }) : tr("Version unavailable")}
                         detail={<span className="break-words">
                             {appVersion
@@ -101,7 +98,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     setTimeout(() => setCopiedVersion(false), 1500);
                                 }}
                                 icon={copiedVersion
-                                    ? <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                                    ? <Check className="w-4 h-4 text-success" aria-hidden="true" />
                                     : <Copy className="w-4 h-4" aria-hidden="true" />}
                             >
                                 {copiedVersion ? tr("Copied") : tr("Copy details")}
@@ -115,6 +112,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         ships off so SECURITY.md's idle-and-capture procedure
                         stays true on a default install. */}
                     <SettingRow
+                        id={settingTargetId('updates')}
                         label={tr("Updates")}
                         detail={<>
                                 <span className="block">
@@ -129,10 +127,10 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                                     : updateStatus?.ahead
                                                         ? tr("This copy is newer than the newest release on this channel.")
                                                         : updateStatus?.checkedAt
-                                            ? tr("Up to date as of {{value}}.", { value: new Date(updateStatus.checkedAt).toLocaleString(uiLocale()) })
+                                            ? tr("Up to date as of {{value}}.", { value: new Date(updateStatus.checkedAt).toLocaleString(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }) })
                                             : tr("Not checked yet.")}
                                     {updateStatus?.error && (
-                                        <span className="text-amber-600 dark:text-amber-400"> {isOfflineError(updateStatus.error)
+                                        <span className="text-warning"> {isOfflineError(updateStatus.error)
                                             ? tr("The last check could not reach GitHub. Check the internet connection.")
                                             : tr("The last check failed: {{error}}", { error: storedError(updateStatus) })}</span>
                                     )}
@@ -141,7 +139,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     <span className="block">{tr("Updates are downloaded and set up on the computer Terramentor runs on, or from a device signed in with the password.")}</span>
                                 )}
                         </>}
-                        control={canPress && <div className="flex flex-wrap items-center gap-2">
+                        control={canPress && <ActionLine>
                                 {/* The header button's twin: it downloads at once when
                                     there is something to download, and otherwise opens
                                     the same dialog, named for what it shows. */}
@@ -167,7 +165,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                 >
                                     {tr("Check now")}
                                 </Button>
-                            </div>}
+                            </ActionLine>}
                         more={<>
                         <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />
 
@@ -178,16 +176,16 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                             the status nothing stands between "Not checked yet."
                             and Channel any more, and at 16px the setting read as
                             part of the status line. */}
-                        <div className="mt-3 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{tr("Channel")}</p>
+                        <div className="mt-3 flex flex-wrap items-center gap-3">
+                            <div className={ACTION_LINE_TEXT}>
+                                <p className="text-sm font-medium text-strong">{tr("Channel")}</p>
                                 <SettingNote>
                                     {tr("Stable gets tested releases; Nightly a new build most days. Switching never installs an older version.")}
                                 </SettingNote>
                             </div>
                             {/* shrink-0: beside two lines of copy a fit select
                                 was squeezed to "Nig". */}
-                            <div className="shrink-0">
+                            <ActionLine>
                                 <Select
                                     fit
                                     disabled={!canPress}
@@ -198,12 +196,12 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     <option value="stable">{tr("Stable")}</option>
                                     <option value="nightly">{tr("Nightly")}</option>
                                 </Select>
-                            </div>
+                            </ActionLine>
                         </div>
 
                         <div className="mt-4 flex items-center justify-between gap-3">
                             <div className="min-w-0">
-                                <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{tr("Check automatically")}</p>
+                                <p className="text-sm font-medium text-strong">{tr("Check automatically")}</p>
                                 {/* Six lines of it stood open on a phone, under a
                                     switch whose label already says what it does.
                                     "Off by default" beside a switch that was ON
@@ -236,6 +234,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         would make the one control the AGPL actually
                         requires the hardest to find on the page. */}
                     <SettingRow
+                        id={settingTargetId('report-problem')}
                         label={tr("Found a problem?")}
                         detail={tr("You see the details first and submit it yourself.")}
                         control={
@@ -257,6 +256,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         Source link in the interface as the way a web
                         application does it. */}
                     <SettingRow
+                        id={settingTargetId('source-code')}
                         label={tr("Source code")}
                         // The licence by name, linked; what it lets you do is
                         // the licence's own page.
@@ -283,7 +283,6 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                     />
                 </Panel>
                 <ReportProblemDialog open={reportOpen} onClose={() => setReportOpen(false)} />
-                {quitting && <DesktopQuitScreen onStillRunning={onStillRunning} />}
             </section>
         </>
     );

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useNumberFormat } from '../hooks/useNumberFormat';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 import type { AiAction } from '../types';
 import type { TimelinePart } from '../utils/turnTimeline';
@@ -24,17 +23,16 @@ interface Props {
      * Keep the tail in view as the text grows.
      *
      * Only for a turn that is still being generated: an open panel showing the
-     * first screenful, frozen, while a counter climbs above it is the picture
-     * of something stuck — which is the complaint this panel exists to answer.
+     * first screenful, frozen, is the picture of something stuck — which is
+     * the complaint this panel exists to answer.
      * It follows only while the reader is already AT the bottom, so scrolling
      * back to re-read a line is not undone by the next delta.
      */
     follow?: boolean;
     /**
      * True while this turn is still reasoning and has produced no answer yet:
-     * the label reads "Reasoning…" with its climbing character count; once the
-     * answer has begun it is plain "Reasoning", because a count that has
-     * stopped climbing reads as stuck, and on a finished turn as jargon.
+     * the label reads "Thinking…"; once the answer has begun it is plain
+     * "Thinking". No character count: it says nothing to a learner.
      */
     live?: boolean;
     onToggle: () => void;
@@ -44,10 +42,10 @@ interface Props {
 const trimLines = (s: string) => s.replace(/^\s*\n/, '').trimEnd();
 
 /**
- * The collapsible "Reasoning" panel above an assistant turn.
+ * The collapsible "Thinking" panel above an assistant turn.
  *
  * A thinking model spends most of a long turn's wall clock before its first
- * answer token, and a character count alone tells the reader only that
+ * answer token, and a spinner alone tells the reader only that
  * *something* is happening — the trace is the one thing that says WHAT, and on
  * a turn that ends badly it is often the only thing worth reading. Both chat
  * surfaces stream the same `thinkingChunk` frames and the server persists the
@@ -56,7 +54,7 @@ const trimLines = (s: string) => s.replace(/^\s*\n/, '').trimEnd();
  *
  * What the model LOOKED UP while it was thinking is part of the thinking: the
  * rows sit between the passes they separate, and the header says in words
- * what they did ("Reasoning · searched the web 2 times · looked up
+ * what they did ("Thinking · searched the web 2 times · looked up
  * “Wave physics”"), because the panel folds itself shut once the answer starts
  * and a closed panel must not hide that the turn went and looked.
  *
@@ -65,7 +63,6 @@ const trimLines = (s: string) => s.replace(/^\s*\n/, '').trimEnd();
  */
 export default function ReasoningPanel({ text, parts, lookups, open, live = false, follow = false, onToggle }: Props) {
     const { t } = useTranslation();
-    const num = useNumberFormat();
     const bodyRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
         const el = bodyRef.current;
@@ -100,10 +97,10 @@ export default function ReasoningPanel({ text, parts, lookups, open, live = fals
                     className={cx('w-3.5 h-3.5 mt-px shrink-0 transition-transform duration-200 ease-out motion-off:transition-none', open && 'rotate-90')}
                     aria-hidden="true"
                 />
-                <span className="min-w-0">
-                    {/* The count only while it climbs: then it says the turn is
-                        alive; on a finished turn it is a number nobody reads. */}
-                    {live ? `${t("Reasoning…")} ${t("({{length}} chars)", { count: text.length, length: num(text.length) })}` : t("Reasoning")}
+                {/* Folded, two lines at most: a turn that looked up nine things
+                    names them all once it is opened. */}
+                <span className={cx('min-w-0', !open && 'line-clamp-2')}>
+                    {live ? t("Thinking…") : t("Thinking")}
                     {phrases.map(p => (
                         <span key={p}>{' · '}{p}</span>
                     ))}

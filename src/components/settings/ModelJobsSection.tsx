@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from '../../store';
 import { api, OllamaModel } from '../../api';
 import {
-    RefreshCw, Loader2, Search, Database, Workflow,
+    RefreshCw, Loader2, Search, Database,
     Image as ImageIcon, Map as MapIcon, FileText, Camera,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { Button } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import SegmentedControl from '../ui/SegmentedControl';
 import ProgressBar from '../ui/ProgressBar';
 import Switch from '../ui/Switch';
@@ -16,7 +17,7 @@ import { ExpandableSection } from '../ui/Disclosure';
 import ModelPicker from '../ModelPicker';
 import ImageDescriptionsDialog from './ImageDescriptionsDialog';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
-import { SectionHeader, Panel, Collapse } from './SettingsParts';
+import { Panel, Collapse } from './SettingsParts';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import type { AtlasNamingStats } from '../../types';
 import type { EmbeddingStatusHandle } from './useEmbeddingStatus';
@@ -53,7 +54,7 @@ function ModelJobRow({ icon, title, desc, aside, children, id }: {
     desc: React.ReactNode;
     aside?: React.ReactNode;
     children: React.ReactNode;
-    /** A link target (`/settings#ai/<target>`), as `settingTargetId` builds it. */
+    /** A link target (`/settings#jobs/<target>`), as `settingTargetId` builds it. */
     id?: string;
 }) {
     return (
@@ -243,15 +244,15 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                 control that sets it, so nothing a reader would act on
                 hides behind a closed row. The long paragraphs keep
                 their keys by moving verbatim into the disclosure. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
+            <section>
                 {/* No intro: each row says its own state, and resource
                     hunting ships on, so no promise that nothing runs unasked. */}
-                <SectionHeader title={tr("Model jobs")} icon={Workflow} />
                 {/* A full-strength divider, not the hairline the other lists
                     use: these rows OPEN, and two open neighbours are two grey
                     bodies that a `slate-100` line could not part. */}
-                <Panel flush className="divide-y divide-slate-200 dark:divide-slate-700">
+                <Panel flush className="divide-y divide-line">
                     <ModelJobRow
+                        id={settingTargetId('resource-hunting')}
                         icon={Search}
                         title={tr("Resource hunting")}
                         desc={tr("Searches the web for links for every topic while a course is created.")}
@@ -262,10 +263,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             settings in one list are drawn one way. */}
                         <div className="flex items-center justify-between gap-4">
                             <div className="min-w-0">
-                                <label htmlFor="creation-find-resources" className="block cursor-pointer font-medium text-slate-900 dark:text-white">
+                                <label htmlFor="creation-find-resources" className="block cursor-pointer font-medium text-strong">
                                     {tr("Find resources for every topic during creation")}
                                 </label>
-                                <p className="text-sm text-slate-500 dark:text-slate-400">
+                                <p className="text-sm text-muted">
                                     {tr("Turn this off for large courses. Existing courses are unaffected, and you can always use “Find resources” on a topic to fetch links on demand.")}
                                 </p>
                             </div>
@@ -278,10 +279,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         </div>
                         <div className="mt-3 flex items-center justify-between gap-4">
                             <div className="min-w-0">
-                                <label htmlFor="lesson-reads-links" className="block cursor-pointer font-medium text-slate-900 dark:text-white">
+                                <label htmlFor="lesson-reads-links" className="block cursor-pointer font-medium text-strong">
                                     {tr("Let lessons read their topic’s links")}
                                 </label>
-                                <p className="text-sm text-slate-500 dark:text-slate-400">
+                                <p className="text-sm text-muted">
                                     {tr("When a lesson is written, the app opens the topic’s first two web links and gives the model the passage that matches the lesson. Your course’s own files come first, and a lesson that uses a page links to it.")}
                                 </p>
                             </div>
@@ -295,6 +296,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('photos')}
                         icon={Camera}
                         title={tr("Photos")}
                         desc={tr("Finds freely licensed photos for topics you learn by looking.")}
@@ -302,10 +304,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     >
                         <div className="flex items-center justify-between gap-4">
                             <div className="min-w-0">
-                                <label htmlFor="creation-find-photos" className="block cursor-pointer font-medium text-slate-900 dark:text-white">
+                                <label htmlFor="creation-find-photos" className="block cursor-pointer font-medium text-strong">
                                     {tr("Find photos for topics learned by sight")}
                                 </label>
-                                <p className="text-sm text-slate-500 dark:text-slate-400">
+                                <p className="text-sm text-muted">
                                     {tr("When a course is created, the model marks the topics you learn by looking and names examples. The app searches Wikimedia Commons for each one, keeps only photos under CC0, public domain, CC BY or CC BY-SA, and stores them with their credit in the course so they show offline. From your course it sends Commons only the search words. The model picks by each file’s title and description; when your vision model can see images, it also looks at the photo it picked.")}
                                 </p>
                             </div>
@@ -319,6 +321,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('pdf-math')}
                         icon={FileText}
                         title={tr("PDF math recovery")}
                         desc={tr("Re-reads PDF pages whose formulas were lost.")}
@@ -338,7 +341,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     key={opt.value}
                                     className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ${recoveryMode === opt.value
                                         ? 'border-accent bg-accent/5'
-                                        : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800'}`}
+                                        : 'border-control can-hover:hover:bg-hover'}`}
                                 >
                                     <Radio
                                         name="recovery-mode"
@@ -348,8 +351,8 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         className="mt-0.5"
                                     />
                                     <span className="min-w-0">
-                                        <span className="block font-medium text-slate-900 dark:text-white">{opt.label}</span>
-                                        <span className="block text-sm text-slate-600 dark:text-slate-300">{opt.desc}</span>
+                                        <span className="block font-medium text-strong">{opt.label}</span>
+                                        <span className="block text-sm text-secondary">{opt.desc}</span>
                                     </span>
                                 </label>
                             ))}
@@ -358,11 +361,11 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 model while pages are transcribed by a vision model on the
                                 same provider. Only relevant when vision may run. */}
                             {(recoveryMode === 'auto' || recoveryMode === 'vision') && (
-                                <div className="pt-2 mt-1 border-t border-slate-200 dark:border-slate-700">
-                                    <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+                                <div className="pt-2 mt-1 border-t border-line">
+                                    <label className="block text-sm font-medium text-normal mb-1">
                                         {tr("Vision model")}
                                     </label>
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">
+                                    <p className="text-sm text-muted mb-2">
                                         {tr("Which model transcribes the pages. Leave as the chat model, or pick a vision-capable one (e.g. run tutoring on a text model and recovery on a vision model).")}
                                     </p>
                                     <ModelPicker
@@ -380,6 +383,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('atlas-names')}
                         icon={MapIcon}
                         title={tr("Atlas region names")}
                         desc={tr("Names each region of your map from its topics. Without a model, a region takes its central topic’s title.")}
@@ -387,10 +391,10 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             ? tr("{{count}} regions unnamed", { count: naming.givenUp })
                             : (atlasNamingModel || tr("Same as the chat model"))}
                     >
-                        <label className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">
+                        <label className="block text-sm font-medium text-normal mb-1">
                             {tr("Naming model")}
                         </label>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">
+                        <p className="text-sm text-muted mb-2">
                             {tr("Leave as the chat model, or pick a smaller, faster one for these short names.")}
                         </p>
                         <ModelPicker
@@ -403,17 +407,18 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             inherit={{ label: tr("Same as the chat model"), detail: currentModel || undefined }}
                         />
                         {!!naming?.givenUp && (
-                            <p className="text-sm text-slate-700 dark:text-slate-200 mt-2">
+                            <p className="text-sm text-normal mt-2">
                                 {tr("{{count}} regions could not be named by {{model}} and keep their most central topic’s title. Pick a different naming model, or rename them yourself on the Atlas page.",
                                     { count: naming.givenUp, model: naming.model || tr("the current model") })}
                             </p>
                         )}
-                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-2">
+                        <p className="text-sm text-muted mt-2">
                             {tr("Names are kept per region and survive a model change — switching this only affects regions that have no name yet. You can rename any region by hand on the Atlas page.")}
                         </p>
                     </ModelJobRow>
 
                     <ModelJobRow
+                        id={settingTargetId('card-pictures')}
                         icon={ImageIcon}
                         title={tr("Describe card pictures")}
                         desc={tr("Describes photo questions, so the AI and screen readers can read them.")}
@@ -424,18 +429,18 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                             : '…'}
                     >
                         {!mediaStats || mediaStats.images === 0 ? (
-                            <p className="text-sm text-slate-600 dark:text-slate-300">
+                            <p className="text-sm text-secondary">
                                 {tr("No cards in your library have pictures yet. Importing an Anki deck is the usual way they arrive.")}
                             </p>
                         ) : (
                             <>
                                 <div className="flex items-baseline justify-between gap-3 flex-wrap">
-                                    <p className="text-sm text-slate-700 dark:text-slate-200">
-                                        <span className="font-semibold text-slate-900 dark:text-white">
+                                    <p className="text-sm text-normal">
+                                        <span className="font-semibold text-strong">
                                             {tr("{{described}} of {{images}}", { described: num(mediaStats.described), images: num(mediaStats.images) })}
                                         </span>{' '}{tr("pictures described.")}
                                     </p>
-                                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                                    <p className="text-sm text-muted">
                                         {tr("{{byAuthor}} by the deck author", { byAuthor: num(mediaStats.byAuthor) })}
                                         {mediaStats.byVision > 0 && tr(", {{byVision}} by your model", { byVision: num(mediaStats.byVision) })}
                                         {(mediaStats.byLearner ?? 0) > 0 && tr(", {{byLearner}} by you", { byLearner: num(mediaStats.byLearner ?? 0) })}
@@ -444,7 +449,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 <ProgressBar value={mediaStats.described} max={mediaStats.images} decorative />
                                 {mediaStats.running ? (
                                     <div className="flex items-center justify-between gap-3">
-                                        <p className="text-sm text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                                        <p className="text-sm text-secondary flex items-center gap-2">
                                             <Loader2 className="w-4 h-4 animate-spin" />
                                             {/* One sentence, not "done," and "failed of" glued around
                                                 the numbers: no language could order those pieces. */}
@@ -458,7 +463,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                     </div>
                                 ) : mediaStats.pending > 0 ? (
                                     <div className="flex items-center justify-between gap-3 flex-wrap">
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                                        <p className="text-sm text-muted">
                                             {tr("{{pending}} still to describe — one call to your vision model per picture. You can stop it at any point and what is done stays done.", { pending: num(mediaStats.pending) })}
                                         </p>
                                         <Button
@@ -473,7 +478,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         </Button>
                                     </div>
                                 ) : (
-                                    <p className="text-sm text-emerald-700 dark:text-emerald-300">
+                                    <p className="text-sm text-success">
                                         {tr("Every picture has a description.")}
                                     </p>
                                 )}
@@ -497,7 +502,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                         aside={embStatus ? (embStatus.config.enabled ? tr("On") : tr("Off")) : '…'}
                     >
                         {embStatus && !embStatus.config.vecAvailable ? (
-                            <p className="text-sm text-amber-600 dark:text-amber-400">
+                            <p className="text-sm text-warning">
                                 {tr("The vector extension (sqlite-vec) isn’t available on this build, so semantic search is disabled. Keyword search still works.")}
                             </p>
                         ) : (
@@ -505,8 +510,8 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 {/* Enable toggle */}
                                 <div className="flex items-center justify-between">
                                     <div>
-                                        <p className="font-medium text-slate-900 dark:text-white">{tr("Enable semantic search")}</p>
-                                        <p className="text-sm text-slate-500 dark:text-slate-400">{tr("Embed and vector-search your vault files.")}</p>
+                                        <p className="font-medium text-strong">{tr("Enable semantic search")}</p>
+                                        <p className="text-sm text-muted">{tr("Embed and vector-search your vault files.")}</p>
                                     </div>
                                     <Switch
                                         checked={!!embStatus?.config.enabled}
@@ -523,9 +528,9 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                 <Collapse open={!!(embStatus?.config.enabled ?? true)}>
                                 <div className="mt-4 space-y-4">
                                 {/* Embedding provider — may differ from the chat provider */}
-                                <div className="pt-4 border-t border-slate-200 dark:border-slate-700">
-                                    <label className="block font-medium text-slate-900 dark:text-white mb-1">{tr("Embedding provider")}</label>
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">
+                                <div className="pt-4 border-t border-line">
+                                    <label className="block font-medium text-strong mb-1">{tr("Embedding provider")}</label>
+                                    <p className="text-sm text-muted mb-2">
                                         {tr("Embeddings don’t have to run where chat runs — e.g. chat on an API endpoint, embeddings on Ollama. “Same as chat” follows the provider above.")}
                                     </p>
                                     <SegmentedControl
@@ -540,23 +545,23 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                             { value: 'ollama', label: tr("Ollama") },
                                             { value: 'openai', label: tr("OpenAI-compatible API") },
                                         ]}
-                                        className="max-w-full"
+                                        block="narrow"
                                     />
                                 </div>
 
                                 {/* Embedding model */}
-                                <div className="pt-4 border-t border-slate-200 dark:border-slate-700">
+                                <div className="pt-4 border-t border-line">
                                     <div className="flex flex-wrap items-baseline gap-x-1.5 mb-1">
-                                        <label className="font-medium text-slate-900 dark:text-white">{tr("Embedding model")}</label>
+                                        <label className="font-medium text-strong">{tr("Embedding model")}</label>
                                         {embStatus?.probe?.ok && (
-                                            <span className="text-sm text-emerald-600 dark:text-emerald-400">
-                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 me-1 align-middle" />
+                                            <span className="text-sm text-success">
+                                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-success me-1 align-middle" />
                                                 {tr("connected")}{embStatus.probe.dim ? tr("({{dim}}-dim)", { dim: embStatus.probe.dim }) : ''}{tr(". Vault files will be indexed automatically.")}
                                             </span>
                                         )}
                                     </div>
                                     {embList?.available ? (
-                                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">
+                                        <p className="text-sm text-muted mb-2">
                                             {/* Nothing chosen yet, and the server's
                                                 default for this endpoint is on its
                                                 list: say the app picked it, so the
@@ -566,7 +571,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                 : tr("Pick one of the embedding models your endpoint offers.")}
                                         </p>
                                     ) : (
-                                        <p className="text-sm text-slate-500 dark:text-slate-400 mb-2">
+                                        <p className="text-sm text-muted mb-2">
                                             {tr("Name of the embedding model on the embedding provider above (e.g.")}{' '}<code className="text-xs">nomic-embed-text</code>{tr("). For Ollama, pull it first:")}{' '}<code className="text-xs">ollama pull nomic-embed-text</code>.
                                         </p>
                                     )}
@@ -602,18 +607,18 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         what to do about it. */}
                                     {embList?.available && embStatus?.config.model
                                         && !embList.models.includes(embStatus.config.model) && (
-                                        <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+                                        <p className="mt-2 text-sm text-warning">
                                             {tr("Your endpoint does not offer “{{model}}”. Pick one of its embedding models from the list.", { model: embStatus.config.model })}
                                         </p>
                                     )}
                                 </div>
 
                                 {/* Connection / index status */}
-                                <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-2">
+                                <div className="pt-4 border-t border-line space-y-2">
                                     {embStatus?.probe && !embStatus.probe.ok && (
-                                        <p className="text-sm text-amber-600 dark:text-amber-400">
+                                        <p className="text-sm text-warning">
                                             {tr("No embedding model reachable — using keyword search only.")}
-                                            {embStatus.probe.reason ? <span className="block text-sm text-slate-500 dark:text-slate-400 mt-0.5 break-words">{serverText(embStatus.probe) || embStatus.probe.reason}</span> : null}
+                                            {embStatus.probe.reason ? <span className="block text-sm text-muted mt-0.5 break-words">{serverText(embStatus.probe) || embStatus.probe.reason}</span> : null}
                                         </p>
                                     )}
                                     {/* `flex-wrap` below: the count is a sentence whose
@@ -621,14 +626,16 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                         beside it is `shrink-0`, so at 375px in ru the
                                         pair was 34px wider than the panel and
                                         "Переиндексировать всё" was cut by it. A row that
-                                        cannot fit both puts the button on its own line. */}
+                                        cannot fit both puts the button on its own line,
+                                        which it then fills. */}
                                     {embStatus?.stats && (
                                         <div className="flex flex-wrap items-center justify-between gap-3">
-                                            <p className="text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                                            <p className={`${ACTION_LINE_TEXT} text-sm text-secondary tabular-nums`}>
                                                 <span className="font-medium">{embStatus.stats.indexed}</span> {tr("/ {{total}} files indexed", { count: embStatus.stats.total, total: embStatus.stats.total })}
-                                                <span className="text-slate-500 dark:text-slate-400"> {tr("· {{vectors}} vectors", { count: embStatus.stats.vectors, vectors: num(embStatus.stats.vectors) })}</span>
-                                                {embStatus.stats.error > 0 && <span className="text-red-500"> {tr("· {{error}} failed", { error: embStatus.stats.error })}</span>}
+                                                <span className="text-muted"> {tr("· {{vectors}} vectors", { count: embStatus.stats.vectors, vectors: num(embStatus.stats.vectors) })}</span>
+                                                {embStatus.stats.error > 0 && <span className="text-danger"> {tr("· {{error}} failed", { error: embStatus.stats.error })}</span>}
                                             </p>
+                                            <ActionLine>
                                             <Button
                                                 onClick={async () => {
                                                     setEmbReindexing(true);
@@ -645,11 +652,11 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                 disabled={!embStatus.config.enabled}
                                                 busy={embReindexing}
                                                 variant="subtle"
-                                                className="shrink-0"
                                                 icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}
                                             >
                                                 {tr("Re-index all")}
                                             </Button>
+                                            </ActionLine>
                                         </div>
                                     )}
                                 </div>

@@ -80,7 +80,7 @@ function useRunProgress(run: CreationRun) {
 
     const label = (s: StageKey, done: boolean): string => {
         switch (s) {
-            case 'queued': return done ? t("Waited for a free model slot") : t("Waiting for a free model slot");
+            case 'queued': return done ? t("Waited its turn") : t("Waiting its turn");
             case 'think': return run.phase === 'sizing' ? t("Choosing the course size") : t("Understanding the request");
             case 'prepare': return t("Setting up the course");
             case 'outline':
@@ -93,19 +93,28 @@ function useRunProgress(run: CreationRun) {
         }
     };
 
-    const buildCount = (): string | null => {
+    /**
+     * "Finding links for topic 3": links are looked for one topic at a time.
+     * Null while sections and topics are written, many in one call. No total:
+     * until the last phase is planned it is a projection that keeps moving.
+     */
+    const topicInHand = (): string | null => {
+        if (!track || track.linksOn === false) return null;
+        // `topicsDone` counts the topic once its links are saved, so the frame
+        // that says so still names that topic, not the one after it.
+        const n = run.phase === 'finding_resources' ? track.topicsDone + 1
+            : run.phase === 'resources_saved' ? track.topicsDone : 0;
+        return n > 0 ? t("Finding links for topic {{n}}", { n: fmt(n) }) : null;
+    };
+
+    /** Where the run is, in phases and topics; `phaseOnly` when the headline counts the topics as their links come in. */
+    const buildCount = (phaseOnly: boolean): string | null => {
         if (!track) return null;
         const parts: string[] = [];
         if (track.phases && track.phaseIndex != null) {
             parts.push(t("Phase {{n}} of {{total}}", { n: fmt(track.phaseIndex + 1), total: fmt(track.phases) }));
         }
-        if (track.topicsTotal != null && track.topicsTotal > 0) {
-            const done = fmt(track.topicsDone);
-            const n = fmt(track.topicsTotal);
-            parts.push(track.topicsExact
-                ? t("{{done}} of {{n}} topics", { count: track.topicsTotal, done, n })
-                : t("{{done}} of about {{n}} topics", { count: track.topicsTotal, done, n }));
-        } else if (track.topicsDone > 0) {
+        if (!phaseOnly && track.topicsDone > 0) {
             parts.push(t("{{n}} topics written", { count: track.topicsDone, n: fmt(track.topicsDone) }));
         }
         return parts.length ? parts.join(' · ') : null;
@@ -119,7 +128,7 @@ function useRunProgress(run: CreationRun) {
     // What the run made of the input, said once it has judged it.
     const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
-    return { t, fmt, live, track, span, stages, current, failed, label, buildCount, activeMs, eta, serverNow, short, shapeLine };
+    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, eta, serverNow, short, shapeLine };
 }
 
 /**
@@ -130,8 +139,9 @@ function useRunProgress(run: CreationRun) {
  * a line less of the list.
  */
 export function RunStatus({ run }: { run: CreationRun }) {
-    const { t, fmt, track, span, current, label, buildCount, activeMs, eta, short, shapeLine } = useRunProgress(run);
+    const { t, fmt, track, span, current, label, topicInHand, buildCount, activeMs, eta, short, shapeLine } = useRunProgress(run);
 
+    const building = isRunLive(run) && current === 'build' && !short;
     let headline: string;
     let right: string | null = null;
     let detail: string | null = null;
@@ -168,15 +178,17 @@ export function RunStatus({ run }: { run: CreationRun }) {
     } else if (run.status === 'error') {
         headline = run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
     } else if (current === 'queued') {
-        headline = t("Waiting for another generation to finish");
+        headline = t("Waiting for another course to be written");
         detail = run.queuePosition != null ? t("Place in line: {{n}}", { n: fmt(run.queuePosition) }) : null;
     } else {
         // The stage by name is the headline: "running for 3 min" said how long,
         // never what — and "what" is the first thing a reader wants.
-        headline = label(current, false);
+        const linking = building ? topicInHand() : null;
+        headline = linking ?? (building ? t("Writing sections and topics") : label(current, false));
         // A short course is one call: no estimate to wait for.
         right = eta != null ? t("~{{duration}} left", { duration: span(eta) }) : short ? null : t("Estimating time left…");
-        detail = current === 'build' && !short ? buildCount() : shapeLine;
+        // The same line through both headlines, so nothing below it moves when they change.
+        detail = building ? buildCount(track?.linksOn !== false) : shapeLine;
         bar = current === 'build' && track?.topicsTotal ? Math.min(1, track.topicsDone / track.topicsTotal) : null;
     }
 
@@ -197,9 +209,17 @@ export function RunStatus({ run }: { run: CreationRun }) {
                 <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
                         <p className={`text-base font-semibold ${headTone}`}>{headline}</p>
-                        {right && <p className="text-sm font-medium tabular-nums text-accent-fg">{right}</p>}
+                        {right && !building && <p className="text-sm font-medium tabular-nums text-accent-fg">{right}</p>}
                     </div>
-                    {detail && <p className="mt-0.5 text-sm tabular-nums text-slate-600 dark:text-slate-300">{detail}</p>}
+                    {/* While a course is written its headline changes length every
+                        few seconds: the time stays off that row, or on a phone it
+                        wraps under one headline and not the other. */}
+                    {(detail || building) && (
+                        <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-sm tabular-nums text-slate-600 dark:text-slate-300">
+                            {detail && <p>{detail}</p>}
+                            {building && right && <p className="font-medium text-accent-fg">{right}</p>}
+                        </div>
+                    )}
                     {/* No model: the headline says it and "Set up AI" is the way
                         on, so the sentence under it would only say it again. */}
                     {run.status === 'error' && run.error && !run.failure?.noModel && (cause ? (

@@ -1,8 +1,8 @@
 // What the app thinks a learner knows about one topic, and the evidence that
 // says so (GET /api/nodes/:nodeId/evidence). The estimate is the one the gate
-// and the end card already read (checkMasteryEligibility); each proving row
+// reads (checkMasteryEligibility); each proving row
 // carries the step it gave that estimate by the gate's own replay
-// (evidenceMoves), so the trail adds up to the number on the card.
+// (evidenceMoves), so the trail adds up to the number shown.
 //
 // Reads only. GET /api/nodes/:nodeId/mastery creates the topic's mastery row
 // on the way; this one does not, so opening a topic never writes.
@@ -82,9 +82,9 @@ function levelOf({ record, rows, eligibility, fading, deck }) {
 
 /**
  * The topic's estimate and its newest evidence rows, or null when there is no
- * such topic. `gate` is getGateConfig()'s threshold, checkPass and decayDays.
+ * such topic. `gate` is getGateConfig()'s threshold, checkPass, decayDays and mode.
  */
-export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, decayDays = 14 } = {}, now = new Date()) {
+export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, decayDays = 14, mode = 'enforced' } = {}, now = new Date()) {
     const node = stmt(`
         SELECT n.id, n.title, n.status, n.is_note, n.project_id, p.kind AS project_kind
         FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
@@ -155,9 +155,11 @@ export function getEvidenceTrail(nodeId, { threshold = 0.85, checkPass = 0.8, de
         status: node.status,
         projectKind: node.project_kind === 'deck' ? 'deck' : 'curriculum',
         threshold,
+        // Whether proof is asked for at all: the line under the bar says so.
+        gateMode: mode,
         estimate: {
             level,
-            // What every learner-facing reader prints (the end card, the refusal).
+            // What every learner-facing reader prints (this view, the refusal).
             score: eligibility && level !== 'none' ? eligibility.shown_score : null,
             // What the proving answers alone give (the trail's steps end
             // here); under `score` when cards or drills lifted the number.

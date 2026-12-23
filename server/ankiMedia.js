@@ -21,7 +21,8 @@
 
 import { zstdDecompressSync } from './zstd.js';
 import { readZipEntry } from './extract.js';
-import { mediaStorage } from './vaultStorage.js';
+import { keepFile } from './storageRoom.js';
+import { freeMediaFiles } from './vaultBlobs.js';
 import { sniffMediaType } from './fileKinds.js';
 
 /**
@@ -136,24 +137,24 @@ export async function readMediaIndex(zip) {
 /**
  * Store one media buffer: per-file cap, total budget, type sniffed from the
  * bytes (never the name), then the content-addressed put. Returns `{hash, size,
- * kind, mime}` or `{reason}`. The course-bundle importer uses it too.
+ * kind, mime, fresh}` or `{reason}`; throws NoRoomError when it does not fit. The course-bundle importer uses it too.
  */
 export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
     if (buf.length > MAX_MEDIA_BYTES) return { reason: MEDIA_SKIP_REASONS.TOO_LARGE };
     if (budgetUsed + buf.length > MAX_MEDIA_TOTAL_BYTES) return { reason: MEDIA_SKIP_REASONS.BUDGET };
     const type = sniffMediaType(buf);
     if (!type) return { reason: MEDIA_SKIP_REASONS.UNSUPPORTED };
-    const { hash, size } = mediaStorage.put(buf);
-    return { hash, size, kind: type.kind, mime: type.mime };
+    const { hash, size, fresh } = keepFile('media', buf, { rowLater: true });
+    return { hash, size, kind: type.kind, mime: type.mime, fresh };
 }
 
 /**
  * Pull the media the notes reference (`wanted`) out of the zip into the
  * content-addressed store; returns what each filename became. Bytes go to disk
  * one file at a time and are not kept, so a large deck never sits in memory
- * while its preview is read.
+ * while its preview is read. `onFile` hears of each file as it is stored.
  */
-export async function extractMedia(zip, wanted, { onProgress } = {}) {
+export async function extractMedia(zip, wanted, { onProgress, onFile } = {}) {
     const { map, format } = await readMediaIndex(zip);
     const files = new Map();
     const skipped = [];
@@ -178,10 +179,19 @@ export async function extractMedia(zip, wanted, { onProgress } = {}) {
             continue;
         }
 
-        const stored = storeMediaBuffer(buf, { budgetUsed: bytes });
+        let stored;
+        try {
+            stored = storeMediaBuffer(buf, { budgetUsed: bytes });
+        } catch (err) {
+            // A deck that does not fit is refused whole, so what it wrote so far goes.
+            freeMediaFiles([...files.values()].filter(f => f.fresh).map(f => f.hash));
+            throw err;
+        }
         if (stored.reason) { skipped.push({ name, reason: stored.reason }); continue; }
         bytes += stored.size;
-        files.set(name, { ...stored, filename: name });
+        const file = { ...stored, filename: name };
+        files.set(name, file);
+        onFile?.(file);
 
         // Yield to the event loop: this process is single-threaded and a large
         // deck would freeze every SSE stream.

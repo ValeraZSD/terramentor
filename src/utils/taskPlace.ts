@@ -80,6 +80,17 @@ export const SERVER_TASK_LABEL_KEYS = [
     k("Finding photos"),
 ];
 
+/** How a task's state reads, as a whole word: in the task bar and in its record. */
+export function taskStateKey(task: Pick<AITaskSummary, 'status'>): string {
+    switch (task.status) {
+        case 'running': return k("Running");
+        case 'queued': return k("Waiting its turn");
+        case 'done': return k("Finished");
+        case 'error': return k("Failed");
+        default: return k("Cancelled");
+    }
+}
+
 /** What KIND of job a task is. Client-side and closed, so `k()` marks it and the
  *  chip reads it through `t()` — the dock said "Feed lessons" in every language. */
 export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
@@ -106,7 +117,10 @@ export const KIND_LABEL: Record<AITaskSummary['kind'], string> = {
 
 /** Settings' own tab hashes (see SETTINGS_SECTIONS in settings/sections.ts). */
 const SETTINGS_AI = '/settings#ai';
-const SETTINGS_LEARNING = '/settings#learning';
+/** The background jobs' own page inside AI & Models. */
+const SETTINGS_JOBS = '/settings#jobs';
+/** Every task Settings → Learning starts is a fit, and those are on this page. */
+const SETTINGS_LEARNING = '/settings#tuning';
 
 /**
  * A visual block's reading surface (the `surface` prop `Markdown` carries for
@@ -172,6 +186,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
         case 'settings':
             if (origin.detail === 'learning') return { go: 'route', route: SETTINGS_LEARNING, openKey: k("Open Settings → Learning") };
             if (origin.detail === 'data') return { go: 'route', route: '/settings#library', openKey: k("Open Settings → Library & about") };
+            if (origin.detail === 'ai') return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
             return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
         case 'atlas':
             return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };
@@ -184,7 +199,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                     return { go: 'route', route: '/', openKey: k("Open the home feed") };
                 case 'index_document':
                 case 'recover_pdf':
-                    return topic ?? project ?? { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+                    return topic ?? project ?? { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
                 case 'name_regions':
                     return { go: 'route', route: '/atlas', openKey: k("Open the atlas") };
                 case 'search_words':
@@ -194,7 +209,7 @@ export function originPlace(origin: AITaskOrigin | null | undefined): TaskPlace 
                     return project;
                 case 'index_topics':
                 case 'describe_media':
-                    return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+                    return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
                 default:
                     return null;
             }
@@ -232,7 +247,7 @@ export function originSentence(origin: AITaskOrigin | null | undefined, title?: 
             }
         case 'project':
             if (origin.detail === 'bulk') return { key: k("Started from “Generate study material” on the course's page.") };
-            if (origin.detail === 'placement') return { key: k("Started from the placement check on the course's page.") };
+            if (origin.detail === 'placement') return { key: k("Started from Placement on the course's page.") };
             return { key: k("Started from the course's page.") };
         case 'projects':
             return { key: k("Started from the courses page, when you created a course.") };
@@ -311,7 +326,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
         case 'embed':
         case 'recover':
         case 'media_describe':
-            return { go: 'route', route: SETTINGS_AI, openKey: k("Open Settings → AI & Models") };
+            return { go: 'route', route: SETTINGS_JOBS, openKey: k("Open Settings → AI & Models") };
 
         // Each course's words are in its Edit dialog; a short course is a card
         // on the Courses page like any other.
@@ -347,7 +362,7 @@ export function taskPlace(task: AITaskSummary): TaskPlace | null {
  * evidence too thin to divide by (a 2% reading three seconds in predicts two
  * and a half minutes and then changes its mind twice), and a task with no
  * percent at all — a tutor turn measured in characters — has nothing to
- * divide. All three say "no estimate" rather than inventing one; a wrong
+ * divide. All three give no time rather than inventing one; a wrong
  * number here is worse than no number, because the reader plans around it.
  */
 const MIN_ELAPSED_MS = 5000;

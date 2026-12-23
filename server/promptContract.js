@@ -111,8 +111,14 @@ export const CONTRACT = Object.freeze({
     'feed.photo_parts': row('UTILITY', 'feedGen.js givePhotosParts', 8192),
     'feed.lesson': row('TEACH', 'feedGen.js', 32768, { context: 12000, verifiedBy: 'verify.lesson' }),
     'feed.question': row('WRITE-TEST', 'feedGen.js', 16384, { context: 5000, verifiedBy: 'verify.question' }),
+    // The same prompt for a question missed there, asked again in other words.
+    'feed.reask': row('WRITE-TEST', 'feedGen.js writeReask', 16384, { context: 5000, verifiedBy: 'verify.question' }),
     'feed.explain_back': row('GRADE', 'lessonPrompts.js', 16384, { pieces: { lessons: true, drills: true } }),
     'verify.question': row('VERIFY', 'feedQuality.js verifyQuestion', 16384, { context: 5000 }),
+    // Two questions side by side with their keys, and nothing else.
+    'verify.same_point': row('VERIFY', 'feedQuality.js samePoint', 8192, {
+        pieces: { topic: null, path: null, material: null, lessons: null, drills: null, language: null },
+    }),
     'verify.lesson': row('VERIFY', 'feedQuality.js auditLesson', 16384),
     // The visual check reads the prose around the block it checks, and only that.
     'verify.visual': row('VERIFY', 'feedQuality.js vetLessonVisuals', 8192, {
@@ -164,6 +170,9 @@ export const CONTRACT = Object.freeze({
     'photos.plan': row('CREATE', 'topicPhotos.js planPhotos', 16384),
     'photos.choose': row('UTILITY', 'topicPhotos.js choosePhotos', 8192),
     'photos.look': row('UTILITY', 'topicPhotos.js lookAtPhoto', 16384, { vision: true }),
+    'photos.mark': row('UTILITY', 'photoMarks.js placeMarks', 16384, { vision: true, pieces: { language: true } }),
+    'photos.mark_asked': row('UTILITY', 'photoMarks.js markAsked', 16384, { vision: true }),
+    'photos.mark_check': row('UTILITY', 'photoMarks.js checkMarks', 16384, { vision: true }),
 
     'atlas.region_name': row('UTILITY', 'regionNaming.js', 8192, { pieces: { language: true } }),
     'connection.probe': row('UTILITY', 'aiConnections.js', 8192),

@@ -7,6 +7,7 @@ import { useStore } from '../store';
 import { Button } from './ui/Button';
 import { TopicPhotoGrid } from './TopicPhoto';
 import type { TopicPhotos } from '../types';
+import { serverText } from '../utils/serverText';
 
 /**
  * A topic's photos on its page, for a topic learned by sight
@@ -54,8 +55,9 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
     }, [load]);
 
     // A run has no stream of its own: check back while it works on this
-    // topic, or while it is still deciding which topics get photos.
-    const pending = data?.state === 'pending' || !!data?.planning;
+    // topic, while it is still deciding which topics get photos, or while it
+    // marks this topic's photos.
+    const pending = data?.state === 'pending' || !!data?.planning || !!data?.marking;
     useEffect(() => {
         if (!pending) return;
         const timer = setInterval(() => { void load({ tick: true }); }, 3000);
@@ -125,7 +127,7 @@ export default function TopicPhotosSection({ nodeId }: { nodeId: number }) {
             )}
             {data.state === 'none' && (
                 <p className="text-sm text-slate-500 dark:text-slate-400">
-                    {t("No photo was found for this topic yet.")}
+                    {serverText(data.refusal) ?? t("No photo was found for this topic yet.")}
                 </p>
             )}
         </div>

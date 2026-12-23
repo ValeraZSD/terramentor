@@ -75,6 +75,7 @@ const TABLE_LIST = [
     ['sitting_reviews', { class: 'history', uuid: true, derive: D([['evidence_id', 'mastery_evidence']], 'created_at') }],
     ['chat_messages', { class: 'history', uuid: true, derive: D([['conversation_id', 'chat_conversations'], ['node_id', 'nodes']], 'created_at', ['role']) }],
     ['chat_attachments', { class: 'history', uuid: true, derive: D([['message_id', 'chat_messages'], ['conversation_id', 'chat_conversations']], 'created_at', ['file_hash', 'name']) }],
+    ['chat_photos', { class: 'history', uuid: true, derive: D([['message_id', 'chat_messages'], ['conversation_id', 'chat_conversations']], 'created_at', ['file_hash', 'title']) }],
     // `target_id` is an integer whose table depends on `kind`; the time, kind and
     // source name the edit, and the collision rule separates true twins.
     ['assistant_edits', { class: 'history', uuid: true, derive: D([], 'applied_at', ['kind', 'source']) }],
@@ -128,6 +129,8 @@ const TABLE_LIST = [
     ['vec_nodes', { class: 'index' }],
 
     ['activity_log', { class: 'device' }],
+    // The screen teacher's past sessions on this computer, with what each cost on its key.
+    ['live_sessions', { class: 'device' }],
     ['auth_devices', { class: 'device' }],
     ['auth_sessions', { class: 'device' }],
     ['staged_documents', { class: 'device' }],
@@ -161,6 +164,9 @@ const TABLE_LIST = [
     // Which stored files the master holds too, and which stay on this
     // computer (server/syncFiles.js).
     ['sync_files', { class: 'device' }],
+    // Files whose last row a sync removed, until they are deleted
+    // (server/syncFreed.js).
+    ['sync_unnamed', { class: 'device' }],
     // The master's numbered changes and each row's newest number
     // (server/syncMaster.js); made only on the copy that is the master.
     ['sync_log', { class: 'device' }],

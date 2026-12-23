@@ -36,7 +36,16 @@ export const MAX_PULL_BYTES = 2 * 1_048_576;
 export const CLOCK_WARN_MS = 5 * 60_000;
 
 /** Refusals that are about the request, not the row: the line stays and goes again later. */
-export const HELD_REASONS = Object.freeze(['update_needed', 'over_plan']);
+export const HELD_REASONS = Object.freeze(['update_needed', 'over_plan', 'library_full']);
+
+/**
+ * Refusals of a row the master does not have that pass by themselves: its date
+ * comes, or its course or topic goes up. The row and its line stay.
+ */
+export const LATER_REASONS = Object.freeze(['too_far_ahead', 'parent_missing']);
+
+/** The group of a kept entry whose row is still here: the master does not take it. */
+export const STAYS_GROUP = 'stays';
 
 /** The groups a line of `table` may name. */
 export function groupsOf(table) {
@@ -87,18 +96,27 @@ export function ensureKept(db) {
     db.exec(KEPT_SQL);
 }
 
+/** The highest number given to an entry, by library, while this process runs. */
+const lastKept = new WeakMap();
+
 /**
  * Keep a version this copy gave up: the columns of a row as they were (`data`,
  * wire values), whose they were (`device`) and why (a refusal's reason, or
  * `conflict` for a version a later edit replaced, `gone` for one removed with
  * a row deleted for good elsewhere). An edit time alone is not kept: it says
  * nothing a learner could want back.
+ *
+ * All a round keeps has one `at`, and SQLite gives a freed number out again: a
+ * press on an entry already gone would reach the next one kept under both. So
+ * no number comes twice while the app runs; the next run's rounds have a later time.
  */
 export function keepVersion(db, { table, key, group, device = null, reason, detail = null, at, data }) {
     if (group === 'edited') return;
-    cached(db, `INSERT INTO sync_kept (tbl, row_key, grp, device, reason, detail, kept_at, data)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(table, key, group, device, reason, detail == null ? null : String(detail).slice(0, 300), at,
+    const id = Math.max(lastKept.get(db) ?? 0, cached(db, 'SELECT COALESCE(MAX(id), 0) FROM sync_kept').pluck().get()) + 1;
+    lastKept.set(db, id);
+    cached(db, `INSERT INTO sync_kept (id, tbl, row_key, grp, device, reason, detail, kept_at, data)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(id, table, key, group, device, reason, detail == null ? null : String(detail).slice(0, 300), at,
             data == null ? null : JSON.stringify(data));
 }
 

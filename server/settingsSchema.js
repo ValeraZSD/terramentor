@@ -274,6 +274,9 @@ export const SETTINGS = {
     phone_nav_icons_only: client('ui', bool),
     atlas_viewer: client('ui', json(4096, isPlainObject)),
     welcome_done: client('ui', bool),
+    // Today still has About you to ask for: written as the welcome ends ('true' when it was
+    // skipped there), then 'false' once answered or put away. An older library has no row.
+    about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.
     library_notice_dismissed: client('ui', text(4096)),
@@ -283,6 +286,8 @@ export const SETTINGS = {
     activity_log_enabled: client('ui', bool),
 
     user_profile: client('learning', text(20000, { lines: true })),
+    // Whether the assistant may offer a sentence for About you (server/rememberOffers.js).
+    remember_offers: client('learning', bool),
     mastery_gate_mode: client('learning', oneOf('off', 'advisory', 'enforced')),
     mastery_threshold: client('learning', fraction),
     mastery_check_pass: client('learning', fraction),
@@ -338,6 +343,9 @@ export const SETTINGS = {
     // sent live to the engine whose key is saved (server/live/). Off until the
     // learner turns it on, from this computer or with the password.
     labs_screen_teacher: client('network', oneOf('off', 'on')),
+    // Whether an ended session leaves a record on this computer (server/live/record.js): what was
+    // said, the marks, and the window as the teacher saw it at each reply. Off until turned on.
+    labs_screen_teacher_record: client('network', oneOf('off', 'on')),
     // Embeddings are set through /api/embeddings/*, which re-indexes on a change.
     embedding_provider: server('network'),
     embedding_model: server('ai'),
@@ -425,11 +433,11 @@ export const PROJECT_SETTING_PREFIXES = SETTING_FAMILIES.filter(f => f.perProjec
  */
 export const SETTING_SCOPES = Object.freeze({
     library: [
-        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done',
+        'ui_language', 'number_format', 'key_shortcuts', 'welcome_done', 'about_you_ask',
         // What a person needs to use the app at all travels with them.
         'motion', 'contrast', 'letter_spacing', 'word_spacing', 'line_spacing', 'reading_line',
         'read_aloud', 'speech_rate', 'card_audio_autoplay', 'confirm_answers', 'larger_ui',
-        'user_profile', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size',
+        'user_profile', 'remember_offers', 'mastery_gate_mode', 'mastery_threshold', 'mastery_check_pass', 'mastery_check_size',
         'decay_days', ...Object.keys(FEED_NUMBERS), 'feed_practice', 'feed_widgets', 'feed_prepare_check',
         'feed_prepare_cards', 'feed_draw_ahead', 'creation_find_resources', 'creation_find_photos', 'lesson_reads_links', 'drill_time_scale', 'code_runner', 'forgive_spelling',
         'visual_kinds_off', 'visual_tier', 'pdf_math_recovery', 'pdf_recovery_vision', 'paper_vision', 'deck_new_per_day',
@@ -444,7 +452,7 @@ export const SETTING_SCOPES = Object.freeze({
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
         'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
-        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher',
+        'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record',
         'embedding_provider', 'embedding_model', 'embedding_enabled', 'embedding_dim', 'embedding_space',
         'desktop_keep_running', 'desktop_window_mode', 'desktop_autostart_window',
         'update_latest', 'update_last_check', 'update_last_error', 'update_answer_channel', 'update_channel',

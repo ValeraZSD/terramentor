@@ -9,7 +9,7 @@ import { formatOf, answerHint, defaultAnswer } from './answer/formats';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, notMarked, type GradedAnswer } from '../utils/grading';
 import { useStore } from '../store';
-import { aiRuntime, slowGenerationHint, timeoutHint } from '../utils/aiHints';
+import { aiRuntime, timeoutHint } from '../utils/aiHints';
 import { failureText } from '../utils/failureText';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
@@ -32,6 +32,7 @@ import { questionTopic } from '../utils/questionTopic';
 import { useExplainHelp } from '../hooks/useExplainHelp';
 import { useAnswerClocks } from '../hooks/useAnswerClock';
 import type { AnswerTiming } from '../utils/answerClock';
+import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
@@ -45,8 +46,9 @@ interface MasteryGateModalProps {
     nodeTitle: string;
     projectId: number;
     /** `written`: the server completed the topic with the pass, so the caller
-     *  refreshes rather than writing the completion again. */
-    onPassed: (written: boolean) => void;
+     *  refreshes rather than writing the completion again. `proven`: the score
+     *  still passes, after any question reported on the result screen. */
+    onPassed: (written: boolean, proven: boolean) => void;
     /** Advisory mode lets the learner bypass the gate ("mark done anyway"). */
     advisory?: boolean;
     /** Complete the node without proving mastery (advisory override). */
@@ -119,14 +121,15 @@ export default function MasteryGateModal({
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
     const [charCount, setCharCount] = useState(0);
-    // Running count of reasoning characters a thinking-capable model has produced
-    // before the quiz JSON starts — mirrors AIPanel's "Reasoning… (N chars)".
+    // Reasoning characters so far, before the first question: over zero, the
+    // dialog says the model is thinking.
     const [thinkingChars, setThinkingChars] = useState(0);
     // True while the model server is loading the model (cold swap) before the
     // first token — a reachable-but-warming state, distinct from a failure.
     const [loadingModel, setLoadingModel] = useState(false);
-    // Progress of the post-generation answer check ({done, total}), null until it starts.
-    const [verifying, setVerifying] = useState<{ done: number; total: number } | null>(null);
+    // How many questions are written and ready, null until the first words of one.
+    const [step, setStep] = useState<QuestionsStep | null>(null);
+    const stepTitle = useStepTitle();
     const [rawOutput, setRawOutput] = useState<string | null>(null);
     const [showRawOutput, setShowRawOutput] = useState(false);
     // The topic was already completed when the check opened: this is a
@@ -200,7 +203,7 @@ export default function MasteryGateModal({
         setLoadingModel(false);
         // A redraw from a bank the last run wrote must not inherit that run's
         // "checking every answer" progress.
-        setVerifying(null);
+        setStep(null);
         setRawOutput(null);
         setShowRawOutput(false);
         setRetake(false);
@@ -258,7 +261,9 @@ export default function MasteryGateModal({
                 // questions draws seven), the minimum is what makes a check.
                 const heldBack = (drawn as { unverified?: number }).unverified ?? 0;
                 let redrawHeldBack = 0;
-                if (allQuestions.length < minQuestions && heldBack > 0) {
+                // Not while they are still being written or checked
+                // (`writing`): below, the dialog rejoins that work.
+                if (allQuestions.length < minQuestions && heldBack > 0 && !drawn.writing) {
                     setUncheckedOnly(true);
                     setError(uncheckedMessage(allQuestions.length > 0));
                     setLoading(false);
@@ -275,6 +280,8 @@ export default function MasteryGateModal({
                     // AI server is up, so such a zero-token cancel means the model is
                     // now warming/warm — retry once automatically rather than failing.
                     const MAX_ATTEMPTS = 2;
+                    // Questions exist and are being checked: join that work only.
+                    const joinOnly = heldBack > 0 && !!drawn.writing;
                     let genErr: any = null;
                     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
                         let receivedChars = 0;
@@ -285,7 +292,7 @@ export default function MasteryGateModal({
                         let contentStarted = false;
                         setCharCount(0);
                         setThinkingChars(0);
-                        setVerifying(null);
+                        setStep(null);
                         try {
                             // Stream generation so the loading state shows a live
                             // character count. The mastery check never includes ghost
@@ -314,24 +321,22 @@ export default function MasteryGateModal({
                                 (phase, _waited, detail) => {
                                     if (cancelled) return;
                                     if (phase === 'loading_model') { setLoadingModel(true); disarmSlowTimer(); }
-                                    else if (phase === 'generating') { setLoadingModel(false); armSlowTimer(); }
-                                    else if (phase === 'verifying') {
-                                        // Generation is done; every question is now being
-                                        // solved cold by a second pass. Its own clock, or
-                                        // the "still working" hint would blame the wrong step.
+                                    else if (phase === 'generating' || phase === 'verifying') {
                                         setLoadingModel(false);
-                                        armSlowTimer();
-                                        setVerifying({ done: detail?.verified ?? 0, total: detail?.verifyTotal ?? 0 });
+                                        const now = questionsStep(phase, detail);
+                                        // The count replaces the clock's "still working" lines.
+                                        if (now) setStep(now); else armSlowTimer();
                                     }
                                 },
-                                { masteryCheck: true },
+                                { masteryCheck: true, joinOnly },
                             );
                             if (cancelled) return;
                             if (generated && generated.questions) {
                                 // Each question keeps its place in the saved row, so
                                 // the submission names it and the server looks it up.
                                 const savedId = typeof generated.id === 'number' ? generated.id : undefined;
-                                allQuestions = generated.questions.map((q: QuizQuestion, index: number) => ({ ...q, index, quizId: savedId }));
+                                // Another topic's review questions, in a quiz this dialog joined, are not this check's.
+                                allQuestions = generated.questions.map((q: QuizQuestion, index: number) => ({ ...q, index, quizId: savedId })).filter(q => !q.isGhost);
                                 // The generation saved a quiz row; draw from it so
                                 // the check has the check's size and order.
                                 try {
@@ -344,6 +349,17 @@ export default function MasteryGateModal({
                             break;
                         } catch (err: any) {
                             if (abort.signal.aborted) return; // user closed the modal
+                            if (err?.code === 'not_writing') {
+                                // It ended between the draw and the request: what it left is the check.
+                                const again = await api.drawMasteryCheck(nodeId);
+                                if (cancelled) return;
+                                redrawHeldBack = again.unverified ?? 0;
+                                allQuestions = again.questions;
+                                fromDraw = true;
+                                setBankSize(again.bankSize);
+                                genErr = null;
+                                break;
+                            }
                             genErr = err;
                             const msg = err?.message || '';
                             // Retry only a zero-token drop (cold-swap casualty), not a
@@ -375,19 +391,19 @@ export default function MasteryGateModal({
                             // anything the learner can search for or paste into an
                             // issue. Same split the server's failure records use.
                             if (reason.includes('No JSON array') || reason.includes('not a JSON array')) {
-                                setError(t("AI returned malformed response. Try again — the model may have generated invalid data. ({{reason}})", { reason }));
+                                setError(t("The questions came back unreadable. Try again. ({{reason}})", { reason }));
                             } else if (reason.includes('Failed to generate')) {
-                                setError(t("AI model failed to generate questions. Check that your AI model server is running and the model is available. ({{reason}})", { reason }));
+                                setError(t("The questions could not be written. Check in Settings → AI & Models that the model is connected. ({{reason}})", { reason }));
                             } else if (reason.includes('context') || reason.includes('description')) {
-                                setError(t("Cannot generate questions: this node has no learning content. Add a description or resource material first. ({{reason}})", { reason }));
+                                setError(t("This topic has nothing to ask about yet. Add a description or some material first. ({{reason}})", { reason }));
                             } else if (reason.includes('timeout') || reason.includes('timed out')) {
                                 setError(`${t(timeoutHint(runtimeRef.current))} (${reason})`);
                             } else if (/cancel|abort|connection to the AI server closed/i.test(reason)) {
-                                setError(t("Question generation was interrupted before it finished — the model may still be loading. Give it a moment and try again. ({{reason}})", { reason }));
+                                setError(t("Writing the questions was interrupted. Give it a moment and try again. ({{reason}})", { reason }));
                             } else if (reason.includes('fetch') || reason.includes('network') || reason.includes('connect') || reason.includes('listening')) {
-                                setError(t("Cannot reach the AI server. Is your model server (Ollama / llama-swap / LM Studio) running? ({{reason}})", { reason }));
+                                setError(t("The AI model could not be reached. Check in Settings → AI & Models that it is connected and running. ({{reason}})", { reason }));
                             } else {
-                                setError(t("Failed to generate quiz questions: {{reason}}", { reason }));
+                                setError(t("The questions could not be written: {{reason}}", { reason }));
                             }
                             setLoading(false);
                             setGenerating(false);
@@ -680,7 +696,7 @@ export default function MasteryGateModal({
     // server completes the topic with the pass itself, so onPassed is told
     // and only refreshes: a second write could undo a skip made since in
     // another tab. A retake has nothing to finish.
-    const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere) : onClose;
+    const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere, !!shownResult?.passed) : onClose;
 
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered, the X is the deliberate way out.
@@ -799,56 +815,42 @@ export default function MasteryGateModal({
                 <div inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
-                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent" />
-                            <span className="ms-3 text-slate-500 dark:text-slate-200">
-                                {verifying
-                                    ? t("Checking every answer…")
+                            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
+                            <span className="mt-3 text-center text-slate-500 dark:text-slate-200">
+                                {step
+                                    ? stepTitle(step)
                                     : loadingModel && charCount === 0 && thinkingChars === 0
-                                    ? t("Warming up the model…")
+                                    ? t("Starting…")
                                     : charCount > 0
-                                        ? (generating === 'timeout' ? t("Still generating questions…") : t("Generating questions…"))
+                                        ? t("Writing your questions…")
                                         : thinkingChars > 0
-                                            ? (generating === 'timeout' ? t("Still reasoning about the topic…") : t("Reasoning about the topic…"))
+                                            ? (generating === 'timeout' ? t("Still thinking about the topic…") : t("Thinking about the topic…"))
                                             : (generating === 'timeout' ? t("Still working…") : t("Loading questions..."))}
                             </span>
                             {loadingModel && charCount === 0 && thinkingChars === 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                    {/* The server sends this phase for any provider while
-                                        the first token is awaited; only a model on this
-                                        machine is "loaded into memory". */}
+                                    {/* The server sends this phase for any provider while the
+                                        first word is awaited; only a model on this computer
+                                        has a start of its own to wait for. */}
                                     {runtime === 'local'
-                                        ? t("The first run after an idle period loads the model into memory, which can take up to a minute.")
-                                        : t("The model is starting its reply, which can take a little while.")}
+                                        ? t("The first start after a break can take up to a minute. You can close this and come back.")
+                                        : t("This can take a little while. You can close this and come back.")}
                                 </p>
                             )}
-                            {charCount === 0 && thinkingChars > 0 && (
-                                <span className="mt-2 text-xs font-mono tabular-nums text-accent-fg">
-                                    {t("{{thinkingChars}} characters of reasoning so far", { count: thinkingChars, thinkingChars: num(thinkingChars) })}
-                                </span>
-                            )}
-                            {charCount > 0 && !verifying && (
-                                <span className="mt-2 text-xs font-mono tabular-nums text-accent-fg">
-                                    {t("{{charCount}} characters generated", { count: charCount, charCount: num(charCount) })}
-                                </span>
-                            )}
-                            {verifying && (
+                            {step && (
                                 <>
-                                    <span className="mt-2 text-xs font-mono tabular-nums text-accent-fg">
-                                        {t("{{done}} of {{total}} checked", { done: verifying.done, total: verifying.total })}
-                                    </span>
-                                    <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                        {t("Each question is being answered a second time, without its answer key. Anything the two passes disagree on — or that turns out to have more than one right answer — is thrown away rather than marked against you.")}
+                                    <QuestionsProgress step={step} centred className="mt-4 w-full max-w-xs" />
+                                    <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center text-balance">
+                                        {t("Each question is checked before you see it, and one that fails is replaced. You can leave and come back.")}
                                     </p>
                                 </>
                             )}
-                            {generating === 'timeout' && !loadingModel && charCount === 0 && thinkingChars > 0 && (
+                            {/* With no thinking either, the work waits its turn behind another. */}
+                            {generating === 'timeout' && !loadingModel && !step && charCount === 0 && (
                                 <p className="mt-3 text-sm text-slate-500 dark:text-slate-300 max-w-sm text-center">
-                                    {t("Reasoning models work through the topic in detail before writing a single question, so this planning step can run a couple of minutes on complex topics — no questions written yet is expected here.")}
-                                </p>
-                            )}
-                            {generating === 'timeout' && !loadingModel && charCount > 0 && (
-                                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400 max-w-sm text-center">
-                                    {t(slowGenerationHint(runtime))}
+                                    {thinkingChars > 0
+                                        ? t("Working out good questions can take a couple of minutes on a hard topic. You can close this and come back.")
+                                        : t("This can take a little while. You can close this and come back.")}
                                 </p>
                             )}
                         </div>
@@ -1131,7 +1133,7 @@ export default function MasteryGateModal({
                             </Button>
                         )}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}
                             </Button>
                         )}

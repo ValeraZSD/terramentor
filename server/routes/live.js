@@ -29,10 +29,21 @@
 // computer too, but End: ending only stops the session. Another device is
 // told one runs and whether it is paused, nothing of what happens in it.
 //
-// Nothing of a session is written to disk: the transcript and the teacher's
-// notes live in memory, and the server drops them when it ends (the page keeps
-// its summary until it starts another or is left). The activity log, when on,
-// gets one line per session (minutes, counts and why it ended; no content).
+//   GET  /api/live/history                past sessions, newest first (numbers only)
+//   GET  /api/live/history/:id/record     a kept record: { version, entries }
+//   GET  /api/live/history/:id/pictures/:n   one of its pictures (JPEG)
+//   DELETE /api/live/history/:id/record   deletes the record; the row stays
+// A window session's past is for this computer only: another device is not told of it,
+// nor reaches its record.
+//
+// An ended session leaves one row of numbers in `live_sessions`
+// (server/live/history.js: when, minutes, cost at list prices, counts), and
+// the activity log, when on, one line. What was said and shown is written to
+// disk only when the learner turned on "Keep a record of each session"
+// (`labs_screen_teacher_record`, read at the start; server/live/record.js);
+// otherwise the transcript and the teacher's notes live in memory and the
+// server drops them when it ends (the page keeps its summary until it starts
+// another or is left).
 
 import express from 'express';
 import { routeTable } from './routeTable.js';
@@ -41,9 +52,13 @@ import { apiError, k, keyed } from '../clientError.js';
 import { getSetting } from '../settingsStore.js';
 import { savedKeyOf } from '../aiConnections.js';
 import { logActivity } from '../activityLog.js';
+import { settingRefused } from '../extension.js';
 import { MAX_FRAME_EDGE, cropFrame, jpegSize } from '../live/crop.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { createLiveSession } from '../live/session.js';
+import { forgetRecord, listLiveSessions, recordLiveSession, recordOf } from '../live/history.js';
+import { createRecorder, readPicture, readRecord } from '../live/record.js';
+import { LIVE_PRICE } from '../live/price.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
 import { isLocalRequest } from '../auth.js';
 import { isDesktop } from '../desktop.js';
@@ -72,6 +87,15 @@ export function setLiveEngineForTest(/** @type {typeof realEngine | null} */ fn)
 
 /** @type {LiveSession | null} */
 let current = null;
+
+/**
+ * Ends the running session, if there is one, while the database is still open, when the server
+ * stops through `shutdownProcess` (Quit or a closed window in the desktop app, a signal where the
+ * launcher handles signals): that session's row and record are kept as on End.
+ */
+export function endLiveSession(/** @type {string} */ reason = 'shutdown') {
+    try { current?.end(reason); } catch (err) { console.error('[live] the session did not end cleanly:', /** @type {Error} */ (err)?.message); }
+}
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -278,6 +302,7 @@ const windowSurface = (link) => ({
 const isWindowId = (v) => typeof v === 'string' && /^\d{1,20}$/.test(v);
 
 const labsOn = () => getSetting('labs_screen_teacher', 'off') === 'on';
+const recordOn = () => getSetting('labs_screen_teacher_record', 'off') === 'on';
 const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
 
 /** The session's checks; the Labs switch turned off ends it. */
@@ -333,12 +358,55 @@ app.get('/api/live', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({
         labs: labsOn() ? 'on' : 'off',
+        record: recordOn() ? 'on' : 'off',
         engine: { kind: 'gemini', ready },
         helper: helperAvailable() && isLocalRequest(req),
         helpLevels: HELP_LEVELS,
         defaultHelpLevel: DEFAULT_HELP_LEVEL,
         session: current ? seenBy(req, current.state()) : null,
     });
+});
+
+// A session on a window is for this computer only, its past too (as a running one, `seenBy`): another
+// device is not told of it, and cannot open, read the pictures of or delete its record.
+app.get('/api/live/history', (req, res) => {
+    const local = isLocalRequest(req);
+    res.set('Cache-Control', 'no-store');
+    res.json({
+        pricedAt: LIVE_PRICE.pricedAt,
+        // A deployment can keep either Labs switch to itself: Settings then does not offer that one.
+        switchRefused: settingRefused('labs_screen_teacher'),
+        recordRefused: settingRefused('labs_screen_teacher_record'),
+        sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode: _mode, ...s }) => ({ ...s, recorded: !!s.recorded })),
+    });
+});
+
+/** The past session named in the path, when a record of it is kept and may be reached from where it is asked. */
+const withRecord = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any} */ next) => {
+    const id = count(req.params.id);
+    const kept = id ? recordOf(id) : null;
+    if (!kept?.recorded || (kept.onWindow && !isLocalRequest(req))) return res.status(404).json(apiError('no record of that session'));
+    req.recordId = id;
+    next();
+};
+
+app.get('/api/live/history/:id/record', withRecord, (req, res) => {
+    const record = readRecord(/** @type {any} */ (req).recordId);
+    if (!record) return res.status(404).json(apiError('no record of that session'));
+    // Never cached, as the pictures: what was said must not outlive "Delete this record" in the browser's cache.
+    res.set('Cache-Control', 'no-store').json(record);
+});
+
+app.get('/api/live/history/:id/pictures/:n', withRecord, (req, res) => {
+    const jpeg = readPicture(/** @type {any} */ (req).recordId, count(req.params.n));
+    if (!jpeg) return res.status(404).json(apiError('no such picture'));
+    // Never cached: a deleted record, or a later session under the same number, must not show an old picture.
+    res.set('Cache-Control', 'no-store').type('image/jpeg').send(jpeg);
+});
+
+app.delete('/api/live/history/:id/record', withRecord, (req, res) => {
+    forgetRecord(/** @type {any} */ (req).recordId);
+    res.json({ deleted: true });
 });
 
 app.get('/api/live/windows', onThisComputer, async (_req, res) => {
@@ -420,10 +488,15 @@ app.post('/api/live/sessions', async (req, res) => {
     }
 
     const startedAt = Date.now();
+    // On at the start to record at all, and only when the page said so before the start (a page
+    // loaded before the switch was turned on promised that nothing is stored); read again at the
+    // end, so turning it off stops the record.
+    const recorder = recordOn() && req.body?.record === true ? createRecorder() : null;
     const session = createLiveSession({
         startEngine: engineFor(key),
         helpLevel: level,
         crop: cropFrame,
+        onRecord: recorder ? (e) => recorder.add(e) : undefined,
         ...(link ? { surface: windowSurface(link), window: watched } : {}),
         onEnd: (summary) => {
             if (current === session) current = null;
@@ -432,9 +505,23 @@ app.post('/api/live/sessions', async (req, res) => {
                 unwatch(link);
                 if (link === helperLink) idleHelper();
             }
+            const endedAt = Date.now();
+            // A session that never went live (a refused key, a failed connect) is no past session.
+            const ran = Number(summary.liveMs) > 0 || Number(summary.usd) > 0 || Number(summary.help?.turns) > 0;
+            // The switch turned off during the session keeps no record of it either.
+            const keep = ran && recorder && !recorder.empty && recordOn() ? recorder : null;
+            try {
+                if (ran) {
+                    const rowId = recordLiveSession({ startedAt, endedAt, summary, recorded: !!keep });
+                    if (keep) {
+                        try { keep.save(rowId); } catch (err) { forgetRecord(rowId); throw err; }
+                    }
+                }
+            } catch (err) { console.error('[live] the session was not recorded:', /** @type {Error} */ (err)?.message); }
+            const c = /** @type {any} */ (summary.counts) || {};
             logActivity({
-                area: 'live', event: 'session.end', ms: Date.now() - startedAt,
-                detail: `live ${Math.round(Number(summary.liveMs) / 60000)} min, ${summary.help?.marks ?? 0} marks, ${summary.help?.turns ?? 0} turns, ended: ${summary.why}`,
+                area: 'live', event: 'session.end', ms: endedAt - startedAt,
+                detail: `live ${(Number(summary.liveMs) / 60000).toFixed(1)} min, level ${summary.helpLevel}, learner spoke ${c.spoke ?? 0}, ${summary.help?.turns ?? 0} replies, ${summary.help?.marks ?? 0} marks, ${c.looks ?? 0} close-ups, ${c.noted ?? 0} noted, ${c.reconnects ?? 0} reconnects, USD ${Number(summary.usd || 0).toFixed(3)}, ended: ${summary.why}`,
             });
         },
     });

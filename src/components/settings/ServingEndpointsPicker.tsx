@@ -17,7 +17,7 @@ function NotReported({ label }: { label: string }) {
             {/* The muted pair that still clears AA on both themes: slate-400 on
                 white is 2.56:1 and slate-500 on slate-900 is 3.75:1, which is
                 what the contrast audit fails. */}
-            <span aria-hidden="true" className="text-slate-500 dark:text-slate-400">—</span>
+            <span aria-hidden="true" className="text-muted">—</span>
         </>
     );
 }
@@ -47,7 +47,7 @@ export default function ServingEndpointsPicker({
             summary={<>
                 {tr("Where the model runs")}
                 {providerOrder.length > 0 && (
-                    <span className="ms-2 font-normal text-slate-500 dark:text-slate-400">
+                    <span className="ms-2 font-normal text-muted">
                         {tr("{{fmt}} preferred providers", { count: providerOrder.length, fmt: num(providerOrder.length) })}
                     </span>
                 )}
@@ -55,7 +55,7 @@ export default function ServingEndpointsPicker({
             onToggle={e => { if ((e.currentTarget as HTMLDetailsElement).open && servingEndpoints === null) loadServingEndpoints(); }}
         >
             <div className="space-y-3">
-                <p className="text-sm text-slate-500 dark:text-slate-400">
+                <p className="text-sm text-muted">
                     {tr("A model id on a router is not one machine. Several companies run the same model, and they differ in speed, in price, in how precisely they run it — and in how much the model thinks. Left alone the router picks for you, usually by price.")}
                 </p>
 
@@ -77,7 +77,7 @@ export default function ServingEndpointsPicker({
                 </Field>
 
                 {endpointsLoading && (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{tr("Asking the endpoint who can serve it…")}</p>
+                    <p className="text-sm text-muted">{tr("Asking the endpoint who can serve it…")}</p>
                 )}
 
                 {/* A read that failed is not "no list": it says what went
@@ -87,20 +87,20 @@ export default function ServingEndpointsPicker({
                         {/* The app's error red, one step darker in light: this
                             line sits on the grey Explain panel (#f3f3f3), where
                             red-600 is 4.35:1 and red-700 is 5.8:1. */}
-                        <p role="alert" className="text-sm text-red-700 dark:text-red-400">{endpointsError}</p>
+                        <p role="alert" className="text-sm text-danger">{endpointsError}</p>
                         <Button size="sm" onClick={() => loadServingEndpoints()}>{tr("Try again")}</Button>
                     </div>
                 )}
 
                 {!endpointsLoading && servingEndpoints !== null && servingEndpoints.length === 0 && (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                    <p className="text-sm text-muted">
                         {tr("This endpoint does not publish a list of the machines behind it, so there is nothing to choose between. The setting above is all that applies.")}
                     </p>
                 )}
 
                 {!endpointsLoading && servingEndpoints !== null && servingEndpoints.length > 0 && (
                     <>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                        <p className="text-sm text-muted">
                             {tr("Tick the ones you would rather have, in the order you would rather have them. They are a preference, not a rule: if the first is busy the next is tried, because a slower answer beats a failed lesson.")}
                         </p>
                         {/* A TABLE, because the four things that
@@ -126,7 +126,7 @@ export default function ServingEndpointsPicker({
                         <div className="relative overflow-x-auto">
                             <table className="w-full border-collapse">
                                 <thead>
-                                    <tr className="border-b border-slate-200 dark:border-slate-700 text-start text-xs font-medium text-slate-500 dark:text-slate-400">
+                                    <tr className="border-b border-line text-start text-xs font-medium text-muted">
                                         <th scope="col" className="w-0 py-1.5 pe-2.5">
                                             <span className="sr-only">{tr("Preferred")}</span>
                                         </th>
@@ -155,7 +155,7 @@ export default function ServingEndpointsPicker({
                                         const rank = providerOrder.indexOf(ep.slug);
                                         const boxId = `serving-${ep.slug}`;
                                         return (
-                                            <tr key={ep.slug} className="border-b border-slate-100 dark:border-slate-800 last:border-0">
+                                            <tr key={ep.slug} className="border-b border-hairline last:border-0">
                                                 <td className="py-2 touch:py-3 pe-2.5 align-middle">
                                                     <Checkbox
                                                         id={boxId}
@@ -171,19 +171,19 @@ export default function ServingEndpointsPicker({
                                                         {rank >= 0 && (
                                                             <span className="text-sm font-semibold text-accent-fg tabular-nums">{num(rank + 1)}.</span>
                                                         )}
-                                                        <span className="text-sm font-medium text-slate-900 dark:text-white">{ep.name}</span>
+                                                        <span className="text-sm font-medium text-strong">{ep.name}</span>
                                                         {ep.quantization && (
-                                                            <span className="text-xs text-slate-500 dark:text-slate-400">{ep.quantization}</span>
+                                                            <span className="text-xs text-muted">{ep.quantization}</span>
                                                         )}
                                                     </label>
                                                 </th>
-                                                <td className="py-2 touch:py-3 px-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                                                <td className="py-2 touch:py-3 px-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-secondary">
                                                     {ep.promptPrice > 0 ? `$${num(ep.promptPrice, { decimals: 2 })}` : <NotReported label={tr("Not reported")} />}
                                                 </td>
-                                                <td className="py-2 touch:py-3 px-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                                                <td className="py-2 touch:py-3 px-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-secondary">
                                                     {ep.completionPrice > 0 ? `$${num(ep.completionPrice, { decimals: 2 })}` : <NotReported label={tr("Not reported")} />}
                                                 </td>
-                                                <td className="py-2 touch:py-3 ps-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                                                <td className="py-2 touch:py-3 ps-1.5 text-end align-middle text-sm tabular-nums whitespace-nowrap text-secondary">
                                                     {ep.uptime !== null ? `${num(Math.round(ep.uptime))}%` : <NotReported label={tr("Not reported")} />}
                                                 </td>
                                             </tr>
@@ -192,7 +192,7 @@ export default function ServingEndpointsPicker({
                                 </tbody>
                             </table>
                         </div>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
+                        <p className="text-sm text-muted">
                             {tr("In and Out are dollars per million tokens — what the model reads, and what it writes. Uptime is the last half hour.")}
                         </p>
                     </>

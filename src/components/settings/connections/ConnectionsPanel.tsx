@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, KeyRound, Link2, LogIn, MoreVertical, Plus
 import { api, type ConnectionFailure, type ConnectionTest, type ConnectionsResponse, type SavedConnection } from '../../../api';
 import { useStore } from '../../../store';
 import { Button, IconButton } from '../../ui/Button';
+import ActionLine from '../../ui/ActionLine';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../../ui/Popover';
 import Modal from '../../Modal';
 import { cx } from '../../ui/vocabulary';
@@ -159,7 +160,8 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
             loads.current++;
             setData(r);
             if (c.kind === 'chatgpt' && r.revoked === false) addToast('error', t("Removed here, but OpenAI did not confirm the sign-out. You can disconnect the app in ChatGPT's settings."));
-            if (c.active) onChanged();
+            // A spare one too: the jobs and backups below may have named it.
+            onChanged();
         } catch (e: any) { addToast('error', t("Could not remove it"), e?.message); }
     };
 
@@ -178,7 +180,7 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
     // offers no connection, sign-in or key.
     if (data.modelFixed) {
         return (
-            <p className="text-sm text-slate-600 dark:text-slate-300">
+            <p className="px-1 text-help text-secondary">
                 {t("AI is already set up here, so there is nothing to connect.")}
             </p>
         );
@@ -190,14 +192,14 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
         <div className="space-y-3">
             {list.length === 0 ? (
                 <div className="space-y-4">
-                    <p className="text-sm text-slate-600 dark:text-slate-300">
+                    <p className="px-1 text-help text-muted">
                         {t("Connect a model to write lessons and questions. Already have a key or a ChatGPT plan? Choose that one. Starting from nothing? OpenRouter is the easiest.")}
                     </p>
                     <ProviderPicker onChoose={kind => setDialog({ open: true, kind, editing: null })} />
                 </div>
             ) : (
                 <>
-                    <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-700 dark:border-slate-700">
+                    <ul className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
                         {list.map(c => (
                             <ConnectionRow
                                 key={c.id}
@@ -212,16 +214,18 @@ export default function ConnectionsPanel({ onChanged, onActive, onFixed }: {
                             />
                         ))}
                     </ul>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                         {/* A floor on the sentence's width: in a narrow panel the
                             button wraps under it rather than squeezing it into a
                             column of one-word lines. */}
-                        <p className="min-w-64 flex-1 text-sm text-slate-500 dark:text-slate-400">
+                        <p className="min-w-64 flex-[999] text-sm text-muted">
                             {list.length > 1 && t("One connection is used at a time, for everything: lessons, questions, checks and the assistant. The others stay saved.")}
                         </p>
-                        <Button variant="neutral" onClick={() => setDialog({ open: true, kind: null, editing: null })} icon={<Plus className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Add a connection")}
-                        </Button>
+                        <ActionLine>
+                            <Button variant="neutral" onClick={() => setDialog({ open: true, kind: null, editing: null })} icon={<Plus className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Add a connection")}
+                            </Button>
+                        </ActionLine>
                     </div>
                 </>
             )}
@@ -296,23 +300,23 @@ function ConnectionRow({ c, testing, result, onUse, onTest, onEdit, onReauth, on
     const keyProblem = c.hasKey && (failedWith === 'key' || failedWith === 'credit');
 
     return (
-        <li className={cx('flex flex-wrap items-start gap-3 p-3', c.active && 'bg-accent/5 dark:bg-accent/10')}>
+        <li className={cx('flex flex-wrap items-start gap-3 px-gutter py-3 first:rounded-t-xl last:rounded-b-xl', c.active && 'bg-accent/5')}>
             <ProviderMark mono={p.mono} active={c.active} />
             <div className="min-w-0 flex-1 basis-48">
-                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-slate-900 dark:text-white">
+                <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-strong">
                     {name}
                     {c.active && (
                         <span className="rounded-full bg-accent/15 px-2 py-0.5 text-xs font-medium text-accent-fg">{t("In use")}</span>
                     )}
                     {c.kind === 'chatgpt' && c.active && c.planEnabled && (
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">{t("Using ChatGPT plan")}</span>
+                        <span className="text-xs font-normal text-muted">{t("Using ChatGPT plan")}</span>
                     )}
                 </p>
-                <p className="mt-0.5 break-words text-sm text-slate-500 dark:text-slate-400">{facts.join(' · ')}</p>
+                <p className="mt-0.5 break-words text-sm text-muted">{facts.join(' · ')}</p>
                 {testing ? (
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400" role="status">{t("Testing…")}</p>
+                    <p className="mt-1 text-sm text-muted" role="status">{t("Testing…")}</p>
                 ) : verdict && (
-                    <p className={cx('mt-1 flex items-start gap-1.5 text-sm', verdict.ok ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-800 dark:text-amber-300')} role="status">
+                    <p className={cx('mt-1 flex items-start gap-1.5 text-sm', verdict.ok ? 'text-success' : 'text-warning')} role="status">
                         {verdict.ok
                             ? <CheckCircle2 className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />
                             : <AlertTriangle className="mt-0.5 w-4 h-4 shrink-0" aria-hidden="true" />}

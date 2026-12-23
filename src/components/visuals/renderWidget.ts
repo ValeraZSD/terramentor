@@ -12,7 +12,6 @@ import { api } from '../../api';
 import { createAnswerClock } from '../../utils/answerClock';
 import { newAttemptId } from '../../utils/attemptId';
 import i18n from '../../i18n';
-import { num } from '../../utils/numberFormat';
 import { reportFrameActivity } from '../../utils/frameActivity';
 import { VisualUndrawnError, isUndrawnError, isConnectionFailure, declinedReason } from './resolveBrief';
 
@@ -227,8 +226,8 @@ function progressReporter(onProgress?: (message: string) => void, onBuildKey?: (
         } else if (evt.status === 'running') {
             onProgress(i18n.t("Building widget…"));
         }
-        if (typeof evt.thinking === 'number') onProgress(i18n.t("Designing the widget… {{chars}} chars of reasoning", { count: evt.thinking, chars: num(evt.thinking) }));
-        if (typeof evt.progress === 'number') onProgress(i18n.t("Building widget… {{chars}} chars", { count: evt.progress, chars: num(evt.progress) }));
+        if (typeof evt.thinking === 'number') onProgress(i18n.t("Designing the widget…"));
+        if (typeof evt.progress === 'number') onProgress(i18n.t("Building widget…"));
     };
 }
 
@@ -300,13 +299,13 @@ async function compileVerified(
     throw new Error(lastError || 'the widget build failed.');
 }
 
-type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'themeTint' | 'accentColor'>;
+type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a
 // cream one are both `light`) and the accent.
-const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.themeTint)}|${s.accentColor}`;
+const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.pageTint)}|${s.accentColor}`;
 const currentPalette = () => {
     const s = useStore.getState();
-    return readVisualPalette(themeKeyOf(s.theme, s.themeTint));
+    return readVisualPalette(themeKeyOf(s.theme, s.pageTint));
 };
 
 /**

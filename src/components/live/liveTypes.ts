@@ -10,7 +10,8 @@ export interface LiveState {
     seq: number;
     state: 'connecting' | 'live' | 'paused' | 'ended';
     /** Why it is paused or ended: `learner`, `idle`, `unheard`, `page-gone`, `labs-off`, `engine`, `engine-error`;
-     *  in window mode also `key` or `strip` (pressed there), `window-gone` and `helper-gone`. */
+     *  in window mode also `key` or `strip` (pressed there), `window-gone` and `helper-gone`;
+     *  `shutdown` when the server stops (the page gets `ended` with no line of its own for it). */
     why: string;
     /** Counts the pauses (and resumes while live); audio and pictures name the one they were
      *  captured in, and the server refuses any from before the newest. */
@@ -31,6 +32,46 @@ export interface LiveState {
     pausedBy?: string | null;
     /** A password field has the focus in the watched window: no pictures go. */
     held: boolean;
+    /** What the session has cost on the learner's key so far, in USD at Google's list prices
+     *  (server/live/price.js); it moves once a turn. */
+    usd: number;
+}
+
+/** One ended session, as listed under Labs (server/live/history.js). */
+export interface LivePastSession {
+    id: number;
+    startedAt: string;
+    endedAt: string;
+    liveMs: number;
+    helpLevel: LiveHelpLevel | null;
+    usd: number;
+    replies: number;
+    spoke: number;
+    marks: number;
+    why: string | null;
+    /** Whether a record of what was said and shown is kept (server/live/record.js). */
+    recorded: boolean;
+}
+
+/** One thing a kept record holds; `t` is milliseconds from the session's start. */
+export type LiveRecordEntry =
+    | { t: number; kind: 'you' | 'teacher' | 'note'; text: string }
+    | { t: number; kind: 'picture'; n: number }
+    | { t: number; kind: 'mark'; mark: LiveMark }
+    | { t: number; kind: 'clear'; id: string | null }
+    | { t: number; kind: 'look'; box: LiveBox }
+    | { t: number; kind: 'state'; state?: 'paused' | 'live' | 'ended'; why?: string; level?: LiveHelpLevel };
+
+export interface LiveRecord { version: number; entries: LiveRecordEntry[] }
+
+export interface LiveHistory {
+    /** The day the prices used were read. */
+    pricedAt: string;
+    /** This server refuses a write to the Labs switch, so Settings does not offer it. */
+    switchRefused: boolean;
+    /** The same for "Keep a record of each session". */
+    recordRefused: boolean;
+    sessions: LivePastSession[];
 }
 
 export interface LiveWindowWatched { app: string; title: string; key: string | null }
@@ -40,6 +81,8 @@ export interface LiveWindow { id: string; title: string; app: string; icon: stri
 
 export interface LiveStatus {
     labs: 'on' | 'off';
+    /** Whether an ended session leaves a record on this computer. */
+    record: 'on' | 'off';
     engine: { kind: 'gemini'; ready: boolean };
     /** The desktop app on Windows can watch a window itself: the page offers its window list, not the browser's picker. */
     helper: boolean;
@@ -76,4 +119,4 @@ export type LiveEvent =
     | { type: 'clear'; id: string | null }
     | { type: 'note'; text: string }
     | { type: 'error'; kind: string; message: string }
-    | { type: 'ended'; summary: { liveMs: number; help: { marks: number; turns: number }; notes: string[]; why: string } };
+    | { type: 'ended'; summary: { liveMs: number; help: { marks: number; turns: number }; notes: string[]; why: string; usd: number } };

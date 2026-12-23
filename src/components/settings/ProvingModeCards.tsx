@@ -23,14 +23,14 @@ export default function ProvingModeCards({ gateMode, onChange }: {
         <div ref={grid} className={`grid gap-2 ${threeAcross ? 'grid-cols-3' : 'grid-cols-1'}`}>
             {([
                 { value: 'off', label: tr("Just track"), desc: tr("Mark topics done. Nothing is checked.") },
-                { value: 'advisory', label: tr("Ask me"), desc: tr("Offers the quiz. You can always mark a topic done anyway.") },
-                { value: 'enforced', label: tr("Require proof"), desc: tr("A topic counts as done only once you pass the quiz."), tag: tr("Recommended") },
+                { value: 'advisory', label: tr("Ask me"), desc: tr("Offers the mastery check. You can always mark a topic done anyway.") },
+                { value: 'enforced', label: tr("Require proof"), desc: tr("A topic counts as done only once you pass the mastery check."), tag: tr("Recommended") },
             ] as const).map(opt => (
                 <label
                     key={opt.value}
                     className={`flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition ${gateMode === opt.value
                         ? 'border-accent bg-accent/10'
-                        : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/40'
+                        : 'border-line can-hover:hover:bg-hover'
                         }`}
                 >
                     <Radio
@@ -41,7 +41,7 @@ export default function ProvingModeCards({ gateMode, onChange }: {
                         onChange={() => onChange(opt.value)}
                     />
                     <span className="min-w-0">
-                        <span className="block text-sm font-medium text-slate-800 dark:text-slate-100">
+                        <span className="block text-sm font-medium text-strong">
                             {opt.label}
                             {/* The space is the badge's break point: with none, a long
                                 label ("Требовать подтверждения") pushed it past the card. */}
@@ -49,7 +49,7 @@ export default function ProvingModeCards({ gateMode, onChange }: {
                                 <>{' '}<span className="inline-block align-middle text-xs font-medium px-1.5 py-0.5 rounded bg-accent/10 text-accent-fg">{opt.tag}</span></>
                             )}
                         </span>
-                        <span className="block text-sm text-slate-600 dark:text-slate-300">{opt.desc}</span>
+                        <span className="block text-sm text-secondary">{opt.desc}</span>
                     </span>
                 </label>
             ))}

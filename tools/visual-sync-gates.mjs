@@ -163,7 +163,7 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     // A turn's own reload and a reload for a change heard on the feed can
     // overlap and answer out of order: the older answer is not applied.
     check('an older load of the conversation never replaces a newer one',
-        /const seq = \+\+loadSeqRef\.current;/.test(drawer) && /if \(seq < shownLoadRef\.current\) return messagesRef\.current;\s+shownLoadRef\.current = seq;\s+const traces/.test(drawer));
+        /const seq = \+\+loadSeqRef\.current;/.test(drawer) && /if \(seq < shownLoadRef\.current\) return messagesRef\.current;\s+shownLoadRef\.current = seq;\s+if \(id != null\) unreadRef\.current = false;\s+const traces/.test(drawer));
     // A failed turn asks the answer whether its question is still there; an
     // older snapshot can say no while the screen says yes, and it is put twice.
     check('an older load answers with the rows on screen, not its own snapshot',
@@ -174,7 +174,7 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     // question asked again under its stored row adds no bubble, but still
     // outdates the loads in flight before anything else.
     check('a send outdates the loads in flight and reads the conversation again after',
-        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:if \(!asksAgain\) )?setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
+        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:\/\/[^\n]*\s+)?const askedWith = chatModelRef\.current;\s+if \(asksAgain\) setMessages\(prev => prev\.map\([^\n]*\n\s+else setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
         && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
         && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,300}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
     // A reload for a change that failed must not mark the change read.
@@ -222,7 +222,7 @@ globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, key: 'wi
 
 const stubs = {
     store: `import * as React from 'react';
-            let state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+            let state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             const subs = new Set();
             export const useStore = (sel) => React.useSyncExternalStore(
                 (cb) => { subs.add(cb); return () => subs.delete(cb); },

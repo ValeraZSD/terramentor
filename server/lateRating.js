@@ -16,7 +16,7 @@
 import db from './database.js';
 import { ANSWER_ID, answerId, answerIs, answerMs } from './answerTime.js';
 import { recordCardEvidence } from './cardEvidence.js';
-import { writeCard } from './cardWrite.js';
+import { cardGone, writeCard } from './cardWrite.js';
 import { apiError, errorBody, keyed } from './clientError.js';
 import { parkedByReport } from './itemReports.js';
 import { AttemptReusedError, recordOnce, recordedOnce } from './mastery.js';
@@ -42,7 +42,7 @@ const asItStands = (id) => ({ status: 200, json: cardStmt.get(id) ?? {} });
 /** The card, when a review of it can be written. */
 function openCard(id) {
     const card = cardStmt.get(id);
-    if (!card) throw new Refusal({ status: 404, json: keyed('Flashcard not found') });
+    if (!card) throw new Refusal(cardGone(id));
     if (parkedByReport(card)) {
         throw new Refusal({ status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } });
     }

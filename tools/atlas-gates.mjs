@@ -1050,9 +1050,6 @@ if (coursePaths) {
     // arriving at, and the map's ordinary topic names stand down while it runs.
     check('a running replay silences every other topic name',
         /\* \(stepNow != null \? 0 : 1\)/.test(globe));
-    check('...and lights the place it is arriving at, cross-fading from the one it left',
-        /journeyLit = new Map\(\[\[landedTopic\.id, 1 - frac\]\]\)/.test(globe)
-        && /journeyLit\.set\(nextTopic\.id, frac\)/.test(globe));
     // The map draws the route somebody walked, not the syllabus they walked it
     // through. The faint parent-child web under the path was context that read
     // as clutter — a hundred hairlines off every edge of a real course, most of
@@ -1067,19 +1064,21 @@ if (coursePaths) {
         /s >= trace\.journey\.length \? 1 : s \+ 1/.test(clock));
 }
 
-// ---- colouring by course ----------------------------------------------------
-// The map's default encoding is mastery, and this is the second one: hue says
-// which course, lightness still says how proven. Both of its failure modes are
-// pictures. Taking `projects.color` as authored draws a third of a library
-// in one blue and calls it six courses when several share one hex. Mixing two courses' hues on a LINE
-// invents a third course's colour. So: hues are pushed apart, and a shared
-// region is mixed on the CIRCLE, which desaturates toward grey instead.
-console.log('\n--- colour by course ---');
+// ---- what the map paints ----------------------------------------------------
+// Hue says which course (or is the app's own colour), strength says how much is
+// proven. Courses often share one stored colour, so their hues are pushed
+// apart. A country is one colour, the average of its topics; its cities' ground
+// only leans from it, and how far one topic is, is its circle's to say.
+console.log('\n--- what the map paints ---');
 const colors = await bundleTs('src/components/atlas/atlasColors.ts', scratch,
-    { what: 'course colours', needs: ['courseHues', 'courseFill', 'mixCourseHue', 'regionColor', 'courseSwatches'] });
+    { what: 'course colours', needs: ['courseHues', 'courseFill', 'mixCourseHue'] });
+const look = await bundleTs('src/components/atlas/cityLook.ts', scratch,
+    { what: 'what a country looks like', needs: ['groundOf', 'countryColor', 'proofColor', 'courseSwatches', 'openingOf', 'arrive', 'circleRadius', 'PICKED_WASH'] });
+const pages = await bundleTs('src/utils/themeSurfaces.ts', scratch, { what: 'the page\'s own shades', needs: ['atlasSurfaces'] });
 
-if (colors) {
-    const { courseHues, courseFill, mixCourseHue, regionColor, courseSwatches } = colors;
+if (colors && look && pages) {
+    const { courseHues, courseFill, mixCourseHue } = colors;
+    const { groundOf, countryColor, proofColor, courseSwatches, openingOf, arrive, circleRadius, PICKED_WASH } = look;
     const gap = (a, b) => { const d = Math.abs(a - b) % 1; return Math.min(d, 1 - d); };
     // A typical library's shape: one hex shared six ways, plus neighbouring blues.
     const collided = [
@@ -1117,9 +1116,12 @@ if (colors) {
         const m = mixCourseHue([{ id: 1, count: 12 }], two);
         return gap(m.h, 0) < 1e-9 && Math.abs(m.s - 0.8) < 1e-9;
     })());
-    check('a region split evenly between opposite courses goes grey, not a third colour',
-        mixCourseHue([{ id: 1, count: 10 }, { id: 2, count: 10 }], two).s <= 0.06,
-        String(mixCourseHue([{ id: 1, count: 10 }, { id: 2, count: 10 }], two).s));
+    check('a region split between opposite courses takes the bigger one\'s hue, softened, and no third colour', (() => {
+        const m = mixCourseHue([{ id: 1, count: 11 }, { id: 2, count: 10 }], two);
+        return gap(m.h, 0) < 1e-9 && m.s < 0.8 * 0.7 && m.s > 0.8 * 0.5;
+    })());
+    check('…and an even split does not depend on the order the courses arrive in',
+        mixCourseHue([{ id: 2, count: 5 }, { id: 1, count: 5 }], two).h === mixCourseHue([{ id: 1, count: 5 }, { id: 2, count: 5 }], two).h);
     check('a region that is mostly one course still reads as that course', (() => {
         const m = mixCourseHue([{ id: 1, count: 18 }, { id: 2, count: 2 }], two);
         return gap(m.h, 0) < 0.02 && m.s > 0.4;
@@ -1132,198 +1134,134 @@ if (colors) {
     check('a region with no known course is an answer, not a crash',
         mixCourseHue([{ id: 404, count: 3 }], two) === undefined);
 
-    // Lightness still carries mastery in course mode — that is what makes it a
-    // second dimension rather than a different map.
-    const lightness = (css) => {
-        const [r, g, b] = css.match(/\d+/g).map(Number).map(v => v / 255);
-        return (Math.max(r, g, b) + Math.min(r, g, b)) / 2;
-    };
-    const hue = { h: 0.55, s: 0.7 };
-    check('proven is the dark end on a light theme, the bright end on a dark one',
-        lightness(courseFill(hue, 4, false)) < lightness(courseFill(hue, 0, false))
-        && lightness(courseFill(hue, 4, true)) > lightness(courseFill(hue, 0, true)));
-    check('and the ladder is monotone in both', [false, true].every(dark => {
-        const ls = [0, 1, 2, 3, 4].map(i => lightness(courseFill(hue, i, dark)));
-        return dark ? ls.every((l, i) => i === 0 || l > ls[i - 1])
-            : ls.every((l, i) => i === 0 || l < ls[i - 1]);
-    }));
-
-    // The rung has to mean the same thing in every course's colour, which the
-    // two checks above cannot see: they walk ONE hue, and the failure is
-    // BETWEEN hues. HSL lightness is not brightness — at a fixed L a saturated
-    // yellow-green is ten times the luminance of a saturated indigo — so a
-    // ladder pinned to L paints untouched bubbles anywhere between luminance
-    // 0.029 and 0.326, brighter than some courses' fully proven ones.
-    // Paler = less proven is a claim about the whole map, so it is asserted
-    // across the wheel.
+    // Everything below is measured on what is really painted, across the whole
+    // wheel: at one HSL lightness a yellow-green is ten times brighter than an
+    // indigo, so a claim checked in one hue says nothing about the map.
+    const rgbOf = (css) => css.match(/\d+/g).map(Number);
     const lum = (css) => {
-        const [r, g, b] = css.match(/\d+/g).map(Number);
-        const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+        const f = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const [r, g, b] = rgbOf(css);
         return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
     };
-    const wheel = [0, 0.08, 0.17, 0.25, 0.33, 0.42, 0.5, 0.58, 0.67, 0.75, 0.83, 0.92]
-        .map(h => ({ h, s: 0.8 }));
-    for (const dark of [false, true]) {
-        const rung = (i) => wheel.map(h => lum(courseFill(h, i, dark)));
-        check(`every course reads the same rung at the same brightness (${dark ? 'dark' : 'light'})`,
-            [0, 1, 2, 3, 4].every(i => {
-                const ys = rung(i);
-                return Math.max(...ys) - Math.min(...ys) < 0.02;
-            }), JSON.stringify([0, 4].map(i => rung(i).map(y => +y.toFixed(3)))));
-        check(`...so no course's untouched outshines another's proven (${dark ? 'dark' : 'light'})`,
-            dark
-                ? Math.max(...rung(0)) < Math.min(...rung(4))
-                : Math.min(...rung(0)) > Math.max(...rung(4)));
-        // And the bottom rung is still a colour, not a hole in the map: a
-        // bubble that is 59% of this library's drawn area has to be visible
-        // against the surface it sits on (WCAG 1.5:1 for a large shape).
-        // Every surface the map is actually drawn on, not just the default
-        // one: warm paper is a full stop lighter than the light theme's, and
-        // the black theme a stop darker than slate.
-        const surfaces = dark
-            ? ['rgb(15, 23, 42)', 'rgb(0, 0, 0)']
-            : ['rgb(248, 250, 252)', 'rgb(244, 238, 228)'];
-        check(`untouched is dark but never invisible (${dark ? 'dark' : 'light'})`,
-            surfaces.every(bg => rung(0).every(y => {
-                const s = lum(bg);
-                const [hi, lo] = y > s ? [y, s] : [s, y];
-                return (hi + 0.05) / (lo + 0.05) >= 1.5;
-            })));
-
-        // ---- the other half of the ladder: how much COLOUR a rung shows.
-        // Luminance alone makes the ramp true and still lets the untouched end
-        // shout: most of the drawn area can come out in fully saturated reds,
-        // greens and violets (rgb(153,13,13), rgb(132,47,5), rgb(4,88,4), every
-        // one of them a region with nothing proven, every one above saturation
-        // 0.84). The part nobody has touched cannot be the most vivid thing on
-        // the map.
-        const chroma = (css) => {
-            const [r, g, b] = css.match(/\d+/g).map(Number).map(v => v / 255);
-            const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
-            return mx === mn ? 0 : (mx - mn) / (l > 0.5 ? 2 - mx - mn : mx + mn);
-        };
-        const rungChroma = (i) => wheel.map(h => chroma(courseFill(h, i, dark)));
-        check(`colour strength climbs with proof, in every hue (${dark ? 'dark' : 'light'})`,
-            wheel.every(h => {
-                const cs = [0, 1, 2, 3, 4].map(i => chroma(courseFill(h, i, dark)));
-                return cs.every((c, i) => i === 0 || c > cs[i - 1]);
-            }), JSON.stringify([0, 4].map(i => rungChroma(i).map(c => +c.toFixed(2)))));
-        check(`...far enough that untouched reads as grey beside it (${dark ? 'dark' : 'light'})`,
-            Math.max(...rungChroma(0)) < 0.5 * Math.min(...rungChroma(4)),
-            JSON.stringify([Math.max(...rungChroma(0)).toFixed(2), Math.min(...rungChroma(4)).toFixed(2)]));
-        check(`no course's untouched is more vivid than any course's proven (${dark ? 'dark' : 'light'})`,
-            Math.max(...rungChroma(0)) < Math.min(...rungChroma(4)));
-        // The rungs are not evenly spaced, and the reason is what the buckets
-        // hold: step 1 is "up to a quarter proven", which on a typical library
-        // covers about two-fifths of the drawn area and is earned in many
-        // regions by fewer than one topic in twenty. Evenly spaced, two-fifths
-        // of the map would claim a quarter of the ramp for one answered question.
-        const gapTo = (i) => { const a = rung(i - 1)[0], b = rung(i)[0]; return Math.abs(Math.log((b + 0.05) / (a + 0.05))); };
-        check(`the first step off the floor is the smallest one (${dark ? 'dark' : 'light'})`,
-            gapTo(1) < gapTo(4) && gapTo(1) < gapTo(3),
-            JSON.stringify([1, 2, 3, 4].map(i => +gapTo(i).toFixed(3))));
-        // Small, but a step in BOTH dimensions — a light theme has a third of
-        // the brightness range a dark one does, so there it is mostly carried
-        // by colour.
-        check(`...but it is still a step, not a repeat of the floor (${dark ? 'dark' : 'light'})`,
-            gapTo(1) > 0.08 && rungChroma(1)[0] > rungChroma(0)[0] * 1.5,
-            JSON.stringify([+gapTo(1).toFixed(3), +rungChroma(0)[0].toFixed(2), +rungChroma(1)[0].toFixed(2)]));
-    }
-
-    // ---- the app-colour ramp keeps its own lightness steps -----------------
-    // It walks one hue, where lightness is already an order a reader follows,
-    // and the pale end of the light ramp is the palest thing the app draws on
-    // purpose — so it is NOT held to the bottom-rung rule. On a DARK theme it
-    // is: lightness is not brightness, and a dark accent put the untouched end
-    // wherever its hue happened to land. The pre-floor formula is reproduced
-    // below and run through the same rule, because a check the old code would
-    // also have passed proves nothing about the fix.
-    const lum2 = (css) => {
-        const [r, g, b] = css.match(/\d+/g).map(Number);
-        const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-    };
-    const visible = (css, bg) => {
-        const [hi, lo] = lum2(css) > lum2(bg) ? [lum2(css), lum2(bg)] : [lum2(bg), lum2(css)];
-        return (hi + 0.05) / (lo + 0.05) >= 1.5;
-    };
+    const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+    const wheel = new Map(Array.from({ length: 24 }, (_, i) => [i + 1, { h: i / 24, s: 0.8 }]));
     // The shipped accents, plus deep violet, which a stored setting can still name.
     const accents = ['#7C3AED', '#0369A1', '#0E7490', '#B91C1C', '#15803D', '#A16207', '#334155'];
-    check('on a dark map an untouched region is visible whatever the accent is',
-        accents.every(a => ['rgb(15, 23, 42)', 'rgb(0, 0, 0)'].every(bg => visible(colors.ramp(a, true)[0], bg))),
-        JSON.stringify(accents.map(a => [a, +lum2(colors.ramp(a, true)[0]).toFixed(3)])));
-    // The pre-floor ramp, verbatim. It is both the mutation this floor is
-    // checked against and the thing the floor must LEAVE ALONE: the two were
-    // compared side by side and this one kept, so the floor is only allowed to
-    // lift a step that was under the line, and only on a dark theme.
-    const oldRamp = (hex, dark) => {
-        const n = parseInt(hex.slice(1), 16);
-        const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => v / 255);
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
-        const d = mx - mn;
-        const s = d === 0 ? 0 : d / (l > 0.5 ? 2 - mx - mn : mx + mn);
-        let h = 0;
-        if (d !== 0) {
-            h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-            h /= 6; if (h < 0) h += 1;
-        }
-        const sat = Math.max(s, 0.5);
-        const ls = dark ? [0.18, 0.32, 0.46, 0.62, 0.78]
-            : [0.9, 0.78, 0.64, 0.5, Math.min(Math.max(l, 0.4), 0.45)];
-        const hue2rgb = (p, q, t) => {
-            if (t < 0) t += 1; if (t > 1) t -= 1;
-            if (t < 1 / 6) return p + (q - p) * 6 * t;
-            if (t < 1 / 2) return q;
-            if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-            return p;
-        };
-        return ls.map(li => {
-            const q = li < 0.5 ? li * (1 + sat) : li + sat - li * sat, p = 2 * li - q;
-            const v = [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)]
-                .map(x => Math.round(x * 255));
-            return `rgb(${v.join(', ')})`;
+    const SHARES = [0, 0.25, 0.5, 0.75, 1];
+    /** A country of one course, `share` of its eight topics done. */
+    const land = (course, share, dark, mode = 'course', accent = '#0E7490') => groundOf(
+        Array.from({ length: 8 }, (_, i) => ({ id: i, projectId: course, share: i < share * 8 ? 1 : 0 })),
+        [{ id: course, count: 8 }], mode, wheel, accent, dark);
+    /** Every colour a country can have: 24 courses, 7 app colours, 5 shares. */
+    const drawnLands = (dark) => [
+        ...[...wheel.keys()].flatMap(id => SHARES.map(sh => ({ who: `course ${id}`, sh, ...land(id, sh, dark) }))),
+        ...accents.flatMap(a => SHARES.map(sh => ({ who: a, sh, ...land(1, sh, dark, 'mastery', a) }))),
+    ];
+    for (const dark of [false, true]) {
+        const theme = dark ? 'dark' : 'light';
+        const lands = drawnLands(dark);
+        const at = (sh) => lands.filter(l => l.sh === sh).map(l => lum(l.country));
+        check(`more proven is always stronger, whichever course (${theme})`,
+            SHARES.slice(1).every((sh, i) => dark
+                ? Math.min(...at(sh)) > Math.max(...at(SHARES[i]))
+                : Math.max(...at(sh)) < Math.min(...at(SHARES[i]))),
+            JSON.stringify(SHARES.map(sh => [Math.min(...at(sh)).toFixed(3), Math.max(...at(sh)).toFixed(3)])));
+        // A quarter done in one place and a quarter done in another are one brightness.
+        check(`…and the same share is the same brightness in every colour (${theme})`,
+            SHARES.every(sh => Math.max(...at(sh)) - Math.min(...at(sh)) < 0.03),
+            JSON.stringify(SHARES.map(sh => (Math.max(...at(sh)) - Math.min(...at(sh))).toFixed(3))));
+        // Opening a country must not repaint it: the cities average to it.
+        const drift = lands.map(l => {
+            const all = [...l.cities.values()].map(rgbOf);
+            return Math.max(...rgbOf(l.country).map((v, i) => Math.abs(v - all.reduce((n, x) => n + x[i], 0) / all.length)));
         });
-    };
-    check('without the floor a dark accent really does draw an invisible untouched end',
-        !visible(oldRamp('#7C3AED', true)[0], 'rgb(15, 23, 42)'),
-        `unfloored step 0 = ${oldRamp('#7C3AED', true)[0]}, lum ${lum2(oldRamp('#7C3AED', true)[0]).toFixed(3)}`);
-    check('the floor lifts a step that was under it, and nothing else',
-        accents.every(a => colors.ramp(a, true).every((css, i) => {
-            const was = oldRamp(a, true)[i];
-            return lum2(was) >= 0.04 - 1e-9
-                ? css === was
-                : Math.abs(lum2(css) - 0.04) < 0.005;
-        })),
-        JSON.stringify(accents.map(a => [a, colors.ramp(a, true)[0], oldRamp(a, true)[0]])));
-    check('and a light ramp is left exactly as it was',
-        accents.every(a => colors.ramp(a, false).join('|') === oldRamp(a, false).join('|')),
-        JSON.stringify(accents.map(a => [colors.ramp(a, false)[0], oldRamp(a, false)[0]])));
+        check(`an open country still adds up to the colour it had closed (${theme})`, Math.max(...drift) <= 6,
+            `off by ${Math.max(...drift).toFixed(1)} of 255`);
+        const half = lands.filter(l => l.sh === 0.5);
+        const quiet = half.map(l => contrast(l.cities.get(0), l.cities.get(7)));
+        check(`a proven topic's ground parts from an untouched one's, quietly (${theme})`,
+            Math.min(...quiet) > 1.08 && Math.max(...quiet) < 1.8, `${Math.min(...quiet).toFixed(2)} to ${Math.max(...quiet).toFixed(2)}`);
+        // The circle is what says "proven", so it must show on any ground its
+        // own course can have, the strongest included (3:1, WCAG for a mark).
+        const shade = pages.atlasSurfaces(dark).lit, wash = PICKED_WASH[theme];
+        const washed = (g) => `rgb(${g.match(/\d+/g).slice(0, 3).map((v, i) =>
+            Math.round(+v + (parseInt(shade.slice(1 + i * 2, 3 + i * 2), 16) - v) * wash)).join(', ')})`;
+        const pointed = [];
+        const marks = lands.flatMap(l => {
+            const mine = l.who[0] === '#' ? proofColor(undefined, 'mastery', l.who, dark)
+                : proofColor(wheel.get(Number(l.who.slice(7))), 'course', '#0E7490', dark);
+            return [l.country, ...l.cities.values()].map(g => {
+                pointed.push(contrast(mine, washed(g)));
+                return contrast(mine, g);
+            });
+        });
+        // …and a course may carry the purest colour there is, in any hue.
+        for (let i = 0; i < 72; i++) {
+            const pure = new Map([[1, { h: i / 72, s: 1 }]]);
+            const { country, cities } = groundOf(Array.from({ length: 8 }, (_, id) => ({ id, projectId: 1, share: 1 })),
+                [{ id: 1, count: 8 }], 'course', pure, '#0E7490', dark);
+            const proof = proofColor(pure.get(1), 'course', '#0E7490', dark);
+            for (const g of [country, ...cities.values()]) {
+                marks.push(contrast(proof, g));
+                pointed.push(contrast(proof, washed(g)));
+            }
+        }
+        // …beside a course of any other: a mixed country's ground leans away from
+        // the colour its courses share, further than one course alone takes it.
+        for (let i = 0; i < 36; i++) for (let j = 0; j < 36; j++) {
+            const two = new Map([[1, { h: i / 36, s: 1 }], [2, { h: j / 36, s: 1 }]]);
+            const { cities } = groundOf([{ id: 1, projectId: 1, share: 1 }, { id: 2, projectId: 2, share: 1 }],
+                [{ id: 1, count: 1 }, { id: 2, count: 1 }], 'course', two, '#0E7490', dark);
+            const proof = proofColor(two.get(1), 'course', '#0E7490', dark), g = cities.get(1);
+            marks.push(contrast(proof, g));
+            pointed.push(contrast(proof, washed(g)));
+        }
+        check(`…and off the ground of the city being pointed at (${theme})`, Math.min(...pointed) >= 3,
+            Math.min(...pointed).toFixed(2));
+        check(`a proven circle stands 3:1 off every ground it can be on (${theme})`, Math.min(...marks) >= 3,
+            Math.min(...marks).toFixed(2));
+    }
 
-    // The map and its list must paint the same region the same colour.
-    const region = { mastery: { proven: 3 }, size: 6, projects: [{ id: 1, count: 6 }] };
-    check('mastery mode is unchanged — the accent ramp, as before',
-        regionColor(region, 'mastery', two, '#0E7490', true) === colors.ramp('#0E7490', true)[2]);
-    check('course mode paints something else',
-        regionColor(region, 'course', two, '#0E7490', true)
-        !== regionColor(region, 'mastery', two, '#0E7490', true));
-    check('an unknown mode falls back to mastery rather than to nothing',
-        regionColor(region, 'nonsense', two, '#0E7490', true)
-        === regionColor(region, 'mastery', two, '#0E7490', true));
-    check('the legend names every course it colours', (() => {
-        const sw = courseSwatches([{ id: 1, name: 'A', color: '#3B82F6' }], two, true);
-        return sw.length === 1 && sw[0].name === 'A' && /^rgb\(/.test(sw[0].color);
-    })());
-    // The map paints each course through the whole ladder — hue says which
-    // course, lightness still says how proven — so the key has to show the
-    // ladder. It showed one flat chip, which is half the encoding.
-    check('...and shows the same ladder the map paints it through', (() => {
-        const sw = courseSwatches([{ id: 1, name: 'A', color: '#3B82F6' }], two, true)[0];
-        if (!sw.steps || sw.steps.length !== 5) return false;
-        // Every step is the colour the map would use at that step, in order,
-        // and the last one is the colour that names the course.
-        const same = sw.steps.every((c, i) => c === courseFill(two.get(1), i, true));
-        return same && new Set(sw.steps).size === 5 && sw.steps[4] === sw.color;
-    })(), JSON.stringify(courseSwatches([{ id: 1, name: 'A', color: '#3B82F6' }], two, true)[0]));
+    // The index and the key show the colours the map paints.
+    const region = {
+        projects: [{ id: 3, count: 8 }],
+        topics: Array.from({ length: 8 }, (_, i) => ({ id: i, projectId: 3, status: i < 4 ? 'completed' : 'not_started' })),
+    };
+    check('a country\'s swatch in the index is its colour on the map', [false, true].every(dark => ['course', 'mastery'].every(mode =>
+        countryColor(region, mode, wheel, '#0E7490', dark) === land(3, 0.5, dark, mode).country)));
+    check('a course\'s swatch is its countries, none proven to all proven', [false, true].every(dark => {
+        const [sw] = courseSwatches([{ id: 3, name: 'A' }], wheel, '#0E7490', dark);
+        return sw.name === 'A' && sw.steps.every((css, i) => css === land(3, SHARES[i], dark).country);
+    }));
+
+    // How a country opens. Two measures must agree, how far in the reader is
+    // and how large a city is: a small library's cities are large from far away
+    // and the world is still the world; a big one's are specks half way in.
+    const nears = Array.from({ length: 41 }, (_, i) => i / 40);
+    const PARTS = ['borders', 'ground', 'circles', 'names'];
+    check('from far away every country is closed, however large its cities',
+        PARTS.every(p => openingOf(0, 60)[p] === 0));
+    check('…and one whose cities are specks stays closed however close', PARTS.every(p => openingOf(1, 4)[p] === 0));
+    check('close up it is fully open', PARTS.every(p => openingOf(1, 40)[p] === 1));
+    check('it opens in one order: borders, the ground, the circles, the names, and never back',
+        nears.every((n, i) => {
+            const o = openingOf(n, 40), was = openingOf(nears[Math.max(0, i - 1)], 40);
+            return PARTS.every((p, j) => o[p] >= was[p] && (j === 0 || o[p] <= o[PARTS[j - 1]] + 1e-9));
+        }));
+
+    // Circles are there or not there. The zoom says which; time does the fade,
+    // so a map at rest never carries half a circle.
+    const settle = (raw, on) => {
+        let s = { at: on ? 1 : 0, on };
+        for (let i = 0; i < 60; i++) s = arrive(s.at, s.on, raw, 1 / 60);
+        return s;
+    };
+    check('a map at rest has its circles or has none', nears.every(raw => [true, false].every(on => [0, 1].includes(settle(raw, on).at))));
+    check('…and a small zoom back and forth does not flicker them', settle(0.42, true).at === 1 && settle(0.42, false).at === 0);
+    check('…they come over several frames', (() => { const s = arrive(0, false, 1, 1 / 60); return s.at > 0 && s.at < 0.5; })());
+    check('a circle stays small, and never shrinks as the reader comes closer',
+        [4, 10, 20, 40, 90, 400].every((px, i, all) => circleRadius(px) >= 3 && circleRadius(px) <= 7.5
+            && (i === 0 || circleRadius(px) >= circleRadius(all[i - 1]))));
 
     // The switch has to name the thing it CHANGES. Both modes draw the same
     // five proof steps, so naming one of them "Proven" told the reader the
@@ -1409,6 +1347,105 @@ arc = false;
 // real module is bundled and driven with a stub 2D context whose text metrics
 // are exact by construction, so the placement rules are checked as arithmetic.
 console.log('\n--- names land somewhere readable ---');
+const names = await bundleTs('src/components/atlas/countryNames.ts', scratch,
+    { what: 'where a country\'s name stands', needs: ['spotFor', 'newNameSpots'] });
+if (names) {
+    // Country 1 is a square of land from (100,100) to (300,300), country 2 its
+    // neighbour to the right, and everything else is sea. A name is 80 by 20.
+    const { spotFor, newNameSpots } = names;
+    const ownerOf = (right = 300) => (x, y) => (y < 100 || y > 300 || x < 100 || x > 500 ? -1 : x < right ? 1 : 2);
+    const ask = (over = {}) => ({
+        id: 1, x: 200, y: 200, on: 100, facing: 1, w: 800, h: 600, turn: 0, circle: 0,
+        places: () => [{ x: 200, y: 200, z: 1 }], circles: () => [], about: [], ownerAt: ownerOf(),
+        boxAt: (x, y) => ({ x0: x - 40, y0: y - 10, x1: x + 40, y1: y + 10 }), free: () => true, instant: true, frame: 1, ...over,
+    });
+    const boxOf = (s) => ({ x0: s.x - 40, y0: s.y - 10, x1: s.x + 40, y1: s.y + 10 });
+    const covers = (s, c, r) => { const b = boxOf(s); return c.x > b.x0 - r && c.x < b.x1 + r && c.y > b.y0 - r && c.y < b.y1 + r; };
+    const plain = spotFor(newNameSpots(), ask());
+    check('a country with room carries its name in its middle', plain?.x === 200 && plain?.y === 200, JSON.stringify(plain));
+    const marks = [{ x: 200, y: 200 }, { x: 160, y: 230 }];
+    const aside = spotFor(newNameSpots(), ask({ circle: 5, circles: () => marks }));
+    check('once its circles are drawn the name stands where it covers none of them',
+        !!aside && marks.every(m => !covers(aside, m, 5)), JSON.stringify(aside));
+    check('…and still on its own land', !!aside && aside.x - 40 > 100 && aside.x + 40 < 300 && aside.y > 110 && aside.y < 290, JSON.stringify(aside));
+    // Half the size of its own name, a neighbour right beside it.
+    const small = spotFor(newNameSpots(), ask({ on: 20, x: 280, y: 200, ownerAt: (x, y) => (Math.abs(x - 280) < 20 && Math.abs(y - 200) < 20 ? 1 : 2) }));
+    check('a country smaller than its name carries it across its middle', !!small && Math.abs(small.x - 280) < 10 && Math.abs(small.y - 200) < 20
+        && small.fits(boxOf(small)), JSON.stringify(small));
+    const lost = spotFor(newNameSpots(), ask({ ownerAt: () => 2 }));
+    check('a name with none of its own land under it is not written on a neighbour', !lost || !lost.fits(boxOf(lost)), JSON.stringify(lost));
+    // A wheel notch must not move a name that still stands well.
+    const spots = newNameSpots();
+    const before = spotFor(spots, ask({ circle: 5, circles: () => marks, instant: false }));
+    const after = spotFor(spots, ask({ circle: 5, circles: () => marks, on: 107, instant: false }));
+    check('a name that still stands well holds its place through a zoom',
+        Math.hypot((after.x - 200) / 107 - (before.x - 200) / 100, (after.y - 200) / 107 - (before.y - 200) / 100) < 0.02,
+        JSON.stringify([before, after]));
+    // Looked for once and kept, so what decided it has to be in what is kept.
+    const tiny = { on: 20, x: 280, y: 200, ownerAt: (x, y) => (Math.abs(x - 280) < 20 && Math.abs(y - 200) < 20 ? 1 : 2) };
+    const drawn = (spots, over) => {
+        const spot = spotFor(spots, ask({ ...tiny, ...over })), box = spot && { ...boxOf(spot) };
+        const placed = !!spot && spot.fits(box) && (over.free ?? (() => true))(box);
+        spot?.tried(placed);
+        return placed;
+    };
+    const under = newNameSpots();
+    const hidden = drawn(under, { free: () => false });
+    check('a small country\'s name comes back when what stood over it leaves', !hidden && drawn(under, { free: () => true }),
+        hidden ? 'drawn under another name' : 'never asked again');
+    const renamed = newNameSpots();
+    const nowhere = drawn(renamed, { about: ['long'], ownerAt: () => 2 });
+    check('…and a name with nowhere to stand is tried again once it is another name', !nowhere && drawn(renamed, { about: ['short'] }),
+        nowhere ? 'drawn on a neighbour' : 'never asked again');
+    // Every country looking again on every frame of a turn was most of what a drag cost.
+    const turning = newNameSpots();
+    let looks = 0, last = null, places = 0;
+    let tick = 0;
+    const turnTo = (turn, x) => {
+        let asked = false;
+        last = spotFor(turning, ask({ frame: ++tick, turn, x, instant: false, circle: 5, circles: () => marks, boxAt: (bx, by) => { asked = true; places++; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+        if (asked) looks++;
+    };
+    for (let f = 0; f < 60; f++) turnTo(f, 200 + f * 0.2);
+    check('a name on a turning map looks for a better place now and then, not on every frame', looks > 0 && looks <= 11, `${looks} of 60 frames`);
+    let more = 0;
+    const seen = looks, turned = places;
+    while ((last?.moving || last?.waiting) && more < 200) { turnTo(59, 211.8); more++; }
+    check('…and still looks once more, for the view it stops at', more < 200 && looks > seen && !last.moving && !last.waiting, `${more} frames, ${looks - seen} looks`);
+    check('…where it covers no circle, every place compared', marks.every(m => !covers(last, m, 5)) && turned < 60 * 4 && places > turned,
+        `${JSON.stringify(last)}, ${turned} places tried in the turn`);
+    // The map stopped: one frame settles it, whatever was put off.
+    const stopping = newNameSpots();
+    let dots = marks;
+    const stopAt = (turn, settled) => spotFor(stopping, ask({ turn, settled, instant: false, circle: 5, circles: () => dots }));
+    const stood = stopAt(0);
+    dots = [...marks, { x: stood.x, y: stood.y }];
+    const putOff = stopAt(1), settledAt = stopAt(1, true);
+    check('a name that put its look off says so, and stays where it is', putOff.waiting && !putOff.moving && putOff.y === stood.y, JSON.stringify([stood, putOff]));
+    check('…and one frame of a map at rest sends it to a better place', settledAt.moving && !settledAt.waiting, JSON.stringify(settledAt));
+    // Forty countries drawn together would otherwise all look on the same frame.
+    // …and still take turns after a rest, when all of them have just looked.
+    const crowd = newNameSpots(), perFrame = [];
+    for (let f = 0; f < 80; f++) {
+        let asked = 0;
+        const settled = f === 40;
+        for (let id = 1; id <= 40; id++) {
+            let once = 0;
+            spotFor(crowd, ask({ id, frame: f, turn: f, settled, instant: false, ownerAt: () => id, boxAt: (bx, by) => { once ||= 1; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+            asked += once;
+        }
+        if (f && !settled) perFrame.push(asked);
+    }
+    check('…and many countries take turns to look while the map turns, before and after a rest', Math.max(...perFrame) <= 10 && Math.min(...perFrame.slice(6)) > 0, perFrame.join(' '));
+    // The country slides under a neighbour's name: a glance is not enough then.
+    let ground = 300;
+    const pushed = newNameSpots();
+    const at = (turn) => spotFor(pushed, ask({ frame: turn, turn, instant: false, ownerAt: (x, y) => ownerOf(ground)(x, y) }));
+    at(0); ground = 215;
+    let moved = null;
+    for (let f = 1; f < 40; f++) moved = at(f);
+    check('…and leaves a place that stopped being its own ground while still turning', moved.x + 40 < 232, JSON.stringify(moved));
+}
 const CHAR = 7;              // stub: every glyph is 7px wide at any size
 const stubCtx = () => {
     const drawn = [];
@@ -1421,6 +1458,37 @@ const stubCtx = () => {
         fillText(t, x, y) { drawn.push({ t, x, y, font: this.font }); },
     };
 };
+const homes = await bundleTs('src/components/atlas/topicNames.ts', scratch,
+    { what: 'a topic\'s name inside its city', needs: ['placesRound', 'placeOffset', 'rectInside', 'nameInside', 'overCost'] });
+if (homes) {
+    const { placesRound, placeOffset, rectInside, nameInside, overCost } = homes;
+    const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w: w + 6, h: 14 * n, lineH: 14 });
+    const box = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1];
+    const city = [box(0, 0, 100, 60)];
+    check('a name well inside a city is inside', rectInside(city, 10, 10, 90, 24));
+    check('…across its border is not, nor one the whole city fits in', !rectInside(city, 60, 10, 120, 24) && !rectInside(city, -10, -10, 110, 70));
+    check('…nor beside it', !rectInside(city, 110, 10, 150, 24));
+    check('…nor in a hole in it, or over one', !rectInside([...city, box(20, 5, 80, 40)], 30, 10, 70, 24)
+        && !rectInside([...city, box(40, 12, 44, 16)], 10, 10, 90, 24));
+    // A notch that comes in between a rectangle's corners, which corners alone miss.
+    check('…nor over a notch between its corners', !rectInside([[0, 0, 45, 0, 50, 20, 55, 0, 100, 0, 100, 60, 0, 60]], 10, 10, 90, 24));
+    const layouts = [layout(1, 120), layout(2, 60), layout(3, 40)];
+    const REACH = 6, all = placesRound(layouts), off = (p) => placeOffset(p, REACH);
+    check('a name tries above its circle first, in one line', off(all[0]).dx === 0 && off(all[0]).dy < 0 && all[0].layout === layouts[0]);
+    check('no place covers the circle', all.every(p => {
+        const { dx, dy } = off(p);
+        return Math.hypot(Math.max(0, Math.abs(dx) - p.layout.w / 2), Math.max(0, Math.abs(dy) - p.layout.h / 2)) >= REACH - 1;
+    }));
+    const fit = (outline, lands = () => true) => all.find(p => nameInside(outline, p, 50 + off(p).dx, 40 + off(p).dy, lands));
+    check('a city too narrow for one line takes two', fit(city)?.layout === layouts[1], JSON.stringify(fit(city)));
+    check('…and one with no room takes none', !fit([box(35, 25, 65, 55)]));
+    check('…where crossing the border costs more the more of the name is over it', (() => {
+        const land = () => true, over = (x) => overCost(city, all[0], x, 30, land);
+        return overCost(city, all.find(p => p.layout === layouts[2]), 50, 30, land) === 0 && overCost(city, all[0], 50, 30, () => false) > over(100) && over(50) > 0 && over(100) > over(50) && over(400) > over(100);
+    })());
+    check('the sea is no room, though the city runs on under it', !fit(city, () => false));
+}
+
 const { createLabeller = null } = await bundleTs('src/components/atlas/mapLabels.ts', scratch,
     { what: 'label placement', needs: ['createLabeller'] }) ?? {};
 
@@ -1441,8 +1509,9 @@ if (createLabeller) {
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
     lab.placeRegion('Common Linux Privilege Escalation and Rollback', 200, 150, 26, style);
-    check('a name too long for its bubble still stays centred on it',
-        ctx.drawn.length > 1 && ctx.drawn.every(d => d.x === 200),
+    check('a name too long for its bubble still stays centred on it, whole, in at most three lines',
+        ctx.drawn.length > 1 && ctx.drawn.length <= 3 && ctx.drawn.every(d => d.x === 200)
+        && ctx.drawn.map(d => d.t).join(' ') === 'Common Linux Privilege Escalation and Rollback',
         JSON.stringify(ctx.drawn.map(d => d.t)));
     check('and it is allowed to overflow the circle rather than be dropped',
         Math.max(...ctx.drawn.map(d => d.t.length * CHAR)) > 2 * 26,
@@ -1455,6 +1524,14 @@ if (createLabeller) {
     check('a small bubble is named too',
         lab.placeRegion('Geometry', 200, 150, 12, { ...style, size: 9 })
         && ctx.drawn.every(d => d.x === 200), JSON.stringify(ctx.drawn));
+
+    // One long word cannot wrap: it gets smaller, and where even that is wider
+    // than the map there is no name rather than one cut off at both ends.
+    ctx = stubCtx();
+    lab = createLabeller(ctx, surface);
+    const endless = lab.placeRegion('W'.repeat(Math.ceil(surface.width / CHAR) + 2), 200, 150, 60, style);
+    check('a word wider than the map is left out, not cut off at its edges', endless === null && ctx.drawn.length === 0,
+        JSON.stringify(ctx.drawn.map(d => d.t.length)));
 
     // A name is never cut in half by the edge of the map.
     ctx = stubCtx();
@@ -1519,6 +1596,18 @@ if (createLabeller) {
     check('it never shrinks a name below the readable floor',
         ctx.drawn.slice(1).every(d => parseFloat(d.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '0') >= 9),
         JSON.stringify(ctx.drawn.slice(1).map(d => d.font)));
+
+    // A topic's name is offered whole, in one line and in more.
+    ctx = stubCtx();
+    lab = createLabeller(ctx, surface);
+    const ways = lab.layouts('Magnetic Fields and Induction', style);
+    check('a topic\'s name comes whole in one, two and three lines, each narrower than the last',
+        ways.map(l => l.lines.length).join() === '1,2,3' && ways.every(l => l.lines.join(' ') === 'Magnetic Fields and Induction')
+        && ways[0].w > ways[1].w && ways[1].w > ways[2].w, JSON.stringify(ways.map(l => l.lines)));
+    check('…a one-word name in one', lab.layouts('Geometry', style).length === 1);
+    check('…and is set only on free ground, clear of its own circle and the edge',
+        lab.placeLayout(ways[1], 200, 150, style) && !lab.placeLayout(ways[1], 200, 155, style)
+        && !lab.placeLayout(ways[1], 10, 60, style) && !lab.placeLayout(ways[1], 200, 60, style, { x0: 195, y0: 145, x1: 205, y1: 155 }));
 
     // Measured, not counted: a wide surface must not truncate a name that fits.
     ctx = stubCtx();
@@ -2066,8 +2155,8 @@ if (framing) {
     check('the page reserves the dock only on a phone', pagePad.trim() === 'narrow ?', pagePad);
     check('the reserve is the dock and the gap under it, nothing while it is hidden',
         viewSrc.includes("const DOCK_RESERVE = 'calc(var(--task-dock-h, 0px) + min(var(--task-dock-h, 0px), 0.75rem))';"));
-    check('full screen reserves only the safe area',
-        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)' \}/.test(viewSrc));
+    check('full screen reserves only the safe area, and a docked assistant\'s strip',
+        /style=\{fullscreen \? \{ paddingBottom: 'var\(--safe-bottom\)', insetInlineEnd: 'var\(--assistant-w, 0px\)' \}/.test(viewSrc));
     check('the map strip stands on the dock wherever the map reaches the bottom',
         /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
         && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));

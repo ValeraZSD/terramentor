@@ -6,6 +6,7 @@
 import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
 import { stopWithin } from './shutdown.js';
+import { endLiveSession } from './routes/live.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -15,6 +16,7 @@ import { scheduleNodeSync } from './nodeEmbeddings.js';
 import { scheduleSearchWords } from './searchWords.js';
 import { scheduleTransferSweep } from './masteryTransfer.js';
 import { sweepOrphanMedia } from './ankiImport.js';
+import { importsInTurn } from './storageRoom.js';
 import { buildAtlas } from './atlas.js';
 import { backfillNodeRoles } from './nodeRole.js';
 import { syncAllPhotoCards } from './photoCards.js';
@@ -26,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { resumePendingRecovery } from './pdfRecovery.js';
 import { resumeWordListWork } from './wordListDeck.js';
 import { settleStalePhotos } from './topicPhotos.js';
+import { sweepChatPhotos } from './chatPhotos.js';
 import { startEventLoopMonitor } from './slowLog.js';
 import { isDesktop } from './desktop.js';
 import { refreshDesktopIcon } from './desktopIcon.js';
@@ -37,8 +40,10 @@ import { currentAppIcon } from './appIconSettings.js';
 import { startUpdatePoll } from './updatePoll.js';
 import { expireResult } from './appUpdate.js';
 import { sweepStaged } from './stagedDocuments.js';
+import { startSync, stopSync } from './routes/sync.js';
 // For the desktop launcher, the one caller that can start the updater.
 export { setUpdateInstaller } from './appUpdate.js';
+export { ownWindowSeen } from './desktop.js';
 
 bootMark('modules run');
 
@@ -206,6 +211,8 @@ export const serverReady = listenWithFallback(PORT, PORT_ATTEMPTS).then((port) =
     // setting written by a copy that has since exited left the file behind. Off
     // the desktop this is one environment-variable read and a return.
     void refreshDesktopIcon(currentAppIcon());
+    // The news file of a master, and a desktop's sync rounds (server/routes/sync.js).
+    try { startSync({ port: LISTEN_PATH ? null : port, proto }); } catch (e) { console.error('[sync] could not start:', e.message); }
     return { port, host: HOST, proto, url: `${proto}://127.0.0.1:${port}` };
 });
 serverReady.catch((err) => {
@@ -226,6 +233,8 @@ serverReady.catch((err) => {
  */
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
+    endLiveSession('shutdown');
+    void stopSync();
     stopWithin(server, { closeDatabase });
 }
 if (isDesktop() || hooks.stopOnSignals === true) {
@@ -294,14 +303,17 @@ if (startsModelWork) setTimeout(() => { try { resumeWordListWork(); } catch { /*
 // Topic photos a stopped process left waiting: no run survives a restart
 // (server/topicPhotos.js), so they read as none and offer Look again.
 try { settleStalePhotos(); } catch { /* never fatal */ }
+// Photos of answers whose message is gone (a topic's chat removed with it).
+try { sweepChatPhotos(); } catch { /* never fatal */ }
 
 // Card media the database no longer points at: a crash or restart between
 // inspect and commit of a staged import strands them. Deferred past boot because
-// it walks the media directory.
-setTimeout(() => {
+// it walks the media directory, and in turn: an import under way has written
+// pictures no row names yet.
+setTimeout(() => void importsInTurn(async () => {
     const { removed, bytes } = sweepOrphanMedia();
     if (removed) console.log(`[Media] swept ${removed} unreferenced file(s), ${(bytes / 1048576).toFixed(1)} MB`);
-}, 12000);
+}), 12000);
 // Staged sources past their day. A read cancelled before its id came back
 // cannot be discarded by the page, so the sweep also runs at startup and
 // hourly.

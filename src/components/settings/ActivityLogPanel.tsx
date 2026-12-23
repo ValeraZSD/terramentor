@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import type { TFunction } from 'i18next';
 import { ScrollText, RefreshCw, Download, Trash2 } from 'lucide-react';
 import { api, type ConnectionKind } from '../../api';
@@ -9,6 +10,7 @@ import { switchSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import type { ActivityEvent, ActivityStats } from '../../types';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
 import SegmentedControl from '../ui/SegmentedControl';
 import ScrollShade from '../ui/ScrollShade';
@@ -71,9 +73,9 @@ function keyEventText(e: ActivityEvent, t: TFunction): string | null {
 }
 
 const LEVEL_DOT: Record<string, string> = {
-    info: 'bg-slate-300 dark:bg-slate-600',
-    warn: 'bg-amber-500',
-    error: 'bg-red-500',
+    info: 'bg-mark',
+    warn: 'bg-warning',
+    error: 'bg-danger',
 };
 
 export default function ActivityLogPanel() {
@@ -160,12 +162,12 @@ export default function ActivityLogPanel() {
     // the card it introduced. One root element, and the parent owns the
     // spacing between blocks.
     return (
-        <div className="px-4 py-4">
+        <div id={settingTargetId('activity-log')} className="px-4 py-4">
             {/* The name and the switch share a line; the explanation runs the
                 full width under both, so four lines of prose never push the
                 switch into the middle of a paragraph. */}
             <div className="flex items-center justify-between gap-4">
-                <h3 className="flex min-w-0 items-center gap-2 font-medium text-slate-900 dark:text-white">
+                <h3 className="flex min-w-0 items-center gap-2 font-medium text-strong">
                     <ScrollText className="w-4 h-4 shrink-0 text-accent-fg" aria-hidden="true" />
                     {tr("Activity log")}
                 </h3>
@@ -191,11 +193,12 @@ export default function ActivityLogPanel() {
                 the way down the page. */}
             <div className="mt-4 flex items-center gap-2">
                 <SegmentedControl
-                    // As wide as its two labels, like every other segmented
-                    // control in the app. Stretched (`flex-1 max-w-xs`), the
-                    // TRACK grew and the segments did not — they are sized by
-                    // their words — so ~90px of empty grey trailed "Problems
-                    // only" and the two segments read as different sizes.
+                    // The line is the two controls': `block` shares the track
+                    // between the segments (stretched without it, the track
+                    // grew and the segments did not). Capped, so on a desktop
+                    // Refresh stays beside the switch it belongs to.
+                    block
+                    className="min-w-0 max-w-xs flex-1"
                     label={tr("Which events")}
                     value={filter}
                     onChange={v => setFilter(v as 'all' | 'problems')}
@@ -217,7 +220,7 @@ export default function ActivityLogPanel() {
                 inside its own box rather than pushing the page around. The
                 hairline frame is what says where that box is: without it the
                 rows ran straight into the controls above and below. */}
-            <div className="mt-3 overflow-hidden rounded-lg border border-slate-300 dark:border-slate-600">
+            <div className="mt-3 overflow-hidden rounded-lg border border-control">
                 <ScrollShade className="max-h-80" data-testid="activity-events">
                     {events.length === 0 && loadError != null ? (
                         <div className="px-3">
@@ -225,7 +228,7 @@ export default function ActivityLogPanel() {
                             <LoadFailed compact title={tr("Couldn't read the activity log")} waiting={tr("Waiting for the activity log")} error={loadError} />
                         </div>
                     ) : events.length === 0 ? (
-                        <p className="px-3 py-6 text-sm text-slate-500 dark:text-slate-400">
+                        <p className="px-3 py-6 text-sm text-muted">
                             {stats && !stats.enabled
                                 ? tr("Recording is off, so nothing new is being written.")
                                 : filter === 'problems'
@@ -233,7 +236,7 @@ export default function ActivityLogPanel() {
                                     : tr("No events yet.")}
                         </p>
                     ) : (
-                        <ul className="divide-y divide-slate-100 dark:divide-slate-700/70">
+                        <ul className="divide-y divide-hairline">
                             {events.map(e => (
                                 /* Two lines, not one: on a phone the single-line
                                     row wrapped its detail into fragments UNDER a
@@ -248,15 +251,15 @@ export default function ActivityLogPanel() {
                                 <li key={e.id} className="px-3 py-2 text-sm">
                                     <div className="flex items-center gap-2.5">
                                         <span className={`w-1.5 h-1.5 shrink-0 rounded-full ${LEVEL_DOT[e.level] || LEVEL_DOT.info}`} aria-hidden="true" />
-                                        <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+                                        <span className="shrink-0 tabular-nums text-muted">
                                             {when(e.at, currentLocale())}
                                         </span>
-                                        <span className="shrink-0 w-24 truncate text-slate-600 dark:text-slate-300" title={e.event}>
+                                        <span className="shrink-0 w-24 truncate text-secondary" title={e.event}>
                                             {e.event}
                                         </span>
                                         <span className="flex-1" />
                                         {e.ms != null && (
-                                            <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
+                                            <span className="shrink-0 tabular-nums text-muted">
                                                 {e.ms >= 1000 ? t("{{seconds}}s", { seconds: num(e.ms / 1000, { decimals: 1 }) }) : t("{{ms}}ms", { ms: e.ms })}
                                             </span>
                                         )}
@@ -264,17 +267,17 @@ export default function ActivityLogPanel() {
                                     {/* The dash is for an event with nothing to say at
                                         all — a project's name is something to say,
                                         so "— · Log probe" is not a thing. */}
-                                    <div className="ps-4 mt-0.5 text-slate-700 dark:text-slate-200 break-words">
+                                    <div className="ps-4 mt-0.5 text-normal break-words">
                                         {keyEventText(e, tr) ?? e.detail}
                                         {e.detail && e.projectTitle ? ' · ' : ''}
                                         {e.projectTitle && (
-                                            <span className="text-slate-500 dark:text-slate-400">{e.projectTitle}</span>
+                                            <span className="text-muted">{e.projectTitle}</span>
                                         )}
                                         {!e.detail && !e.projectTitle && (
                                             // slate-400 is only 2.56:1 on white — the
                                             // pair the rest of the row uses reads
                                             // everywhere it is drawn.
-                                            <span className="text-slate-500 dark:text-slate-400">—</span>
+                                            <span className="text-muted">—</span>
                                         )}
                                     </div>
                                 </li>
@@ -286,9 +289,9 @@ export default function ActivityLogPanel() {
 
             {/* The count is the WHOLE log's, not the fifty rows above, so it
                 sits beside the two actions on the whole log. Narrow, it takes
-                its own line and the actions stay right. */}
+                its own line and the actions share the next. */}
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400" data-testid="activity-stats">
+                <p className={`${ACTION_LINE_TEXT} text-sm text-muted`} data-testid="activity-stats">
                     {stats
                         ? tr("{{rows}} of {{max}} events kept · {{problems}} warning or error", { count: stats.max,
                             rows: num(stats.rows), max: num(stats.max), problems: num(stats.problems),
@@ -296,7 +299,7 @@ export default function ActivityLogPanel() {
                         // A failed read says so above; a "…" under it would wait forever.
                         : loadError != null ? '' : '…'}
                 </p>
-                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                <ActionLine>
                     {/* A real link, not a fetch: the file goes straight from the
                         server to the browser's downloads, so a 20,000-line log
                         never passes through a string in this tab. */}
@@ -319,7 +322,7 @@ export default function ActivityLogPanel() {
                     >
                         {tr("Clear")}
                     </Button>
-                </div>
+                </ActionLine>
             </div>
         </div>
     );

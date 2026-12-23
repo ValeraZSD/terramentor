@@ -133,10 +133,17 @@ const EXPLAIN_BODY = 'details-reveal mt-1 ps-[1.375rem] text-help text-secondary
  * words, so on a phone the pressable area was a 70px word with 250px of dead
  * row beside it that looked exactly as pressable.
  */
-export function Explain({ summary, children, className = '', onToggle, defaultOpen = false }: {
+export function Explain({ id, summary, children, className = '', onToggle, defaultOpen = false, bare = false }: {
+    /** For a link into Settings (`utils/settingTarget.ts`) to find and open it. */
+    id?: string;
     summary: React.ReactNode;
     children: React.ReactNode;
     className?: string;
+    /** No outline when open: for a body that is one picture with its line (a
+     *  code to scan), where the outline drew a frame round a frame inside the
+     *  card, or for one that is all its card holds below the name. The body
+     *  still hangs under the summary's text. */
+    bare?: boolean;
     /** Fired on open AND on close, like the DOM event. A body that has to be
      *  fetched loads here rather than on mount. */
     onToggle?: React.ReactEventHandler<HTMLDetailsElement>;
@@ -146,7 +153,7 @@ export function Explain({ summary, children, className = '', onToggle, defaultOp
 }) {
     const [initiallyOpen] = React.useState(defaultOpen);
     return (
-        <details open={initiallyOpen} onToggle={onToggle} className={cx(EXPLAIN_BOX, className)}>
+        <details id={id} open={initiallyOpen} onToggle={onToggle} className={cx(bare ? 'group' : EXPLAIN_BOX, className)}>
             <summary
                 // 14px, not 12px: this is prose, and the page's own rule is that
                 // 12px is for badges, counters and code. It also has to sit beside

@@ -26,15 +26,20 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 ## The welcome screen
 
-A new library opens on four short steps before anything else:
+A new library opens on two or three short steps, and then on **New course**:
 
-1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
+1. **Language and theme.** Later, Settings → General → *Background pattern or photo* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
-   own (*Your photo*).
-2. **About you**: what the app should call you, what you do, what you already know and where
-   you are weaker, and how you like things explained. Every question is optional. The answers
-   are stored on your computer and sent with each request to the model provider you connect, so
-   lessons start at your level. Edit them later in Settings → Learning → *Learner profile*.
+   own (*Your photo*). In the desktop app this step also offers **Start when I sign in**, off
+   unless you tick it. On Windows the app then runs in the background from sign-in, so your phone
+   can reach it; on macOS and Linux it opens its window, and stays reachable after you close it
+   only with **Keep running in the background** on as well. It is the same switch as Settings →
+   Library & about → *This computer*.
+2. **About you**: what you do and what you already know, in one optional field. It is sent with
+   your lesson and chat requests, so both are more personal from the first course on, and your
+   answers shape the app further as you study. Skip it, and Today asks once more after your first
+   lesson, on a card you can close for good. Write or change the text at any time in Settings →
+   Learning → *Learner profile*.
 3. **A model.** The model writes every lesson, diagram and question, so this is the step that
    matters. **Connect OpenRouter** signs you in at openrouter.ai and brings back a key you own
    (you can cap or revoke it there); or paste a key for OpenAI or another OpenAI-compatible
@@ -42,11 +47,10 @@ A new library opens on four short steps before anything else:
    teaches well with 24 GB of video memory or more. Then pick a model from the list: a recent one from
    a major lab, and a fast, low-cost one is enough for most subjects. On a server whose owner
    has already chosen the model, this step is left out.
-4. **You're set up**, and on to your first course. In the desktop app this step also offers **Start when I
-   sign in**, off unless you tick it. On Windows the app then runs in the background from sign-in,
-   so your phone can reach it; on macOS and Linux it opens its window, and stays reachable after
-   you close it only with **Keep running in the background** on as well. It is the same switch as
-   Settings → Library & about → *This computer*.
+
+**New course** offers two ways: **Create a course**, where you name what you want to learn and
+press **Create with AI** (a goal is optional), or **Import a course** from a course file, an Anki
+deck or a word list.
 
 Every step can be skipped, and Settings changes any of it later. Skipping the model step means
 the app opens your courses, lessons and flashcards but writes nothing new until a model is
@@ -172,15 +176,15 @@ you save that.
 
 ## Proving it: the mastery gate
 
-A topic's last part ends on a card that offers its **mastery check**: a short quiz on that topic
-alone. Passing it completes the topic.
+A topic's last part ends on a card that says in one sentence how the topic stands, and offers its
+**mastery check**: a short quiz on that topic alone. Passing it completes the topic.
 
 Three modes, in Settings → Learning → *Proving a topic*:
 
 - **Just track**: the card offers **Complete topic**, and no check.
 - **Ask me**: until the topic is proven, the check leads and **Mark done without the check** sits
-  beside it. A topic closed that way says *Completed, not proven yet* and keeps the check on offer.
-  Once it is proven, **Complete topic** leads and the check stays beside it.
+  beside it. A topic closed that way says *Completed, but not proven yet* and keeps the check on offer.
+  Once it is proven, **Complete topic** is the only button.
 - **Require proof** (the default, marked *Recommended*): completion needs proof.
 
 **Skip** is available in every mode. Skipped means *"I moved on without proving it"*: it counts as

@@ -1,6 +1,7 @@
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { ModelIdentity } from './utils/modelNames';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
@@ -15,9 +16,9 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
-import type { LiveEvent, LiveHelpLevel, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
+import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
 
 const BASE = '/api';
@@ -198,6 +199,14 @@ export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
 function noteEvidenceWrite(url: string, method?: string) {
     const m = method?.toUpperCase();
     if (m && m !== 'GET' && EVIDENCE_WRITE.test(url)) window.dispatchEvent(new Event(EVIDENCE_CHANGED));
+}
+
+/** How far a quiz being written and checked is, in questions. */
+export interface QuizSteps {
+    written?: number;
+    verified?: number;
+    verifyTotal?: number;
+    replacing?: number;
 }
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
@@ -634,7 +643,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -804,6 +813,10 @@ async function* streamChatSse(
                 cancelled: !!json.cancelled,
                 content: typeof json.content === 'string' ? json.content : null,
                 actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+                answeredBy: json.answeredBy ?? null,
+                settingsBefore: json.settingsBefore ?? null,
+                // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
+                photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
             });
             return;
         }
@@ -1011,7 +1024,9 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
+    // `stays`: this page waits for the new version and loads it, so the window
+    // it is in need not be closed and opened again.
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST', body: JSON.stringify({ stays: true }) }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 
@@ -1036,12 +1051,17 @@ export const api = {
 
     /** The screen teacher (Labs): its switch, whether a Gemini key is saved, the session running. */
     liveStatus: () => request<LiveStatus>('/live'),
+    liveHistory: () => request<LiveHistory>('/live/history'),
+    liveRecord: (id: number) => request<LiveRecord>(`/live/history/${id}/record`),
+    liveRecordPicture: (id: number, n: number) => `${BASE}/live/history/${id}/pictures/${n}`,
+    liveRecordDelete: (id: number) => request<{ deleted: boolean }>(`/live/history/${id}/record`, { method: 'DELETE' }),
     /** The windows the desktop helper could watch, and its pause key (the desktop app on Windows only). */
     liveWindows: () => request<{ windows: LiveWindow[]; key: string | null }>('/live/windows', { timeout: 15000 }),
-    /** Waits for the engine to be ready, so longer than a plain call. On `window` the desktop helper
+    /** Waits for the engine to be ready, so longer than a plain call. `record`: the page said a record is
+     *  kept; the server keeps one only when this and the setting agree. On `window` the desktop helper
      *  watches that window, with the strip beside it in the page's words (`labels`) and look. */
-    liveStart: (helpLevel: LiveHelpLevel, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
-        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, ...onWindow }), timeout: 45000 }),
+    liveStart: (helpLevel: LiveHelpLevel, record: boolean, onWindow?: { window: string; labels: Record<string, string>; look: { theme: 'light' | 'dark'; accent: string; dir: 'ltr' | 'rtl' } }) =>
+        request<LiveState>('/live/sessions', { method: 'POST', body: JSON.stringify({ helpLevel, record, ...onWindow }), timeout: 45000 }),
     /** Another window for a window session whose window was closed. */
     liveWindow: (id: string, window: string) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/window`, { method: 'POST', body: JSON.stringify({ window }), timeout: 15000 }),
     liveMute: (id: string, on: boolean, press?: string, seen?: number) => request<LiveState>(`/live/sessions/${encodeURIComponent(id)}/mute`, { method: 'POST', body: JSON.stringify({ on, press, seen }) }),
@@ -1070,6 +1090,10 @@ export const api = {
     getSettings: () => request<Record<string, string>>('/settings'),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
+
+    /** The background section is open: the server gets this photo's looks ready
+     *  to be redrawn in any colour (server/pagePhotoWorker.js). */
+    warmPagePhoto: (id: string, dark: boolean) => apiFetch(`${BASE}/page-photo/${id}/warm?dark=${dark ? 1 : 0}`, { method: 'POST' }),
 
     /** Your photo behind the page (Settings → Appearance → Background), sent
      *  already redrawn (`prepareImage`). Resolves with the id the setting
@@ -1150,6 +1174,28 @@ export const api = {
     // from the whole app.
     deleteApiKey: () => request<{ apiKey: null }>('/auth/apikey', { method: 'DELETE' }),
 
+    // Sync with an account (server/routes/sync.js, the desktop end). Every
+    // press acts on the computer; a phone reads the state.
+    getSyncState: () => request<SyncState>('/sync-client/state', { timeout: 8000 }),
+    /** Opens the person's browser at the account's connect page; `address` names a server of their own. */
+    syncConnect: (address?: string) =>
+        request<{ url: string; opened: boolean } | { refused: SyncBeginRefusal; status?: number }>('/sync-client/connect', { method: 'POST', body: JSON.stringify({ address: address || null }), timeout: 15000 }),
+    syncCancel: () => request<SyncState>('/sync-client/cancel', { method: 'POST' }),
+    syncChoose: (keep: 'computer' | 'account', question: number) => request<{ ok?: boolean; refused?: string }>('/sync-client/choose', { method: 'POST', body: JSON.stringify({ keep, question }) }),
+    syncNow: () => request<{ ok?: boolean; refused?: string }>('/sync-client/now', { method: 'POST' }),
+    syncFocus: () => request<{ ok: boolean }>('/sync-client/focus', { method: 'POST' }),
+    syncDisconnect: () => request<SyncState>('/sync-client/disconnect', { method: 'POST', timeout: 20000 }),
+    getSyncKept: () => request<{ kept: SyncKeptItem[] }>('/sync-client/kept'),
+    /** An entry is named by its number and its time: the computer uses a freed number again. */
+    forgetSyncKept: (item: SyncKeptItem) => request<{ ok: boolean }>(`/sync-client/kept/${item.id}?at=${encodeURIComponent(item.keptAt)}`, { method: 'DELETE' }),
+    restoreSyncKept: (item: SyncKeptItem) =>
+        request<SyncRestoreResult>(`/sync-client/kept/${item.id}/restore`, { method: 'POST', body: JSON.stringify({ keptAt: item.keptAt }) }),
+    /** A server of the person's own (`/connect`): may a computer connect to this library. */
+    getSyncConnectInfo: () => request<{ available: boolean; owner?: boolean; name: string }>('/sync/connect/info'),
+    /** The owner pressed Connect: a one-time code for that computer, and where the browser takes it. */
+    syncConnectOffer: (ask: { return: string; state: string; challenge: string; name: string }) =>
+        request<{ redirect: string }>('/sync/connect/offer', { method: 'POST', body: JSON.stringify(ask) }),
+
     // Import/Export
     exportProject: (projectId: number, options: { includeNotes: boolean; includeResources: boolean; includeProgress: boolean }) => {
         const params = new URLSearchParams({
@@ -1219,8 +1265,9 @@ export const api = {
         const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
-            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            let data: unknown;
+            try { data = await res.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { data });
         }
         return res.json();
     },
@@ -1565,13 +1612,16 @@ export const api = {
         // Fires while the model server is loading the model (cold swap), before
         // the first token — lets the UI show a "warming up" state instead of a
         // dead-looking 0-char spinner. `waitedMs` is time elapsed since request.
-        // `detail` carries the verification pass's progress ({verified, verifyTotal}) —
-        // that pass runs AFTER the last token, so the character counter has stopped
-        // and without it the modal would sit on a frozen number for a minute.
-        onPhase?: (phase: string, waitedMs: number, detail?: { verified?: number; verifyTotal?: number }) => void,
+        // `detail` says how far the set is: `written` and `verified` of `verifyTotal`
+        // questions, and how many are being written in place of failed ones
+        // (`replacing`). An older server sends `verified` and `verifyTotal` only,
+        // and only once every question is written.
+        onPhase?: (phase: string, waitedMs: number, detail?: QuizSteps) => void,
         opts?: {
             /** Labels the background task "mastery check" in the dock. */
             masteryCheck?: boolean;
+            /** Join the generation already running, never start one: rejects with `code: 'not_writing'` when it is over. */
+            joinOnly?: boolean;
             /** Receives the background task id (for cancel / reattach). */
             onTask?: (taskId: string) => void;
         },
@@ -1579,7 +1629,7 @@ export const api = {
         const response = await apiFetch(`${SSE_BASE}/ai/quiz/stream`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck }),
+            body: JSON.stringify({ nodeId, questionCount, questionType, includeGhosts, masteryCheck: !!opts?.masteryCheck, joinOnly: !!opts?.joinOnly }),
             signal,
         });
 
@@ -1590,12 +1640,14 @@ export const api = {
         if (!response.ok) {
             let message = `Quiz generation failed (HTTP ${response.status})`;
             let raw: string | null = null;
+            let code: string | undefined;
             try {
                 const errData: any = await response.json();
                 message = serverText(errData) ?? message;
                 raw = errData?.rawResponse ?? errData?.raw_response ?? null;
+                code = errData?.code;
             } catch { /* body wasn't JSON — keep the status-based message */ }
-            throw Object.assign(new Error(message), { rawResponse: raw });
+            throw Object.assign(new Error(message), { rawResponse: raw, code });
         }
 
         const body = response.body;
@@ -1609,7 +1661,7 @@ export const api = {
             if (typeof json.progress === 'number') onProgress?.(json.progress);
             if (typeof json.thinking === 'number') onThinking?.(json.thinking);
             if (typeof json.phase === 'string') {
-                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal });
+                onPhase?.(json.phase, json.waitedMs ?? 0, { verified: json.verified, verifyTotal: json.verifyTotal, written: json.written, replacing: json.replacing });
             }
             if (json.cancelled) {
                 // Explicit cancel (task dock ✕) — distinguishable from a failure.
@@ -1637,7 +1689,7 @@ export const api = {
      */
     /** The questions a mastery check asks — drawn server-side from every quiz row the node owns. */
     drawMasteryCheck: (nodeId: number) =>
-        request<{ size: number; bankSize: number; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
+        request<{ size: number; bankSize: number; unverified?: number; writing?: boolean; status: Node['status']; questions: DrawnQuestion[] }>(`/nodes/${nodeId}/mastery-check/draw`),
 
     deleteQuiz: (quizId: number) => request<{ success: boolean }>(`/ai/quizzes/${quizId}`, { method: 'DELETE' }),
 
@@ -2411,10 +2463,12 @@ export const api = {
     },
 
     // Unified Search
-    search: (query: string, options?: { projectId?: number; limit?: number }) => {
+    search: (query: string, options?: { projectId?: number; limit?: number; lang?: string }) => {
         const params = new URLSearchParams({ q: query });
         if (options?.projectId) params.set('projectId', String(options.projectId));
         if (options?.limit) params.set('limit', String(options.limit));
+        // The UI language: settings are matched by their names in it and in English.
+        if (options?.lang) params.set('lang', options.lang);
         return request<SearchResults>(`/search?${params}`);
     },
 
@@ -2565,7 +2619,7 @@ export const api = {
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
     getCheckpointFacts: (nodeId: number) =>
-        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
+        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'evidenceCount' | 'checkFailed' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
 
     // Persist an in-session visual repair into the cached card it was read in,
     // so the next load renders the fixed spec instead of repairing again (see
@@ -2581,7 +2635,7 @@ export const api = {
 
     consumeFeedCard: (payload: {
         key: string;
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;

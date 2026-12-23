@@ -43,7 +43,7 @@ printed in Settings. There is no code to review and no permission to grant.
 | `id` | required. 1–40 chars, `[a-z0-9-]`, not starting or ending with `-`. Must not collide with a built-in. |
 | `kind` | required. Currently only `search_provider`. |
 | `label` | required, ≤40 chars. What the LINK says where the learner is studying ("Watch on YouTube"). |
-| `name` | optional, ≤24 chars. What the DESTINATION is called ("YouTube"), used where providers are listed rather than offered, i.e. the cards in Settings. Falls back to `label`. |
+| `name` | optional, ≤24 chars. What the DESTINATION is called ("YouTube"), used where providers are listed rather than offered, i.e. the rows in Settings. Falls back to `label`. |
 | `icon` | one of: `youtube` `search` `globe` `book` `file-text` `graduation-cap` `library` `microscope` `sigma` `code` `message-circle` `video` `link`. |
 | `description` | optional, ≤300 chars. Shown in Settings. |
 | `urlTemplate` | required, ≤500 chars. See below. |

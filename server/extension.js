@@ -39,7 +39,10 @@
 //                             and asked each time: one withdrawn stops working
 //                             and the server's own code takes its place.
 //   settingRefusal(spec, key) a keyed refusal (clientError.js `k`) for a write
-//                             through PUT /api/settings/:key, or null.
+//                             through PUT /api/settings/:key, or null. A
+//                             refused row does not sync either: a connected
+//                             computer neither writes nor removes it here, and
+//                             it goes down to none (`settingTravels`).
 //   serverControls            false: the update and desktop controls are not
 //                             offered (GET /api/updates `controls`). It hides
 //                             them only; refusing their writes is the
@@ -61,6 +64,23 @@
 //                             is about health, religion, origin, sexuality or
 //                             politics, for a deployment that holds the
 //                             learner's data as a controller.
+//   rememberOffers            false: the assistant offers no sentence for About
+//                             you until the learner turns the offers on in
+//                             Settings, Learning (rememberOffers.js). Absent:
+//                             they are on until switched off.
+//   fileRefusal({ store, hash, size })  asked before a file the learner adds
+//                             is written (storageRoom.js): course material, a
+//                             file in the chat, card pictures and sounds, an
+//                             imported course's files, the page's photo, a
+//                             photo the assistant shows in an answer (one
+//                             refused is left out of it). A
+//                             refusal (clientError.js `keyed`) keeps it out and
+//                             is what the learner reads; null lets it in. For a
+//                             deployment that gives each library a share of a
+//                             disk. Synchronous. Never asked about a photo of
+//                             an answer, nor about what the learner writes or
+//                             pastes. `size` holds the text read out of a file
+//                             when that is kept beside it.
 //   childSlot({ heapMb, what })  asked before each isolated child process
 //                             starts (isolatedProcess.js runIsolated: file
 //                             readers, the instrument runner). It returns a
@@ -70,6 +90,11 @@
 //                             that runs many libraries on one machine caps
 //                             their children together with it. An error it
 //                             throws (or rejects with) refuses that run.
+//   syncFileRoom({ store, hash, size, device }, req)  asked before a
+//                             connected computer's file is taken in
+//                             (routes/sync.js): null takes it, 'over_plan'
+//                             holds it on that computer until there is room.
+//                             A deployment with a storage plan counts it here.
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -91,14 +116,15 @@
 import path from 'node:path';
 import express from 'express';
 import { pathToFileURL } from 'node:url';
-import { settingSpec } from './settingsSchema.js';
+import { SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
 
 /** Every hook and the type its value must have. */
 const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
-    rememberStrict: 'boolean', childSlot: 'function',
+    rememberStrict: 'boolean', rememberOffers: 'boolean', fileRefusal: 'function', childSlot: 'function',
+    syncFileRoom: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 
@@ -127,12 +153,44 @@ export function extension() {
  * was asked about, never a screen that only reads.
  */
 export function modelFixed() {
+    return settingRefused('ai_provider');
+}
+
+/**
+ * Whether this deployment refuses a write to the settings row `key`, for a
+ * screen that would offer it. A hook that throws counts as "not refused", as
+ * for `modelFixed`.
+ * @param {string} key
+ */
+export function settingRefused(key) {
     try {
-        return !!loaded.settingRefusal?.(settingSpec('ai_provider'), 'ai_provider');
+        return !!loaded.settingRefusal?.(settingSpec(key), key);
     } catch (err) {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;
     }
+}
+
+/**
+ * Whether the settings row `key` travels between copies of the library: one of
+ * the library's own that this deployment does not keep to itself. The hook is
+ * asked about the rows the settings writer takes, as there; a row the app writes
+ * itself (a course's own setting) goes with its library. A hook that throws
+ * fails the sync request, as it fails a write: the round is tried again.
+ * @param {string} key
+ */
+export function settingTravels(key) {
+    if (settingScope(key) !== 'library') return false;
+    const spec = settingSpec(key);
+    return !(spec?.writable === 'client' && loaded.settingRefusal?.(spec, key));
+}
+
+/**
+ * The library settings this deployment keeps to itself, named for a computer
+ * that syncs with it: that computer keeps its own values of them.
+ */
+export function settingsKept() {
+    return SETTING_SCOPES.library.filter(key => settingScope(key) === 'library' && !settingTravels(key));
 }
 
 /**

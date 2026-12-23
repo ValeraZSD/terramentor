@@ -1339,7 +1339,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     ok('a card cannot be rated before its answer is shown', isErr(unrevealed));
     const revealed = data(await hostCall('review_reveal', { sitting: rs, presentationId: card?.presentationId }));
     ok('the answer side comes with what each rating would schedule', String(revealed.card?.back || '').length > 0
-        && ['again', 'hard', 'good', 'easy'].every(r => typeof revealed.intervals?.[r] === 'string'), JSON.stringify(revealed).slice(0, 300));
+        && ['again', 'hard', 'good', 'easy'].every(r => Number.isInteger(revealed.gaps?.[r]?.n) && revealed.gaps[r].unit && /^\d+ [a-z]+$/.test(revealed.intervals?.[r])), JSON.stringify(revealed).slice(0, 300));
     const logBefore = reviewRows();
     // Every field a review writes, as it stood before the rating: Undo must
     // put back all of them, not only the ones that are easy to see.
@@ -1376,7 +1376,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     // Red: a rating in the view is worth exactly what the same rating is worth
     // in the app — the same evidence row, the same estimate — and never more.
     // A twin topic is rated Easy through the app's own review route.
-    const { computeSrsUpdate, computeNextInterval, formatInterval } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+    const { computeSrsUpdate, computeNextInterval, plainStep } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
     // Pinned instants, never the clock: a new card's Easy is the same at any
     // instant after it is due, and the re-rating only needs a stamp the view's
     // own rating did not write.
@@ -1443,10 +1443,69 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const standardInterval = computeSrsUpdate(unrated, 'easy', ratedAt).last_interval;
     ok('a rating in the view schedules at the course\'s recall target, not the standard 90%', storedTarget === 0.8 && targetShown?.cardId === targetCard
         && atTarget.last_interval === wanted && wanted !== standardInterval, `${JSON.stringify(atTarget)}; wanted ${wanted}, standard ${standardInterval}`);
+    // A card deleted on the way: behind the learner, not reviewed.
+    const goneTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 1)').run(targetPid, 'Deleted on the way').lastInsertRowid);
+    for (const i of [1, 2]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, 'x', '2026-01-05T09:00:00.000Z')").run(goneTopic, `Passing fact ${i}?`);
+    const goneSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const kept = data(await hostCall('review_next', { sitting: goneSitting })).card;
+    await hostCall('review_reveal', { sitting: goneSitting, presentationId: kept?.presentationId });
+    await hostCall('review_rate', { sitting: goneSitting, presentationId: kept?.presentationId, rating: 'easy' });
+    db.prepare('DELETE FROM flashcards WHERE node_id = ? AND id != ?').run(goneTopic, kept?.cardId ?? -1);
+    const goneEnd = data(await hostCall('review_next', { sitting: goneSitting }));
+    ok('a card deleted on the way fills the bar and is not counted as reviewed',
+        goneEnd.done === true && goneEnd.total === 2 && goneEnd.reviewed === 2 && goneEnd.finished === 1, JSON.stringify(goneEnd));
+    // Deleted while it waited to come back, restored, then its rating taken back: it is owed again, once.
+    const backTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 2)').run(targetPid, 'Restored on the way').lastInsertRowid);
+    db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, 'Restored fact?', 'x', '2026-01-05T09:00:00.000Z')").run(backTopic);
+    const backSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const backCard = data(await hostCall('review_next', { sitting: backSitting })).card;
+    await hostCall('review_reveal', { sitting: backSitting, presentationId: backCard?.presentationId });
+    await hostCall('review_rate', { sitting: backSitting, presentationId: backCard?.presentationId, rating: 'again' });
+    const backRow = db.prepare('SELECT * FROM flashcards WHERE id = ?').get(backCard?.cardId ?? -1) ?? {};
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(backRow.id ?? -1);
+    const whileGone = data(await hostCall('review_next', { sitting: backSitting, anyway: true }));
+    db.prepare(`INSERT INTO flashcards (${Object.keys(backRow).join(', ')}) VALUES (${Object.keys(backRow).map(() => '?').join(', ')})`).run(...Object.values(backRow));
+    const backUndone = data(await hostCall('review_undo', { sitting: backSitting, presentationId: backCard?.presentationId }));
+    ok('a restored card whose rating is taken back is owed again, and no count goes below zero',
+        whileGone.total === 1 && whileGone.finished === 0 && backUndone.undone === true && backUndone.reviewed === 0 && backUndone.finished === 0,
+        JSON.stringify({ whileGone, backUndone }));
+    // Rated, then deleted: that rating cannot be taken back, and it must not
+    // stand in the way of the ones before it.
+    const lostTopic = Number(db.prepare('INSERT INTO nodes (project_id, parent_id, title, position) VALUES (?, NULL, ?, 3)').run(targetPid, 'Deleted after its rating').lastInsertRowid);
+    for (const i of [1, 2, 3]) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review) VALUES (?, ?, 'x', '2026-01-05T09:00:00.000Z')").run(lostTopic, `Lost fact ${i}?`);
+    const lostSitting = sittingOf(await hostCall('review_cards', { project: String(targetPid) }));
+    const lostRated = [];
+    for (let i = 0; i < 3; i++) {
+        const c = data(await hostCall('review_next', { sitting: lostSitting })).card;
+        await hostCall('review_reveal', { sitting: lostSitting, presentationId: c?.presentationId });
+        await hostCall('review_rate', { sitting: lostSitting, presentationId: c?.presentationId, rating: 'easy' });
+        lostRated.push(c);
+    }
+    const trashedAt = '2026-01-06T09:00:00.000Z';
+    const trash = db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?');
+    trash.run(trashedAt, lostRated[2]?.cardId ?? -1);
+    const lostUndo = await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[2]?.presentationId });
+    ok('Undo of a card deleted since its rating says so, takes nothing back and names the rating before it',
+        !isErr(lostUndo) && data(lostUndo).undone === false && data(lostUndo).reason === 'deleted' && /deleted/.test(data(lostUndo).message || '')
+        && data(lostUndo).undoable === lostRated[1]?.presentationId && ratingOf(lostRated[2].cardId) === 1, textOf(lostUndo).slice(0, 300));
+    ok('…and that card is not counted as finished, though the bar stays full', data(lostUndo).reviewed === 3 && data(lostUndo).finished === 2,
+        JSON.stringify({ reviewed: data(lostUndo).reviewed, finished: data(lostUndo).finished }));
+    const lostAgain = await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[2]?.presentationId });
+    ok('…and sent again it gets the same answer', !isErr(lostAgain) && data(lostAgain).undone === false && data(lostAgain).duplicate === true
+        && data(lostAgain).undoable === lostRated[1]?.presentationId, textOf(lostAgain).slice(0, 300));
+    const pastLost = data(await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[1]?.presentationId }));
+    ok('…and the rating before it is still taken back', pastLost.undone === true && pastLost.card?.cardId === lostRated[1]?.cardId
+        && ratingOf(lostRated[1].cardId) === 0, JSON.stringify(pastLost).slice(0, 300));
+    // Deleted and restored before Undo is pressed: an ordinary Undo.
+    trash.run(trashedAt, lostRated[0]?.cardId ?? -1);
+    trash.run(null, lostRated[0]?.cardId ?? -1);
+    const cameBack = data(await hostCall('review_undo', { sitting: lostSitting, presentationId: lostRated[0]?.presentationId }));
+    ok('a card back from the trash before Undo is pressed is undone as usual', cameBack.undone === true && cameBack.card?.cardId === lostRated[0]?.cardId
+        && ratingOf(lostRated[0].cardId) === 0, JSON.stringify(cameBack).slice(0, 300));
     // The hint on the Easy button is the interval the press writes.
-    const hintAt = (r) => formatInterval(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays);
+    const hintAt = (r) => JSON.stringify(plainStep(computeNextInterval(unrated, 'easy', ratedAt, r).intervalDays));
     ok('the revealed card\'s Easy hint is the course\'s target too, not the standard 90%',
-        targetRevealed?.intervals?.easy === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${targetRevealed?.intervals?.easy}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
+        JSON.stringify(targetRevealed?.gaps?.easy) === hintAt(0.8) && hintAt(0.8) !== hintAt(0.9), `${JSON.stringify(targetRevealed?.gaps?.easy)}; wanted ${hintAt(0.8)}, standard ${hintAt(0.9)}`);
 
     // The review as a learner takes it in the view: the first card Again (it
     // comes back), the second Easy, the first again Easy. Three ratings, two
@@ -1503,7 +1562,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
     const stubReview = (name, args) => {
         const card = stubCards[Math.min(stubNext, stubCards.length - 1)];
         if (name === 'review_next') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: stubNext ? 'p0' : 'p-before', card: { presentationId: card.presentationId, front: card.front, topic: card.topic, project: card.project }, revealed: false });
-        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, intervals: { again: '1m', hard: '5m', good: '1d', easy: '3d' } });
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: stubNext, reviewed: stubNext, total: 2, undoable: 'p0', card, revealed: true, gaps: { again: { unit: 'minutes', n: 1 }, hard: { unit: 'minutes', n: 6 }, good: { unit: 'days', n: 1 }, easy: { unit: 'months', n: 2 } } });
         if (name === 'review_rate') { stubNext++; return answerWith({ rated: stubNext }); }
         return answerWith({});
     };
@@ -1528,12 +1587,69 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         await until(() => calls('review_reveal').length > revealsBefore);
         ok('Space elsewhere still reveals the card', calls('review_reveal').length === revealsBefore + 1, `${calls('review_reveal').length - revealsBefore} reveal(s) from this key`);
         await until(() => doc.querySelector('[data-focus="rate-good"]'));
+        ok('a rating says when the card comes back in words', doc.querySelector('[data-focus="rate-easy"]')?.textContent === 'Easy2 months', doc.querySelector('[data-focus="rate-easy"]')?.textContent);
         doc.querySelector('[data-focus="rate-good"]').focus();
         doc.querySelector('[data-focus="rate-good"]').click();
         await until(() => doc.querySelector('.card-front')?.textContent === 'Second front');
         ok('after a rating, focus goes to the new card instead of the page', doc.activeElement?.classList.contains('card'), doc.activeElement?.outerHTML.slice(0, 80));
     } finally {
         reviewKeys.close();
+    }
+
+    // A rating that cannot be taken back says why, in the learner's language.
+    for (const [reason, expected] of [['deleted', 'Deze kaart is sindsdien verwijderd, dus die beoordeling blijft staan.'],
+        ['reviewed_since', 'Deze kaart is sindsdien opnieuw herhaald, dus die beoordeling blijft staan.']]) {
+        stubNext = 0;
+        const keptView = await driveView(viewHtmlOf.review_cards, { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': 'nl' } } },
+            (name, args) => (name === 'review_undo' ? answerWith({ kind: 'review', undone: false, reason, message: 'x' }) : stubReview(name, args)), { frameFocused: true });
+        try {
+            await keptView.until(() => keptView.doc.querySelector('[data-focus="undo"]'));
+            keptView.doc.querySelector('[data-focus="undo"]')?.click();
+            await keptView.until(() => keptView.doc.querySelector('.notice'));
+            ok(`an Undo refused because the card was ${reason === 'deleted' ? 'deleted' : 'rated again'} since says so`,
+                keptView.doc.querySelector('.notice')?.textContent === expected, keptView.doc.querySelector('.notice')?.textContent ?? 'no notice');
+        } finally {
+            keptView.close();
+        }
+    }
+
+    // The sentence is written around a whole phrase ("in 9 minutes", "9분 후"),
+    // so the view says the wait in the learner's language, never as "<9m".
+    for (const [language, expected] of [['en', /2 cards are still being learned and come back in 9 minutes\./], ['ko', /9분 후에 다시 나와요/], ['fa', /2 (?=[^۰-۹]*$).*9 دقیقه/]]) {
+        const opened = { result: { _meta: { ...stubOpen.result._meta, 'terramentor/language': language } } };
+        const waitingView = await driveView(viewHtmlOf.review_cards, opened, () => answerWith({ kind: 'review', rated: 2, reviewed: 0, total: 2, done: true, waiting: { count: 2, readyIn: 'in 9 minutes', readyInGap: { unit: 'minutes', n: 9 } } }));
+        try {
+            await waitingView.until(() => waitingView.doc.querySelector('.outcome-title'));
+            const said = waitingView.doc.querySelector('.outcome')?.textContent ?? '';
+            ok(`cards still being learned: when they come back is said in words (${language})`, expected.test(said), said);
+        } finally {
+            waitingView.close();
+        }
+    }
+
+    // An app of another version: an interval is text and there is no `finished`.
+    // The learner still gets the ratings and the last screen, and the model a count.
+    const olderCard = { presentationId: 'old1', front: 'Older front', back: 'Older back', topic: 'Optics', project: 'Gate course' };
+    let olderRated = false;
+    const olderView = await driveView(viewHtmlOf.review_cards, stubOpen, (name) => {
+        if (name === 'review_reveal') return answerWith({ kind: 'review', rated: 0, reviewed: 0, total: 1, card: olderCard, revealed: true, intervals: { again: '<10m', hard: '5d', good: '7d', easy: '1.8mo' } });
+        if (name === 'review_rate') { olderRated = true; return answerWith({ kind: 'review', rated: 'good' }); }
+        return answerWith(olderRated
+            ? { kind: 'review', rated: 1, reviewed: 1, total: 1, done: true, waiting: { count: 1, readyIn: '<10m' } }
+            : { kind: 'review', rated: 0, reviewed: 0, total: 1, card: { ...olderCard, back: undefined }, revealed: false });
+    });
+    try {
+        const { doc, until, contexts } = olderView;
+        await until(() => doc.querySelector('[data-focus="reveal"]'));
+        doc.querySelector('[data-focus="reveal"]').click();
+        await until(() => doc.querySelector('[data-focus="rate-good"]'));
+        ok('an older app\'s text intervals are shown as they are', doc.querySelector('[data-focus="rate-good"]')?.textContent === 'Good7d', doc.querySelector('.rate')?.textContent);
+        doc.querySelector('[data-focus="rate-good"]')?.click();
+        await until(() => doc.querySelector('.outcome-title') && contexts().length > 0);
+        ok('an older app\'s last screen is drawn, with its count', /You reviewed 1 flashcards?/.test(doc.querySelector('.outcome')?.textContent ?? '') && (doc.querySelector('.outcome')?.textContent ?? '').includes('<10m') && !!doc.querySelector('[data-focus="anyway"]'), doc.body.textContent.slice(0, 200));
+        ok('and the model is told how many cards were done', contexts().at(-1)?.params?.structuredContent?.reviewed === 1, JSON.stringify(contexts().at(-1)?.params));
+    } finally {
+        olderView.close();
     }
 
     const stubSeq = { type: 'sequence', question: 'Order the steps.', items: ['same', 'same', 'z'] };
@@ -1644,7 +1760,7 @@ console.log('\n--- the views: a check and a review in the host\'s window ---');
         { result: { _meta: { 'terramentor/nothing': 'no_cards' }, content: [{ type: 'text', text: 'Nothing is due today.' }] } }, () => answerWith({}), { frameFocused: true });
     try {
         await nothingDue.until(() => nothingDue.doc.querySelector('.title'));
-        ok('the "No Cards Due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No Cards Due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
+        ok('the "No cards due" screen takes focus when it appears', nothingDue.doc.activeElement?.textContent === 'No cards due', nothingDue.doc.activeElement?.outerHTML.slice(0, 120));
     } finally {
         nothingDue.close();
     }

@@ -153,8 +153,8 @@ function namedDisclosures(src, file) {
 // the right. This checks the one row every setting is built from.
 function rowNeverWraps(src, file) {
     if (!file.endsWith('ui/SettingRow.tsx')) return;
-    // The row itself: a flex line whose first child is the name column.
-    const row = /<div [^>]*className=\{`flex[^`]*`\}>\s*\n\s*<div className="min-w-0 flex-1">/.exec(src);
+    // The row itself: a line whose first child is the name column, with or without an icon in it.
+    const row = /<div\s+ref=\{row\}[^>]*\n\s*>\s*\n\s*<div className=\{(?:cx\()?stacked \? 'min-w-0' : 'min-w-0 flex-1'(?:, !!icon && '[^']*'\))?\}>/.exec(src);
     if (!row) {
         fail('row', file, 1, 'the setting row is no longer a flex line with a `min-w-0 flex-1` name column',
             'name left, control right — see the comment above it');
@@ -165,9 +165,9 @@ function rowNeverWraps(src, file) {
             'a wrapped control lands at the LEFT edge; let the name wrap, or stack deliberately');
     }
     // The only other place a control may go is UNDER the whole name, which is
-    // what `block` and the measured stack share. If that branch disappears, a
-    // three-line name beside a wide control is back.
-    if (!/\{under && control/.test(src)) {
+    // what `block` and the measured stack share. If either goes, a three-line
+    // name beside a wide control is back.
+    if (!/className=\{stacked \? 'flex flex-col /.test(row[0]) || !/\{block && control/.test(src)) {
         fail('row', file, lineOf(src, row.index), 'there is no stacked branch for a control that cannot fit',
             'a control that cannot sit beside its name goes UNDER it, never half-way');
     }
@@ -447,7 +447,7 @@ const PRE_FIX = [
         why: 'the wrapping row that put a switch under the reader’s left thumb',
         run: rowNeverWraps,
         file: 'src/components/ui/SettingRow.tsx',
-        src: '            <div ref={row} className={`flex flex-wrap items-center justify-between gap-x-6`}>\n                <div className="min-w-0 flex-1">\n{under && control}',
+        src: "            <div\n                ref={row}\n                className={stacked ? 'flex flex-col gap-3' : `flex flex-wrap items-center justify-between gap-x-6`}\n            >\n                <div className={stacked ? 'min-w-0' : 'min-w-0 flex-1'}>\n{block && control}",
     },
     {
         why: 'the chevron that turned for its parent row',

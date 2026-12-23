@@ -125,7 +125,8 @@ const headDir = join(scratch, 'head');
 const files = ['Modal', 'ConfirmDialog', 'Toast',
     'ScheduleModal', 'AnkiImportModal', 'BulkGenerateModal', 'PlacementModal',
     'ReportProblemDialog', 'TaskDetailModal', 'TaskFailureModal', 'visuals/ExportVisualModal', 'drills/DrillModal',
-    'SearchBar', 'MasteryGateModal', 'ExternalAuthoring', 'ModelPicker', 'settings/connections/AddConnectionDialog'];
+    'SearchBar', 'MasteryGateModal', 'ExternalAuthoring', 'ModelPicker', 'settings/connections/AddConnectionDialog',
+    'update/UpdateControl', 'update/WhatsNewDialog'];
 if (HEAD) {
     for (const f of files) {
         mkdirSync(dirname(join(headDir, `${f}.tsx`)), { recursive: true });
@@ -149,13 +150,14 @@ const stubs = {
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
         const g = globalThis;
-        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true } }, subs: new Set() };
+        g.__st = { state: { a11y: { readAloud: false, speechRate: 100, readingLine: false, confirmAnswers: false, cardAudioAutoplay: true }, appIcon: { style: 'full' } }, subs: new Set() };
         g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
         export const useStore = (sel) => useSyncExternalStore(
             (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
             () => sel(g.__st.state));
         useStore.getState = () => g.__st.state;
         export const themeKeyOf = () => 'light';
+        export const refreshCourse = async () => {};
         export const isDarkTheme = () => false;`,
     // Rendered text is not what a dialog's keyboard contract is about, and the
     // real renderers pull in the whole visuals stack.
@@ -164,6 +166,7 @@ const stubs = {
     // Every request stays pending unless a case answers it: a dialog is judged
     // on its first screen, never on what the server said.
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
         let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
 };
 const stubPlugin = {
@@ -211,6 +214,7 @@ await esbuild.build({
             export { OutlineBriefPanel, MaterialPassPanel } from '${from('ExternalAuthoring')}';
             export { default as ModelPicker } from '${from('ModelPicker')}';
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
+            export { default as UpdateControl } from '${from('update/UpdateControl')}';
             export { focusableIn } from './src/hooks/useDialogFocus';
             export { setNumberPreference } from './src/utils/numberFormat';`,
         resolveDir: root,
@@ -636,6 +640,116 @@ section('a dialog of steps draws its ← before the title, and only when given o
     const last = head()?.lastElementChild;
     check('without the ✕, its aria-hidden box is still last', last?.tagName === 'SPAN' && last.getAttribute('aria-hidden') === 'true', last?.outerHTML?.slice(0, 80));
     renderModal(false);
+}
+
+// The header's "Updated" note and the dialog its menu opens: the footer's "Got it"
+// acknowledges the update as the menu's does, any other way out leaves the note.
+section('What\'s new: "Got it" takes the header\'s note away, closing keeps it');
+{
+    let dismissed = 0;
+    const status = () => ({
+        repoUrl: 'https://example.invalid/app', current: '9.9.9', latest: null, available: false,
+        install: {
+            supported: true, phase: 'idle', result: { ok: true, to: '9.9.9' },
+            notes: { releases: [{ version: '9.9.9', date: null, items: ['A change.'] }], omitted: 0 },
+        },
+    });
+    globalThis.__setState({
+        updateStatus: status(), aiTasks: [], refreshUpdates() { }, downloadUpdate() { },
+        // What the store does before the server answers.
+        dismissUpdateResult: async () => {
+            dismissed++;
+            const s = globalThis.__st.state.updateStatus;
+            globalThis.__setState({ updateStatus: { ...s, install: { ...s.install, result: null } } });
+        },
+    });
+    // jsdom lays nothing out: every element in the page counts as on screen.
+    const laidOut = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'offsetParent');
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', { configurable: true, get() { return this.isConnected ? this.parentElement : null; } });
+    const place = doc.createElement('div'); doc.body.append(place);
+    const noteRoot = createRoot(place);
+    act(() => noteRoot.render(h('header', null, h('button', null, 'Search'), h(surfaces.UpdateControl), h('button', { id: 'after-note' }, 'Assistant'))));
+    const note = () => place.querySelector('button[aria-haspopup="menu"]');
+    const dialog = () => doc.querySelector('[role="dialog"]');
+    const click = (el) => act(() => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    const openNotes = () => {
+        click(note());
+        click([...doc.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === "What's new"));
+        return !!dialog();
+    };
+    const focused = () => doc.activeElement?.id || doc.activeElement?.outerHTML?.slice(0, 80);
+
+    for (const [way, close] of [
+        ['the ✕', () => click(dialog()?.querySelector('button[aria-label="Close dialog"]'))],
+        ['Escape', () => press('Escape')],
+    ]) {
+        const opened = openNotes();
+        close();
+        check(`${way} closes the dialog and keeps the note`, opened && !dialog() && !!note() && dismissed === 0, `opened ${opened}, ${dismissed} dismissal(s)`);
+        check('…with focus back on the note', !!note() && doc.activeElement?.getAttribute('aria-haspopup') === 'menu', focused());
+    }
+    const opened = openNotes();
+    const gotIt = [...(dialog()?.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Got it');
+    check('the footer\'s button is "Got it"', opened && !!gotIt, [...(dialog()?.querySelectorAll('button') ?? [])].map(b => b.textContent).join(' | '));
+    click(gotIt);
+    check('pressing it closes the dialog, takes the note away and dismisses the result once',
+        !dialog() && !note() && dismissed === 1, `dialog ${!!dialog()}, note ${!!note()}, ${dismissed} dismissal(s)`);
+    check('…with focus on the header control after the note', doc.activeElement?.id === 'after-note', focused());
+    check('the store\'s dismissal posts to the server',
+        /dismissUpdateResult: async \(\) => \{[\s\S]{0,300}?await api\.dismissUpdateResult\(\)/.test(read('src/store.ts'))
+        && /dismissUpdateResult: \(\) => request<UpdateStatus>\('\/updates\/result\/dismiss', \{ method: 'POST' \}\)/.test(read('src/api.ts')));
+    act(() => noteRoot.unmount());
+    place.remove();
+    if (laidOut) Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', laidOut);
+    else delete window.HTMLElement.prototype.offsetParent;
+}
+
+// Restart to update from the header, and the old version comes back: the button
+// that opened the dialog is gone by then (the header does not offer a version
+// that just failed), and the dialog still has to say why.
+for (const { how, failed, says } of [
+    { how: 'was put back', failed: { ok: false, failed: '9.9.10', to: '9.9.9', step: 'start', at: 'now' }, says: /did not start, so Terramentor went back/ },
+    { how: 'left the old version running without a word', failed: null, says: /could not be installed. Nothing was changed/ },
+]) {
+    section(`an update that ${how} says so in the dialog it was started from`);
+    const status = (install) => ({
+        repoUrl: 'https://example.invalid/app', current: '9.9.9', available: true, latest: { version: '9.9.10', url: '' },
+        install: { supported: true, received: 0, total: 0, ...install },
+    });
+    globalThis.__setState({
+        updateStatus: status({ phase: 'ready', version: '9.9.10', result: null }), aiTasks: [], appVersion: { version: '9.9.9' },
+        addToast() { }, downloadUpdate() { },
+        refreshUpdates: async () => globalThis.__setState({ updateStatus: status(failed ? { phase: 'idle', result: failed } : { phase: 'ready', version: '9.9.10', result: null }) }),
+    });
+    const was = { fetch: globalThis.fetch, api: globalThis.__api, now: Date.now };
+    // Away once, then back; each later question a minute after the last, so the wait for a word is over at once.
+    let asked = 0;
+    const start = Date.UTC(2026, 0, 5, 9);
+    Date.now = () => start + (failed ? 0 : asked * 60_000);
+    let over = false;
+    window.terramentorMoment = { active: false, record: null, ready() { }, start() { this.active = true; }, say() { }, leave: async () => { over = true; }, carry() { }, finish() { }, drop() { } };
+    globalThis.__api = { ...was.api, restartToUpdate: async () => ({ before: null }) };
+    globalThis.fetch = async (path) => {
+        if (path === '/api/version' && ++asked === 1 && !failed) throw new TypeError('Failed to fetch');
+        return ({ ok: true, status: 200, json: async () => (path === '/api/version' ? { version: '9.9.9' } : { install: { result: failed } }) });
+    };
+    const place = doc.createElement('div'); doc.body.append(place);
+    const headerRoot = createRoot(place);
+    act(() => headerRoot.render(h(surfaces.UpdateControl)));
+    const click = (el) => act(() => { el?.dispatchEvent(new window.MouseEvent('click', { bubbles: true })); });
+    const turn = () => act(async () => { await new Promise(r => setTimeout(r, 40)); });
+    const dialog = () => doc.querySelector('[role="dialog"]');
+    click(place.querySelector('button[aria-label="Restart to update"]'));
+    const opened = dialog();
+    click([...(opened?.querySelectorAll('button') ?? [])].find(b => b.textContent === 'Restart now'));
+    for (let i = 0; i < 200 && !over; i++) await turn();
+    await turn();
+    check(failed ? 'the header\'s own button is gone, the dialog is not' : 'the dialog is still there', over && !place.querySelector('button') === !!failed && !!dialog(), `film left ${over}, ${place.querySelectorAll('button').length} button(s)`);
+    check('it is the same dialog, not a new one in its place', !!opened && dialog() === opened);
+    check('it says what happened', says.test(dialog()?.querySelector('[role="alert"]')?.textContent ?? ''), dialog()?.textContent);
+    act(() => headerRoot.unmount());
+    place.remove();
+    Date.now = was.now; globalThis.fetch = was.fetch; globalThis.__api = was.api; delete window.terramentorMoment;
 }
 
 // ---------------------------------------------------------------------------
@@ -1157,7 +1271,7 @@ section('the mastery check keeps a half-answered sitting, and a failed send keep
         const m = mountNode(h(surfaces.BulkGenerateModal, { projectId: 1, onClose() { } }));
         await settle();
         const dlg = () => dialogOf(BULK);
-        const capNote = () => /Capped at/.test(textOf(dlg()));
+        const capNote = () => /At most .+ topics at a time/.test(textOf(dlg()));
         const row = (n) => [...dlg().querySelectorAll('label')].find(l => l.textContent.includes(`Topic ${n}`))?.querySelector('input');
         const sectionBox = () => dlg().querySelector('input[aria-label^="Select every topic in"]');
         check('the opening selection of 3 topics under a cap of 2 says it is capped', capNote());

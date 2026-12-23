@@ -13,7 +13,9 @@
 //      quietly different: this copy takes the master's row and keeps its own
 //      version in `sync_kept` ("kept on this computer"). A refusal about the
 //      request rather than the row (`update_needed`, `over_plan`) keeps the
-//      line, to go again.
+//      line, to go again. A refused row the master does not have is never
+//      removed here, unless the master removed it for good: this may be its
+//      only copy (`refusedAbsent`).
 //   3. pull: every row whose newest number is past the last one seen, page by
 //      page into `sync_inbox`, which outlives a round cut short; then the
 //      inbox is written in one transaction, parents first, again and again
@@ -39,17 +41,20 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
-import { forgetFileMarks } from './syncFiles.js';
+import { forgetFileMarks, uncheckFiles } from './syncFiles.js';
+import { ensureUnnamed, namesFiles, notingUnnamed } from './syncFreed.js';
 import {
     DECLARATION_DIGESTS, LATE_COLUMNS, WIRE, WIRE_PROTOCOL, WIRE_TABLES, cached, encodeByKey, isRowFault, readRow, readableTime, timeMs,
     wireContext, writeRow,
 } from './syncWire.js';
 import {
-    CLOCK_WARN_MS, HELD_REASONS, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
+    CLOCK_WARN_MS, HELD_REASONS, LATER_REASONS, STAYS_GROUP, MAX_PUSH_BYTES, MAX_PUSH_LINES, columnGroup, ensureKept, groupColumns, isoOf, keepVersion,
     sameValues,
 } from './syncProtocol.js';
+import { REPLACED, UNSENT, WRITTEN } from './syncRestore.js';
 
 const INBOX_SQL = `
   CREATE TABLE IF NOT EXISTS sync_inbox (
@@ -104,6 +109,7 @@ const setMeta = (db, name, value) => cached(db,
 function ensureRoundTables(db) {
     db.exec(INBOX_SQL);
     ensureKept(db);
+    ensureUnnamed(db);
 }
 
 /** The newest (number, change) pair the master told this copy, or null. */
@@ -147,7 +153,10 @@ export function queueWholeLibrary(db, { at = isoOf(Date.now()) } = {}) {
 /**
  * After a restored master: forget its old numbers, send everything, pull from
  * the start. One transaction: stopped halfway, the next round would find
- * nothing to start over from and never send the whole library.
+ * nothing to start over from and never send the whole library. A first copy
+ * down sends nothing yet: this computer held no library, and its settings,
+ * sent now, would be written over the account's (what was made here since goes
+ * up when the copy is done, syncDriver.js).
  */
 function startOver(db, now) {
     ensureRoundTables(db);
@@ -157,7 +166,8 @@ function startOver(db, now) {
         setMeta(db, 'pulled', '0');
         cached(db,"DELETE FROM sync_meta WHERE name = 'known'").run();
         forgetFileMarks(db);
-        queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
+        if (firstCopyOf(db) === 'down') cached(db, `UPDATE sync_changes SET base = NULL WHERE tbl IN (${WIRE_LIST})`).run();
+        else queueWholeLibrary(db, { at: metaOf(db, 'last_round_at') ?? isoOf(now) });
     })();
 }
 
@@ -239,12 +249,17 @@ function collectLines(ctx) {
     return [...early, ...late, ...gone];
 }
 
-/** Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single line goes alone. */
+/**
+ * Requests of at most MAX_PUSH_LINES lines and MAX_PUSH_BYTES; a larger single
+ * line goes alone. Counted in UTF-8 bytes, as the request travels: a text in
+ * Chinese or Arabic is two to three times its length in characters. (The
+ * master counts characters, which is never more, so a batch cut here passes.)
+ */
 function batches(entries) {
     const out = [];
     let cur = [], bytes = 0;
     for (const e of entries) {
-        const size = JSON.stringify(e.wire).length;
+        const size = Buffer.byteLength(JSON.stringify(e.wire), 'utf8');
         if (cur.length && (cur.length >= MAX_PUSH_LINES || bytes + size > MAX_PUSH_BYTES)) { out.push(cur); cur = []; bytes = 0; }
         cur.push(e);
         bytes += size;
@@ -278,8 +293,46 @@ function toInbox(db, t, k, seq, v) {
         .run(t, k, seq ?? 0, v == null ? null : JSON.stringify(v));
 }
 
+const forgetStays = (db, t, k) => cached(db, 'DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND grp = ?').run(t, k, STAYS_GROUP);
+
+/**
+ * A line refused for a row the master does not have, and did not remove for
+ * good. The row stays here, whatever the reason. Its line waits when the
+ * reason passes by itself; an edit to a row the master never took sends the
+ * whole row next; a new row it cannot take is listed as kept here, and its
+ * next edit tries again.
+ */
+function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
+    const db = ctx.db;
+    // The late part of a new row waits with the early one.
+    const latePart = local.grp === NEW_LINE && wire.g !== NEW_LINE;
+    if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; return; }
+    if (!stillSent(ctx, local, wire, sent)) return;
+    clearLine(db, local);
+    if (local.grp !== NEW_LINE) {
+        cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
+            ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(wire.t, wire.k, local.changed_at);
+        tally.requeued++;
+        return;
+    }
+    tally.refused++;
+    forgetStays(db, wire.t, wire.k);
+    keepVersion(db, {
+        table: wire.t, key: wire.k, group: STAYS_GROUP, device: deviceId(db), reason: a.reason,
+        detail: [a.column, a.detail].filter(Boolean).join(': ') || null, at: isoOf(now), data: sent ?? wire.v,
+    });
+}
+
+/** Drop the entries a removed row has already that hold the same words as this one. */
+function forgetSameText(db, table, key, data) {
+    const columns = WRITTEN[table] ?? Object.keys(data);
+    for (const k of cached(db, "SELECT id, data FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone' AND data IS NOT NULL").all(table, key)) {
+        if (sameValues(JSON.parse(k.data), data, columns)) cached(db, 'DELETE FROM sync_kept WHERE id = ?').run(k.id);
+    }
+}
+
 /** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
-function takeAnswers(ctx, batch, res, tally, now) {
+function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
     const db = ctx.db;
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
@@ -290,15 +343,35 @@ function takeAnswers(ctx, batch, res, tally, now) {
             // The master counted the line's reviews (a schedule merged there counts too):
             // its counters are the base the next line moves from.
             const counted = a.s === 'accepted' || (a.s === 'merged' && wire.g === 'schedule');
+            // The files of a row the master took are asked about again: it frees
+            // one no row there named, which this copy still marks as there.
+            if (a.s === 'accepted' || a.s === 'merged') uncheckFiles(db, wire.t, wire.v);
             if (counted && wire.t === 'flashcards' && same && wire.v && COUNTERS.every(c => Object.hasOwn(wire.v, c))) setCounts(db, wire.k, wire.v);
             if (a.s === 'accepted') {
                 tally.accepted++;
+                if (wire.g === GONE_LINE) tally.removed++;
                 if (local && same && !holds) clearLine(db, local);
+                forgetStays(db, wire.t, wire.k);
                 // A topic's estimate: the columns this copy does not send are the master's word.
                 if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
+            // A setting the master keeps to itself (its hello names it): this computer
+            // goes on with its own value or none. Nothing is sent again or listed as
+            // kept, and the master's "not here" is no removal: in the inbox it would
+            // take away a value set here later. A value it refuses without naming the
+            // setting (a master of an older version) is listed as kept, below.
+            if (a.s === 'refused' && wire.t === 'settings' && a.reason === 'unknown_column'
+                && (settingsKept.includes(wire.k) || !present(db, 'settings', wire.k))) {
+                if (local && same) clearLine(db, local);
+                forgetStays(db, wire.t, wire.k);
+                return;
+            }
+            if (a.s === 'refused' && a.gone && a.reason !== 'gone' && local && local.grp !== GONE_LINE && present(db, wire.t, wire.k)) {
+                refusedAbsent(ctx, { wire, local, sent }, a, tally, now);
+                return;
+            }
             if (a.s === 'merged') tally.merged++; else tally.refused++;
             if (!same) return;
             const lost = a.s === 'refused' || a.lost;
@@ -308,9 +381,15 @@ function takeAnswers(ctx, batch, res, tally, now) {
             const ratedApart = a.s === 'merged' && wire.t === 'flashcards' && wire.g === 'schedule'
                 && wire.v?.last_reviewed !== a.row?.last_reviewed;
             if (lost && wire.v && !ratedApart) {
+                // Removed for good there: the row goes here too, so the whole of it is
+                // kept (Restore makes it again from that), once, whatever lines it had.
+                // An edit time alone keeps nothing (`keepVersion`), so it replaces nothing.
+                // Only one of the same words: other text, kept when the row was removed before, stays.
+                const whole = a.reason === 'gone' && wire.g !== 'edited' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
+                if (whole) forgetSameText(db, wire.t, wire.k, whole);
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
-                    detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: wire.v,
+                    detail: a.s === 'refused' ? [a.column, a.detail].filter(Boolean).join(': ') : null, at: isoOf(now), data: whole ?? wire.v,
                 });
             }
             if (a.row || a.gone) toInbox(db, wire.t, wire.k, a.seq, a.gone ? null : a.row);
@@ -367,14 +446,14 @@ function removeHere(db, t, k) {
 
 /**
  * Write the inbox, in one transaction that records nothing. Returns the rows
- * written and the rows still waiting. `fault` is for the simulator: called
- * before the transaction commits.
+ * written, how many of them were removals, and the rows still waiting.
+ * `fault` is for the simulator: called before the transaction commits.
  */
 function applyInbox(ctx, now, fault) {
     const db = ctx.db;
     const own = deviceId(db);
-    let applied = 0;
-    quietly(db, () => {
+    let applied = 0, removed = 0;
+    const write = () => {
         const entries = cached(db,'SELECT tbl, row_key, seq, body FROM sync_inbox').all()
             .filter(e => WIRE[e.tbl])
             .map(e => ({ ...e, v: e.body == null ? null : JSON.parse(e.body), done: false, lateDone: false }));
@@ -384,6 +463,8 @@ function applyInbox(ctx, now, fault) {
         const unfolded = unfoldedTopics(db);
 
         const upsert = (e) => {
+            // A setting that stays on this computer is not the master's to write.
+            if (e.tbl === 'settings' && !settingTravels(e.row_key)) return true;
             const rev = revOf(db, e.tbl, e.row_key);
             if (rev != null && rev > e.seq) return true;
             // The master's estimate waits in the inbox while this copy has answers there it has not seen.
@@ -439,6 +520,7 @@ function applyInbox(ctx, now, fault) {
             }
             if (guarded.length) waiting = waitingLines(db);
             applied++;
+            removed++;
         };
 
         const gone = (e) => {
@@ -447,7 +529,7 @@ function applyInbox(ctx, now, fault) {
             // The gravestone stays in the inbox meanwhile.
             if (groups && [...groups].some(g => g !== GONE_LINE)) { e.putOff = true; return; }
             // A setting that stays on this computer is never the master's to remove.
-            if (e.tbl === 'settings' && settingScope(e.row_key) !== 'library') return;
+            if (e.tbl === 'settings' && !settingTravels(e.row_key)) return;
             if (present(db, e.tbl, e.row_key)) removeWithCare(e);
             else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
         };
@@ -469,64 +551,204 @@ function applyInbox(ctx, now, fault) {
         fault?.('applying');
         const drop = cached(db,'DELETE FROM sync_inbox WHERE tbl = ? AND row_key = ? AND seq = ?');
         for (const e of entries) if (e.done && !e.putOff) drop.run(e.tbl, e.row_key, e.seq);
+    };
+    quietly(db, () => {
+        const mayUnname = cached(db, 'SELECT DISTINCT tbl, body IS NULL AS gone FROM sync_inbox').all().some(e => e.gone || namesFiles(e.tbl));
+        if (mayUnname) notingUnnamed(db, now, write); else write();
     });
     const left = cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get();
-    return { applied, waiting: left };
+    return { applied, removed, waiting: left };
+}
+
+// ---- the first copy -------------------------------------------------------------------------
+
+/**
+ * How far this computer's first copy is, across restarts: `up` (this library
+ * goes online), `down` (the account's comes to a computer that holds none),
+ * `replace` (the account's takes the place of this one), then `up-files` or
+ * `down-files` while stored files follow; null once done.
+ */
+export const firstCopyOf = (db) => (syncIsOn(db) ? metaOf(db, 'first_copy') : null);
+export function setFirstCopy(db, step) {
+    if (step == null) cached(db, "DELETE FROM sync_meta WHERE name = 'first_copy'").run();
+    else setMeta(db, 'first_copy', step);
+}
+
+/**
+ * After the account's library came down to a computer that held none: what
+ * was here besides (courses in Recently deleted, their history) is on no
+ * master yet, so each such row gets a `new` line. Without one, a course put
+ * back from Recently deleted would never go up. Settings are left out: the
+ * account's are the ones kept. Returns the lines written.
+ */
+export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
+    ensureRoundTables(db);
+    let queued = 0;
+    db.transaction(() => {
+        for (const t of WIRE_TABLES) {
+            if (t === 'settings') continue;
+            queued += cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at)
+                SELECT '${t}', x.uuid, '${NEW_LINE}', NULL, ? FROM "${t}" x WHERE x.uuid IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM sync_rows r WHERE r.tbl = '${t}' AND r.row_key = x.uuid)
+                AND NOT EXISTS (SELECT 1 FROM sync_changes c WHERE c.tbl = '${t}' AND c.row_key = x.uuid)
+                AND NOT EXISTS (SELECT 1 FROM sync_inbox i WHERE i.tbl = '${t}' AND i.row_key = x.uuid)`).run(at).changes;
+        }
+    })();
+    return queued;
+}
+
+/**
+ * Travelling rows the inbox does not hold: they are not in the library coming
+ * down. The settings the master said it keeps to itself (`settingsKept`) stay:
+ * it sends no value for them.
+ */
+function removeAllButInbox(db, settingsKept) {
+    for (const t of [...WIRE_TABLES].reverse()) {
+        const wanted = `SELECT row_key FROM sync_inbox WHERE tbl = '${t}' AND body IS NOT NULL`;
+        if (t !== 'settings') { cached(db, `DELETE FROM "${t}" WHERE uuid IS NULL OR uuid NOT IN (${wanted})`).run(); continue; }
+        for (const { key: k } of cached(db, `SELECT key FROM settings WHERE key NOT IN (${wanted})`).all()) {
+            if (settingTravels(k) && !settingsKept.includes(k)) removeHere(db, 'settings', k);
+        }
+    }
+}
+
+/**
+ * The round that puts the account's library in the place of this one. The
+ * whole of it is fetched into the inbox first, while this library stays as it
+ * is; then, in one transaction, what the account does not hold goes and what
+ * it holds is written. Cut short before that, nothing here has changed, and
+ * the next round goes on from the last page. Nothing of this library is sent.
+ * `beforeSwap` runs just before the transaction, with no request in between:
+ * the backup taken there holds every edit made while the copy came. It is kept
+ * once the two have changed places, and dropped when they did not.
+ * Rows both libraries hold are written over, not removed, so what hangs off
+ * them and stays on this computer (chats) stays.
+ */
+export async function replaceRound(db, master, { now = Date.now(), fault = null, pageRows = null, beforeSwap = () => null } = {}) {
+    if (!syncIsOn(db)) throw new Error('sync is off for this library');
+    ensureRoundTables(db);
+    const { hello, base, paused } = await meet(db, master, now, { askOnNewMaster: true });
+    if (paused) return { paused };
+    if (hello.restored) {
+        db.transaction(() => {
+            cached(db, 'DELETE FROM sync_inbox').run();
+            setMeta(db, 'pulled', '0');
+        })();
+    }
+    setMeta(db, 'master', hello.master);
+    setKnown(db, hello.head);
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
+    const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
+    if (stopped) return { paused: stopped, ...tally };
+    const backup = beforeSwap();
+    let out = null;
+    try {
+        db.transaction(() => {
+            quietly(db, () => {
+                cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
+                removeAllButInbox(db, keptThere(hello));
+                out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+                setFirstCopy(db, 'down-files');
+                setMeta(db, 'last_round_at', isoOf(now));
+            });
+        })();
+    } catch (err) {
+        backup?.drop();
+        throw err;
+    }
+    backup?.keep();
+    return { ...tally, ...out, swapped: true, restored: false, clockWarning: clockIsOff(hello) };
 }
 
 // ---- the round --------------------------------------------------------------------------------
+
+/** The settings the master said it keeps to itself; an older one says nothing. */
+const keptThere = (hello) => (Array.isArray(hello.settingsKept) ? hello.settingsKept : []);
+const clockIsOff = (hello) => hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS;
+
+/**
+ * The hello of a round: `{ hello, base }`, or `{ paused }` when the master will
+ * not trade with this build, or is another one than this copy knew.
+ */
+async function meet(db, master, now, { askOnNewMaster }) {
+    const base = { protocol: WIRE_PROTOCOL, device: deviceId(db) };
+    const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
+    if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
+    const previous = metaOf(db, 'master');
+    // Another master at the same address: the account's library was replaced
+    // from another computer (syncMaster.js `restartMaster`). The desktop's
+    // driver asks the person again which library to keep (syncLibrary.js)
+    // instead of sending this one's whole library into it.
+    if (askOnNewMaster && previous && previous !== hello.master) return { paused: { refused: 'master_changed', master: hello.master } };
+    // Pushes and pulls name the master this hello met: one replaced during
+    // the round refuses them (`master_changed`) instead of taking them in.
+    if (typeof hello.master === 'string') base.master = hello.master;
+    return { hello, base, previous };
+}
+
+/** Whether the master trades with this build at all, asked before anything here or there changes. */
+export async function askMaster(db, master, { now = Date.now() } = {}) {
+    ensureRoundTables(db);
+    const { hello, paused } = await meet(db, master, now, { askOnNewMaster: false });
+    return paused ? { paused } : { master: typeof hello.master === 'string' ? hello.master : null };
+}
+
+/** Every page past the last one stored, into the inbox. Returns the refusal that ended it, or null. */
+async function pullAll(db, master, base, tally, { fault, pageRows }) {
+    for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
+        const page = await master.pull({ ...base, after, ...(pageRows ? { limit: pageRows } : {}) });
+        if (!page || page.refused) return page ?? { refused: 'no answer' };
+        storePage(db, page);
+        tally.pulled += page.rows.length;
+        after = page.through;
+        if (!page.more) return null;
+        fault?.('page');
+    }
+}
 
 /**
  * One round: hello, push, pull, write. Returns what happened:
  * `{ paused }` when the master will not trade with this build; else counts of
  * lines sent, accepted, merged, refused and held, rows pulled and written,
- * rows still waiting in the inbox, whether the master was found restored, and
- * a clock warning when this computer's clock is more than 5 minutes off.
+ * rows removed for good on either side, rows still waiting in the inbox,
+ * whether the master was found restored, and a clock warning when this
+ * computer's clock is more than 5 minutes off.
  * `fault(point)` is for the simulator ('pushed', 'page', 'applying'): it may
  * throw to cut the round short there; everything up to it stays.
  * @param {import('better-sqlite3').Database} db
  * @param {{ hello: Function, push: Function, pull: Function }} master
  */
-export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null } = {}) {
+export async function syncRound(db, master, { now = Date.now(), fault = null, pageRows = null, askOnNewMaster = false } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureRoundTables(db);
-    const device = deviceId(db);
-    const base = { protocol: WIRE_PROTOCOL, device };
-    const hello = await master.hello({ ...base, digest: DECLARATION_DIGESTS[WIRE_PROTOCOL], clock: now, known: knownPair(db) });
-    if (!hello || hello.refused) return { paused: hello ?? { refused: 'no answer' } };
-    const previous = metaOf(db, 'master');
+    const { hello, base, previous, paused } = await meet(db, master, now, { askOnNewMaster });
+    if (paused) return { paused };
     if (hello.restored || (previous && previous !== hello.master)) startOver(db, now);
     setMeta(db, 'master', hello.master);
     setKnown(db, hello.head);
     // Rows are judged by the master's clock: a row it accepted is not "too far
     // ahead" here because this computer's clock is behind.
     const ctx = wireContext(db, { now: Math.max(now, hello.clock ?? now) });
-    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, pulled: 0 };
+    const tally = { sent: 0, accepted: 0, merged: 0, refused: 0, held: 0, requeued: 0, removed: 0, pulled: 0 };
 
     for (const batch of batches(collectLines(ctx))) {
         const res = await master.push({ ...base, lines: batch.map(e => e.wire) });
         if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
         tally.sent += batch.length;
         fault?.('pushed');
-        takeAnswers(ctx, batch, res, tally, now);
+        takeAnswers(ctx, batch, res, tally, now, keptThere(hello));
     }
 
-    for (let after = Number(metaOf(db, 'pulled') ?? 0); ;) {
-        const page = await master.pull({ ...base, after, ...(pageRows ? { limit: pageRows } : {}) });
-        if (!page || page.refused) return { paused: page ?? { refused: 'no answer' }, ...tally };
-        storePage(db, page);
-        tally.pulled += page.rows.length;
-        after = page.through;
-        if (!page.more) break;
-        fault?.('page');
-    }
+    const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
+    if (stopped) return { paused: stopped, ...tally };
     // A fresh context: a uuid read before the push may name another row now
     // (an import while the requests waited).
-    const { applied, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+    const { applied, removed, waiting } = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
+    tally.removed += removed;
     setMeta(db, 'last_round_at', isoOf(now));
     return {
         ...tally, applied, waiting, restored: !!hello.restored,
-        clockWarning: hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS,
+        clockWarning: clockIsOff(hello),
     };
 }
 
@@ -537,6 +759,8 @@ export function roundState(db) {
         lines: cached(db,`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get(),
         inbox: cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get(),
         kept: cached(db,'SELECT COUNT(*) FROM sync_kept').pluck().get(),
+        // A replaced text that never went up (`UNSENT`) stayed here like any other.
+        keptReplaced: cached(db, 'SELECT COUNT(*) FROM sync_kept WHERE reason = ? AND detail IS NOT ?').pluck().get(REPLACED, UNSENT),
         pulled: Number(metaOf(db, 'pulled') ?? 0),
         known: knownPair(db),
     };

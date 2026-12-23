@@ -81,8 +81,11 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
     // A device in without the password may press nothing about updates
     // (server/app.js), so the header offers it nothing; Settings → About says why.
     if (status?.controls === false) return announce;
+    // Keyed, so it stays the same dialog when the button beside it comes or
+    // goes: one waiting for a restart has to be there to say why it failed.
+    const dialog = <UpdateDialog key="dialog" isOpen={open} onClose={() => setOpen(false)} />;
     if (view.kind === 'none' || failedHere || noButton) {
-        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}<UpdateDialog isOpen={open} onClose={() => setOpen(false)} /></>;
+        return <>{announce}{updated && <UpdatedNote iconOnly={iconOnly} />}{dialog}</>;
     }
 
     const preparing = view.kind === 'downloading' && (view.checking || view.percent == null);
@@ -129,7 +132,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
             <IconButton ref={narrow} className={iconOnly ? '' : 'md:hidden'} variant={variant} label={label} icon={narrowIcon} onClick={press} tooltip={false} {...hover.triggerProps} />
             <Button ref={wide} className={`hidden ${iconOnly ? '' : 'md:inline-flex'} whitespace-nowrap`} variant={variant} icon={icon} onClick={press} aria-label={label} {...hover.triggerProps}>{text}</Button>
             {hover.card}
-            <UpdateDialog isOpen={open} onClose={() => setOpen(false)} />
+            {dialog}
         </>
     );
 }
@@ -175,10 +178,10 @@ function HoverBody() {
  * itself was offered, until "Got it" or the next launch (the server drops the
  * result when it starts): a fact that needs one glance, not a strip across the
  * page with a sentence at one edge and its controls at the other. The sentence
- * with the version, What's new and Got it are in its menu. Quiet: it
- * reports, where the update states above ask for a press. The
- * update has happened, so the last item acknowledges it; "Dismiss" and an X
- * read as waving something away.
+ * with the version, What's new and Got it are in its menu, and the notes end
+ * in the same Got it. Quiet: it reports, where the update states above ask for
+ * a press. The update has happened, so the last item acknowledges it;
+ * "Dismiss" and an X read as waving something away.
  */
 function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
     const { t } = useTranslation();
@@ -204,18 +207,21 @@ function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
     const menu = { 'aria-haspopup': 'menu' as const, 'aria-expanded': open, onClick: () => setOpen(o => !o), onKeyDown: menuTriggerKeys(() => setOpen(true)) };
     // What changed, in the app when the update brought its notes (an update
     // made by a version older than this feature did not), else the release
-    // page. Reading leaves the note: a link that did not open would take
-    // the notes with it.
+    // page. Opening them leaves the note, and so does closing them with
+    // anything but Got it: a link that did not open would take the notes
+    // with it.
     const notes = status.install?.notes?.releases.length ? status.install.notes : null;
     const read = () => { setOpen(false); if (notes) setReading(true); else anchor.current?.focus(); };
-    // Got it takes the button away, so focus moves to the header control
-    // after it rather than falling to the page.
+    // Got it, in the menu or under the notes, takes the button away, so focus
+    // moves to the header control after it rather than falling to the page
+    // (a dialog that closes leaves focus that has already moved out of it).
     const done = () => {
         const here = anchor.current;
         const controls = here ? [...(here.closest('header') ?? document.body).querySelectorAll<HTMLElement>('button, a[href]')].filter(el => el.offsetParent) : [];
         const at = here ? controls.indexOf(here) : -1;
         (controls[at + 1] ?? controls[at - 1])?.focus();
         setOpen(false);
+        setReading(false);
         void dismiss();
     };
     return (
@@ -235,6 +241,7 @@ function UpdatedNote({ iconOnly }: { iconOnly: boolean }) {
                 <WhatsNewDialog
                     isOpen={reading}
                     onClose={() => { setReading(false); anchor.current?.focus(); }}
+                    onGotIt={done}
                     version={version}
                     notes={notes}
                     repoUrl={status.repoUrl}

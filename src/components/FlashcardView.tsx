@@ -12,7 +12,9 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, formatInterval, spokenInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isCardGone, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { whyRatingStays } from './flashcards/ratingStays';
+import { gapInWords } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -29,7 +31,13 @@ interface Props {
     onDelete: (id: number) => void;
 }
 
-export default function FlashcardView({ flashcards, onClose, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose, onDelete }: Props) {
+    // The run's cards, fixed as it opens: the queue counts by position, and the
+    // caller takes a deleted card out of its own list, which would move every
+    // card after it up one and skip the next.
+    const [flashcards, setFlashcards] = useState(given);
+    /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
+    const [deleted, setDeleted] = useState(0);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -81,8 +89,21 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
         { layer: 'session' },
     );
 
+    /**
+     * The server no longer has this card: out of the run and out of Undo. It is
+     * still in `flashcards` (indices must stay stable), so a step back to it
+     * would offer to restore a row that is not there. The other cards' steps
+     * stay. The caller owns the list and its own bookkeeping.
+     */
+    const dropCard = (index: number) => {
+        onDelete(flashcards[index].id);
+        setDeleted(n => n + 1);
+        undoSnapshots.current = undoSnapshots.current.filter(s => s.index !== index);
+        queue.drop(index);
+    };
+
     const handleRate = async (rating: ReviewRating) => {
-        if (!currentCard || writing.current) return;
+        if (!currentCard || queue.isComplete || writing.current) return;
         // Decided at the press, not at the render: a card can fall due between
         // the flip and the press, and a due card is reviewed and written, so
         // its "Knew it" is then a Good like any other.
@@ -115,6 +136,14 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             undoSnapshots.current.push({ index: queue.index, snapshot });
             queue.advance(requeueAt(update));
         } catch (e: any) {
+            // Deleted in another window or on another device since this run
+            // opened: rating it again can never work, so the run goes on.
+            if (isCardGone(e)) {
+                unsent.current = null;
+                dropCard(queue.index);
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
             // The computer is gone: the line under the header says so and the
             // ratings grey out until it answers. No toast per press.
             if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e?.message);
@@ -143,13 +172,19 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             undoSnapshots.current.pop();
             queue.back();
         } catch (e: any) {
-            if (isStaleUndo(e)) {
+            const stays = whyRatingStays(e);
+            if (isCardGone(e)) {
+                // Deleted since it was rated, in another tab or on another
+                // device: nothing to give back, so the card leaves the run.
+                dropCard(step.index);
+                addToast('info', t("Flashcard deleted"), stays ? t(stays) : undefined);
+            } else if (stays) {
                 // Rated again since, in another tab or on another device: that
                 // rating stands and this one can no longer be taken back, so
                 // the step leaves the undo stack — the one before it still undoes.
                 undoSnapshots.current.pop();
                 queue.forgetLast();
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+                addToast('error', t("Couldn't undo that"), t(stays));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
@@ -175,8 +210,10 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
     useFlashcardKeys({
         enabled: !editing,
         flipped: queue.flipped,
-        onFlip: () => queue.setFlipped(f => !f),
-        onRate: (i) => {
+        // The Complete screen still holds the last card, unseen: Space and 1-4
+        // would flip and rate it. Undo stays: it is the way back from a mis-tap.
+        onFlip: () => { if (!queue.isComplete) queue.setFlipped(f => !f); },
+        onRate: queue.isComplete ? undefined : (i) => {
             const rating = ratings[i] ?? 'good';
             confirmRate.press(rating, () => handleRate(rating));
         },
@@ -184,6 +221,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
     });
 
     if (queue.isComplete) {
+        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+        const reviewed = flashcards.length - deleted;
         return (
             <div className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -194,15 +233,18 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                     <div className="w-20 h-20 mx-auto bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-4">
                         <ThumbsUp className="w-10 h-10 text-green-500" />
                     </div>
-                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session Complete!")}</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: flashcards.length, length: flashcards.length })}</p>
+                    <h2 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t("Session complete")}</h2>
+                    {reviewed > 0 && (
+                        <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
+                    )}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button variant="quiet" onClick={onClose}>
-                            {t("Done")}
+                        {/* An undo landing in the new run would open it on the old card. */}
+                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                            {t("Study again")}
                         </Button>
-                        <Button variant="primary" onClick={() => queue.reset()}>
-                            {t("Study Again")}
+                        <Button variant="primary" onClick={onClose}>
+                            {t("Done")}
                         </Button>
                     </div>
                 </div>
@@ -307,7 +349,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 : t("How well did you know this?")}
                         </p>
                     )}
-                    <div className="relative">
+                    <div data-rating-row className="relative">
                     {!queue.flipped && (
                         <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => queue.setFlipped(true)}
                             className="absolute inset-0 z-10 h-full">
@@ -315,7 +357,8 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                         </Button>
                     )}
                     <div ref={ratingsRef} role="group" aria-label={t("How well did you know this?")} tabIndex={-1} aria-hidden={!queue.flipped}
-                        className={`flex gap-2 outline-none ${queue.flipped ? '' : 'invisible'}`}>
+                        data-rating-grid={notDueYet ? undefined : ''}
+                        className={`${notDueYet ? 'flex gap-2 ' : ''}outline-none ${queue.flipped ? '' : 'invisible'}`}>
                         {ratings.map(rating => {
                             const days = notDueYet ? 0 : computeNextInterval(currentCard, rating, new Date(), retention).intervalDays;
                             return (
@@ -324,14 +367,12 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                                 rating={rating}
                                 label={notDueYet && rating === 'good' ? t("Knew it") : undefined}
                                 when={notDueYet
-                                    // In words here: "<10m" beside "3.3mo" read as the
-                                    // run's own verdict, when one is the run re-asking
-                                    // and the other is the date the card already had.
+                                    // Not two intervals: one is the run re-asking, the
+                                    // other the date the card already had.
                                     ? (rating === 'again'
                                         ? t("Back in this run")
                                         : t("Still due {{day}}", { day: dayLabel(currentCard.next_review ?? '') }))
-                                    : formatInterval(days, t)}
-                                spoken={notDueYet ? undefined : spokenInterval(days, t)}
+                                    : gapInWords(days)}
                                 onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                 armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
                                 // A rating that writes waits for the computer; a
@@ -349,7 +390,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
             {/* Fix it where you met it — editing and deleting are the same
                 door, because a card you want gone and a card you want corrected
                 are noticed at the same moment and by the same glance. */}
-            <Button size="sm" variant="quiet" onClick={() => setEditing(true)} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
+            <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
                 {t("Edit this card")}
             </Button>
 
@@ -358,19 +399,7 @@ export default function FlashcardView({ flashcards, onClose, onDelete }: Props) 
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={id => {
-                        // The caller owns the list and its own bookkeeping; the
-                        // row is already gone from the server by now, so this
-                        // only tells it to stop counting the card.
-                        onDelete(id);
-                        queue.advance();
-                        // Nothing before this can be stepped back to: the card
-                        // is still in `flashcards` (indices must stay stable)
-                        // but gone from the server, so walking back over it
-                        // would offer to restore a row that is not there.
-                        queue.clearHistory();
-                        undoSnapshots.current = [];
-                    }}
+                    onDeleted={() => dropCard(queue.index)}
                 />
             )}
         </div>

@@ -148,8 +148,10 @@ export function retireOutlineBanks(nodeId) {
  * hands it to `finalizeQuiz` as `fromLessons`, so the bank says which it is.
  * `call` is the contract row the prompt is sent as (promptContract.js); the
  * topic context's `manifest` comes back with it, for the call's options.
+ * `more`: what this quiz has already (`written`, the stems) and which of those
+ * failed their check (`failed`), when the call only replaces those.
  */
-export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'material.check') {
+export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'material.check', more = null) {
     const { text: context, manifest } = nodeContext(nodeId, { call });
     const taught = checkLessons(nodeId);
     let pastPerformance = [];
@@ -160,7 +162,7 @@ export function buildQuizPrompt(nodeId, questionCount, questionType, call = 'mat
         `).all(nodeId);
         pastPerformance = weakQuizzes.map(w => w.title);
     } catch { /* no history is the normal case for a new topic */ }
-    return { ...AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance, taught), taught, manifest };
+    return { ...AI_PROMPTS.quiz_generator(context, questionCount, questionType, pastPerformance, taught, more), taught, manifest };
 }
 
 /**
@@ -220,57 +222,114 @@ export function buildLessonCardPrompt(nodeId, keep, lesson) {
     };
 }
 
+// A saved quiz is reused by every mastery check on its topic, and the gate must
+// produce a verdict with no model in the room — so a format that needs the
+// checker (an open answer, code) is admitted only when the learner asked
+// for it by name. Locally graded formats are always welcome.
+const formatsFor = (questionType) => (format, id) => format.grading === 'local' || id === questionType;
+
+/**
+ * One question as the model wrote it, normalized, or null with why. Dropped is
+ * any question that cannot be graded honestly: no placeholder options, no
+ * guessed key. The format registry matches the intended answer to a real option
+ * and shuffles the options (every grader matches by string value).
+ * @returns {{ question: object | null, defects?: string[] }}
+ */
+function shapeQuestion(raw, nodeId, allow) {
+    if (!raw || typeof raw !== 'object') return { question: null };
+    const shaped = normalizeQuestionFormat(raw, { allow });
+    if (!shaped) return { question: null }; // unknown or disallowed format, or no honest key
+    // Rebuilt from what the format kept, as the feed and the importer do.
+    // Merged onto the model's object instead, a field the format DROPPED
+    // (an `accept` naming a piece twice, an unvetted distractor) would
+    // survive beside the honest ones and be trusted by the verifier.
+    const question = { question: raw.question, type: raw.type, ...shaped };
+    // The feed's mechanical gate, here because this quiz can be a mastery
+    // check: it catches duplicate options written two ways, an empty
+    // explanation and a true/false phrased as a question. Deterministic, no
+    // model call; a dropped question beats an unanswerable one.
+    const defects = questionDefects(question, nodeId);
+    return defects.length ? { question: null, defects } : { question };
+}
+
+const stemOf = (q) => String(q?.question ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** What a question asks and the answer it takes: two that share this ask the same thing. */
+export const askedKey = (q) => JSON.stringify([stemOf(q), q?.template ?? null, q?.correct_answer ?? null]);
+
+/**
+ * Which question this is, to the last choice, whatever order the choices were
+ * shuffled into: one put right in any of these is another question to check.
+ */
+export const questionKey = (q) => {
+    // `tokens`, an assembly's shuffled pieces, are its key and distractors again.
+    const lists = ['options', 'items', 'distractors', 'accept'].map(k => (Array.isArray(q?.[k]) ? q[k].map(v => JSON.stringify(v)).sort() : null));
+    const rest = ['type', 'template', 'reuse', 'unit', 'tolerance', 'language', 'tests'].map(k => q?.[k] ?? null);
+    return JSON.stringify([askedKey(q), lists, rest]);
+};
+
+/** One complete question object read out of a reply still being written, or null (`quizWriter.js`). */
+export function readQuizQuestion(text, nodeId, { questionType = null } = {}) {
+    try {
+        return shapeQuestion(parseJsonWithRepair(escapeLatexBackslashes(text, { lineBreaks: true })), nodeId, formatsFor(questionType)).question;
+    } catch { return null; }
+}
+
+/** Parse the model's whole reply into normalized questions; throws when none can be used. */
+export function shapeQuizReply(nodeId, aiResponse, { questionType = null } = {}) {
+    const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
+
+    // `lineBreaks`: a stem's paragraphs and its fenced picture are lines.
+    const written = parseJsonWithRepair(escapeLatexBackslashes(jsonMatch[0], { lineBreaks: true }));
+    if (!Array.isArray(written)) throw turnedDown(new Error('Quiz response was not a JSON array'), 'unusableReply');
+
+    const allow = formatsFor(questionType);
+    let gateDropped = false;
+    const questions = [];
+    const seen = new Set();
+    for (const raw of written) {
+        const { question, defects } = shapeQuestion(raw, nodeId, allow);
+        if (question) {
+            // The same question twice in one reply would be asked twice.
+            if (!seen.has(askedKey(question))) questions.push(question);
+            seen.add(askedKey(question));
+        }
+        else if (defects) {
+            console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);
+            gateDropped = true;
+        }
+    }
+    if (questions.length === 0) {
+        throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), gateDropped ? 'vetoed' : 'unusableReply');
+    }
+    return questions;
+}
+
+/** A question as a bank stores it before its check (server/questionTrust.js). */
+const pendingQuestion = (q) => markPending(q, { delayMs: REVERIFY_BASE_WAIT_MS });
+
+/**
+ * Add questions to a stored quiz, pending like the ones `finalizeQuiz` stored,
+ * and return them as the database holds them (each with its uuid). Empty when
+ * the quiz is gone.
+ */
+export function appendToQuiz(quizId, questions) {
+    return db.transaction(() => {
+        const read = () => parseJsonOrNull(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId)?.questions);
+        const now = read();
+        if (!Array.isArray(now) || !questions.length) return [];
+        db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify([...now, ...questions.map(pendingQuestion)]), quizId);
+        return read().slice(now.length);
+    })();
+}
+
 /**
  * Parse the model's raw output into normalized questions, optionally interleave
  * ghost (review) questions, persist the quiz, and return { id, questions }.
  */
 export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14, questionType = null, fromLessons = false } = {}) {
-    const jsonMatch = aiResponse.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw turnedDown(new Error('No JSON array found in response'), 'unusableReply');
-
-    // `lineBreaks`: a stem's paragraphs and its fenced picture are lines.
-    let questions = parseJsonWithRepair(escapeLatexBackslashes(jsonMatch[0], { lineBreaks: true }));
-    if (!Array.isArray(questions)) throw turnedDown(new Error('Quiz response was not a JSON array'), 'unusableReply');
-
-    // A saved quiz is reused by every mastery check on its topic, and the gate must
-    // produce a verdict with no model in the room — so a format that needs the
-    // checker (an open answer, code) is admitted only when the learner asked
-    // for it by name. Locally graded formats are always welcome.
-    const allow = (format, id) => format.grading === 'local' || id === questionType;
-
-    // Normalize, and drop any question that cannot be graded honestly: no
-    // placeholder options, no guessed key. The format registry matches the
-    // intended answer to a real option and shuffles the options (every grader
-    // matches by string value). With no key it returns null and the question is
-    // discarded.
-    let gateDropped = false;
-    questions = questions.reduce((acc, raw) => {
-        if (!raw || typeof raw !== 'object') return acc;
-        const shaped = normalizeQuestionFormat(raw, { allow });
-        if (!shaped) return acc; // unknown or disallowed format, or no honest key
-        // Rebuilt from what the format kept, as the feed and the importer do.
-        // Merged onto the model's object instead, a field the format DROPPED
-        // (an `accept` naming a piece twice, an unvetted distractor) would
-        // survive beside the honest ones and be trusted by the verifier.
-        const q = { question: raw.question, type: raw.type, ...shaped };
-
-        // The feed's mechanical gate, here because this quiz can be a mastery
-        // check: it catches duplicate options written two ways, an empty
-        // explanation and a true/false phrased as a question. Deterministic, no
-        // model call; a dropped question beats an unanswerable one.
-        const defects = questionDefects(q, nodeId);
-        if (defects.length) {
-            console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);
-            gateDropped = true;
-            return acc;
-        }
-        acc.push(q);
-        return acc;
-    }, []);
-
-    if (questions.length === 0) {
-        throw turnedDown(new KeyedError('The model did not return any gradeable questions. Try again or lower the question count.'), gateDropped ? 'vetoed' : 'unusableReply');
-    }
+    const questions = shapeQuizReply(nodeId, aiResponse, { questionType });
 
     // Interleave a couple of ghost questions from previously-mastered topics
     // whose mastery is decaying. Opt-in: off for the mastery check gate, which
@@ -307,7 +366,7 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
     // `vetQuiz` is asking about now; after an abort it sets how soon the chain
     // takes them over. A ghost is a copy of a question checked in its own bank
     // (a stamped one was skipped above).
-    const stored = questions.map(q => (q.isGhost ? q : markPending(q, { delayMs: REVERIFY_BASE_WAIT_MS })));
+    const stored = questions.map(q => (q.isGhost ? q : pendingQuestion(q)));
     const result = db.prepare('INSERT INTO quizzes (node_id, title, questions, generated_by, origin) VALUES (?, ?, ?, ?, ?)')
         .run(nodeId, bankTitle(nodeId), JSON.stringify(stored), aiProvenance({ job: 'questions' }), fromLessons ? 'lesson' : null);
 
@@ -327,25 +386,43 @@ export function finalizeQuiz(nodeId, aiResponse, includeGhosts, { decayDays = 14
  * options both defensible) that a prompt rule cannot prevent.
  *
  * A vetoed question is deleted, not repaired: repair is another authoring call,
- * and `tools/quiz-audit.mjs` repairs offline. Ghost questions are left alone:
+ * `tools/quiz-audit.mjs` repairs offline, and a quiz somebody waits for replaces
+ * it (`quizWriter.js`). Ghost questions are left alone:
  * their own topic vetted them.
  */
 const VERIFY_CONCURRENCY = 2;
 
-export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
+/**
+ * Asks the verifier about one of a topic's questions. It gets the material the
+ * writer had (buildQuizPrompt), so a question about the topic's own text is
+ * answered from that text; and for a bank written from the lessons, those
+ * lessons (`taught`), so a question they never taught is vetoed. A bank checked
+ * against its whole lesson is not sent the lesson a second time inside the
+ * material.
+ */
+export function questionChecker(nodeId, { taught = '', signal } = {}) {
     const title = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId)?.title || 'this topic';
+    const material = questionSource(nodeId, { lessons: !taught });
+    return async (stored) => {
+        // Asked about the question, never about its stamp.
+        const { unverified: _stamp, ...question } = stored;
+        const verdict = await verifyQuestion(title, question, { signal, source: material, taught });
+        // No verdict is not a pass: ask once more before keeping the
+        // question on the strength of nothing.
+        return verdict?.available === false ? verifyQuestion(title, question, { signal, source: material, taught }) : verdict;
+    };
+}
+
+/** The refusal for a set whose every question failed its check. */
+export const nothingPassed = () => turnedDown(new KeyedError('Every question the model wrote failed the answer check — none could be graded honestly. Try again.'), 'vetoed');
+
+export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
     // The STORED row is what is vetted: it carries the uuids the database gave
     // the questions, and the verdicts are written back to it by those.
     const storedQs = parseJsonOrNull(db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quiz.id)?.questions);
     const source = Array.isArray(storedQs) ? storedQs : quiz.questions;
     const own = source.filter(q => q && typeof q === 'object' && !q.isGhost);
-    // The material the writer had (buildQuizPrompt), so a question about the
-    // topic's own text is answered from that text; and for a bank written from
-    // the lessons, those lessons, so a question they never taught is vetoed.
-    // A bank checked against its whole lesson (`taught`) is not sent the
-    // lesson a second time inside the material.
-    const taught = bankLessons(quiz.id);
-    const material = questionSource(nodeId, { lessons: !taught });
+    const check = questionChecker(nodeId, { taught: bankLessons(quiz.id), signal });
 
     const verdicts = new Array(own.length);
     let finished = 0;
@@ -353,13 +430,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
     const worker = async () => {
         while (cursor < own.length) {
             const i = cursor++;
-            // Asked about the question, never about its stamp.
-            const { unverified: _stamp, ...question } = own[i];
-            let verdict = await verifyQuestion(title, question, { signal, source: material, taught });
-            // No verdict is not a pass: ask once more before keeping the
-            // question on the strength of nothing.
-            if (verdict?.available === false) verdict = await verifyQuestion(title, question, { signal, source: material, taught });
-            verdicts[i] = verdict;
+            verdicts[i] = await check(own[i]);
             onProgress?.(++finished, own.length);
         }
     };
@@ -383,7 +454,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
         // Every question was unsound. Leaving the row behind would hand the mastery
         // check a saved quiz it can never use, so the row went and the caller
         // reports the failure.
-        throw turnedDown(new KeyedError('Every question the model wrote failed the answer check — none could be graded honestly. Try again.'), 'vetoed');
+        throw nothingPassed();
     }
     return { ...quiz, questions: outcome.questions, dropped: outcome.dropped, unverified: outcome.unverified };
 }
@@ -402,7 +473,7 @@ export async function vetQuiz(nodeId, quiz, { signal, onProgress } = {}) {
  * already sat it (the whole-row practice path shows a pending bank), whose
  * attempts would go with it.
  */
-function writeVetVerdicts(nodeId, quizId, own, verdicts) {
+export function writeVetVerdicts(nodeId, quizId, own, verdicts) {
     return db.transaction(() => {
         const row = db.prepare('SELECT questions FROM live_quizzes quizzes WHERE id = ?').get(quizId);
         const qs = parseJsonOrNull(row?.questions);

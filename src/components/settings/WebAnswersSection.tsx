@@ -1,13 +1,16 @@
 import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
-import { Globe, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
+import ActionLine from '../ui/ActionLine';
 import { Field, PasswordInput, TextInput } from '../ui/Field';
 import Switch from '../ui/Switch';
 import { Explain, ExpandableSection } from '../ui/Disclosure';
-import { SectionHeader, Panel, StatusDot } from './SettingsParts';
+import { StatusDot } from './SettingsParts';
+import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
 
@@ -304,9 +307,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                 leaves the machine while it is on, because search terms
                 written from a typed question are more personal than a
                 topic title (SECURITY.md, "Web search for answers"). */}
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <SectionHeader title={tr("Answering with the web")} icon={Globe} />
-                <Panel flush className="divide-y divide-slate-100 dark:divide-slate-700/60">
+            <div hidden={!active}>
+                <SettingGroup title={tr("Answering with the web")}>
                     {/* ONE SWITCH. It was three states — never, ask
                         each question, whenever it helps — and two of
                         them described the same wire: the model decides
@@ -318,28 +320,25 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         the same permission a second time. What replaced
                         it is a line under the composer saying the
                         answer CAN search — state, not a control. */}
-                    <div className="p-4">
-                        <div className="flex items-center justify-between gap-4">
-                            <div className="min-w-0">
-                                <p className="font-medium text-slate-900 dark:text-white">{tr("Let answers use the web")}</p>
-                                <p className="text-sm text-slate-500 dark:text-slate-400">
-                                    {tr("The assistant decides when to search. Each answer shows its searches and links the pages it used.")}
-                                </p>
-                            </div>
-                            <Switch checked={webSearch} onChange={saveWebSearch} label={tr("Let answers use the web")} />
-                        </div>
-                        {/* Under the switch it is about, folded: read once. */}
-                        <Explain summary={tr("What is sent")} className="mt-3">
-                            {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine.")}
-                        </Explain>
-                    </div>
+                    <SettingRow
+                        id={settingTargetId('web-answers')}
+                        label={tr("Let answers use the web")}
+                        hint={tr("The assistant decides when to search. Each answer shows its searches and links the pages it used.")}
+                        control={<Switch checked={webSearch} onChange={saveWebSearch} label={tr("Let answers use the web")} />}
+                        // Under the switch it is about, folded: read once.
+                        more={
+                            <Explain summary={tr("What is sent")}>
+                                {tr("With it on, the search terms the assistant writes go to DuckDuckGo, Wikipedia and GitHub, plus any engine under Advanced search, and it opens the pages it picks. The terms may include words from your question, and every answer lists the terms it used. Off, answers send nothing to a search engine. Photos for answers are looked up on Wikimedia Commons under the same switch.")}
+                            </Explain>
+                        }
+                    />
                     {/* ADVANCED SEARCH: a self-hosted engine and paid keys.
                         Both only ADD to the built-in sources, which work
                         without either, so they wait behind one row instead of
                         standing between the switch and everything below. */}
                     <ExpandableSection
+                        id={settingTargetId('advanced-search')}
                         variant="row"
-                        icon={SlidersHorizontal}
                         title={tr("Advanced search")}
                         desc={tr("Your own search engine, or a key for a paid one. Optional.")}
                         // Folded, the row still says whether something in it
@@ -347,12 +346,12 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                         aside={searxngUrl.trim() || SEARCH_PROVIDERS.some(({ id }) => searchKeySaved[id]) ? tr("In use") : undefined}
                         flushBody
                     >
-                        <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
+                        <div className="divide-y divide-hairline">
                             <div className="p-4">
                                 <Field
-                                    label={<>{tr("Search engine")}{' '}<span className="font-normal text-slate-500 dark:text-slate-400">{tr("(optional)")}</span></>}
+                                    label={<>{tr("Search engine")}{' '}<span className="font-normal text-muted">{tr("(optional)")}</span></>}
                                     help={tr("A self-hosted SearXNG instance. Its results are added on top of the built-in Wikipedia, DuckDuckGo and GitHub sources — both when the AI curates learning resources and when it answers with the web.")}
-                                    hint={<>{tr("Self-hosted meta-search engine. Run")}{' '}<code className="bg-slate-100 dark:bg-slate-700 px-1 rounded">docker run -d -p 8080:8080 searxng/searxng</code> {tr("to get started.")}</>}
+                                    hint={<>{tr("Self-hosted meta-search engine. Run")}{' '}<code className="bg-fill px-1 rounded">docker run -d -p 8080:8080 searxng/searxng</code> {tr("to get started.")}</>}
                                 >
                                     {id => (
                                         // The buttons beside the field while the ROW
@@ -360,7 +359,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                         // when not; `sm:` keyed it on the window.
                                         <div className="flex flex-wrap gap-2">
                                             <TextInput
-                                                className="flex-[1_1_12rem]"
+                                                className="flex-[999_1_12rem]"
                                                 id={id}
                                                 ref={searxngInputRef}
                                                 value={searxngUrl}
@@ -384,18 +383,14 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                 autoComplete="off"
                                                 placeholder="http://localhost:8080"
                                             />
-                                            {/* Two buttons BESIDE each other at every width.
-                                                They were `w-full` below `sm`, which on a
-                                                phone drew the field and both actions as
-                                                three stacked full-width bars — a shape that
-                                                says "three equal things to do" about one
-                                                field and two small actions on it. They are
-                                                short words; they fit a 390px row with room
-                                                to spare. */}
-                                            <div className="flex gap-2 shrink-0">
+                                            {/* Two buttons BESIDE each other, sharing the line under
+                                                the field on a phone. Stacked there, the field and both
+                                                actions were three full-width bars, which says "three
+                                                equal things to do" about one field. */}
+                                            <ActionLine>
                                                 <Button onClick={handleTestSearxng}>{tr("Test")}</Button>
                                                 <Button onClick={handleSetDefaultSearxng}>{tr("Use the default")}</Button>
-                                            </div>
+                                            </ActionLine>
                                         </div>
                                     )}
                                 </Field>
@@ -409,7 +404,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                 {/* One line and no "Why add a key" disclosure under
                                     it: that one, opened inside this opened row, was
                                     a block inside a block. */}
-                                <p className="mb-4 max-w-prose text-sm text-slate-500 dark:text-slate-400">
+                                <p className="mb-4 max-w-prose text-sm text-muted">
                                     {tr("A key joins that engine to every search, on top of the built-in ones — stored in your database, sent only to its own service.")}
                                 </p>
                                 {/* THREE CARDS ACROSS, not three stacked rows. They
@@ -442,7 +437,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                     : status.state === 'unknown' ? <StatusDot tone="idle">{tr("Not checked")}</StatusDot>
                                                         : undefined;
                                         return (
-                                            <div key={pid} className="flex flex-col rounded-lg border border-slate-300 dark:border-slate-600 p-3">
+                                            <div key={pid} className="flex flex-col rounded-lg border border-control p-3">
                                                 <Field label={label} aside={badge}>
                                                     {id => (
                                                         <PasswordInput
@@ -462,10 +457,10 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                     mistyped key and "answered HTTP 429" is a
                                                     quota, and the two want opposite actions. */}
                                                 {status.state === 'failed' && status.detail && (
-                                                    <p className="mt-1.5 text-xs text-red-700 dark:text-red-400 break-words">{status.detail}</p>
+                                                    <p className="mt-1.5 text-xs text-danger break-words">{status.detail}</p>
                                                 )}
                                                 {searchKeySaved[pid] && (
-                                                    <div className="mt-auto flex gap-2 pt-3">
+                                                    <ActionLine className="mt-auto grow-0 pt-3">
                                                         <Button
                                                             size="sm"
                                                             variant="neutral"
@@ -481,7 +476,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                                         >
                                                             {tr("Clear")}
                                                         </Button>
-                                                    </div>
+                                                    </ActionLine>
                                                 )}
                                             </div>
                                         );
@@ -490,8 +485,8 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                             </div>
                         </div>
                     </ExpandableSection>
-                </Panel>
-            </section>
+                </SettingGroup>
+            </div>
         </>
     );
 }

@@ -59,9 +59,12 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
     );
     return (
         <div
+            data-stepper=""
             className={cx(
                 'inline-flex shrink-0 items-stretch h-10 touch:h-11 overflow-hidden rounded-lg',
-                'border border-control bg-field',
+                // The frame is an outline drawn inside the box: a border would
+                // take its 2px off the height of the buttons it holds.
+                'outline outline-1 -outline-offset-1 outline-control bg-field',
                 'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-focus',
                 className,
             )}
@@ -70,7 +73,7 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
                 aria-label={t("Less: {{setting}}", { setting: label })} className={cx(arrow, 'border-e border-line')}>
                 <Minus className="w-4 h-4" aria-hidden="true" />
             </button>
-            <div className="relative flex items-center">
+            <div className="relative flex flex-1 items-center">
                 <input
                     id={id}
                     type="number"
@@ -87,7 +90,7 @@ export default function Stepper({ value, min, max, step = 1, onChange, label, su
                     onBlur={commit}
                     onKeyDown={e => { if (e.key === 'Enter') commit(); }}
                     className={cx(
-                        'w-14 h-full bg-transparent border-0 text-center text-sm font-medium tabular-nums',
+                        'w-14 flex-1 h-full bg-transparent border-0 text-center text-sm font-medium tabular-nums',
                         'text-strong outline-none',
                         '[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none',
                         suffix && 'pe-3',

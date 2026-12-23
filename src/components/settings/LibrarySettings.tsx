@@ -1,12 +1,16 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
+import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { api } from '../../api';
-import { ArrowDownUp, Download, Upload, Trash2, Layers, Terminal, MessageSquareWarning } from 'lucide-react';
+import { Download, Upload, Trash2, MessageSquareWarning } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
-import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
-import { ExpandableSection } from '../ui/Disclosure';
-import { IMPORT_ACCEPT, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
+import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
+import { ListSection } from '../ui/List';
+import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
+import DesktopQuitScreen from '../DesktopQuitScreen';
+import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } from '../../utils/projectFiles';
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
@@ -15,6 +19,7 @@ import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
 import { useServerDown } from '../../hooks/useServerDown';
 import { failureText } from '../../utils/failureText';
+import { fileNotice } from '../../utils/serverText';
 
 /** Settings → Library & about: import and export, Anki, Recently deleted, where the library
  *  lives on this computer, the two local records, and the version. */
@@ -26,9 +31,10 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     const projects = useStore(s => s.projects);
     const loadProjects = useStore(s => s.loadProjects);
     const showConfirm = useStore(s => s.showConfirm);
+    const sub = useSubPage();
     // Quit has been pressed (This computer) and the window is on its way out:
-    // About draws the screen that waits for the server to be gone, and hands
-    // the app back if it is still serving.
+    // a screen waits for the server to be gone, and hands the app back if it is
+    // still serving.
     const [quitting, setQuitting] = useState(false);
     const quitFailed = useCallback(() => {
         setQuitting(false);
@@ -50,11 +56,11 @@ export default function LibrarySettings({ active }: { active: boolean }) {
     const down = useServerDown();
     const [feedbackAttempt, setFeedbackAttempt] = useState(0);
     useEffect(() => {
-        if (!active) return;
+        if (!active || sub !== 'records') return;
         api.visualFeedbackSummary()
             .then(summary => { setVisualFeedback(summary); setFeedbackFailed(null); })
             .catch(e => setFeedbackFailed(e ?? new Error('')));
-    }, [active, feedbackAttempt]);
+    }, [active, sub, feedbackAttempt]);
     useReloadOnReturn(feedbackFailed != null && visualFeedback === null, () => setFeedbackAttempt(n => n + 1));
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -76,16 +82,18 @@ export default function LibrarySettings({ active }: { active: boolean }) {
             // course already held, a card's missing media) is reported, never
             // silent; a library adds which of its projects did not come.
             const notes = (result.warnings ?? []).join('\n');
+            const noRoom = importNoRoom(result);
             if (result.library) {
                 const count = result.imported?.length ?? 1;
                 addToast(result.failed?.length ? 'info' : 'success', tr("{{count}} courses imported", { count }), notes || undefined);
+                if (noRoom) addToast('error', ...noRoom);
             } else if (notes) {
                 addToast('info', tr("Imported \"{{name}}\" with {{count}} notes", { name: result.name, count: result.warnings!.length }), notes);
             } else {
                 addToast('success', tr("Course \"{{name}}\" imported successfully", { name: result.name }));
             }
         } catch (e: any) {
-            addToast('error', tr("Import failed"), e.message);
+            addToast('error', ...fileNotice(tr("Import failed"), e));
         } finally {
             setImporting(false);
         }
@@ -93,19 +101,11 @@ export default function LibrarySettings({ active }: { active: boolean }) {
 
     return (
         <>
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <h2 className={GROUP_CAPTION}>{tr("Import & Export")}</h2>
-                <div className="mb-2 px-1">
-                    <SettingNote>
-                        {tr("A .studyvault keeps media and files too; a .json file keeps only the structure.")}
-                    </SettingNote>
-                </div>
-                {/* ONE row, shaped like the Anki row below: what it is on
-                    the left, Import and Export side by side on the right.
-                    Picking a file IS the import, as on the Projects page,
-                    with no second step. Which project, the format and what to add are the
-                    project card's Export dialog, opened from here too.
-                    Narrow, the buttons wrap under the text and stay right. */}
+            <MainPage active={active}>
+                {/* Picking a file IS the import, as on the Projects page. Which
+                    course, the format and what to add are the Export dialog's,
+                    one course at a time. Anki is beside it: it is what gives
+                    someone arriving with a collection something to study. */}
                 <input
                     ref={fileInputRef}
                     type="file"
@@ -113,17 +113,12 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                     onChange={handleFileSelect}
                     className="hidden"
                 />
-                <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4 flex flex-wrap items-center gap-x-4 gap-y-3">
-                    <div className="flex min-w-[12rem] flex-1 items-center gap-4">
-                        <div className="p-2 bg-accent rounded-lg shrink-0">
-                            <ArrowDownUp className="w-5 h-5 text-white" aria-hidden="true" />
-                        </div>
-                        <div className="min-w-0">
-                            <p className="font-semibold text-slate-900 dark:text-white">{tr("Course files")}</p>
-                            <p className="text-sm text-slate-500 dark:text-slate-400">{tr(".studyvault or .json")}</p>
-                        </div>
-                    </div>
-                    <div className="ms-auto flex shrink-0 items-center gap-2">
+                <SettingGroup title={tr("Backup and import")}>
+                    <SettingRow
+                        id={settingTargetId('import-export')}
+                        label={tr("Course files")}
+                        hint={tr("Export saves a course to a file: a backup, or a copy for another computer.")}
+                        control={<div className="flex items-center gap-2 [&>*]:grow">
                         <Button
                             busy={importing}
                             onClick={() => fileInputRef.current?.click()}
@@ -139,70 +134,42 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                         >
                             {tr("Export")}
                         </Button>
-                    </div>
-                </div>
+                        </div>}
+                    />
+                    <SettingRow
+                        id={settingTargetId('anki')}
+                        label={tr("Import an Anki deck")}
+                        hint={tr("Your review history comes across intact.")}
+                        control={
+                            <Button onClick={() => openAnkiImport()}>
+                                {tr("Choose file")}
+                            </Button>
+                        }
+                    />
+                    <SubPageRow to="deleted" hint={tr("Bring back what you deleted")} />
+                </SettingGroup>
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
-            </section>
 
-            {/* Anki import gets its own section rather than a third
-                card in the grid above: it is the front door for
-                people arriving with an existing collection, and
-                burying it next to "export as JSON" would hide the
-                one thing that gives a new user content on day one. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <h2 className={GROUP_CAPTION}>{tr("Coming from Anki?")}</h2>
-                <div className="mb-2 px-1">
-                    <SettingNote>
-                        {tr("Your review history comes across intact.")}
-                    </SettingNote>
-                </div>
-                <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm flex items-center gap-4">
-                    <div className="p-2 bg-accent rounded-lg shrink-0">
-                        <Layers className="w-5 h-5 text-white" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                        <p className="font-semibold text-slate-900 dark:text-white">{tr("Import an Anki deck")}</p>
-                        <p className="text-sm text-slate-500 dark:text-slate-400">
-                            {tr(".apkg file · you see a preview before anything is added")}
-                        </p>
-                    </div>
-                    <Button
-                        onClick={() => openAnkiImport()}
-                        variant="primary"
-                        className="shrink-0"
-                    >
-                        {tr("Choose file")}
-                    </Button>
-                </div>
-            </section>
+                <ThisComputerSection active onQuit={() => setQuitting(true)} />
 
-            <RecentlyDeletedSection active={active} />
+                <AboutSection />
 
-            <ThisComputerSection active={active} onQuit={() => setQuitting(true)} />
+                <ListSection>
+                    <SubPageRow to="records" hint={tr("What the app has done, kept on this computer")} />
+                </ListSection>
+            </MainPage>
 
-            {/* The version and the update check before the records: a reader
-                looking for the version stops at the first collapsed row. */}
-            <AboutSection active={active} quitting={quitting} onStillRunning={quitFailed} />
+            <SubPage id="deleted" active={active}>
+                <RecentlyDeletedSection active={active && sub === 'deleted'} />
+            </SubPage>
 
-            {/* RECORDS & DIAGNOSTICS: the two local records of what the
-                app did, collapsed because they are read when something
-                needs checking, not on a skim. Open, it is ONE card with
-                a hairline between the records, each laid out as name
-                (+ switch), what it is, then count left and actions
-                right. No card nested in a card. */}
-            <div className={active ? 'mb-8' : 'hidden'}>
-                <ExpandableSection
-                    icon={Terminal}
-                    title={tr("Records & diagnostics")}
-                    // The only place this section says where the two
-                    // files live; the notes below do not repeat it. Not
-                    // "never sent anywhere": the visual feedback panel
-                    // asks the learner to share its file, and both have
-                    // a Download button for exactly that.
-                    desc={tr("What the app has done, and your reports on visuals. Both stay on this computer unless you share them.")}
-                    flushBody
-                >
-                    <div className="divide-y divide-slate-100 dark:divide-slate-700/60">
+            {/* The two local records of what the app did, each laid out as name
+                (+ switch), what it is, then count left and actions right. The
+                only place that says where the two files live. Not "never sent
+                anywhere": the visual feedback panel asks the learner to share
+                its file, and both have a Download button for exactly that. */}
+            <SubPage id="records" active={active}>
+                <ListSection intro={tr("What the app has done, and your reports on visuals. Both stay on this computer unless you share them.")}>
                         <ActivityLogPanel />
 
                         {/* VISUAL FEEDBACK.
@@ -221,7 +188,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                             can choose to attach it to an issue — so the two
                             things to offer are the file and a way to delete it. */}
                         <section className="px-4 py-4">
-                            <h3 className="flex items-center gap-2 font-medium text-slate-900 dark:text-white">
+                            <h3 className="flex items-center gap-2 font-medium text-strong">
                                 <MessageSquareWarning className="w-4 h-4 shrink-0 text-accent-fg" aria-hidden="true" />
                                 {tr("Visual feedback")}
                             </h3>
@@ -237,7 +204,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                 file on the left, what you can do with it
                                 on the right. */}
                             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                                <div className="min-w-0 flex-1 basis-48 text-sm text-slate-500 dark:text-slate-400">
+                                <div className={`${ACTION_LINE_TEXT} text-sm text-muted`}>
                                     {visualFeedback && visualFeedback.count > 0 ? (
                                         <>
                                             {/* A path is a place, not a fact to read:
@@ -246,7 +213,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                                 instead of running `break-all` across
                                                 the card. */}
                                             <p>
-                                                <span className="font-medium text-slate-700 dark:text-slate-200">{tr("{{count}} reports", { count: visualFeedback.count })}</span>{' · '}
+                                                <span className="font-medium text-normal">{tr("{{count}} reports", { count: visualFeedback.count })}</span>{' · '}
                                                 <span className="whitespace-nowrap">{tr("· {{value}} KB", { value: (visualFeedback.bytes / 1024).toFixed(1) })}</span>
                                             </p>
                                             {/* The whole path, not a "Show the full path"
@@ -267,7 +234,7 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                         </p>
                                     )}
                                 </div>
-                                <div className="ms-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                <ActionLine>
                                     <ButtonLink
                                         href="/api/visual-feedback/export"
                                         download="visual-feedback.jsonl"
@@ -299,12 +266,15 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                                     >
                                         {tr("Delete")}
                                     </Button>
-                                </div>
+                                </ActionLine>
                             </div>
                         </section>
-                    </div>
-                </ExpandableSection>
-            </div>
+                </ListSection>
+            </SubPage>
+
+            {/* Over every page: Quit is on This computer, and the window is on
+                its way out. */}
+            {quitting && <DesktopQuitScreen onStillRunning={quitFailed} />}
         </>
     );
 }

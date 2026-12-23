@@ -481,8 +481,20 @@ function absorb(task, evt) {
     // estimate.
     if (typeof evt.etaMs === 'number') task.progress.etaMs = Math.max(0, Math.round(evt.etaMs));
     else if (evt.etaMs === null) task.progress.etaMs = null;
-    if (typeof evt.phase === 'string') task.progress.phase = evt.phase;
-    if (typeof evt.message === 'string') task.progress.message = evt.message;
+    if (typeof evt.phase === 'string') {
+        task.progress.phase = evt.phase;
+        // How far the checking phase is, so a screen that rejoins it does not
+        // start again at nothing.
+        const { verified = 0, verifyTotal, written, replacing } = evt;
+        task.phaseDetail = typeof verifyTotal === 'number' ? { verified, verifyTotal, written, replacing } : null;
+    }
+    // A step is English with its key and values beside it, so the dock can say
+    // it in the interface language; a step without a key clears the last one's.
+    if (typeof evt.message === 'string') {
+        task.progress.message = evt.message;
+        task.progress.messageKey = typeof evt.messageKey === 'string' ? evt.messageKey : null;
+        task.progress.params = task.progress.messageKey && evt.params ? evt.params : null;
+    }
     if (typeof evt.chunk === 'string' && evt.chunk) {
         if (task.content.length < CONTENT_CAP) task.content += evt.chunk;
         task.progress.content = task.content.length;
@@ -788,7 +800,7 @@ function subscribe(id, fn) {
         } else if (task.progress.content > 0) {
             fn({ progress: task.progress.content });
         }
-        if (task.progress.phase) fn({ phase: task.progress.phase, waitedMs: 0 });
+        if (task.progress.phase) fn({ phase: task.progress.phase, waitedMs: 0, ...task.phaseDetail });
         if (task.terminalEvent) {
             fn(task.terminalEvent);
             return () => { };
