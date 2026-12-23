@@ -204,7 +204,8 @@ answer needs, sent to the model provider you chose, and web pages: searches for 
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
-needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
+needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
+Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 

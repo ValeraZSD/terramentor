@@ -586,7 +586,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                         // most needs it. Folded, read once.
                         more={
                             <Explain summary={tr("Where your data goes")}>
-                        {tr("Whatever you connect here is the only place this app sends your studying. With a hosted model, the text a lesson or a chat turn needs (your learner profile included) goes to that company under your own key, and nowhere else; with a model on this machine, nothing leaves it.")}
+                        {tr("Whatever you connect here is the only place this app sends your studying. With a hosted model, the text a lesson or a chat turn needs (your learner profile included) goes to that company under your own key, and nowhere else; with a model on this machine, nothing leaves it.")}{' '}{tr("Talks with the tutor and the screen teacher go to Google through your Gemini key, even with a model on this machine. Both are off until you turn them on.")}
                             </Explain>
                         }
                     />

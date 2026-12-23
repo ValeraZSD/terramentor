@@ -107,7 +107,8 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 <div className="space-y-3 text-normal">
                     <div>
                         <h3 className="font-semibold text-strong">{t("What goes to Google")}</h3>
-                        <p>{t("While a talk runs, what you say and type goes live to Google through your Gemini key. So do the topic with its lesson and your notes on it, its place in the course, your About you text and the parts of your files that fit. A talk started from a conversation takes its latest messages along. Google may keep them for a short time under its terms.")}</p>
+                        <p>{t("While a talk runs, what you say and type goes live to Google through your Gemini key. So do the topic with its lesson and your notes on it, its place in the course, your About you text and the parts of your files that fit. Google may keep them for a short time under its terms.")}</p>
+                        <p className="mt-2">{t("That holds even when your other AI runs on this computer. The microphone also picks up people near you. The tutor can search this course's files, and a talk started from a conversation takes its last 20 messages along, whatever they are about.")}</p>
                     </div>
                     <div>
                         <h3 className="font-semibold text-strong">{t("Microphone")}</h3>
@@ -119,7 +120,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                     </div>
                     <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
-                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what you say and type to improve its products.")}</span>
+                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use all of this to improve its products.")}</span>
                     </label>
                 </div>
             </Modal>

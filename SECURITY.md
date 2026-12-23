@@ -1726,7 +1726,7 @@ about ten minutes:
    `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
    connection still being opened at that moment closes as soon as it opens). With Talk with the
    tutor turned on there, a talk you start does the same. If the AI features
-   above also use a Gemini key, they reach the same host: check the teacher with them pointed
+   above also use a Gemini key, they reach the same host: check the teacher and a talk with them pointed
    elsewhere.
    With a desktop library connected under Settings → Account & sync, the app also reaches the
    sync server it connected to (`learn.terramentor.com`, unless `TERRAMENTOR_SYNC_MASTER` or

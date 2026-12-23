@@ -368,7 +368,8 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   makes when that switch is on (plus any hosted search engine you saved a key
   for), Wikimedia Commons for photos of a topic learned by sight (while a course is
   created, setting `creation_find_photos`, and when you press Look again; and for
-  an assistant answer's photo lookup while the web lookups switch is on), the update
+  an assistant answer's photo lookup while the web lookups switch is on), Google's
+  Gemini Live during a talk with the tutor or a screen-teacher session, the update
   check when you ask for one or turn the automatic check on, and on
   the desktop app the update download when you press the update button. All
   of it is visible in a packet capture; SECURITY.md enumerates it.

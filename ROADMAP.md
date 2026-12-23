@@ -23,8 +23,8 @@ never counts as proof that you know a topic. Anything wrong that gets through ca
 where it appears, and each kind of mistake that gets through can become a new check.
 Recall questions will get better at picking the topics most worth a review.
 
-**A tutor you can talk to.** Talking out loud with the tutor about a topic and its files comes
-first as a Labs feature. Next, it follows your accent and pronunciation and hears how you are
+**A tutor you can talk to.** Talking out loud with the tutor about a topic and its files is in
+Labs. Next, it follows your accent and pronunciation and hears how you are
 doing from your voice.
 
 **More languages.** The interface comes in twenty languages, and so do the server's own refusals,
