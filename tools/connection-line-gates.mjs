@@ -56,7 +56,7 @@ const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
-for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
+for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'CustomEvent', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
     if (window[k]) globalThis[k] = window[k];
 }
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
