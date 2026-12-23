@@ -19,8 +19,8 @@ const AHEAD_DAYS = 60;
 const MAX_MOMENTS = 4000;
 
 /**
- * The days the plan is read for. A site answers for a library that sleeps with
- * the last list it had, and past its last day a phone repeats that day's number:
+ * The days the plan is read for. A site may answer with the last list it had,
+ * and past its last day a phone repeats that day's number:
  * with too few days that can be a weekend's, nothing planned and no reminder.
  */
 const PLAN_DAYS = 14;

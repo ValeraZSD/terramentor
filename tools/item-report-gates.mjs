@@ -1211,6 +1211,17 @@ section('12. an assistant\'s answer and an AI drawing are reported too, and no e
     ok('its flag knows a model wrote it', (await call('GET', `/api/item-reports?refs=msg:${answered}`)).json?.written?.[`msg:${answered}`]?.model === 'stub-model');
     const { reportedAnswers } = IR;
     ok('the assistant is no longer told the reported answer as its own', reportedAnswers?.([asked, answered])?.has(answered) === true && reportedAnswers([asked]).size === 0);
+    // Through a turn of the conversation: what the model is sent.
+    setSetting.run('ai_enabled', 'true');
+    modelCalls.length = 0;
+    await (await fetch(`${base}/api/ai/assistant/stream`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'And 2 + 3?', conversationId: conv, context: { view: 'today' }, timeZone: 'UTC' }),
+    })).text();
+    setSetting.run('ai_enabled', 'false');
+    const sent = JSON.stringify(modelCalls);
+    ok('…and the next question is sent without its text, the question before it still there',
+        /What is 2 \+ 2\?/.test(sent) && /The learner reported this answer/.test(sent) && !/SEVENTEEN/.test(sent), sent.slice(-600));
     await undo(onAnswer.json?.report?.id);
     ok('…and is again after Undo', reportedAnswers?.([asked, answered])?.size === 0);
     const drawing = { kind: 'chart', code: '{"title":"A rising line"}' };

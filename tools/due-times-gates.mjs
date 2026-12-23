@@ -266,7 +266,7 @@ console.log('\nthe topics planned for each day');
     const none = await days();
     same('no course with dates: a zero for each day from the learner\'s today', [none?.from, new Set(none?.days).size, none?.days?.[0]], [today, 1, 0]);
     const LAST = (none?.days?.length ?? 1) - 1;
-    check('…for two weeks, so that no weekend is the last a phone knows of a library that sleeps', LAST === 13, String(LAST + 1));
+    check('…for two weeks, so that no weekend is the last a phone knows', LAST === 13, String(LAST + 1));
     same('…which is another date in another zone', (await as('/api/due-times', 'Pacific/Honolulu')).topics?.from, dateIn('Pacific/Honolulu'));
 
     const even = planned('Even', 10, 0, 4);
@@ -342,6 +342,7 @@ console.log('\na large library');
     same('at most 4,000 moments, and until is the last one kept', [got.due?.length, got.until === got.due?.at(-1)?.[0]], [4000, true]);
     const plan = dueTimesPlan ? dueTimesPlan().join(' | ') : '(none)';
     check('read through the due-date index', /idx_flashcards_next_review/.test(plan) && !/SCAN (f|flashcards)\b/.test(plan), plan);
+    check('the list can be timed on its own', typeof dueTimes === 'function');
     if (dueTimes) {
         const times = Array.from({ length: 20 }, () => { const t = performance.now(); dueTimes(); return performance.now() - t; }).sort((a, b) => a - b);
         console.log(`  info  20,000 cards: median ${times[10].toFixed(1)} ms, slowest of 20 ${times[19].toFixed(1)} ms`);
