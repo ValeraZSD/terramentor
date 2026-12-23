@@ -73,7 +73,8 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
         };
     }, [active, read]);
 
-    const computers = list?.computers ?? null;
+    // This one first, then as the server has them: newest activity first, which moves between reads.
+    const computers = list?.computers?.slice().sort((a, b) => Number(b.current) - Number(a.current)) ?? null;
     if (!computers && (!failed || quiet)) return null;
 
     const names = new Map<string, number>();
@@ -111,7 +112,8 @@ export default function SyncComputers({ active, url, host, account, quiet }: {
                         ? t("In your account at {{host}}, under Devices & security. The library on that computer stays there.", { host })
                         : t("At {{host}}, under Devices & security. The library on that computer stays there.", { host })}
                     control={(
-                        <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
+                        // The way back from there always reads the list, however soon.
+                        <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" onClick={() => { askedAt.current = 0; }} trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
                             {t("Open")}
                         </ButtonLink>
                     )}

@@ -837,6 +837,10 @@ if (bundle) {
         check('…with nothing to remove', !alone.text().includes('Remove a computer'), alone.text());
         alone.close();
 
+        const later2 = await show('sync', { [STATE]: on({}), [LIST]: answer([pc(2, 'Laptop', 0), here, pc(3, 'Library PC', 185)]) });
+        check('this computer comes first, whichever was active last', rows(later2).join('|') === 'Study PCThis computer|LaptopActive now|Library PCActive 3 hours ago', rows(later2).join('|'));
+        later2.close();
+
         const twins = await show('sync', { [STATE]: on({}), [LIST]: answer([here, pc(2, 'study pc', 60), pc(3, 'Laptop', 60)]) });
         check('two with one name also say when each was connected', /This computer · Connected Nov 3, 2026/.test(rows(twins)[0]) && /Active 1 hour ago · Connected Nov 3, 2026/.test(rows(twins)[1]) && !/Connected/.test(rows(twins)[2]), rows(twins).join('|'));
         twins.close();
@@ -893,6 +897,21 @@ if (bundle) {
         f.w.dispatchEvent(new f.w.Event('focus'));
         await f.flush();
         check('one removed in the account is gone when the window comes back', rows(f).join('|') === 'Study PCThis computer|LaptopActive now', rows(f).join('|'));
+        // Straight there and back: the list was read a moment before Open was pressed.
+        routes[LIST] = answer([here]);
+        f.w.dispatchEvent(new f.w.Event('focus'));
+        await f.flush();
+        check('a flick between two windows reads nothing', rows(f).length === 2);
+        const open = f.q('a').find(a => a.getAttribute('href')?.endsWith('#devices'));
+        open.addEventListener('click', e => e.preventDefault());
+        await f.press(open);
+        f.w.dispatchEvent(new f.w.Event('focus'));
+        await f.flush();
+        check('…but coming back from the account\'s page always does', rows(f).join('|') === 'Study PCThis computer', rows(f).join('|'));
+        routes[LIST] = answer([here, pc(2, 'Laptop', 1)]);
+        later(20_000);
+        f.w.dispatchEvent(new f.w.Event('focus'));
+        await f.flush();
         routes[LIST] = FAILED;
         later(10 * 60_000);
         f.w.dispatchEvent(new f.w.Event('focus'));
