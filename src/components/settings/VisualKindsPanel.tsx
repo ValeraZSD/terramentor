@@ -6,12 +6,15 @@ import { hexToRgb } from '../../utils/color';
 import { MousePointer2 } from 'lucide-react';
 import { api } from '../../api';
 import { useStore, themeKeyOf } from '../../store';
-import Checkbox from '../Checkbox';
 import Switch from '../ui/Switch';
 import { getVisualKind, loadRenderer } from '../visuals/registry';
 import { readVisualPalette } from '../visuals/palette';
 import { DrillLauncher } from '../drills/DrillLauncher';
-import { SettingNote, GROUP_CAPTION } from '../ui/SettingRow';
+import { SettingRow } from '../ui/SettingRow';
+import { ListSection, TILE } from '../ui/List';
+import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { cx } from '../ui/vocabulary';
 import { playSampleArrival, nudgeSketch, muteSketch, playClass, reducedMotion } from './sampleReveal';
 import { holdSampleStill, stillAtNextTop } from './sampleStill';
 import { switchSaver } from '../../utils/switchSaver';
@@ -82,7 +85,7 @@ interface KindSpec {
  * animation, below. It moves with the accent for the same reason the mermaid
  * sample does: the panel redraws every card when the accent changes.
  */
-function buildSamples(t: TFunction, accent: string): KindSpec[] {
+function buildSamples(t: TFunction, accent: string, nameAtoms: boolean): KindSpec[] {
     const days = dayHeaders(1);
     const q = (s: string) => JSON.stringify(s);
     // The flock is drawn in the accent too — it was a literal blue, the one
@@ -92,16 +95,10 @@ function buildSamples(t: TFunction, accent: string): KindSpec[] {
     return [
         {
             id: 'mermaid',
-            // "Experiment", not "Test": `t("Test")` is already the label on the
-            // endpoint button two panels up, and some languages render both the
-            // same — a noun there and a verb here. A separate key is the
-            // cheaper fix.
-            //
-            // THREE boxes, not four. A left-to-right chain is shrunk to the
-            // card's width, and four boxes would draw their labels at about
-            // 10.7px in a 376px card — under the 12px floor every other visual
-            // is held to.
-            sample: `flowchart LR\n  A[${q(t("Observe"))}] --> B[${q(t("Experiment"))}]\n  B --> C[${q(t("Conclude"))}]`,
+            // TWO boxes. A left-to-right chain is shrunk to the card's width,
+            // and three drew their labels at about 7px in a card of 300px, too
+            // small to read there and specks in a row's small sample.
+            sample: `flowchart LR\n  A[${q(t("Observe"))}] --> B[${q(t("Conclude"))}]`,
         },
         {
             id: 'vega-lite',
@@ -276,7 +273,8 @@ function draw() {
             heavy: true,
             // A water molecule seen from a little above and to the side, so the
             // card reads as a solid thing and not as a flat drawing of three
-            // circles. It stands still: a thumbnail drops the title, caption
+            // circles. The atoms are named only where there is room: in a row or
+            // a narrow card the names lie over the atoms. It stands still: a thumbnail drops the title, caption
             // and view buttons, and a scene that turned on its own would be the
             // one card on the page moving for no reason. Switched off, it greys
             // itself from inside the frame (`muteSketch`), as the sketch does.
@@ -286,10 +284,10 @@ const H1 = sphere({r: 0.38, at: [1.5 * Math.sin(half), -1.5 * Math.cos(half), 0]
 const H2 = sphere({r: 0.38, at: [-1.5 * Math.sin(half), -1.5 * Math.cos(half), 0], color: 'blue'});
 rod(O, H1, {r: 0.09, color: 'grey'});
 rod(O, H2, {r: 0.09, color: 'grey'});
-label(O, ${q(t("Oxygen"))});
+${nameAtoms ? `label(O, ${q(t("Oxygen"))});
 label(H1, ${q(t("Hydrogen"))});
 label(H2, ${q(t("Hydrogen"))});
-views({'A': [0.55, 0.35, 1], 'B': [0, 0, 1]});`,
+` : ''}views({'A': [0.55, 0.35, 1], 'B': [0, 0, 1]});`,
         },
         { id: 'widget', heavy: true, sample: null },
     ];
@@ -305,7 +303,7 @@ function readOff(raw: string | undefined): Set<Kind> {
  * taking the pointer (a p5 sketch in an iframe would otherwise swallow taps
  * meant for the card's switch).
  */
-function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted: boolean; reveal: number }) {
+function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: string; muted: boolean; reveal: number; large: boolean; room: number }) {
     const ref = useRef<HTMLDivElement>(null);
     const theme = useStore(s => themeKeyOf(s.theme, s.themeTint));
     const accentColor = useStore(s => s.accentColor);
@@ -318,6 +316,21 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
     // wait, called when it is switched on again, redrawn or unmounted.
     const finishing = useRef<(() => void) | null>(null);
     const stopFinishing = () => { finishing.current?.(); finishing.current = null; };
+    // A card's width follows the pane (the assistant opening beside it), and most
+    // renderers draw for one width: a drawing left at the old one is cut at the
+    // edge. It is drawn again once the pane has stopped moving, not on every step.
+    // A closed page measures 0 and draws for a guessed width; the 0 is what is kept
+    // here, so opening the page draws it again. Null while a draw is still to come,
+    // which will measure for itself.
+    const drawnAt = useRef<number | null>(null);
+    const [redraw, setRedraw] = useState(0);
+    useEffect(() => {
+        const id = setTimeout(() => {
+            const now = ref.current?.clientWidth ?? 0;
+            if (now > 0 && drawnAt.current !== null && Math.abs(now - drawnAt.current) > 2) setRedraw(n => n + 1);
+        }, 250);
+        return () => clearTimeout(id);
+    }, [room]);
 
     useEffect(() => {
         const el = ref.current;
@@ -326,6 +339,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         let cleanup: void | (() => void);
         const abort = new AbortController();
         setFailed(false);
+        drawnAt.current = null;
         // The setting names the FENCE language ("vega-lite"); the registry
         // keys renderers by kind ("vega"), and the two differ for one of them.
         loadRenderer(getVisualKind(kind) ?? kind)
@@ -333,10 +347,12 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
                 if (cancelled) return;
                 const palette = readVisualPalette(theme);
                 const scratch = document.createElement('div');
+                const stage = el.clientWidth || 320;
+                drawnAt.current = el.clientWidth;
                 cleanup = await render(scratch, code, {
                     isDark: palette.dark,
                     palette,
-                    width: Math.max(240, (el.clientWidth || 320) - 16),
+                    width: Math.max(200, stage - 16),
                     // What the stage can actually show: `h-40` less its `p-2`,
                     // measured rather than assumed because `ui_scale` moves the
                     // root rem under both. A renderer that picks its own height
@@ -370,7 +386,11 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
                     holdSampleStill(el, ANIMATION_STILL_S);
                 }
             })
-            .catch(() => { if (!cancelled) setFailed(true); });
+            .catch(() => {
+                if (cancelled) return;
+                drawnAt.current = el.clientWidth;   // the next change of width tries again
+                setFailed(true);
+            });
         return () => {
             cancelled = true;
             abort.abort();
@@ -378,11 +398,12 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
         };
         // The accent is part of the palette (a mermaid node border, say), so a
         // change to it redraws the sample like it redraws every real visual.
+        // So does a change of shape: the stage has another width.
         // Switching a kind on is NOT in here: a reveal plays over the sample
         // that is already drawn, and re-rendering to reveal it made the p5 card
         // a second of blank sandbox instead of a simulation reacting.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [kind, code, theme, accentColor]);
+    }, [kind, code, theme, accentColor, large, redraw]);
 
     // Switched off greys the sketch from the inside, both ways and at once —
     // the load handler above covers a sandbox that was not running yet.
@@ -431,7 +452,7 @@ function Sample({ kind, code, muted, reveal }: { kind: Kind; code: string; muted
             // opacity-50` + transition: the dissolve has to START from the
             // muted look, so it is declared once in index.css where the
             // keyframe can read it.
-            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 bg-white dark:bg-slate-900 [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-slate-400' : ''}`}
+            className={`visual-block-stage vk-sample h-40 overflow-hidden flex items-center justify-center p-2 [&>*]:max-h-full [&_svg]:max-h-36 ${muted ? 'vk-muted' : ''} ${failed ? 'text-xs text-faint' : ''}`}
             inert
         >
             {failed ? '—' : null}
@@ -457,7 +478,7 @@ function DrillMock({ code, muted, reveal }: { code: string; muted: boolean; reve
 
     return (
         <span
-            className={`vk-sample h-40 p-3 flex items-center bg-white dark:bg-slate-900 ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample h-40 p-3 flex items-center ${muted ? 'vk-muted' : ''}`}
             inert
         >
             <span ref={ref} className="block w-full"><DrillLauncher code={code} /></span>
@@ -595,15 +616,19 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
             // top-right corner of the card that then jumped down to the slider.
             const rootBox = root.getBoundingClientRect();
             const trackBox = track.getBoundingClientRect();
-            const left = trackBox.left - rootBox.left, top = trackBox.top - rootBox.top;
+            // The rects are of the picture as SHOWN; the hand is placed in it as
+            // drawn, before the row shrinks it.
+            const shown = rootBox.width / (root.offsetWidth || rootBox.width || 1) || 1;
+            const left = (trackBox.left - rootBox.left) / shown, top = (trackBox.top - rootBox.top) / shown;
+            const trackWidth = trackBox.width / shown, trackHeight = trackBox.height / shown;
 
             // Where the handle is, in the card's own coordinates. The knob rides
             // from the inline START, which is the track's right edge in right
             // to left; the hand's `translate` is always measured from the left.
             const rtl = isRtl(track);
-            const onKnob = { x: rtl ? left + (1 - frac) * trackBox.width : left + frac * trackBox.width, y: top + trackBox.height / 2 };
+            const onKnob = { x: rtl ? left + (1 - frac) * trackWidth : left + frac * trackWidth, y: top + trackHeight / 2 };
             // Where a hand comes from: below and past the track's end, off the picture.
-            const from = { x: rtl ? left - 18 : left + trackBox.width + 18, y: top + 46 };
+            const from = { x: rtl ? left - 18 : left + trackWidth + 18, y: top + 46 };
 
             let hand: { x: number; y: number; on: number; press: number };
             if (u < DEMO.press) {
@@ -632,7 +657,7 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
         <div
             ref={rootRef}
             aria-hidden="true"
-            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden bg-white dark:bg-slate-900 ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample relative mx-auto h-40 max-w-xs p-4 flex flex-col justify-center gap-3 overflow-hidden ${muted ? 'vk-muted' : ''}`}
         >
             <div ref={barBoxRef} className="flex items-end gap-1.5 h-16 px-1">
                 {barHeights(ANGLE_REST).map((h, i) => (
@@ -644,11 +669,11 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
                     />
                 ))}
             </div>
-            <div className="flex items-center gap-3 text-2xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center gap-3 text-2xs text-muted">
                 <span ref={labelRef} className="w-16 shrink-0 tabular-nums">
                     {t("Angle {{deg}}°", { deg: ANGLE_REST })}
                 </span>
-                <div ref={trackRef} className="relative flex-1 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700">
+                <div ref={trackRef} className="relative flex-1 h-1.5 rounded-full bg-track">
                     <div ref={fillRef} className="absolute start-0 top-0 h-full w-1/2 rounded-full bg-accent" />
                     <div
                         ref={knobRef}
@@ -666,11 +691,25 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
                 className="absolute start-0 top-0 opacity-0 pointer-events-none will-change-transform"
                 style={{ transform: 'translate(-100px, -100px)' }}
             >
-                <MousePointer2 className="w-4 h-4 -mt-0.5 -ms-0.5 fill-white stroke-slate-700 dark:fill-slate-800 dark:stroke-slate-100 drop-shadow" />
+                <MousePointer2 className="w-4 h-4 -mt-0.5 -ms-0.5 stroke-current text-strong drop-shadow" style={{ fill: 'var(--color-bg-surface)' }} />
             </div>
         </div>
     );
 }
+
+/** A row shows its sample at this much of the size it is drawn at (16rem by 10rem). */
+const THUMB_SCALE = 0.375;
+
+/**
+ * From this width the samples stand two across at full size, where their motion
+ * and their answer to a press can be seen; under it (a phone, a narrow pane) each
+ * is a row with a small one. Two samples of nearly the width they are drawn for
+ * (16rem): a tablet, and a computer with the assistant open beside Settings, have
+ * that much.
+ */
+const TILES_REM = 28;
+/** From this width a card has room for the names of the atoms beside them. */
+const NAMED_ATOMS_REM = 34;
 
 export default function VisualKindsPanel({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
@@ -680,7 +719,17 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     // a stale spec would leave four English labels in a Russian panel — and when
     // the accent moves, because one sample NAMES a colour (see `buildSamples`).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    const samples = useMemo(() => buildSamples(tr, readVisualPalette(theme).accent), [tr, theme, accentColor]);
+    const palette = useMemo(() => readVisualPalette(theme), [theme, accentColor]);
+    const boxRef = useRef<HTMLDivElement>(null);
+    const boxWidth = useElementWidth(boxRef);
+    const rootPx = useRootFontSize();
+    // Width 0 is a page that is not open: it keeps the shape it had, so opening
+    // it again draws nothing twice.
+    const openWidth = useRef(0);
+    if (boxWidth > 0) openWidth.current = boxWidth;
+    const large = openWidth.current >= TILES_REM * rootPx;
+    const nameAtoms = openWidth.current >= NAMED_ATOMS_REM * rootPx;
+    const samples = useMemo(() => buildSamples(tr, palette.accent, nameAtoms), [tr, palette, nameAtoms]);
     const addToast = useStore(s => s.addToast);
     const [off, setOff] = useState<Set<Kind>>(new Set());
     const [anyModel, setAnyModel] = useState(true);
@@ -790,120 +839,83 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     };
 
     return (
-        <>
-            <h2 className={GROUP_CAPTION}>{tr("Visuals")}</h2>
-            <div className="mb-2 px-1">
-                <SettingNote>
-                    {tr("What the tutor may draw. Switching a kind off keeps anything already drawn.")}
-                </SettingNote>
-            </div>
-            {/* Two across while the gallery's OWN box has room, one when not
-                (`auto-fit`, at most two since a card takes 45%): from a
-                window width it kept two squeezed cards beside the assistant.
-                `min(100%, …)` keeps one track inside a phone's box at a large
-                text size, where 16rem is wider than the box. */}
-            <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,max(16rem,45%)),1fr))]">
+        <div ref={boxRef}>
+            <ListSection tiles={large} intro={tr("What the tutor may draw. Switching a kind off keeps anything already drawn.")}>
                 {samples.map(spec => {
                     const enabled = !off.has(spec.id);
                     const name = NAMES[spec.id];
                     return (
-                        // The whole card is the switch — sample included. The label wraps
-                        // everything and the stage is `pointer-events-none`, so a click on
-                        // the picture (or on a p5 sketch's iframe) hit-tests through to the
-                        // label instead of being swallowed. `htmlFor` is not optional with
-                        // it: a label with no `for` takes the FIRST labelable descendant,
-                        // and the drill sample is itself a button element sitting before
-                        // the checkbox — clicking that card opened the drill.
+                        // The whole row or card is the switch, sample included. The label
+                        // wraps everything and the sample is `pointer-events-none`,
+                        // so a press on the picture (or on a sketch's iframe) goes
+                        // through to the label. `htmlFor` is not optional with it:
+                        // a label with no `for` takes the FIRST labelable
+                        // descendant, and the drill sample is itself a button.
                         //
-                        // `select-none` because the card is a SWITCH: two clicks on it
-                        // are a normal thing to do (off, then on again to watch the
-                        // sample play), and a double click on a label selects the word
-                        // under it — which on Edge pops the browser's own selection
-                        // mini-menu ("Hide menu / More actions") over the card. Nothing
-                        // here is text anyone wants to copy.
-                        //
-                        // A column, with the text row taking the rest: the grid
-                        // stretches a card to its row-mate's height, and a block
-                        // card left that extra height as a bare strip under the
-                        // row's hover tint.
+                        // `select-none`: two presses are a normal thing to do (off,
+                        // then on to watch the sample play), and a double click on
+                        // a label selects the word under it.
                         <label
                             key={spec.id}
                             htmlFor={`visual-kind-${spec.id}`}
-                            className={`group flex flex-col select-none rounded-xl border overflow-hidden bg-white dark:bg-slate-800 shadow-sm cursor-pointer transition-[box-shadow,border-color] can-hover:group-hover:shadow-md can-hover:hover:ring-2 can-hover:hover:ring-accent/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${enabled ? 'border-slate-200 dark:border-slate-700' : 'border-dashed border-slate-300 dark:border-slate-600'}`}
+                            className={cx('cursor-pointer select-none', large
+                                ? cx(TILE, 'grid grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_1fr] items-start gap-x-3 overflow-hidden transition-shadow can-hover:hover:ring-2 can-hover:hover:ring-accent/40', enabled ? 'border-line' : 'border-dashed border-control')
+                                : 'flex items-center gap-3 px-gutter py-row')}
                         >
-                            <span className="block pointer-events-none">
-                                {spec.sample == null
-                                    ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
-                                    : spec.id === 'drill'
-                                        ? <DrillMock code={spec.sample} muted={!enabled} reveal={reveal.drill ?? 0} />
-                                        : <Sample kind={spec.id} code={spec.sample} muted={!enabled} reveal={reveal[spec.id] ?? 0} />}
-                            </span>
-                            <span className="flex flex-1 items-start gap-3 px-4 py-3 border-t border-slate-100 dark:border-slate-700/70 transition-colors can-hover:group-hover:bg-accent/5">
-                                <Checkbox
-                                    id={`visual-kind-${spec.id}`}
-                                    role="switch"
-                                    checked={enabled}
-                                    disabled={!loaded}
-                                    onChange={() => toggle(spec.id)}
-                                    className="mt-1"
-                                />
-                                <span className="min-w-0">
-                                    {/* The badge is one piece: on a tile too narrow for the
-                                        title and the badge, it goes under the title whole and
-                                        flush with it, rather than breaking its pill across two
-                                        lines. Only a badge wider than the whole tile (a long
-                                        translation at a large text size) wraps inside its
-                                        pill, which beats cutting it off at the tile's edge. */}
-                                    <span className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm font-medium ${enabled ? 'text-slate-900 dark:text-white' : 'text-slate-500 dark:text-slate-400'}`}>
-                                        <span>{name.title}</span>
-                                        {spec.heavy && (
-                                            <span className="text-xs font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                                                {tr("needs a capable model")}
-                                            </span>
-                                        )}
-                                    </span>
-                                    {name.blurb && <span className="block text-sm text-slate-500 dark:text-slate-400">{name.blurb}</span>}
+                            {/* With large text the name goes under its sample
+                                rather than being broken in the middle. */}
+                            <span className={large ? 'contents' : 'flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2'}>
+                            {/* A card shows the sample at full size; a row shows it
+                                small, drawn at its full size and scaled: the words in
+                                it are part of the picture. The box takes the ground a
+                                sandboxed frame paints, or it shows round the frame. */}
+                            <span className={cx('pointer-events-none relative block overflow-hidden border-line', large ? 'col-span-2 border-b' : 'h-[3.75rem] w-24 shrink-0 rounded-lg border', !large && !enabled && 'border-dashed')} style={{ background: palette.bg }}>
+                                <span className={large ? 'block' : 'absolute start-0 top-0 block w-64 origin-top-left rtl:origin-top-right'} style={large ? undefined : { transform: `scale(${THUMB_SCALE})` }}>
+                                    {spec.sample == null
+                                        ? <WidgetMock muted={!enabled} play={active && enabled && !reducedMotion()} reveal={reveal.widget ?? 0} />
+                                        : spec.id === 'drill'
+                                            ? <DrillMock code={spec.sample} muted={!enabled} reveal={reveal.drill ?? 0} />
+                                            : <Sample kind={spec.id} code={spec.sample} muted={!enabled} reveal={reveal[spec.id] ?? 0} large={large} room={boxWidth} />}
                                 </span>
                             </span>
+                            <span className={large ? 'min-w-0 py-row ps-gutter' : 'min-w-[7.5rem] flex-1'}>
+                                <span className="block hyphens-auto break-words text-body font-medium text-strong">{name.title}</span>
+                                <span id={`visual-kind-${spec.id}-what`} className="block">
+                                    {name.blurb && <span className="block text-help text-muted">{name.blurb}</span>}
+                                    {spec.heavy && <span className="mt-1 inline-block rounded bg-fill px-1.5 py-0.5 text-xs font-medium text-secondary">{tr("needs a capable model")}</span>}
+                                </span>
+                            </span>
+                            </span>
+                            <Switch
+                                id={`visual-kind-${spec.id}`}
+                                label={name.title}
+                                describedBy={name.blurb || spec.heavy ? `visual-kind-${spec.id}-what` : undefined}
+                                checked={enabled}
+                                disabled={!loaded}
+                                onChange={() => toggle(spec.id)}
+                                className={large ? 'me-gutter mt-row' : undefined}
+                            />
                         </label>
                     );
                 })}
-            </div>
-            {/* Unlike the cards above, this one has no picture: it is a switch
-                and four lines explaining it. So the LABEL is the sentence that
-                names it, and the explanation is ordinary prose under it — not
-                part of the control.
-
-                As one label the card would be a large tap target of which much
-                is the explanation, and a press anywhere in those words would
-                turn the override on: tapping the middle of the paragraph
-                would write `visual_tier=full`, which reads afterwards exactly
-                like a default nobody chose. A card whose
-                whole surface is the switch is right when the surface is a
-                sample you are being shown; it is wrong when the surface is the
-                reason you are being asked. */}
-            {/* Name left, switch right, like every other on/off setting on the
-                page. */}
-            <div className="mt-3 flex items-center justify-between gap-4 bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
-                <div className="min-w-0">
-                    <label htmlFor="visual-any-model" className="block cursor-pointer select-none text-sm font-medium text-slate-900 dark:text-white">
-                        {tr("Offer simulations and widgets to any model")}
-                    </label>
-                    <div id="visual-any-model-why">
-                        <SettingNote>
-                            {tr("Turn off for a small local model. Off, only a model named 14B or larger gets them, so most hosted models lose them too.")}
-                        </SettingNote>
-                    </div>
-                </div>
-                <Switch
-                    id="visual-any-model"
-                    describedBy="visual-any-model-why"
-                    checked={anyModel}
-                    disabled={!loaded}
-                    onChange={v => void toggleAnyModel(v)}
+            </ListSection>
+            <ListSection>
+                <SettingRow
                     label={tr("Offer simulations and widgets to any model")}
+                    htmlFor="visual-any-model"
+                    hint={<span id="visual-any-model-why">{tr("Turn off for a small local model. Off, only a model named 14B or larger gets them, so most hosted models lose them too.")}</span>}
+                    control={
+                        <Switch
+                            id="visual-any-model"
+                            checked={anyModel}
+                            disabled={!loaded}
+                            onChange={v => void toggleAnyModel(v)}
+                            label={tr("Offer simulations and widgets to any model")}
+                            describedBy="visual-any-model-why"
+                        />
+                    }
                 />
-            </div>
-        </>
+            </ListSection>
+        </div>
     );
 }

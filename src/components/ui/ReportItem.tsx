@@ -167,7 +167,7 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * Never inside a question's own words: there it reads as part of the
  * question. The negative margins leave it
  * one line of height whatever its button is (32px, or 44px under a finger or
- * with Settings → Accessibility → larger text and buttons), so
+ * with Settings → General → larger text and buttons), so
  * the second line already has the full width; even top and bottom margins keep
  * it centred on that line. `FLAG_FLOAT` sits beside a 24px
  * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside

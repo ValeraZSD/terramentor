@@ -7,8 +7,8 @@ import { blurbOf, type ProviderInfo } from './providers';
 export function ProviderMark({ mono, active = false, size = 'md' }: { mono: string; active?: boolean; size?: 'sm' | 'md' }) {
     const box = size === 'sm' ? 'w-8 h-8 text-xs' : 'w-10 h-10 text-sm';
     const tone = active
-        ? 'bg-accent text-white dark:text-white'
-        : 'bg-slate-100 text-slate-800 dark:bg-slate-700 dark:text-slate-100';
+        ? 'bg-accent text-on-accent'
+        : 'bg-fill text-strong';
     const Icon = mono === 'laptop' ? Laptop : mono === 'server' ? Server : null;
     return (
         <span className={cx('inline-flex shrink-0 items-center justify-center rounded-lg font-semibold tracking-tight', box, tone)} aria-hidden="true">
@@ -34,21 +34,21 @@ export default function ProviderTile({ provider, onClick }: { provider: Provider
             className={cx(
                 'group flex w-full flex-1 items-center gap-3 px-3 text-start transition-colors',
                 blurb ? 'py-2.5' : 'py-2',
-                'can-hover:hover:bg-accent/5 dark:can-hover:hover:bg-accent/10',
+                'can-hover:hover:bg-hover active:bg-fill',
                 'touch:min-h-11', FOCUS_RING, 'focus-visible:ring-inset',
             )}
         >
             <ProviderMark mono={provider.mono} size="sm" />
             <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-baseline gap-x-2 font-medium text-slate-900 dark:text-white">
+                <span className="flex flex-wrap items-baseline gap-x-2 font-medium text-strong">
                     <span>{provider.kind === 'custom' ? t(provider.name) : provider.name}</span>
                     {provider.family && (
-                        <span className="text-sm font-normal text-slate-500 dark:text-slate-400">{provider.family}</span>
+                        <span className="text-sm font-normal text-muted">{provider.family}</span>
                     )}
                 </span>
-                {blurb && <span className="mt-0.5 block text-pretty text-sm text-slate-500 dark:text-slate-400">{t(blurb)}</span>}
+                {blurb && <span className="mt-0.5 block text-pretty text-sm text-muted">{t(blurb)}</span>}
             </span>
-            <ChevronRight className="w-4 h-4 shrink-0 text-slate-400 can-hover:group-hover:text-accent-fg" aria-hidden="true" />
+            <ChevronRight className="w-4 h-4 shrink-0 text-faint can-hover:group-hover:text-accent-fg" aria-hidden="true" />
         </button>
     );
 }

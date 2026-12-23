@@ -43,8 +43,7 @@ import { useServerDown } from '../hooks/useServerDown';
 import PhoneNavBar from './PhoneNavBar';
 import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useLocation } from 'react-router-dom';
-import { parseSettingsHash } from '../utils/settingTarget';
-import { sectionOf } from './settings/sections';
+import { settingsPlaceOf } from './settings/sections';
 
 const ASSISTANT_WIDTH_KEY = 'assistant.width';
 
@@ -300,7 +299,7 @@ export default function Layout({ children }: { children: ReactNode }) {
     // bar is the mark, the page's name and the search. Settings is one of the
     // places there, so it has no arrow until one of its sections is open.
     const location = useLocation();
-    const settingsSection = view === 'settings' && sectionOf(parseSettingsHash(location.hash).tab) != null;
+    const settingsSection = view === 'settings' && settingsPlaceOf(location.hash).section != null;
     // One of the phone's places, not a page inside one: the logo's mark, and
     // room for the search as a field.
     const phoneField = isGlobalView || (view === 'settings' && !settingsSection);

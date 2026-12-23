@@ -1163,7 +1163,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const aboutYouFilled = useAboutYou(s => s.filled);
     useEffect(() => { if (open) refreshAboutYou(); }, [open]);
     const openAboutYou = useCallback(() => {
-        navigate('/settings#learning');
+        navigate('/settings#learning/learner-profile');
         if (!docked) onClose();
     }, [navigate, docked, onClose]);
 
