@@ -1202,7 +1202,7 @@ interface AppState {
      * `sendKeptAnswers` sends it once the computer answers again.
      */
     consumeFeedCard: (key: string, payload: {
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;

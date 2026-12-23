@@ -291,14 +291,18 @@ const reportedSource = feed.feedQuestionSource?.(reportedQ) ?? '';
 check('feed, a reported lesson part is not read, the topic\'s material still is',
     !!reportedSource && !reportedSource.includes(PART_MARK) && reportedSource.includes(MARK));
 // The first check runs inside the burst (generateOne): read in the source
-// that it takes its text from the same helper the re-check uses.
+// that it takes its text from the same helper the re-check uses, and that the
+// writer it hands it to (authorQuestion) gives it to every check it makes.
 const feedText = readFileSync(join(serverDir, 'feedGen.js'), 'utf8');
 const fromAt = feedText.indexOf('const verifySource =');
 const fnEnd = feedText.slice(fromAt).search(/\n(export )?(async )?function /);
 const firstCheck = fromAt < 0 ? '' : feedText.slice(fromAt, fnEnd < 0 ? undefined : fromAt + fnEnd);
+const [, author = ''] = /\nasync function authorQuestion\(([\s\S]*?)\n\}/.exec(feedText.replaceAll('\r\n', '\n')) ?? [];
+const itsChecks = author.match(/verifyQuestion\([^)]*\)/g) || [];
 check('feed, first check in the burst: its text comes from feedVerifySource, and both of its calls pass it',
     /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content, missing\.i\)/.test(feedText)
-    && (firstCheck.match(/verifyQuestion\([^)]*source: verifySource \}\)/g) || []).length === 2);
+    && /authorQuestion\(\{[\s\S]*source: verifySource, signal,/.test(firstCheck)
+    && itsChecks.length === 2 && itsChecks.every(call => call.endsWith(', { signal, source })')));
 // Drive the real re-check: a draw that holds back a stamped bank question
 // wakes the background chain, which re-checks every due question on the topic.
 const { drawFromNode } = await import(B + 'questionLog.js');

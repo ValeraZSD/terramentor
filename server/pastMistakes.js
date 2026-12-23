@@ -95,7 +95,7 @@ function feedMisses(filter, sinceIso) {
         FROM feed_items f
         JOIN live_nodes n ON n.id = f.node_id
         JOIN live_projects p ON p.id = n.project_id
-        WHERE ${filter.sql} AND f.kind = 'question' AND f.status = 'consumed' AND f.result IS NOT NULL
+        WHERE ${filter.sql} AND f.kind IN ('question', 'reask') AND f.status = 'consumed' AND f.result IS NOT NULL
           AND f.consumed_at >= ?
           AND (CASE WHEN json_valid(f.result) THEN json_extract(f.result, '$.correct') END) = 0
         ORDER BY f.consumed_at DESC LIMIT ${FEED_MISSES_READ}
