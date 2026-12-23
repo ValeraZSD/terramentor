@@ -43,7 +43,8 @@
 //           'sync': on a page Settings itself leaves out where this copy cannot
 //           connect (`sectionShown`, src/components/settings/sections.ts)
 //   unlessRefused  settings rows: where the server refuses a write to any of them,
-//           Settings leaves this row out, so it is not offered either
+//           this row is not offered. Settings leaves it out too, except the record
+//           row of a teacher that was on before (LabsPanel.tsx)
 //
 // `k()` marks a translation key for the extraction tools (tools/lib/i18nKeys.mjs);
 // it is the identity at run time. This file imports nothing, so the page bundles it.

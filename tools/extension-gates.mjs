@@ -285,6 +285,7 @@ export default {
         if (globalThis.__refusalThrows) throw new Error('refusal hook broke');
         if (key === 'theme_tint') return 'Not on this copy';
         if (globalThis.__labsRefused && key === 'labs_screen_teacher') return 'Not on this copy';
+        if (globalThis.__recordRefused && key === 'labs_screen_teacher_record') return 'Not on this copy';
         if (globalThis.__fixedModel && key === 'ai_provider' && spec != null) return 'Not on this copy';
         return null;
     },
@@ -449,7 +450,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         return LABS_ROWS.filter((id) => ids.includes(id)).length;
     };
     const labsRead = () => LABS_ROWS.filter((id) => readSettings(id).count === 1).length;
-    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, fixed, fixedList, fixedWrite, refusalThrew, threwList;
+    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, recordRefused, foundNoRecord, readNoRecord, fixed, fixedList, fixedWrite, refusalThrew, threwList;
     try {
         labsFree = await call('/api/live/history');
         foundFree = await labsFound();
@@ -465,6 +466,11 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         foundRefused = await labsFound();
         readRefused = labsRead();
         globalThis.__labsRefused = false;
+        globalThis.__recordRefused = true;
+        recordRefused = await call('/api/live/history');
+        foundNoRecord = await labsFound();
+        readNoRecord = labsRead();
+        globalThis.__recordRefused = false;
         globalThis.__refusalThrows = true;
         labsThrew = await call('/api/live/history');
         refusalThrew = await call('/api/ai/status');
@@ -472,6 +478,7 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     } finally {
         globalThis.__fixedModel = false;
         globalThis.__labsRefused = false;
+        globalThis.__recordRefused = false;
         globalThis.__refusalThrows = false;
     }
     ok('...and fixed when the module refuses the provider setting, as that write is', fixed.status === 200 && fixed.json?.modelFixed === true && fixedWrite.status === 403, `${JSON.stringify(fixed.json?.modelFixed)} ${fixedWrite.status}`);
@@ -482,9 +489,10 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,
         JSON.stringify([labsFree, labsWithFixed, labsRefused, labsThrew].map((r) => [r.status, r.json?.switchRefused])));
-    ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false, JSON.stringify([labsFree, labsRefused].map((r) => r.json?.recordRefused)));
+    ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false && recordRefused.json?.recordRefused === true && recordRefused.json?.switchRefused === false, JSON.stringify([labsFree, labsRefused, recordRefused].map((r) => r.json?.recordRefused)));
     ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
         foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
+    ok('...and only the Labs switch where the record switch alone is refused', foundNoRecord === 1 && readNoRecord === 1, JSON.stringify({ foundNoRecord, readNoRecord }));
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));
