@@ -3,7 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Check, Coffee, Layers } from 'lucide-react';
 import { api } from '../../api';
 import { useStore } from '../../store';
-import GlobalFlashcardReview from '../GlobalFlashcardReview';
+import { ReviewSession, cardCode } from '../feed/feedCards';
+import { useOnDemand } from '../onDemand';
+import { ChunkFailure } from '../RouteChunk';
 import { Button } from '../ui/Button';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
@@ -114,6 +116,8 @@ export function DayOffCard({ off, onBack, onStudy, busy }: { off: DaysOff; onBac
 export default function BreakCard({ breaks: { data, write, load } }: { breaks: ReturnType<typeof useBreaks> }) {
     const [reviewing, setReviewing] = useState(false);
     const [busy, setBusy] = useState(false);
+    // The session draws Markdown and maths: not in the app's first download.
+    const { error } = useOnDemand(cardCode, reviewing);
     const run = async (call: Parameters<typeof write>[0]) => { setBusy(true); await write(call); setBusy(false); };
     // The stream under it may hold cards this session reviewed: it is read again.
     const close = () => { setReviewing(false); load(); useStore.getState().planMoved(true).catch(() => { }); };
@@ -127,7 +131,7 @@ export default function BreakCard({ breaks: { data, write, load } }: { breaks: R
                     onMore={() => { void run(api.reviewMoreToday()); }}
                     onSpread={days => run(api.spreadReviews(days))} />
             )}
-            {reviewing && <GlobalFlashcardReview onClose={close} onComplete={close} />}
+            {reviewing && error ? <ChunkFailure error={error} /> : reviewing && <ReviewSession onClose={close} onComplete={close} />}
         </>
     );
 }
