@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
@@ -53,18 +53,34 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
     // server sends what holds before the learner has chosen.
     const [offersLines, setOffersLines] = useState(true);
 
+    const profileFocusedRef = useRef(false);
+    profileFocusedRef.current = profileFocused;
+
+    // The number being typed, and what its field held when the typing began. The
+    // settings are read again whenever the assistant changes one, and what that
+    // brings must not land on top of it.
+    const typing = useRef<{ field: string; from: string } | null>(null);
+    const field = (name: string, value: string, set: (v: string) => void, save: () => void) => ({
+        value,
+        onFocus: () => { typing.current = { field: name, from: value }; enteredWith.current = value; },
+        onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.value),
+        onBlur: () => { typing.current = null; save(); },
+    });
+
     // This tab's half of the one settings read (see settingsSnapshot.ts).
     useEffect(() => {
         if (!snapshot?.ok) return;
         const settings = snapshot.values;
-        if (settings.mastery_gate_mode && ['off', 'advisory', 'enforced'].includes(settings.mastery_gate_mode)) {
-            setGateMode(settings.mastery_gate_mode as 'off' | 'advisory' | 'enforced');
-        }
-        if (settings.mastery_threshold) setMasteryThreshold(String(Math.round(parseFloat(settings.mastery_threshold) * 100)));
-        if (settings.mastery_check_pass) setCheckPass(String(Math.round(parseFloat(settings.mastery_check_pass) * 100)));
-        if (settings.mastery_check_size) setCheckSize(String(parseInt(settings.mastery_check_size, 10)));
-        if (settings.decay_days) setDecayDays(String(parseInt(settings.decay_days, 10)));
-        if (settings.user_profile !== undefined) {
+        const mode = settings.mastery_gate_mode;
+        setGateMode(['off', 'advisory', 'enforced'].includes(mode) ? mode as 'off' | 'advisory' | 'enforced' : 'enforced');
+        const at = typing.current;
+        const arrive = (name: string, next: string) => (shown: string) => (at?.field === name && shown !== at.from ? shown : next);
+        setMasteryThreshold(arrive('mastery_threshold', String(Math.round(parseFloat(settings.mastery_threshold || '0.85') * 100))));
+        setCheckPass(arrive('mastery_check_pass', String(Math.round(parseFloat(settings.mastery_check_pass || '0.8') * 100))));
+        setCheckSize(arrive('mastery_check_size', String(parseInt(settings.mastery_check_size || '10', 10))));
+        setDecayDays(arrive('decay_days', String(parseInt(settings.decay_days || '14', 10))));
+        // Never over words being typed.
+        if (settings.user_profile !== undefined && !profileFocusedRef.current) {
             setUserProfile(settings.user_profile);
             savedProfileRef.current = settings.user_profile;
         }
@@ -192,37 +208,25 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                                 <Field label={tr("Mastery estimate to pass (%)")} hint={tr("The app keeps a running estimate of how well you know each topic from every answer you give. Reaching this proves the topic without a mastery check.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
-                                        value={masteryThreshold}
-                                        onChange={(e) => setMasteryThreshold(e.target.value)}
-                                        onFocus={() => { enteredWith.current = masteryThreshold; }}
-                                        onBlur={() => saveGateNumber('mastery_threshold', masteryThreshold)}
+                                        {...field('mastery_threshold', masteryThreshold, setMasteryThreshold, () => saveGateNumber('mastery_threshold', masteryThreshold))}
                                     />}
                                 </Field>
                                 <Field label={tr("Mastery check score to pass (%)")} hint={tr("One mastery check at this score proves the topic on the spot, whatever the estimate says.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={1} max={100}
-                                        value={checkPass}
-                                        onChange={(e) => setCheckPass(e.target.value)}
-                                        onFocus={() => { enteredWith.current = checkPass; }}
-                                        onBlur={() => saveGateNumber('mastery_check_pass', checkPass)}
+                                        {...field('mastery_check_pass', checkPass, setCheckPass, () => saveGateNumber('mastery_check_pass', checkPass))}
                                     />}
                                 </Field>
                                 <Field label={tr("Questions in a mastery check")} hint={tr("Drawn from the topic's question bank, the ones you have not been asked first. A topic with a bigger bank is asked the rest next time.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={4} max={30}
-                                        value={checkSize}
-                                        onChange={(e) => setCheckSize(e.target.value)}
-                                        onFocus={() => { enteredWith.current = checkSize; }}
-                                        onBlur={() => saveGateNumber('mastery_check_size', checkSize)}
+                                        {...field('mastery_check_size', checkSize, setCheckSize, () => saveGateNumber('mastery_check_size', checkSize))}
                                     />}
                                 </Field>
                                 <Field label={tr("Days before a proven topic fades")} hint={tr("After this long without practice, the estimate starts dropping and the feed brings the topic back as a quick recall question.")}>
                                     {(id) => <TextInput id={id}
                                         type="number" min={1} max={365}
-                                        value={decayDays}
-                                        onChange={(e) => setDecayDays(e.target.value)}
-                                        onFocus={() => { enteredWith.current = decayDays; }}
-                                        onBlur={() => saveGateNumber('decay_days', decayDays)}
+                                        {...field('decay_days', decayDays, setDecayDays, () => saveGateNumber('decay_days', decayDays))}
                                     />}
                                 </Field>
                             </div>

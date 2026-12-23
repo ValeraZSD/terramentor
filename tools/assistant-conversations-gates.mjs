@@ -157,7 +157,7 @@ async function ask(message, { conversationId, context } = {}) {
     requests.length = 0;
     const res = await fetch(`${base}/api/ai/assistant/stream`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ message, conversationId, context, timeZone: 'UTC' }),
+        body: JSON.stringify({ message, conversationId, context, untyped: [], timeZone: 'UTC' }),
     });
     const text = await res.text();
     const frames = text.split('\n').filter(l => l.startsWith('data: ')).map(l => { try { return JSON.parse(l.slice(6)); } catch { return {}; } });

@@ -225,7 +225,7 @@ export const SETTINGS_INDEX = [
     { id: 'advanced-search', page: 'web', group: k("Answering with the web"), label: k("Advanced search"), within: 'web-answers',
         words: k("own search engine, search server"), terms: ['SearXNG'], keys: ['searxng_url'] },
     { id: 'search-links', page: 'web', group: k("Search links"), label: k("Search links"),
-        words: k("search engines, look up a word, add a search site"), terms: ['Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
+        words: k("search engines, look up a word, add a search site"), terms: ['Google', 'Wikipedia', 'YouTube', 'DuckDuckGo', 'arXiv', 'Wolfram MathWorld'] },
 
     // ---- Devices & security ---------------------------------------------------
     { id: 'connect-phone', page: 'devices', group: k("Other devices"), label: k("Connect a phone"),

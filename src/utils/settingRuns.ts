@@ -58,6 +58,15 @@ export function patchRow(turn: string, key: SettingKey, patch: SettingRow): void
     save(turn, { ...run, [key]: { ...run[key], ...patch } });
 }
 
+/** Once no write from a block is on its way: a settings read before that would answer with the old value. */
+export function runsSettled(): Promise<void> {
+    const busy = () => [...runs.values()].some(run => Object.values(run).some(row => row.busy));
+    return new Promise(done => {
+        if (!busy()) return done();
+        const stop = subscribeRuns(() => { if (!busy()) { stop(); done(); } });
+    });
+}
+
 /** For `useSyncExternalStore`: a run is replaced, never edited, so its identity is its version. */
 export function subscribeRuns(heard: () => void): () => void {
     listeners.add(heard);
