@@ -203,10 +203,14 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     const remember = () => setPast(p => [...p.slice(-99), shapes]);
     const undo = () => {
-        const was = past[past.length - 1];
-        if (!was) return;
-        setPast(past.slice(0, -1));
-        setShapes(withNamesOf(was, shapes));
+        // A drag given up halfway (a second finger, a corner that became a new box) left a step that changes nothing.
+        const drawn = (all: Cover[]) => JSON.stringify(all.map(s => ({ ...s, name: undefined })));
+        const now = drawn(shapes);
+        let at = past.length - 1;
+        while (at >= 0 && drawn(past[at]) === now) at--;
+        setPast(past.slice(0, Math.max(0, at)));
+        if (at < 0) return;
+        setShapes(withNamesOf(past[at], shapes));
         setChosen(null);
     };
     const left = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);

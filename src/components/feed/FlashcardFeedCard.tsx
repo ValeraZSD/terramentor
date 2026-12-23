@@ -50,13 +50,13 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const feedHeader = useStore(s => s.feedHeader);
     const updateFeedStats = useStore(s => s.updateFeedStats);
     const requeueFeedCard = useStore(s => s.requeueFeedCard);
-    const [flipped, setFlipped] = useState(false);
+    const [turned, setTurned] = useState(false);
     const faceRef = useRef<HTMLDivElement>(null);
     // A click turns the card only when it was a tap: the end of a selection
     // drag on the answer (to Explain a word of it, or copy it) is a click too,
     // and so is a press that only lets such a selection go.
-    const plateTap = useTapGuard(useCallback(() => setFlipped(f => !f), []), false, true);
-    const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${flipped}`);
+    const plateTap = useTapGuard(useCallback(() => setTurned(f => !f), []), false, true);
+    const confirmRate = useConfirmPress<ReviewRating>(`${card.key}:${turned}`);
     const [saving, setSaving] = useState(false);
     const [ratedWith, setRatedWith] = useState<ReviewRating | null>(null);
     const [editing, setEditing] = useState(false);
@@ -94,6 +94,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const release = useCallback(() => unmarkFeedCardDone(card.key), [unmarkFeedCardDone, card.key]);
     const { aside, setAside } = useSetAside(ref, card.key, holds, release);
     const { done, locked } = feedCardLock({ feedDone, rated: ratedWith !== null, holds, deleted, setAsideHere: aside });
+    // A rated card the feed mounts again shows its answer: there is no turning it any more.
+    const flipped = turned || (locked && !holds && !deleted);
 
     // The flip takes away the Reveal button that held focus, so focus moves to
     // the ratings, and back to Reveal answer when the card is turned back from
@@ -231,14 +233,17 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             onEdit={() => setEditing(true)} hideKey={!flipped} inStream />
                     </span>
                     {card.requeuedAt
-                        ? t("Again — second look")
+                        ? t("Back for another look")
                         : card.isNew ? t("New card — first look") : t("Review")}
                 </>
             )}
             badge={card.requeuedAt ? (
-                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">
-                    {t("Relearning")}
-                </span>
+                // A new card on its first steps comes back after Good too: only a card that was forgotten is relearned.
+                fc.state === 3 ? (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300">{t("Relearning")}</span>
+                ) : (
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("In learning")}</span>
+                )
             ) : card.isNew ? (
                 <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-accent/10 text-accent-fg">{t("New")}</span>
             ) : undefined}
@@ -283,7 +288,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             covers={fc.covers}
                             flipped={flipped}
                             media={media}
-                            autoPlay={flipped}
+                            autoPlay={turned}
                             sayQuestion
                             size="feed"
                         />
@@ -297,7 +302,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             {!locked && (
                 <div data-rating-row className="relative mt-3">
                 {!flipped && (
-                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setFlipped(true)}
+                    <Button ref={revealRef} variant="neutral" size="lg" block onClick={() => setTurned(true)}
                         className="absolute inset-0 z-10 h-full">
                         {t("Reveal answer")}
                     </Button>
