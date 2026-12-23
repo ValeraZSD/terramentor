@@ -24,6 +24,7 @@ import ProgressBar from './ui/ProgressBar';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
 import { CompactCard } from './projects/CompactCard';
+import { useCourseDownload } from './projects/download';
 import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
 import { countsInCards } from '../utils/projectShape';
@@ -191,6 +192,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // The options menu is a `MenuPopover`, portalled to the body for the same
     // reason the dialogs are (see `Modal`).
     const menuBtnRef = useRef<HTMLButtonElement>(null);
+    const download = useCourseDownload(project, { menuRef: menuBtnRef, close: () => setShowMenu(false), bar: true });
 
     const menu = (
         <>
@@ -216,6 +218,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <MenuItem onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
                     {t("Export")}
                 </MenuItem>
+                {!unwritten && download.item}
                 {/* Nothing to plan before its topics are written. */}
                 {!unwritten && (
                     <MenuItem onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
@@ -263,7 +266,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     );
 
     // Over the bar: what the course holds and how much of it is done, or,
-    // while its topics are written, that.
+    // while its topics are written or it is downloaded, that.
     const meta = building ? (
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-accent-fg">
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}
@@ -272,7 +275,7 @@ export default function ProjectCard({ project }: { project: Project }) {
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300">
             <CircleAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {t("Its topics could not be written.")}
         </span>
-    ) : isGenerating ? (
+    ) : download.row ? download.row : isGenerating ? (
         // A run writing more of it in phases: said where "Writing the
         // topics…" is said, and it opens that run. In the footer it was a third
         // control beside the bar and Study, squeezing the bar to a stub.
@@ -295,6 +298,7 @@ export default function ProjectCard({ project }: { project: Project }) {
             <span className="flex flex-wrap -ms-4">
                 <span className="whitespace-nowrap ps-4">{isDeck ? cardsMet : t("{{done}} / {{total}} topics", { count: topics, done: num(project.completed_topic_count || 0), total: num(topics) })}</span>
                 {alsoHasCards && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{cardsMet}</span>}
+                {download.mark && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{download.mark}</span>}
             </span>
         </span>
     );
@@ -337,11 +341,13 @@ export default function ProjectCard({ project }: { project: Project }) {
         // they sat under it, a line higher than beside a two-line name.
         <div>
             <div className="mb-2 flex text-sm text-slate-500 dark:text-slate-400">{meta}</div>
+            {/* Under "Downloading" the bar and its number are the download's: a
+                course at 37% under the words read as a download at 37%. */}
             <div className="flex items-center gap-3">
-                <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
+                <ProgressBar decorative value={download.percent ?? progress} max={100} size="sm" tone={download.percent === null && progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
                 {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
                     otherwise ended one card's bar a digit later than the next. */}
-                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
+                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(download.percent ?? progress) })}</span>
                 {/* Outlined, not filled: one filled button per card in the course's
                     colour made a grid of many loud hues whose colour said nothing
                     (a red one read as danger, navy as disabled). The colour stays

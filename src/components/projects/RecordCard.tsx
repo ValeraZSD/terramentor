@@ -15,6 +15,7 @@ import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { dayLabel } from '../../utils/locale';
 import { CompactCard } from './CompactCard';
+import { useCourseDownload } from './download';
 import { SOURCE_ICON, madeFrom, sourceOf } from './madeFrom';
 
 export function RecordCard({ project, onChanged }: { project: Project; onChanged?: () => void }) {
@@ -27,6 +28,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
     const showConfirm = useStore(s => s.showConfirm);
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLButtonElement>(null);
+    const download = useCourseDownload(project, { menuRef, close: () => setMenuOpen(false) });
 
     const from = madeFrom(project);
     const source = sourceOf(project);
@@ -76,7 +78,12 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
                 <KindIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span dir="auto" className="truncate" title={what}>{what}</span>
             </span>
-            <span className="truncate">{when}</span>
+            {download.row ?? (
+                <span className="flex flex-wrap gap-x-3 min-w-0">
+                    <span className="truncate">{when}</span>
+                    {download.mark}
+                </span>
+            )}
         </span>
     );
 
@@ -102,6 +109,7 @@ export function RecordCard({ project, onChanged }: { project: Project; onChanged
                 {source?.url && (
                     <MenuItem icon={<ExternalLink className="w-4 h-4" />} href={source.url} onSelect={() => setMenuOpen(false)}>{t("Open the source")}</MenuItem>
                 )}
+                {download.item}
                 <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
                 {!archived && restore}
                 {archived

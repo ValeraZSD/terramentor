@@ -41,8 +41,12 @@ export function chromium(asked) {
  *   {reply}        the server has it, and its reply arrives once that promise resolves
  *   {piece, of}    the reply arrives in so many pieces, each once what piece(0), piece(1)... returned has resolved
  *   {status, type, body, headers?, after?}   something else answers, after so many ms or once that promise resolves
+ *
+ * `alias`: the page is opened under this name, which is not the computer's own,
+ * and the server is told nothing of it: to it any other name is another
+ * device's, which has to sign in first.
  */
-export async function gateway(appPort, own = () => false) {
+export async function gateway(appPort, own = () => false, alias = null) {
     const g = { rule: () => 'pass', log: [], url: '' };
     const serve = (req, res) => {
         const path = new URL(req.url, 'http://x').pathname;
@@ -64,7 +68,7 @@ export async function gateway(appPort, own = () => false) {
                 return res.end(how.body ?? '{"error":"not now"}');
             }
             seen.reached = true;
-            const on = request({ host: '127.0.0.1', port: appPort, method: req.method, path: req.url, headers: req.headers }, (reply) => {
+            const on = request({ host: '127.0.0.1', port: appPort, method: req.method, path: req.url, headers: alias ? asOwn(req.headers) : req.headers }, (reply) => {
                 const parts = [];
                 reply.on('data', (c) => parts.push(c));
                 reply.on('end', async () => {
@@ -95,6 +99,7 @@ export async function gateway(appPort, own = () => false) {
             on.end(Buffer.concat(chunks));
         });
     };
+    const asOwn = (headers) => ({ ...headers, host: `127.0.0.1:${port}`, ...(headers.origin && { origin: `http://127.0.0.1:${port}` }) });
     let server = null;
     /** The computer is there again, at the same address. */
     g.open = async (port) => { server = createServer(serve); return listen(server, port); };
@@ -102,7 +107,7 @@ export async function gateway(appPort, own = () => false) {
     g.close = () => { server.closeAllConnections(); server.close(); };
     const port = await g.open();
     g.back = () => g.open(port);
-    g.url = `http://127.0.0.1:${port}`;
+    g.url = `http://${alias ?? '127.0.0.1'}:${port}`;
     /** Every send of one answer. */
     g.sendsOf = (id) => g.log.filter((r) => r.id === id);
     return g;

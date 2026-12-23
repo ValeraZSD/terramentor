@@ -14,15 +14,15 @@ const FLAGS = ['--headless=new', '--no-first-run', '--no-default-browser-check',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--lang=en-US', '--edge-skip-compat-layer-relaunch',
     '--remote-debugging-port=0'];
 
-/** Start `exe` on `profile`, a folder of the caller's. */
-export async function startTabs(exe, profile) {
+/** Start `exe` on `profile`, a folder of the caller's, with these flags beside its own. */
+export async function startTabs(exe, profile, more = []) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
     // A Linux CI runner refuses Chromium's own process sandbox.
     const flags = process.platform === 'linux' && process.env.CI ? ['--no-sandbox', ...FLAGS] : FLAGS;
     // Edge started with this variable starts itself again without it, and the process here would end at once.
     const { __COMPAT_LAYER: _, ...env } = process.env;
-    const proc = spawn(exe, [...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
+    const proc = spawn(exe, [...flags, ...more, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
     const exited = new Promise((r) => proc.once('exit', r));
     let gone = null;
     proc.once('error', (err) => { gone = err; });

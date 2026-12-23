@@ -1239,11 +1239,13 @@ const onScreen = {
         return !!it;
     },
 };
-/** The built app on a device of its own: a browser that can be killed. */
-async function realPhone(c, name) {
-    const g = await gateway(appPort);
+/** The built app on a device of its own: a browser that can be killed. `away`: it knows the computer by a name, as a phone does. */
+async function realPhone(c, name, away) {
+    const g = await gateway(appPort, undefined, away && 'computer.tailnet.ts.net');
+    // A phone gets there by https, without which the browser gives it no service worker.
+    const flags = away ? ['--host-resolver-rules=MAP *.ts.net 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${g.url}`, '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable'] : [];
     const profile = join(scratch, name);
-    let on = await startTabs(exe, profile);
+    let on = await startTabs(exe, profile, flags);
     c.atEnd(async () => { await on.close(); g.close(); });
     const p = { g, tab: await on.open(`${g.url}/`) };
     const before = [];
@@ -1253,7 +1255,7 @@ async function realPhone(c, name) {
     p.coldStart = async (path, words) => {
         await on.kill();
         before.push(...p.tab.errors);
-        on = await startTabs(exe, profile);
+        on = await startTabs(exe, profile, flags);
         p.tab = await on.open('about:blank');
         const from = Date.now();
         void p.tab.go(g.url + path).catch(() => { });
@@ -1268,6 +1270,219 @@ async function realPhone(c, name) {
     };
     return p;
 }
+
+/** The cards of the list of courses, as they are looked at and pressed. Each runs in the page. */
+const onCard = {
+    /** What its rows say, and which has the focus. */
+    read: (name) => {
+        const card = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]')?.innerText === name);
+        const row = card?.querySelector('[data-row="download"]');
+        return card && {
+            row: row?.innerText.replace(/\s+/g, ' ').trim() ?? null,
+            percent: row && (/([0-9]+)%/.exec(card.innerText)?.[1] ?? null),
+            buttons: [...row?.querySelectorAll('button') ?? []].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()),
+            mark: !!card.querySelector('[data-downloaded]'), counts: !!card.querySelector('[data-row="counts"]'), high: Math.round(card.getBoundingClientRect().height),
+            focus: document.activeElement?.getAttribute('aria-label') ?? document.activeElement?.innerText ?? null,
+        };
+    },
+    /** Open its menu: the items in it. */
+    menu: async (name) => {
+        const card = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]')?.innerText === name);
+        const button = card.querySelector('[aria-haspopup="menu"]');
+        button.focus();
+        button.click();
+        for (let i = 0; i < 50 && !document.querySelector('[role="menu"]'); i++) await new Promise((ok) => setTimeout(ok, 20));
+        return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].map((e) => e.innerText.trim());
+    },
+    /** Let an open menu go. */
+    shut: async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); for (let i = 0; i < 50 && document.querySelector('[role="menu"]'); i++) await new Promise((ok) => setTimeout(ok, 20)); return !document.querySelector('[role="menu"]'); },
+    /** Press what is in its download row. */
+    press: (name, words) => {
+        const card = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]')?.innerText === name);
+        const button = [...card.querySelectorAll('[data-row="download"] button')].find((b) => (b.getAttribute('aria-label') ?? b.innerText).includes(words));
+        button?.focus();
+        button?.click();
+        return !!button;
+    },
+    toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
+};
+const MENU = '[role="menu"]';
+
+scenario('a course is downloaded from its card', async (c) => {
+    const one = bigCourse(), two = bigCourse(), done = bigCourse();
+    db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(done.id);
+    // Of the first nothing is missing without the computer: its one topic has a lesson.
+    insert('feed_items', { node_id: one.node, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
+    const p = await realPhone(c, 'card', true);
+    const { g } = p;
+    const card = (d) => p.tab.run(onCard.read, d.name);
+    const menu = (d) => p.tab.run(onCard.menu, d.name);
+    const go = async (path, d) => {
+        await p.tab.go(g.url + path);
+        if (!await until(() => card(d), 20_000)) throw new Error(`${d.name} is not on ${path}: ${await p.tab.run(() => location.href + ' ' + document.body.innerText.slice(0, 500))}`);
+    };
+    const sees = (d, what, ms = 15_000) => until(async () => { const now = await card(d); return now && what(now); }, ms);
+    const toast = (words, ms = 10_000) => until(() => p.tab.run(onCard.toasts).then((all) => all.includes(words)), ms);
+    let rest = later();
+    c.atEnd(() => rest.open());
+    const HALF = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+
+    await go('/projects', one);
+    await until(() => p.tab.run(() => !!navigator.serviceWorker.controller));
+    const before = await card(one);
+    c.check('at rest a card says nothing of it', before.row === null && !before.mark && before.counts, before);
+    const items = await menu(one);
+    c.check('its menu offers it, after the export', items.indexOf('Download') === items.indexOf('Export') + 1 && !items.includes('Remove download'), items);
+    g.rule = HALF;
+    await p.press('Download', MENU);
+    c.check('it says how far it is, where its counts were', await sees(one, (x) => x.row === 'Downloading' && !x.counts), await card(one));
+    await sees(one, (x) => Number(x.percent) > 55);
+    const half = await card(one);
+    c.check('…with one button', same([half.row, half.buttons], ['Downloading', [`Stop: ${one.name}`]]), half);
+    c.check('…and the card is as high as before', half.high === before.high, [before.high, half.high]);
+    const meanwhile = await menu(one);
+    await p.tab.run(onCard.shut);
+    c.check('its menu offers neither meanwhile', !meanwhile.some((x) => /ownload/.test(x)), meanwhile);
+
+    await menu(two);
+    await p.press('Download', MENU);
+    c.check('another one waits for its turn', await sees(two, (x) => x.row === 'Waiting its turn' && x.percent === '0' && same(x.buttons, [`Stop: ${two.name}`])), await card(two));
+    await p.tab.run(onCard.press, two.name, 'Stop');
+    c.check('…and is stopped while it waits', await sees(two, (x) => x.row === null && x.counts && !x.mark), await card(two));
+
+    await p.tab.run(onCard.press, one.name, 'Stop');
+    c.check('stopped: the card is as it was, and the focus is on its menu', await sees(one, (x) => x.row === null && x.counts && !x.mark && x.focus === 'Course options'), await card(one));
+    await menu(one);
+    await p.press('Download', MENU);
+    await sees(one, (x) => Number(x.percent) > 55);
+    rest.open();
+    c.check('asked for again: it is downloaded, and says so in a word', await sees(one, (x) => x.row === null && x.mark && x.counts, 30_000), await card(one));
+    c.check('…with no message: the card says it', !(await p.tab.run(onCard.toasts)).includes('is downloaded'), await p.tab.run(onCard.toasts));
+    const named = await p.tab.run(() => JSON.parse(localStorage.getItem('terramentor.courseNames') ?? '{}').all?.map((x) => x.name) ?? []);
+    c.check('…and the others are known by name from now on, without the computer too', [one, two, done].every((d) => named.includes(d.name)), named.length);
+    const held = await menu(one);
+    c.check('its menu offers to remove it now, in the same place', held.indexOf('Remove download') === held.indexOf('Export') + 1 && !held.includes('Download'), held);
+
+    await p.press('Remove download', MENU);
+    c.check('that is asked first, with what it means', await saysThere(p, 'Remove this download?') && await saysThere(p, 'stays on your computer'), await dialogText(p));
+    await p.press('Cancel', DIALOG);
+    c.check('…no: it stays', await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]'))) && (await card(one)).mark, await card(one));
+    await menu(one);
+    await p.press('Remove download', MENU);
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    c.check('…yes: it is gone, and that is said', await sees(one, (x) => !x.mark && x.counts) && await toast('Download removed'), [await card(one), await p.tab.run(onCard.toasts)]);
+
+    // What stood in the way.
+    g.rule = NO_COPY;
+    await menu(one);
+    await p.press('Download', MENU);
+    c.check('it does not arrive: the card says so, with one thing to do', await sees(one, (x) => x.row?.startsWith('Could not download it.') && same(x.buttons, ['Try again']), 30_000), await card(one));
+    g.rule = UP;
+    await p.tab.run(onCard.press, one.name, 'Try again');
+    c.check('…tried again: it is here', await sees(one, (x) => x.mark, 30_000), await card(one));
+    await p.tab.run(() => { const put = IDBObjectStore.prototype.put; globalThis.room = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
+    await menu(two);
+    await p.press('Download', MENU);
+    c.check('no room: what to do about it', await sees(two, (x) => x.row?.startsWith('Not enough space on this device. Remove a download or free some space.') && same(x.buttons, ['Try again']), 30_000), await card(two));
+    await p.tab.run(() => { globalThis.room(); });
+    g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
+    await p.tab.run(onCard.press, two.name, 'Try again');
+    c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Update the app on this device first.') && same(x.buttons, ['Reload']), 30_000), await card(two));
+    g.rule = UP;
+    await menu(two);
+    await p.press('Download', MENU);
+    c.check('downloaded, and a part of it still needs the computer: that is said', await sees(two, (x) => x.mark && x.row === null, 30_000) && await toast(`“${two.name}” is downloaded`), [await card(two), await p.tab.run(onCard.toasts)]);
+
+    // Away from the card.
+    rest = later();
+    g.rule = HALF;
+    await go('/projects?show=finished', done);
+    await menu(done);
+    await p.press('Download', MENU);
+    await sees(done, (x) => Number(x.percent) > 20);
+    const record = await card(done);
+    c.check('a finished course has it too, in place of when it ended', /^Downloading [0-9]+%$/.test(record.row) && same(record.buttons, [`Stop: ${done.name}`]), record);
+    await p.press('Today');
+    c.check('fixture: the list is left', await until(async () => !await card(done)));
+    rest.open();
+    c.check('it goes on when the list is left, and its end is said there', await toast(`“${done.name}” is downloaded`, 30_000), await p.tab.run(onCard.toasts));
+    await go('/projects?show=finished', done);
+    c.check('…and the card says it afterwards', await sees(done, (x) => x.mark && x.row === null), await card(done));
+    const wrong = p.errors();
+    c.check('no error in the page', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a course is downloaded, when it is not that simple', async (c) => {
+    const one = bigCourse(), two = bigCourse();
+    const p = await realPhone(c, 'card-2', true);
+    const { g } = p;
+    const card = (d) => p.tab.run(onCard.read, d.name);
+    const menu = (d) => p.tab.run(onCard.menu, d.name);
+    const sees = (d, what, ms = 20_000) => until(async () => { const now = await card(d); return now && what(now); }, ms);
+    const toast = (words, ms = 15_000) => until(() => p.tab.run(onCard.toasts).then((all) => all.includes(words)), ms);
+    const offers = async (d) => { const all = await menu(d); await p.tab.run(onCard.shut); return all.includes('Download'); };
+    await p.tab.go(`${g.url}/projects`);
+    await until(() => card(one), 20_000);
+    await until(() => p.tab.run(() => !!navigator.serviceWorker.controller));
+
+    // In a tab of Safari.
+    await p.tab.run(() => { Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1' }); });
+    const asked = () => g.log.filter((r) => isCopy(r)).length;
+    await menu(one);
+    await p.press('Download', MENU);
+    c.check('a tab on an iPhone: the Home Screen is said first', await saysThere(p, 'First, add it to the Home Screen') && await saysThere(p, 'Tap Share'), await dialogText(p));
+    await p.press('Not now', DIALOG);
+    await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
+    await sleep(500);
+    c.check('…not now: nothing is asked of the computer', asked() === 0 && (await card(one)).row === null, [asked(), await card(one)]);
+    const rest = later();
+    c.atEnd(() => rest.open());
+    g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    await menu(one);
+    await p.press('Download', MENU);
+    await saysThere(p, 'First, add it to the Home Screen');
+    await p.press('Download here anyway', DIALOG);
+    c.check('…here anyway: it is on its way', await sees(one, (x) => x.row === 'Downloading'), await card(one));
+    await p.tab.run(() => { delete navigator.userAgent; });
+
+    // The computer goes, with nobody at the list.
+    await p.press('Today');
+    await until(async () => !await card(one));
+    g.close();
+    const cut = await toast(`“${one.name}” was not downloaded.`);
+    const said = await p.tab.run(onCard.toasts);
+    c.check('it fails with the list left: that is said, with the way to try again', cut && said.includes('Try again'), said);
+    await p.press('Courses');
+    await sees(one, (x) => x.counts);
+    c.check('while the computer cannot be reached no download is offered', await until(async () => !await offers(two)), await menu(two));
+    await p.tab.run(onCard.shut);
+    await g.back();
+    g.rule = UP;
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…and it is again when it can', await until(() => offers(two), 20_000));
+    await menu(one);
+    await p.press('Download', MENU);
+    c.check('here now', await sees(one, (x) => x.mark, 30_000), await card(one));
+
+    // The disk says no.
+    await p.tab.run(() => { const all = IDBObjectStore.prototype.delete; globalThis.free = () => { IDBObjectStore.prototype.delete = all; }; IDBObjectStore.prototype.delete = function () { throw new DOMException('no', 'UnknownError'); }; });
+    await menu(one);
+    await p.press('Remove download', MENU);
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    c.check('it could not be removed: that is said, and it is still here', await toast('Could not remove it') && (await card(one)).mark, [await p.tab.run(onCard.toasts), await card(one)]);
+    await p.tab.run(() => { globalThis.free(); });
+});
+
+scenario('the app on the computer itself', async (c) => {
+    const mine = bigCourse();
+    const p = await realPhone(c, 'here');
+    await p.tab.go(`${p.g.url}/projects`);
+    await until(() => p.tab.run(onCard.read, mine.name), 20_000);
+    const items = await p.tab.run(onCard.menu, mine.name);
+    c.check('nothing to download there: every course is here', items.includes('Export') && !items.some((x) => /ownload/.test(x)), items);
+});
 
 scenario('the app, from a cold start with the computer off', async (c) => {
     const mine = await imported(), other = await imported();
