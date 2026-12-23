@@ -64,7 +64,7 @@ preloadOpeningRoute(window.location.pathname);
 /** Deliberately blank rather than a spinner: a chunk off the local disk arrives
  *  in a few milliseconds, and a spinner that flashes for one frame reads as the
  *  app stuttering. The header and rail are already painted around it. */
-const RouteFallback = () => <div className="h-full" aria-busy="true" />;
+const RouteFallback = () => <div className="h-full" aria-busy="true" data-code-loading />;
 
 /** A course's Timeline and Calendar tabs are gone; an old link or bookmark to
  *  either opens that course's Dashboard, with the same topic open if it named one. */

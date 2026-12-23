@@ -7,7 +7,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from '../store';
 import { api } from '../api';
-import { installedEditionOf } from '../utils/projectFiles';
+import { importNoRoom, installedEditionOf } from '../utils/projectFiles';
+import { fileNotice } from '../utils/serverText';
 
 export function useCourseFileImport() {
     const { t } = useTranslation();
@@ -67,17 +68,19 @@ export function useCourseFileImport() {
             // ended up with, so none of them may be silent.
             const warnings = newProject.warnings || [];
             const libraryNotes = warnings.join('\n');
+            const noRoom = importNoRoom(newProject);
             if (newProject.library) {
                 // A whole-library .studyvault: the project opened is the first of
                 // them, and the notes say which others did not come.
                 addToast(newProject.failed?.length ? 'info' : 'success', t("{{count}} courses imported", { count: newProject.imported?.length ?? 1 }), libraryNotes || undefined);
+                if (noRoom) addToast('error', ...noRoom);
             } else if (warnings.length) {
                 addToast('info', t("Imported \"{{name}}\" with {{count}} notes", { name: newProject.name, count: warnings.length }), libraryNotes);
             } else {
                 addToast('success', t("Course \"{{name}}\" imported successfully!", { name: newProject.name }));
             }
         } catch (e: any) {
-            addToast('error', t("Import failed"), e.message);
+            addToast('error', ...fileNotice(t("Import failed"), e));
         } finally {
             setImporting(false);
         }

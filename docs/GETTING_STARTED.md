@@ -28,7 +28,7 @@ lessons, more slowly. For most people a hosted model is the quicker start.
 
 A new library opens on two or three short steps, and then on **New course**:
 
-1. **Language and theme.** Later, Settings → General → Appearance → *Background* puts a pattern
+1. **Language and theme.** Later, Settings → General → *Background pattern or photo* puts a pattern
    behind the pages, a design of your own made from shapes (*Your design*), or a photo of your
    own (*Your photo*). In the desktop app this step also offers **Start when I sign in**, off
    unless you tick it. On Windows the app then runs in the background from sign-in, so your phone
