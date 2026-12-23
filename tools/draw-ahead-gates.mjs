@@ -335,7 +335,7 @@ const visualAuthorSrc = readFileSync(new URL('../server/visualAuthor.js', import
 check('source: briefsIn parses with remark-parse, remark-gfm and remark-math, as the card does', visualAuthorSrc.includes('unified().use(remarkParse).use(remarkGfm).use(remarkMath)'));
 // The card first unwraps a visual fence the model wrapped in another fence;
 // this check runs the same repair before it renders.
-check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(readable);'));
+check('source: the card still unwraps a wrapped visual fence before it parses (this check does the same)', markdownSrc.includes('const unwrapped = unwrapWrappedVisualFences(numbered);'));
 // …then fixes math typography and gives <timeline> and <details> blank lines
 // of their own, in this order, on what it unwrapped (a lesson is no
 // side-by-side answer, so `compared.body` is `unwrapped` there).

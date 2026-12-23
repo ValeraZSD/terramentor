@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ExternalLink, Loader2 } from 'lucide-react';
 import Modal from './Modal';
 import { Button, ButtonLink } from './ui/Button';
+import ScrollShade from './ui/ScrollShade';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
@@ -92,7 +93,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     const { t } = useTranslation();
     const [loaded, setLoaded] = useState<{ of: Citation; passage: OpenedPassage | null } | null>(null);
     const [attempt, setAttempt] = useState(0);
-    const scroller = useRef<HTMLDivElement>(null);
+    const body = useRef<HTMLDivElement>(null);
     const current = loaded && loaded.of === citation ? loaded : null;
     const passage = current?.passage ?? null;
     const doc = passage && passage.status !== 'missing' ? passage : null;
@@ -109,10 +110,11 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
     // Opened at the words, before the first paint shows the top of the text.
     // The text takes the focus, so the arrow keys move it from there.
     useLayoutEffect(() => {
-        if (!passage || !scroller.current) return;
-        const at = scroller.current.querySelector<HTMLElement>('[data-passage]');
-        scrollIntoViewWithin(at, { boundary: scroller.current, block: passage.status === 'part' ? 'start' : 'center', padding: 16 });
-        scroller.current.focus({ preventScroll: true });
+        const scroller = body.current?.parentElement;
+        if (!passage || !scroller) return;
+        const at = scroller.querySelector<HTMLElement>('[data-passage]');
+        scrollIntoViewWithin(at, { boundary: scroller, block: passage.status === 'part' ? 'start' : 'center', padding: 16 });
+        scroller.focus({ preventScroll: true });
     }, [passage]);
 
     const text = citation?.text ?? '';
@@ -163,8 +165,9 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
                 )}
             </div>
             {!fill ? (quoted && <div className="mt-4"><Quote>{text}</Quote></div>) : (
-                <div ref={scroller} tabIndex={0} role="region" aria-label={name}
-                    className={cx('min-h-0 flex-1 overflow-auto px-6 py-4', FOCUS_RING, 'focus-visible:ring-inset')}>
+                <ScrollShade tabIndex={0} role="region" aria-label={name} frameClassName="flex min-h-0 flex-1 flex-col"
+                    className={cx('min-h-0 flex-1 px-6 py-4', FOCUS_RING, 'focus-visible:ring-inset')}>
+                    <div ref={body}>
                     {!current ? (
                         <div className="flex items-center gap-2 text-sm text-muted">
                             <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> {t("Loading…")}
@@ -181,7 +184,8 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
                                 partTo={doc.status === 'part' ? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0)) : null} />
                         </>
                     )}
-                </div>
+                    </div>
+                </ScrollShade>
             )}
         </Modal>
     );

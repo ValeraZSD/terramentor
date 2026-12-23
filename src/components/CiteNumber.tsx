@@ -39,10 +39,10 @@ export default function CiteNumber({ index }: { index: number }) {
         <span className="select-none whitespace-nowrap" data-cite="" data-read-skip="">
             {'\u2060'}
             {plan ? (
-                <a className={shape} href={plan.href} target="_blank" rel="noopener noreferrer"
+                <a data-cite-number="" className={shape} href={plan.href} target="_blank" rel="noopener noreferrer"
                     aria-label={t("Source {{n}}: open the page", { n })}>{n}</a>
             ) : (
-                <button type="button" className={shape} onClick={() => cites.open(index)}
+                <button type="button" data-cite-number="" className={shape} onClick={() => cites.open(index)}
                     aria-label={t("Source {{n}}: show the passage", { n })}>{n}</button>
             )}
         </span>
