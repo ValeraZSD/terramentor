@@ -39,7 +39,10 @@
 //                             and asked each time: one withdrawn stops working
 //                             and the server's own code takes its place.
 //   settingRefusal(spec, key) a keyed refusal (clientError.js `k`) for a write
-//                             through PUT /api/settings/:key, or null.
+//                             through PUT /api/settings/:key, or null. A
+//                             refused row does not sync either: a connected
+//                             computer neither writes nor removes it here, and
+//                             it goes down to none (`settingTravels`).
 //   serverControls            false: the update and desktop controls are not
 //                             offered (GET /api/updates `controls`). It hides
 //                             them only; refusing their writes is the
@@ -96,7 +99,7 @@
 import path from 'node:path';
 import express from 'express';
 import { pathToFileURL } from 'node:url';
-import { settingSpec } from './settingsSchema.js';
+import { SETTING_SCOPES, settingScope, settingSpec } from './settingsSchema.js';
 
 /** Every hook and the type its value must have. */
 const HOOK_TYPES = Object.freeze({
@@ -138,6 +141,25 @@ export function modelFixed() {
         console.error('[extension] settingRefusal threw:', err?.message || err);
         return false;
     }
+}
+
+/**
+ * Whether the settings row `key` travels between copies of the library: one of
+ * the library's own that this deployment does not keep to itself. A hook that
+ * throws fails the sync request, as it fails a write: the round is tried again.
+ * @param {string} key
+ */
+export function settingTravels(key) {
+    return settingScope(key) === 'library' && !loaded.settingRefusal?.(settingSpec(key), key);
+}
+
+/**
+ * The library settings this deployment keeps to itself, named for a computer
+ * that syncs with it: that computer keeps its own values of them.
+ * (A course's own setting goes with its course.)
+ */
+export function settingsKept() {
+    return SETTING_SCOPES.library.filter(key => settingScope(key) === 'library' && !settingTravels(key));
 }
 
 /**

@@ -41,7 +41,8 @@
 // No database import: the gates and a server both hand in their connection.
 
 import { GONE_LINE, NEW_LINE } from './syncTables.js';
-import { PROJECT_SETTING_PREFIXES, settingScope } from './settingsSchema.js';
+import { PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { deviceId, quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks } from './syncFiles.js';
 import {
@@ -305,6 +306,9 @@ function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
     if (LATER_REASONS.includes(a.reason) || latePart) { tally.held++; return; }
     if (!stillSent(ctx, local, wire, sent)) return;
     clearLine(db, local);
+    // A setting the master keeps to itself: this computer goes on with its own
+    // value, and there is nothing to send again or to list as kept.
+    if (wire.t === 'settings' && a.reason === 'unknown_column') return;
     if (local.grp !== NEW_LINE) {
         cached(db, `INSERT INTO sync_changes (tbl, row_key, grp, base, changed_at) VALUES (?, ?, '${NEW_LINE}', NULL, ?)
             ON CONFLICT (tbl, row_key, grp) DO NOTHING`).run(wire.t, wire.k, local.changed_at);
@@ -430,6 +434,8 @@ function applyInbox(ctx, now, fault) {
         const unfolded = unfoldedTopics(db);
 
         const upsert = (e) => {
+            // A setting that stays on this computer is not the master's to write.
+            if (e.tbl === 'settings' && !settingTravels(e.row_key)) return true;
             const rev = revOf(db, e.tbl, e.row_key);
             if (rev != null && rev > e.seq) return true;
             // The master's estimate waits in the inbox while this copy has answers there it has not seen.
@@ -493,7 +499,7 @@ function applyInbox(ctx, now, fault) {
             // The gravestone stays in the inbox meanwhile.
             if (groups && [...groups].some(g => g !== GONE_LINE)) { e.putOff = true; return; }
             // A setting that stays on this computer is never the master's to remove.
-            if (e.tbl === 'settings' && settingScope(e.row_key) !== 'library') return;
+            if (e.tbl === 'settings' && !settingTravels(e.row_key)) return;
             if (present(db, e.tbl, e.row_key)) removeWithCare(e);
             else cached(db,'DELETE FROM sync_rows WHERE tbl = ? AND row_key = ?').run(e.tbl, e.row_key);
         };
@@ -557,13 +563,17 @@ export function queueUnknownRows(db, { at = isoOf(Date.now()) } = {}) {
     return queued;
 }
 
-/** Travelling rows the inbox does not hold: they are not in the library coming down. */
-function removeAllButInbox(db) {
+/**
+ * Travelling rows the inbox does not hold: they are not in the library coming
+ * down. The settings the master said it keeps to itself (`settingsKept`) stay:
+ * it sends no value for them.
+ */
+function removeAllButInbox(db, settingsKept) {
     for (const t of [...WIRE_TABLES].reverse()) {
         const wanted = `SELECT row_key FROM sync_inbox WHERE tbl = '${t}' AND body IS NOT NULL`;
         if (t !== 'settings') { cached(db, `DELETE FROM "${t}" WHERE uuid IS NULL OR uuid NOT IN (${wanted})`).run(); continue; }
         for (const { key: k } of cached(db, `SELECT key FROM settings WHERE key NOT IN (${wanted})`).all()) {
-            if (settingScope(k) === 'library') removeHere(db, 'settings', k);
+            if (settingTravels(k) && !settingsKept.includes(k)) removeHere(db, 'settings', k);
         }
     }
 }
@@ -602,7 +612,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         db.transaction(() => {
             quietly(db, () => {
                 cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
-                removeAllButInbox(db);
+                removeAllButInbox(db, Array.isArray(hello.settingsKept) ? hello.settingsKept : []);
                 out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
                 setFirstCopy(db, 'down-files');
                 setMeta(db, 'last_round_at', isoOf(now));
