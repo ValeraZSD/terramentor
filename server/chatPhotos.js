@@ -212,7 +212,7 @@ export function photosGuide({ kept = [], tool = false, web = false, mark = false
             : 'find_photos finds the photos the learner\'s courses keep. Web search is off, so no archive on the internet is searched.');
     }
     lines.push(`${PLACE_RULE} Only a number from this turn's list, only a photo that shows what the learner asked about, at most ${PHOTOS_PER_ANSWER} in one answer. Never describe the details of a photo you were not shown as if you had seen them; when no photo shows the thing, say so.`);
-    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo before you answer, whatever the photo is said to show, and show that photo: an answer in words alone does not show them. When the part is not there, the look reports that. For any other question, no marks.');
+    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo before you answer, and show that photo: an answer in words alone does not show them. Call it also when the name or description of the photo does not mention the part, or seems to rule it out (a nest on a photo of a bird): those words never list all a photo shows, so only the look can tell. "This photo" is the first one listed above, unless the learner sent one. For any other question, no marks. The numbers are for you: to the learner say "this photo".');
     return lines.join('\n');
 }
 
