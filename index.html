@@ -32,10 +32,10 @@
          screen. Its rules are here, not in the app's stylesheet, which the build
          puts below the drawing (tools/vite-plugin-start-screen.mjs) so that
          neither waits for it. A tab's first open eases from the empty tab's
-         colour to the page's (`data-opening`, set by theme-boot.js), after a
-         moment on the first, or a slow first drawing takes its first steps; the mark
-         comes in after half a second, so a quick open shows none, and leaves as
-         the app comes in (src/utils/screenSwap.ts). -->
+         colour to the page's (`data-opening`, set by theme-boot.js); it holds the
+         first for a moment, so a slow first drawing does not use up the start of
+         the ease. The mark comes in after half a second, so a quick open shows
+         none, and leaves before the app comes in (src/utils/screenSwap.ts). -->
     <style>
         html { background-color: rgb(var(--c-slate-100, 244 244 244)); }
         html.dark { background-color: rgb(var(--c-slate-900, 23 23 23)); }

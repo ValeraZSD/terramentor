@@ -527,7 +527,7 @@ console.log('\n--- the app is wired to it ---');
         && /\[data-first-screen="leaving"\] #root \{\s*animation: [^;]* backwards;/.test(css)
         && /@keyframes first-screen-in \{\s*from \{ opacity: 0\.01; \}/.test(css));
     check('a first open keeps the tab\'s colour for a moment, so a slow first drawing does not skip into the ease',
-        /html\[data-opening\] \{[^}]*animation: page-in [\d.]+s \.\d+s [\w-]+ backwards;/.test(src('index.html')));
+        /html\[data-opening\] \{[^}]*animation: page-in [\d.]+s \.[1-9]\d*s [\w-]+ backwards;/.test(src('index.html')));
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}: ${pass} passed, ${fail} failed`);
