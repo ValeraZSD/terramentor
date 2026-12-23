@@ -7,7 +7,7 @@ import multer from 'multer';
 import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
 import { findLabels } from '../labelFinder.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
-import { checkedCredit, findPictures, foundFile } from '../pictureSources.js';
+import { checkedCredit, findPictures, foundFile, foundLabels } from '../pictureSources.js';
 import { getProjectLanguage } from '../language.js';
 import db from '../database.js';
 import { routeTable } from './routeTable.js';
@@ -23,6 +23,12 @@ const upload = multer({
     defParamCharset: 'utf8',
     limits: { fileSize: COVER_PICTURE_BYTES, files: 1, fields: 1, fieldSize: 512 * 1024 },
 });
+
+/** Why no labels came, with the finder's `reason` for a program to read. */
+const noLabels = (res, err) => {
+    const status = err.status ?? 500;
+    res.status(status).json({ ...errorBody(err, status), ...(err.reason ? { reason: err.reason } : {}) });
+};
 
 /** The picture and what is drawn on it, in one request: a picture is kept only with its cards. */
 const handleUpload = (req, res, next) =>
@@ -59,11 +65,7 @@ app.post('/api/covered-pictures/labels', handleUpload, async (req, res) => {
     res.on('close', () => gone.abort());
     try {
         res.json(await findLabels(req.file.buffer, { signal: gone.signal }));
-    } catch (err) {
-        if (gone.signal.aborted) return;
-        const status = err.status ?? 500;
-        res.status(status).json({ ...errorBody(err, status), ...(err.reason ? { reason: err.reason } : {}) });
-    }
+    } catch (err) { if (!gone.signal.aborted) noLabels(res, err); }
 });
 
 /** Pictures for the learner's own words, from the archives in server/pictureSources.js. */
@@ -73,8 +75,7 @@ app.post('/api/covered-pictures/find', async (req, res) => {
     try {
         const node = Number(req.body?.nodeId);
         const course = Number.isSafeInteger(node) ? topicStmt().get(node)?.project_id : null;
-        const pictures = await findPictures(req.body?.words, { language: getProjectLanguage(course)?.code ?? 'en', signal: gone.signal });
-        res.json({ pictures });
+        res.json(await findPictures(req.body?.words, { language: getProjectLanguage(course)?.code ?? 'en', nodeId: course ? node : null, signal: gone.signal }));
     } catch (err) { if (!gone.signal.aborted) sendError(res, err); }
 });
 
@@ -86,6 +87,17 @@ app.get('/api/covered-pictures/found/:id', async (req, res) => {
         res.set({ 'Content-Type': file.type.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=3600' });
         res.end(file.buf);
     } catch (err) { sendError(res, err); }
+});
+
+/** The labels of a found picture, for the list to count and the editor to offer. */
+app.get('/api/covered-pictures/found/:id/labels', async (req, res) => {
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        const labels = await foundLabels(req.params.id, { signal: gone.signal });
+        if (labels) res.json({ labels });
+        else if (!gone.signal.aborted) res.status(404).json(keyed('Search for this picture again.'));
+    } catch (err) { if (!gone.signal.aborted) noLabels(res, err); }
 });
 
 app.get('/api/covered-pictures/:cardId', (req, res) => {

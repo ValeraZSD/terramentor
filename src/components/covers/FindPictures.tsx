@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Check, ImageOff, Loader2, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type FoundPicture } from '../../api';
+import type { FoundLabel } from '../../utils/covers';
 import { failureText } from '../../utils/failureText';
 import { Button } from '../ui/Button';
 import { Field, TextInput } from '../ui/Field';
@@ -15,12 +16,17 @@ export interface PictureSearch {
     pictures: FoundPicture[];
     /** The chosen ones' ids, in the order they were chosen. */
     picked: string[];
+    /** The labels on each picture, once they are looked for; null where that failed. */
+    labels: Record<string, FoundLabel[] | null>;
+    /** What the archive was asked, and whether a model put the words that way. */
+    asked?: { searches: string[]; written: boolean };
 }
 
 /**
  * Pictures from an archive for the learner's own words. A press on a result
  * chooses it and another press lets it go: a topic often needs several.
- * Nothing is searched for before Search is pressed.
+ * Nothing is searched for before Search is pressed. Each picture says how many
+ * labels it has, found on this machine: one without any has nothing to cover.
  */
 export default function FindPictures({ nodeId, search, onSearch }: {
     nodeId: number;
@@ -32,6 +38,21 @@ export default function FindPictures({ nodeId, search, onSearch }: {
     useEffect(() => () => asked.current?.abort(), []);
     const looking = search.state === 'looking';
 
+    // One picture's labels at a time, in the order the pictures appear: the finder does one at a time
+    // anyway, and a dozen waiting requests would hold up the pictures themselves.
+    const counting = useRef<{ stop: AbortController; last: Promise<void> } | null>(null);
+    useEffect(() => () => { counting.current?.stop.abort(); counting.current = null; }, []);
+    const count = (id: string) => {
+        if (id in search.labels) return;
+        const run = counting.current ??= { stop: new AbortController(), last: Promise.resolve() };
+        run.last = run.last.then(async () => {
+            if (run.stop.signal.aborted) return;
+            const labels = await api.foundLabels(id, run.stop.signal).catch(() => null);
+            if (!run.stop.signal.aborted) onSearch(was => ({ ...was, labels: { ...was.labels, [id]: labels } }));
+        });
+    };
+    const uncounted = search.pictures.some(p => !(p.id in search.labels));
+
     const look = async (e: FormEvent) => {
         e.preventDefault();
         const words = search.words.trim();
@@ -39,10 +60,12 @@ export default function FindPictures({ nodeId, search, onSearch }: {
         asked.current?.abort();
         const mine = new AbortController();
         asked.current = mine;
-        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [] }));
+        counting.current?.stop.abort();
+        counting.current = null;
+        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [], labels: {}, asked: undefined }));
         try {
-            const { pictures } = await api.findPictures(nodeId, words, mine.signal);
-            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures }));
+            const { pictures, ...how } = await api.findPictures(nodeId, words, mine.signal);
+            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures, asked: how }));
         } catch (err) {
             if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'failed', problem: failureText(err, '') || t("Could not reach the picture archive.") }));
         }
@@ -54,7 +77,7 @@ export default function FindPictures({ nodeId, search, onSearch }: {
     return (
         <section className="space-y-4">
             <form onSubmit={e => void look(e)}>
-                <Field label={t("Or find one")} hint={t("Searches Wikimedia Commons, where every picture is free to use. English words find the most.")}>
+                <Field label={t("Or find one")} hint={t("Searches Wikimedia Commons, where every picture is free to use.")}>
                     {id => (
                         <div className="flex gap-2">
                             <TextInput
@@ -78,14 +101,23 @@ export default function FindPictures({ nodeId, search, onSearch }: {
                 </p>
             )}
             {search.state === 'failed' && <p role="alert" className="text-body text-danger">{search.problem}</p>}
+            {search.state === 'done' && search.asked && (
+                <p className="text-help text-muted" dir="auto">
+                    {t("Searched for {{words}}.", { words: search.asked.searches.map(s => `“${s}”`).join(', ') })}
+                    {!search.asked.written && <> {t("English words find the most.")}</>}
+                </p>
+            )}
             {search.state === 'done' && !search.pictures.length && (
                 <p role="status" className="text-body text-secondary">{t("No picture found. Try fewer words, or other ones.")}</p>
             )}
             {search.pictures.length > 0 && (
                 <>
-                <p className="text-body text-secondary">{t("Choose one or more to cover.")}</p>
+                <p className="flex flex-wrap items-center gap-x-3 text-body text-secondary">
+                    {t("Choose one or more to cover.")}
+                    {uncounted && <span className="flex items-center gap-1.5 text-help text-muted"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />{t("Counting the labels…")}</span>}
+                </p>
                 <ul className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(max(9.5rem, 22%), 1fr))' }} aria-label={t("Pictures found")}>
-                    {search.pictures.map(p => <Tile key={p.id} picture={p} chosen={search.picked.includes(p.id)} onPress={() => toggle(p.id)} />)}
+                    {search.pictures.map(p => <Tile key={p.id} picture={p} labels={search.labels[p.id]?.length} chosen={search.picked.includes(p.id)} onPress={() => toggle(p.id)} onSeen={shown => (shown ? count(p.id) : onSearch(was => ({ ...was, labels: { ...was.labels, [p.id]: null } })))} />)}
                 </ul>
                 </>
             )}
@@ -93,7 +125,15 @@ export default function FindPictures({ nodeId, search, onSearch }: {
     );
 }
 
-function Tile({ picture, chosen, onPress }: { picture: FoundPicture; chosen: boolean; onPress: () => void }) {
+function Tile({ picture, labels, chosen, onPress, onSeen }: {
+    picture: FoundPicture;
+    /** How many labels it has; undefined until they are counted. */
+    labels: number | undefined;
+    chosen: boolean;
+    onPress: () => void;
+    /** The picture is on the screen, or cannot be shown. */
+    onSeen: (shown: boolean) => void;
+}) {
     const { t } = useTranslation();
     const [state, setState] = useState<'loading' | 'shown' | 'failed'>('loading');
     const credit = [picture.credit.author, picture.credit.licence].filter(Boolean).join(' · ');
@@ -121,8 +161,8 @@ function Tile({ picture, chosen, onPress }: { picture: FoundPicture; chosen: boo
                                 src={api.foundPictureUrl(picture.id)}
                                 alt=""
                                 draggable={false}
-                                onLoad={() => setState('shown')}
-                                onError={() => setState('failed')}
+                                onLoad={() => { setState('shown'); onSeen(true); }}
+                                onError={() => { setState('failed'); onSeen(false); }}
                                 className={cx('absolute inset-0 h-full w-full object-contain p-1', state === 'loading' && 'opacity-0')}
                             />
                         </>
@@ -133,7 +173,11 @@ function Tile({ picture, chosen, onPress }: { picture: FoundPicture; chosen: boo
                 </span>
                 <span className="mt-1.5 line-clamp-2 text-help text-strong [overflow-wrap:anywhere]" dir="auto">{picture.name}</span>
             </button>
-            <p id={creditId} dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
+            <div id={creditId}>
+                {/* Its line is there from the start, so the pictures below do not move when the count comes. */}
+                <p className="min-h-[1lh] text-help font-medium text-secondary">{labels === undefined ? null : labels ? t("{{count}} labels", { count: labels }) : t("No names to cover")}</p>
+                <p dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
+            </div>
         </li>
     );
 }

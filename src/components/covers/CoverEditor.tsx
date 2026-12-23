@@ -64,7 +64,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [set, setSet] = useState<CoverSet | null>(null);
     const [loadError, setLoadError] = useState<unknown>(null);
     const [picture, setPicture] = useState<NewPicture | null>(null);
-    const [search, setSearch] = useState<PictureSearch>(() => ({ words: `${topicTitle} diagram`.trim(), state: 'idle', pictures: [], picked: [] }));
+    const [search, setSearch] = useState<PictureSearch>(() => ({ words: topicTitle, state: 'idle', pictures: [], picked: [], labels: {} }));
     /** The found pictures to cover, and the one on screen. */
     const [queue, setQueue] = useState<FoundPicture[]>([]);
     const [at, setAt] = useState(0);
@@ -103,17 +103,26 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     useEffect(() => { void load(); }, [load]);
     useEffect(() => () => { if (picture) URL.revokeObjectURL(picture.src); }, [picture]);
 
+    const found = queue[at] as FoundPicture | undefined;
+    // Read when a picture opens: the search has counted its labels by then, or not.
+    const lookedAt = useRef(found);
+    lookedAt.current = found;
+    const countedLabels = useRef(search.labels);
+    countedLabels.current = search.labels;
+
     // The labels of a new picture, to be covered with a press. Without them (none on it, or this copy of the
     // app cannot find any) the picture is covered by hand, so a failure says nothing.
     useEffect(() => {
         setLabels(null);
         if (!picture) return;
         const gone = new AbortController();
-        api.findLabels(picture, gone.signal).then(setLabels, () => { if (!gone.signal.aborted) setLabels([]); });
+        const which = lookedAt.current;
+        const counted = which && countedLabels.current[which.id];
+        if (counted) { setLabels(counted); return; }
+        (which ? api.foundLabels(which.id, gone.signal) : api.findLabels(picture, gone.signal)).then(setLabels, () => { if (!gone.signal.aborted) setLabels([]); });
         return () => gone.abort();
     }, [picture]);
 
-    const found = queue[at];
     const more = at + 1 < queue.length;
     const open = useCallback(async (which: FoundPicture, still: () => boolean) => {
         setOpenError(null);

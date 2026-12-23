@@ -23,7 +23,9 @@
 //      picture's edge, an outline goes with its box, one picture is one row;
 //   8. a picture found in an archive (server/pictureSources.js, the archive
 //      stubbed): one of each drawing, its file through this server, its credit
-//      on every card, and no card from a picture whose licence is not free.
+//      on every card, and no card from a picture whose licence is not free;
+//   9. the words in any language become searches the archive answers when a
+//      model is connected (stubbed), and are searched for as they are without one.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -387,7 +389,9 @@ section('a picture found in the archive');
     const find = (words) => call('POST', '/api/covered-pictures/find', { nodeId: sectionNode, words });
     const hits = await find('heart "labels" -x');
     same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
-    ok('only the archive was asked, once', asked.length === 1 && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x '), asked);
+    const searched = () => asked.map(a => new URL(a).searchParams.get('gsrsearch')?.replace(/ filetype:.*/, '') ?? null);
+    same('only the archive was asked, once, for words that name a kind of picture', searched(), ['heart labels x']);
+    same('…and what it was asked is said', [hits.body?.searches, hits.body?.written], [['heart labels x'], false]);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
     const file = await fetch(`${base}/api/covered-pictures/found/${first?.id}`);
@@ -409,8 +413,16 @@ section('a picture found in the archive');
     answer = () => ({ query: { pages: [page(1, 'Heart model in Spanish.png'), page(2, 'Heart unlabeled.png'), page(3, 'Heart parts.png'), page(4, 'Heart beat.gif'), page(5, 'Spanish heart drawing-ru.png')] } });
     same('labels nobody here can read, and pictures without any, come last', (await find('heart')).body?.pictures?.map(p => p.name), ['Heart parts', 'Heart model in Spanish', 'Spanish heart drawing-ru', 'Heart unlabeled', 'Heart beat']);
     same('…unless the learner asked for them', (await find('unlabeled heart in Spanish')).body?.pictures?.map(p => p.name)[1], 'Heart unlabeled');
+    answer = () => ({ query: { pages: ['Volcano hummingbird.jpg', 'Volcano structure.png', 'Volcano diagram.jpg'].map((n, i) => page(i + 1, n)) } });
+    same('a photo that only shares the word comes after the drawings', (await find('volcano')).body?.pictures?.map(p => p.name), ['Volcano structure', 'Volcano diagram', 'Volcano hummingbird']);
+    same('…and not when a photo was asked for', (await find('volcano photo')).body?.pictures?.map(p => p.name)[0], 'Volcano hummingbird');
     const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
     const tooBusy = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    asked.length = 0;
+    const [one1, two, three, four] = ['Heart.png', 'Heart valves.png', 'Heart old.png', 'Valentine.png'].map((n, i) => page(i + 1, n));
+    answer = () => ({ query: { pages: /diagram/.test(searched().at(-1)) ? [one1, two] : [{ ...three, index: 1 }, { ...one1, index: 2 }, { ...four, index: 3 }] } });
+    same('a bare thing is searched for with "diagram" first, then as typed, the two answers in turn and no file twice',
+        [(await find('heart')).body?.pictures?.map(p => p.name), searched()], [['Heart', 'Heart old', 'Heart valves', 'Valentine'], ['heart diagram', 'heart']]);
     asked.length = 0;
     answer = byLookup([page(1, 'Heart diagram.png')], tooBusy);
     same('a search too busy to answer finds files by the start of their name', [(await find('The heart diagram')).body?.pictures?.map(p => p.name), asked.length, new URL(asked[1]).searchParams.get('gpssearch')], [['Heart diagram'], 2, 'heart diagram']);
@@ -421,13 +433,57 @@ section('a picture found in the archive');
 
     same('no words is said plainly', (await find('  ')).status, 400);
     answer = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    asked.length = 0;
     const busy = await find('heart');
     ok('a busy archive says to try again', busy.status === 503 && /busy/.test(busy.body?.error), busy);
     setPhotoFetchForTest(async () => { throw new Error('offline'); });
     const off = await find('heart');
     ok('no connection is said as such', off.status === 502 && /Could not reach/.test(off.body?.error), off);
+    // ── A connected model writes the searches ──
+    const { readSearches, PICTURE_SEARCH } = await import(`${B}pictureSearches.js`);
+    same('a model\'s searches are read as short plain phrases, each once, three at most',
+        readSearches('```json\n{"searches": ["human heart  diagram", "Human Heart Diagram", "https://evil.example/x", "", 7, "a b c d e f g h i j", "heart valves", "heart walls", "heart cells"]}\n```'),
+        ['human heart diagram', 'heart valves', 'heart walls']);
+    same('…and anything else as none', ['no', '{"searches": "heart"}', '{}', ''].map(readSearches), [[], [], [], []]);
+    let reply = '{"searches": ["human heart diagram", "heart valves diagram"]}', prompts = [], hold = false;
+    const model = createServer((req, res) => {
+        let text = '';
+        req.on('data', d => { text += d; }).on('end', () => {
+            if (!req.url.endsWith('/chat/completions')) { res.writeHead(404).end('{}'); return; }
+            prompts.push(JSON.parse(text).messages);
+            if (hold) return;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ model: 'stub', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: reply } }] }));
+        });
+    });
+    await new Promise(r => model.listen(0, '127.0.0.1', r));
+    const setting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    for (const [k, v] of Object.entries({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_base_url: `http://127.0.0.1:${model.address().port}/v1`, ai_openai_model: 'stub', ai_model: 'stub' })) setting.run(k, v);
+    setPhotoFetchForTest(async (url) => {
+        asked.push(String(url));
+        return new Response(JSON.stringify(answer()), { headers: { 'content-type': 'application/json' } });
+    });
+    asked.length = 0;
+    answer = () => ({ query: { pages: [page(1, 'Heart.png')] } });
+    const viaModel = await find('Het hart');
+    same('words in another language are searched for in the archive\'s', [viaModel.body?.searches, viaModel.body?.written, searched()], [['human heart diagram', 'heart valves diagram'], true, ['human heart diagram', 'heart valves diagram']]);
+    const told = JSON.stringify(prompts[0] ?? '');
+    ok('the model is told the words and where they stand in the course', prompts.length === 1 && told.includes('Het hart') && told.includes(one('SELECT title FROM nodes WHERE id = ?', sectionNode).title), told.slice(-400));
+    asked.length = 0;
+    reply = 'I cannot help with that.';
+    same('an answer that is no list of searches leaves the learner\'s own words', [(await find('Het hart')).body?.written, searched()], [false, ['Het hart diagram', 'Het hart']]);
+    asked.length = 0;
+    hold = true;
+    PICTURE_SEARCH.limitMs = 200;
+    const slow = await find('Het hart');
+    same('…and so does a model that takes too long', [slow.status, slow.body?.written, searched()], [200, false, ['Het hart diagram', 'Het hart']]);
+    setting.run('ai_enabled', 'false');
+    model.closeAllConnections();
+    model.close();
+
     forgetFound();
     same('a picture no longer known asks for a new search', (await call('GET', `/api/covered-pictures/found/${first?.id}`)).status, 404);
+    same('…and so do its labels', (await call('GET', `/api/covered-pictures/found/${first?.id}/labels`)).status, 404);
     setPhotoFetchForTest(null);
 }
 

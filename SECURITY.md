@@ -1320,14 +1320,19 @@ Cards can hide the parts of a picture and ask for them. The picture is your own 
 look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
 
 - **Only when you press Search.** The field starts with the topic's title; nothing is sent before
-  the press. No model writes the words or picks the picture.
+  the press. The searches made are shown over the results.
+- **With a model connected, it words the search** (`server/pictureSearches.js`). Your words and the
+  course, section and topic titles go to the model you connected, which answers with up to three
+  short English searches. Without one, or when it does not answer in 20 seconds, your own words are
+  searched for, once with "diagram" behind them. No model picks a picture.
 - **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
   "Photos for topics learned by sight": the same code, through `server/netSafety.js`. When the
   archive's search is too busy to answer, the start of a file's name is looked up instead at the
   same address, and the search is asked again only when that finds nothing. The pictures shown,
   at most 12, are fetched one at a time without the pause a course's photos keep.
-- **What it sends.** The words in the field, with the archive's search operators taken out, at
-  most 120 characters, and your IP, as a browser would.
+- **What it sends.** Those searches, with the archive's search operators taken out, at most 120
+  characters each, and your IP, as a browser would. The labels on each picture are counted on
+  this computer.
 - **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
   itself. One you make cards of is stored in the library with its author, licence and source page,
   each checked again when the cards are saved: a picture that is not free, or names no author where

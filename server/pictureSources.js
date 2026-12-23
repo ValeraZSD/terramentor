@@ -3,7 +3,7 @@
 // One interface, so a second archive is one more entry in `SOURCES` and nothing
 // else changes: the routes, the page and the credit line know only this file.
 //
-//   { id, name, host, search(words, ask), download(candidate, ask) }
+//   { id, name, host, search(phrases, ask), download(candidate, ask) }
 //
 // `search` answers candidates that are already allowed here: a free licence,
 // an author where the licence asks for one, a page to link to. A source that
@@ -11,8 +11,9 @@
 //
 // ## What leaves this computer
 //
-// The words in the search field, when the learner presses Search, and the
-// addresses of the pictures that came back. Nothing is asked for on its own.
+// The words in the search field, when the learner presses Search, or the short
+// English searches a connected model wrote for them (server/pictureSearches.js),
+// and the addresses of the pictures that came back. Nothing is asked for on its own.
 //
 // ## What is kept
 //
@@ -26,21 +27,37 @@ import { downloadPhoto, licenceLink, searchCommons } from './topicPhotos.js';
 import { FREE_PHOTO_LICENCE, NOT_FREE } from './curriculumSchema.js';
 import { pictureCredit } from './pictureCovers.js';
 import { statusError } from './clientError.js';
+import { writePictureSearches } from './pictureSearches.js';
+import { findLabels } from './labelFinder.js';
 
 /**
- * Commons for a learner's words. Its full search is often too busy to answer,
- * its title lookup hardly ever is: the lookup answers then, and the full search
- * is asked again only when no file's name starts with the words.
+ * Commons for a few searches, its answers in turn: the best of each first. Its
+ * full search is often too busy to answer, its title lookup hardly ever is: the
+ * lookup answers then, and the full search is asked again only when nothing at
+ * all was found.
  */
-async function searchTitlesToo(words, ask) {
+async function searchTitlesToo(phrases, ask) {
     const many = { ...ask, results: 20, shown: 20 };
-    try {
-        return await searchCommons(words, { ...many, patient: false });
-    } catch (err) {
-        if (err?.name !== 'ArchiveBusy') throw err;
+    const lists = [];
+    let refused = null;
+    for (const phrase of phrases) {
+        try {
+            lists.push(await searchCommons(phrase, { ...many, patient: false }));
+        } catch (err) {
+            if (err?.name !== 'ArchiveBusy') throw err;
+            refused ??= phrase;
+            lists.push(await searchCommons(titleWords(phrase), { ...many, titles: true }));
+        }
     }
-    const named = await searchCommons(titleWords(words), { ...many, titles: true });
-    return named.length ? named : searchCommons(words, many);
+    const all = inTurn(lists);
+    return all.length || !refused ? all : searchCommons(refused, many);
+}
+
+/** The first of each list, then the second of each; a file met twice stays where it was met first. */
+function inTurn(lists) {
+    const seen = new Set();
+    return Array.from({ length: Math.max(0, ...lists.map(l => l.length)) }, (_, i) => lists.flatMap(l => l[i] ?? [])).flat()
+        .filter(c => !seen.has(c.title) && seen.add(c.title));
 }
 
 const commons = {
@@ -86,6 +103,12 @@ export function searchWords(raw) {
 /** The words a file's name would start with: "The heart diagram" to "heart diagram". */
 const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
 
+/** Words that already say what kind of picture is meant. */
+const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
+
+/** What is searched for without a model: the words, and first the words with "diagram" when they name only a thing. */
+export const plainSearches = (words) => (PICTURE_WORD.test(words) ? [words] : [`${words} diagram`, words]);
+
 /** Languages by their English names and codes, as file names give them. */
 const LANGUAGES = new Map(('ar az be bg bn bs ca cs cy da de el en eo es et eu fa fi fr ga gl gu he hi hr hu hy id is it ja ka kk km kn ko '
     + 'ku la lt lv mk ml mn mr ms nb ne nl nn no pa pl ps pt ro ru si sk sl sq sr sv sw ta te th tl tr uk ur uz vi zh').split(' ')
@@ -107,8 +130,8 @@ export function languageOf(title) {
 /**
  * The search's order, with the pictures of less use after the others: one that
  * says it has no labels has nothing to cover, one that moves cannot be covered,
- * and one labelled in a language that is neither the course's nor English cannot
- * be read. A word the learner typed counts against no picture.
+ * one labelled in a language that is neither the course's nor English cannot be
+ * read, and a JPEG whose name says no kind of drawing is mostly a photo. A word the learner typed counts against no picture.
  */
 export function usefulFirst(list, words, language = 'en') {
     const typed = new Set(words.toLowerCase().split(/\s+/));
@@ -117,7 +140,8 @@ export function usefulFirst(list, words, language = 'en') {
         const said = base.split(/[^\p{L}]+/u).find(w => LANGUAGES.has(w) && !typed.has(w));
         const inLang = lang ?? (said ? LANGUAGES.get(said) : null);
         const bare = /\b(unlabell?ed|blank|no labels?|(without|no) (labels?|text)|textless)\b|\(clean\)/.test(base) && !/\b(unlabell?ed|blank|without|textless)\b/i.test(words);
-        return (bare || /\.gif$/i.test(c.title) ? 2 : 0) + (inLang && inLang !== language && inLang !== 'en' ? 1 : 0);
+        const photo = /\.jpe?g$/i.test(c.title) && !PICTURE_WORD.test(base) && !/\b(photo\w*|pictures?|paintings?)\b/i.test(words);
+        return (bare || /\.gif$/i.test(c.title) ? 2 : 0) + (inLang && inLang !== language && inLang !== 'en' ? 1 : 0) + (photo ? 1 : 0);
     };
     return list.map((c, i) => ({ c, i, less: less(c) })).sort((a, b) => a.less - b.less || a.i - b.i).map(x => x.c);
 }
@@ -164,23 +188,30 @@ const settle = (err) => {
     throw archiveError(502, 'Could not reach the picture archive.');
 };
 
-/** Pictures for the learner's words, from every source, best first. Throws a sentence to show. */
-export async function findPictures(raw, { language = 'en', signal } = {}) {
+/**
+ * Pictures for the learner's words, from every source, best first: `pictures`,
+ * the `searches` made for them, and `written`, whether a model wrote those.
+ * Throws a sentence to show.
+ */
+export async function findPictures(raw, { language = 'en', nodeId = null, signal } = {}) {
     const words = searchWords(raw);
     if (!words) throw statusError(400, 'Type what the picture should show.');
     sweep();
-    const lists = await Promise.allSettled(SOURCES.map(s => s.search(words, ask(signal)).then(list => list.map(c => ({ ...c, from: s })))));
+    const written = (await writePictureSearches(words, { nodeId, signal })).map(searchWords).filter(Boolean);
+    const searches = written.length ? written : plainSearches(words);
+    const lists = await Promise.allSettled(SOURCES.map(s => s.search(searches, ask(signal)).then(list => list.map(c => ({ ...c, from: s })))));
     const good = lists.filter(l => l.status === 'fulfilled').flatMap(l => l.value);
     if (!good.length) {
         const failed = lists.find(l => l.status === 'rejected');
         if (failed) settle(failed.reason);
     }
-    return usefulFirst(oneOfEach(good, language), words, language).slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
+    const pictures = usefulFirst(oneOfEach(good, language), `${words} ${searches.join(' ')}`, language).slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
         const id = randomUUID();
-        const f = { candidate, source: from, file: null, at: Date.now(), pending: null };
+        const f = { candidate, source: from, file: null, at: Date.now(), pending: null, labels: null };
         found.set(id, f);
         return shown(id, f, language);
     });
+    return { pictures, searches, written: written.length > 0 };
 }
 
 /** A found picture's file, asked for once however many wait for it; null when it is no longer known here. */
@@ -194,6 +225,15 @@ export async function foundFile(id, { signal } = {}) {
         try { return await f.pending; } catch (err) { if (signal?.aborted) return null; settle(err); }
     }
     return f.file;
+}
+
+/** The labels of a found picture (server/labelFinder.js), looked for once; null when it is no longer known here. */
+export async function foundLabels(id, { signal } = {}) {
+    const file = await foundFile(id, { signal });
+    const f = found.get(String(id));
+    if (!file || !f) return null;
+    f.labels ??= (await findLabels(file.buf, { signal })).labels;
+    return f.labels;
 }
 
 /**

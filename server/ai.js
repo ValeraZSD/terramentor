@@ -4867,6 +4867,25 @@ ${titles.map(t => `- ${t}`).join('\n')}
 
 Write the search words.`
     }),
+    // The searches that find labelled pictures of a topic in an English-language
+    // archive (server/pictureSearches.js). The learner's words may be in any
+    // language; the course and topic only settle what they mean.
+    picture_searches: ({ words, topic = '', section = '', course = '' }) => ({
+        system: `You write searches for Wikimedia Commons, an archive whose files have English names and descriptions. A learner wants diagrams, maps or drawings WITH LABELS on them, to cover each label and recall it. They typed a few words in any language; the course, section and topic only tell you what the words mean.
+
+CRITICAL: Output ONLY a JSON object: {"searches": ["...", "..."]}
+
+Rules:
+1. 1 to 3 searches, the most useful first, each 2 to 5 plain English words, the way a file there is named: "human heart diagram", "plant cell structure", "map of the provinces of the Netherlands", "four-stroke engine diagram".
+2. The first search is the thing the learner named, translated to English, as exactly as they named it. When they typed a name, a species, a place, a kind of picture or a style, keep it.
+3. A second and a third only when another picture shows other labelled parts of the same thing ("heart valves diagram", "electrical conduction system of the heart"). Never the same search in other words, never a neighbouring subject.
+4. When the words can mean more than one thing, choose what fits the course.
+5. No quotes, no operators, no words like "labeled", "free", "high resolution" or "Wikimedia".`,
+        user: `The learner typed: "${words}"
+${[course && `Course: "${course}"`, section && `Section: "${section}"`, topic && `Topic: "${topic}"`].filter(Boolean).join('\n')}
+
+Write the searches.`
+    }),
     // The assistant: the app's one chat, reachable from every screen. The
     // cross-project snapshot, plus where the learner is standing right now
     // — with a topic open, that is the topic's whole context — so it plans,

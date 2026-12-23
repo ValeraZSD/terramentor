@@ -919,6 +919,13 @@ export interface CoverSet extends CoverSetEdit {
 }
 
 /** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPictures {
+    pictures: FoundPicture[];
+    /** What the archive was asked. */
+    searches: string[];
+    /** True when a connected model wrote those searches for the learner's words. */
+    written: boolean;
+}
 export interface FoundPicture {
     id: string;
     name: string;
@@ -2266,13 +2273,15 @@ export const api = {
         return res.json();
     },
     findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
-        request<{ pictures: FoundPicture[] }>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+        request<FoundPictures>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
     foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
     foundPicture: async (id: string): Promise<Blob> => {
         const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
         if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
         return res.blob();
     },
+    /** The labels of a found picture; the same as `findLabels`, without sending it back. */
+    foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
     /** The labels of a picture, found on this machine (server/labelFinder.js). */
     findLabels: async (picture: NewPicture, signal?: AbortSignal): Promise<FoundLabel[]> => {
         const form = new FormData();
