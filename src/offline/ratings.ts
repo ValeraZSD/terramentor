@@ -9,10 +9,11 @@
 // A rating is taken back by that name, so it does not matter whether it had
 // arrived, or whether the card was rated since on another device: this rating
 // goes, and no other.
+import { useEffect, useState } from 'react';
 import { newAttemptId } from '../api';
 import type { Flashcard } from '../types';
-import { computeSrsUpdate, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
-import { giveAnswer } from './answerSender';
+import { computeSrsUpdate, isCardGone, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
+import { giveAnswer, onAnswerSettled } from './answerSender';
 import { allAnswers, answersKnown, forgetAnswer, isStored, useWaiting, waitingAnswers, type Named, type WaitingAnswer } from './answerStore';
 import { sameSource } from './fromDevice';
 import { topicName } from './topicNames';
@@ -131,6 +132,25 @@ export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | '
         const onItsWay = (a: WaitingAnswer) => (a.kind === 'rating' || a.kind === 'undo') && a.refused === undefined && !waiting.includes(a);
         return allAnswers().some(a => names.includes(a.id) || onItsWay(a)) ? null : 'saved';
     });
+/**
+ * A card rated in this session was deleted on another device, which the server
+ * could only say once the rating reached it: `drop` takes the card out of the
+ * session, as when that is known at once. Not while the session is `busy`: a
+ * rating on its way moves the queue on from what it was when it was given.
+ */
+export function useDeletedMeanwhile(busy: boolean, drop: (cardId: number) => void): void {
+    const [gone, setGone] = useState<number[]>([]);
+    useEffect(() => onAnswerSettled(({ answer, outcome, watched, error }) => {
+        // The screen that waits for the reply does this itself.
+        if (outcome !== 'refused' || watched || (answer.kind !== 'rating' && answer.kind !== 'undo') || !isCardGone(error)) return;
+        setGone(ids => [...ids, Number(answer.subject.slice(subjectOf(0).length - 1))]);
+    }), []);
+    useEffect(() => {
+        if (busy || !gone.length) return;
+        setGone(ids => ids.slice(1));
+        drop(gone[0]);
+    });
+}
 const undoes = (a: WaitingAnswer, names: readonly string[]) => a.kind === 'undo' && names.includes(String(a.body.undo_answer));
 /** Of these ratings the ones there is still something to say of (`useRatingsWait`) when a session starts another round. */
 export const stillWaiting = (names: string[]): string[] =>
