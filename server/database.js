@@ -2662,6 +2662,12 @@ db.exec(`
 // that reads before it writes.
 addColumnIfMissing('flashcards', 'photo_uuid', 'TEXT DEFAULT NULL');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_flashcards_photo_once ON flashcards(photo_uuid) WHERE photo_uuid IS NOT NULL');
+// A card that asks for one covered part of a picture (server/pictureCovers.js):
+// `covers` is the whole drawing with the number this card asks, as JSON, and
+// `cover_set` is the uuid the cards of one picture share (server/coverCards.js).
+addColumnIfMissing('flashcards', 'covers', 'TEXT DEFAULT NULL');
+addColumnIfMissing('flashcards', 'cover_set', 'TEXT DEFAULT NULL');
+db.exec('CREATE INDEX IF NOT EXISTS idx_flashcards_cover_set ON flashcards(cover_set) WHERE cover_set IS NOT NULL');
 // When the photo's card was made. The photo keeps it, so a card the learner
 // deleted and then removed for good from Recently deleted is not made again.
 addColumnIfMissing('node_photos', 'card_made_at', 'TEXT DEFAULT NULL');

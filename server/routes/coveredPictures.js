@@ -1,0 +1,58 @@
+// Pictures with covered parts, one card per part (server/coverCards.js): make
+// them, read them for the editor, save an edit, delete them.
+//
+// A picture is named by any one of its cards: the page always has a card, and
+// a set's own id is no concern of its own.
+import multer from 'multer';
+import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
+import { rejectOversizedBody } from '../uploadGuard.js';
+import { routeTable } from './routeTable.js';
+import { errorBody, keyed, sendError } from '../clientError.js';
+
+const app = routeTable('coveredPictures');
+
+const upload = multer({
+    storage: multer.memoryStorage(),
+    defParamCharset: 'utf8',
+    limits: { fileSize: COVER_PICTURE_BYTES, files: 1, fields: 1, fieldSize: 512 * 1024 },
+});
+
+/** The picture and what is drawn on it, in one request: a picture is kept only with its cards. */
+const handleUpload = (req, res, next) =>
+    rejectOversizedBody(COVER_PICTURE_BYTES + 1024 * 1024)(req, res, () =>
+        upload.single('picture')(req, res, (err) => {
+            if (!err) return next();
+            if (err.code === 'LIMIT_FILE_SIZE') {
+                return res.status(413).json(keyed('A file is larger than {{mb}} MB.', { mb: Math.round(COVER_PICTURE_BYTES / 1024 / 1024) }));
+            }
+            return res.status(400).json(errorBody(err, 400));
+        }));
+
+app.post('/api/nodes/:id/covered-pictures', handleUpload, (req, res) => {
+    let body = null;
+    try { body = JSON.parse(req.body?.data ?? ''); } catch { /* answered below */ }
+    if (!body || typeof body !== 'object') return res.status(400).json(keyed('Cover at least one part of the picture.'));
+    if (!req.file) return res.status(400).json(keyed('That file is not a picture the app can show.'));
+    try {
+        res.json(createCoverSet({
+            nodeId: Number(req.params.id), body,
+            keep: (projectId) => keepCoverPicture(projectId, req.file.buffer, { filename: req.file.originalname }),
+        }));
+    } catch (err) { sendError(res, err); }
+});
+
+app.get('/api/covered-pictures/:cardId', (req, res) => {
+    const found = readCoverSet(req.params.cardId);
+    if (!found) return res.status(404).json(keyed('Flashcard not found'));
+    res.json(found);
+});
+
+app.put('/api/covered-pictures/:cardId', (req, res) => {
+    try { res.json(updateCoverSet(req.params.cardId, req.body)); } catch (err) { sendError(res, err); }
+});
+
+app.delete('/api/covered-pictures/:cardId', (req, res) => {
+    try { res.json(deleteCoverSet(req.params.cardId)); } catch (err) { sendError(res, err); }
+});
+
+export const routes = app.takeRoutes();

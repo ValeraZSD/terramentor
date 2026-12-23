@@ -7,6 +7,7 @@ import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { healDocuments } from '../embeddings.js';
 import { resumeRestoredRecovery } from '../pdfRecovery.js';
 import { sweepChatPhotos } from '../chatPhotos.js';
+import { rejoinCoverSet } from '../coverCards.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('deleted');
@@ -43,6 +44,7 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
         healDocuments();
         resumeRestoredRecovery();
     }
+    if (t.table === 'flashcards') rejoinCoverSet(t.id);
     logActivity({
         area: 'project', event: 'item.restored',
         projectId: t.table === 'projects' ? t.id : undefined,

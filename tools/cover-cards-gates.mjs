@@ -1,0 +1,309 @@
+// tools/cover-cards-gates.mjs — cards that ask for a covered part of a picture.
+//
+// Run:  node tools/cover-cards-gates.mjs
+//
+// One picture with covered parts makes one card per cover number
+// (server/pictureCovers.js, server/coverCards.js). Against the REAL routes on a
+// scratch library, nothing billed and nothing leaving the machine:
+//
+//   1. a picture and its covers arrive in one request and make one card per
+//      number; a refused request leaves no card and no file;
+//   2. an edit keeps the card, schedule and review log of every cover that
+//      kept its number, whatever moved; a removed cover's card is in Recently
+//      deleted and comes back with its cover on every card of the picture; a
+//      new cover never takes a number that was used before;
+//   3. an edit in one copy of a course leaves the other copy alone;
+//   4. what reads cards as text (drills, the connected-app review, the
+//      assistant's view of the screen, the bulk card count) is not handed a
+//      card whose question is a picture, or the covered part's name;
+//   5. a course file carries the picture, the covers and the credit, and a file
+//      without the picture never adds a card that asks nothing nor removes one;
+//   6. a card travels in sync with its covers.
+
+import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createCanvas } from '@napi-rs/canvas';
+
+const scratch = mkdtempSync(join(tmpdir(), 'cover-cards-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${(typeof extra === 'string' ? extra : JSON.stringify(extra))?.slice(0, 500)}` : ''}`); }
+};
+const same = (label, got, want) => ok(label, JSON.stringify(got) === JSON.stringify(want), { got, want });
+const section = (s) => console.log(`\n=== ${s} ===`);
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db } = await import(`${B}database.js`);
+db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false'), ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+const { createApp } = await import(`${B}app.js`);
+const { cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
+
+const server = createServer(createApp());
+await new Promise(r => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const call = async (method, path, body) => {
+    const form = body instanceof FormData;
+    const r = await fetch(`${base}${path}`, {
+        method, ...(body === undefined ? {} : { body: form ? body : JSON.stringify(body), ...(form ? {} : { headers: { 'content-type': 'application/json' } }) }),
+    });
+    return { status: r.status, body: await r.json().catch(() => null) };
+};
+const all = (sql, ...a) => db.prepare(sql).all(...a);
+const one = (sql, ...a) => db.prepare(sql).get(...a);
+const count = (sql, ...a) => db.prepare(sql).pluck().get(...a);
+
+/** Every file under the media store. */
+const filesIn = (dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true, withFileTypes: true }).filter(e => e.isFile()).map(e => e.name) : []);
+const keptFiles = () => filesIn(scratch).filter(n => /^[a-f0-9]{64}/.test(n)).sort();
+
+/** A real picture of a given size, so the server reads its sides from the bytes. */
+const picture = (w = 800, h = 600, ink = '#345') => {
+    const c = createCanvas(w, h), g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.fillStyle = ink; g.fillRect(w * 0.1, h * 0.1, w * 0.3, h * 0.3);
+    return c.toBuffer('image/png');
+};
+const box = (n, x, name) => ({ n, kind: 'box', at: [x, 0.1, x + 0.1, 0.2], ...(name ? { name } : {}) });
+const send = (nodeId, data, bytes = picture(), filename = 'heart.png') => {
+    const f = new FormData();
+    if (data !== undefined) f.set('data', typeof data === 'string' ? data : JSON.stringify(data));
+    if (bytes) f.set('picture', new Blob([bytes], { type: 'image/png' }), filename);
+    return call('POST', `/api/nodes/${nodeId}/covered-pictures`, f);
+};
+
+const project = Number(db.prepare("INSERT INTO projects (name) VALUES ('Anatomy')").run().lastInsertRowid);
+const insNode = db.prepare('INSERT INTO nodes (project_id, parent_id, title, is_note, position) VALUES (?, ?, ?, ?, ?)');
+const sectionNode = Number(insNode.run(project, null, 'Chest', 0, 0).lastInsertRowid);
+const topic = Number(insNode.run(project, sectionNode, 'The heart', 0, 0).lastInsertRowid);
+const other = Number(insNode.run(project, sectionNode, 'The lungs', 0, 1).lastInsertRowid);
+const note = Number(insNode.run(project, sectionNode, 'Reading list', 1, 2).lastInsertRowid);
+
+// ---------------------------------------------------------------------------
+section('the shapes');
+{
+    const [turnedBox] = cleanCovers([{ n: 1, kind: 'box', at: [0.6, 0.4, 0.4, 0.6], angle: -90 }]);
+    same('a box drawn from its far corner is the same box, a turn is kept as 0 to 360', turnedBox, { n: 1, kind: 'box', at: [0.4, 0.4, 0.6, 0.6], angle: 270 });
+    // On a 200 x 100 picture this box is 40 x 20 px; a quarter turn makes it 20 x 40.
+    same('a turned box fills the place its corners reach, in the picture\'s own pixels', coverBounds(turnedBox, 200, 100).map(v => Math.round(v * 1000) / 1000), [0.45, 0.3, 0.55, 0.7]);
+    same('what covers nothing is dropped', cleanCovers([
+        { n: 1, kind: 'box', at: [0.1, 0.1, 0.1, 0.5] }, { n: 0, kind: 'box', at: [0, 0, 1, 1] }, { n: 1, kind: 'star', at: [0, 0, 1, 1] },
+        { n: 1, kind: 'box', at: ['0', 0, 1, 1] }, { n: 1, kind: 'polygon', points: [[0, 0], [1, 1]] }, null,
+    ]), []);
+    ok('a column that asks for a part it does not hold is no such card', parseCovers('{"ask":3,"shapes":[{"n":1,"kind":"box","at":[0,0,1,1]}]}') === null);
+    ok('…nor one that is not JSON', parseCovers('{') === null && parseCovers(null) === null);
+    const covers = { ask: 2, hide: 'all' };
+    same('hide all: the asked part, the others covered on both sides', [[1, false], [2, false], [1, true], [2, true]].map(([n, f]) => coverState({ n }, covers, f)), ['covered', 'asked', 'covered', 'answer']);
+    same('hide one: only the asked part is covered', [[1, false], [2, false], [1, true]].map(([n, f]) => coverState({ n }, { ask: 2, hide: 'one' }, f)), [null, 'asked', null]);
+    ok('a new cover takes a number past every one used', nextCoverNumber([{ n: 1 }, { n: 4 }], [6]) === 7);
+}
+
+// ---------------------------------------------------------------------------
+section('refusals leave nothing behind');
+{
+    const cases = [
+        ['nothing covered', () => send(topic, { shapes: [] }), 400],
+        ['no drawing sent', () => send(topic, undefined), 400],
+        ['a drawing that is not JSON', () => send(topic, '{oops'), 400],
+        ['no picture', () => send(topic, { shapes: [box(1, 0.1)] }, null), 400],
+        ['a file that is no picture', () => send(topic, { shapes: [box(1, 0.1)] }, Buffer.from('%PDF-1.7 not a picture at all')), 400],
+        ['an SVG', () => send(topic, { shapes: [box(1, 0.1)] }, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>')), 400],
+        ['a section', () => send(sectionNode, { shapes: [box(1, 0.1)] }), 400],
+        ['a note', () => send(note, { shapes: [box(1, 0.1)] }), 400],
+        ['a topic that is not there', () => send(99999, { shapes: [box(1, 0.1)] }), 404],
+    ];
+    for (const [label, run, status] of cases) {
+        const r = await run();
+        ok(`${label}: refused with a sentence`, r.status === status && typeof r.body?.error === 'string' && r.body.error.length > 5, r);
+    }
+    same('no card, no file row and no file came of them', [count('SELECT COUNT(*) FROM flashcards'), count('SELECT COUNT(*) FROM media_files'), keptFiles()], [0, 0, []]);
+}
+
+// ---------------------------------------------------------------------------
+section('making the cards');
+const made = await send(topic, {
+    heading: '  The   heart ', note: 'Seen from the front', hide: 'all',
+    shapes: [box(1, 0.1, 'Aorta'), box(2, 0.3), box(3, 0.5, 'Apex'), { ...box(3, 0.7) }],
+});
+const set = made.body?.set;
+{
+    ok('the request answers with the picture as the editor reads it', made.status === 200 && made.body?.cards?.length === 3 && made.body.added === 3, made);
+    const cards = all('SELECT * FROM live_flashcards ORDER BY id');
+    same('one card per number; two covers with one number are one question', cards.map(c => [c.front, c.back, c.extra, parseCovers(c.covers)?.ask]),
+        [['The heart', 'Aorta', 'Seen from the front', 1], ['The heart', '', 'Seen from the front', 2], ['The heart', 'Apex', 'Seen from the front', 3]]);
+    ok('each holds the whole drawing and the picture\'s own size', cards.every(c => { const v = parseCovers(c.covers); return v.shapes.length === 4 && v.w === 800 && v.h === 600; }));
+    ok('they share the picture and the set, each with an id of its own', new Set(cards.map(c => c.cover_set)).size === 1 && new Set(cards.map(c => c.uuid)).size === 3 && new Set(cards.map(c => c.media)).size === 1);
+    const hash = JSON.parse(cards[0].media).front[0].hash;
+    ok('the picture is served', (await fetch(`${base}/api/media/${hash}`)).status === 200);
+    ok('…and is marked as the question, so nothing describes it by its answer', JSON.parse(cards[0].media).front[0].prompt === true);
+    const again = await send(other, { shapes: [box(1, 0.2)], hide: 'one' }, picture(800, 600, '#933'));
+    same('a picture with no words at all is a card too', [again.status, again.body?.heading, again.body?.cards?.[0]?.name, again.body?.hide], [200, '', '', 'one']);
+    const queue = await call('GET', `/api/projects/${project}/deck/queue`);
+    ok('they are in the review queue like any card', JSON.stringify(queue.body).includes('"covers"'), queue.body);
+}
+
+// ---------------------------------------------------------------------------
+section('editing keeps the reviews');
+{
+    const [a, b, c] = all('SELECT id, uuid FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
+    const at = new Date().toISOString();
+    // Reviewed as the page would: the scheduler's own arithmetic, through the card's route.
+    const { computeSrsUpdate } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
+    for (const card of [a, b]) {
+        const row = one('SELECT * FROM flashcards WHERE id = ?', card.id);
+        const next = computeSrsUpdate(row, 'good', new Date(at));
+        const r = await call('PUT', `/api/ai/flashcards/${card.id}`, { ...next, rating: 'good' });
+        ok(`card ${card.id} takes a review`, r.status === 200 && r.body.review_count === 1, r);
+    }
+    const schedule = (id) => one('SELECT review_count, last_reviewed, next_review, stability, state FROM flashcards WHERE id = ?', id);
+    const before = schedule(a.id);
+
+    // Cover 1 moved and renamed, 2 removed, 3 untouched, one new.
+    const next = nextCoverNumber(made.body.shapes, [made.body.highest]);
+    const edit = await call('PUT', `/api/covered-pictures/${c.id}`, {
+        heading: 'The heart', note: '', hide: 'one',
+        shapes: [{ ...box(1, 0.15, 'Ascending aorta') }, box(3, 0.5, 'Apex'), box(next, 0.8, 'Vena cava')],
+    });
+    same('one added, one removed', [edit.status, edit.body?.added, edit.body?.removed], [200, 1, 1]);
+    same('the moved and renamed cover keeps its card and its schedule', [one('SELECT back FROM flashcards WHERE id = ?', a.id).back, schedule(a.id)], ['Ascending aorta', before]);
+    ok('…and its review log', count('SELECT COUNT(*) FROM review_log WHERE card_id = ?', a.id) === 1);
+    ok('every card holds the new drawing and mode', all('SELECT covers FROM live_flashcards WHERE cover_set = ?', set).every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.length === 3 && v.shapes[0].at[0] === 0.15; }));
+    same('the note taken away is gone', all('SELECT DISTINCT extra FROM live_flashcards WHERE cover_set = ?', set), [{ extra: null }]);
+
+    const bin = (await call('GET', '/api/deleted')).body.items;
+    ok('the removed cover\'s card is in Recently deleted', bin.some(i => i.table === 'flashcards' && i.id === b.id && i.title), bin);
+    const read = (await call('GET', `/api/covered-pictures/${a.id}`)).body;
+    ok('a number a removed cover had is not given out again', read.highest >= next && !read.shapes.some(s => s.n === 2), read);
+
+    // A page that still shows cover 2 saves it: that is a new card, never a clash with the deleted one.
+    ok('Restore brings it back', (await call('POST', `/api/deleted/flashcards/${b.id}/restore`)).status === 200);
+    const back = all('SELECT id, covers, review_count FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
+    ok('…with its review', back.find(r => r.id === b.id)?.review_count === 1);
+    ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort().join() === `1,2,3,${next}`; }), back);
+
+    const none = await call('PUT', `/api/covered-pictures/${a.id}`, { shapes: [] });
+    ok('an edit that covers nothing is refused and changes nothing', none.status === 400 && all('SELECT id FROM live_flashcards WHERE cover_set = ?', set).length === 4, none);
+    const plain = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'What pumps blood?', 'The heart')").run(topic).lastInsertRowid);
+    same('an ordinary card is not one of these', [(await call('GET', `/api/covered-pictures/${plain}`)).status, (await call('PUT', `/api/covered-pictures/${plain}`, { shapes: [box(1, 0.1)] })).status], [404, 404]);
+}
+
+// ---------------------------------------------------------------------------
+section('what reads cards as text');
+{
+    const { studyQueue, globalStudyQueue } = await import(`${B}decks.js`);
+    const covered = (q) => [...q.reviews, ...q.fresh].filter(c => c.covers).length;
+    ok('the connected-app review is handed none', covered(studyQueue(project, { photoCards: false })) === 0 && covered(globalStudyQueue({ photoCards: false })) === 0);
+    ok('…while the app\'s own session has them', covered(studyQueue(project, { newLimit: 50 })) > 0);
+    const { buildPageContext } = await import(`${B}pageContext.js`);
+    const id = one('SELECT id FROM live_flashcards WHERE cover_set = ? AND back = ?', set, 'Apex').id;
+    const seen = (answered) => JSON.stringify(buildPageContext({ page: 'review', projectId: project, items: [{ ref: `card:${id}`, answered, revealed: answered, turned: answered }] }));
+    ok('the assistant is told the card asks with a picture, and not the part before the card is turned', /part covered/.test(seen(false)) && !/Apex/.test(seen(false)), seen(false));
+    const { bulkCandidates } = await import(`${B}bulkGen.js`);
+    same('a topic with only covered pictures counts as having no cards on its text', bulkCandidates(project).find(n => n.nodeId === other)?.flashcards, 0);
+}
+
+// ---------------------------------------------------------------------------
+section('a course file');
+{
+    const credited = one('SELECT id, media FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
+    const media = JSON.parse(credited.media);
+    media.front[0].credit = { author: 'A. Vesal', licence: 'CC BY 4.0', licenceUrl: 'https://creativecommons.org/licenses/by/4.0/', sourceUrl: 'https://commons.wikimedia.org/wiki/File:Heart.png' };
+    db.prepare('UPDATE flashcards SET media = ? WHERE cover_set = ?').run(JSON.stringify(media), set);
+
+    const bundle = Buffer.from(await (await fetch(`${base}/api/export/${project}/bundle`)).arrayBuffer());
+    const upload = async (path, field, bytes, name, extra = {}) => {
+        const f = new FormData();
+        f.set(field, new Blob([bytes]), name);
+        for (const [k, v] of Object.entries(extra)) f.set(k, v);
+        return call('POST', path, f);
+    };
+    const imported = await upload('/api/import/bundle', 'bundle', bundle, 'anatomy.zip');
+    const copy = imported.body?.projectId ?? imported.body?.project?.id ?? imported.body?.id;
+    ok('the full file imports', imported.status === 200 && Number.isInteger(copy), imported);
+    const cardsOf = (p) => all(`SELECT f.* FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.covers IS NOT NULL ORDER BY n.position, f.id`, p);
+    const shape = (rows) => rows.map(r => ({ front: r.front, back: r.back, covers: parseCovers(r.covers), media: JSON.parse(r.media).front.map(m => [m.hash, m.prompt, m.credit ?? null]) }));
+    same('every covered card came over: covers, mode, picture and credit', shape(cardsOf(copy)), shape(cardsOf(project)));
+    ok('the cards of one picture are one picture there too', new Set(cardsOf(copy).map(c => c.cover_set)).size === new Set(cardsOf(project).map(c => c.cover_set)).size);
+    ok('…all starting new', cardsOf(copy).every(c => !c.review_count && !c.stability));
+
+    // Two copies of one course hold one set twice: an edit is of one.
+    const theirs = cardsOf(copy)[0];
+    const before = shape(cardsOf(project));
+    const read = (await call('GET', `/api/covered-pictures/${theirs.id}`)).body;
+    ok('the copy\'s editor opens the copy\'s cards only', read.cards.every(c => cardsOf(copy).some(x => x.id === c.id)), read);
+    await call('PUT', `/api/covered-pictures/${theirs.id}`, { heading: 'Copy', hide: 'all', shapes: [box(1, 0.4, 'Only this')] });
+    same('an edit in the copy leaves the first course as it was', shape(cardsOf(project)), before);
+
+    // The plain file has no pictures: a card that would ask nothing is not made.
+    const json = (await call('GET', `/api/export/${project}`)).body;
+    const plainImport = await call('POST', '/api/import', json);
+    const plainId = plainImport.body?.projectId ?? plainImport.body?.project?.id ?? plainImport.body?.id;
+    ok('the plain file imports', plainImport.status === 200 && Number.isInteger(plainId), plainImport);
+    same('…its text card, and no card without its picture', all('SELECT f.front, f.covers FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ?', plainId), [{ front: 'What pumps blood?', covers: null }]);
+
+    // A newer edition over the installed course.
+    const { readFileCourse, readInstalledCourse, readBase, applyCourseUpdate } = await import(`${B}courseUpdate.js`);
+    const { planCourseUpdate } = await import(`${B}courseMerge.js`);
+    const { normalizeImportTree } = await import(`${B}curriculumSchema.js`);
+    const { IMPORT_QUESTION_DEPS } = await import(`${B}courseFiles.js`);
+    // Imported again so the installed copy stands exactly as its file.
+    const fresh = await upload('/api/import/bundle', 'bundle', bundle, 'anatomy.zip');
+    const freshId = fresh.body?.projectId ?? fresh.body?.project?.id ?? fresh.body?.id;
+    const installed = readInstalledCourse(freshId);
+    // The second copy's rows have ids of their own, so the edition is written from it.
+    const edition = (await call('GET', `/api/export/${freshId}`)).body;
+    const tree = (e) => normalizeImportTree(e.nodes ?? e.project?.nodes ?? e.curriculum?.nodes, IMPORT_QUESTION_DEPS);
+    const plan = (e) => planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: false }), local: installed, base: readBase(freshId) });
+    const quiet = plan(edition);
+    same('a newer plain file with the same covers changes and removes no covered card', quiet.ops?.filter(o => o.kind === 'card').map(o => o.op), []);
+    const move = structuredClone(edition);
+    const cardsIn = (nodes, out = []) => { for (const n of nodes) { out.push(...(n.flashcards ?? [])); cardsIn(n.children ?? [], out); } return out; };
+    const target = cardsIn(move.nodes ?? move.project?.nodes ?? move.curriculum?.nodes).filter(c => c.covers);
+    ok('the plain file still names the covered cards, so an update can tell they were not taken out', target.length === cardsOf(freshId).length, target.length);
+    for (const c of target) for (const s of c.covers.shapes) if (s.n === 1 && s.kind === 'box') s.at = [0.01, 0.01, 0.2, 0.2];
+    applyCourseUpdate(freshId, plan(move));
+    ok('covers the author moved move here, the picture stays', cardsOf(freshId).every(c => parseCovers(c.covers).shapes.filter(s => s.n === 1).every(s => s.at[0] === 0.01) && JSON.parse(c.media).front.length === 1), shape(cardsOf(freshId)));
+
+    // A file someone wrote or broke by hand.
+    const bad = structuredClone(edition);
+    const [first] = cardsIn(bad.nodes ?? bad.project?.nodes ?? bad.curriculum?.nodes).filter(c => c.covers);
+    first.covers = { set: 'nope', ask: 9, shapes: 'none' };
+    first.front = ''; first.back = '';
+    const said = tree(bad);
+    ok('covers that ask nothing drop their card with a reason', said.warnings.some(w => /cover/i.test(w)) && cardsIn(said.nodes).filter(c => c.covers).length === target.length - 1, said.warnings);
+}
+
+// ---------------------------------------------------------------------------
+section('sync');
+{
+    const { encodeByKey, readRow, wireContext } = await import(`${B}syncWire.js`);
+    const card = one('SELECT uuid, covers, cover_set FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
+    const ctx = wireContext(db);
+    const sent = encodeByKey(ctx, 'flashcards', card.uuid);
+    same('a card travels with its covers and its set', [JSON.stringify(parseCovers(sent?.v?.covers)), sent?.v?.cover_set], [JSON.stringify(parseCovers(card.covers)), card.cover_set]);
+    ok('…and is taken back in', readRow(ctx, structuredClone(sent)).ok === true, readRow(ctx, structuredClone(sent)));
+    ok('covers that are no drawing are refused at the door', readRow(ctx, { ...sent, v: { ...sent.v, covers: '[1]' } }).ok === false);
+}
+
+// ---------------------------------------------------------------------------
+section('deleting the whole picture');
+{
+    const ids = all('SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE f.cover_set = ? AND n.project_id = ?', set, project).map(r => r.id);
+    const gone = await call('DELETE', `/api/covered-pictures/${ids[0]}`);
+    same('every card of it goes', [gone.status, gone.body?.removed], [200, ids.length]);
+    const bin = (await call('GET', '/api/deleted')).body.items.filter(i => i.table === 'flashcards').map(i => i.id);
+    ok('…each to Recently deleted', ids.every(id => bin.includes(id)), bin);
+    ok('one brought back alone is a whole card', (await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status === 200 && (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.length === 1);
+}
+
+server.close();
+db.close();
+rmSync(scratch, { recursive: true, force: true });
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

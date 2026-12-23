@@ -30,7 +30,7 @@ import { createHash } from 'node:crypto';
 export const ENTITY_FIELDS = Object.freeze({
     node: ['title', 'description', 'is_note', 'role', 'parent'],
     question: ['content', 'parent'],
-    card: ['front', 'back', 'extra', 'extra_front', 'media', 'say', 'parent'],
+    card: ['front', 'back', 'extra', 'extra_front', 'media', 'say', 'covers', 'parent'],
     resource: ['title', 'url', 'type', 'parent'],
 });
 export const PROJECT_FIELDS = Object.freeze(['name', 'description', 'content_language', 'learning_language', 'version']);
@@ -63,7 +63,8 @@ const fallbackKey = (e) => {
     switch (e.kind) {
         case 'node': return matchText(e.fields.title);
         case 'question': return matchText(e.fields.content?.question);
-        case 'card': return matchText(e.fields.front);
+        // The cards of one covered picture share a heading: the part each asks tells them apart.
+        case 'card': return matchText(e.fields.front) + (e.fields.covers ? `|${e.fields.covers}` : '');
         case 'resource': return matchText(e.fields.url || e.fields.title);
         default: return '';
     }
@@ -77,9 +78,9 @@ const contentHash = (e) => fieldHash(Object.fromEntries(ENTITY_FIELDS[e.kind]
 /**
  * Fields newer than the recorded bases: an older base has no row for them, so their
  * value then was none (else every marked card would ask the learner to choose). The
- * learner never writes them.
+ * learner never wrote them into such a course: no card of it had them.
  */
-const LATER_FIELDS = new Set(['say']);
+const LATER_FIELDS = new Set(['say', 'covers']);
 
 /**
  * Plan an update.

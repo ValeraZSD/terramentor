@@ -63,7 +63,7 @@ const SENDS_AGAIN = new Set(['conflict', 'gone', 'too_far_ahead', REPLACED]);
 /** What a row made again takes from its entry, and the text it cannot do without. */
 const MADE_AGAIN = Object.freeze({
     nodes: { keeps: ['project_id', 'title', 'description', 'notes', 'is_note', 'role', 'estimated_weight', 'generated_by', 'created_at'], needs: ['title'] },
-    flashcards: { keeps: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'say', 'generated_by', 'origin', 'term', 'created_at'], needs: ['front', 'back'] },
+    flashcards: { keeps: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'covers', 'cover_set', 'say', 'generated_by', 'origin', 'term', 'created_at'], needs: ['front', 'back'] },
     resources: { keeps: ['node_id', 'title', 'url', 'type', 'generated_by'], needs: ['title'] },
 });
 
@@ -172,7 +172,8 @@ export const topicWaitedFor = (db, entry) =>
 function madeAgain(db, table, key, data, ask) {
     const decl = MADE_AGAIN[table];
     if (!decl) return { state: 'no_place' };
-    if (decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
+    // A covered picture asks with the picture: its heading and its parts' names may be empty.
+    if (!data.covers && decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
     // An entry of a few fields (what a Restore replaced) does not say where its row stood.
     const homeKey = table === 'nodes' ? data.project_id : data.node_id;
     if (homeKey == null) return { state: 'by_hand' };
