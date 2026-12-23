@@ -698,11 +698,11 @@ async function sitting(id, route) {
     fresh();
     const questions = [0, 1, 2].map(i => ({ type: 'multiple_choice', question: `Question ${i}?`, options: ['3', '4', '5', '6'], correct_answer: '4', explanation: 'Two and two.', quizId: 7, index: i, uuid: `${id}00000${i}-0000-4000-8000-000000000000` }))
         .concat([{ ...OPEN_Q, quizId: 7, index: 3, uuid: `${id}000003-0000-4000-8000-000000000000` }]);
-    const s = { sent: [], checks: 0, left: 0 };
+    const s = { sent: [], times: [], checks: 0, left: 0 };
     reset('up', {
         '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
         '/api/ai/check-answer': () => { s.checks++; return json({ correct: s.checks === 1, explanation: 'Fine.' }); },
-        '/api/projects/1/mastery/mastery-check': (init) => { s.sent.push(JSON.parse(init.body)); return route(init, s.sent.length); },
+        '/api/projects/1/mastery/mastery-check': (init) => { s.sent.push(JSON.parse(init.body)); s.times.push(performance.now()); return route(init, s.sent.length); },
     });
     const routes = net.routes;
     const m = mount(h(M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { s.left++; }, onPassed() { }, advisory: true, onMarkAnyway() { }, onSkip() { } }));
@@ -721,6 +721,8 @@ async function sitting(id, route) {
         field: () => m.host.querySelector('textarea'),
         // One draw, one marking, one sitting: every send has the same id, score and answers.
         same: () => s.checks === 1 && new Set(s.sent.map(b => `${b.attemptId} ${b.score}/${b.total} ${JSON.stringify(b.review)}`)).size === 1 && !!s.sent[0].attemptId && s.sent[0].score === 4,
+        /** Until it was sent so often: less long than the first pause between two tries. */
+        sent: async (n) => { for (let i = 0; i < 90 && s.sent.length < n; i++) await wait(50); return s.sent.length; },
         said: () => `checks=${s.checks} ${s.sent.map(b => `${b.attemptId} ${b.score}/${b.total}`).join(', ')}`,
         goAway: async () => { reset('chrome'); await act(async () => { await M.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); }); await settle(); },
         comeBack: async () => { reset('up', routes); await act(async () => { window.dispatchEvent(new window.Event('online')); }); await wait(300); },
@@ -735,9 +737,11 @@ const passed = () => json({ passed: true, pass_threshold: 0.8, completed: true }
     let there = false;
     const c = await sitting('e00', () => { if (!there) throw new TypeError('Failed to fetch'); return passed(); });
     check('a finished check whose save got no answer is kept, and the dialog says so', KEPT.test(c.text()) && !NOT_SAVED.test(c.text()) && !UNCHECKED.test(c.text()), c.text().slice(0, 400));
-    const atOnce = c.s.sent.length;
+    // By the time between two tries, not by how many there are by now: a slow machine takes longer than the pause to get here.
+    await c.sent(3);
     await wait(1000);
-    check('...tried again at once, then not again and again', atOnce >= 2 && atOnce <= 3 && c.s.sent.length === atOnce, `${atOnce} sends, ${c.s.sent.length} a second later`);
+    const after = c.s.times.slice(1).map((at, i) => Math.round(at - c.s.times[i]));
+    check('...tried again at once, then not before a pause', after.length >= 2 && after.slice(0, 2).every(ms => ms < 4_900) && after.slice(2).every(ms => ms > 4_900), `tried again after ${after.join(', ')} ms`);
     check('...locked as it was given, with no second Submit and a way to close', c.field()?.disabled === true && c.field().value === RIGHT && !buttons(c.m.host, 'Submit mastery check').length && buttons(c.m.host, 'Close').some(b => b.textContent.trim() === 'Close' && !b.disabled),
         [...c.m.host.querySelectorAll('button')].map(b => `${b.textContent.trim() || b.getAttribute('aria-label')}${b.disabled ? '(off)' : ''}`).join(' | '));
     check('...and no way past the topic beside it', !buttons(c.m.host, 'Skip topic').length && !buttons(c.m.host, 'Mark done without the check').length);
@@ -756,9 +760,11 @@ const passed = () => json({ passed: true, pass_threshold: 0.8, completed: true }
     act(() => { buttons(c.m.host, 'Close').find(b => b.textContent.trim() === 'Close')?.click(); });
     check('a check that waits can be closed', c.s.left === 1);
     c.m.done();
-    const before = c.s.sent.length;
+    // The tries it makes at once are over.
+    const before = await c.sent(3);
     there = true;
     await c.comeBack();
+    await c.sent(before + 1);
     await wait(300);
     check('...and is sent with its dialog gone, once more and no oftener', c.s.sent.length === before + 1 && c.same(), c.said());
 }
