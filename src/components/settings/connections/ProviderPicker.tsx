@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { ConnectionKind } from '../../../api';
 import { useElementWidth } from '../../../hooks/useElementWidth';
 import { useRootFontSize } from '../../../hooks/useRootFontSize';
-import { PROVIDERS, PROVIDER_GROUPS, type ProviderGroup } from './providers';
+import { providersHere, type ProviderGroup, type ProviderInfo } from './providers';
 import ProviderTile from './ProviderTile';
 import { cx } from '../../ui/vocabulary';
 
@@ -23,7 +23,7 @@ const WIDE: Record<ProviderGroup['id'], { place: string; list?: string; head?: s
     local: { place: 'col-start-1 row-start-3 row-span-2', head: 'mt-4' },
 };
 
-function Group({ group, wide, onChoose }: { group: ProviderGroup; wide: boolean; onChoose: (kind: ConnectionKind) => void }) {
+function Group({ group, providers, wide, onChoose }: { group: ProviderGroup; providers: ProviderInfo[]; wide: boolean; onChoose: (kind: ConnectionKind) => void }) {
     const { t } = useTranslation();
     const titleId = useId();
     const place = wide ? WIDE[group.id] : undefined;
@@ -35,7 +35,7 @@ function Group({ group, wide, onChoose }: { group: ProviderGroup; wide: boolean;
             </div>
             {/* role="list": Safari drops a styled list's semantics without it. */}
             <ul role="list" aria-labelledby={titleId} className={cx('flex flex-col divide-y divide-hairline overflow-hidden rounded-xl border border-line bg-surface', place?.list)}>
-                {PROVIDERS.filter(p => p.group === group.id).map(p => (
+                {providers.filter(p => p.group === group.id).map(p => (
                     <li key={p.kind} className="flex flex-1"><ProviderTile provider={p} onClick={() => onChoose(p.kind)} /></li>
                 ))}
             </ul>
@@ -59,12 +59,13 @@ export default function ProviderPicker({ onChoose }: { onChoose: (kind: Connecti
     const width = useElementWidth(ref);
     const rem = useRootFontSize();
     const wide = width >= TWO_COLUMNS_REM * rem;
+    const { groups, providers } = providersHere();
     return (
         // The last row is 1fr, so if the key list is the taller side, its
         // extra height goes to the local list and not between the groups.
         <div ref={ref} className={cx('grid', wide ? 'grid-cols-2 grid-rows-[auto_auto_auto_1fr] gap-x-4' : 'gap-4')}>
-            {PROVIDER_GROUPS.map(g => (
-                <Group key={g.id} group={g} wide={wide} onChoose={onChoose} />
+            {groups.map(g => (
+                <Group key={g.id} group={g} providers={providers} wide={wide} onChoose={onChoose} />
             ))}
         </div>
     );

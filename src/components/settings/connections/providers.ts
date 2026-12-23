@@ -86,6 +86,19 @@ export const PROVIDER_GROUPS: ProviderGroup[] = [
     { id: 'local', title: k("Run it yourself") },
 ];
 
+/**
+ * What this page can connect. ChatGPT's sign-in comes back to a browser on the
+ * computer itself, so a phone's app never gets one; it takes a key for the
+ * rest, OpenRouter too, whose own sign-in is on the website.
+ */
+export function providersHere(): { groups: ProviderGroup[]; providers: ProviderInfo[] } {
+    if (!phoneApp()) return { groups: PROVIDER_GROUPS, providers: PROVIDERS };
+    return {
+        groups: PROVIDER_GROUPS.filter(g => g.id !== 'signin'),
+        providers: PROVIDERS.filter(p => p.kind !== 'chatgpt').map(p => (p.group === 'signin' ? { ...p, group: 'key' } : p)),
+    };
+}
+
 /** The line under a provider's name. In the phone app OpenRouter has none: it
  *  is connected on the website, and the app sends nobody to pay elsewhere. */
 export const blurbOf = (p: ProviderInfo): string | null => (p.kind === 'openrouter' && phoneApp() ? null : p.blurb);
@@ -93,9 +106,10 @@ export const blurbOf = (p: ProviderInfo): string | null => (p.kind === 'openrout
 export const providerOf = (kind: ConnectionKind) => PROVIDERS.find(p => p.kind === kind) ?? PROVIDERS[PROVIDERS.length - 1];
 
 /** Where a spending limit for this kind of key is set, or null where the
- *  provider has none to point at (a model on this computer, a plan). */
+ *  provider has none to point at (a model on this computer, a plan). The phone
+ *  app names no such page: it is about money. */
 export function limitLinkOf(kind: ConnectionKind): { url: string; site: string } | null {
-    const url = PROVIDERS.find(p => p.kind === kind)?.limitUrl;
+    const url = phoneApp() ? null : PROVIDERS.find(p => p.kind === kind)?.limitUrl;
     return url ? { url, site: new URL(url).hostname } : null;
 }
 

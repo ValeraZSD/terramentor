@@ -549,18 +549,24 @@ section('nobody is sent to pay elsewhere');
         await p.settle();
         const form = p.w.document.body.textContent;
         const way = !!p.button(native ? 'Open the website' : 'Sign in with OpenRouter');
+        const limit = [...p.w.document.querySelectorAll('a')].some((a) => /openrouter\.ai\/settings/.test(a.href));
         await close();
+        const back = await p.g.mount(at({}));
+        await p.settle();
+        const offered = [...p.w.document.querySelectorAll('ul[aria-labelledby] button')].map((b) => b.textContent);
+        const chatgpt = [offered.length, /ChatGPT|Log in on their own page/.test(p.w.document.body.textContent), offered.some((b) => b.includes('OpenRouter'))];
+        await back();
         const stop = await p.g.mount(createElement(ChatTurnError, { failure, message: failure.message, onRetry() { }, onDismiss() { } }));
         const links = [...p.w.document.querySelectorAll('a')].map((a) => a.href);
         const retry = !!p.button('Try again');
         const why = p.text().match(/[^/.]*out of credit\.( Add credit there)?/)?.[0];
         await stop();
         const tested = p.g.failureText('credit');
-        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, links, retry, why, tested];
+        return [/add credit on openrouter/.test(form), /paid as you use/.test(form), /Or paste a key you already have/.test(form), way, limit, chatgpt, links, retry, why, tested];
     };
-    check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, [], true, 'The account at the AI provider is out of credit.', 'The account at the AI provider is out of credit.']);
+    check('the app names no price and sends nobody to add credit', await said({}), [false, false, true, true, false, [10, false, true], [], true, 'The account at the AI provider is out of credit.', 'The account at the AI provider is out of credit.']);
     check('a browser says what OpenRouter costs and links its credits page', await said(null),
-        [true, true, true, true, ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there', "The key works, but the account has no credit left. Add credit on the provider's site, then test again."]);
+        [true, true, true, true, true, [11, true, true], ['https://openrouter.ai/settings/credits'], true, 'Your account at the AI provider is out of credit. Add credit there', "The key works, but the account has no credit left. Add credit on the provider's site, then test again."]);
 }
 
 section('opening and saving files');
