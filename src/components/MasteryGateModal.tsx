@@ -46,8 +46,9 @@ interface MasteryGateModalProps {
     nodeTitle: string;
     projectId: number;
     /** `written`: the server completed the topic with the pass, so the caller
-     *  refreshes rather than writing the completion again. */
-    onPassed: (written: boolean) => void;
+     *  refreshes rather than writing the completion again. `proven`: the score
+     *  still passes, after any question reported on the result screen. */
+    onPassed: (written: boolean, proven: boolean) => void;
     /** Advisory mode lets the learner bypass the gate ("mark done anyway"). */
     advisory?: boolean;
     /** Complete the node without proving mastery (advisory override). */
@@ -695,7 +696,7 @@ export default function MasteryGateModal({
     // server completes the topic with the pass itself, so onPassed is told
     // and only refreshes: a second write could undo a skip made since in
     // another tab. A retake has nothing to finish.
-    const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere) : onClose;
+    const leave = submitted && !retake && (shownResult?.passed || completedHere) ? () => onPassed(completedHere, !!shownResult?.passed) : onClose;
 
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered, the X is the deliberate way out.
@@ -1132,7 +1133,7 @@ export default function MasteryGateModal({
                             </Button>
                         )}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
                                 {t("Try again")}
                             </Button>
                         )}

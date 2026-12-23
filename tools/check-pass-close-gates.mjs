@@ -214,7 +214,7 @@ async function sitCheck({ status = 'in_progress', answer = '4', passed = true, s
         onClose: () => calls.push('close'),
         // `passed` means onPassed was told the server already completed the
         // topic, so the store refreshes rather than writing it again.
-        onPassed: (written) => calls.push(written === true ? 'passed' : 'passed, to be written'),
+        onPassed: (written, proven) => { calls.push(written === true ? 'passed' : 'passed, to be written'); calls.proven = proven; },
         onSkip: () => calls.push('skip'),
         onMarkAnyway: () => calls.push('markAnyway'),
     };
@@ -241,6 +241,7 @@ console.log('--- a pass, left each way ---');
     check('...and says the topic IS completed, not that it will be', /this topic is marked completed/.test(m.host.textContent) && !/will be marked/.test(m.host.textContent), m.host.textContent.slice(0, 300));
     act(() => { buttons(m.host, 'Continue')[0]?.click(); });
     check('Continue finishes the topic', m.calls.join() === 'passed', m.calls.join());
+    check('...and says it is proven', m.calls.proven === true, String(m.calls.proven));
     m.done();
 }
 {
@@ -275,6 +276,7 @@ for (const [set, way, leaveBy] of [[1, 'the X', (host) => act(() => { buttons(ho
         reported && /The topic stays completed/.test(m.host.textContent), `reported ${reported}; ${m.host.textContent.slice(0, 300)}`);
     leaveBy(m.host);
     check(`...and ${way} still finishes the topic, never a bare close`, m.calls.join() === 'passed', m.calls.join() || 'nothing called');
+    check('...and no longer says it is proven', m.calls.proven === false, String(m.calls.proven));
     m.done();
 }
 
