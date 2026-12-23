@@ -60,27 +60,30 @@ const talk: Picture = {
     ),
 };
 
-/** The stones a temple lost, and where each lies when it falls. */
+/** The stones a temple lost, from the ground up: how far each falls, and the sling it is lowered on. */
 const STONES = [
-    { '--x': '10px', '--y': '57px', '--r': '97deg', art: <><path d="M99 60 h14 V74 L108 80 L104 76 L99 81Z" fill="#B45309" /><path d="M104 63 V84.5 M108.5 63 V84.5" stroke="#FEF3C7" strokeWidth="1.6" /></> },
-    { '--x': '-60px', '--y': '75px', '--r': '-7deg', art: <path d="M91.5 51 H120 V59 H92.5 L87.5 55Z" fill="#B45309" /> },
-    { '--x': '-14px', '--y': '81px', '--r': '3deg', art: <><path d="M80.5 25.8 L124 50 H88 L82 45 L85 38.4 L76 33.2Z" fill="#92400E" /><path d="M86.4 38.8 L98 45 H83.6Z" fill="#FDE68A" /></> },
+    { '--x': '19px', '--y': '57px', '--r': '97deg', sling: 'M106 -110 V50 M101 60 L106 50 L111 60', art: <><path d="M99 60 h14 V74 L108 80 L104 76 L99 81Z" fill="#B45309" /><path d="M104 63 V84.5 M108.5 63 V84.5" stroke="#FEF3C7" strokeWidth="1.6" /></> },
+    { '--x': '-9px', '--y': '77px', '--r': '-7deg', sling: 'M104 -110 V40 M94 51 L104 40 L114 51', art: <path d="M91.5 51 H120 V59 H92.5 L87.5 55Z" fill="#B45309" /> },
+    { '--x': '-3px', '--y': '80px', '--r': '9deg', sling: 'M101 -110 V22 M88 30 L101 22 L114 44.4', art: <><path d="M80.5 25.8 L124 50 H84.5 L78.5 44 L81.5 38 L75.5 32Z" fill="#92400E" /><path d="M77 33.75 L98 45 H78.8 L77.8 44 L80.8 38Z" fill="#FDE68A" /></> },
 ];
 
 /** A temple in ruins. */
 const past: Picture = {
     ground: '#FEF3C7',
-    ms: 4900,
+    ms: 6800,
     art: (
         <>
             <rect width={SIDE} height={SIDE} className="sp-sky" />
             <g fill="#fff" className="sp-night">
-                {[[9, 52, 1.9], [34, 4, 1.4], [97, 3.5, 1.5], [131, 54, 1.9], [122, 70, 1.3], [6, 80, 1.4], [134, 86, 1.5]].map(([x, y, r]) => <circle key={x} cx={x} cy={y} r={r} />)}
-                <path d="M74 8 a10 10 0 1 0 7 16 a8.5 8.5 0 0 1 -7 -16Z" className="sp-moon" />
+                {[[9, 31, 1.9], [34, 4, 1.4], [97, 3.5, 1.5], [132, 33, 1.9], [122, 72, 1.3], [6, 84, 1.4], [134, 90, 1.5]].map(([x, y, r]) => <circle key={x} cx={x} cy={y} r={r} />)}
             </g>
-            <circle cx="112" cy="32" r="12" fill="#F59E0B" className="sp-sun" />
-            <path d="M16 50 L70 20 L81 26 L77 33 L86 38 L83 45 L89 50Z" fill="#92400E" />
-            <path d="M42 45 L70 30 L73 31.7 L70 37 L78 42 L77 45Z" fill="#FDE68A" />
+            {/* Sun and moon, half a turn apart; the moon waits below the picture. */}
+            <g className="sp-heaven">
+                <path d="M71 11.4 a10 10 0 1 0 7 16 a8.5 8.5 0 0 1 -7 -16Z" fill="#fff" transform="rotate(-151.7 70 110)" />
+                <circle cx="112" cy="32" r="12" fill="#F59E0B" />
+            </g>
+            <path d="M16 50 L70 20 L81 26 L76 32 L82 38 L79 44 L85 50Z" fill="#92400E" />
+            <path d="M42 45 L70 30 L78.6 34.6 L82 38 L79 44 L80 45Z" fill="#FDE68A" />
             <g fill="#B45309">
                 <path d="M20 51 H92 L88 55 L93 59 H20Z" />
                 <path d="M25 60 h14 V102 h-14z" />
@@ -95,13 +98,16 @@ const past: Picture = {
             <path d="M20 103 h100 v8 h-100z M12 112 h116 v9 h-116z" fill="#92400E" />
         </>
     ),
-    // The stones, built up overnight; the temple stands whole in the morning sun, and falls by day.
+    // The stones, lowered into place overnight one by one; by day they all come down together.
     extra: (
         <>
-            {STONES.map(({ art, ...stone }, i) => <g key={i} className="sp-stone" style={{ ...stone, ...after(i * 200) } as CSSProperties}>{art}</g>)}
-            {/* Seated, the roof shows no break. */}
-            <path d="M72.5 31.4 L98 45 H76.5 L77.5 42.2 L69.5 37.2Z" fill="#FDE68A" className="sp-seat" />
-            <g fill="#D6B47A">{[[116, 0], [46, 200], [88, 400]].map(([x, late]) => <circle key={x} cx={x} cy="131" r="9" className="sp-dust" style={after(3730 + late)} />)}</g>
+            {STONES.map(({ art, sling, ...stone }, i) => (
+                <g key={i}>
+                    <g className="sp-stone" style={stone as CSSProperties}><g className="sp-lower" style={after(1150 + i * 900)}>{art}</g></g>
+                    <path d={sling} className="sp-sling" style={after(1150 + i * 900)} />
+                </g>
+            ))}
+            <g fill="#D6B47A" className="sp-cloud">{[[62, 130, 8], [76, 124, 11], [91, 117, 13], [107, 118, 13], [121, 124, 12], [131, 131, 13], [95, 132, 14], [113, 133, 13]].map(([x, y, r]) => <circle key={x} cx={x} cy={y} r={r} className="sp-dust" style={{ '--x': `${(x - 98) * 0.35}px`, ...after(6060) } as CSSProperties} />)}</g>
         </>
     ),
 };
