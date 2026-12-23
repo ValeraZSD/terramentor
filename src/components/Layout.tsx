@@ -716,7 +716,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                     nodeTitle={masteryGate.nodeTitle}
                     projectId={masteryGate.projectId}
                     advisory={masteryGate.advisory}
-                    onPassed={(written) => resolveMasteryGate('completed', true, written)}
+                    onPassed={(written, proven) => resolveMasteryGate('completed', proven, written)}
                     onMarkAnyway={() => resolveMasteryGate('completed')}
                     onSkip={() => resolveMasteryGate('skipped')}
                 />

@@ -294,11 +294,11 @@ eq('no surface wrote a mastery row for a placement-only topic', hasMasteryRow(CA
     check('dashboard: Next up says ready to prove', /tr\("Ready to prove — it was due \{\{when\}\}\."/.test(dash));
     check('dashboard: Next up offers the check', /openMasteryCheck\(heroTask\.id/.test(dash));
 
+    // The stream's checkpoint card draws no date at all, so it cannot call a
+    // ready topic late; that it leads with the check is finish-topic-gates'.
     const cp = src('src/components/feed/CheckpointCard.tsx');
-    check('checkpoint: a ready topic is not "behind schedule"', /isReadyToProve\(/.test(cp) && /t\("Ready to prove ·"\)/.test(cp));
-    // The button is a helper: pin both its action and the not-yet-proven
-    // branch that draws it, so removing the call site turns this red.
-    check('checkpoint: offers the check', /onClick=\{startMasteryCheck\}/.test(cp) && /checkButton\('primary'\)/.test(cp));
+    check('checkpoint: no date, and no "behind schedule", on the card', !/isOverdue|scheduledEnd|deadline\b(?! beside)/.test(cp.replace(/\/\*[\s\S]*?\*\//g, '')));
+    check('checkpoint: offers the check', /openMasteryGate\(/.test(cp));
 
     // ONE way into the check: the hook calls the store's openMasteryGate, and
     // the assistant's button goes through it too.

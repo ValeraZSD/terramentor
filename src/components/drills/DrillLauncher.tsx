@@ -29,7 +29,7 @@ export function DrillLauncher({ code, nodeId }: { code: string; nodeId?: number 
     }
     if (state.error || !state.spec) {
         return (
-            <div className="my-4 flex items-center gap-2 rounded-xl border border-amber-200 dark:border-amber-800/50 bg-amber-50 dark:bg-amber-900/15 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
+            <div className="my-4 flex items-center gap-2 text-sm text-warning">
                 <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
                 {state.error ? t(state.error) : t("This practice drill could not be loaded.")}
             </div>

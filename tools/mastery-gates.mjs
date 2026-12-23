@@ -202,6 +202,17 @@ check(`a score exactly at the pass mark (8/10 = ${CHECK_PASS}) counts`,
 check('one point lower (7/10) does not', assessed(7, 10).passed_assessment === false);
 check('a topic with no evidence at all is not eligible on either clause',
     checkMasteryEligibility(mkNode('untouched'), 0.85, CHECK_PASS).eligible === false);
+// The end-of-topic card says "you have not passed the check yet" off this one.
+check('a check that did not pass is told apart from one never taken',
+    assessed(7, 10).check_failed === true && assessed(8, 10).check_failed === false
+    && checkMasteryEligibility(mkNode('no check taken'), 0.85, CHECK_PASS).check_failed === false);
+const quizOnly = mkNode('a failed quiz');
+updateMasteryFromAttempt(quizOnly, 0, 5, 'quiz');
+check('…and a failed quiz is not a failed check', checkMasteryEligibility(quizOnly, 0.85, CHECK_PASS).check_failed === false);
+const retaken = mkNode('failed, then passed');
+updateMasteryFromAttempt(retaken, 2, 10, 'mastery_check', { questionType: 'multiple_choice' });
+updateMasteryFromAttempt(retaken, 10, 10, 'mastery_check', { questionType: 'multiple_choice' });
+check('…and a pass after a failure clears it', checkMasteryEligibility(retaken, 0.85, CHECK_PASS).check_failed === false);
 // Flashcard self-ratings are excluded from clause (b) on purpose: a learner
 // pressing "Good" is not an assessment.
 const selfRated = mkNode('self-rated only');

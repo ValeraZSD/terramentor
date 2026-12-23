@@ -224,7 +224,7 @@ export default function UpdateDialog({ isOpen, onClose }: { isOpen: boolean; onC
             {/* The buttons are one group pushed right, so on a phone they wrap
                 together under "What's new" instead of one by one. */}
             {left}
-            <div className="ms-auto flex flex-wrap justify-end gap-2">{buttons}</div>
+            <div className="ms-auto flex flex-wrap justify-end gap-2 max-sm:only:w-full max-sm:[&:only-child>button:only-child]:w-full">{buttons}</div>
         </>}>
             {/* With a list under it, the step's lines hold still above it; on
                 their own they are the part that scrolls. On a short window
