@@ -347,7 +347,7 @@ console.log('\n--- GlobalFlashcardReview: a card deleted in another window does 
     check('the session goes on to the next card and says why', text(doc.body).includes('Question 3')
         && toasts.some(t => t[1] === 'Flashcard deleted') && !toasts.some(t => t[0] === 'error'), JSON.stringify(toasts));
     await key(' '); await key('4');
-    check('and it completes', text(doc.body).includes('Session complete'), text(doc.body).slice(0, 160));
+    check('and it completes, counting the two that were rated', text(doc.body).includes('Session complete') && text(doc.body).includes('You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
     m.unmount();
 }
 
