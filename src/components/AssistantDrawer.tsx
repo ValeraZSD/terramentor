@@ -2162,6 +2162,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const talkBegun = useTalk(s => s.begun);
     const talkKept = useTalk(s => s.kept);
     const talkConversation = useTalk(s => s.conversationId);
+    const talkTitle = useTalk(s => s.title);
+    /** From the first word until the line saying what it cost is put away. */
+    const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
     const talkSeenRef = useRef({ begun: 0, kept: 0 });
     /** The reader is at the end of the log, so the talk keeps the newest words in sight; scrolled up, it leaves them where they are. */
     const followTalkRef = useRef(true);
@@ -2184,7 +2187,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => { if (open && !streaming) showTalk.current(); }, [open, streaming, talkBegun, talkKept]);
     const keepTalkInSight = useCallback(() => { if (followTalkRef.current) scroll.toBottom(); }, [scroll]);
     // Read back rows are taller than the spoken words they replace (their sources).
-    useLayoutEffect(() => { if (talking) keepTalkInSight(); }, [talking, messages, keepTalkInSight]);
+    useLayoutEffect(() => { if (talkOnScreen) keepTalkInSight(); }, [talkOnScreen, talking, messages, keepTalkInSight]);
+    // The bar under the log grows and shrinks with what it says: the newest
+    // words stay above it.
+    useEffect(() => {
+        const log = scroll.ref.current;
+        if (!open || !talkOnScreen || !log || typeof ResizeObserver === 'undefined') return;
+        const watch = new ResizeObserver(keepTalkInSight);
+        watch.observe(log);
+        return () => watch.disconnect();
+    }, [open, docked, talkOnScreen, scroll, keepTalkInSight]);
     // The bar takes the message box's place and gives it back: focus that was
     // in the one that went does not fall out of the panel.
     const talkBarRef = useRef<HTMLDivElement>(null);
@@ -2200,6 +2212,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
 
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // Only the talk itself brings the view to its newest words, not coming back to it later.
+        if (!talking) followTalkRef.current = false;
         // A question still waiting to go was asked of the conversation before this one.
         setAsking(null);
         // Opened from a search's answer: the words of the answer on screen (a
@@ -2505,7 +2519,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </span>
                         <div className="min-w-0">
                             <h2 className="font-semibold text-strong truncate leading-tight">{tr("Assistant")}</h2>
-                            <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />
+                            {/* A talk has its own voice, not the chosen model: say what it is about. */}
+                            {talking
+                                ? <p className="truncate text-xs font-medium text-secondary" dir="auto">{talkTitle || tr("Talk with the tutor")}</p>
+                                : <AiModelBadge status={status} loading={statusLoading && !status} fallbackLabel={tr("Assistant")} />}
                         </div>
                     </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -2548,7 +2565,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             <div className="relative flex-1 min-h-0 flex flex-col">
             <div
                 ref={scroll.scrollerRef}
-                onScroll={talking ? e => {
+                onScroll={talkOnScreen ? e => {
                     const el = e.currentTarget;
                     followTalkRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < TALK_FOLLOWS_PX;
                 } : undefined}

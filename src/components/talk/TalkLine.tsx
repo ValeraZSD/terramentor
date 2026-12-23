@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { AudioLines, MicOff } from 'lucide-react';
 import { Button } from '../ui/Button';
@@ -7,6 +8,23 @@ import { useStore } from '../../store';
 import { pauseTalk, resumeTalk, useTalk } from './talk';
 import { useTalkWords } from './useTalkWords';
 
+/** Full-window screens drawing the line themselves: the page under them leaves it out. */
+const useCovered = create<{ by: number }>(() => ({ by: 0 }));
+
+/**
+ * The line itself, for a screen that covers the page and its header (a phone's
+ * topic, a card review): the microphone is never on without a word of it.
+ * `canOpen` is false over a screen that covers the assistant too: an open one
+ * is then out of sight, and opening it would show nothing.
+ */
+export function TalkLineOverPage({ canOpen = true }: { canOpen?: boolean }) {
+    useLayoutEffect(() => {
+        useCovered.setState(s => ({ by: s.by + 1 }));
+        return () => useCovered.setState(s => ({ by: s.by - 1 }));
+    }, []);
+    return <Line canOpen={canOpen} />;
+}
+
 /**
  * One line under the page's header while a talk goes on with the assistant
  * closed: the microphone may be on, so every screen says so and can pause it.
@@ -14,10 +32,20 @@ import { useTalkWords } from './useTalkWords';
  * it also claims the study clock for the topic talked about.
  */
 export default function TalkLine() {
+    const phase = useTalk(s => s.phase);
+    const nodeId = useTalk(s => s.nodeId);
+    const examFocus = useStore(s => s.examFocus);
+    const covered = useCovered(s => s.by > 0);
+
+    useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
+    useEffect(() => { if (examFocus && phase === 'live') void pauseTalk(); }, [examFocus, phase]);
+    return covered ? null : <Line />;
+}
+
+function Line({ canOpen = true }: { canOpen?: boolean }) {
     const { t } = useTranslation();
     const phase = useTalk(s => s.phase);
     const title = useTalk(s => s.title);
-    const nodeId = useTalk(s => s.nodeId);
     const why = useTalk(s => s.why);
     const panelOpen = useStore(s => s.assistantOpen);
     const examFocus = useStore(s => s.examFocus);
@@ -25,10 +53,7 @@ export default function TalkLine() {
     const { head } = useTalkWords();
     const [busy, setBusy] = useState(false);
 
-    useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
-    useEffect(() => { if (examFocus && phase === 'live') void pauseTalk(); }, [examFocus, phase]);
-
-    if (phase === 'idle' || panelOpen || examFocus) return null;
+    if (phase === 'idle' || (panelOpen && canOpen) || examFocus) return null;
     const live = phase === 'live';
     return (
         <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset safe-px-3 py-2 sm:safe-px-4">
@@ -44,7 +69,7 @@ export default function TalkLine() {
                     {phase === 'paused' && why !== 'limit' && (
                         <Button size="sm" variant="neutral" busy={busy} onClick={async () => { setBusy(true); await resumeTalk(); setBusy(false); }}>{t("Go on")}</Button>
                     )}
-                    <Button size="sm" variant="neutral" onClick={() => openAssistant()}>{t("Open the talk")}</Button>
+                    {canOpen && <Button size="sm" variant="neutral" onClick={() => openAssistant()}>{t("Open the talk")}</Button>}
                 </div>
             </div>
         </div>

@@ -47,13 +47,13 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
             : IN_SETTINGS.has(reason ?? '') ? <Button size="sm" variant="neutral" onClick={() => { clearTalkNotice(); navigate('/settings#ai'); onLeave(); }}>{t("Open Settings")}</Button>
                 : <Button size="sm" variant="neutral" busy={busy} onClick={() => void again()}>{reason === 'busy' ? t("End it and talk here") : t("Try again")}</Button>;
         return (
-            <div role="alert" data-talk-notice={reason ?? problem.kind} className="flex items-start gap-2 rounded-lg bg-warning-soft px-3 py-2">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                <div className="min-w-0 flex-1 space-y-2">
-                    <p className="text-help text-normal">{text}</p>
-                    {press && <ActionLine>{press}</ActionLine>}
+            <div role="alert" data-talk-notice={reason ?? problem.kind} className="space-y-2 rounded-lg bg-warning-soft px-3 py-2">
+                <div className="flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                    <p className="min-w-0 flex-1 text-help text-normal">{text}</p>
+                    <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
                 </div>
-                <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
+                {press && <ActionLine>{press}</ActionLine>}
             </div>
         );
     }
@@ -69,8 +69,8 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     const sum = over.liveMs > 0 ? t("You talked for {{length}}. It cost about {{cost}}.", { length: length(over.liveMs), cost: usd(over.usd) }) : '';
     if (!why && !sum) return null;
     return (
-        <div role="status" data-talk-notice="over" className="flex items-start gap-2 rounded-lg bg-inset px-3 py-2">
-            <CircleCheck className="mt-0.5 h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+        <div role="status" data-talk-notice="over" className="flex items-center gap-2 rounded-lg bg-inset px-3 py-2">
+            <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
             <p className="min-w-0 flex-1 text-help text-secondary">{[why, sum].filter(Boolean).join(' ')}</p>
             <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
         </div>

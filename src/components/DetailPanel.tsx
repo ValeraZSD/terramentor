@@ -24,7 +24,7 @@ import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
-import TalkButton from './talk/TalkButton';
+import TalkButton, { useTalkOffered } from './talk/TalkButton';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
 
@@ -59,7 +59,9 @@ export default function DetailPanel() {
     const headerRow = useRef<HTMLDivElement>(null);
     // A phone's header with larger buttons: Close as just the X when that is
     // what lets the row fit one line (hooks/useIconOnlyClose.ts).
-    const iconOnlyClose = useIconOnlyClose(headerRow, isMobile && largerUi, i18n.language);
+    const closeFitsAsX = useIconOnlyClose(headerRow, isMobile && largerUi, i18n.language);
+    // The talk button's room on a phone comes from Close's word, not the title.
+    const talkOffered = useTalkOffered();
 
     const openAssistant = useStore(s => s.openAssistant);
 
@@ -351,7 +353,7 @@ export default function DetailPanel() {
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}
-                {isMobile && iconOnlyClose ? (
+                {isMobile && (closeFitsAsX || (talkOffered && !editingTitle && !node.is_note)) ? (
                     <IconButton data-close="icon" size="sm" onClick={() => selectNode(null)} label={t("Close detail panel")} icon={<X className="w-5 h-5" />} />
                 ) : isMobile ? (
                     <Button

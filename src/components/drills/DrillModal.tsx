@@ -2,6 +2,7 @@ import { useCallback, useRef } from 'react';
 import MathText from '../MathText';
 import { api, newAttemptId } from '../../api';
 import { ConnectionLine } from '../ConnectionLine';
+import { TalkLineOverPage } from '../talk/TalkLine';
 import { keepAnswer } from '../../utils/keptAnswers';
 import { isUnreached, serverDown } from '../../utils/serverReach';
 import { useStore } from '../../store';
@@ -90,6 +91,7 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
                     that the computer cannot be reached, which is why a typed
                     answer cannot be checked. */}
                 <ConnectionLine />
+                <TalkLineOverPage canOpen={false} />
                 {/* The close button is a ROW, not an overlay.
 
                     Absolutely positioned at the top right, it lands where the

@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { Loader2, Mic, MicOff, Pause, Play, Send, Square, Volume2 } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
-import { FOCUS_RING, cx } from '../ui/vocabulary';
 import { useUsd } from '../live/PastSessions';
 import { motionReduced } from '../../utils/accessibility';
 import { endTalk, hushTalk, micLevel, pauseTalk, resumeTalk, sayInTalk, switchMic, useTalk } from './talk';
@@ -62,17 +61,17 @@ function MicButton() {
     }
     const label = on ? t("Switch the microphone off") : t("Switch the microphone on");
     return (
-        <button
-            type="button"
-            aria-label={label}
-            title={label}
+        <IconButton
+            size="lg"
+            variant={on ? 'primary' : 'neutral'}
+            label={label}
             onClick={() => switchMic(!on)}
-            className={cx('relative grid h-11 w-11 shrink-0 place-items-center rounded-full transition-colors [touch-action:manipulation]',
-                on ? 'bg-accent text-on-accent' : 'border border-control text-normal can-hover:hover:bg-hover', FOCUS_RING)}
-        >
-            {on && <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />}
-            {on ? <Mic className="relative h-5 w-5" aria-hidden="true" /> : <MicOff className="h-5 w-5" aria-hidden="true" />}
-        </button>
+            className="relative !rounded-full"
+            icon={on ? <>
+                <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />
+                <Mic className="relative h-5 w-5" aria-hidden="true" />
+            </> : <MicOff className="h-5 w-5" aria-hidden="true" />}
+        />
     );
 }
 

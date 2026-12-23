@@ -43,6 +43,7 @@ import { useConfirmPress } from '../hooks/useConfirmPress';
 import { useServerDown } from '../hooks/useServerDown';
 import { lostWithServer, serverDown } from '../utils/serverReach';
 import { ConnectionLine, RateLaterNote } from './ConnectionLine';
+import { TalkLineOverPage } from './talk/TalkLine';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -176,6 +177,7 @@ function SessionSurface({ className = '', label, onBack, children }: { className
                         itself that the computer cannot be reached, which is
                         why the ratings are greyed out. */}
                     <ConnectionLine />
+                    <TalkLineOverPage canOpen={false} />
                     {children}
                 </div>
             ), document.body)}
