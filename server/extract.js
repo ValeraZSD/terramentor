@@ -286,15 +286,44 @@ async function extractXlsx(buffer) {
 /** A cell longer than this holds paragraphs: its table lays out a page. */
 const DOCX_CELL_MAX = 200;
 
+/** Columns a Word table can have: a file claiming more is not followed. */
+const DOCX_COLUMNS_MAX = 63;
+
+/** A table, a row to a line. A merged cell is said in every place it covers, so no value slides under another heading. */
+function docxTable(table) {
+    const held = [];    // by column: what a cell above still says here, and for how many rows
+    return (table.children || []).map(row => {
+        if (row.type !== 'tableRow') return docxText(row);
+        const cells = (row.children || []).map(c => {
+            const text = docxText(c), said = text.trim().replace(/\s+/g, ' ');
+            return { c, text, said, long: said.length > DOCX_CELL_MAX || (c.children || []).some(x => x.type === 'table') };
+        });
+        const line = [];
+        let carried = 0;
+        const above = () => {
+            for (let h = held[line.length]; h?.rows > 0; h = held[line.length]) { h.rows--; if (h.said) carried++; line.push(h.said); }
+        };
+        for (const { c, said, long } of cells) {
+            above();
+            const wide = Math.min(Math.max(1, c.colSpan || 1), Math.max(1, DOCX_COLUMNS_MAX - line.length));
+            for (let i = 0; i < wide; i++) {
+                held[line.length] = { said: long ? '' : said, rows: (c.rowSpan || 1) - 1 };
+                line.push(said);
+            }
+        }
+        above();
+        const own = cells.filter(x => x.said).length;
+        const alone = own + carried < 2 && line[0];
+        if (!own || alone || cells.some(x => x.long)) return cells.map(x => x.text).join('');
+        return `${line.join(' | ')}\n\n`;
+    }).join('');
+}
+
 /** A Word document's text: a paragraph to a block, and a table row on one line, `a | b | c`, as a spreadsheet's. */
 function docxText(el) {
     if (el.type === 'text') return el.value;
     if (el.type === 'tab') return '\t';
-    if (el.type === 'tableRow') {
-        const cells = (el.children || []).map(c => docxText(c).trim());
-        const said = cells.filter(Boolean);
-        if (said.length > 1 && said.every(c => c.length <= DOCX_CELL_MAX)) return `${cells.map(c => c.replace(/\s+/g, ' ')).join(' | ')}\n\n`;
-    }
+    if (el.type === 'table') return docxTable(el);
     return (el.children || []).map(docxText).join('') + (el.type === 'paragraph' ? '\n\n' : '');
 }
 

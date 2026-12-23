@@ -181,6 +181,7 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
     const status = place ? 'found' : text || part === -1 ? 'changed' : 'part';
     const start = place?.start ?? Math.min(Math.max(0, part === -1 ? from : part), content.length);
     const spans = pageSpans(content);
+    const address = pageAddress(doc, content, status === 'changed' ? null : start);
     let left = 0, right = content.length;
     if (content.length > WHOLE_TEXT_MAX) {
         left = Math.max(0, start - WINDOW_EACH_WAY);
@@ -194,7 +195,9 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
         title: String(doc.title || doc.original_filename || '').trim(),
         page: spans.length && status !== 'changed' ? pageAt(spans, start) : null,
         original: !!doc.file_hash,
-        address: pageAddress(doc, content, status === 'changed' ? null : start),
+        address,
+        // A page is kept as a text file of its words: what the reader knows is the page.
+        webPage: !!address && doc.file_type === 'text' && !isYouTube(address.url),
         content: content.slice(left, right),
         cutBefore: left > 0,
         cutAfter: right < content.length,

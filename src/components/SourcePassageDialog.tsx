@@ -128,7 +128,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
 
     const seconds = doc?.address?.seconds ?? null;
     // Read from the web: named by its site, so an article never passes for a file of one's own.
-    const page = citation?.url ?? (doc && !doc.original && seconds == null ? doc.address?.url : null);
+    const page = citation?.url ?? (doc?.webPage ? doc.address?.url : null);
     const place = seconds != null ? clock(seconds)
         : page ? siteOf(page)
         : layout?.n == null ? ''
@@ -147,7 +147,7 @@ export default function SourcePassageDialog({ citation, title, number, onClose }
         : seconds == null && doc.status === 'found' ? atWords(doc.address.url, text) : doc.address.url;
     const plan = web ? planLink(web, '') : null;
     const away = plan?.kind === 'away' ? plan.href : null;
-    const file = doc?.original
+    const file = doc?.original && !(page && away)
         ? `${api.documentOriginalUrl(doc.id)}${layout?.unit === 'page' && layout.n ? `#page=${layout.n}` : ''}` : null;
     const way = away && seconds != null ? { href: away, label: t("Watch from {{time}}", { time: clock(seconds) }) }
         : file ? { href: file, label: t("Open original") }

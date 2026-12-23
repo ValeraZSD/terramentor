@@ -31,7 +31,7 @@ export default function CiteNumber({ index }: { index: number }) {
     const n = c.entry + 1;
     // The pressable area is a finger's 24px around an 18px number.
     // Words that were not found are no proof, so their number is an outline.
-    const shape = cx(NUMBER, c.text ? 'bg-fill' : 'border border-dashed border-strong', FOCUS_RING, 'relative ms-0.5 align-[0.1em] no-underline transition-colors after:absolute after:-inset-[3px] after:rounded-full can-hover:hover:bg-fill-strong can-hover:hover:text-strong');
+    const shape = cx(NUMBER, c.text ? 'ms-0.5 bg-fill' : 'ms-1 border border-dashed border-strong', FOCUS_RING, 'relative align-[0.1em] no-underline transition-colors after:absolute after:-inset-[3px] after:rounded-full can-hover:hover:bg-fill-strong can-hover:hover:text-strong');
     // A page read on the web whose words were not found: the page itself.
     const plan = c.url && !c.text ? planLink(c.url, '') : null;
     if (plan && plan.kind !== 'away') return null;
@@ -41,7 +41,7 @@ export default function CiteNumber({ index }: { index: number }) {
             {'\u2060'}
             {plan ? (
                 <a data-cite-number="" className={shape} href={plan.href} target="_blank" rel="noopener noreferrer"
-                    aria-label={t("Source {{n}}: open the page", { n })}>{n}</a>
+                    aria-label={`${t("Source {{n}}: the exact words weren't found", { n })}. ${t("Open the page")}`}>{n}</a>
             ) : (
                 <button type="button" data-cite-number="" className={shape} onClick={() => cites.open(index)}
                     aria-label={c.text ? t("Source {{n}}: show the passage", { n }) : t("Source {{n}}: the exact words weren't found", { n })}>{n}</button>

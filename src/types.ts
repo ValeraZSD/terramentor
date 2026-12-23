@@ -755,6 +755,8 @@ export interface OpenedDocument {
     original: boolean;
     /** Where the text was read from on the web; `seconds` into a video. */
     address: { url: string; seconds: number | null } | null;
+    /** It is an article read from the web, not a file or a video. */
+    webPage: boolean;
     content: string;
     cutBefore: boolean;
     cutAfter: boolean;

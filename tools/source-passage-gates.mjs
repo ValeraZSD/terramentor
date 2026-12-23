@@ -353,6 +353,19 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const v = await says({ doc: video.uuid, from: video.content.indexOf('Caffeine blocks'), to: 0, text: 'Caffeine blocks adenosine receptors.' });
     check('a video: "Watch from 2:15", at that second', /Watch from 2:15/.test(v.text) && v.links.some(h => /[?&]t=135s/.test(h)), JSON.stringify(v.links));
     const w = await says({ url: 'https://example.org/bones', text: 'An adult has 206 bones.' }, 'It is so.\n\n---\nSources: [Bones](https://example.org/bones)');
+    // A page saved the way the app saves one: its words are a file in the vault, but it is not a file to the reader.
+    const { readSource } = await import(B + 'shortCourses.js'), { claimStaged } = await import(B + 'stagedDocuments.js');
+    const BONES = 'The skeleton holds you up. An adult has 206 bones. A baby has more.';
+    const read = await readSource({ transcript: BONES, title: 'Bones', url: 'https://www.example.org/bones' });
+    const project = Number(db.prepare("INSERT INTO projects (name) VALUES ('Bones')").run().lastInsertRowid);
+    const id = claimStaged([read.stagedId], project).get(read.stagedId);
+    const saved = db.prepare('SELECT id, uuid, content, file_hash FROM documents WHERE id = ?').get(id);
+    const words = { doc: saved.uuid, from: saved.content.indexOf('An adult'), to: 0, text: 'An adult has 206 bones.' };
+    const s = await says(words);
+    check('a page saved in the library is named by its site and leads to the page', !!saved.file_hash && /example\.org · This came from/.test(s.text) && /Open the page/.test(s.text) && s.links.length === 1 && s.links[0].startsWith('https://www.example.org/bones#:~:text='), JSON.stringify([saved.file_hash, s.text.slice(0, 120), s.links]));
+    setText(saved, BONES.replace('206', '207'));
+    const sc = await says(words);
+    check('...and is called a page when it changed', /This page has changed since\. It said:/.test(sc.text) && sc.links[0] === 'https://www.example.org/bones', sc.text.slice(0, 120));
     check('a web page: the words, and the page at them', w.quote === 'An adult has 206 bones.' && w.links[0] === 'https://example.org/bones#:~:text=An%20adult%20has%20206%20bones.', JSON.stringify(w.links));
 }
 {
@@ -382,6 +395,21 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('...and the text round it is as it was', text.startsWith('Before the table.\n\n') && text.endsWith('After the table.\n\n'));
     check('words from a row mark that row alone', at(text, { quote: 'Chlorine 1,000 ppm 10 minutes' }) === 'Chlorine | 1,000 ppm | 10 minutes', at(text, { quote: 'Chlorine 1,000 ppm 10 minutes' }));
     check('...and so does one cell', at(text, { quote: '10 minutes' }) === 'Chlorine | 1,000 ppm | 10 minutes', at(text, { quote: '10 minutes' }));
+    const word = async (body) => { zip.file('word/document.xml', `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`); return (await parseOffice('docx', await zip.generateAsync({ type: 'nodebuffer' }))).text; };
+    const props = (x) => `<w:tcPr>${x}</w:tcPr>`;
+    const head = row(p('Agent'), p('Adult'), p('Child'));
+    const down = await word(`<w:tbl>${head}${row(props('<w:vMerge w:val="restart"/>') + p('Chlorine'), p('1,000 ppm'), p('10 minutes'))}${row(props('<w:vMerge/>') + p(''), p('5,000 ppm'), p('5 minutes'))}${row(p('Alcohol'), p('70 percent'), p('1 minute'))}</w:tbl>`);
+    check('a cell merged down says its word in each row', down.includes('Chlorine | 1,000 ppm | 10 minutes\n\nChlorine | 5,000 ppm | 5 minutes\n\nAlcohol | 70 percent | 1 minute'), JSON.stringify(down));
+    const across = await word(`<w:tbl>${row(props('<w:gridSpan w:val="3"/>') + p('Doses'))}${head}${row(p('Drug X'), props('<w:gridSpan w:val="2"/>') + p('not used'))}${row(p(''), p(''), p('5 mg'))}</w:tbl>`);
+    check('a cell merged across says it in each column, a title once', across.startsWith('Doses\n\nAgent |') && across.includes('Drug X | not used | not used\n\n'), JSON.stringify(across));
+    check('a value alone in its row keeps its column', across.includes(' |  | 5 mg'), JSON.stringify(across));
+    let nest = p('deep'); for (let i = 0; i < 40; i++) nest = `<w:tbl>${row(nest + p('x'), p('y'))}</w:tbl>`;
+    const t0 = Date.now(); const deep = await word(nest);
+    check('tables in tables are read once each', deep.includes('deep') && Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    const dotted = 'Agent | Strength | Time\n\nChlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes\n\nAlcohol | 70 percent | 1 minute';
+    check('a full stop inside a cell does not cut its row', at(dotted, { quote: 'Contact time is ten minutes' }) === 'Chlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes', at(dotted, { quote: 'Contact time is ten minutes' }));
+    const prose = 'First. The probability of rain given clouds is written as\nP(R | C) and it equals the joint probability over the\nprobability of clouds. Last.';
+    check('a bar in a sentence is no table', at(prose, { quote: 'probability of rain given clouds' }) === prose.slice(7, -6), at(prose, { quote: 'probability of rain given clouds' }));
     const cells = 'Two visitors.\n\nAgent\n\nStrength\n\nTime\n\nChlorine\n\n1,000 ppm\n\n10 minutes\n\nAlcohol\n\n70 percent\n\n1 minute\n\nThe end of it.';
     check('a table stored a cell to a line marks the quoted cells', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }) === 'Chlorine\n\n1,000 ppm\n\n10 minutes', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }));
 }
@@ -389,11 +417,9 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
 {
     console.log('\nA source that is not certain says so');
     const read = (f) => readFileSync(new URL('../src/components/' + f, import.meta.url), 'utf8');
-    const number = read('CiteNumber.tsx'), dialog = read('SourcePassageDialog.tsx');
-    check('a number whose words were not found is an outline', /c\.text \? 'bg-fill' : 'border border-dashed border-strong'/.test(number));
-    check('...and is named so', number.includes(`t("Source {{n}}: the exact words weren't found", { n })`));
-    check('a web page is named by its site', /: page \? siteOf\(page\)/.test(dialog));
-    check('...and is called a page when it changed', dialog.includes('t("This page has changed since. It said:")'));
+    const number = read('CiteNumber.tsx');
+    check('a number whose words were not found is an outline', /c\.text \? '[^']*bg-fill' : '[^']*border border-dashed border-strong'/.test(number));
+    check('...and is named so, also where it leads straight to a page', number.split(`t("Source {{n}}: the exact words weren't found", { n })`).length === 3);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
