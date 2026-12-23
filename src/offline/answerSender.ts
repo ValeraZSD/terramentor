@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -122,8 +122,9 @@ async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
 function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
     refusedMeanwhile.delete(answer.id);
-    // Taken back while it was on its way, or another tab has heard and said the same.
-    if (!isHeld(answer.id)) return;
+    // Taken back while it was on its way, or another tab has heard and said the
+    // same. What another tab says of one on its first send is left to this word.
+    if (!isHeld(answer.id) && !isFirstSend(answer.id)) return;
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     // Before it is off the disk: a tab that no longer finds it there has to know why.
     else if (!watched) { noteSaved(answer.id); ping(answer.id); }

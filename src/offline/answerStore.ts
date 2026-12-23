@@ -463,6 +463,8 @@ export function onFirstSend(id: string, now: boolean): void {
     if (fresh.delete(id)) publish();
 }
 
+export const isFirstSend = (id: string): boolean => fresh.has(id);
+
 export function onAnswersChange(fn: () => void): () => void {
     listeners.add(fn);
     return () => { listeners.delete(fn); };

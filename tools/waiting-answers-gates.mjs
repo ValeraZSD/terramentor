@@ -1445,6 +1445,25 @@ scenario('an answer refused while another tab was sending', async (c) => {
     c.check('the next start of the page asks once more, and says nothing', (await told(mine)).length === 0, await told(mine));
 });
 
+scenario('another tab sends an answer that is on its first way from this one, and hears first', async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g), await c.open(g)];
+    const a = feed();
+    c.expect(a);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === a.id).map((s) => s.outcome);
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === a.id && !tries++ ? { hold: ended } : 'pass');
+    const given = c.give(mine, a);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab has it saved', a.held() === 1 && same(await told(other), ['recorded']), [a.held(), await told(other)]);
+    c.check('…and it is gone from both', await until(async () => (await mine.run(inPage.all)).length === 0, 5_000), await mine.run(inPage.all));
+    end();
+    c.check('its own word comes: the screen has it, and so has what follows a save', (await given).saved === true && same(await told(mine), ['recorded']), [await given, await told(mine)]);
+});
+
 for (const [title, query, how] of [
     ['its own send fails', '', { status: 500 }],
     ['its own send is lost, and the screen has gone on', 'hurry', { status: 502, type: 'text/html', body: '<h1>Bad gateway</h1>' }],
