@@ -169,8 +169,6 @@ export interface StudyClock {
     pending(): StudyEntry[];
     /** Hand the counted entries over (to be sent) and forget them. */
     take(): StudyEntry[];
-    /** Put back entries whose send failed, merged with what came since. */
-    restore(entries: readonly StudyEntry[]): void;
 }
 
 export function createStudyClock(): StudyClock {
@@ -283,9 +281,6 @@ export function createStudyClock(): StudyClock {
             const out = [...counted.values()];
             counted.clear();
             return out;
-        },
-        restore(entries) {
-            for (const e of entries) add({ ...e });
         },
     };
 }

@@ -2148,10 +2148,9 @@ export const api = {
 
     getFlashcards: (nodeId: number) => request<Flashcard[]>(`/ai/flashcards/${nodeId}`),
 
-    // `rating`, `undo_review` and `undo_of` are not card columns: they tell the
-    // endpoint to append to, or take back from, the review log (see
-    // src/utils/srs.ts). A stale undo is refused with `data.conflict`.
-    updateFlashcard: (id: number, data: Partial<Flashcard> & { rating?: number; undo_review?: boolean; undo_of?: string }) =>
+    // What is on the card. A rating and its undo go to the same address as
+    // answers (`offline/ratings.ts`).
+    updateFlashcard: (id: number, data: Partial<Flashcard>) =>
         request<Flashcard>(`/ai/flashcards/${id}`, {
             method: 'PUT',
             body: JSON.stringify(data)
