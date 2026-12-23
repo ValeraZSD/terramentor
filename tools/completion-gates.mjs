@@ -827,6 +827,25 @@ section('the screen');
             await until(() => shown() === 2);
             eq('and follows when it is closed', shown(), 2);
         });
+        await run([project(3, 0.5)], [], async ({ state, shown, close }) => {
+            // Two wait behind an open screen; a session begins while the first
+            // of them is being asked about.
+            const check1 = (id) => offer.act(() => offer.useStore.getState().checkProjectCompletion(id));
+            await check1(1); await check1(2); await check1(3);
+            const finished = state.answer;
+            let release = null;
+            state.answer = (id) => { release ??= offer.holdReload('gate'); return finished(id); };
+            await close();
+            await until(() => release != null);
+            await wait(40);
+            state.answer = finished;
+            release();
+            await until(() => shown() != null);
+            eq('one put off while it was being asked about keeps its place', shown(), 2);
+            await close();
+            await until(() => shown() === 3);
+            eq('and the one behind it still follows', shown(), 3);
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);

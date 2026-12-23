@@ -1897,27 +1897,31 @@ export const useStore = create<AppState>((set, get) => ({
         const shown = get().completion;
         if (shown?.project.id === projectId) return;
         if (shown || !canReloadNow()) { waitItsTurn(); return; }
-        // Out of the line before the answer, not after: whatever the server
-        // says, this project has had its turn and the next one moves up.
-        const [first = null, ...rest] = [get().completionPending, ...get().completionWaiting]
-            .filter(id => id != null && id !== projectId) as number[];
-        set({ completionPending: first, completionWaiting: rest });
+        // It keeps its place while the question is out, and leaves the line
+        // once the answer is used; then the next one moves up.
+        const leaveTheLine = () => {
+            const [first = null, ...rest] = [get().completionPending, ...get().completionWaiting]
+                .filter(id => id != null && id !== projectId) as number[];
+            set({ completionPending: first, completionWaiting: rest });
+        };
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) return;
+            if (!data.complete || data.celebrated) { leaveTheLine(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') return;
+            if (data.project.status !== 'active') { leaveTheLine(); return; }
             // The answer takes a moment: a session can have begun or another
             // ending can have opened since the question. Then it waits its turn.
             const open = get().completion;
-            if (open?.project.id === projectId) return;
+            if (open?.project.id === projectId) { leaveTheLine(); return; }
             if (open || !canReloadNow()) { waitItsTurn(); return; }
+            leaveTheLine();
             set({ completion: data });
         } catch (e) {
             // Not worth a toast. An error with a status is the server's answer;
-            // with none it was away, so the ending goes back in the line.
+            // with none it was away, so the ending waits in the line.
             if ((e as { status?: number })?.status === undefined) waitItsTurn();
+            else leaveTheLine();
         }
     },
 
