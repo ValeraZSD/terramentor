@@ -64,9 +64,10 @@ described in full further down, with the file that does it.
   does not start.
 
 These layers keep your library from the network and from sites you visit. On a computer with
-other accounts, the desktop app also keeps it from their programs, fully once a password is
-set. A program that runs under your own account, and an administrator of the computer, are
-different cases, covered with the other limits under "What is NOT protected".
+other accounts, the desktop app also keeps it from their programs, more so once a password is
+set; the two ways round it are under "What is NOT protected". A program that runs under your
+own account, and an administrator of the computer, are different cases, covered there with the
+other limits.
 
 ## What is protected
 
@@ -132,7 +133,7 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
-    "Photos for topics learned by sight".
+    "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -783,16 +784,21 @@ These are the edges of what the app can promise, and what to do at each one.
   protections (its updates, its malware scanner, full-disk encryption) on.
 - **On a computer shared with other accounts, set a password.** Without one, the desktop app
   answers only the account that owns the library (see "In the desktop app, 'this computer'
-  means the account that owns the library"), with one exception: a page another account serves
-  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
-  cookies to every port of that site, so the page receives the window's owner cookie, and the
-  server accepts a copy of it for up to 30 days.
+  means the account that owns the library"), with two exceptions, both through the app's window.
+  One is a page another account serves on another port of `127.0.0.1`, if you open it in that
+  window: a browser sends a site's cookies to every port of that site. The other is a program of
+  another account that takes the app's own port while the app is away and its window is still
+  open, as it is while an update restarts the app: the window goes on asking there. Either
+  receives the window's owner cookie. The server accepts a copy of it for 30 days, and for longer
+  when the copy is used, since a cookie in use is renewed.
 
-  With a password set, that does not count either: every request needs the password, the API key or a
-  connected device, whichever account sends it. One thing a password does not change is who
-  can read the files. A library in a folder other accounts can read (on Windows, a portable
-  copy's `data` folder or one on another drive takes that folder's permissions) is readable to
-  them directly, so keep it in a folder only you can open.
+  With a password set, a copy of that cookie opens nothing: every request needs the password, the
+  API key or a connected device, whichever account sends it. A signed-in window's session cookie
+  is sent the same two ways, though, and a copy of it works until that session ends. One more
+  thing a password does not change is who can read the files. A library in a folder other
+  accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
+  that folder's permissions) is readable to them directly, so keep it in a folder only you can
+  open.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -1124,8 +1130,9 @@ you set it up and under every message box while it is on.
   earlier version keeps what it had, which is off unless you turned it on, so an update
   switches nothing on (`server/database.js` writes `off` for such a library the first time it
   opens it, and `tools/ai-tools-gates.mjs` boots both kinds). The welcome screen says it under
-  the model step, and the Settings switch says what is sent. Off, no code path here opens a
-  socket.
+  the model step, and the Settings switch says what is sent, including that photos for answers
+  are looked up on Wikimedia Commons under it ("Photos in the assistant's answers"). Off, no
+  code path here opens a socket.
 - **Who decides, once it is on.** The model does, for each question: it is asked whether
   answering needs anything looked up, and most of the time the answer is no. The switch is
   the permission; the model chooses the occasion. Each chat says under its message box
@@ -1274,6 +1281,47 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   (words only, no image), and answers which part shows each.
   These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
+
+## Photos in the assistant's answers
+
+The assistant can show a real photo in an answer when the look of something is the point
+(`server/chatPhotos.js`); a press opens it with its credit, as in a lesson.
+
+- **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
+  courses already keep, which opens no connection. Only while "Let answers use the web" is on
+  does it also search Wikimedia Commons. With the switch off, no connection is made to find
+  photos in a chat; a topic that keeps photos can still have them shown, from the library.
+- **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
+  as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
+  `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
+  search and at most 4 photo downloads; a request the archive answers with "wait" is sent once
+  more after the wait, never a third time, and once it has said "wait" twice, the answer's other
+  lookup asks it nothing.
+- **What it sends.** The few search words the chat model wrote for that lookup (it is told to
+  name the thing, not to pass on your question), with any address and any of the archive's
+  search operators taken out first, at most 120 characters, all shown in the answer's lookup
+  row; the same User-Agent; and your IP, as a browser would.
+- **What is kept.** Only the photos the answer shows: each is copied into the library's file
+  store with its author, licence and source page (`chat_photos`) and served by the app itself
+  (`/api/ai/photos/<id>`, under the same sandbox as a chat attachment), so the answer shows it
+  offline and after the course it came from is gone. Photos found and not shown are dropped
+  with the turn. Deleting the conversation deletes its photos and, unless something else holds
+  the same file, the file. A conversation outlives the course or topic it was opened on, and
+  its photos stay with it until the conversation itself is deleted. A shown photo stays in the browser's cache for at most a
+  day, as an attachment does. The app never fetches or shows an address a model wrote: a photo is
+  placed by its number in the lookup's list.
+- **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
+  attachment is, to choose among them; a model that does not is told their names and
+  descriptions only. Both go to your configured endpoint, like the rest of the conversation.
+- **Marking a part you ask for.** When you ask where a part is on a photo, the `mark_photo`
+  lookup sends that photo (the open topic's, one shown earlier in the conversation, one
+  `find_photos` has just found, or one you attached) to the model that does the app's picture work,
+  on the endpoint you configured for it, with the photo's subject and the names of the parts. It is
+  sent twice: once to find the parts, and once with the marks drawn on it to check them. When you
+  set more than one model for pictures, the next one is sent it if the first fails. An attachment's
+  file name is not sent with it. At most 3 such lookups an answer; the chat model is told to use
+  it only when you ask for a part to be shown. The marks belong to
+  the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
 ## The screen teacher
 
@@ -1575,6 +1623,8 @@ about ten minutes:
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
+   hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
    something up reaches the same search hosts, and the page or two it opens from their results,
    for that answer only; every query it sent is listed in the answer. Pressing **Save link** on

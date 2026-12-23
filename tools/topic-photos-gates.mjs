@@ -86,7 +86,7 @@
 // the gate reads SECURITY.md and src/ beside it);
 // that code is expected to FAIL.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -142,6 +142,10 @@ Look at the two eaves stacked one above the other and the gentle upward sweep at
 
 Compare that with a temple hall, whose roof is lower and plainer and which sits on a far smaller platform than the palace hall does.`;
 let calls = [];
+// Every prompt for a part of a lesson. The feed writes ahead on its own, so a
+// topic's lesson may be asked for before a check does, or beside it.
+const lessonPrompts = [];
+const promptFor = (topic, part) => lessonPrompts.findLast(c => c.topic === topic && c.part === part)?.system || '';
 /** Section 27: how often "stub-slowcat"'s catalogue entry was asked for. */
 let slowProbes = 0;
 /** Section 26: the lesson writer's answer as a function of its system prompt,
@@ -226,6 +230,7 @@ const stub = createServer((req, res) => {
         const user = msgs.filter(m => m.role === 'user').map(m => textOf(m.content)).join('\n');
         const kind = kindOf(system || user);
         const picture = JSON.stringify(msgs).match(/data:image\/[a-z]+;base64,([A-Za-z0-9+/=]+)/)?.[1] ?? null;
+        if (kind === 'lesson') lessonPrompts.push({ topic: user.split('\n')[0].replace(/^Topic: /, ''), part: Number(/^You are writing Part (\d+) of /m.exec(user)?.[1]), system });
         calls.push({ kind, system, user, image: JSON.stringify(msgs).includes('image_url'), picture });
         let content = null;
         if (kind === 'photo_marks' && markHold) await markHold;
@@ -451,6 +456,13 @@ setSetting.run('ai_enabled', 'true');
 setSetting.run('creation_find_resources', 'false');
 setSetting.run('embedding_enabled', 'false');
 setSetting.run('ui_language', 'en');
+// A library with a limit on its files, off until section 22 turns it on.
+// `roomFor`: how many more files fit.
+let noRoom = false;
+let roomFor = Infinity;
+globalThis.__photoRoom = () => (noRoom || roomFor-- <= 0 ? { error: 'Gate: full.', messageKey: 'Gate: full.' } : null);
+writeFileSync(join(scratch, 'room.mjs'), 'export default { fileRefusal: () => globalThis.__photoRoom() };\n');
+const roomHook = await import(`${B}extension.js`).then(m => m.loadExtension(join(scratch, 'room.mjs'))).then(() => true, () => false);
 const { createApp } = await import(`${B}app.js`);
 const tasks = await import(`${B}tasks.js`);
 const { AI_PROMPTS } = await import(`${B}ai.js`);
@@ -663,7 +675,8 @@ async function writePartOne(nodeId) {
         await generateForNode(nodeId, { signal: ac.signal, onStep: (l) => { if (l !== 'outline' && l !== 'lesson 1') ac.abort(); } });
     } catch { /* the abort, by design */ }
     const lesson = db.prepare(`SELECT content, meta FROM feed_items WHERE node_id = ? AND kind = 'lesson' ORDER BY seq LIMIT 1`).get(nodeId);
-    return { prompt: calls.find(c => c.kind === 'lesson')?.system || '', lesson };
+    const { title } = db.prepare('SELECT title FROM nodes WHERE id = ?').get(nodeId);
+    return { prompt: promptFor(title, 1), lesson };
 }
 const w1 = hallsTopic ? await writePartOne(hallsTopic.id) : { prompt: '', lesson: null };
 ok('the writer is given the photos by number', w1.prompt.includes('PHOTOS:') && w1.prompt.includes('[[photo:1]] Hall of Supreme Harmony') && w1.prompt.includes('[[photo:2]]'), w1.prompt.slice(-600));
@@ -720,7 +733,7 @@ if (hallsTopic && hallRows[1]?.uuid) {
     try {
         await generateForNode(hallsTopic.id, { signal: ac.signal, onStep: (l) => { steps.push(l); if (l !== 'lesson 2') ac.abort(); } });
     } catch { /* the abort, by design */ }
-    const w2 = calls.find(c => c.kind === 'lesson')?.system || '';
+    const w2 = promptFor(hallsTopic.title, 2);
     const row2 = db.prepare(`SELECT content FROM feed_items WHERE node_id = ? AND kind = 'lesson' AND seq = 3`).get(hallsTopic.id);
     for (const r of db.prepare('SELECT id FROM feed_items WHERE node_id = ?').all(hallsTopic.id)) if (!before.has(r.id)) db.prepare('DELETE FROM feed_items WHERE id = ?').run(r.id);
     db.prepare('DELETE FROM lessons WHERE node_id = ? AND part_index = 2').run(hallsTopic.id);
@@ -1152,6 +1165,41 @@ const fetched = archive.requests.slice(from20).filter(r => r.url.hostname === 'u
 ok('an example named twice by the chooser gets no more than two downloads', twice?.started === true && twiceTask?.status === 'done'
     && fetched.length === 2, JSON.stringify({ twice, status: twiceTask?.status, fetched: fetched.map(r => r.url.pathname) }));
 archive.later = {};
+// A photo that does not fit: the topic says why it has none, until it is searched again.
+{
+    ok('the app can be given a limit on its files (server/extension.js fileRefusal)', roomHook);
+    const photosOf = (node) => fetch(`${base}/api/nodes/${node.id}/photos`).then(r => r.json());
+    archive.later[HALL_Q] = [31, 32].map(i => page(i, `Taihedian full ${i}.jpg`, { lic: 'CC0', code: 'cc0' }));
+    choiceReply = JSON.stringify({ picks: [{ example: 1, candidates: [1, 2] }] });
+    reset20(busyHalls);
+    noRoom = true;
+    await lookAgain(busyHalls);
+    const fullTask = await settle();
+    const full = await photosOf(busyHalls);
+    ok('a photo with no room for it ends the search as failed, and the topic says why it has none', fullTask?.status === 'error'
+        && full.state === 'none' && full.refusal?.messageKey === 'Gate: full.' && full.refusal?.reason === 'no_room', JSON.stringify({ status: fullTask?.status, full }));
+    noRoom = false;
+    // Asked again behind another course's run, and stopped before it starts.
+    let freeFull = () => { };
+    archive.hold = new Promise(r => { freeFull = r; });
+    const askedFull = archive.requests.length;
+    reset20(keptTopic);
+    const ahead = await lookAgain(keptTopic);
+    await until(() => archive.requests.length > askedFull, ahead?.started ? 15_000 : 0);
+    await lookAgain(busyHalls);
+    const behind = photoTask();
+    const cut = behind?.origin?.nodeId === busyHalls?.id ? tasks.cancelTask(behind.id) : null;
+    freeFull();
+    archive.hold = null;
+    await until(() => tasks.listTasks().every(t => t.kind !== 'find_photos' || t.status !== 'running'));
+    const unsaid = await photosOf(busyHalls);
+    ok('...nor does it say so once it was asked again, even if that search was stopped before it started', ahead?.started === true && cut?.ok === true && unsaid.state === 'none' && !unsaid.refusal, JSON.stringify({ ahead, cut, unsaid }).slice(0, 300));
+    await lookAgain(busyHalls);
+    await settle();
+    const again = await photosOf(busyHalls);
+    ok('...and once there is room the next search finds it and says nothing of it', again.state !== 'none' && again.photos.length > 0 && !again.refusal, JSON.stringify(again).slice(0, 300));
+    archive.later = {};
+}
 // The chooser fails for the only topic searched: the task says failed.
 choiceReply = null;
 reset20(busyHalls);
@@ -2368,6 +2416,42 @@ if (hasMarkCol && photos?.startPhotos) {
         && photoRows(askedTopic.id)[0]?.status === 'none' && photoRows(fullTopic.id).every(r => r.marks === '[]'),
         JSON.stringify({ busy: archive.busy, rows: [...photoRows(fullTopic.id), ...photoRows(askedTopic.id)].map(r => [r.subject, r.status, r.marks]) }));
     archive.busy = 0;
+
+    // The same, but one photo of the search asked for fits and the next does
+    // not: the photos left to that run and the one it kept are marked, and it
+    // still ends as failed.
+    db.prepare('UPDATE node_photos SET marks = NULL WHERE node_id = ?').run(fullTopic.id);
+    db.prepare(`UPDATE node_photos SET status = 'none', hash = NULL, marks = NULL WHERE node_id = ?`).run(askedTopic.id);
+    // Not the file kept above: one the store holds takes no room.
+    ARCHIVE['Marked Linnet'] = [page(1, 'Marked linnet two.jpg', { w: 1210, h: 900 })];
+    ARCHIVE['Marked Twite'] = [page(1, 'Marked twite.jpg', { w: 1100, h: 900 })];
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status) VALUES (?, 1, 'Twite', 'Marked Twite', 'The head.', 'none')`).run(askedTopic.id);
+    db.prepare(`INSERT INTO node_photos (node_id, position, subject, search, shows, status) VALUES (?, 10, 'Siskin', 'Marked Siskin', 'The head.', 'none')`).run(besideTopic.id);
+    choiceReply = pickFirst(2);
+    // What the page of a topic never reached says once the search has stopped.
+    const unreached = new Set();
+    markReply = () => {
+        if (roomFor < 0) unreached.add(photos.topicPhotos(besideTopic.id).state);
+        return '{"marks": []}';
+    };
+    markHold = new Promise(r => { letGo = r; });
+    calls = [];
+    const third = photos.startPhotos(busy.id, { nodeIds: [fullTopic.id] });
+    await until(() => calls.some(c => c.kind === 'photo_marks'));
+    photos.startPhotos(busy.id, { nodeIds: [askedTopic.id, besideTopic.id] });
+    roomFor = 1;
+    markHold = null;
+    letGo();
+    await third.done;
+    await until(() => photoRows(fullTopic.id).every(r => r.marks != null), 15_000);
+    const fullTask = await settle();
+    roomFor = Infinity;
+    const askedRows = photoRows(askedTopic.id);
+    ok('...and when a photo of that search does not fit, they are marked all the same, with the one it kept, and it ends as failed',
+        fullTask?.status === 'error' && photoRows(fullTopic.id).every(r => r.marks === '[]')
+        && same(askedRows.map(r => r.status).sort(), ['found', 'none']) && askedRows.find(r => r.status === 'found')?.marks === '[]',
+        JSON.stringify({ task: fullTask?.status, rows: [...photoRows(fullTopic.id), ...askedRows].map(r => [r.subject, r.status, r.marks]) }));
+    ok('...while a topic it never reached is not said to be searched for any more', same([...unreached], ['found']), JSON.stringify([...unreached]));
 }
 
 // A model that answers no call at all is not asked about every photo.
@@ -2529,7 +2613,7 @@ try {
 ok('the marks layer exists (src/components/PhotoMarks.tsx)', typeof marksLayer?.default === 'function');
 {
     const layer = readFileSync(join(srcRoot, 'components/PhotoMarks.tsx'), 'utf8'), css = readFileSync(join(srcRoot, 'index.css'), 'utf8');
-    const vars = [...new Set(layer.match(/var\(--[\w-]+/g) ?? [])].map(v => v.slice(4));
+    const vars = [...new Set(layer.match(/var\(--photo-mark[\w-]*/g) ?? [])].map(v => v.slice(4));
     const times = (text, v) => (text.match(new RegExp(`${v}:\\s*\\d+ \\d+ \\d+;`, 'g')) ?? []).length;
     // Once in the whole file, and that once on `:root` alone: under `.dark` the light theme would have none.
     const root = (css.match(/^:root \{[^}]*\}/gm) ?? []).join('\n');
@@ -2577,6 +2661,8 @@ if (typeof marksLayer?.default === 'function') {
             const root = createRoot(host);
             const arrow = (x0) => ({ kind: 'arrow', at: [x0, 0.5, 0.5, 0.5], label: 'Throat' });
             await React.act(async () => { root.render(React.createElement(marksLayer.default, { marks: [arrow(0.2), arrow(0.48)] })); });
+            drawn.held = [...host.querySelectorAll('[data-mark-shape] > *')].map(el => el.getAttribute('style') ?? '');
+            drawn.anchored = [...host.querySelectorAll('[data-mark-label]')].map(l => [l.style.transform, l.style.transformOrigin, l.style.left, l.style.top]);
             drawn.tips = [...host.querySelectorAll('[data-mark-shape="arrow"]')].map(g => [...g.querySelectorAll('polygon')].map(p => p.getAttribute('points').split(' ')[0].split(',').map(Number)));
             await React.act(async () => { root.unmount(); });
         }
@@ -2613,6 +2699,12 @@ if (typeof marksLayer?.default === 'function') {
     ok('an arrow stops just before the middle of its part, so its head does not cover it; a very short one keeps most of its length',
         longTips?.length === 2 && longTips.every(([px, py]) => px >= 150 && px <= 155 && py === 100)
         && shortTips?.length === 2 && shortTips.every(([px]) => px > 157 && px < 160), JSON.stringify(drawn.tips));
+    ok('in the viewer a zoom leaves every line, arrow head and label its size on the screen, each label about its own arrow\'s start',
+        drawn.held?.length === 8 && drawn.held.every(s => s.includes('var(--mark-zoom, 1)'))
+        && drawn.anchored?.length === 2 && drawn.anchored.every(([scale, origin, left, top], i) => {
+            const [x, y] = (origin ?? '').split(' ').map(parseFloat);
+            return scale.includes('var(--mark-zoom, 1)') && Math.abs(parseFloat(left) + x - 320 * [0.2, 0.48][i]) <= 0.5 && Math.abs(parseFloat(top) + y - 100) <= 0.5;
+        }), JSON.stringify({ held: drawn.held, anchored: drawn.anchored }));
     ok('one shape and one label for each mark, the layer hidden from a screen reader (the photo\'s text names the marks)', drawn.ltr.shapes === 3
         && drawn.ltr.labels.length === 3 && drawn.ltr.hidden === 'true', JSON.stringify(drawn.ltr));
     ok('in right to left the layer stays left to right: every shape and label where it is left to right, each label reading its own way',

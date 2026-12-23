@@ -12,6 +12,7 @@ import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
 import { FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
+import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
 import { onAnswerSettled } from '../../offline/answerSender';
 import { rateCard, unrateCard, useCardWaits, type GivenRating } from '../../offline/ratings';
@@ -159,7 +160,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             feedRatingGone(given.name);
             setRefocus(true);
         } catch (e: any) {
-            addToast('error', t("Couldn't undo that"), e?.message);
+            const stays = whyRatingStays(e);
+            // Deleted since, on another device: this rating stands, and Undo goes.
+            if (stays) setGiven(null);
+            addToast('error', t("Couldn't undo that"), stays ? t(stays) : e?.message);
         } finally {
             writing.current = false;
             setUndoing(false);

@@ -497,11 +497,11 @@ section('8. a card that was reported or deleted');
 
     softDelete('flashcards', id);
     const gone = await rateLate(id, GOOD, Date.now() - HOUR, 'gone-4');
-    check('a rating of a deleted card is refused', gone.status === 404 && gone.outcome === 'refused' && logOf(id).length === 2, `${gone.status} ${gone.outcome}`);
+    check('a rating of a deleted card is refused, by name', gone.status === 404 && gone.body?.conflict === 'deleted' && gone.outcome === 'refused' && logOf(id).length === 2, `${gone.status} ${gone.outcome}`);
     const known = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-1');
     check('…one from before, sent again, is recorded already', known.status === 200 && known.outcome === 'recorded', `${known.status} ${known.outcome}`);
     const undoGone = await takeBack(id, 'gone-1');
-    check('…and is not taken back while the card is deleted', undoGone.status === 404 && undoGone.outcome === 'refused' && logOf(id).length === 2, `${undoGone.status} ${undoGone.outcome}`);
+    check('…and is not taken back while the card is deleted, by name', undoGone.status === 404 && undoGone.body?.conflict === 'deleted' && undoGone.outcome === 'refused' && logOf(id).length === 2, `${undoGone.status} ${undoGone.outcome}`);
     const unknownGone = await takeBack(id, 'gone-5');
     restore('flashcards', id);
     const later = await rateLate(id, GOOD, Date.now() - HOUR, 'gone-4');
@@ -514,6 +514,20 @@ section('8. a card that was reported or deleted');
     const never = await rateLate(id, GOOD, Date.now() - 3 * DAY, 'gone-6');
     const undoNever = await takeBack(id, 'gone-1');
     check('deleted for good: one from before is recorded, a new one refused, an undo has nothing left to do', forGood.outcome === 'recorded' && never.outcome === 'refused' && undoNever.outcome === 'recorded', `${forGood.outcome} ${never.outcome} ${undoNever.outcome}`);
+}
+{
+    // A report takes a card a model wrote away; the report's Undo brings it back.
+    const id = card({ generated_by: 'stub-model' });
+    await rateLate(id, GOOD, Date.now() - 3 * DAY, 'taken-1');
+    const report = await call('POST', '/api/item-reports', { ref: `card:${id}`, reason: 'wrong' });
+    const rated = await rateLate(id, GOOD, Date.now() - DAY, 'taken-2');
+    const undone = await takeBack(id, 'taken-1');
+    check('taking back a rating of a card its report took is refused as reported, not as deleted', report.status === 201 && undone.status === 409 && undone.outcome === 'refused' && undone.body?.conflict === 'reported', `${report.status} ${undone.status} ${undone.body?.conflict}`);
+    // The review screens go on past a card they know by this key to be gone.
+    check('…a rating of it is told the card is gone, so a session does not stop on it', rated.status === 404 && rated.outcome === 'refused' && rated.body?.messageKey === 'Flashcard not found' && !rated.body?.conflict, `${rated.status} ${rated.outcome} ${JSON.stringify(rated.body)}`);
+    await call('DELETE', `/api/item-reports/${report.body?.report?.id}`);
+    const back = await takeBack(id, 'taken-1');
+    check('…and its rating is taken back once the report is undone', back.outcome === 'recorded' && logOf(id).length === 0, `${back.status} ${back.outcome} ${logOf(id).length}`);
 }
 
 // ============================================================================

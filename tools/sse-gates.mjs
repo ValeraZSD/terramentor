@@ -380,17 +380,17 @@ if (api) {
         { taskId: 't1' }, { conversationId: 7 }, ': keepalive\n\n', { note: 'Searching the web…' },
         { thinking: 12 }, { thinkingChunk: 'Hmm' }, { chunk: 'Привет ' },
         { actions: [{ kind: 'search', query: 'q' }] }, { chunk: 'мир 🌍' },
-        { done: true, assistantMessageId: 42, content: 'Привет мир 🌍', actions: [] },
+        { done: true, assistantMessageId: 42, content: 'Привет мир 🌍', actions: [], answeredBy: { provider: 'ollama', host: null, model: 'm' }, settingsBefore: { theme: 'light' } },
         { chunk: 'after the end' },
     );
     await pinned('assistant: a whole turn', chat, CHAT, [
         ['task', 't1'], ['conversation', 7], ['note', 'Searching the web…'], ['thinking', 12], ['thinkingChunk', 'Hmm'],
         ['yield', 'Привет '], ['actions', [{ kind: 'search', query: 'q' }]], ['yield', 'мир 🌍'],
-        ['done', { assistantMessageId: 42, cancelled: false, content: 'Привет мир 🌍', actions: [] }],
+        ['done', { assistantMessageId: 42, cancelled: false, content: 'Привет мир 🌍', actions: [], answeredBy: { provider: 'ollama', host: null, model: 'm' }, settingsBefore: { theme: 'light' }, photos: null }],
         ['end', null],
     ]);
     await pinned('assistant: a stopped turn', chat, frames({ chunk: 'Part' }, { cancelled: true, assistantMessageId: 9 }), [
-        ['yield', 'Part'], ['done', { assistantMessageId: 9, cancelled: true, content: null, actions: null }], ['end', null],
+        ['yield', 'Part'], ['done', { assistantMessageId: 9, cancelled: true, content: null, actions: null, answeredBy: null, settingsBefore: null, photos: null }], ['end', null],
     ]);
     await pinned('assistant: a server error frame', chat, frames({ chunk: 'Part' }, { error: 'The model stopped answering.' }), [
         ['yield', 'Part'], ['threw', { message: 'The model stopped answering.' }],

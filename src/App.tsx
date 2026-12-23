@@ -64,7 +64,7 @@ preloadOpeningRoute(window.location.pathname);
 /** Deliberately blank rather than a spinner: a chunk off the local disk arrives
  *  in a few milliseconds, and a spinner that flashes for one frame reads as the
  *  app stuttering. The header and rail are already painted around it. */
-const RouteFallback = () => <div className="h-full" aria-busy="true" />;
+const RouteFallback = () => <div className="h-full" aria-busy="true" data-code-loading />;
 
 /** A course's Timeline and Calendar tabs are gone; an old link or bookmark to
  *  either opens that course's Dashboard, with the same topic open if it named one. */
@@ -156,7 +156,7 @@ export default function App() {
     // New course dialog lives; it waits through a lock screen.
     const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn() && !isSyncConnectPage();
     // On the entry's key, not the path: the welcome's last step navigates
-    // right after this one, and the two can land in one render with the path
+    // as it ends, and the two can land in one render with the path
     // back where it was, which would not run this again. A link opened in this
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();

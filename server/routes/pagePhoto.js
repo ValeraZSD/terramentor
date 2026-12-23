@@ -4,10 +4,11 @@ import multer from 'multer';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { getSetting } from '../settingsStore.js';
 import {
-    PHOTO_BODY_CAP, PHOTO_ID_RE, PHOTO_UPLOAD_BYTES, PhotoError, removePhoto, renderFile, renderRequest, storePhoto,
+    PHOTO_BODY_CAP, PHOTO_ID_RE, PHOTO_UPLOAD_BYTES, PhotoError, removePhoto, renderDraft, renderFile, renderRequest, storePhoto, warmPhoto,
 } from '../pagePhoto.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
 import { errorBody, k, keyed } from '../clientError.js';
 
 const app = routeTable('pagePhoto');
@@ -45,6 +46,7 @@ app.post('/api/page-photo', handleUpload, wrap(async (req, res) => {
     try {
         res.json(await storePhoto(req.file.buffer, { keep: [namedPhoto()] }));
     } catch (err) {
+        if (err instanceof NoRoomError) return res.status(413).json(noRoomBody(err));
         if (!(err instanceof PhotoError)) throw err;
         res.status(err.status).json({ ...keyed(REFUSALS[err.reason] ?? REFUSALS.unreadable), reason: err.reason });
     }
@@ -61,10 +63,20 @@ app.get('/api/page-photo/:id/:look', wrap(async (req, res) => {
     // A request the browser dropped while it waited in the queue is not drawn.
     let gone = false;
     res.on('close', () => { if (!res.writableFinished) gone = true; });
+    // `draft`: a colour still changing under the hand. Drawn, not kept.
+    if (req.query.draft === '1' && request.inks.length) {
+        const bytes = await renderDraft(request, { wanted: () => !gone });
+        if (gone) return undefined;
+        if (!bytes) return res.status(404).json(keyed('No such photo'));
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, max-age=60');
+        return res.end(bytes);
+    }
     const file = await renderFile(request, { wanted: () => !gone });
     if (gone) return undefined;
     if (!file) return res.status(404).json(keyed('No such photo'));
-    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Content-Type', file.endsWith('.jpg') ? 'image/jpeg' : 'image/webp');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.sendFile(file, { dotfiles: 'allow' }, (err) => {
@@ -73,6 +85,12 @@ app.get('/api/page-photo/:id/:look', wrap(async (req, res) => {
         res.removeHeader('Content-Type');
         res.status(404).json(keyed('No such photo'));
     });
+}));
+
+// The background section of Settings is open: get ready to redraw this photo.
+app.post('/api/page-photo/:id/warm', wrap(async (req, res) => {
+    if (!warmPhoto(req.params.id, req.query.dark === '1')) return res.status(404).json(keyed('No such photo'));
+    res.status(204).end();
 }));
 
 // Removes the photo and its renders. The client updates the setting first; a

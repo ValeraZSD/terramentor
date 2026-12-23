@@ -156,17 +156,19 @@ export default function TracePanel({
 
     // Under the course's name: where the walk is. One line, because the panel
     // stands on the map.
-    const status = !trace ? null : (
+    // Topics proven with no date are no walk, but they are proven: the line below
+    // counts them, and this one does not say there are none.
+    const status = !trace || (steps === 0 && trace.undated > 0) ? null : (
         <p className="min-w-0 text-2xs leading-tight text-slate-600 dark:text-slate-300">
             {steps === 0 ? (
-                // Not a failure and not an empty state — the course's topics
-                // are lit on the map, there is simply nothing walked between
-                // them yet. Said plainly, because the alternative reading ("the
-                // replay is broken") is the one a silent panel invites.
-                tr("Nothing finished here yet — this course's topics are the lit ones.")
+                // Not a failure: the course's countries are open on the map,
+                // there is simply nothing walked between its topics yet. Said
+                // plainly, because the alternative reading ("the replay is
+                // broken") is the one a silent panel invites.
+                tr("Nothing proven in this course yet")
             ) : step == null ? (
                 <>
-                    {tr("{{steps}} finished", { steps: num(steps) })}
+                    {tr("{{proven}} proven", { proven: num(steps) })}
                     {/* The bar already ends on "Last <date>"; the same date
                         twice in one panel is one too many. */}
                     {!timeline && trace.points.get(trace.journey[steps - 1])?.topic.completedAt
@@ -352,7 +354,7 @@ export default function TracePanel({
                 // The path is shorter than the course's proven count and the
                 // learner is owed the reason rather than left to notice it.
                 <p className="px-1 pt-1 text-2xs leading-tight text-slate-500 dark:text-slate-400">
-                    {tr("{{undated}} finished with no date, so not on the path", { undated: num(trace.undated) })}
+                    {tr("{{undated}} proven with no date, so not on the path", { undated: num(trace.undated) })}
                 </p>
             )}
         </div>

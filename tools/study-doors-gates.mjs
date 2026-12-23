@@ -234,6 +234,25 @@ section('a region\'s topic row still opens the topic');
     s.close();
 }
 
+section('a search leaves a region the colour the map gives it');
+{
+    const t = (id, title, status) => ({ ...region.topics[0], id, title, status });
+    const half = { ...region, size: 2, topics: [t(22, 'Momentum', 'completed'), t(23, 'Torque', 'not_started')] };
+    const list = (matches) => {
+        const s = atlas('RegionList', {
+            regions: [half], matches, selectedId: 7, onSelect: () => { }, dark: false, accent: '#7c3aed', colorMode: 'mastery',
+            hues: new Map(), onRename: async () => { }, onResetName: async () => { },
+        });
+        const text = s.rows().map(b => b.textContent).join('|');
+        const swatch = s.rows().map(b => b.querySelector('span[style]')?.getAttribute('style')).find(Boolean);
+        s.close();
+        return { text, swatch };
+    };
+    const whole = list(null), found = list(new Set([23]));
+    check('only the topic it found is listed', found.text.includes('Torque') && !found.text.includes('Momentum') && whole.text.includes('Momentum'), found.text);
+    check('…and the swatch still counts the topics it did not find', !!whole.swatch && found.swatch === whole.swatch, `${whole.swatch} vs ${found.swatch}`);
+}
+
 // A React-controlled field takes typing through the native value setter and
 // an input event, the way a keyboard reaches it.
 const type = (w, input, text) => {

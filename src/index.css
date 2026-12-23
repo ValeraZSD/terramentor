@@ -168,6 +168,14 @@ html:not(.dark)[data-page-pattern] .page-canvas {
   --canvas-tint: rgb(var(--c-slate-800) / 0.6);
 }
 
+/* The page is changing its mode or tint (store.ts `holdTransitions`): every
+   colour changes in the same frame, with the page's own cross-fade over it. */
+html[data-recolouring] *,
+html[data-recolouring] *::before,
+html[data-recolouring] *::after {
+  transition: none !important;
+}
+
 /* More contrast, a forced palette and paper get the plain page. */
 html[data-page-pattern][data-contrast="more"] .page-canvas {
   background-image: none;
@@ -353,6 +361,15 @@ html:not(.dark) body::after {
   --c-slate-700: 64 64 64;
   --c-slate-800: 41 41 41;
   --c-slate-900: 23 23 23;
+}
+
+/* How far a picture in the viewer is zoomed. A number the browser can animate:
+   the boxes and labels on the picture keep their size at every step of a zoom
+   (components/attachments/MarkedImage.tsx), not only at its end. */
+@property --mark-zoom {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 1;
 }
 
 .dark {
@@ -701,6 +718,10 @@ html[data-motion="reduce"] .chapter-section.setting-flash::after {
 ::view-transition-new(root) {
   animation-duration: 120ms;
 }
+/* A press during the cross-fade reaches the page under it. */
+::view-transition {
+  pointer-events: none;
+}
 html[data-motion="reduce"]::view-transition-old(root),
 html[data-motion="reduce"]::view-transition-new(root) {
   animation: none;
@@ -711,6 +732,28 @@ html[data-motion="reduce"]::view-transition-new(root) {
    key that comes before the reveal still reaches what it was aimed at. */
 html[data-first-screen="pending"] #root {
   opacity: 0;
+}
+/* Then it is painted, still too faint to see (at 0 it would not be), and only
+   after that does the fade's clock start: `revealFirstScreen` says why. */
+html[data-first-screen="painting"] #root {
+  opacity: 0.01;
+}
+/* Then index.html's start screen fades out, from the strength it had reached
+   (`--start-from`), and the app fades in behind it: it waits until the mark,
+   which stands over the middle of it, is nearly gone, and not at all when there
+   was no mark. The length is screenSwap.ts's. */
+html[data-first-screen="leaving"] #root {
+  animation: first-screen-in var(--first-screen-ms) calc(var(--start-from) * 120ms) ease-in-out backwards;
+}
+html[data-first-screen="leaving"] #start {
+  animation: start-out calc(var(--first-screen-ms) * 0.6) ease-out forwards;
+}
+@keyframes first-screen-in {
+  from { opacity: 0.01; }
+}
+@keyframes start-out {
+  from { opacity: var(--start-from); }
+  to { opacity: 0; }
 }
 
 /* Text spacing. The widest step is at least what WCAG 1.4.12 asks a page to
@@ -772,7 +815,7 @@ html[data-larger-ui] :is(
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
 ):not(.sr-only, [role="switch"], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
-  .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
+  .min-w-14, .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
   [class*="min-w-[13rem]"], [class*="min-w-[14rem]"], [class*="min-w-[140px]"]) {
   min-width: var(--target-floor);
 }
