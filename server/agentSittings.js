@@ -439,6 +439,15 @@ const cardRow = (id) => (cardRowStatement ??= db.prepare(`
 `)).get(id);
 
 /**
+ * An interval as `{ unit, n }`, which the view says in the learner's language,
+ * and as plain words: a view of another version of the app prints those as they are.
+ */
+function gapBothWays(days) {
+    const gap = plainStep(days);
+    return { gap, words: `${gap.n} ${gap.n === 1 ? gap.unit.slice(0, -1) : gap.unit}` };
+}
+
+/**
  * Session counts; `undoable` is the presentationId `reviewUndo` wants, or null
  * when none. `reviewed` is how far the session is; a card deleted on the way is
  * behind the learner but was not reviewed, so what is said counts `finished`.
@@ -527,9 +536,10 @@ export function reviewNext(token, { anyway = false } = {}) {
     }
     let soonest = null;
     for (const at of s.pending.values()) if (soonest === null || at < soonest) soonest = at;
+    const wait = soonest === null ? null : gapBothWays(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440);
     return {
         kind: 'review', ...reviewCounts(s), done: true,
-        ...(soonest !== null ? { waiting: { count: s.pending.size, readyIn: plainStep(Math.max(1, Math.ceil((soonest - now) / 60_000)) / 1440) } } : {}),
+        ...(wait ? { waiting: { count: s.pending.size, readyIn: `in ${wait.words}`, readyInGap: wait.gap } } : {}),
     };
 }
 
@@ -542,7 +552,7 @@ function currentCard(s, presentationId) {
     return card;
 }
 
-/** The answer side, and what each rating would schedule: `{ unit, n }`, which the view says in words. */
+/** The answer side, and what each rating would schedule. */
 export function reviewReveal(token, presentationId) {
     const s = find(token, 'review');
     const card = currentCard(s, presentationId);
@@ -550,11 +560,13 @@ export function reviewReveal(token, presentationId) {
     configureScheduler();
     const now = new Date();
     const retention = getRetention(card.project_id);
-    const intervals = Object.fromEntries(RATINGS.map(r => [r, plainStep(computeNextInterval(card, r, now, retention).intervalDays)]));
+    const both = RATINGS.map(r => [r, gapBothWays(computeNextInterval(card, r, now, retention).intervalDays)]);
+    const intervals = Object.fromEntries(both.map(([r, { words }]) => [r, words]));
+    const gaps = Object.fromEntries(both.map(([r, { gap }]) => [r, gap]));
     return {
         kind: 'review', ...reviewCounts(s),
         card: { ...cardFront(card, presentationId), back: plain(card.back), ...(card.extra ? { extra: plain(card.extra) } : {}) },
-        revealed: true, intervals,
+        revealed: true, intervals, gaps,
     };
 }
 

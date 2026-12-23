@@ -12,7 +12,7 @@ import ProgressBar from './ui/ProgressBar';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, requeueAt, isStaleUndo, isCardGone, retryOrNew, keepsItsDate, ReviewRating, UnsentRating } from '../utils/srs';
 import { gapInWords } from '../utils/comesBack';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
@@ -88,8 +88,21 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         { layer: 'session' },
     );
 
+    /**
+     * The server no longer has this card: out of the run and out of Undo. It is
+     * still in `flashcards` (indices must stay stable), so a step back to it
+     * would offer to restore a row that is not there. The other cards' steps
+     * stay. The caller owns the list and its own bookkeeping.
+     */
+    const dropCard = (index: number) => {
+        onDelete(flashcards[index].id);
+        setDeleted(n => n + 1);
+        undoSnapshots.current = undoSnapshots.current.filter(s => s.index !== index);
+        queue.drop(index);
+    };
+
     const handleRate = async (rating: ReviewRating) => {
-        if (!currentCard || writing.current) return;
+        if (!currentCard || queue.isComplete || writing.current) return;
         // Decided at the press, not at the render: a card can fall due between
         // the flip and the press, and a due card is reviewed and written, so
         // its "Knew it" is then a Good like any other.
@@ -122,6 +135,14 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             undoSnapshots.current.push({ index: queue.index, snapshot });
             queue.advance(requeueAt(update));
         } catch (e: any) {
+            // Deleted in another window or on another device since this run
+            // opened: rating it again can never work, so the run goes on.
+            if (isCardGone(e)) {
+                unsent.current = null;
+                dropCard(queue.index);
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
             // The computer is gone: the line under the header says so and the
             // ratings grey out until it answers. No toast per press.
             if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e?.message);
@@ -157,6 +178,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 undoSnapshots.current.pop();
                 queue.forgetLast();
                 addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
+            } else if (isCardGone(e)) {
+                // Deleted elsewhere since it was rated: nothing to give back.
+                dropCard(step.index);
+                addToast('info', t("Flashcard deleted"));
             } else {
                 addToast('error', t("Couldn't undo that"), e?.message);
             }
@@ -182,8 +207,10 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     useFlashcardKeys({
         enabled: !editing,
         flipped: queue.flipped,
-        onFlip: () => queue.setFlipped(f => !f),
-        onRate: (i) => {
+        // The Complete screen still holds the last card, unseen: Space and 1-4
+        // would flip and rate it. Undo stays: it is the way back from a mis-tap.
+        onFlip: () => { if (!queue.isComplete) queue.setFlipped(f => !f); },
+        onRate: queue.isComplete ? undefined : (i) => {
             const rating = ratings[i] ?? 'good';
             confirmRate.press(rating, () => handleRate(rating));
         },
@@ -209,7 +236,8 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     )}
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        <Button onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
+                        {/* An undo landing in the new run would open it on the old card. */}
+                        <Button disabled={undoing} onClick={() => { setFlashcards(given); setDeleted(0); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>
@@ -368,20 +396,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={id => {
-                        // The caller owns the list and its own bookkeeping; the
-                        // row is already gone from the server by now, so this
-                        // only tells it to stop counting the card.
-                        onDelete(id);
-                        setDeleted(n => n + 1);
-                        queue.advance();
-                        // Nothing before this can be stepped back to: the card
-                        // is still in `flashcards` (indices must stay stable)
-                        // but gone from the server, so walking back over it
-                        // would offer to restore a row that is not there.
-                        queue.clearHistory();
-                        undoSnapshots.current = [];
-                    }}
+                    onDeleted={() => dropCard(queue.index)}
                 />
             )}
         </div>
