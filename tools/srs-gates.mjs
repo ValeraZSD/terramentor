@@ -53,12 +53,13 @@ await esbuild.build({
 
 const srs = await import(pathToFileURL(out).href);
 const {
-    computeSrsUpdate, computeNextInterval, formatInterval, appDifficultyFromFsrs,
+    computeSrsUpdate, computeNextInterval, plainStep, appDifficultyFromFsrs,
     REQUEST_RETENTION, DEFAULT_EASE, SRS_STATE_FIELDS, srsSnapshot,
     requeueAt, isInLearning, CARD_STATE, LEARNING_STEPS, RELEARNING_STEPS,
     retentionVerdict, MIN_VERDICT_REVIEWS, VERDICT_BAND,
     configureSrs, memoryStateOf, FSRS_WEIGHT_COUNT,
 } = srs;
+const plain = (d) => { const { n, unit } = plainStep(d); return `${n} ${unit}`; };
 
 // The yardstick for the seed: ts-fsrs's own FSRS-7 curve at the default weights.
 const m7 = await import('ts-fsrs/models/fsrs-7');
@@ -82,7 +83,7 @@ const days = (c, r, now = NOW) => computeNextInterval(c, r, now).intervalDays;
 console.log('\n--- a new card ---');
 const fresh = Object.fromEntries(RATINGS.map(r => [r, days(NEW_CARD, r)]));
 const mins = (c, r, now = NOW) => days(c, r, now) * 1440;
-console.log(`        intervals: ${RATINGS.map(r => `${r}=${formatInterval(fresh[r])}`).join('  ')}`);
+console.log(`        intervals: ${RATINGS.map(r => `${r}=${plain(fresh[r])}`).join('  ')}`);
 // A new card walks the learning ladder before it earns a day-scale interval:
 // 1m / 6m / 10m, then Easy graduates it straight out.
 check('Again on a new card is a minute, not a day',
@@ -113,7 +114,7 @@ const mature = {
     last_reviewed: '2026-05-02T09:00:00Z', next_review: '2026-06-01T09:00:00Z',
 };
 const m = Object.fromEntries(RATINGS.map(r => [r, days(mature, r)]));
-console.log(`        intervals: ${RATINGS.map(r => `${r}=${formatInterval(m[r])}`).join('  ')}`);
+console.log(`        intervals: ${RATINGS.map(r => `${r}=${plain(m[r])}`).join('  ')}`);
 check('its state is READ from the columns, not seeded',
     tryOr(() => { const s = memoryStateOf(mature); return s.seeded === false && s.memory.stability === 30 && s.memory.stabilityFast === 3 && s.memory.difficulty === 5; }, false));
 check('a good review extends a mature card well beyond its last interval',
@@ -292,7 +293,7 @@ check('the stored rung changes what Good does',
     rung0.state !== rung1.state || rung0.last_interval !== rung1.last_interval,
     `rung0 -> state ${rung0.state}/${rung0.last_interval}d, rung1 -> state ${rung1.state}/${rung1.last_interval}d`);
 // The model may NOT stretch a step: ts-fsrs's FSRS-7 default lets it, which
-// would make "<10m" under the button a promise the card does not keep.
+// would make "10 minutes" under the button a promise the card does not keep.
 // The new card's rung above happens to land on 10m either way; a mature card's
 // lapse is where the model's own preference differs (about 450 minutes).
 check('a ladder step is the configured step, whatever the model would prefer',
@@ -359,44 +360,15 @@ console.log('\n--- a fitted parameter vector ---');
 
 // ---- interval labels --------------------------------------------------------
 console.log('\n--- labels ---');
-check('days', formatInterval(3) === '3d');
-check('days stay days up to a month', formatInterval(14) === '14d' && formatInterval(29) === '29d');
-check('months', formatInterval(60) === '2mo');
-check('years', formatInterval(400) === '1.1y');
-// The bug this replaced: Hard 12d and Good 16d both printed "2w", so the two
-// buttons a learner is choosing between showed the same number. Any two
-// intervals a rating pair can produce inside a month must stay distinguishable.
-check('a label distinguishes intervals a day apart under a month',
-    formatInterval(12) !== formatInterval(16) && formatInterval(12) === '12d' && formatInterval(16) === '16d');
-check('coarse units keep a decimal when they need one',
-    formatInterval(45) === '1.5mo' && formatInterval(30) === '1mo');
-// The ladder made the bottom of the scale reachable: a 1m / 6m / 10m step
-// printed "1d" under every rating while the queue handed the card straight
-// back, which is the label contradicting the behaviour on screen.
-// Anki's notation, for Anki's reason: a ladder step is the LONGEST the card can
-// wait, not the wait itself, because the learn-ahead limit serves it as soon as
-// nothing else is left. The bare number reads as a computed interval, which is
-// what made "Again is always 10 minutes" look like a bug rather than a step.
-check('a ladder step reads as AT MOST n minutes',
-    formatInterval(1 / 1440) === '<1m' && formatInterval(10 / 1440) === '<10m'
-    && formatInterval(6 / 1440) === '<6m');
-check('the real ladder intervals all print that way',
-    ['again', 'hard', 'good'].every(r => /^<\d+m$/.test(formatInterval(days(NEW_CARD, r)))),
-    ['again', 'hard', 'good'].map(r => formatInterval(days(NEW_CARD, r))).join(' '));
-check('hours exist between minutes and days, and hedge the same way',
-    formatInterval(1 / 24) === '<1h' && formatInterval(0.5) === '<12h');
-// A day-scale interval is a real date the scheduler picked and nothing serves
-// it early, so it keeps the bare number.
-check('a whole day is still a day, not 24h, and carries no "<"', formatInterval(1) === '1d');
-check('nothing day-scale or longer is hedged',
-    [3, 14, 29, 45, 400].every(d => !formatInterval(d).startsWith('<')),
-    [3, 14, 29, 45, 400].map(d => formatInterval(d)).join(' '));
-// The units are `t` keys: given a translator they come out of it, and every
-// interpolated number is a string, so a locale's separator is its own business.
-const fakeT = (key, { n }) => key.replace('{{n}}', `[${n}]`);
-check('with a translator, every unit goes through it',
-    [1 / 1440, 1 / 24, 17, 45, 400].map(d => formatInterval(d, fakeT)).join(' ') === '<[1]m <[1]h [17]d [1.5]mo [1.1]y',
-    [1 / 1440, 1 / 24, 17, 45, 400].map(d => formatInterval(d, fakeT)).join(' '));
+// Whole numbers a person would say, days kept
+// apart up to a month, months up to two years.
+check('plain words: whole numbers only', [1.8 * 30.44, 45, 400, 1000].every(d => Number.isInteger(plainStep(d).n)),
+    [1.8 * 30.44, 45, 400, 1000].map(plain).join(', '));
+check('plain words: 1.8 months is 2 months', plain(1.8 * 30.44) === '2 months', plain(1.8 * 30.44));
+check('plain words: days stay apart under a month', plain(12) === '12 days' && plain(16) === '16 days' && plain(29) === '29 days');
+check('plain words: months up to two years, then years', plain(30) === '1 months' && plain(400) === '13 months' && plain(715) === '23 months'
+    && plain(730) === '2 years' && plain(1100) === '3 years', [30, 400, 715, 730, 1100].map(plain).join(', '));
+check('plain words: the ladder in minutes and hours', plain(1 / 1440) === '1 minutes' && plain(10 / 1440) === '10 minutes' && plain(0.5) === '12 hours');
 
 // ---- undo: the snapshot must cover everything a review writes ---------------
 //

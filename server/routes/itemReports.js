@@ -8,6 +8,7 @@ import {
     ReportError, fileReport, getReport, learnerFaultText, listReports, parseRef, resolveTarget,
     rewriteSource, setRewrite, undoReport, withoutOpenMockKey, writtenByRefs,
 } from '../itemReports.js';
+import { AttemptReusedError } from '../mastery.js';
 import { generateMaterial } from '../studyMaterial.js';
 import { getAISettings } from '../ai.js';
 import { requestNode } from '../feedGen.js';
@@ -21,7 +22,7 @@ const app = routeTable('itemReports');
 // A ReportError is a learner-facing 4xx sent as written; anything else becomes
 // the fixed sentence.
 const fail = (res, err) => {
-    const status = err instanceof ReportError ? err.status : 500;
+    const status = err instanceof ReportError || err instanceof AttemptReusedError ? err.status : 500;
     res.status(status).json(errorBody(err, status));
 };
 

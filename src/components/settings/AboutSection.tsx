@@ -4,6 +4,7 @@ import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
 import { Code2, Check, Copy, ArrowDownCircle, RefreshCw, RotateCw, Bug } from 'lucide-react';
 import { Button, ButtonLink } from '../ui/Button';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
 import { SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
@@ -61,8 +62,8 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                 requires they be offered the Corresponding Source, and the GPL's own
                 "How to Apply" section names a Source link in the interface as the
                 way a web application does it. */}
-            <section className={active ? 'mb-8' : 'hidden'}>
-                <SectionHeader icon={Code2} title={tr("About")} />
+            <section className={active ? 'mb-section' : 'hidden'}>
+                <SectionHeader title={tr("About")} />
                 {/* `flush` + the divider classes, matching the model-tier
                     card: four rows with nothing between them read as one
                     continuous block, and "Updates" and "Found a problem?"
@@ -132,7 +133,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                                     : updateStatus?.ahead
                                                         ? tr("This copy is newer than the newest release on this channel.")
                                                         : updateStatus?.checkedAt
-                                            ? tr("Up to date as of {{value}}.", { value: new Date(updateStatus.checkedAt).toLocaleString(uiLocale()) })
+                                            ? tr("Up to date as of {{value}}.", { value: new Date(updateStatus.checkedAt).toLocaleString(uiLocale(), { dateStyle: 'medium', timeStyle: 'short' }) })
                                             : tr("Not checked yet.")}
                                     {updateStatus?.error && (
                                         <span className="text-amber-600 dark:text-amber-400"> {isOfflineError(updateStatus.error)
@@ -144,7 +145,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     <span className="block">{tr("Updates are downloaded and set up on the computer Terramentor runs on, or from a device signed in with the password.")}</span>
                                 )}
                         </>}
-                        control={canPress && <div className="flex flex-wrap items-center gap-2">
+                        control={canPress && <ActionLine>
                                 {/* The header button's twin: it downloads at once when
                                     there is something to download, and otherwise opens
                                     the same dialog, named for what it shows. */}
@@ -170,7 +171,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                 >
                                     {tr("Check now")}
                                 </Button>
-                            </div>}
+                            </ActionLine>}
                         more={<>
                         <UpdateDialog isOpen={updateOpen} onClose={() => setUpdateOpen(false)} />
 
@@ -181,8 +182,8 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                             the status nothing stands between "Not checked yet."
                             and Channel any more, and at 16px the setting read as
                             part of the status line. */}
-                        <div className="mt-3 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
+                        <div className="mt-3 flex flex-wrap items-center gap-3">
+                            <div className={ACTION_LINE_TEXT}>
                                 <p className="text-sm font-medium text-slate-800 dark:text-slate-100">{tr("Channel")}</p>
                                 <SettingNote>
                                     {tr("Stable gets tested releases; Nightly a new build most days. Switching never installs an older version.")}
@@ -190,7 +191,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                             </div>
                             {/* shrink-0: beside two lines of copy a fit select
                                 was squeezed to "Nig". */}
-                            <div className="shrink-0">
+                            <ActionLine>
                                 <Select
                                     fit
                                     disabled={!canPress}
@@ -201,7 +202,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                                     <option value="stable">{tr("Stable")}</option>
                                     <option value="nightly">{tr("Nightly")}</option>
                                 </Select>
-                            </div>
+                            </ActionLine>
                         </div>
 
                         <div className="mt-4 flex items-center justify-between gap-3">

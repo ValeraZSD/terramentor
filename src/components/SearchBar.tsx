@@ -4,6 +4,8 @@ import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useStore } from '../store';
 import { isAppleOS, modShortcut, usePhysicalKeyboard } from '../utils/platform';
 import { usePhoneNav } from '../hooks/usePhoneNav';
+import { useSyncState } from '../hooks/useSyncState';
+import { sectionShown } from './settings/sections';
 import { shortcutLetter } from '../utils/escapeKey';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useDialogFocus } from '../hooks/useDialogFocus';
@@ -252,6 +254,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
     // landscape clears `sm:` but still has no keys to press.
     const hasKeyboard = usePhysicalKeyboard();
     const phoneNav = usePhoneNav();
+    const syncShown = sectionShown('sync', useSyncState());
     const keycap = hasKeyboard && !iconOnly && !field;
 
     const navigate = useAppNavigate();
@@ -336,11 +339,12 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
             ...searchResults.nodes,
             ...searchResults.resources,
             ...searchResults.documents,
-            // A row drawn only where there are keys, or only beside the
-            // phone's bottom bar, is not offered where it is not drawn.
+            // A row drawn only where there are keys, only beside the phone's
+            // bottom bar, or on a page this copy leaves out, is not offered
+            // where it is not drawn.
             ...(searchResults.settings ?? []).filter(s => {
                 const needs = settingEntry(s.id)?.needs;
-                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : true;
+                return needs === 'keyboard' ? hasKeyboard : needs === 'bottom-bar' ? phoneNav : needs === 'sync' ? syncShown : true;
             }),
         ]) {
             const itemId = item.type === 'node'
@@ -373,7 +377,7 @@ export default function SearchBar({ iconOnly, bare, field }: { iconOnly?: boolea
         }
 
         return capResults(combined, 30);
-    }, [searchResults, instantResults, hasKeyboard, phoneNav]);
+    }, [searchResults, instantResults, hasKeyboard, phoneNav, syncShown]);
 
     // Trigger backend search on debounced query
     useEffect(() => {

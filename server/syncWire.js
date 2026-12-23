@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import { LOOSE_POINTERS, TRAVELLING_TABLES } from './syncTables.js';
 import { SETTINGS, settingScope, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchema.js';
 import { deviceId, quietly } from './syncChanges.js';
+import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -153,6 +154,10 @@ const FEED_KEYS = [
 const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWeekdays = (v) => Array.isArray(v) && v.length <= 7 && v.every(d => Number.isInteger(d) && d >= 0 && d <= 7);
 const anyJson = null;
+/** A photo's marks as the app draws them (photoMarkShapes.js), every one of them.
+ *  It carries the rules it holds them to, so the digest reads them (`specText`). */
+const isMarkList = (v) => Array.isArray(v) && storedMarks(v)?.length === v.length;
+isMarkList.madeWith = STORED_MARK_RULES;
 
 // ---- the declaration ------------------------------------------------------------
 
@@ -269,7 +274,7 @@ const DECLARATION = {
         status: oneOf(['pending', 'found', 'none']), hash: hash(), width: int(0, 1e6), height: int(0, 1e6),
         file_title: text(SHORT), author: text(SHORT), licence: text(SHORT), licence_url: text(8_192), source_url: text(8_192),
         checked_by: text(SHORT), generated_by: json(SHORT, [], isPlainObject), created_at: time(), card_made_at: time(),
-        answer: text(SHORT),
+        answer: text(SHORT), marks: json(SHORT, [], isMarkList), marked_by: json(SHORT, [], isPlainObject),
     },
     instruments: {
         instrument_uuid: uuidValue(), version: text(128), project_id: ref('projects'), node_id: ref('nodes'),
@@ -459,7 +464,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'b4cf65b1c9aaa88737f5e8db2e8f266e8836603e052b494d6a351225c29ee273',
+    1: '6d6e3fad22efe1bff4b46546110e618603078b7d7b6325e30a04c4f162ce3e3b',
 });
 
 /**

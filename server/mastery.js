@@ -189,9 +189,10 @@ export function recordedOnce(surface, attemptId, subject = null) {
  * @param {number} total - Total questions
  * @param {string} evidenceType - one of VALID_EVIDENCE_TYPES
  * @param {object} metadata - Optional additional data
+ * @param {number} [ms] - When it was observed; by default when the answer in this request was given
  * @returns {{ mastery_score, improved }}
  */
-export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'quiz', metadata = null) {
+export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'quiz', metadata = null, ms = undefined) {
     if (!VALID_EVIDENCE_TYPES.includes(evidenceType)) {
         throw new Error(`Invalid evidence type "${evidenceType}" (expected one of: ${VALID_EVIDENCE_TYPES.join(', ')})`);
     }
@@ -204,7 +205,7 @@ export function updateMasteryFromAttempt(nodeId, score, total, evidenceType = 'q
         || score > total || total > MAX_ATTEMPT_QUESTIONS) {
         throw new Error(`Invalid attempt: score=${score} total=${total} (need integers, 0 <= score <= total <= ${MAX_ATTEMPT_QUESTIONS})`);
     }
-    return applyAttempt(nodeId, score, total, evidenceType, metadata);
+    return applyAttempt(nodeId, score, total, evidenceType, metadata, answerSql(ms));
 }
 
 /**
@@ -227,9 +228,8 @@ function answeredOutOfOrder(record, at) {
 // The evidence row and the counters it moves are ONE write. Inside a caller's
 // transaction this runs as a savepoint. Dated when the answer was given
 // (server/answerTime.js).
-const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadata) => {
+const applyAttempt = db.transaction((nodeId, score, total, evidenceType, metadata, at) => {
     const record = getNodeMastery(nodeId);
-    const at = answerSql();
     const outOfOrder = answeredOutOfOrder(record, at);
 
     const evidenceId = Number(db.prepare(`
@@ -586,7 +586,7 @@ function replayOwnEvidence(nodeId, start, { provingOnly = false, claims: withCla
  * What each proving answer did to the estimate the gate reads: evidence id → `{
  * before, after }`, by the proving-only replay `gateScoreOf` runs, from the
  * seed the row holds now. The steps end at `shown_score` unless practice moved
- * it: cards lifted it, or missed practice or a trailing wrong agent claim
+ * it: cards lifted it, or wrong practice answers or a trailing wrong agent claim
  * lowered it (`gate_score` under the last step). Practice and placement rows
  * are not in the trail. Reads only; the rates are today's.
  */

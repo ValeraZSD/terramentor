@@ -163,13 +163,13 @@ async function prepare(ctx) {
 // ---------------------------------------------------------------------------
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-/** The log, where the long question sits in it, and the "below" button's words. */
+/** The log, where the long question sits in it, and the "below" button's name. */
 const STATE = `(() => {
     const log = document.querySelector('aside[aria-label="Assistant"] [role="log"]');
     if (!log) return null;
     const lr = log.getBoundingClientRect();
     const q = [...log.querySelectorAll('p')].filter((p) => p.textContent.includes(${JSON.stringify(LONG_Q)})).pop();
-    const button = [...document.querySelectorAll('aside[aria-label="Assistant"] button')].find((b) => /below$/.test(b.textContent.trim()));
+    const button = [...document.querySelectorAll('aside[aria-label="Assistant"] button')].find((b) => /below$/.test(b.getAttribute("aria-label") ?? ""));
     const content = log.firstElementChild?.lastElementChild;
     return {
         top: log.scrollTop,
@@ -179,7 +179,7 @@ const STATE = `(() => {
         hidden: content ? content.getBoundingClientRect().bottom - (lr.bottom - parseFloat(getComputedStyle(log).paddingBottom)) : null,
         answer: content ? content.getBoundingClientRect().height : null,
         view: lr.height,
-        button: button ? button.textContent.trim() : null,
+        button: button ? button.getAttribute("aria-label") : null,
         buttonTop: button ? button.getBoundingClientRect().top - lr.top : null,
         busy: !!document.querySelector('[aria-label="Stop generating"]'),
         focusOnLog: document.activeElement === log,
@@ -196,7 +196,7 @@ const STATE = `(() => {
 })()`;
 /** The bar's assistant button: icon-only with a name on a narrow bar, the word itself on a wide one. */
 const OPEN = `(document.querySelector('[aria-label^="Open the assistant"]') || [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Assistant'))`;
-const BUTTON = `[...document.querySelectorAll('aside[aria-label="Assistant"] button')].find((b) => /below$/.test(b.textContent.trim()))`;
+const BUTTON = `[...document.querySelectorAll('aside[aria-label="Assistant"] button')].find((b) => /below$/.test(b.getAttribute("aria-label") ?? ""))`;
 
 async function ask(page, text) {
     await page.evaluate(`(() => {

@@ -11,6 +11,7 @@ import TaskDock from '../../src/components/TaskDock';
 import ConfirmDialog from '../../src/components/ConfirmDialog';
 import { useStore } from '../../src/store';
 import { taskPlace, placeRoute, taskEta, durationParts } from '../../src/utils/taskPlace';
+import { mergeTaskList, taskStateKey } from '../../src/utils/taskList';
 
 const act: any = (React as any).act || domAct;
 
@@ -19,6 +20,7 @@ const act: any = (React as any).act || domAct;
 // The place table and the time-left arithmetic, as modules: where a chip goes
 // is data, and an estimate that is wrong is worse than no estimate, so both are
 // measured directly as well as through the dock.
+(globalThis as any).__taskList = { mergeTaskList, taskStateKey };
 (globalThis as any).__place = { taskPlace, placeRoute, taskEta, durationParts };
 (globalThis as any).__mount = (el: HTMLElement) => {
     const root = createRoot(el);

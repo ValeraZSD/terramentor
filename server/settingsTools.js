@@ -22,6 +22,7 @@ import { isTrayHosted, loginItemState } from './desktop.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
+import { syncIsOn } from './syncChanges.js';
 import { languagesFromAcceptHeader } from './creationLanguage.js';
 import { baseLanguage, searchSettings, settingNames } from './settingsSearch.js';
 
@@ -75,7 +76,7 @@ export const UNSET = Object.freeze({
     embedding_enabled: 'on', embedding_provider: 'auto: follows the chat connection', embedding_model: 'none chosen: the app picks one',
     // desktop.js, activityLog.js, updatePoll.js, version.js, routes/live.js
     desktop_keep_running: 'off', desktop_autostart_window: 'hidden', desktop_window_mode: 'maximized',
-    activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off',
+    activity_log_enabled: 'on', update_check: 'off', update_channel: 'stable', labs_screen_teacher: 'off', labs_screen_teacher_record: 'off',
     searxng_url: 'no address set', user_profile: 'nothing written yet',
 });
 /** The connection kinds (server/aiConnections.js CONNECTION_KINDS) by the name the page shows. */
@@ -166,6 +167,8 @@ function entryValue(entry, now) {
     if (entry.secret) return 'private: never read out (a password, key or pairing code); say where it is and let them open it';
     if (entry.reader === 'connections') return connectionsText();
     if (entry.reader === 'model') return modelText();
+    // On or off only: whose library it is, and on which server, stays on the page.
+    if (entry.reader === 'sync') return `sync: ${syncIsOn(db) ? 'on' : 'off'}`;
     if (entry.reader === 'autostart') {
         const login = loginItemState();
         const starts = !login.supported ? 'not possible here' : login.on ? 'on' : 'off';
@@ -205,6 +208,12 @@ const uiLanguage = (acceptLanguage = '') => {
 /** Whether this is the desktop app, whose own rows (`only: 'desktop'`) are offered. */
 const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
 
+/** The pages this copy draws a setting on: "Account & sync" is the desktop app's. */
+const pagesHere = () => {
+    const drawn = new Set(offeredEntries({ desktop: onDesktop() }).map(e => e.page));
+    return Object.entries(SETTINGS_PAGES).filter(([id]) => drawn.has(/** @type {import('./settingsIndex.js').SettingsPage} */ (id)));
+};
+
 /** The words the model sent, as one short line to quote back. */
 const quoted = (text) => flat(String(text ?? '')).slice(0, 80);
 
@@ -216,7 +225,7 @@ export function findSetting(query, { acceptLanguage = '' } = {}) {
     const hits = searchSettings(String(query || ''), { lang, limit: 5, desktop: onDesktop() });
     if (!hits.length) {
         return {
-            context: `No setting matches "${quoted(query)}". The pages are: ${Object.entries(SETTINGS_PAGES).map(([id, name]) => `${name} (${id})`).join(', ')}. Try other words, or read_settings on a page.`,
+            context: `No setting matches "${quoted(query)}". The pages are: ${pagesHere().map(([id, name]) => `${name} (${id})`).join(', ')}. Try other words, or read_settings on a page.`,
             count: 0,
             summary: 'no setting found',
         };
@@ -266,7 +275,7 @@ export function readSettings(arg, { acceptLanguage = '' } = {}) {
     const notFound = unknown.length ? `\nNot a setting or page here: ${unknown.join(', ')}.` : '';
     if (!entries.length) {
         return {
-            context: `"${quoted(arg)}" names no setting or page. Give ids from find_setting, or a page: ${Object.keys(SETTINGS_PAGES).join(', ')}, or all.`,
+            context: `"${quoted(arg)}" names no setting or page. Give ids from find_setting, or a page: ${pagesHere().map(([id]) => id).join(', ')}, or all.`,
             count: 0,
             summary: 'nothing to read',
         };
@@ -301,7 +310,7 @@ export function settingsTools({ acceptLanguage = '' } = {}) {
             // A list of ids is long: READ_MAX of them, the longest about 20 letters.
             maxArg: 1000,
             param: 'settings',
-            arg: 'setting ids from find_setting separated by commas, a page (general, accessibility, learning, ai, web, devices, library), or all',
+            arg: 'setting ids from find_setting separated by commas, a page (general, sync, accessibility, learning, ai, web, devices, library), or all',
             why: 'what the app\'s settings are set to right now, for one page or several settings at once, when an answer depends on them ("why is my feed so short?", "is web search on?"). Passwords, keys and pairing codes are never read',
             note: (q) => `Reading settings “${q}”`,
             async run(query) { return readSettings(query, { acceptLanguage }); },

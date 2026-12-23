@@ -706,12 +706,13 @@ const list = (items, fmt) => items.slice(0, 6).map((x) => `        ${fmt(x)}`).j
 for (const [state, m] of Object.entries(seen)) {
     const on = state.endsWith(' on');
     check(`${state}: the page ${on ? 'carries' : 'does not carry'} data-larger-ui`, m.attr === on);
-    // A screen that never rendered would pass every count below with nothing in it.
+    // A screen that never rendered would pass every count below with nothing in it. The barest
+    // real one holds four controls: a card's question on a phone.
     if (state.includes(' contrast ')) check(`${state}: every control's high-contrast frame is whole`, m.cut.length === 0, list(m.cut, (x) => `${x.sides} cut  "${x.name}"  ${x.where}  (by ${x.by})`));
     // The topic screen holds tree, outline and card titles, so it cannot pass with none.
     if (state.includes(' contrast ')) check(`${state}: only the open title wears a high-contrast frame (${m.titles.all} titles)`,
         m.titles.framed.length === 0 && (!state.startsWith('topic ') || m.titles.all >= 5), list(m.titles.framed, (x) => `framed at rest  "${x}"`));
-    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= 5 && m.examined.text >= 5);
+    check(`${state}: the screen rendered (${m.examined.controls} controls, ${m.examined.text} text runs)`, m.examined.controls >= (state.startsWith('card-front phone ') ? 4 : 5) && m.examined.text >= 5);
     if (m.rows) {
         // A title starts at one x per depth, whatever stands before it (a fold
         // chevron or a status mark): with the switch on, a topic's 20px spacer
