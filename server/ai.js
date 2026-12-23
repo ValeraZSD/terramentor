@@ -31,6 +31,7 @@ import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders,
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
 import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { offersRemembering } from './rememberOffers.js';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
@@ -4988,8 +4989,7 @@ A side may run over several lines and may use the same markdown and $math$ as yo
 The topic is the one the card is ABOUT, open or completed. In a deck with no topics, a card goes on its LAST card section (project_state lists them).
 ${CARD_SHAPE_RULES}
 When they want to keep something ("remind me", "save that"), it goes into a course: a fact or a distinction becomes a card on the topic it is about, and a page, a video or a file to learn from becomes a short course. A thought that fits no course they have is said back to them, not saved.
-${REMEMBER_GUIDE}
-${ASSISTANT_EDITS_GUIDE}${outline ? `\n${OUTLINE_GUIDE}` : ''}
+${offersRemembering() ? `${REMEMBER_GUIDE}\n` : ''}${ASSISTANT_EDITS_GUIDE}${outline ? `\n${OUTLINE_GUIDE}` : ''}
 ${editsLimits(outline)}
 Say in one short sentence what you have prepared; never claim it is already done — they press.
 

@@ -81,15 +81,15 @@ export default function ImageDescriptionsDialog({ open, onClose, onChanged }: { 
     return (
         <Modal isOpen={open} onClose={() => void close()} title={t("Picture descriptions")} maxWidth="max-w-2xl" fill>
             <div className="px-5 py-4 space-y-4">
-                <p className="text-sm text-slate-600 dark:text-slate-300">
+                <p className="text-sm text-secondary">
                     {t("A screen reader reads these out instead of the pictures. Fix any that are wrong: what you write is kept and never replaced.")}
                 </p>
                 {failed ? (
-                    <p className="text-sm text-red-700 dark:text-red-300">{t("The pictures could not be loaded.")}</p>
+                    <p className="text-sm text-danger">{t("The pictures could not be loaded.")}</p>
                 ) : rows === null ? (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("Loading…")}</p>
+                    <p className="text-sm text-muted">{t("Loading…")}</p>
                 ) : rows.length === 0 ? (
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{t("No card has a picture yet.")}</p>
+                    <p className="text-sm text-muted">{t("No card has a picture yet.")}</p>
                 ) : (
                     <ul className="space-y-4">
                         {rows.map(row => (
@@ -157,10 +157,10 @@ function DescriptionRow({ row, draft, onDraft, onSaved }: {
                 // already reads its description: said twice, it is noise.
                 alt=""
                 loading="lazy"
-                className="w-20 h-20 shrink-0 rounded-lg object-contain bg-slate-100 dark:bg-slate-800"
+                className="w-20 h-20 shrink-0 rounded-lg object-contain bg-fill"
             />
             <div className="min-w-0 flex-1 space-y-1.5">
-                <label htmlFor={fieldId} className="block text-sm font-medium text-slate-800 dark:text-slate-100 truncate" title={row.filename}>
+                <label htmlFor={fieldId} className="block text-sm font-medium text-strong truncate" title={row.filename}>
                     {row.filename}
                 </label>
                 <TextArea
@@ -179,8 +179,8 @@ function DescriptionRow({ row, draft, onDraft, onSaved }: {
                     className="resize-none"
                 />
                 <div className="flex items-center justify-between gap-3 flex-wrap">
-                    <p id={`${fieldId}-source`} role="status" className={`text-xs ${row.described_by === 'vision' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-500 dark:text-slate-400'}`}>
-                        {error ? <span className="text-red-700 dark:text-red-300">{error}</span> : justSaved ? t("Saved") : source}
+                    <p id={`${fieldId}-source`} role="status" className={`text-xs ${row.described_by === 'vision' ? 'text-warning' : 'text-muted'}`}>
+                        {error ? <span className="text-danger">{error}</span> : justSaved ? t("Saved") : source}
                     </p>
                     {changed && (
                         <Button size="sm" variant="neutral" busy={saving} onClick={() => void save()}>

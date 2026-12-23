@@ -184,6 +184,7 @@ takes('library_notice_dismissed', 'C:\\Users\\me\\Terramentor'); takes('library_
 takes('app_placement_notice_dismissed', 'translocated'); takes('app_placement_notice_dismissed', ''); refuses('app_placement_notice_dismissed', '/Applications/Terramentor.app');
 takes('user_profile', 'I teach physics.\nI read Dutch slowly.'); refuses('user_profile', 'x'.repeat(20001)); refuses('user_profile', 'a\u0000b');
 takes('user_profile', 'Pasted from Word\u000bnext line', 'Pasted from Word\nnext line');
+takes('remember_offers', 'false'); refuses('remember_offers', 'off');
 takes('mastery_threshold', '0.85'); refuses('mastery_threshold', '1.5'); refuses('mastery_threshold', '');
 takes('mastery_check_size', '10'); takes('decay_days', '14'); takes('feed_due_per_day', '60'); refuses('feed_max_parts', '6');
 takes('feed_practice', 'true'); takes('feed_practice', false, 'false'); refuses('feed_practice', 'yes');

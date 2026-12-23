@@ -11,7 +11,7 @@ import { IconButton, IconLink } from './ui/Button';
 import DocumentTextDialog, { TextDocument } from './DocumentTextDialog';
 import i18n, { k } from '../i18n';
 import { num } from '../utils/numberFormat';
-import { serverText } from '../utils/serverText';
+import { noRoomNotice, serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
@@ -285,7 +285,14 @@ export default function VaultPanel({
             tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
         documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
             tr("Only the first part of its text is used: it is longer than one file may be.")));
-        failed.forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
+        // Nothing is wrong with these files, and one sentence holds for them all. It stands on
+        // the notice itself: which files, how full the library is and how to make room, not behind a press.
+        const noRoom = failed.filter(f => f.reason === 'no_room');
+        if (noRoom.length) {
+            const [message, names] = noRoomNotice(noRoom) ?? [tr("Upload failed")];
+            addToast('error', message, names && `${tr("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
+        }
+        failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
     };
 
     const handleDeleteDoc = async (doc: Document) => {

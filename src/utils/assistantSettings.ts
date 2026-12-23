@@ -149,7 +149,7 @@ const TINT_WORDS: Record<string, string> = {
 
 /** What each setting is called: the words Settings uses for its row. */
 const SETTING_NAMES = {
-    theme: k("Theme"), theme_tint: k("Page colour"), accent_color: k("Accent"),
+    theme: k("Theme"), theme_tint: k("Background colour"), accent_color: k("Accent"),
     ui_scale: k("Interface size"), ui_language: k("Language"), number_format: k("Numbers"),
     speech_rate: k("Reading speed"),
 } as const satisfies Partial<Record<SettingKey, string>>;

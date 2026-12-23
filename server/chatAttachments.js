@@ -24,6 +24,7 @@
 
 import db from './database.js';
 import vaultStorage from './vaultStorage.js';
+import { keepFile } from './storageRoom.js';
 import { extractText } from './extract.js';
 import { sniffMediaType } from './ankiMedia.js';
 import { imageSize } from './imageHeader.js';
@@ -107,7 +108,7 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
     let row;
     if (sniffed?.kind === 'image' && IMAGE_TYPES[sniffed.ext]) {
         const { width, height } = imageSize(buffer);
-        const { hash, size } = vaultStorage.put(buffer);
+        const { hash, size } = keepFile('vault', buffer);
         const info = db.prepare(`INSERT INTO chat_attachments
             (name, kind, file_type, mime, file_hash, file_size, width, height, created_at)
             VALUES (?, 'image', ?, ?, ?, ?, ?, ?, ?)`)
@@ -132,7 +133,7 @@ export async function stageAttachment(buffer, originalname, now = Date.now()) {
         }
         const { text, kind, meta } = extracted;
         if (!text) return refuse(name, 'unsupported', k('This file could not be read.'));
-        const { hash, size } = vaultStorage.put(buffer);
+        const { hash, size } = keepFile('vault', buffer, { text });
         const info = db.prepare(`INSERT INTO chat_attachments
             (name, kind, file_type, mime, file_hash, file_size, page_count, content, created_at)
             VALUES (?, 'document', ?, NULL, ?, ?, ?, ?, ?)`)
@@ -320,7 +321,7 @@ const sizeWords = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB
 const what = (row) => (row.kind === 'image' ? 'picture' : KIND_WORDS[row.file_type] || row.file_type);
 
 /** "photo.jpg (picture, id 12)" — how a file is named in a block or a history line. */
-const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
+export const fileLabel = (row) => `${promptTitle(row.name)} (${what(row)}, attachment id ${row.id})`;
 
 /** Share a character budget across documents, smallest first, so a short note is never cut for a long book. */
 function shareBudget(rows, total) {

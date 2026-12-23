@@ -137,7 +137,7 @@ const { plainSettingWords, sameSettingValue, settingName, settingValueName, stor
 const said = (key, value) => { const c = validateSettingChange(key, value); return c ? `${settingName(c.key)}: ${settingValueName(c.key, c.value)}` : null; };
 for (const [key, value, words] of [
     ['theme', 'dark', 'Theme: Dark'], ['theme', 'auto', 'Theme: Match your system'], ['accent', 'red', 'Accent: Red'], ['accent', '#ABCDEF', 'Accent: #ABCDEF'],
-    ['page_colour', 'sky', 'Page colour: Sky'], ['tint', 'cream', 'Page colour: Warm'], ['tint', 'none', 'Page colour: Paper'], ['tint', 'black', 'Page colour: Ink'],
+    ['page_colour', 'sky', 'Background colour: Sky'], ['tint', 'cream', 'Background colour: Warm'], ['tint', 'none', 'Background colour: Paper'], ['tint', 'black', 'Background colour: Ink'],
     ['ui_scale', '120', 'Interface size: 120%'], ['number_format', 'auto', 'Numbers: Automatic'], ['language', 'nl', 'Language: Nederlands'],
     ['motion', 'reduce', 'Motion: Reduced'], ['read_aloud', 'yes', 'Read aloud: On'], ['speech_rate', '140', 'Reading speed: 140%'],
 ]) check(`${key} ${value} is said as "${words}"`, said(key, value) === words, String(said(key, value)));
@@ -622,7 +622,7 @@ section('the chat draws the timeline, and the terminal frame pairs text with row
         // A piece is a paragraph run, or (since attachments) the text between
         // two pictures the answer pointed into — stripped one piece at a time either way.
         /setStreamed\(full\)/.test(drawerSrc) && !/setStreamed\(stripCitationMarkers/.test(drawerSrc) && /const drawn = renderBody\((?:part|seg)\.text, arriving/.test(drawerSrc));
-    check('…including the old tutor\'s markers in the conversations it left behind', /splitTutorActions\(content, streaming\)/.test(drawerSrc));
+    check('…including the old tutor\'s markers in the conversations it left behind', /splitTutorActions\(withoutPhotoDrafts\(content, streaming\), streaming\)/.test(drawerSrc));
     check('the tutor panel is gone, so there is one chat surface', !existsSync(fileURLToPath(new URL('../src/components/AIPanel.tsx', import.meta.url))));
 }
 

@@ -23,16 +23,16 @@ export function TuningBlock({ title, note, actions, hint, result, children }: {
 }) {
     return (
         <section className="px-4 py-4">
-            <h3 className="font-medium text-slate-900 dark:text-white">{title}</h3>
+            <h3 className="font-medium text-strong">{title}</h3>
             <SettingNote className="mt-1">{note}</SettingNote>
-            <div className="mt-1 divide-y divide-slate-200 dark:divide-slate-700">
+            <div className="mt-1 divide-y divide-line">
                 {children}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-                <p className={`${ACTION_LINE_TEXT} text-sm text-slate-500 dark:text-slate-400`}>{hint}</p>
+                <p className={`${ACTION_LINE_TEXT} text-sm text-muted`}>{hint}</p>
                 <ActionLine>{actions}</ActionLine>
             </div>
-            {result && <div className="mt-2 text-sm text-slate-600 dark:text-slate-300">{result}</div>}
+            {result && <div className="mt-2 text-sm text-secondary">{result}</div>}
         </section>
     );
 }
@@ -57,9 +57,9 @@ export function Fact({ label, value, sub, testId }: {
 }) {
     return (
         <div className="min-w-0">
-            <div className="text-sm text-slate-500 dark:text-slate-400">{label}</div>
+            <div className="text-sm text-muted">{label}</div>
             <div
-                className="mt-0.5 text-base font-medium text-slate-900 dark:text-white tabular-nums"
+                className="mt-0.5 text-base font-medium text-strong tabular-nums"
                 data-testid={testId}
             >
                 {value}
@@ -68,7 +68,7 @@ export function Fact({ label, value, sub, testId }: {
                 no-op in the narrow panel and stops the explanations running the
                 full width of a 1280px card, where a line is too long to track
                 back to its own start. */}
-            {sub && <div className="mt-0.5 max-w-prose text-sm text-slate-500 dark:text-slate-400 tabular-nums">{sub}</div>}
+            {sub && <div className="mt-0.5 max-w-prose text-sm text-muted tabular-nums">{sub}</div>}
         </div>
     );
 }

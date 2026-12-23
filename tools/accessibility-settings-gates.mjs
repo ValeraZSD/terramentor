@@ -412,8 +412,10 @@ section('8. larger text and buttons: one switch, two floors');
         /data-course-sidebar=\{isDrawer \? undefined : ''\}/.test(sidebar) && /html\[data-larger-ui\] \[data-course-sidebar\] \{\s*min-width: min\(17\.5rem, 30%\);/.test(css)
         && /html\[data-larger-ui\] \{\s*--row-tree-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);\s*--row-outline-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);/.test(css));
     check('the assistant may set it', /'larger_ui'/.test(read('server/assistantSettings.js')) && /larger_ui: k\(/.test(read('src/utils/assistantSettings.ts')));
-    check('the row is in the Reading group, after Text size',
-        /tr\("Text size"\)[\s\S]{0,700}tr\("Larger text and buttons"\)[\s\S]*tr\("Letter spacing"\)/.test(read('src/components/settings/AccessibilitySettings.tsx')));
+    const general = read('src/components/settings/GeneralSettings.tsx') + read('src/components/settings/AppearanceControls.tsx');
+    check('the row and the text size are both on General, and Accessibility leads there',
+        /settingTargetId\('text-size'\)/.test(general) && /settingTargetId\('larger-ui'\)/.test(general)
+        && /tr\("Text size"\)[\s\S]{0,300}navigate\('\/settings#general\/text-size'\)/.test(read('src/components/settings/AccessibilitySettings.tsx')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -1,19 +1,37 @@
 // /api/ai/attachments: files attached to the assistant chat
 // (server/chatAttachments.js) — upload, status, remove, and the original.
+// /api/ai/photos: the photos the assistant placed in its answers.
 import fs from 'node:fs';
 import multer from 'multer';
 import vaultStorage from '../vaultStorage.js';
+import { NoRoomError, noRoomBody } from '../storageRoom.js';
 import { contentDisposition } from '../httpHeaders.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import {
     ATTACH_BODY_CAP, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, attachmentSummary, chatModelSees, discardAttachment, getAttachment,
     stageAttachment,
 } from '../chatAttachments.js';
+import { PHOTO_TYPES, chatPhotoRow } from '../chatPhotos.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
 
 const app = routeTable('attachments');
+
+/**
+ * A stored file as the response body. A client that goes before the end (a
+ * closed chat, a photo scrolled past) closes the file too: `.pipe` alone
+ * would leave it open, paused, holding its handle. A read that fails after
+ * the first bytes went cuts the response short: the browser sees a broken
+ * transfer instead of waiting for the rest.
+ */
+export function streamFile(filePath, res) {
+    const file = fs.createReadStream(filePath);
+    file.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); });
+    res.on('close', () => file.destroy());
+    file.pipe(res);
+    return file;
+}
 
 // Buffered in memory (typed and hashed at once, then stored), capped per file
 // and per request; the whole body is capped on Content-Length first. Browsers
@@ -48,6 +66,10 @@ app.post('/api/ai/attachments', handleUpload, wrap(async (req, res) => {
         try {
             attachments.push(await stageAttachment(f.buffer, f.originalname));
         } catch (e) {
+            if (e instanceof NoRoomError) {
+                attachments.push({ ok: false, name: String(f.originalname || 'file').slice(0, 200), ...noRoomBody(e) });
+                continue;
+            }
             console.error('[attachments] could not store a file:', e.message);
             attachments.push({ ok: false, name: String(f.originalname || 'file').slice(0, 200), reason: 'unreadable', ...keyed('The app could not store this file.') });
         }
@@ -95,7 +117,30 @@ app.get('/api/ai/attachments/:id/file', (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=86400');
-    fs.createReadStream(filePath).on('error', () => { if (!res.headersSent) res.status(500).end(); }).pipe(res);
+    streamFile(filePath, res);
+});
+
+// A photo the assistant placed in an answer (server/chatPhotos.js), by its id.
+// Always a JPEG, PNG or WebP (typed by its bytes when kept), under the same
+// sandbox as an attachment.
+app.get('/api/ai/photos/:uuid', (req, res) => {
+    const row = chatPhotoRow(req.params.uuid);
+    if (!row) return res.status(404).json(keyed('Photo not found'));
+    let filePath;
+    try {
+        filePath = vaultStorage.pathFor(row.file_hash);
+    } catch {
+        return res.status(404).json(keyed('The file is missing from storage'));
+    }
+    if (!fs.existsSync(filePath)) return res.status(404).json(keyed('The file is missing from storage'));
+    // The row's type is served only when it is one the app keeps: a row that
+    // arrived another way never picks what the browser makes of the bytes.
+    res.setHeader('Content-Type', PHOTO_TYPES.has(row.mime) ? row.mime : 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    // A day, as an attachment: a deleted conversation's photo leaves the cache too.
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    streamFile(filePath, res);
 });
 
 export const routes = app.takeRoutes();

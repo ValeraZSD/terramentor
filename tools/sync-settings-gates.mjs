@@ -18,7 +18,8 @@
 //   - a refusal at the click and a hand-over that came back empty say why;
 //   - turning it off asks first, and only "Turn off" disconnects;
 //   - counts read as English, "1 course", "3 courses";
-//   - the kept list shows each item and Dismiss forgets it;
+//   - the kept list shows each item, Dismiss forgets it, and Restore is there
+//     only where it works; elsewhere the item says why;
 //   - the section is listed only where it can be used or has something to show;
 //   - the server's own /connect page refuses an incomplete or non-local link,
 //     sends Connect to the offer and the browser on to the computer, and
@@ -121,7 +122,7 @@ async function show(what, routes, url = 'http://localhost/settings#sync', layout
         const method = String(init.method || 'GET').toUpperCase();
         let body = null;
         try { body = init.body ? JSON.parse(init.body) : null; } catch { body = init.body; }
-        calls.push({ method, path, body });
+        calls.push({ method, path, body, query: new URL(String(u), 'http://localhost').search });
         let a = routes[`${method} ${path}`];
         if (typeof a === 'function') a = await a({ method, path, body });
         if (a === undefined) return new Response(JSON.stringify({ error: 'no route' }), { status: 404, headers: { 'content-type': 'application/json' } });
@@ -516,7 +517,7 @@ if (bundle) {
         const s = await show('sync', { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept } });
         await s.press(s.sw());
         check('the dialog says the kept list is deleted, and what to do first',
-            (s.dialog()?.textContent ?? '').includes('What is listed under Kept on this computer is deleted too. Copy what you need into your course first.'), s.dialog()?.textContent);
+            (s.dialog()?.textContent ?? '').includes('What is listed under Kept on this computer is deleted too. Restore or copy what you need first.'), s.dialog()?.textContent);
         s.close();
     }
 
@@ -692,6 +693,12 @@ if (bundle) {
             else check(`${name}: no pointer to a list that is not there`, t.includes('Last synced 2 minutes ago.') && !t.includes('listed below'), t);
             s.close();
         }
+        // Text a Restore replaced is on the list, and it did sync.
+        for (const [kept, keptReplaced, label] of [[1, 1, 'Up to date'], [2, 1, 'Not everything could sync']]) {
+            const r = await show('sync', { [STATE]: on({ kept, keptReplaced }), 'GET /api/sync-client/kept': { kept: [] } });
+            check(`${kept} on the list, ${keptReplaced} put there by a Restore: "${label}"`, r.text().includes(label) && r.text().includes('listed below') === (kept > keptReplaced), r.text());
+            r.close();
+        }
         // The clock is the cause of what waits: it comes first.
         const s = await show('sync', { [STATE]: on({ clockWarning: true, waiting: { lines: 3, inbox: 0 }, files: { named: 2, here: 2, waiting: 0, local: 2, localReasons: { too_large: 2 } } }) });
         const t = s.text();
@@ -747,8 +754,8 @@ if (bundle) {
     section('the kept list');
     {
         const kept = [
-            { id: 7, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'Photosynthesis', fields: [{ column: 'front', text: 'What makes ATP?' }] },
-            { id: 8, table: 'nodes', group: null, reason: 'gone', detail: null, keptAt: '2026-12-20T09:05:00Z', title: null, fields: [] },
+            { id: 7, table: 'flashcards', group: null, reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00Z', title: 'Photosynthesis', fields: [{ column: 'front', text: 'What makes ATP?', now: 'Where is ATP made?' }], restore: 'ready' },
+            { id: 8, table: 'nodes', group: null, reason: 'gone', detail: null, keptAt: '2026-12-20T09:05:00Z', title: null, fields: [], restore: 'no_text' },
         ];
         const routes = {
             [STATE]: on({ kept: 2 }),
@@ -757,19 +764,33 @@ if (bundle) {
         };
         const s = await show('sync', routes);
         check('a list headed "Kept on this computer"', /Kept on this computer/.test(s.text()));
-        // "Versions your account did not take" lost every reader, and none knew where to copy to.
-        check('it says what the list holds and what Dismiss does',
-            s.text().includes('Changes made on this computer that did not go online, kept here so nothing is lost. Copy what you need back into your course. Dismiss takes an item off this list; nothing else changes.'), s.text());
+        // "Versions your account did not take" lost every reader.
+        check('it says what the list holds and what each press does',
+            s.text().includes('Text that did not go online or was replaced, kept here so nothing is lost. Restore puts it back into your course, and the text it replaces moves to this list. Dismiss deletes the kept text; your courses stay as they are.'), s.text());
         check('each item says what it is and why', /Photosynthesis/.test(s.text()) && /Changed on another device at the same time/.test(s.text())
-            && /Its course or topic was deleted on another device/.test(s.text()), s.text());
+            && /Deleted on another device/.test(s.text()), s.text());
         // An item with no text of its own is headed by its kind ("Topic"); the line
         // under it repeating "Topic ·" read as a stutter in the shots.
         const meta = s.q('p').map(p => p.textContent.trim());
-        check('a titled item names its kind under the title', meta.some(m => m.startsWith('Card · Changed on another device')), meta.join(' | '));
-        check('an item with no title names its kind once', meta.some(m => m.startsWith('Its course or topic was deleted on another device'))
+        check('a titled item names its kind under the title', meta.some(m => /^Card · .*2026$/.test(m)) && meta.includes('Changed on another device at the same time'), meta.join(' | '));
+        check('an item with no title names its kind once', meta.some(m => m.startsWith('Deleted on another device'))
             && !meta.some(m => m.startsWith('Topic · ')), meta.join(' | '));
         check('the kept text can be read', /What makes ATP\?/.test(s.text()));
-        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Question', s.q('dt').map(d => d.textContent).join('|'));
+        // In the column beside the presses, the opened text left a dead strip under them.
+        const opened = s.q('details').find(d => /What makes ATP/.test(d.textContent));
+        check('…under the whole item, not in the column beside its presses', opened?.parentElement.parentElement?.hasAttribute('data-setting-line') && (opened.parentElement.className.includes('col-span-2') || opened.closest('.flex-col') === opened.parentElement.parentElement), opened?.parentElement.outerHTML.slice(0, 200));
+        // Read in the order it is seen: beside the name the presses come first, under it the text does.
+        const line = opened?.parentElement.parentElement, stacked = !!line?.querySelector('[data-under-name]');
+        const presses = [...(line?.children ?? [])].find(c => /Dismiss/.test(c.textContent) && c !== opened.parentElement);
+        check('…and the keyboard reaches both in the order they are seen', !!presses && !!(presses.compareDocumentPosition(opened) & 4) === !stacked, line?.outerHTML.slice(0, 300));
+        check('…beside what the course holds now, in one pair', opened?.querySelectorAll('dl').length === 1 && opened.querySelectorAll('dl > div').length === 2 && opened.querySelector('dl').className.includes('auto-fit'), opened?.innerHTML.slice(0, 300));
+        const cards = s.q('[data-setting-row]').filter(r => /Dismiss/.test(r.textContent));
+        check('each item is a card of its own with a mark of its kind', cards.length === 2 && cards.every(r => r.parentElement.className.includes('gap-stack') && !r.parentElement.className.includes('divide-y'))
+            && new Set(cards.map(r => r.querySelector('[aria-hidden] svg')?.innerHTML)).size === 2);
+        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Kept: Question|In your course now', s.q('dt').map(d => d.textContent).join('|'));
+        // A Restore replaced text nobody could see before the press.
+        check('…with the text the course holds in its place under it', s.q('dd').map(d => d.textContent).join('|') === 'What makes ATP?|Where is ATP made?', s.q('dd').map(d => d.textContent).join('|'));
+        check('an item with no text says so', s.text().includes('Your text is not affected, so there is nothing to put back.'), s.text());
         // Refused by the computer: the item comes back, and the screen says so.
         const dismissals = () => s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
         routes['DELETE /api/sync-client/kept/8'] = { status: 500, body: { error: 'locked' } };
@@ -781,8 +802,15 @@ if (bundle) {
         // As the computer answers once the item is forgotten.
         routes[STATE] = on({ kept: 1 });
         routes['GET /api/sync-client/kept'] = { kept: [kept[1]] };
-        if (dismiss[0]) await s.press(dismiss[0]);
-        check('Dismiss forgets that item on the computer', s.sent('DELETE', '/api/sync-client/kept/7').length === 1);
+        // The kept text may be the only copy left: it goes after a yes, not at one press.
+        await s.press(dismiss[0]);
+        check('Dismiss asks before it deletes text', s.w.__gate.useStore.getState().confirmDialog?.title === 'Delete the kept text?' && s.sent('DELETE', '/api/sync-client/kept/7').length === 0, String(s.w.__gate.useStore.getState().confirmDialog?.title));
+        await s.w.__gate.act(async () => { s.w.__gate.useStore.getState().hideConfirm(false); await settle(s.w); });
+        check('…Cancel keeps it', s.sent('DELETE', '/api/sync-client/kept/7').length === 0 && dismissals().length === 2);
+        await s.press(dismissals()[0]);
+        await s.w.__gate.act(async () => { s.w.__gate.useStore.getState().hideConfirm(true); await settle(s.w); });
+        check('Dismiss forgets that item on the computer, named by its number and its time', s.sent('DELETE', '/api/sync-client/kept/7').length === 1
+            && s.sent('DELETE', '/api/sync-client/kept/7')[0].query === '?at=2026-12-20T09%3A00%3A00Z', JSON.stringify(s.sent('DELETE', '/api/sync-client/kept/7')));
         check('…and it leaves the list', !/Photosynthesis/.test(s.text()), s.text());
         // The computer numbers kept versions again from the highest left: a
         // new one can take the number an item had when it was dismissed.
@@ -796,15 +824,143 @@ if (bundle) {
         const failing = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { status: 500, body: { error: 'locked' } } };
         const f = await show('sync', failing);
         check('a list that did not load says so, and the section stays', /Kept on this computer/.test(f.text()) && f.text().includes('Could not load this list'), f.text());
-        check('…with no word about its Dismiss, which is not there', !f.text().includes('Dismiss takes an item off'), f.text());
+        check('…with no word about its Dismiss, which is not there', !f.text().includes('Dismiss deletes'), f.text());
         failing['GET /api/sync-client/kept'] = { kept };
         if (f.button('Try again')) await f.press(f.button('Try again'));
         check('…Try again reads it again', /Photosynthesis/.test(f.text()) && !f.text().includes('Could not load this list'), f.text());
-        check('…and explains the items now', f.text().includes('Dismiss takes an item off'), f.text());
+        check('…and explains the items now', f.text().includes('Dismiss deletes'), f.text());
         f.close();
         const e = await show('sync', { [STATE]: on({ kept: 0 }), 'GET /api/sync-client/kept': { kept: [] } });
         check('nothing kept: no list', !/Kept on this computer/.test(e.text()));
         e.close();
+    }
+
+    section('Restore on a kept item');
+    {
+        const item = (id, title, restore, more) => ({ id, table: 'nodes', group: 'row', reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00.000Z', title, fields: [{ column: 'description', text: `text of ${title}` }], restore, ...more });
+        const labels = (s, word) => s.q('button').filter(b => b.textContent.trim() === word);
+        const one = 'POST /api/sync-client/kept/1/restore';
+        const titled = item(1, 'Cells', 'ready');
+        titled.fields.unshift({ column: 'title', text: 'Cells' });
+        const routes = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { kept: [titled, item(2, 'Enzymes', 'ready')] } };
+        const s = await show('sync', routes);
+        check('a Restore per item, each named by its item', labels(s, 'Restore').map(b => b.getAttribute('aria-label')).join('|') === 'Restore: Cells|Restore: Enzymes');
+        // Busy until the computer has answered and the list is read again.
+        let answer;
+        routes[one] = () => new Promise(r => { answer = r; });
+        await s.press(labels(s, 'Restore')[0]);
+        // One press greyed the whole list and pushed the buttons aside for a spinner.
+        check('while it runs: its own two presses are held, the other item\'s are not',
+            labels(s, 'Restore')[0]?.getAttribute('aria-busy') === 'true' && [...labels(s, 'Restore'), ...labels(s, 'Dismiss')].map(b => b.disabled).join() === 'true,false,true,false'
+            && s.q('.animate-spin').length === 0);
+        const terms = (page) => page.q('dt').map(d => d.textContent.trim()).join('|');
+        check('a kept title the name already says is not said again', terms(s) === 'Description|Description', terms(s));
+        {
+            // Said again where it is all there is, where it would replace another, and
+            // where the words are of another field.
+            const f = (column, text, now) => ({ column, text, ...(now ? { now } : {}) });
+            const own = await show('sync', { [STATE]: on({ kept: 5 }), 'GET /api/sync-client/kept': { kept: [
+                item(1, 'Alone', 'ready', { fields: [f('title', 'Alone')] }),
+                item(2, 'Renamed', 'ready', { fields: [f('title', 'Renamed', 'Old name'), f('notes', 'n')] }),
+                item(3, 'Python', 'ready', { table: 'flashcards', fields: [f('front', 'Python'), f('back', 'Python')] }),
+                item(4, null, 'no_text', { table: 'settings', setting: 'speech_rate', fields: [] }),
+                item(5, null, 'by_hand', { table: 'settings', setting: 'user_profile', fields: [f('value', 'I am a nurse')] }),
+            ] } });
+            check('…but is where the reader needs it', terms(own) === 'Title|Kept: Title|In your course now|My notes|Answer|Text', terms(own));
+            const row = own.q('[data-setting-row]').find(r => /Setting · /.test(r.textContent) && !/nurse/.test(r.textContent));
+            check('a kept setting goes by its name, and is not told about text', !!row && !row.textContent.trim().startsWith('Setting') && !row.textContent.includes('Your text is not affected'), row?.textContent);
+            const about = own.q('[data-setting-row]').find(r => /nurse/.test(r.textContent));
+            check('the text about you is shown with a Copy and what to do', !!about?.textContent.includes('Copy the text if you need it.') && [...about.querySelectorAll('button')].map(b => b.textContent.trim()).join() === 'Copy,Dismiss', about?.textContent);
+        }
+        // Where one item has Dismiss, the next must not have Restore under the same finger.
+        check('Dismiss is the last press of every item', s.q('button').filter(b => ['Restore', 'Dismiss'].includes(b.textContent.trim())).map(b => b.textContent.trim()).join() === 'Restore,Dismiss,Restore,Dismiss');
+        // The count is the same after it: one item went, the text it replaced came.
+        routes['GET /api/sync-client/kept'] = { kept: [item(3, 'Cells', 'ready', { reason: 'replaced' }), item(2, 'Enzymes', 'ready')] };
+        await s.w.__gate.act(async () => { answer({ ok: true, table: 'nodes', made: false, replaced: true }); await settle(s.w); });
+        const sent = s.sent('POST', '/api/sync-client/kept/1/restore');
+        check('it was sent once, with the time that names it', sent.length === 1 && sent[0].body?.keptAt === '2026-12-20T09:00:00.000Z', JSON.stringify(sent));
+        check('done: the text it replaced is on the list, though the count did not change', s.text().includes('Replaced when you restored another version'), s.text());
+        check('…it says what came back', s.w.__gate.toasts().some(m => m === 'Restored “Cells”. The text it replaced is on this list now.'), JSON.stringify(s.w.__gate.toasts()));
+        check('…and the presses are open again', labels(s, 'Restore').length === 2 && labels(s, 'Restore').every(b => !b.disabled));
+        // The pressed row is gone, and the keyboard's place went with it to the top of the page.
+        const at = s.w.document.activeElement;
+        check('…and the keyboard goes on from the row that took its place, at what only opens', at?.tagName === 'SUMMARY' && s.q('[data-setting-row]').find(r => r.contains(at))?.textContent.includes('Cells'), at?.outerHTML?.slice(0, 200));
+        // Failed: nothing leaves the list.
+        routes['POST /api/sync-client/kept/3/restore'] = { status: 500, body: { error: 'disk full' } };
+        await s.press(labels(s, 'Restore')[0]);
+        check('a Restore that failed leaves the item and says so', labels(s, 'Restore').length === 2 && s.w.__gate.toasts().some(m => m.includes('That did not go through')), JSON.stringify(s.w.__gate.toasts()));
+        // Dismissed in another window meanwhile.
+        routes['POST /api/sync-client/kept/3/restore'] = { ok: false, why: 'not_listed' };
+        routes['GET /api/sync-client/kept'] = { kept: [item(2, 'Enzymes', 'ready')] };
+        await s.press(labels(s, 'Restore')[0]);
+        check('an item no longer there: said, and the list is read again', s.w.__gate.toasts().some(m => m === 'This item is no longer on the list.') && labels(s, 'Restore').length === 1, JSON.stringify(s.w.__gate.toasts()));
+        s.close();
+
+        // Two presses: the first one's read of the list is overtaken by the second's, which is slow.
+        {
+            const slow = [];
+            const r2 = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready'), item(2, 'Enzymes', 'ready')] },
+                [one]: { ok: true, table: 'nodes', made: false, replaced: false }, 'POST /api/sync-client/kept/2/restore': { ok: true, table: 'nodes', made: false, replaced: false } };
+            const d = await show('sync', r2);
+            r2['GET /api/sync-client/kept'] = () => new Promise(r => { slow.push(r); });
+            await d.press(labels(d, 'Restore')[0]);
+            await d.press(labels(d, 'Restore')[1]);
+            await d.w.__gate.act(async () => { slow[0]?.({ kept: [item(2, 'Enzymes', 'ready')] }); await settle(d.w); });
+            check('two quick Restores: the first item stays held until the newest list is in', slow.length === 2 && labels(d, 'Restore').map(b => b.disabled).join() === 'true,true', `${slow.length} ${labels(d, 'Restore').map(b => b.disabled)}`);
+            await d.w.__gate.act(async () => { slow.slice(1).forEach(r => r({ kept: [] })); await settle(d.w); });
+            check('…then both are gone', labels(d, 'Restore').length === 0, d.text());
+            d.close();
+        }
+
+        const why = {
+            same: 'Your course already has this text.', deleted: 'This is in Recently deleted. Put it back from there first.',
+            topic_first: 'Its topic “Membranes” is on this list too. Restore that first.',
+            no_place: 'The course or topic it belongs to is gone. Copy the text if you need it.',
+            clock: "Restore works again once this computer's date and time are right and it has synced.",
+            by_hand: 'This cannot be put back from here. Copy the text if you need it.',
+        };
+        const all = { kept: [...Object.keys(why), 'clock'].map((r, i) => item(i + 1, `Item ${r}`, r, r === 'topic_first' ? { topic: 'Membranes' } : {})) };
+        const n = await show('sync', { [STATE]: on({ kept: 7 }), 'GET /api/sync-client/kept': all });
+        check('where it cannot work there is no Restore, and the item says why', labels(n, 'Restore').length === 0 && Object.values(why).every(x => n.text().includes(x)), n.text());
+        // Told to copy the text, readers looked for the button that does it.
+        check('…and where it says to copy the text, a Copy does', labels(n, 'Copy').map(b => b.getAttribute('aria-label')).join('|') === 'Copy: Item no_place|Copy: Item by_hand');
+        let copied = null;
+        n.w.navigator.clipboard = { writeText: async (x) => { copied = x; } };
+        await n.press(labels(n, 'Copy')[0]);
+        check('…the kept text, and says so', copied === 'text of Item no_place' && n.w.__gate.toasts().includes('Copied'), `${copied} ${n.w.__gate.toasts()}`);
+        check('…the wrong clock, which holds every item, is said once', n.text().split(why.clock).length === 2, n.text());
+        check('…nor does the list speak of one', !n.text().includes('Restore puts it back'), n.text());
+        n.close();
+        // "Your course already has this text" is as old as the last read: a round may have changed the course since.
+        {
+            const r3 = { [STATE]: on({ kept: 1, changes: 1 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'same')] }, 'POST /api/sync-client/now': { ok: true }, 'GET /api/projects': [], 'GET /api/settings': {} };
+            const d = await show('sync', r3);
+            await d.press(labels(d, 'Dismiss')[0]);
+            check('Dismiss asks before any text goes, also where the course had it', d.w.__gate.useStore.getState().confirmDialog?.title === 'Delete the kept text?' && d.sent('DELETE', '/api/sync-client/kept/1').length === 0);
+            await d.w.__gate.act(async () => { d.w.__gate.useStore.getState().hideConfirm(false); await settle(d.w); });
+            r3[STATE] = on({ kept: 1, changes: 2 });
+            r3['GET /api/sync-client/kept'] = { kept: [item(1, 'Cells', 'ready')] };
+            await d.press(d.button('Sync now'));
+            check('a round that changed the course: the list is read again, though its count is the same', labels(d, 'Restore').length === 1, d.text());
+            d.close();
+        }
+        // The last item goes, and the list with it: the keyboard's place must not go to the top of the page.
+        for (const [word, method, path, answered] of [['Restore', 'POST', '/api/sync-client/kept/1/restore', { ok: true, table: 'nodes', made: true, replaced: false }], ['Dismiss', 'DELETE', '/api/sync-client/kept/1', { ok: true }]]) {
+            const r4 = { [STATE]: on({ kept: 1 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready', word === 'Dismiss' ? { fields: [] } : {})] } };
+            const d = await show('sync', r4);
+            r4[`${method} ${path}`] = () => { r4[STATE] = on({ kept: 0 }); r4['GET /api/sync-client/kept'] = { kept: [] }; return answered; };
+            labels(d, word)[0].focus();
+            await d.press(labels(d, word)[0]);
+            await d.flush();
+            const at = d.w.document.activeElement;
+            check(`${word} on the last item: the list goes, the keyboard goes on from Sync now`, !d.text().includes('Kept on this computer') && at?.textContent.trim() === 'Sync now', at?.outerHTML?.slice(0, 200));
+            d.close();
+        }
+        // A phone that reads this library: the presses are the computer's.
+        const p = await show('sync', { [STATE]: { ...on({ kept: 1 }), onComputer: false, mayPress: false }, 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready')] } });
+        check('a device that may not press reads the text and sees no press, nor a word about one', p.text().includes('text of Cells') && labels(p, 'Restore').length + labels(p, 'Dismiss').length === 0
+            && !p.text().includes('Restore puts it back') && !p.text().includes('Dismiss deletes'), p.text());
+        p.close();
     }
 
     section('the state is read again after a first read that failed');

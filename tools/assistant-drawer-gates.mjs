@@ -460,6 +460,39 @@ section('the settings block: one row per change, one button back and forth');
     second.close();
 }
 
+section('a photo and a change in the same answer');
+{
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const photo = { uuid, src: `/api/ai/photos/${uuid}`, title: 'A green lizard', width: 640, height: 480 };
+    const STORED = `Here it is.\n\n[[photo:${uuid}]]\n\nThe page is dark now. [[set:theme:dark]]`;
+    const photos = (p) => [...p.w.document.querySelectorAll(`[data-chat-photo="${uuid}"] img`)];
+    const rows = (p) => [...p.w.document.querySelectorAll('button')].filter(b => /^Undo/.test(b.textContent || '')).length;
+    const open = async (history) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Lizards')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(history));
+        return p;
+    };
+    const live = await open([]);
+    await live.type('show me one, and make it dark');
+    const s = live.stream();
+    await live.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 't-photo' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'Here it is.\n\n[[photo:1]]\n\nThe page is dark now. [[set:theme:dark]]' });
+    check('while it arrives, neither marker is on screen', !/\[\[/.test(live.text()) && photos(live).length === 0, live.text().slice(-200));
+    await s.frame({ done: true, content: STORED, assistantMessageId: 42, photos: [photo], settingsBefore: { theme: 'light' } });
+    await live.answer(/\/settings\/theme$/, json({ ok: true }));
+    check('settled: the photo is drawn once and the change is applied, with Undo', photos(live).length === 1 && live.useStore.getState().themeChoice === 'dark' && rows(live) === 1 && !/\[\[/.test(live.text()), `${photos(live).length} photos, theme ${live.useStore.getState().themeChoice}, ${rows(live)} Undo`);
+    live.close();
+
+    const old = await open([msg(41, 'user', 'show me one, and make it dark'), { ...msg(42, 'assistant', STORED), photos: [photo], settings_before: { theme: 'light' } }]);
+    await old.act(async () => { old.useStore.setState({ themeChoice: 'dark' }); await settle(); });
+    check('read back from history: both are there and nothing is written', photos(old).length === 1 && rows(old) === 1 && old.themeWrites() === 0 && !/\[\[/.test(old.text()), `${photos(old).length} photos, ${rows(old)} Undo, ${old.themeWrites()} writes`);
+    old.close();
+}
+
 section('the models a chat used are named where it changed');
 {
     const A = { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' };

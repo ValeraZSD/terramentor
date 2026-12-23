@@ -10,7 +10,7 @@ export default function BuildingFeed() {
     // takes over mid-turn and the wheel does not jump back.
     const [turn] = useState(() => `${-Math.round(performance.now() % 1000)}ms`);
     return (
-        <div className="h-full flex items-center justify-center page-canvas">
+        <div data-feed-building className="h-full flex items-center justify-center page-canvas">
             <div className="text-center">
                 <Loader2 className="w-10 h-10 text-accent-fg animate-spin mx-auto mb-4" style={{ animationDelay: turn }} />
                 <p className="text-secondary font-medium">{t("Building your feed…")}</p>
