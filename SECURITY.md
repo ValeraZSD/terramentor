@@ -1291,8 +1291,8 @@ The assistant can show a real photo in an answer when the look of something is t
 
 - **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
   courses already keep, which opens no connection. Only while "Let answers use the web" is on
-  does it also search Wikimedia Commons. With the switch off, no connection is made for photos
-  in a chat; a topic that keeps photos can still have them shown, from the library.
+  does it also search Wikimedia Commons. With the switch off, no connection is made to find
+  photos in a chat; a topic that keeps photos can still have them shown, from the library.
 - **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
   as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
   `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
@@ -1315,6 +1315,15 @@ The assistant can show a real photo in an answer when the look of something is t
 - **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
   attachment is, to choose among them; a model that does not is told their names and
   descriptions only. Both go to your configured endpoint, like the rest of the conversation.
+- **Marking a part you ask for.** When you ask where a part is on a photo, the `mark_photo`
+  lookup sends that photo (the open topic's, one shown earlier in the conversation, one
+  `find_photos` has just found, or one you attached) to the model that does the app's picture work,
+  on the endpoint you configured for it, with the photo's subject and the names of the parts. It is
+  sent twice: once to find the parts, and once with the marks drawn on it to check them. When you
+  set more than one model for pictures, the next one is sent it if the first fails. An attachment's
+  file name is not sent with it. At most 3 such lookups an answer; the chat model is told to use
+  it only when you ask for a part to be shown. The marks belong to
+  the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
 ## Talk with the tutor
 

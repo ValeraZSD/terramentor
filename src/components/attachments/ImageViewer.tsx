@@ -813,7 +813,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             <IconButton
                                 variant="subtle"
                                 label={t("Previous photo")}
-                                icon={<ChevronLeft className="h-6 w-6 rtl:-scale-x-100" aria-hidden="true" />}
+                                icon={<ChevronLeft className="h-6 w-6" aria-hidden="true" />}
                                 onClick={() => go(at - 1)}
                                 className="absolute start-2 top-1/2 hidden -translate-y-1/2 can-hover:inline-flex"
                             />
@@ -822,7 +822,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             <IconButton
                                 variant="subtle"
                                 label={t("Next photo")}
-                                icon={<ChevronRight className="h-6 w-6 rtl:-scale-x-100" aria-hidden="true" />}
+                                icon={<ChevronRight className="h-6 w-6" aria-hidden="true" />}
                                 onClick={() => go(at + 1)}
                                 className="absolute end-2 top-1/2 hidden -translate-y-1/2 can-hover:inline-flex"
                             />
