@@ -110,6 +110,10 @@ interface Run {
     lastWords: number;
     beat: ReturnType<typeof setInterval>;
     letGo: (() => void)[];
+    /** Lets the screen go dark again. */
+    screen: (() => void) | null;
+    /** Why the engine gave up, as it named it. */
+    failed: string;
 }
 let run: Run | null = null;
 let level = 0;
@@ -247,7 +251,15 @@ async function openMic(r: Run): Promise<TalkProblem | null> {
 
 // ---- what the server says ---------------------------------------------------
 
+/** The screen stays on while they talk; a paused talk may wait for hours, so it follows the device's own rule. */
+function screenOn(r: Run, on: boolean): void {
+    if (on) r.screen ??= keepScreenOn();
+    else { r.screen?.(); r.screen = null; }
+}
+
 function takeState(r: Run, s: TalkSessionState): boolean {
+    // An answer that comes after the talk ended would bring it back.
+    if (run !== r) return false;
     if (!takesOver(r.lastState, s)) return false;
     r.lastState = { id: s.id, seq: s.seq };
     r.epoch = s.epoch;
@@ -255,8 +267,10 @@ function takeState(r: Run, s: TalkSessionState): boolean {
     if (s.state === 'paused') {
         silence(r);
         closeMic(r);
+        screenOn(r, false);
         set({ phase: 'paused', ...RUNNING });
     } else if (s.state === 'live' && r.held === 'no') {
+        screenOn(r, true);
         set({ phase: 'live' });
         if (get().mic && !r.mic) void listen(r);
     } else if (s.state === 'live' && r.held === 'pause') {
@@ -296,7 +310,12 @@ function onEvent(r: Run, e: TalkEvent): void {
         case 'interrupted': silence(r); return;
         case 'searching': set({ looking: e.query, thinking: true }); r.lastWords = Date.now(); return;
         case 'searched': set({ looking: null }); r.lastWords = Date.now(); return;
-        case 'ended': finish(r, e.summary); return;
+        case 'error': r.failed = e.kind; return;
+        case 'ended':
+            finish(r, e.summary);
+            // What the learner can put right is said as it is when a start is refused.
+            if (r.failed === 'key' || r.failed === 'quota') set({ problem: { kind: 'server', text: '', reason: r.failed } });
+            return;
     }
 }
 
@@ -369,12 +388,13 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
         id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: new Set(), playhead: 0, quiet: null, queue: [], sending: false,
-        events: new AbortController(), lastState: null, held: 'no', pausing: false, lastLoud: 0, lastWords: 0,
+        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: false, lastLoud: 0, lastWords: 0,
         beat: setInterval(() => beat(r), 200), letGo: [],
     };
     run = r;
     set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], problem: null, over: null, ...RUNNING });
-    r.letGo.push(holdReload('talk'), keepScreenOn());
+    r.letGo.push(holdReload('talk'), () => screenOn(r, false));
+    screenOn(r, true);
     // A phone put away stops the page, and nobody should be heard from a pocket.
     const hidden = () => { if (document.visibilityState === 'hidden' && !hasPhysicalKeyboard()) void pauseTalk(); };
     // The conversation is kept as it was said, so leaving the page ends the talk and loses nothing.
@@ -428,6 +448,7 @@ export async function pauseTalk(): Promise<void> {
     r.held = 'pause';
     silence(r);
     closeMic(r);
+    screenOn(r, false);
     set({ phase: 'paused', why: 'learner', ...RUNNING });
     await sendPause(r);
 }

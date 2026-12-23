@@ -388,9 +388,12 @@ try {
             during.length === 0 && JSON.stringify(t.kept.at(-1).searched) === '[{"query":"stem","found":1}]', [during, t.kept.at(-1)]);
         for (let i = 0; i < 5; i++) { t.f.emit({ type: 'tool', id: `m${i}`, name: 'find_in_files', args: { query: `more ${i}` } }); give.res([{ title: `f${i}`, content: `c${i}` }]); await settle(); }
         const looked = t.events.filter(e => e.type === 'searching' && e.query.startsWith('more')).length;
+        t.f.emit({ type: 'tool', id: 'bad', name: 'find_in_files', args: {} });
+        const asked = t.f.answers.slice(-4).map(a => a.scheduling).join();
         heard(t.f, 'And the root?');
         t.f.emit({ type: 'tool', id: 'm9', name: 'find_in_files', args: { query: 'root' } }); give.res([]); await settle();
         ok('a file that says to keep searching gets no further than a few in a row', looked <= 3 && t.events.at(-1).query === 'root', [looked, t.events.at(-1)]);
+        ok('...the refusal asks for one answer, and no later call for another, with or without a query', asked === 'WHEN_IDLE,SILENT,SILENT,SILENT', asked);
         t.s.end('learner');
 
         const many = await makeTalk({ find: async (q) => [1, 2, 3].map(i => ({ title: `${q}-${i}`, content: `found ${q} ${i}` })) });
@@ -646,6 +649,10 @@ try {
         ok('a talk cannot start while the switch is off', r.status === 409 && r.json?.reason === 'labs-off', r.text);
         r = await call('PUT', '/api/settings/labs_talk', { value: 'on' });
         ok('the switch is a setting the page may write', r.status === 200, r.text);
+        await call('PUT', '/api/settings/ai_enabled', { value: 'false' });
+        r = await call('POST', '/api/talk', { nodeId: node });
+        ok('with AI features off there is no talk', r.status === 409 && r.json?.reason === 'labs-off' && (await call('GET', '/api/talk')).json?.on === false, r.text);
+        await call('PUT', '/api/settings/ai_enabled', { value: 'true' });
         r = await call('PUT', '/api/settings/labs_talk_limit', { value: '100' });
         ok('a limit that is not offered is refused', r.status === 400, r.text);
         r = await call('POST', '/api/talk', { nodeId: node });

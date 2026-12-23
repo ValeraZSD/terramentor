@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
 import { useStore } from '../../store';
+import { refreshTalk } from '../talk/talk';
 import { api, OllamaModel, PullProgress, SavedConnection, ServingEndpoint } from '../../api';
 import { AIProvider } from '../../types';
 import { Button } from '../ui/Button';
@@ -457,7 +458,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
     const handleToggleAI = () => {
         const next = !aiEnabledRef.current;
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
-            .then(() => announceAI())
+            .then(() => { announceAI(); void refreshTalk(); })
             .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));
     };
 

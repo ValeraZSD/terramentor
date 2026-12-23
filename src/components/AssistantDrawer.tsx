@@ -78,7 +78,7 @@ import TalkBar from './talk/TalkBar';
 import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
-import { clearTalkNotice, useTalk } from './talk/talk';
+import { clearTalkNotice, sayInTalk, useTalk } from './talk/talk';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -2125,6 +2125,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (mine && !turnRunning && (loadingHistory || checking)) return;
         setAsking(null);
         if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
+        // Asked while a talk goes on: the tutor in it answers.
+        else if (mine && useTalk.getState().phase === 'live') void sayInTalk(asking).then(said => { if (said) setInput(''); });
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talking, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the

@@ -320,8 +320,8 @@ export function createTalkSession({
         // Told to the model, never shown, so English.
         const refuse = (/** @type {string} */ why, /** @type {'WHEN_IDLE' | 'SILENT'} */ when = 'WHEN_IDLE') => engine.answer(callId, name, { error: why }, when);
         const call = readTalkCall(name, args);
-        if ('error' in call) return refuse(call.error);
-        if (call.kind === 'cite') {
+        if ('error' in call && name === 'show_source') return refuse(call.error, 'SILENT');
+        if ('kind' in call && call.kind === 'cite') {
             const known = call.sources.filter(isPassage);
             if (!known.length) return refuse('no passage has that number', 'SILENT');
             // Named by the answer a typed turn cut off.
@@ -330,7 +330,10 @@ export function createTalkSession({
             send({ type: 'sources', sources: known.map(n => ({ n, title: passages.find(p => p.n === n)?.title ?? '' })) });
             return engine.answer(callId, name, { shown: known }, 'SILENT');
         }
-        if (++inARow > SEARCHES_IN_A_ROW) return refuse('that is enough searching for one question: answer from what you have, or say that you did not find it');
+        // A call it got wrong counts too, and past the first refusal nothing more is asked of it: each answer
+        // it is asked for is billed.
+        if (++inARow > SEARCHES_IN_A_ROW) return refuse('that is enough searching for one question: answer from what you have, or say that you did not find it', inARow > SEARCHES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
+        if ('error' in call) return refuse(call.error);
         counts.searches++;
         const looked = { query: call.query, found: /** @type {number | null} */ (null), running: true };
         searched.push(looked);

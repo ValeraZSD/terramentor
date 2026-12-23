@@ -76,7 +76,8 @@ sayWhenRunning('talk', () => current !== null || starting !== null);
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
-const talkOn = () => getSetting('labs_talk', 'off') === 'on' && !settingRefused('labs_talk');
+const aiOn = () => getSetting('ai_enabled', 'true') === 'true';
+const talkOn = () => aiOn() && getSetting('labs_talk', 'off') === 'on' && !settingRefused('labs_talk');
 const geminiKey = () => savedKeyOf('gemini', GEMINI_KEY_ORIGIN);
 const limitUsd = () => { const n = Number(getSetting('labs_talk_limit', String(DEFAULT_LIMIT_USD))); return n > 0 ? n : DEFAULT_LIMIT_USD; };
 
@@ -87,7 +88,8 @@ export function endTalk(/** @type {string} */ reason = 'shutdown') {
 
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
-const refuseOff = (/** @type {import('express').Response} */ res) => refuse(res, 409, 'labs-off', k('Turn on Talk with the tutor in Settings, under AI & Models, first.'));
+const refuseOff = (/** @type {import('express').Response} */ res) => refuse(res, 409, 'labs-off',
+    aiOn() ? k('Turn on Talk with the tutor in Settings, under AI & Models, first.') : k('AI features are disabled'));
 
 const shown = () => current && {
     ...current.session.state(), nodeId: current.nodeId, title: current.title, conversationId: current.conversationId(),
