@@ -284,6 +284,7 @@ export const NOT_INDEXED_KEYS = {
     atlas_surface: 'set on the Atlas screen',
     atlas_viewer: 'set on the Atlas screen',
     welcome_done: 'a first-run screen seen',
+    about_you_ask: 'whether Today still asks for About you',
     ai_setup_dismissed: 'a notice dismissed',
     library_notice_dismissed: 'a notice dismissed',
     app_placement_notice_dismissed: 'a notice dismissed',
@@ -334,7 +335,8 @@ export const NOT_INDEXED_ROWS = [
  * @type {{ file: string, why: string }[]}
  */
 export const STATE_ROW_FILES = [
-    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date) and the versions it kept' },
+    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date)' },
+    { file: 'src/components/settings/SyncKeptList.tsx', why: 'the versions sync kept on this computer' },
 ];
 
 /**
