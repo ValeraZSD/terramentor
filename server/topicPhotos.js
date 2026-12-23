@@ -989,7 +989,8 @@ export function startPhotos(projectId, { nodeIds = null, markNodes = [], origin 
             if (!nodeIds && result) {
                 lastRuns.set(projectId, {
                     outcome: result.outcome, topics: result.topics, found: result.found,
-                    // Kept for the button that asked: the learner can make room and press again.
+                    // Kept for the button that asked: with no photo kept it can be pressed again,
+                    // else each topic left out says so itself and has its own Look again.
                     ...(result.reason?.reason === 'no_room' ? { refusal: result.reason } : {}),
                 });
                 if (result.outcome === 'done') { try { markLookedFor(projectId); } catch { /* offered again: harmless */ } }
