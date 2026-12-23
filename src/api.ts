@@ -222,6 +222,8 @@ export interface StudyTimeFlushResult {
 export interface AnkiExportStats {
     project: string;
     notes: number;
+    /** More than `notes` when a picture asks for several of its parts. */
+    cards: number;
     skipped: number;
     decks: number;
     mediaFiles: number;

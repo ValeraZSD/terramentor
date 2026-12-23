@@ -100,7 +100,7 @@ export default function VaultProjectView() {
                     ? ` ${t("{{count}} media files could not be found and were left out.", { count: stats.missingMedia.length })}`
                     : '';
                 addToast(missing ? 'info' : 'success', t("Deck exported"),
-                    `${t("{{count}} cards", { count: stats.notes })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`);
+                    `${t("{{count}} cards", { count: stats.cards })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`);
             }
         } catch (e: any) {
             addToast('error', t("Anki export failed"), e.message);

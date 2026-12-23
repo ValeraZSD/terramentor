@@ -24,6 +24,7 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
 import { parseStamp } from './stamp.js';
+import { COVER_MODEL_ID, coverModel, coverNotes, coveredCard } from './ankiCoverExport.js';
 
 /** Schema version written into `col.ver`. See the header for why 11. */
 export const SCHEMA_VERSION = 11;
@@ -444,6 +445,7 @@ export function buildCollectionBuffer({ decks, notes, crtSec, modelId }) {
 
         const models = {};
         models[String(modelId)] = buildModel(modelId);
+        if (notes.some(n => n.covered)) models[String(COVER_MODEL_ID)] = coverModel(models[String(modelId)]);
 
         out.prepare(`INSERT INTO col (id, crt, mod, scm, ver, dty, usn, ls, conf, models, decks, dconf, tags)
                      VALUES (1, ?, ?, ?, ?, 0, 0, 0, ?, ?, ?, ?, '{}')`)
@@ -454,16 +456,19 @@ export function buildCollectionBuffer({ decks, notes, crtSec, modelId }) {
         const insNote = out.prepare(`INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data)
                                      VALUES (?, ?, ?, ?, -1, ?, ?, ?, ?, 0, '')`);
         const insCard = out.prepare(`INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data)
-                                     VALUES (?, ?, ?, 0, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, '')`);
+                                     VALUES (?, ?, ?, ?, ?, -1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, '')`);
 
         const write = out.transaction((rows) => {
             for (const n of rows) {
-                const flds = FIELD_NAMES.map((k) => n.fields[k]).join(FIELD_SEP);
-                insNote.run(n.id, n.guid, modelId, nowSec, n.tags || '', flds,
-                    n.fields.Front, fieldChecksum(n.fields.Front));
-                const s = n.sched;
-                insCard.run(n.cardId, n.id, n.did, nowSec, s.type, s.queue, s.due,
-                    s.ivl, s.factor, s.reps, s.lapses, s.left);
+                // A covered picture's note (ankiCoverExport.js) has a card per cover.
+                const fields = n.covered ? n.fields : FIELD_NAMES.map((k) => n.fields[k]);
+                insNote.run(n.id, n.guid, n.covered ? COVER_MODEL_ID : modelId, nowSec, n.tags || '', fields.join(FIELD_SEP),
+                    fields[0], fieldChecksum(fields[0]));
+                for (const c of n.covered ? n.cards : [{ id: n.cardId, did: n.did, ord: 0, sched: n.sched }]) {
+                    const s = c.sched;
+                    insCard.run(c.id, n.id, c.did, c.ord, nowSec, s.type, s.queue, s.due,
+                        s.ivl, s.factor, s.reps, s.lapses, s.left);
+                }
             }
         });
         write(notes);
@@ -505,29 +510,52 @@ export function buildApkgZip({ collection, mediaFiles = [] }) {
  *
  * `guid` is a fresh uuid per note. Anki dedupes on guid across imports, and our
  * ids are per-database integers with no global meaning, so deriving a guid from
- * one would invite a collision that overwrites an unrelated note.
+ * one would invite a collision that overwrites an unrelated note. A covered
+ * picture has a uuid of its own (`cover_set`), and its note is named by it.
  */
 export function buildNoteRows(cards, { deckIdFor, crtSec, timeZone, baseId = Date.now(), mediaName }) {
     const rows = [];
-    let seq = 0;
+    let nextId = baseId;
     let newPos = 1;
+    const covered = coverNotes(cards, { html: textToAnkiHtml, nameFor: mediaName ?? ankiMediaName });
+    // Anki's own spelling: space-separated, a space either side.
+    const tagsOf = (list) => {
+        const tags = [...new Set(list.map((c) => aiWrittenTag(c.generated_by)).filter(Boolean))];
+        return tags.length ? ` ${tags.join(' ')} ` : '';
+    };
     for (const card of cards) {
+        const picture = covered.get(card);
+        if (picture) {
+            const id = nextId;
+            rows.push({
+                id, guid: picture.guid, covered: true, fields: picture.fields,
+                tags: tagsOf(picture.cards.map((c) => c.card)),
+                cards: picture.cards.map(({ card: own, n }, i) => {
+                    const sched = schedulingForCard(own, { crtSec, newPos, timeZone });
+                    if (sched.type === CARD_NEW) newPos += 1;
+                    return { id: id + 1 + i, did: deckIdFor(own), ord: n - 1, sched };
+                }),
+            });
+            nextId += 1 + picture.cards.length;
+            continue;
+        }
+        // Another card of a picture above, or one whose picture is gone.
+        if (card.cover_set && card.covers) continue;
         const fields = noteFieldsForCard(card, { mediaName });
         if (!fields.Front.trim()) continue; // `req` would generate no card anyway
         const sched = schedulingForCard(card, { crtSec, newPos, timeZone });
         if (sched.type === CARD_NEW) newPos += 1;
-        const id = baseId + seq * 2;
+        const id = nextId;
         rows.push({
             id,
             cardId: id + 1,
             guid: randomUUID(),
             did: deckIdFor(card),
-            // Anki's own spelling: space-separated, a space either side.
-            tags: ((tag) => (tag ? ` ${tag} ` : ''))(aiWrittenTag(card.generated_by)),
+            tags: tagsOf([card]),
             fields,
             sched,
         });
-        seq += 1;
+        nextId += 2;
     }
     return rows;
 }
@@ -624,7 +652,8 @@ export async function buildProjectApkg(deps, projectId) {
     const reportMissing = (name) => { if (!missing.includes(name)) missing.push(name); };
     for (const card of cards) {
         const m = parseCardMedia(card.media);
-        for (const entry of [...m.front, ...m.back]) {
+        const picture = coveredCard(card)?.picture;
+        for (const entry of picture ? [picture] : [...m.front, ...m.back]) {
             if (!entry?.name) continue;
             // A named entry with no blob still put a tag in its field.
             if (!entry.hash) { reportMissing(entry.name); continue; }
@@ -641,6 +670,7 @@ export async function buildProjectApkg(deps, projectId) {
         }
     }
 
+    const written = rows.reduce((n, r) => n + (r.covered ? r.cards.length : 1), 0);
     const collection = buildCollectionBuffer({
         decks: [...deckIds.entries()].map(([name, id]) => ({ id, name })),
         notes: rows,
@@ -654,7 +684,9 @@ export async function buildProjectApkg(deps, projectId) {
         stats: {
             project: project.name,
             notes: rows.length,
-            skipped: cards.length - rows.length,
+            // A covered picture is one note with a card per cover.
+            cards: written,
+            skipped: cards.length - written,
             decks: deckIds.size,
             mediaFiles: seen.size,
             missingMedia: missing,
