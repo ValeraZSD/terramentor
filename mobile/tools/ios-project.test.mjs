@@ -213,9 +213,10 @@ test('the property lists hold what the code and the phone read, in both builds',
     assert.deepEqual(info.NSUserActivityTypes, [/private static let screen = "([\w.]+)"/.exec(code)[1]]);
     assert.equal(real(targets.PhoneWidget.info.TMPage), `${/static let page = "(\w+)"/.exec(code)[1]}://learn.terramentor.com`);
     assert.equal(targets.PhoneShare.info.NSExtension.NSExtensionPrincipalClass, '$(PRODUCT_MODULE_NAME).ShareViewController');
-    // iOS ends an app that asks for one of these without its text. The menu of any picture on a page saves it to the photos.
+    // iOS ends an app that asks for one of these without its text. The menu of any picture on a page saves it to the photos,
+    // and a button for files of any kind (a course's material) offers to film one, with sound.
     const reasons = Object.keys(info).filter((key) => key.endsWith('UsageDescription')).toSorted();
-    assert.deepEqual(reasons, ['NSCameraUsageDescription', 'NSPhotoLibraryAddUsageDescription']);
+    assert.deepEqual(reasons, ['NSCameraUsageDescription', 'NSMicrophoneUsageDescription', 'NSPhotoLibraryAddUsageDescription']);
     const reasonWords = JSON.parse(read('App/InfoPlist.xcstrings')).strings;
     assert.deepEqual(Object.keys(reasonWords).toSorted(), reasons);
     for (const key of reasons) assert.equal(info[key], reasonWords[key].localizations.en.stringUnit.value);

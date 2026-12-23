@@ -23,6 +23,8 @@ final class FilesOut: NSObject {
     private var opening = false
     private var saving = false
     private var shown: Held?
+    /// What shows it.
+    private weak var sheet: UIViewController?
     private var chosen: ((Bool) -> Void)?
 
     static func wipe() {
@@ -32,11 +34,12 @@ final class FilesOut: NSObject {
     /// Resolves once the file is on the screen.
     func open(_ path: String?, name: String?, over stage: @escaping () -> UIViewController?) async throws {
         guard let path, RequestRule.isServerPath(path) else { throw Refusal.denied }
-        if opening || shown != nil { throw Refusal.busy }
+        if opening || sheet?.presentingViewController != nil { throw Refusal.busy }
+        close()
         opening = true
         defer { opening = false }
         let held = try await Self.fetch(path, RequestRule.isServerPath, name: name, largest: Self.largestShown)
-        guard let screen = stage() else {
+        guard let screen = Self.free(stage()) else {
             held.drop()
             throw Refusal.failed
         }
@@ -45,12 +48,22 @@ final class FilesOut: NSObject {
             let preview = QLPreviewController()
             preview.dataSource = self
             preview.delegate = self
+            sheet = preview
             screen.present(preview, animated: true)
         } else {
             let share = UIActivityViewController(activityItems: [held.file], applicationActivities: nil)
-            share.completionWithItemsHandler = { [weak self] _, _, _, _ in self?.close() }
+            // Also called for a choice given up while the sheet stays: the next one needs the file.
+            share.completionWithItemsHandler = { [weak self, weak share] _, _, _, _ in
+                if share?.presentingViewController == nil || share?.isBeingDismissed == true { self?.close() }
+            }
+            sheet = share
             screen.present(share, animated: true)
         }
+    }
+
+    /// A screen whose last dialog is still closing takes no new one, and says nothing about it.
+    private static func free(_ screen: UIViewController?) -> UIViewController? {
+        screen?.presentedViewController == nil ? screen : nil
     }
 
     private func close() {
@@ -77,7 +90,7 @@ final class FilesOut: NSObject {
         defer { saving = false }
         let held = try await make()
         defer { held.drop() }
-        guard let screen = stage() else { throw Refusal.failed }
+        guard let screen = Self.free(stage()) else { throw Refusal.failed }
         let picker = UIDocumentPickerViewController(forExporting: [held.file], asCopy: true)
         picker.delegate = self
         return await withCheckedContinuation { done in

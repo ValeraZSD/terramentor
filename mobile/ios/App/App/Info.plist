@@ -34,6 +34,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>To photograph your work.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>To record sound when you film a video.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>To save a picture to your photos.</string>
 	<key>NSUserActivityTypes</key>

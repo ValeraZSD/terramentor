@@ -29,7 +29,8 @@ reads through `App/CapApp-SPM`.
   A body that is a `Blob` arrives empty for the same reason: send its `ArrayBuffer`.
 - An iPhone app cannot count when a reminder rings. The next 14 are planned one by one, each with its
   words written then, and planned anew whenever the app learns something. After 14 days without the app
-  they stop.
+  they stop. After a change of the phone's language they keep the old one until the app is opened or
+  refreshes itself.
 - A share sheet cannot open its app. The PDF waits, and the app offers it the next time it is opened.
 
 ## Test the logic
@@ -72,6 +73,9 @@ With a paid Apple developer account Xcode then makes the rest by itself: three a
 (`com.terramentor.app`, `.widget`, `.share`), the app group `group.com.terramentor.app`, and the
 associated domain. The debug build has the same with `com.terramentor.app.dev`.
 
+App Store Connect takes a build number once for each version. A second upload of the same version needs
+a higher `CURRENT_PROJECT_VERSION` in this file.
+
 Another site for the debug build goes into the same file: `TM_HOST[config=Debug] = my-site.example`.
 
 ## What the site must do for signing in
@@ -105,7 +109,7 @@ Associated Domains Development on the iPhone; it then asks the site itself.
 4. An upload, small and over 100 MB; a file opened; a file saved.
 5. On an iPhone, signed: sign in, cancel a sign-in, sign out in flight mode, sign in as somebody else.
 6. The camera for a photo of an answer. A finger held on a picture in a lesson, then the entry that saves
-   it; the same from an opened picture.
+   it; the same from an opened picture. A course's material: film a video from its button for files.
 7. The reminder in each of its words, the widget in each of its states, light and dark, with large text,
    and in a language that is read from right to left.
 8. A PDF from Files, from Mail and from a browser; something that is not a PDF.
