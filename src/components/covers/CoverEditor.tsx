@@ -19,7 +19,7 @@ import { Field, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { COVER_NAME_MAX, coverParts, labelsLeft, nextCoverNumber, shareUnder, takeIn, withLabelsUnder, type Box, type Cover, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, labelsLeft, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
@@ -29,13 +29,6 @@ import { PhotoCredit } from '../TopicPhoto';
 
 /** From this width the list stands beside the picture, in rem. */
 const SIDE_REM = 46;
-
-/** The drawing with every part's name as it stands now: Undo takes back covers, not typing. */
-const withNamesOf = (was: Cover[], now: Cover[]): Cover[] => {
-    // By part, not by cover: two covers can be one part, and only one of them may carry its name.
-    const names = new Map(coverParts(now).map(p => [p.n, p.name]));
-    return was.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s));
-};
 
 /**
  * Cards from a picture: choose it, cover its parts, name them. Each covered
@@ -76,7 +69,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [heading, setHeading] = useState('');
     const [note, setNote] = useState('');
     const [hideOthers, setHideOthers] = useState(true);
-    const [past, setPast] = useState<Cover[][]>([]);
+    const [past, setPast] = useState<CoverStep[]>([]);
     /** The labels found on a new picture; null while they are looked for. */
     const [labels, setLabels] = useState<FoundLabel[] | null>(null);
     /** The parts whose name was read off the picture with doubt and not looked at since. */
@@ -85,6 +78,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     /** Found labels whose cover was taken away: not wanted, so not offered again. A press on one still covers it. */
     const [declined, setDeclined] = useState<ReadonlySet<FoundLabel>>(new Set());
     const [busy, setBusy] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
     const fields = useRef(new Map<number, HTMLInputElement>());
     /** The part whose name field takes focus once its row is drawn. */
     const [typeIn, setTypeIn] = useState<number | null>(null);
@@ -161,6 +155,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const clear = () => {
         setPicture(null);
         setOpenError(null);
+        setSaveError(null);
         setShapes([]);
         setPast([]);
         setChosen(null);
@@ -208,22 +203,19 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     /** The numbers that have a card, with its reviews. */
     const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
-    const remember = () => setPast(p => [...p.slice(-99), shapes]);
+    const remember = () => setPast(p => [...p.slice(-99), { shapes }]);
+    const remembered = (joined: number) => setPast(p => p.map((step, i) => (i === p.length - 1 ? { ...step, joined } : step)));
     const undo = () => {
-        // A drag given up halfway (a second finger, a corner that became a new box) left a step that changes nothing.
-        const drawn = (all: Cover[]) => JSON.stringify(all.map(s => ({ ...s, name: undefined })));
-        const now = drawn(shapes);
-        let at = past.length - 1;
-        while (at >= 0 && drawn(past[at]) === now) at--;
-        setPast(past.slice(0, Math.max(0, at)));
-        if (at < 0) return;
-        setShapes(withNamesOf(past[at], shapes));
+        const back = stepBack(past, shapes);
+        setPast(back.past);
+        if (!back.shapes) return;
+        setShapes(back.shapes);
         setChosen(null);
     };
     const bare = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
     /** The labels to offer: not one whose cover was taken away. */
     const left = bare.filter(l => !declined.has(l));
-    const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flat().map(s => s.n)]);
+    const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
     /** Undo gives a number free again, and a joined part drops one: the doubt about its old name goes with it. */
     const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
     /** Found labels covered, each with the name read there, if one was. */
@@ -244,6 +236,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         if (!joined) return false;
         const { n, name } = joined.shapes[joined.place];
         const kept = new Set(joined.shapes.map(s => s.n)), gone = all.shapes.map(s => s.n).filter(x => x === n || !kept.has(x));
+        remembered(n);
         setShapes(joined.shapes);
         setChosen(joined.place);
         if (all.under.some(l => l.name)) setNamesRead(true);
@@ -261,7 +254,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setChosen(shapes.length);
         if (typing) setTypeIn(n);
     };
-    const stretched = (i: number) => { if (shapes[i]) joinUnder(shapes[i].at, i, past[past.length - 1] ?? shapes, false); };
+    const stretched = (i: number) => { if (shapes[i]) joinUnder(shapes[i].at, i, past[past.length - 1]?.shapes ?? shapes, false); };
     const looked = (n: number) => { if (unsure.has(n)) doubt([n], []); };
     const removePart = (n: number) => {
         remember();
@@ -301,6 +294,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     const save = async () => {
         setBusy(true);
+        setSaveError(null);
         try {
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
             const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
@@ -313,7 +307,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
             goOn();
         } catch (e: any) {
-            addToast('error', t("Could not save the cards"), e.message);
+            setSaveError(e.message);
         } finally { setBusy(false); }
     };
     const shown = set ? { src: `/api/media/${set.picture.hash}`, w: set.picture.w || 4, h: set.picture.h || 3 } : picture;
@@ -463,7 +457,12 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                                         {list}
                                         {/* Over the list's end, not in the frame: a line that took its own height moved the picture. */}
-                                        {set && (change.added > 0 || change.removed > 0) && (
+                                        {saveError !== null ? (
+                                            <div role="alert" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-body text-danger">
+                                                <p className="font-medium">{t("Could not save the cards")}</p>
+                                                <p>{saveError}</p>
+                                            </div>
+                                        ) : set && (change.added > 0 || change.removed > 0) && (
                                             <p role="status" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-help text-secondary">
                                                 {[
                                                     change.added > 0 && t("Saving adds {{count}} cards.", { count: change.added }),

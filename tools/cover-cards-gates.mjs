@@ -428,7 +428,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'labelsLeft', 'withLabelsUnder', 'labelNear'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -474,6 +474,13 @@ section('the page: moving, stretching, listing');
         same('a cover stretched over nothing stays as it is', page.takeIn(two, two[1].at, 1, none), null);
         const spread = page.takeIn([...two, { n: 3, kind: 'box', at: [0.8, 0.8, 0.9, 0.84], name: 'Superior' }], [0.09, 0.19, 0.31, 0.29], null, none);
         same('a part covered in two places stays one part, under its new number', spread?.shapes.map(s => [s.n, s.name]), [[1, 'Superior vena cava'], [2, 'Aorta'], [1, 'Superior vena cava']]);
+        const names = (shapes) => shapes?.map(s => s.name) ?? null;
+        const typed = over.shapes.map(s => (s.n === 2 ? { ...s, name: 'The aorta' } : s));
+        same('Undo parts two joined covers again, each with its own name, and keeps what was typed elsewhere', names(page.stepBack([{ shapes: two, joined: 1 }], typed).shapes), ['vena cava', 'The aorta', 'Superior']);
+        const shifted = two.map(s => ({ ...s, at: s.n === 1 ? [0.1, 0.4, 0.3, 0.44] : s.at, ...(s.n === 1 ? { name: 'Vena cava' } : {}) }));
+        same('Undo of a moved cover keeps the name typed since', names(page.stepBack([{ shapes: two }], shifted).shapes), ['Vena cava', 'Aorta', 'Superior']);
+        const first = [two[0]];
+        same('Undo passes a step that changed nothing', [page.stepBack([{ shapes: first }, { shapes: two }], two), page.stepBack([{ shapes: two }], two)], [{ past: [], shapes: first }, { past: [], shapes: null }]);
     }
 }
 

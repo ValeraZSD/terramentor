@@ -157,6 +157,26 @@ export function takeIn(shapes: Cover[], at: Box, place: number | null, saved: Re
     return { shapes: out, place: out.indexOf(joined) };
 }
 
+/** The drawing before a change. `joined`: the number the change gave to a part made of several. */
+export interface CoverStep { shapes: Cover[]; joined?: number }
+
+/**
+ * Undo: the last step that differs from the drawing now, and the steps before it.
+ * It takes back covers, not typing: a part keeps the name it has now, except a
+ * joined one, whose name was made by the join. A drag given up halfway (a second
+ * finger, a corner that became a new box) left a step that changes nothing.
+ */
+export function stepBack(past: CoverStep[], now: Cover[]): { past: CoverStep[]; shapes: Cover[] | null } {
+    const drawn = (all: Cover[]) => JSON.stringify(all.map(s => ({ ...s, name: undefined })));
+    let at = past.length - 1;
+    while (at >= 0 && drawn(past[at].shapes) === drawn(now)) at--;
+    if (at < 0) return { past: [], shapes: null };
+    const { shapes, joined } = past[at];
+    // By part, not by cover: two covers can be one part, and only one of them may carry its name.
+    const names = new Map(coverParts(now).filter(p => p.n !== joined).map(p => [p.n, p.name]));
+    return { past: past.slice(0, at), shapes: shapes.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s)) };
+}
+
 /** Each part's place in the list, from 1: what the learner sees as its number. */
 export const partOrder = (shapes: Cover[]) => new Map(coverParts(shapes).map((p, i) => [p.n, i + 1]));
 
