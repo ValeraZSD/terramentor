@@ -71,7 +71,9 @@
 //   fileRefusal({ store, hash, size })  asked before a file the learner adds
 //                             is written (storageRoom.js): course material, a
 //                             file in the chat, card pictures and sounds, an
-//                             imported course's files, the page's photo. A
+//                             imported course's files, the page's photo, a
+//                             photo the assistant shows in an answer (one
+//                             refused is left out of it). A
 //                             refusal (clientError.js `keyed`) keeps it out and
 //                             is what the learner reads; null lets it in. For a
 //                             deployment that gives each library a share of a

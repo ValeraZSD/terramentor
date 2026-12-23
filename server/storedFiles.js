@@ -18,6 +18,8 @@ export const FILE_ROWS = Object.freeze({
         ['documents', 'file_hash'],
         ['staged_documents', 'file_hash'],
         ['chat_attachments', 'file_hash'],
+        // A photo the assistant placed in an answer (chatPhotos.js).
+        ['chat_photos', 'file_hash'],
         // The answer photo (paper.js). The same bytes may also be a document;
         // deleting that row must not take a graded attempt's picture.
         ['paper_attempts', 'image_hash'],
