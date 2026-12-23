@@ -10,6 +10,7 @@ import ReportProblemDialog from '../ReportProblemDialog';
 import DesktopQuitScreen from '../DesktopQuitScreen';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
+import { phoneApp } from '../../phoneApp';
 import { uiLocale } from '../../utils/locale';
 import { storedError } from '../../utils/serverText';
 import { SectionHeader, Panel } from './SettingsParts';
@@ -114,8 +115,9 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                         allowed to reach the network; the toggle below is the
                         only thing that makes the app do it unattended, and it
                         ships off so SECURITY.md's idle-and-capture procedure
-                        stays true on a default install. */}
-                    <SettingRow
+                        stays true on a default install. Not in the phone app:
+                        the server is the site's, and the store updates the app. */}
+                    {!phoneApp() && <SettingRow
                         label={tr("Updates")}
                         detail={<>
                                 <span className="block">
@@ -225,7 +227,7 @@ export default function AboutSection({ active, quitting, onStillRunning }: {
                             />
                         </div>
                         </>}
-                    />
+                    />}
 
                     {/* REPORTING. The details a maintainer needs are exactly
                         the ones a non-programmer cannot look up, so the app

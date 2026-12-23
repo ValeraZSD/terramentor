@@ -2370,7 +2370,9 @@ export const useStore = create<AppState>((set, get) => ({
         const writePending = updateWritesInFlight > 0 || downloadPressesInFlight > 0;
         const startedBefore = updateWritesStarted;
         const downloadsBefore = downloadPressesStarted;
-        const [version, updates] = await Promise.allSettled([api.getVersion(), api.getUpdates()]);
+        // In the phone app the updates are the site's own, for whoever runs it:
+        // not asked for, so nothing in the app offers one.
+        const [version, updates] = await Promise.allSettled([api.getVersion(), phoneApp() ? null : api.getUpdates()]);
         if (version.status === 'fulfilled') set({ appVersion: version.value });
         if (updates.status === 'fulfilled' && !writePending && downloadPressesInFlight === 0 && updateWritesInFlight === 0
             && updateWritesStarted === startedBefore && downloadPressesStarted === downloadsBefore) {

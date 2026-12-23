@@ -13,6 +13,7 @@
  *   - a shared file let go before it is anywhere else, or read at an address
  *     that is no longer good;
  *   - due times that the phone's reminder never gets;
+ *   - the updates of the site's own server, offered to somebody who only uses it;
  *   - a phone clock drawn dark on a dark theme;
  *   - a screen the app does not know it serves (src/appRoutes.json).
  *
@@ -61,6 +62,7 @@ const bundle = (await esbuild.build({
             import { exportBundleToFile as exportBundle } from './src/utils/projectFiles';
             import PhoneGate from './src/components/phone/PhoneGate';
             import ThisPhoneSection from './src/components/settings/ThisPhoneSection';
+            import AboutSection from './src/components/settings/AboutSection';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
             import NewProjectModal from './src/components/NewProjectModal';
             import RouteChunk from './src/components/RouteChunk';
@@ -75,7 +77,7 @@ const bundle = (await esbuild.build({
                 return () => act(async () => { root.unmount(); });
             };
             window.gate = { api, setAuthRequiredHandler, useStore, phone, session, files, registerSW, freshness, installNewBuild,
-                PhoneGate, ThisPhoneSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
+                PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -766,6 +768,25 @@ section('this phone, in Settings');
     await p.show(true);
     check('blocked by the phone: a way to its settings, and what changed there is read on the way back', [blocked, asked, p.switch(), p.time()],
         [null, [[{ on: true, time: '08:30' }], 1], 'true', '08:30']);
+}
+
+section('the version, in Settings');
+{
+    // A site with a newer release out: whoever runs it sees that, the app never does.
+    const answer = (url) => ({ body: /\/api\/updates/.test(url)
+        ? { available: true, latest: { version: '9.9.9' }, enabled: true, channel: 'stable', repoUrl: 'https://example.org' }
+        : /\/api\/version/.test(url) ? { version: '1.2.3', commitShort: 'abc1234', deployment: 'source', node: '24.0.0', repoUrl: 'https://example.org' } : {} });
+    const about = async (native) => {
+        const p = page({ native, answer });
+        await p.g.session.askPhoneSession();
+        await p.g.useStore.getState().loadVersion();
+        await p.g.mount(p.g.createElement(p.g.AboutSection, { active: true, quitting: false, onStillRunning() { } }));
+        await p.settle();
+        return [/1\.2\.3/.test(p.text()), !!p.button('Get the source code') || /Get the source code/.test(p.text()), /9\.9\.9|Check automatically|Channel/.test(p.text()),
+            p.g.useStore.getState().updateStatus !== null, p.fetched.some(([u]) => /\/api\/updates/.test(u))];
+    };
+    check('a browser shows the version, the source and the updates', await about(null), [true, true, true, true, true]);
+    check('the app shows the version and the source, and never asks for the updates', await about({}), [true, true, false, false, false]);
 }
 
 section('due times for the reminder');
