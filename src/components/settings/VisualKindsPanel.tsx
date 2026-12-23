@@ -770,7 +770,7 @@ export default function VisualKindsPanel({ active, model }: {
         smiles: { title: tr("Molecules"), blurb: tr("How atoms are joined") },
         drill: { title: tr("Practice drills"), blurb: tr("Quick questions, one after another") },
         animation: { title: tr("Animations"), blurb: tr("One process, step by step") },
-        p5: { title: tr("Simulations"), blurb: tr("Many parts moving by simple rules") },
+        p5: { title: tr("Simulations"), blurb: tr("Flocks, crowds and gases") },
         scene3d: { title: tr("3D models"), blurb: tr("Shapes you can turn around") },
         widget: { title: tr("Interactive widgets"), blurb: tr("Sliders and buttons to try things out") },
     };
@@ -849,11 +849,13 @@ export default function VisualKindsPanel({ active, model }: {
     // The size check is on and leaves the model in use out.
     const blocked = loaded && !anyModel && !!model && isLarge !== true;
     const named = { model: isolate(model) };
-    const verdict = !model ? null
-        : isLarge ? tr("Yours, {{model}}, is large enough.", named)
-        : blocked
-            ? (isLarge === false ? tr("Off now, because {{model}} is small.", named) : tr("Off now, because {{model}} does not show its size.", named))
-            : (isLarge === false ? tr("Yours, {{model}}, is small.", named) : tr("Yours, {{model}}, does not show its size.", named));
+    // One sentence that says what happens to the three. Never "off" on its own:
+    // it stands beside a switch that is on.
+    const verdict = !model ? tr("Small means under 14B.")
+        : isLarge ? tr("{{model}} is large enough for all three.", named)
+        : isLarge === false
+            ? (blocked ? tr("{{model}} is small (under 14B), so these three are off.", named) : tr("{{model}} is small (under 14B) and may get them wrong.", named))
+            : (blocked ? tr("The size of {{model}} is unknown, so these three are off.", named) : tr("The size of {{model}} is unknown. Turning this on turns the three off.", named));
 
     const item = (spec: KindSpec) => {
         const skipped = !!spec.heavy && blocked;
@@ -913,7 +915,7 @@ export default function VisualKindsPanel({ active, model }: {
 
     return (
         <div ref={boxRef}>
-            <ListSection tiles={large} intro={tr("Choose what the tutor may show you. Turning one off keeps what you already have.")}>
+            <ListSection tiles={large} intro={tr("Choose what the tutor may make for you. What it already made stays.")}>
                 {samples.filter(spec => !spec.heavy).map(item)}
             </ListSection>
             {/* The switch comes before what it governs. It is shown the other way
@@ -922,16 +924,16 @@ export default function VisualKindsPanel({ active, model }: {
                 switch that adds a rule reads as one. */}
             <ListSection className="mb-3" heading={tr("Hard for small models")}>
                 <SettingRow
-                    label={tr("Skip these with small models")}
+                    label={tr("Turn these three off for small models")}
                     htmlFor="visual-skip-small"
-                    hint={<span id="visual-skip-small-why">{tr("Small means under 14B.")}{verdict && <> {verdict}</>}</span>}
+                    hint={<span id="visual-skip-small-why">{verdict}</span>}
                     control={
                         <Switch
                             id="visual-skip-small"
                             checked={!anyModel}
                             disabled={!loaded}
                             onChange={v => void toggleAnyModel(!v)}
-                            label={tr("Skip these with small models")}
+                            label={tr("Turn these three off for small models")}
                             describedBy="visual-skip-small-why"
                         />
                     }
