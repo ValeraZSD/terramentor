@@ -176,13 +176,14 @@ final class PhoneState {
 
     // The page's look
 
-    /** Whether the page is dark: what it said last, or the phone's own mode while it has not said anything. */
+    /** Whether the page is dark: what it said last, or the phone's own mode when it follows that or has not said anything. */
     boolean isDark(boolean phoneIsDark) {
         return kept.getBoolean("dark", phoneIsDark);
     }
 
-    void look(boolean dark) {
-        kept.edit().putBoolean("dark", dark).apply();
+    void look(boolean dark, boolean followsPhone) {
+        SharedPreferences.Editor edit = kept.edit();
+        (followsPhone ? edit.remove("dark") : edit.putBoolean("dark", dark)).apply();
     }
 
     // The reminder

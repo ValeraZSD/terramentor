@@ -22,7 +22,7 @@ public struct PhoneRecord: Codable, Equatable {
     /// When the phone tells, or told, that the session ended; once is enough.
     private var endedNotice: Int64?
 
-    /// What the page said last about its theme.
+    /// What the page said last about its theme; nil when that is the phone's.
     private var pageIsDark: Bool?
     /// A sign-out is not over until the page's data is gone; the phone may close the app before.
     public private(set) var mustWipe = false
@@ -71,13 +71,13 @@ public struct PhoneRecord: Codable, Equatable {
 
     // The page's look
 
-    /// Whether the page is dark: what it said last, or the phone's own mode while it has not said anything.
+    /// Whether the page is dark: what it said last, or the phone's own mode when it follows that or has not said anything.
     public func isDark(phone: Bool) -> Bool {
         pageIsDark ?? phone
     }
 
-    public mutating func look(dark: Bool) {
-        pageIsDark = dark
+    public mutating func look(dark: Bool, followsPhone: Bool) {
+        pageIsDark = followsPhone ? nil : dark
     }
 
     // Review times

@@ -28,7 +28,7 @@ const arg = (name, fallback) => {
 };
 const artFile = arg('art', resolve(here, '../../server/iconArt.js'));
 const out = arg('out', resolve(here, '../android/app/src/main/res'));
-const page = arg('page', resolve(here, '../../public/icons/start-mark.svg'));
+const page = arg('page', resolve(here, '../../src/assets/start-mark.svg'));
 const store = arg('store', null);
 
 const art = await import(pathToFileURL(artFile).href);

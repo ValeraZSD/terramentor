@@ -708,7 +708,9 @@ html[data-first-screen="pending"] #root {
 /* The phone app's start-up mark, where and as large as the phone's own
    start-up screen draws it (`ic_splash.xml`; both come from
    mobile/tools/make-icon.mjs), so a slow start is one still picture and not
-   an empty page. `public/theme-boot.js` sets it, screenSwap.ts ends it. */
+   an empty page. `public/theme-boot.js` sets it, screenSwap.ts ends it. The
+   drawing is under Vite's inline limit, so it is part of this stylesheet and
+   there in the page's first paint; a file of its own comes after it. */
 html[data-starting]::after {
   content: "";
   position: fixed;
@@ -717,7 +719,7 @@ html[data-starting]::after {
   width: 288px;
   height: 288px;
   background-color: rgb(var(--c-slate-900));
-  mask: url("/icons/start-mark.svg") center / contain no-repeat;
+  mask: url("./assets/start-mark.svg") center / contain no-repeat;
   pointer-events: none;
 }
 

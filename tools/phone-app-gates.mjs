@@ -22,7 +22,7 @@
  *   node tools/phone-app-gates.mjs
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { createRequire } from 'node:module';
@@ -343,7 +343,9 @@ section('signed out');
     await wait(150);
     check('the first screen is reported once, with the build of the page', p.named('ready'), [['ready', { buildId: 'own-build' }]]);
     await p.g.act(async () => { await p.g.useStore.getState().setTheme('dark'); });
-    check('the app is told the theme on the screen, at start and when it changes', p.named('look'), [['look', { dark: false }], ['look', { dark: true }]]);
+    await p.g.act(async () => { await p.g.useStore.getState().setTheme('system'); });
+    check('the app is told the theme on the screen and whether that is the phone\'s own, at start and when it changes', p.named('look').map(([, o]) => o),
+        [{ dark: false, followsPhone: true }, { dark: true, followsPhone: false }, { dark: false, followsPhone: true }]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
     const place = () => p.w.document.getElementById('path').textContent;
     const review = place(), listed = () => p.g.useStore.getState().todayTopicsOpen;
@@ -406,11 +408,14 @@ section('signed out in a browser');
             .map((f) => relative(join(made, 'res'), join(f.parentPath, f.name)).replaceAll('\\', '/'));
         const lf = (p) => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
         check('the app\'s icons are the ones its drawing gives', [files.length, files.filter((f) => lf(join(made, 'res', f)) !== read(`${res}/${f}`))], [9, []]);
-        check('  and so is the mark the page draws while it starts', lf(page) === read('public/icons/start-mark.svg'), true);
+        check('  and so is the mark the page draws while it starts', lf(page) === read('src/assets/start-mark.svg'), true);
     } finally { rmSync(made, { recursive: true, force: true }); }
     const css = read('src/index.css');
     const rule = css.match(/html\[data-starting\]::after \{[^}]*\}/)?.[0] ?? '';
-    check('  at the size of the phone\'s own, in the middle', [/width: 288px;\s+height: 288px;/.test(rule), /inset: 0;/.test(rule), /margin: auto;/.test(rule), /start-mark\.svg/.test(rule)], [true, true, true, true]);
+    check('  at the size of the phone\'s own, in the middle', [/width: 288px;\s+height: 288px;/.test(rule), /inset: 0;/.test(rule), /margin: auto;/.test(rule)], [true, true, true]);
+    // A file of its own is asked for by the first paint and missing from it: an empty page between the two marks.
+    // Vite writes a drawing under 4 KiB that the stylesheet names by a relative path into the stylesheet.
+    check('  inside the stylesheet, so the first paint has it', [/url\("\.\/assets\/start-mark\.svg"\)/.test(rule), statSync(join(root, 'src/assets/start-mark.svg')).size < 4096, /assetsInlineLimit/.test(read('vite.config.ts'))], [true, true, false]);
     // The app's own colours are the client's tokens without a tint, by day and by night.
     const { BG_TOKENS, TEXT_TOKENS, BORDER_TOKENS } = await tokens();
     const ramp = Object.fromEntries([...css.matchAll(/--c-(?:slate-)?(white|\d+): (\d+) (\d+) (\d+);/g)].reverse()

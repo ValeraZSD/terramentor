@@ -247,13 +247,20 @@ final class PhoneRecordTests: XCTestCase {
     func testThePagesLookCountsOnceItIsKnown() {
         XCTAssertFalse(record.isDark(phone: false))
         XCTAssertTrue(record.isDark(phone: true))
-        record.look(dark: true)
+        record.look(dark: true, followsPhone: false)
         XCTAssertTrue(record.isDark(phone: false))
-        record.look(dark: false)
+        record.look(dark: false, followsPhone: false)
         XCTAssertFalse(record.isDark(phone: true))
         // It was the account's choice, and the page starts afresh without one.
         record.signedOut()
         XCTAssertTrue(record.isDark(phone: true))
+    }
+
+    func testAPageThatFollowsThePhoneIsAsThePhoneIsAtTheNextStart() {
+        record.look(dark: false, followsPhone: false)
+        record.look(dark: true, followsPhone: true)
+        XCTAssertTrue(record.isDark(phone: true))
+        XCTAssertFalse(record.isDark(phone: false))
     }
 
     func testTheNewerOfTwoListsStays() throws {

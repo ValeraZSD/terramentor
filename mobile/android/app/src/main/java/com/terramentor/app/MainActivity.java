@@ -8,9 +8,13 @@ import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.Gravity;
 import android.webkit.CookieManager;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebSettings;
@@ -48,10 +52,6 @@ public class MainActivity extends BridgeActivity {
     /** Behind the buttons of the navigation bar before Android 10, as the library has it when the phone decides. */
     private static final int LIGHT_SCRIM = Color.argb(0xe6, 0xff, 0xff, 0xff);
     private static final int DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b);
-    /** The start-up mark goes when the first screen is up, or after this when the page has its own mark to show. */
-    private static final long SPLASH_MS = 4000;
-    /** Never longer, also when the page drew nothing yet. */
-    private static final long SPLASH_MOST_MS = 10_000;
     private static final long CRASH_AGAIN_MS = 30_000;
     /**
      * With the app on the screen, a page of a build that never started before has this long to say that it
@@ -79,7 +79,6 @@ public class MainActivity extends BridgeActivity {
     private String at;
     private boolean screenUp;
     /** The page has something to show: at least its own start-up mark. */
-    private boolean pageDrawn;
     /** Counts the pages, so that a clock of an earlier one stops. */
     private int pages;
     private Runnable afterPage;
@@ -125,10 +124,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle before) {
-        long start = SystemClock.uptimeMillis();
-        SplashScreen.installSplashScreen(this).setKeepOnScreenCondition(
-            () -> web != null && !screenUp && SystemClock.uptimeMillis() - start < (pageDrawn ? SPLASH_MS : SPLASH_MOST_MS)
-        );
+        // The window goes on with the same picture (drawLook), so the phone's start-up screen goes at once and without its own movement.
+        SplashScreen.installSplashScreen(this).setOnExitAnimationListener((splash) -> {
+            splash.remove();
+            // Android 12 gives the bars back as the theme has them.
+            drawBars();
+        });
         drawBars();
         config = shellConfig();
         registerPlugin(NoServerPathPlugin.class);
@@ -327,15 +328,23 @@ public class MainActivity extends BridgeActivity {
     /**
      * The page has a theme of its own, which the bars' icons and the colour behind it follow. The
      * activity's night mode stays the phone's: the web view tells the page that one as the phone's.
+     *
+     * Until a screen is up the start-up mark stands behind the page, where the phone's start-up screen had
+     * it, and is seen until the page paints: it paints the same mark in the same place (src/index.css).
      */
     void drawLook() {
         if (web == null || isDestroyed()) return;
         drawBars();
         Configuration mode = new Configuration(getResources().getConfiguration());
         mode.uiMode = (mode.uiMode & ~Configuration.UI_MODE_NIGHT_MASK) | (isDark() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
-        int page = createConfigurationContext(mode).getColor(R.color.page);
-        getWindow().getDecorView().setBackgroundColor(page);
-        web.setBackgroundColor(page);
+        Context look = createConfigurationContext(mode);
+        int page = look.getColor(R.color.page);
+        LayerDrawable behind = new LayerDrawable(screenUp
+            ? new Drawable[] { new ColorDrawable(page) }
+            : new Drawable[] { new ColorDrawable(page), look.getDrawable(R.drawable.ic_splash) });
+        if (!screenUp) behind.setLayerGravity(1, Gravity.CENTER);
+        getWindow().getDecorView().setBackground(behind);
+        web.setBackgroundColor(screenUp ? page : Color.TRANSPARENT);
     }
 
     /** Asks {@link #isDark} again by itself when the phone's mode changes. */
@@ -357,21 +366,26 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void open(String path) {
-        screenUp = false;
+        screenGone();
         startHistoryHere = true;
         web.loadUrl(SiteClient.ORIGIN + path);
     }
 
+    private void screenGone() {
+        screenUp = false;
+        drawLook();
+    }
+
     /** Puts the page away first, so nothing of it runs while its data goes. */
     private void afterPage(Runnable next) {
-        screenUp = false;
+        screenGone();
         afterPage = next;
         web.stopLoading();
         web.loadUrl("about:blank");
     }
 
     void pageStarted() {
-        screenUp = false;
+        screenGone();
         pageAsked = false;
         pages++;
         // The empty page before a change of accounts says nothing, whatever its build.
@@ -419,10 +433,6 @@ public class MainActivity extends BridgeActivity {
         if (url != null && builds.open().list.rule.mainFrameWay(url) == RequestRule.Way.STAY) at = url.substring(SiteClient.ORIGIN.length());
     }
 
-    void pageDrawn() {
-        pageDrawn = true;
-    }
-
     /** The phone took the page's process: a new one, where the learner was. */
     void pageDied() {
         // The phone also takes a page's process for its memory, but not while the page is on the screen.
@@ -440,6 +450,7 @@ public class MainActivity extends BridgeActivity {
         // The page before may still say it while its successor loads.
         if (web == null || screenUp || !builds.isOpen(buildId)) return;
         screenUp = true;
+        drawLook();
         builds.started();
         PhoneState state = PhoneState.of(this);
         DueCount.Account account = state.account();

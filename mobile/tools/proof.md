@@ -160,17 +160,17 @@ through the browser: the app comes back signed in.
 
 ```sh
 adb shell cmd uimode night no
-in "Capacitor.Plugins.Phone.look({ dark: true })"     # light icons on the bars
+in "Capacitor.Plugins.Phone.look({ dark: true, followsPhone: false })"     # light icons on the bars
 adb shell cmd uimode night yes                        # still light
 in "matchMedia('(prefers-color-scheme: dark)').matches"
-in "Capacitor.Plugins.Phone.look({ dark: false })"    # dark icons
+in "Capacitor.Plugins.Phone.look({ dark: false, followsPhone: false })"    # dark icons
 adb shell cmd uimode night no                         # still dark
 ```
 
 `matches` is `true`: the page is told the phone's mode, not its own. Then choose the theme in the app's
 settings instead of calling `look`: the icons change with it. Close the app and start it again with the
 phone in the other mode: once the phone's splash screen is gone, the colour behind the page and the icons
-are the theme's.
+are the theme's; with the theme on "System" they are the phone's.
 
 ## 12. A reminder while the app is open
 

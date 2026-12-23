@@ -87,7 +87,7 @@ public class PhonePlugin extends Plugin {
         answer(call, () -> {
             Boolean dark = call.getBoolean("dark");
             if (dark == null) throw new FilesOut.Refused("failed");
-            PhoneState.of(context()).look(dark);
+            PhoneState.of(context()).look(dark, Boolean.TRUE.equals(call.getBoolean("followsPhone")));
             Background.onScreen(() -> app().drawLook());
             call.resolve();
         });

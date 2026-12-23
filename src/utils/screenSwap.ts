@@ -106,22 +106,17 @@ export const FIRST_SCREEN_CAP_MS = 1500;
  * knows whether a password or the welcome comes first it draws nothing.
  *
  * In the phone app the mark of its start-up screen stands meanwhile
- * (`html[data-starting]`). It goes in the same step as the screen comes; at
- * the cap with nothing drawn it stays until something is.
+ * (`html[data-starting]`). It goes in the same step as the screen comes, also
+ * past the cap: with nothing drawn yet there is nothing to show in its place.
  */
 export function revealFirstScreen(): void {
     const root = document.documentElement;
     const drawn = () => (document.getElementById('root')?.childElementCount ?? 0) > 0;
-    const endMark = () => {
-        if (!root.hasAttribute('data-starting')) return;
-        if (drawn()) root.removeAttribute('data-starting');
-        else setTimeout(endMark, CHECK_MS);
-    };
-    const reveal = () => { root.removeAttribute('data-first-screen'); endMark(); };
+    const reveal = () => { root.removeAttribute('data-first-screen'); root.removeAttribute('data-starting'); };
     const started = performance.now();
     let quiet = 0;
     const check = () => {
-        if (performance.now() - started >= FIRST_SCREEN_CAP_MS) return reveal();
+        if (performance.now() - started >= FIRST_SCREEN_CAP_MS && (drawn() || !root.hasAttribute('data-starting'))) return reveal();
         quiet = !drawn() || readsOpenSince(0) > 0 || screenBusy('#root') ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);

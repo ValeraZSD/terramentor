@@ -44,7 +44,8 @@ final class PhonePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func look(_ call: CAPPluginCall) {
         answer(call) { shell in
             guard let dark = call.getBool("dark") else { throw Refusal.failed }
-            PhoneStore.app.change { $0.look(dark: dark) }
+            let followsPhone = call.getBool("followsPhone") ?? false
+            PhoneStore.app.change { $0.look(dark: dark, followsPhone: followsPhone) }
             shell.drawLook()
             return [:]
         }

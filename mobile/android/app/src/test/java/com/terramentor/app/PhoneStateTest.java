@@ -56,15 +56,24 @@ public class PhoneStateTest {
     public void thePagesLookCountsOnceItIsKnown() {
         assertFalse(state.isDark(false));
         assertTrue(state.isDark(true));
-        state.look(true);
+        state.look(true, false);
         assertTrue(state.isDark(false));
-        state.look(false);
+        state.look(false, false);
         assertFalse(state.isDark(true));
         assertFalse(new PhoneState(kept).isDark(true));
         // It was the account's choice, and the page starts afresh without one.
         state.signedOut();
         assertTrue(state.isDark(true));
         assertFalse(state.isDark(false));
+    }
+
+    @Test
+    public void aPageThatFollowsThePhoneIsAsThePhoneIsAtTheNextStart() {
+        state.look(false, false);
+        state.look(true, true);
+        assertTrue(state.isDark(true));
+        assertFalse(state.isDark(false));
+        assertFalse(new PhoneState(kept).isDark(false));
     }
 
     /** GET /api/due-times, with what a list from the site may hold for topics. */

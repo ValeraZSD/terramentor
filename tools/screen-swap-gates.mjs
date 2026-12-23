@@ -380,10 +380,14 @@ console.log('\n--- opening the app ---');
     html.setAttribute('data-starting', '');
     revealFirstScreen();
     await advance(FIRST_SCREEN_CAP_MS + 400);
-    check('the phone app\'s mark stays past the cap while nothing is drawn', html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
-    appRoot.innerHTML = '<main><p>Your projects</p></main>';
+    // The screen drawn after the cap is out of sight as long as the mark stands: they are never seen together.
+    const alone = () => html.hasAttribute('data-starting') && html.getAttribute('data-first-screen') === 'pending';
+    const past = alone();
+    appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
+    const drawnUnder = alone();
     await advance(40);
-    check('...and goes with the first screen', !html.hasAttribute('data-starting'));
+    check('the phone app\'s mark stays past the cap while nothing is drawn, and nothing is seen with it', past && drawnUnder, `${past} ${drawnUnder}`);
+    check('...and goes with the first screen, whole or not', !html.hasAttribute('data-starting') && !html.hasAttribute('data-first-screen'));
     html.setAttribute('data-starting', '');
     appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
     revealFirstScreen();

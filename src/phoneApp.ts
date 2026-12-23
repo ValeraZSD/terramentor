@@ -49,8 +49,9 @@ export interface PhoneNative {
     openOutside(o: { url: string }): Promise<void>;
     /** The first screen is up. `buildId` is the page's own: the one before it may still be on its way out. */
     ready(page: { buildId?: string }): Promise<void>;
-    /** The theme on the screen: the phone's own clock and icons are drawn to be read on it. */
-    look(o: { dark: boolean }): Promise<void>;
+    /** The theme on the screen: the phone's own clock and icons are drawn to be read on it.
+     *  One that follows the phone may be the other one at the next start. */
+    look(o: { dark: boolean; followsPhone: boolean }): Promise<void>;
 }
 
 const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;

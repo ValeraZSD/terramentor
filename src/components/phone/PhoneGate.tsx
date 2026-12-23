@@ -30,6 +30,7 @@ function InPhone({ children }: { children: ReactNode }) {
     const recheckAuth = useStore(s => s.recheckAuth);
     const showTodayTopics = useStore(s => s.showTodayTopics);
     const dark = useStore(s => isDarkTheme(s.theme));
+    const followsPhone = useStore(s => s.themeChoice === 'system');
     const session = usePhoneSession();
     const asking = session === 'asking';
     const signedIn = session === 'in';
@@ -39,7 +40,7 @@ function InPhone({ children }: { children: ReactNode }) {
 
     useEffect(() => { void askPhoneSession(); }, []);
     useEffect(() => onAccount(takeAccount), []);
-    useEffect(() => { void phoneApp()?.look({ dark }).catch(() => { }); }, [dark]);
+    useEffect(() => { void phoneApp()?.look({ dark, followsPhone }).catch(() => { }); }, [dark, followsPhone]);
 
     // The app is told once a screen is drawn and shown (utils/screenSwap.ts hides the first one until it is whole).
     // The due times go after it: they are for the reminder, never for the screen.
