@@ -48,6 +48,14 @@ const hostile = [
     ['unknown placeholder', 'https://example.com/?q={query}&k={apikey}'],
     ['not a URL at all', 'not a url {query}'],
     ['no real hostname', 'https://localhost/?q={query}'],
+    // A browser reads each of these as another site than the one it seems to name.
+    ['a backslash: the browser ends the host there', 'https://evil.example\\.wikipedia.org/?q={query}'],
+    ['a backslash after the host', 'https://evil.example\\@trusted.com/?q={query}'],
+    ['a tab inside the host, which the browser drops', 'https://trusted.com\t.evil.example/?q={query}'],
+    ['a line break in the address', 'https://trusted.com/\n?q={query}'],
+    ['an escaped host', 'https://evil%2Eexample/?q={query}'],
+    ['no slashes before the host', 'https:evil.example/?q={query}'],
+    ['three of them', 'https:///evil.example/?q={query}'],
     ['empty', ''],
 ];
 for (const [name, tpl] of hostile) check(name, validateUrlTemplate(tpl).ok, false);

@@ -54,6 +54,12 @@ export async function saveAboutYou(words: string, instead = ''): Promise<string 
     return next;
 }
 
+/** The switch for suggested lines was changed outside its page: read where it stands. */
+export async function refreshOffers(): Promise<void> {
+    const on = (await api.getSettings().catch(() => null))?.remember_offers;
+    if (on !== undefined) useAboutYou.setState({ offers: on === 'true' });
+}
+
 export function refreshAboutYou(): void {
     const mine = ++latest;
     api.getSettings()

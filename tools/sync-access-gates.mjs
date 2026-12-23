@@ -221,6 +221,9 @@ try {
         const code = new URL(made.body?.redirect ?? 'http://none/').searchParams.get('code');
         const bearer = (await call('POST', '/api/sync/connect/claim', { body: { code, verifier, device } })).body?.key;
         check('(a computer has its key)', typeof bearer, 'string');
+        // A key taken with a stolen laptop must not cut the owner's other devices off.
+        const { id } = listDevices().find(d => d.via === 'sync');
+        check('its key ends no device where the owner does', [(await call('DELETE', `/api/devices/${id}`, { bearer, from: PHONE })).status, listDevices().some(d => d.id === id)], [401, true]);
         const push = async () => { const r = await call('POST', '/api/sync/push', { bearer, body: { protocol: PROTOCOL, device, lines: [] } }); return [r.status, r.body?.refused ?? null]; };
         const part = async () => { const r = await call('PUT', `/api/sync/file?${new URLSearchParams({ protocol: PROTOCOL, device, store: 'media', hash: 'a'.repeat(64), size: 3, offset: 0 })}`, { bearer, body: 'abc', type: 'application/octet-stream' }); return [r.status, r.body?.refused ?? null]; };
         check('with room, a push is taken', await push(), [200, null]);
