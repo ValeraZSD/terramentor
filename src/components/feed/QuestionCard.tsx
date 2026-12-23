@@ -11,7 +11,7 @@ import ReportItem, { FLAG_FLOAT_XS, ReportScope, reportedLine } from '../ui/Repo
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useReportOn } from '../../utils/itemReportStore';
 import { shownAnswer, useKeptFeedAnswer, useSavedLate } from '../../utils/keptAnswers';
-import { KeptNote } from '../ConnectionLine';
+import { KeptNote } from '../AnswerNotes';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
 import type { AnswerTiming } from '../../utils/answerClock';
 

@@ -31,12 +31,13 @@ import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer,
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendWaiting } from './offline/answerSender';
+import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
-import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
+import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
@@ -4110,6 +4111,7 @@ function sayOfAnswers(type: Toast['type'], message: string, details?: string): v
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
 onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.")));
+onAnswersSent(count => useStore.getState().addToast('success', i18n.t("{{value}} answers sent to your computer.", { count, value: num(count) })));
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

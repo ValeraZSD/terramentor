@@ -18,7 +18,7 @@ import { verdictKind, VERDICT_LOOK } from '../answer/verdict';
 import { useTranslation } from 'react-i18next';
 import UncheckedKeyNote, { isUnchecked } from '../UncheckedKeyNote';
 import { FLAG_IN_ROW, ReportLink } from '../ui/ReportItem';
-import { UncheckedNote } from '../ConnectionLine';
+import { UncheckedNote } from '../AnswerNotes';
 import { useServerDown } from '../../hooks/useServerDown';
 import { isSlowCheck, isUnreached } from '../../utils/serverReach';
 import { explainRegion } from '../../utils/lessonSelection';

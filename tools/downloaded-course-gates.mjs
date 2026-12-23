@@ -1688,6 +1688,8 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     c.check(`its lesson is on the screen (${ms} ms after the address was opened)`, ms !== null && ms < 15_000, ms ?? await p.tab.run(() => document.body.innerText.slice(0, 400)));
     c.check('…in the colours and the language set on the computer', await p.tab.run(() => document.documentElement.classList.contains('dark') && document.documentElement.lang === 'en'));
     c.check('…from the engine, a worker that ran under its own policy', await p.tab.run(async () => (await (await caches.open('terramentor-offline')).match(document.querySelector('meta[name="study-engine"]').content.split(' ')[0])).headers.get('content-security-policy')) === "default-src 'none'; script-src 'wasm-unsafe-eval'");
+    const line = () => p.tab.run(() => document.querySelector('[data-connection-line]')?.innerText.trim() ?? null);
+    c.check('…and the line says that it can be studied', await until(async () => (await line()) === 'Offline. Downloaded courses still work.', 10_000), await line());
     c.check('a lesson read', await p.press('Got it, continue'));
     c.check('a question of it answered', await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), await p.tab.run(() => document.body.innerText.slice(0, 900)));
     let rated = 0;
@@ -1700,8 +1702,12 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     const waiting = () => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.map((a) => a.kind)); }; }; }));
     c.check('they wait on the phone', await until(async () => (await waiting()).filter((k) => k === 'rating').length === 2, 10_000), await waiting());
 
+    const OWED = 'Offline. 3 answers will be sent when your computer can be reached.';
+    c.check('…and the line counts the answer and the two ratings, not the lesson read', await until(async () => (await line()) === OWED, 10_000), await line());
+
     const again = await p.coldStart(`/project/${mine.id}/dashboard`, 'Study 8 cards');
     c.check(`killed and started again, the dashboard counts them: 8 of 10 new cards left today (${again} ms)`, again !== null, await p.tab.run(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 700)));
+    c.check('…and the line still says how many wait', await until(async () => (await line()) === OWED, 10_000), await line());
     for (const [path, words] of [['/', mine.title], [`/project/${mine.id}/outline`, mine.title], ['/projects', sample.project.name]]) {
         await p.tab.go(p.g.url + path);
         c.check(`${path.replace(/\d+/, ':id')} opens`, await until(() => p.tab.run(onScreen.says, words), 15_000) && !(await p.tab.run(onScreen.says, 'Something went wrong')), await p.tab.run(() => document.body.innerText.slice(0, 400)));
@@ -1717,7 +1723,8 @@ scenario('the app, from a cold start with the computer off', async (c) => {
 
     await p.g.back();
     await p.tab.run(() => { dispatchEvent(new Event('online')); });
-    c.check('the computer is on: nothing waits any more', await until(async () => (await waiting()).length === 0), await waiting());
+    c.check('the computer is on: said once that all three are there, and the line is gone', await until(async () => (await p.tab.run(onCard.toasts)).split('3 answers sent to your computer.').length === 2, 20_000) && (await line()) === null, [await p.tab.run(onCard.toasts), await line()]);
+    c.check('…nothing waits any more', await until(async () => (await waiting()).length === 0), await waiting());
     c.check('…the text is read again, and then it can be changed', await until(async () => same(await editors(), [false, false]) && await p.tab.run(onScreen.says, 'Noted on the computer meanwhile'), 15_000), await editors());
     // Of this course: the scenarios beside this one review cards of their own.
     const read = count("SELECT COUNT(*) AS n FROM feed_items WHERE id = ? AND status = 'consumed'", mine.lesson);

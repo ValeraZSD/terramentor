@@ -9,7 +9,7 @@ import i18n from '../../i18n';
 import { useStore } from '../../store';
 import { removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
-import { QUIET, waitingAnswers } from '../../offline/answerStore';
+import { countAnswers, waitingAnswers } from '../../offline/answerStore';
 import { useServerDown } from '../../hooks/useServerDown';
 import { announce } from '../../utils/a11y';
 import { sizeLabel } from '../../utils/attachments';
@@ -75,7 +75,7 @@ async function ask(course: Course): Promise<void> {
 /** Asked first, everywhere it can be pressed. True: it is gone. */
 export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | 'name'>): Promise<boolean> {
     const { showConfirm, addToast } = useStore.getState();
-    const waiting = waitingAnswers().filter(a => !QUIET.has(a.kind)).length;
+    const waiting = countAnswers(waitingAnswers());
     const yes = await showConfirm({
         title: i18n.t("Remove this download?"),
         message: [

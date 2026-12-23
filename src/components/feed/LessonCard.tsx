@@ -17,7 +17,7 @@ import { feedRowRef } from '../../utils/itemReports';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { useReportOn, useSetAside } from '../../utils/itemReportStore';
 import { useKeptFeedAnswer } from '../../utils/keptAnswers';
-import { KeptNote } from '../ConnectionLine';
+import { KeptNote } from '../AnswerNotes';
 import { FeedLessonCard, FeedReadPart } from '../../types';
 import { uiLocale } from '../../utils/locale';
 import { ArrowDown, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';

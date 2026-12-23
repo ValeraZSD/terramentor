@@ -56,7 +56,7 @@ const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
 Object.defineProperty(globalThis, 'navigator', { value: window.navigator, configurable: true });
-for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
+for (const k of ['HTMLElement', 'HTMLTextAreaElement', 'HTMLInputElement', 'Element', 'Node', 'KeyboardEvent', 'MouseEvent', 'MutationObserver', 'Event', 'CustomEvent', 'File', 'SVGSVGElement', 'HTMLCanvasElement']) {
     if (window[k]) globalThis[k] = window[k];
 }
 globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -158,6 +158,8 @@ const exportsOf = [
     `export { default as DrillPlayer } from ${spec('components/drills/DrillPlayer.tsx')};`,
     has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from ${spec('components/ConnectionLine.tsx')};` : '',
     has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
+    has('offline/answersSent.ts') ? `export { onAnswersSent } from ${spec('offline/answersSent.ts')};` : '',
+    has('offline/answerStore.ts') ? `export { forgetAnswer, onFirstSend, writeAnswer } from ${spec('offline/answerStore.ts')};` : '',
 ].join('\n');
 await esbuild.build({
     stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
@@ -438,6 +440,116 @@ if (!M.ConnectionLine || !M.reach) {
             `line up before=${up} probes=${probes} down=${M.reach.serverDown()}`);
     }
     page.done();
+
+    // With a course on this device the same silence is a way to study, and no
+    // trouble. Both are in localStorage as the app writes them, and a page that
+    // is opened with them there is a copy of the bundle of its own.
+    if (!M.writeAnswer) check('the answers that wait can be asked for (src/offline/answerStore.ts)', false, `not in ${ROOT}`);
+    else {
+        const COURSE = { uuid: 'u-1', id: 1, name: 'Kept', tag: 't', size: 1000 };
+        let seq = 0;
+        const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: '/x', body: {}, subject: id, ...more });
+        const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
+        const opened = ({ courses = [COURSE], closed = '', answers = [] }) => {
+            window.localStorage.clear();
+            if (courses.length) window.localStorage.setItem('terramentor.courses', JSON.stringify(courses));
+            if (closed) window.localStorage.setItem('terramentor.coursesClosed', closed);
+            for (const a of answers) window.localStorage.setItem(`terramentor.answer.${a.id}`, JSON.stringify(a));
+            delete require.cache[require.resolve(out)];
+            return require(out);
+        };
+        const lineOf = async (P, mode = 'chrome') => {
+            reset(mode);
+            const p = mount(h(P.ConnectionLine));
+            await act(async () => { await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const read = () => ({ says: p.host.textContent.trim(), aloud: p.host.querySelector('[role="status"]')?.getAttribute('aria-live'), warns: /amber|warning/.test(p.host.querySelector('svg')?.getAttribute('class') ?? '') });
+            return { ...p, read };
+        };
+        const told = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+
+        fresh();
+        {
+            const P = opened({ answers: NOT_COUNTED });
+            const p = await lineOf(P);
+            check('a course is here: it can be studied, in no warning colour, read out once',
+                told(p.read(), { says: 'Offline. Downloaded courses still work.', aloud: 'polite', warns: false }), JSON.stringify(p.read()));
+            await act(async () => { await P.writeAnswer(answer('one', 'feed')); await P.writeAnswer(answer('two', 'rating')); });
+            check('…how many answers wait, for the eye alone: what a learner would not call an answer is not counted',
+                told(p.read(), { says: 'Offline. 2 answers will be sent when your computer can be reached.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            await act(async () => { await P.forgetAnswer('two'); });
+            check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
+            p.done();
+        }
+        for (const [label, how] of [['no course is here', { courses: [] }], ['signed out here, so the courses are shut', { closed: '3 shut' }]]) {
+            const p = await lineOf(opened({ ...how, answers: [answer('one', 'feed')] }));
+            check(`${label}: the line says what to do, as before`, LINE.test(p.read().says) && !/Offline|answer/.test(p.read().says) && p.read().warns && p.read().aloud === 'polite', JSON.stringify(p.read()));
+            p.done();
+        }
+
+        // One word when they are with the computer.
+        if (!M.onAnswersSent) check('what waited is said to be sent (src/offline/answersSent.ts)', false, `not in ${ROOT}`);
+        else {
+            const sent = async (P) => { const counts = []; P.onAnswersSent(n => counts.push(n)); await settle(); return counts; };
+            const away = (P) => act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            const back = (P) => act(async () => { reset('up'); await P.api.getProjects(); await new Promise(r => setTimeout(r, 10)); });
+            const gone = (P, ...ids) => act(async () => { for (const id of ids) await P.forgetAnswer(id); });
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const [id, kind] of [['a', 'feed'], ['b', 'rating'], ['c', 'check'], ['t', 'study-time']]) await P.writeAnswer(answer(id, kind)); });
+                await back(P);
+                await gone(P, 'a', 'b');
+                check('two of three are sent: nothing is said yet', P.reach.serverDown() === false && told(counts, []), JSON.stringify(counts));
+                await gone(P, 'c');
+                check('…the last of them: said once, with all three', told(counts, [3]), JSON.stringify(counts));
+                await gone(P, 't');
+                await act(async () => { await P.writeAnswer(answer('d', 'feed')); });
+                await gone(P, 'd');
+                check('…and not again for one given and sent with the computer there', told(counts, [3]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('h', 'check')); });
+                await back(P);
+                await gone(P, 'h');
+                check('a mastery check alone: what it came to is said, and this is not', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('i', 'feed')); });
+                await back(P);
+                await gone(P, 'i');
+                check('…nor is it counted in later', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                const e = answer('e', 'feed'), f = answer('f', 'rating');
+                await act(async () => { await P.writeAnswer(e); await P.writeAnswer(f); });
+                await back(P);
+                await gone(P, 'e');
+                await away(P);
+                await back(P);
+                await act(async () => { await P.writeAnswer({ ...f, refused: 'Not that card.' }); });
+                check('one of two sent, the other refused, the connection lost between: the one that is there is said', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [] }), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('g', 'feed')); });
+                await back(P);
+                await gone(P, 'g');
+                check('no course here: its own card says it, nothing more', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({ courses: [], answers: [answer('h', 'feed'), answer('i', 'rating')] }), counts = await sent(P);
+                await gone(P, 'h', 'i');
+                check('from before this page was opened: said, since no card of it does', told(counts, [2]), JSON.stringify(counts));
+            }
+        }
+        window.localStorage.clear();
+        delete require.cache[require.resolve(out)];
+    }
 
     // The exam in focus mode hides the header, which is what keeps the page
     // clear of a phone's notch and clock: the line, then the top of the

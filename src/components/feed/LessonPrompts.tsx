@@ -18,7 +18,7 @@ import { useServerDown } from '../../hooks/useServerDown';
 import { useAutoGrow } from '../../hooks/useAutoGrow';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { motionReduced } from '../../utils/accessibility';
-import { UncheckedNote } from '../ConnectionLine';
+import { UncheckedNote } from '../AnswerNotes';
 import { feedRowRef, questionRef } from '../../utils/itemReports';
 import { useItemReports, useReportOn } from '../../utils/itemReportStore';
 import { ExplainMarking, FeedLessonCard, QuizQuestion } from '../../types';

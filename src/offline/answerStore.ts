@@ -493,6 +493,12 @@ export function useWaiting<T>(read: (answers: readonly WaitingAnswer[], saved: r
 /** Kinds the learner is told nothing of, stored or refused: a round of guesses, or minutes, that count nowhere. */
 export const QUIET: ReadonlySet<WaitingAnswer['kind']> = new Set<WaitingAnswer['kind']>(['pre-questions', 'study-time']);
 
+/** What a learner would count as an answer: not a lesson read to its end, nor a rating taken back. */
+export const countsAsAnswer = ({ kind, body }: WaitingAnswer): boolean => !QUIET.has(kind) && kind !== 'undo' && !(kind === 'feed' && body.kind === 'lesson');
+/** How many answers wait, live. */
+export const useAnswersWaiting = (): number => useWaiting(countAnswers);
+export const countAnswers = (waiting: readonly WaitingAnswer[]): number => waiting.filter(countsAsAnswer).length;
+
 /** Is there an answer that closing this page would lose, one on its first send included? */
 export function useMustStay(): boolean {
     const now = () => lostWithPage().some(a => !QUIET.has(a.kind));
