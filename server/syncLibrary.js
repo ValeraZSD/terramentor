@@ -21,7 +21,7 @@ import { existsSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { NEW_LINE } from './syncTables.js';
-import { settingScope } from './settingsSchema.js';
+import { settingTravels } from './extension.js';
 import { quietly, syncIsOn } from './syncChanges.js';
 import { forgetFileMarks } from './syncFiles.js';
 import { FILE_ROWS, keyOf, namedFiles } from './storedFiles.js';
@@ -206,7 +206,7 @@ export function backupMediaHashes(dir) {
 /**
  * Remove every row that travels, quietly (nothing goes on the change list):
  * courses, topics, cards, history, the library's own settings. What never
- * travels stays (this computer's settings, model set-up, sign-ins, chats until
+ * travels stays (this computer's settings, those the deployment keeps to itself, model set-up, sign-ins, chats until
  * they travel); rows that hang off removed ones go with them by their foreign
  * keys. Stored files stay on disk (the backup names them).
  */
@@ -218,7 +218,7 @@ export function emptyLibrary(db) {
         for (const t of [...WIRE_TABLES].reverse()) {
             if (t === 'settings') {
                 for (const k of settingKeys.all()) {
-                    if (settingScope(k) === 'library') removeSetting.run(k);
+                    if (settingTravels(k)) removeSetting.run(k);
                 }
                 continue;
             }

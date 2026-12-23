@@ -76,14 +76,16 @@ export function SettingHelp({ text }: { text: React.ReactNode }) {
  * The rows draw their own top border via `divide-y`, so a row never has to
  * know whether it is first.
  */
-export function SettingGroup({ title, intro, children, className = '' }: {
+export function SettingGroup({ id, title, intro, children, className = '' }: {
+    /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
+    id?: string;
     title: React.ReactNode;
     /** A paragraph under the heading. */
     intro?: React.ReactNode;
     children: React.ReactNode;
     className?: string;
 }) {
-    return <ListSection heading={title} intro={intro} className={className}>{children}</ListSection>;
+    return <ListSection id={id} heading={title} intro={intro} className={className}>{children}</ListSection>;
 }
 
 /**
