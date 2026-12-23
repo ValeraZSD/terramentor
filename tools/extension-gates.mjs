@@ -440,9 +440,20 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the model status says the library chooses its own model when the module allows it', free.status === 200 && free.json?.modelFixed === false, JSON.stringify(free.json?.modelFixed));
     const freeList = await call('/api/ai/connections');
     ok('...and so does the connections list Settings draws', freeList.status === 200 && freeList.json?.modelFixed === false && Array.isArray(freeList.json?.connections), JSON.stringify(freeList.json?.modelFixed));
-    let labsFree, labsWithFixed, labsRefused, labsThrew, fixed, fixedList, fixedWrite, refusalThrew, threwList;
+    // The two Labs rows, as the search box finds them and as the assistant reads them.
+    const LABS_ROWS = ['labs-screen-teacher', 'labs-screen-teacher-record'];
+    const { readSettings } = await import('../server/settingsTools.js');
+    const labsFound = async () => {
+        const answers = await Promise.all(['screen teacher', 'keep a record of each session'].map((q) => call(`/api/search?q=${encodeURIComponent(q)}`)));
+        const ids = answers.flatMap((a) => (a.json?.settings ?? []).map((s) => s.id));
+        return LABS_ROWS.filter((id) => ids.includes(id)).length;
+    };
+    const labsRead = () => LABS_ROWS.filter((id) => readSettings(id).count === 1).length;
+    let labsFree, labsWithFixed, labsRefused, labsThrew, foundFree, foundRefused, readFree, readRefused, fixed, fixedList, fixedWrite, refusalThrew, threwList;
     try {
         labsFree = await call('/api/live/history');
+        foundFree = await labsFound();
+        readFree = labsRead();
         globalThis.__fixedModel = true;
         labsWithFixed = await call('/api/live/history');
         fixed = await call('/api/ai/status');
@@ -451,6 +462,8 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         globalThis.__fixedModel = false;
         globalThis.__labsRefused = true;
         labsRefused = await call('/api/live/history');
+        foundRefused = await labsFound();
+        readRefused = labsRead();
         globalThis.__labsRefused = false;
         globalThis.__refusalThrows = true;
         labsThrew = await call('/api/live/history');
@@ -469,6 +482,9 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     ok('the Labs switch reads as refused only when the module refuses that row, not when it fixes the model',
         labsFree.json?.switchRefused === false && labsWithFixed.json?.switchRefused === false && labsRefused.json?.switchRefused === true && labsThrew.status === 200 && labsThrew.json?.switchRefused === false,
         JSON.stringify([labsFree, labsWithFixed, labsRefused, labsThrew].map((r) => [r.status, r.json?.switchRefused])));
+    ok('...and the record switch is asked about on its own', labsFree.json?.recordRefused === false && labsRefused.json?.recordRefused === false, JSON.stringify([labsFree, labsRefused].map((r) => r.json?.recordRefused)));
+    ok('...the search box and the assistant offer both Labs rows, and neither where the switch is refused',
+        foundFree === 2 && readFree === 2 && foundRefused === 0 && readRefused === 0, JSON.stringify({ foundFree, readFree, foundRefused, readRefused }));
 
     const updates = await call('/api/updates');
     ok('serverControls false: the update panel offers no controls, even on this machine', updates.status === 200 && updates.json?.controls === false, JSON.stringify(updates.json?.controls));

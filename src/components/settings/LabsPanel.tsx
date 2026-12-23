@@ -103,8 +103,10 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
-    // A server that refuses the switch offers none; sessions from before stay here to open or delete.
-    if (past.switchRefused && !past.sessions.length) return null;
+    // A switch the server refuses is not offered. A teacher already on can still be used, so its
+    // record switch stays while the server takes it; sessions from before stay to open or delete.
+    const recordShown = on && !past.recordRefused;
+    if (past.switchRefused && !recordShown && !past.sessions.length) return null;
 
     return (
         <section className={active ? 'mb-section' : 'hidden'}>
@@ -123,7 +125,8 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     ) : null}
                 />
                 {failed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
-                {on && (
+                </>)}
+                {recordShown && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
                         label={t("Keep a record of each session")}
@@ -131,8 +134,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
                     />
                 )}
-                {recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
-                </>)}
+                {recordShown && recordFailed && <p role="alert" className="px-4 pb-3 text-sm text-danger">{t("That was not saved. Try again.")}</p>}
                 {past.sessions.length > 0 && (
                     <div className="px-4 py-3">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />

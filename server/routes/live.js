@@ -374,8 +374,9 @@ app.get('/api/live/history', (req, res) => {
     res.set('Cache-Control', 'no-store');
     res.json({
         pricedAt: LIVE_PRICE.pricedAt,
-        // A deployment can keep the Labs switch to itself: Settings then shows what is past and no switch.
+        // A deployment can keep either Labs switch to itself: Settings then does not offer that one.
         switchRefused: settingRefused('labs_screen_teacher'),
+        recordRefused: settingRefused('labs_screen_teacher_record'),
         sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode: _mode, ...s }) => ({ ...s, recorded: !!s.recorded })),
     });
 });

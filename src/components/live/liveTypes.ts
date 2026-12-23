@@ -69,6 +69,8 @@ export interface LiveHistory {
     pricedAt: string;
     /** This server refuses a write to the Labs switch, so Settings does not offer it. */
     switchRefused: boolean;
+    /** The same for "Keep a record of each session". */
+    recordRefused: boolean;
     sessions: LivePastSession[];
 }
 

@@ -21,7 +21,8 @@
  *     list shows one line and no service, and the page shows no "Not connected
  *     yet" and no model picker, even for a connection saved before.
  *   - A server that refuses the Labs switch: the real Labs panel shows no
- *     switch, and past sessions are still there to open or delete.
+ *     switch, past sessions are still there to open or delete, and a teacher
+ *     already on keeps its record switch while the server takes that one.
  *
  *   node tools/ai-settings-gates.mjs
  *   node tools/ai-settings-gates.mjs --head   (AISettings as it was at HEAD, to watch the cases fail)
@@ -148,7 +149,7 @@ let endpointsFor = () => ({ available: true, endpoints: [] });
 // What GET /api/ai/connections answers the real connection list.
 let connectionsReply = { connections: [], activeId: null, kinds: {} };
 // What GET /api/live/history answers the real Labs panel.
-let historyReply = { pricedAt: '2026-12-16', switchRefused: false, sessions: [] };
+let historyReply = { pricedAt: '2026-12-16', switchRefused: false, recordRefused: false, sessions: [] };
 const endpointCalls = [];
 // The server answers for the model asked for, else for the one saved.
 let savedModel = 'model-a';
@@ -312,11 +313,11 @@ ok('…and reports "fixed" to the page', fixedSaid.at(-1) === true, JSON.stringi
 // ── Labs, where the server refuses its switch ─────────────────────────────
 console.log('\nLabs offers its switch only where the server takes it');
 const pastSession = { id: 7, startedAt: '2026-12-01T10:00:00.000Z', endedAt: '2026-12-01T10:05:00.000Z', liveMs: 300000, replies: 4, marks: 2, usd: 0.12, recorded: true };
-const mountLabs = async (switchRefused, sessions) => {
-    historyReply = { pricedAt: '2026-12-16', switchRefused, sessions };
+const mountLabs = async (switchRefused, sessions, { recordRefused = false, values = {} } = {}) => {
+    historyReply = { pricedAt: '2026-12-16', switchRefused, recordRefused, sessions };
     await act(async () => root.unmount());
     root = createRoot(host);
-    await act(async () => root.render(React.createElement(RealLabsPanel, { active: true, snapshot: { ok: true, values: {} } })));
+    await act(async () => root.render(React.createElement(RealLabsPanel, { active: true, snapshot: { ok: true, values } })));
     await flush();
 };
 const labsSwitch = () => host.querySelector('[role="switch"]');
@@ -326,6 +327,17 @@ await mountLabs(true, []);
 ok('where it is refused and nothing is past, Labs is not drawn', host.innerHTML === '', host.innerHTML.slice(0, 160));
 await mountLabs(true, [pastSession]);
 ok('where it is refused, past sessions stay and the switch does not', !labsSwitch() && host.textContent.includes('Past sessions') && !!host.querySelector('button'), host.innerHTML.slice(0, 200));
+const labsSwitches = () => [...host.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label')).join(', ');
+const teacherOn = { labs_screen_teacher: 'on', labs_screen_teacher_record: 'on' };
+await mountLabs(true, [], { values: teacherOn });
+ok('where only the Labs switch is refused, a teacher already on keeps its record switch', labsSwitches() === 'Keep a record of each session', labsSwitches());
+await act(async () => labsSwitch()?.click());
+await flush();
+ok('…and pressing it turns the record off', writes.some(([key, value]) => key === 'labs_screen_teacher_record' && value === 'off'), JSON.stringify(writes.slice(-2)));
+await mountLabs(true, [], { recordRefused: true, values: teacherOn });
+ok('where both are refused, a teacher already on brings back neither', host.innerHTML === '', host.innerHTML.slice(0, 160));
+await mountLabs(false, [], { recordRefused: true, values: teacherOn });
+ok('where only the record is refused, only the Labs switch is offered', labsSwitches() === 'Screen teacher', labsSwitches());
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

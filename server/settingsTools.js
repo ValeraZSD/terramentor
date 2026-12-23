@@ -19,6 +19,7 @@ import { readSettable } from './assistantSettings.js';
 import { getAISettings } from './ai.js';
 import { appIconFromSettings, ICON_SETTING_KEYS } from './iconArt.js';
 import { isTrayHosted, loginItemState } from './desktop.js';
+import { settingRefused } from './extension.js';
 import { getFeedSettings } from './feed.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { SETTINGS_INDEX, SETTINGS_PAGES, offeredEntries, settingEntry } from './settingsIndex.js';
@@ -220,7 +221,7 @@ const onDesktop = () => process.env.TERRAMENTOR_DESKTOP === '1';
 
 /** The pages this copy draws a setting on: "Account & sync" is the desktop app's. */
 const pagesHere = () => {
-    const drawn = new Set(offeredEntries({ desktop: onDesktop() }).map(e => e.page));
+    const drawn = new Set(offeredEntries({ desktop: onDesktop(), refused: settingRefused }).map(e => e.page));
     return Object.entries(SETTINGS_PAGES).filter(([id]) => drawn.has(/** @type {import('./settingsIndex.js').SettingsPage} */ (id)));
 };
 
@@ -267,7 +268,7 @@ export function readSettings(arg, { acceptLanguage = '' } = {}) {
     const parts = asked.split(/[\s,;]+/).filter(Boolean).slice(0, READ_MAX);
     // Only the rows this copy of the app draws: a desktop row read on the web
     // would give a button to nothing.
-    const offered = offeredEntries({ desktop: onDesktop() });
+    const offered = offeredEntries({ desktop: onDesktop(), refused: settingRefused });
     /** @type {SettingsIndexEntry[]} */
     let entries;
     /** @type {string[]} */
