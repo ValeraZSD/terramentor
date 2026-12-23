@@ -80,8 +80,12 @@ export interface Labeller {
      * and returns immediately, and NOTHING is painted until this is called —
      * which is how text ends up over the map rather than inside it. A caller
      * that does not defer has already painted and this does nothing.
+     *
+     * A name that touches `under` is left out and every other one stays where
+     * it is: that is the card following the pointer, and pointing at a map must
+     * not rearrange it.
      */
-    flush: () => void;
+    flush: (under?: Box | null) => void;
 }
 
 export type Box = { x0: number; y0: number; x1: number; y1: number };
@@ -531,10 +535,14 @@ export function createLabeller(
         return null;
     };
 
-    const flush: Labeller['flush'] = () => {
+    const flush: Labeller['flush'] = (under) => {
         // The caller has drawn, and usually `restore()`d, since the last call.
         applied = '';
-        for (const item of queued) render(item.lines, item.cx, item.box, item.style);
+        for (const item of queued) {
+            const b = item.box;
+            if (under && b.x0 < under.x1 && b.x1 > under.x0 && b.y0 < under.y1 && b.y1 > under.y0) continue;
+            render(item.lines, item.cx, b, item.style);
+        }
         queued.length = 0;
     };
 

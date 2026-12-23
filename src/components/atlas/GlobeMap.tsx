@@ -13,7 +13,7 @@ import { spring } from './cameraSpring';
 import {
     createLabeller, VISIBLE_ALPHA, labelPx, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
-    type LabelClaim,
+    type LabelClaim, type Box,
 } from './mapLabels';
 import {
     CLICK_SLOP, JOURNEY_MIN_ALPHA, JOURNEY_MIN_WIDTH, JOURNEY_MAX_WIDTH, JOURNEY_HALO_WIDTH, JOURNEY_STOP_RADIUS, JOURNEY_STOP_HALO,
@@ -2058,16 +2058,19 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // them, so no name is placed there: one under a panel is cut in half
         // or hidden whole, and its ground goes to a name the reader can see.
         const wrapEl = wrapRef.current;
+        // The open card covers names too, and half a name sticking out from
+        // behind it is no name. It takes no ground from them, though: it follows
+        // the pointer, and names that made way for it would jump at every topic
+        // the pointer crossed. The ones it touches are left out (`flush`).
+        let underCard: Box | null = null;
         if (wrapEl) {
             const base = wrapEl.getBoundingClientRect();
-            // The open card with them: it covers what is under it, and half a
-            // neighbour's name sticking out from behind it is no name.
             const card = wrapEl.querySelector<HTMLElement>('[data-testid="atlas-card"]');
             if (card) {
                 // Where it is GOING, not where it is: its rectangle still says the
                 // last place on the frame it moves, and no later frame asks again.
                 const x = parseFloat(card.style.left), y = parseFloat(card.style.top), half = card.offsetWidth / 2;
-                labeller.reserve(x - half - CHROME_CLEAR, y - CHROME_CLEAR, x + half + CHROME_CLEAR, y + card.offsetHeight + CHROME_CLEAR);
+                underCard = { x0: x - half, y0: y, x1: x + half, y1: y + card.offsetHeight };
             }
             for (const el of wrapEl.querySelectorAll('[data-map-chrome] .pointer-events-auto')) {
                 const r = el.getBoundingClientRect();
@@ -2116,7 +2119,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const landNamed = new Map<number, string>();
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
-            focus: p.region.id === focus?.region.id,
+            focus: p.region.id === pinnedRef.current?.region.id,
             undimmed: regionMatches(p.region) && (!tracedIn || tracedIn.has(p.region.id)),
             size: p.region.size,
         });
@@ -2260,13 +2263,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             ctx.globalAlpha = 1;
 
             // The collision rule (`labelOrder`): the topic the reader picked,
-            // then the one under the pointer, then what a search or a traced
-            // course left standing. Within those, one name per country before
+            // then what a search or a traced course left standing. The one
+            // under the pointer has its name on the card. Within those, one name per country before
             // any country gets a second — walking country by country spends
             // the whole budget on whichever ones the array listed first.
             const claimOf = (n: { topic: AtlasTopic; slot: number }) => ({
                 selected: pinnedRef.current?.topic?.id === n.topic.id,
-                focus: hoverRef.current?.topic?.id === n.topic.id,
+                focus: false,
                 undimmed: (!matched || matched.has(n.topic.id)) && (!traceAt || traceAt.has(n.topic.id)),
                 size: -n.slot,
             });
@@ -2348,7 +2351,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // "tup Longevity", a whole rim of words with their first letters
         // behind the edge of the world.
         ctx.restore();
-        labeller.flush();
+        labeller.flush(underCard);
 
         // ---- the rim, painted last and OUTSIDE the clip, so the silhouette is
         // a clean edge rather than a half-pixel of whatever ended up under it.

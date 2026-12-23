@@ -534,6 +534,36 @@ console.log('\n--- a hover asks about the layer the reader is in ---');
         });
         check('every topic dot in the frame answers a hover with its card', misses.length === 0,
             `${misses.length} of ${dots.length} dots answer nothing`);
+        // Pointing is not rearranging: with a card of a real size open, each name
+        // is where it was, and only one the card would cut is left out.
+        const size = { offsetWidth: 150, offsetHeight: 90 };
+        const was = {};
+        for (const [key, px] of Object.entries(size)) {
+            was[key] = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, key);
+            Object.defineProperty(window.HTMLElement.prototype, key, { configurable: true,
+                get() { return this.dataset?.testid === 'atlas-card' ? px : was[key].get.call(this); } });
+        }
+        // Every frame from the pointer's arrival on: a name on its way to a new place counts.
+        const names = (at) => {
+            pointer('pointermove', at.x, at.y);
+            flush(40);
+            return [...new Set(snapshot().texts.map(t => `${t.t} ${Math.round(t.x)},${Math.round(t.y)}`))];
+        };
+        const calm = new Set((() => { pointer('pointermove', dots[0].x, dots[0].y); flush(60); reset(); return names({ x: 3, y: 3 }); })());
+        const moved = [], hidden = [];
+        for (const d of dots.slice(0, 8)) {
+            pointer('pointermove', 3, 3);
+            flush(40);
+            reset();
+            const now = names(d);
+            moved.push(...now.filter(t => !calm.has(t)));
+            hidden.push(calm.size - now.length);
+        }
+        for (const key of Object.keys(size)) Object.defineProperty(window.HTMLElement.prototype, key, was[key]);
+        check('pointing at a topic moves no name on the map', calm.size > 5 && moved.length === 0,
+            `${moved.length} moved: ${[...new Set(moved)].slice(0, 4).join(' | ')}`);
+        check('…and leaves out only what its card covers', Math.max(...hidden) > 0 && Math.max(...hidden) < calm.size / 2,
+            `${hidden.join(', ')} of ${calm.size} left out`);
     }
     // A topic is its city, so the ground away from its middle is the topic too;
     // the sea is nothing. Never the country, which is scenery at this zoom.
