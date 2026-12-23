@@ -42,10 +42,18 @@ const TOOL_ICON: Record<string, typeof Globe> = {
     calculate_exact: Calculator,
     find_setting: SlidersHorizontal,
     read_settings: SlidersHorizontal,
+    open_setting: SlidersHorizontal,
+    change_setting: SlidersHorizontal,
+    add_search_link: SlidersHorizontal,
+    switch_search_link: SlidersHorizontal,
+    remove_search_link: SlidersHorizontal,
 };
 
+/** The calls that change something, or prepare it: their row says which of the two it came to. */
+const CHANGES = new Set(['change_setting', 'add_search_link', 'switch_search_link', 'remove_search_link']);
+
 /** Tools whose single result is the thing named on the row, never "1 result". */
-const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact', 'read_settings']);
+const ONE_THING = new Set(['project_state', 'read_document', 'read_topic', 'calculate_exact', 'read_settings', 'open_setting']);
 
 export default function AiActions({ actions, className = '', compact = false }: {
     actions: AiAction[] | null | undefined;
@@ -91,6 +99,12 @@ export default function AiActions({ actions, className = '', compact = false }: 
                                             : a.tool === 'calculate_exact' ? tr("Calculated")
                                             : a.tool === 'find_setting' ? tr("Looked for a setting")
                                             : a.tool === 'read_settings' ? tr("Read the settings")
+                                            : a.tool === 'open_setting' ? tr("Read about the setting")
+                                            // What it is about; whether it happened is the outcome's to say.
+                                            : a.tool === 'change_setting' ? tr("Setting")
+                                            : a.tool === 'add_search_link' ? tr("New search link")
+                                            : a.tool === 'switch_search_link' ? tr("Search link")
+                                            : a.tool === 'remove_search_link' ? tr("Removing the search link")
                                                 : a.tool;
                 // A read or a project has one answer, not "1 result": the row
                 // names the thing it read, and says so only when there was none.
@@ -102,8 +116,13 @@ export default function AiActions({ actions, className = '', compact = false }: 
                             ? tr("page {{from}} of {{total}}", { from: num(part.from), total: num(part.of) })
                             : tr("pages {{from}}–{{to}} of {{total}}", { from: num(part.from), to: num(part.to), total: num(part.of) }))
                         : tr("characters {{from}}–{{to}} of {{total}}", { from: num(part.from), to: num(part.to), total: num(part.of) });
+                const changing = CHANGES.has(a.tool) && !running && !failed;
+                // English, and the server's own word (server/settingActions.js).
+                const waiting = changing && (a.change?.state === 'waiting' || a.summary === 'already prepared');
                 const outcome = running ? ''
                     : failed ? tr("failed")
+                    : waiting ? tr("prepared")
+                    : changing ? (a.change ? tr("saved") : a.count === 0 ? tr("not changed") : tr("already so"))
                     : typeof a.count !== 'number' ? ''
                     : a.count === 0 ? (a.tool === 'mark_photo' ? tr("not marked") : tr("nothing"))
                         : oneThing ? partText
@@ -121,6 +140,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
                     ? <Loader2 className={`${markCls} animate-spin`} aria-hidden="true" />
                     : failed
                         ? <X className={`${markCls} dark:text-slate-500`} aria-hidden="true" />
+                        // Nothing was done: no tick to say it was.
+                        : waiting || (changing && a.count === 0) ? null
                         : <Check className={`${markCls} dark:text-slate-500`} aria-hidden="true" />;
                 // read_settings is asked by id ("text-size, theme"): the row waits
                 // for the names the lookup sends back, and never shows the ids.
@@ -158,6 +179,8 @@ export default function AiActions({ actions, className = '', compact = false }: 
     );
 }
 
+const LINK_CHANGES = new Set(['add_search_link', 'switch_search_link', 'remove_search_link']);
+
 /** A name as the header quotes it: short enough that two fit on one line. */
 const quoteName = (s: string) => `“${s.length > 48 ? `${s.slice(0, 47).trimEnd()}…` : s}”`;
 
@@ -168,7 +191,9 @@ const quoteName = (s: string) => `“${s.length > 48 ? `${s.slice(0, 47).trimEnd
  * Every phrase is a `count` key, so it plurals in every language.
  */
 export function describeLookups(actions: AiAction[] | null | undefined, tr: TFunction): string[] {
-    return summarizeLookups(actions).map(({ tool, count, names }) => {
+    // Three calls, one thing to say of them.
+    const rows = actions?.map(a => (LINK_CHANGES.has(a.tool) ? { ...a, tool: 'switch_search_link' } : a));
+    return summarizeLookups(rows).map(({ tool, count, names }) => {
         const named = names.slice(0, 2).map(quoteName).join(', ');
         switch (tool) {
             case 'search_web':
@@ -189,6 +214,17 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
                 return tr("looked for a setting {{count}} times", { count });
             case 'read_settings':
                 return tr("read the settings {{count}} times", { count });
+            case 'open_setting':
+                return names.length && names.length <= 2
+                    ? tr("read about {{names}}", { names: named })
+                    : tr("read about {{count}} settings", { count: names.length || count });
+            // Asked for, not made: the rows and the box under the answer say what came of each.
+            case 'change_setting':
+                return tr("asked for {{count}} setting changes", { count });
+            case 'add_search_link':
+            case 'switch_search_link':
+            case 'remove_search_link':
+                return tr("asked for {{count}} search link changes", { count });
             case 'project_state':
                 return names.length && names.length <= 2
                     ? tr("looked up {{names}}", { names: named })
