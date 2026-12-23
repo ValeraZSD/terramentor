@@ -69,7 +69,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                 </span>
                 <div className="min-w-0 flex-1 basis-24">
                     {/* Why it paused is read in full; a running talk keeps one height. */}
-                    <p role="status" className={`${live ? 'truncate' : 'line-clamp-2'} font-medium text-strong`}>{head}</p>
+                    <p role="status" className={`${live ? 'truncate' : 'break-words'} font-medium text-strong`}>{head}</p>
                     <p className="truncate text-xs text-secondary"><bdi className="tabular-nums">{usd(spent)}</bdi> · Google Gemini{title && <> · <bdi>{title}</bdi></>}</p>
                 </div>
                 <div className="ms-auto flex shrink-0 gap-2">
@@ -79,8 +79,8 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                         <Button size="sm" variant="neutral" busy={busy} onClick={async () => { setBusy(true); await resumeTalk(); setBusy(false); }}>{t("Resume")}</Button>
                     )}
                     {phase !== 'starting' && <Button size="sm" variant="neutral" onClick={() => void endTalk()}>
-                        <span className="sm:hidden">{t("End")}</span>
-                        <span className="hidden sm:inline">{t("End the talk")}</span>
+                        <span className="sm:hidden" aria-hidden="true">{t("End")}</span>
+                        <span className="max-sm:sr-only">{t("End the talk")}</span>
                     </Button>}
                     {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
                 </div>
