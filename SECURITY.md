@@ -1189,6 +1189,18 @@ you set it up and under every message box while it is on.
   and vault documents) and read one course in depth to answer questions about what you already
   have. That is a query against your own SQLite file: it opens no socket and is not part of
   anything above.
+- **The assistant can find a setting and say what it is set to** (`find_setting` and
+  `read_settings`, `server/settingsTools.js`). They read only the settings on a fixed list
+  (`server/settingsIndex.js`), never a password, an API key, a token, a pairing code or
+  anything in the credentials file: those settings are found and said to be private, never
+  read. A saved AI connection is read as its provider and model only (no key, account or
+  address), and a model name that looks like a key, or is not a plain name, is withheld. A
+  search engine's address is read only as set or not set, and sync only as on, off, or
+  not possible because other computers sync with this library. Free text such as your learner
+  profile is read as one line of at most 400 characters. Both only read; the
+  answer may carry a button that opens the setting, and changing it stays yours
+  (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails
+  if any comes out).
 - **Nothing the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,

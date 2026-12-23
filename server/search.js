@@ -39,6 +39,16 @@ const FIELD_WEIGHTS = {
     back: 1.5,
     url: 0.5,
     question: 1.5,
+    // A setting (server/settingsSearch.js): its other words rank just under its
+    // name, the line under it and the page it is on below that, its stored
+    // row's name ("ui_scale") last.
+    keywords: 2.5,
+    help: 1.5,
+    path: 1.0,
+    key: 0.8,
+    // Its name, other words and line at once, for a query whose words fall in
+    // different ones ("dark theme": "theme" the name, "dark" another word).
+    all: 1.2,
 };
 
 const MIN_TRIGRAM_SIMILARITY = 0.22;
@@ -155,12 +165,15 @@ function trigramScore(trigrams, field) {
  * separator. An allowlist of ranges would silently drop whole alphabets
  * (Cyrillic, Greek, Hebrew, Arabic, Hangul, and kana, which sits outside the CJK
  * ideograph range), turning a query into zero tokens and an empty result.
+ * Combining MARKS (`\p{M}`) stay inside their word: Hindi and Thai write
+ * vowels and the virama as marks, and as separators they cut "थीम" into
+ * single letters, each then dropped as too short.
  *
- * `\p{L}` and `\p{N}` need the `u` flag.
+ * `\p{L}`, `\p{M}` and `\p{N}` need the `u` flag.
  */
 export function extractWords(str) {
     return String(str ?? '').toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
         .trim()
         .split(/\s+/)
         .filter(w => w.length >= MIN_QUERY_LENGTH);
@@ -329,6 +342,54 @@ export function searchAll(query, opts = {}) {
         documents: searchDocuments(tokens, projectId, limit),
     };
 }
+
+/**
+ * Rank any list by the same matcher and scoring as the library: every word of
+ * the query in one field, the best field by its weight. `fieldsOf(item)` gives
+ * the item's texts by field name (FIELD_WEIGHTS), in the order a tie goes to
+ * the first. Best first, at most `limit`; each row is
+ * `{ item, score, field, matchType }`.
+ * @template T
+ * @param {string} query
+ * @param {T[]} items
+ * @param {(item: T) => Record<string, string | null | undefined>} fieldsOf
+ * @param {number} [limit]
+ * @returns {{ item: T, score: number, field: string, matchType: string }[]}
+ */
+export function rankItems(query, items, fieldsOf, limit = 10) {
+    return rankPrepared(query, items.map(item => ({ item, fields: prepareFields(fieldsOf(item)) })), limit);
+}
+
+/**
+ * An item's texts by field, made ready for `rankPrepared`. Kept, they carry
+ * their trigram counts from one query to the next, so a fixed list (the
+ * settings) is ranked without lowering and counting it again.
+ * @param {Record<string, string | null | undefined>} texts
+ */
+export function prepareFields(texts) {
+    return Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, searchField(text)]));
+}
+
+/**
+ * `rankItems` over items whose fields are already prepared (`prepareFields`).
+ * @template T
+ * @param {string} query
+ * @param {{ item: T, fields: Record<string, unknown> }[]} rows
+ * @param {number} [limit]
+ * @returns {{ item: T, score: number, field: string, matchType: string }[]}
+ */
+export function rankPrepared(query, rows, limit = 10) {
+    const words = extractWords(query).map(prepareToken);
+    if (words.length === 0) return [];
+    const hits = [];
+    for (const { item, fields } of rows) {
+        const m = scoreEntity(words, fields);
+        if (m) hits.push({ item, score: m.score, field: m.bestField, matchType: m.matchType });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+export { findMatchRanges };
 
 function emptyResult() {
     return { projects: [], nodes: [], resources: [], documents: [] };

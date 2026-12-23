@@ -1,5 +1,6 @@
 // /api/search: the library search and its suggestions.
 import { quickSuggest, searchAll } from '../search.js';
+import { searchSettings } from '../settingsSearch.js';
 import { routeTable } from './routeTable.js';
 import { apiError, clientError, keyed } from '../clientError.js';
 
@@ -27,18 +28,23 @@ const scopeOf = (raw) => {
 };
 
 app.get('/api/search', (req, res) => {
-    const { q, projectId, limit } = req.query;
+    const { q, projectId, limit, lang, app: client } = req.query;
     const scope = scopeOf(projectId);
     if (scope.bad) return res.status(400).json(apiError('projectId must be a project id'));
     if (!q || typeof q !== 'string' || q.trim().length < 2) {
-        return res.json({ projects: [], nodes: [], resources: [], documents: [] });
+        return res.json({ projects: [], nodes: [], resources: [], documents: [], settings: [] });
     }
     try {
         const results = searchAll(q, {
             projectId: scope.projectId,
             limit: boundedLimit(limit, 10, 50),
         });
-        res.json(results);
+        // Settings are the app's, not a project's, so a search inside a project
+        // still finds them. `lang` is the interface's language; an absent or odd
+        // one reads as English. `app=phone`: the page runs in the phone app, whose
+        // Settings has rows of its own.
+        const settings = searchSettings(q, { lang: typeof lang === 'string' ? lang : 'en', phone: client === 'phone' });
+        res.json({ ...results, settings });
     } catch (err) {
         console.error('[Search] Error:', err.message);
         res.status(500).json({ ...keyed('Search failed'), detail: clientError(err) });

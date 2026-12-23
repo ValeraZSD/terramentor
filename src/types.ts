@@ -2674,13 +2674,34 @@ export interface SearchDocumentResult {
     score: number;
 }
 
-export type SearchResultItem = SearchProjectResult | SearchNodeResult | SearchResourceResult | SearchDocumentResult;
+/** One row of Settings found by search (`server/settingsSearch.js`); its
+ * strings arrive already in the interface language. */
+export interface SearchSettingResult {
+    type: 'setting';
+    id: string;
+    page: string;
+    /** Opens the page at the row and highlights it, e.g. `/settings#general/theme`. */
+    href: string;
+    title: string;
+    pageLabel: string;
+    /** Empty when the row has no group heading. */
+    groupLabel: string;
+    matchField: string;
+    /** The word or phrase that matched when it is not in the title ("dark" for Theme); else empty. */
+    matched: string;
+    matchRanges: SearchMatchRange[];
+    score: number;
+}
+
+export type SearchResultItem = SearchProjectResult | SearchNodeResult | SearchResourceResult | SearchDocumentResult | SearchSettingResult;
 
 export interface SearchResults {
     projects: SearchProjectResult[];
     nodes: SearchNodeResult[];
     resources: SearchResourceResult[];
     documents: SearchDocumentResult[];
+    /** Absent from a server older than this field. */
+    settings?: SearchSettingResult[];
 }
 
 export interface SearchSuggestion {

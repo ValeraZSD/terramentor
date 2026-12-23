@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { phoneApp, type PhoneInfo, type Reminder } from '../../phoneApp';
 import { useStore } from '../../store';
+import { settingTargetId } from '../../utils/settingTarget';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { ListRow } from '../ui/List';
@@ -60,6 +61,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
         <SettingGroup title={t("This phone")} className={active ? '' : 'hidden'}>
             {reminder && (
                 <SettingRow
+                    id={settingTargetId('daily-reminder')}
                     label={t("Daily reminder")}
                     hint={blocked ? t("Notifications from this app are turned off on this phone.") : t("On days with topics planned or cards to review.")}
                     control={blocked
@@ -69,6 +71,7 @@ export default function ThisPhoneSection({ active }: { active: boolean }) {
             )}
             {reminder?.on && !blocked && (
                 <SettingRow
+                    id={settingTargetId('reminder-time')}
                     label={t("Reminder time")}
                     htmlFor="reminder-time"
                     control={

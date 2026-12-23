@@ -100,14 +100,19 @@ export default function Settings() {
     // hash, so the same link followed twice flashes twice and an address typed
     // into the bar is followed too. The target then leaves the
     // address: a reload is a visit to the section, not a second arrival.
+    // The wait for a row outlives that rewrite (it is the same section), and
+    // ends when the reader leaves the section or Settings.
+    const stopReveal = useRef<() => void>(() => {});
     useEffect(() => {
         if (!target || !chosen || isRenamedSection(tab)) return;
         const raf = requestAnimationFrame(() => {
-            revealSetting(target, scrollerRef.current);
+            stopReveal.current();
+            stopReveal.current = revealSetting(target, scrollerRef.current);
             navigate(`/settings#${chosen}`, { replace: true, state: location.state });
         });
         return () => cancelAnimationFrame(raf);
     }, [location.key, location.hash]);  // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => () => stopReveal.current(), [shown]);
 
     // Read once here and handed to the sections that start from it.
     const snapshot = useSettingsSnapshot();
