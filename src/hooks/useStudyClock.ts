@@ -23,8 +23,8 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { api, newAttemptId, type StudyTimeFlushResult } from '../api';
-import { giveAnswer, onAnswerSettled } from '../offline/answerSender';
-import { allAnswers, onAnswersChange } from '../offline/answerStore';
+import { giveAnswer, onAnswerSettled, sendWaiting } from '../offline/answerSender';
+import { allAnswers, onAnswersChange, waitingAnswers } from '../offline/answerStore';
 import { topicName } from '../offline/topicNames';
 import { onFrameActivity } from '../utils/frameActivity';
 import { serverDown } from '../utils/serverReach';
@@ -234,9 +234,11 @@ export function useStudyTimeToday(): number | null {
 /**
  * Send what is counted now and wait for it — before reading a total from the
  * server. Twice: a send already in flight is waited for, then whatever was
- * counted while it was out goes too.
+ * counted while it was out goes too. Then what was counted while the computer
+ * was gone, as long as a screen may be kept waiting for it.
  */
 export async function flushStudyTime(): Promise<void> {
     await flush();
     await flush();
+    if (waitingAnswers().some(a => a.kind === 'study-time')) await Promise.race([sendWaiting(), new Promise(ok => setTimeout(ok, 2_500))]);
 }

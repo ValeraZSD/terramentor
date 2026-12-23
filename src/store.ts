@@ -32,7 +32,7 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendWaiting } from './offline/answerSender';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow } from './offline/answerSender';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -57,19 +57,25 @@ import {
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
 /** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
-const ratedInFeed = new Map<string, { key: string; isNew: boolean }>();
-/** The server counts them itself; its next word on it replaces this. */
-function countFeedRating(by: 1 | -1, isNew: boolean) {
+const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string }>();
+/** The name of the rating given here on this card of the stream. */
+export const ratingOfFeedCard = (key: string): string | undefined => [...ratedInFeed].find(([, rated]) => rated.key === key)?.[0];
+const withRating = (s: FeedStats, by: 1 | -1, isNew: boolean): FeedStats => ({
+    ...s,
+    itemsDoneToday: Math.max(0, s.itemsDoneToday + by),
+    cardsReviewedToday: Math.max(0, s.cardsReviewedToday + by),
+    newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday + (isNew ? by : 0)),
+});
+/** The server counts a rating once it has it: its next word on the day replaces this. */
+function countFeedRating(by: 1 | -1, { isNew, day }: { isNew: boolean; day?: string }) {
     const { feedHeader, updateFeedStats } = useStore.getState();
-    if (!feedHeader) return;
-    const s = feedHeader.stats;
-    updateFeedStats({
-        ...s,
-        itemsDoneToday: Math.max(0, s.itemsDoneToday + by),
-        cardsReviewedToday: Math.max(0, s.cardsReviewedToday + by),
-        newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday + (isNew ? by : 0)),
-    });
+    if (feedHeader && feedHeader.date === day) updateFeedStats(withRating(feedHeader.stats, by, isNew));
 }
+/** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
+const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
+    const rated = ratedInFeed.get(id);
+    return rated && rated.day === day ? withRating(s, 1, rated.isNew) : s;
+}, stats);
 /** The answers held as a page of the stream is asked for: one of them may arrive while the page is on its way. */
 const heldNow = () => answersKnown().then(allAnswers);
 /** A page of the stream as this device has answered it (`utils/keptAnswers.ts`), `before` being `heldNow` of its request. */
@@ -801,8 +807,10 @@ let paceSeq = 0;
  *  header stays, and a feed page asked for before one keeps the deadline and
  *  catch-up on screen. */
 let feedHeaderSeq = 0;
-const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) =>
-    shown && asked !== feedHeaderSeq ? { ...page, deadline: shown.deadline, catchUp: shown.catchUp } : page;
+const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) => ({
+    ...page, stats: withWaiting(page.stats, page.date),
+    ...(shown && asked !== feedHeaderSeq ? { deadline: shown.deadline, catchUp: shown.catchUp } : {}),
+});
 /** Today's deadline chip after its plan changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
  *  An answer given meanwhile has newer counts than this header: they are
@@ -815,7 +823,7 @@ async function refreshFeedHeader() {
     const header = await api.getFeedHeader().catch(() => null);
     if (!header || seq !== feedSeq || mine !== feedHeaderSeq) return;
     useStore.setState(({ feedHeader: shown }) => ({
-        feedHeader: shown && shown.stats !== before.stats && shown.date === header.date ? { ...header, stats: shown.stats } : header,
+        feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
 /** Which loadProjectData call is the newest: only it may paint the tree. */
@@ -2733,8 +2741,6 @@ export const useStore = create<AppState>((set, get) => ({
                 feedFocusItemId: null,
                 feedLoading: false,
             });
-            // An app unlocked a moment ago lets them through now.
-            if (waitingAnswers().length) void sendWaiting();
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false, feedLoadError: e?.data?.authRequired ? null : e ?? new Error('') });
@@ -3069,8 +3075,9 @@ export const useStore = create<AppState>((set, get) => ({
     feedCardRated: (key, name) => {
         const card = get().feedCards.find(c => c.key === key);
         const isNew = card?.kind === 'flashcard' && card.isNew;
-        ratedInFeed.set(name, { key, isNew });
-        countFeedRating(1, isNew);
+        const rated = { key, isNew, day: get().feedHeader?.date };
+        ratedInFeed.set(name, rated);
+        countFeedRating(1, rated);
     },
 
     feedRatingGone: (name) => {
@@ -3078,7 +3085,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!rated) return;
         ratedInFeed.delete(name);
         get().dropRequeuedFeedCards(rated.key);
-        countFeedRating(-1, rated.isNew);
+        countFeedRating(-1, rated);
         get().unmarkFeedCardDone(rated.key);
     },
 
@@ -4021,8 +4028,11 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
     if (outcome === 'recorded') {
         if (answer.kind === 'feed' && key) {
+            const { feedHeader, updateFeedStats } = useStore.getState();
             const stats = (reply as { stats?: FeedStats } | undefined)?.stats;
-            if (stats) useStore.getState().updateFeedStats(stats);
+            if (stats) updateFeedStats(withWaiting(stats, feedHeader?.date));
+            // Sent by another tab: the count is asked for, once the last of them is there.
+            else if (!waitingAnswers().some(a => a.kind === 'feed')) void refreshFeedHeader();
             feedAnswerSaved(key, nodeId);
         } else if (answer.kind === 'drill') {
             useStore.getState().noteAnswerSaved(Number(/^\/nodes\/(\d+)\//.exec(answer.path)?.[1]));
@@ -4036,6 +4046,9 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     if (answer.kind === 'rating') feedRatingRefused(answer);
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
+// Unlocked: what met the lock goes now, whatever pause it is in.
+const isLocked = (s: { authEnabled: boolean; authenticated: boolean }) => s.authEnabled && !s.authenticated;
+useStore.subscribe((now, before) => { if (isLocked(before) && !isLocked(now)) sendNow(); });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
 function sayOfAnswers(type: Toast['type'], message: string): void {
     toastAsIs = true;

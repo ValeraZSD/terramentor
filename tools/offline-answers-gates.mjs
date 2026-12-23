@@ -74,6 +74,7 @@ const bundle = (await esbuild.build({
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
             import FlashcardView from './src/components/FlashcardView';
+            import StudyTools from './src/components/StudyTools';
             import DrillModal from './src/components/drills/DrillModal';
             import MasteryGateModal from './src/components/MasteryGateModal';
             import InlineQuestion from './src/components/feed/InlineQuestion';
@@ -86,7 +87,7 @@ const bundle = (await esbuild.build({
             ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
             import i18n from './src/i18n';
             window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, reach, i18n, M: {
-                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
+                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
@@ -319,8 +320,11 @@ for (const second of ['refused', 'slow']) {
     p.close();
 }
 {
-    // Another tab of the app sends what was answered in this one.
-    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    // Another tab of the app sends what was answered in this one: the last card
+    // its topic teaches, so the topic's checkpoint is there to be had.
+    const COUNTED = { ...STATS, itemsDoneToday: 7 };
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }), '/api/feed/header': () => json({ stats: COUNTED }) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: [QCARD], feedHeader: { stats: { ...STATS, itemsDoneToday: 0 } } }));
     await p.goAway();
     const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
     await p.wait();
@@ -334,13 +338,37 @@ for (const second of ['refused', 'slow']) {
     proto.removeItem = function (key) { remove.call(this, key); told.push([key, null]); };
     await other.wait(400);
     check('fixture: the other tab sends the answer', other.sent(CONSUME).length === 1 && other.kept().length === 0 && told.length > 0, `${other.sent(CONSUME).length} sent`);
+    // It is there for this tab too, which has not asked again yet.
+    p.net.mode = 'up';
     for (const [key, value] of told) {
         if (value === null) p.w.localStorage.removeItem(key); else p.w.localStorage.setItem(key, value);
         await p.g.act(async () => { p.w.dispatchEvent(new p.w.StorageEvent('storage', { key, newValue: value })); });
     }
     await p.wait(300);
     check('sent by another tab: the card here says that it is saved', SAVED.test(c.host.textContent) && !KEPT.test(c.host.textContent) && p.sent(CONSUME).length === 0, c.host.textContent.slice(-200));
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+    await p.wait(300);
+    check('...its topic hears of it here as well, and the topic\'s next card is asked for', p.g.useStore.getState().feedSavedByNode[QCARD.nodeId] === 1 && p.sent('/api/feed', 'GET').length === 1,
+        `${p.g.useStore.getState().feedSavedByNode[QCARD.nodeId]} told, ${p.sent('/api/feed', 'GET').length} asked`);
+    check('...and what was done today is counted here too', p.g.useStore.getState().feedHeader.stats.itemsDoneToday === 7, JSON.stringify(p.g.useStore.getState().feedHeader.stats));
     other.close();
+    p.close();
+}
+{
+    // The app is locked while an answer waits, and unlocked on the same page.
+    let locked = true;
+    const p = page({ routes: { [CONSUME]: () => (locked ? json({ error: 'Sign in', authRequired: true }, 401) : json({ ok: true, stats: STATS })), '/api/auth/login': () => { locked = false; return json({ ok: true }); } } });
+    p.g.act(() => p.g.useStore.setState({ authEnabled: true }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    const before = p.sent(CONSUME).length;
+    p.g.act(() => p.g.useStore.setState({ authenticated: false }));
+    check('fixture: an answer met by the lock waits', before > 0 && p.kept().length === 1, `${before} sent, ${p.kept().length} kept`);
+    await p.g.act(async () => { await p.g.useStore.getState().login('open'); });
+    await p.wait(300);
+    check('unlocked: it is sent at once, not at the end of its pause', p.sent(CONSUME).length === before + 1 && p.kept().length === 0 && SAVED.test(c.host.textContent), `${p.sent(CONSUME).length - before} sent, ${p.kept().length} kept`);
     p.close();
 }
 {
@@ -811,12 +839,59 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         const state = () => { const st = p.g.useStore.getState(); return [st.feedCards.map(c => c.key).join(), Object.keys(st.feedDone).sort().join(), st.feedHeader.stats.cardsReviewedToday, st.feedHeader.stats.itemsDoneToday].join(' / '); };
         const both = `${FCARD.key},${FCARD.key}-again1`;
         check(`fixture: a card and its copy, both rated, ${firstSaved ? 'the first with the computer there' : 'neither sent'}`, state() === `${both} / ${both} / 2 / 2`, state());
+        const looks = () => [FCARD.key, `${FCARD.key}-again1`].map(key => `${ticked(of(key)) ? 'tick' : 'none'} ${KEPT.test(of(key).textContent) ? 'kept' : 'quiet'}`).join(', ');
+        const want = `${firstSaved ? 'tick quiet' : 'none kept'}, none kept`;
+        check('...each says of its own rating whether it waits', looks() === want, looks());
+        // Scrolled away and back: mounted again from nothing.
+        const cards = p.g.useStore.getState().feedCards;
+        p.g.act(() => p.g.useStore.setState({ feedCards: [] }));
+        p.g.act(() => p.g.useStore.setState({ feedCards: cards }));
+        await p.wait();
+        check('...and so when it is scrolled back to', looks() === want, looks());
         says = 404;
         await p.comeBack(800);
         if (firstSaved) check('the copy\'s rating is refused: the copy is open again, and the card above keeps its own, and its tick', state() === `${both} / ${FCARD.key} / 1 / 1` && ticked(of(FCARD.key)), state());
         else check('both are refused: the card is open again, its copy is gone and neither is counted', state() === `${FCARD.key} /  / 0 / 0` && !ticked(of(FCARD.key)), state());
         p.close();
     }
+}
+{
+    // The header counts a rating from the moment it is given. The computer does
+    // not until it has it, and its word on the count comes in between.
+    const counts = (n, cards) => ({ itemsDoneToday: n, cardsReviewedToday: cards, newCardsIntroducedToday: 0 });
+    const shown = (p) => { const st = p.g.useStore.getState().feedHeader.stats; return `${st.itemsDoneToday} ${st.cardsReviewedToday}`; };
+    let has = counts(0, 0);
+    const p = page({ routes: {
+        [CONSUME]: () => { has = counts(has.itemsDoneToday + 1, has.cardsReviewedToday); return json({ ok: true, stats: has }); },
+        '/api/ai/flashcards/9': () => { has = counts(has.itemsDoneToday + 1, has.cardsReviewedToday + 1); return json(FC); },
+        '/api/feed': () => json({ date: '2026-12-02', header: { date: '2026-12-02', stats: has }, items: [QCARD, FCARD], exhausted: true }),
+    } });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    const q = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    await p.wait();
+    await p.goAway();
+    await p.click(p.buttons(q.host, '4')[0]);
+    await p.wait();
+    const rate = async () => { if (!ratingButtons(c.host).some(b => b.tabIndex === 0)) await p.click(c.host.querySelector('[data-card-plate]')); await p.wait(); await p.click(ratingButtons(c.host)[2]); await p.wait(200); };
+    await rate();
+    check('fixture: a question and a card answered with the computer gone, the card counted', p.kept().length === 2 && shown(p) === '1 1', `${p.kept().length} kept, ${shown(p)}`);
+    await p.comeBack(600);
+    check('both arrive, the question first: the card is still counted', p.kept().length === 0 && shown(p) === '2 1', shown(p));
+
+    // The computer is there and cannot write a rating just now.
+    p.net.routes['/api/ai/flashcards/9'] = (_, body) => (body.undo_answer ? json(FC) : json({ error: 'busy' }, 500));
+    await p.click(p.buttons(c.host, 'Undo')[0]);
+    await p.wait(200);
+    has = counts(1, 0);
+    check('fixture: taken back, it is counted no more', shown(p) === '1 0', shown(p));
+    await rate();
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    check('a stream loaded while a rating waits counts it', p.kept().length === 1 && shown(p) === '2 1', `${p.kept().length} kept, ${shown(p)}`);
+    await p.click(p.buttons(c.host, 'Undo')[0]);
+    await p.wait(200);
+    check('...and taken back, the count is the computer\'s own', shown(p) === '1 0', shown(p));
+    p.close();
 }
 {
     // A rating that waits is taken back, and the computer is slow to say so: it
@@ -912,6 +987,45 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
         check('...and says it again of one that waits after that', RATINGS_SAVED.test(words()), words().slice(-200));
         p.close();
     }
+}
+for (const [view, surface, whole] of [['full-screen', 'GlobalFlashcardReview', 'You reviewed 1 flashcard'], ['topic', 'FlashcardView', 'You reviewed 1 flashcard']]) {
+    // Two cards rated with the computer gone. One was reported there meanwhile,
+    // so its rating is refused: the card is not deleted, and was not reviewed.
+    const two = [9, 10].map(id => ({ ...FC, id, front: `card ${id}` }));
+    const p = page({ routes: Object.fromEntries(two.map(card => [`/api/ai/flashcards/${card.id}`, () => (card.id === 9 ? json({ error: 'This card is reported.', conflict: 'reported' }, 409) : json(card))])) });
+    p.mount(p.h(p.g.M[surface], { fetchCards: async () => two, flashcards: two, onClose() { }, onDelete() { } }));
+    await p.wait(300);
+    const body = p.w.document.body, words = () => body.textContent;
+    await p.goAway();
+    for (let i = 0; i < 2; i++) { await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); }
+    check(`fixture: ${view} review, both cards rated and both ratings wait`, p.kept().length === 2 && /Session complete/.test(words()) && !words().includes(whole), `${p.kept().length} kept; ${words().slice(-200)}`);
+    await p.comeBack(600);
+    check('...one is refused, of a card that is reported: it is not among the reviewed', p.toasts().some(m => /failed to save/i.test(m)) && words().includes(whole), `${p.toasts().join(' | ')}; ${words().slice(-200)}`);
+    p.close();
+}
+{
+    // A topic's cards practised with the computer gone, and practised again. The
+    // list cannot be read in between: it is the one this device has rated.
+    const FCS = [{ ...FC, front: 'card 9' }];
+    const p = page({ routes: { '/api/ai/flashcards/5': () => json(FCS), '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/9': () => json(FC) } });
+    const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+    await p.wait(300);
+    const start = () => p.click(p.buttons(m.host, 'Practise all')[0]);
+    await p.goAway();
+    await start();
+    await p.click(p.buttons(m.host, 'Reveal answer')[0]);
+    await p.wait();
+    await p.click(ratingButtons(m.host)[2]);
+    await p.wait(200);
+    check('fixture: a topic\'s card practised with the computer gone', p.kept().length === 1 && /Session complete/.test(m.host.textContent), `${p.kept().length} kept; ${m.host.textContent.slice(-200)}`);
+    await p.click(p.buttons(m.host, 'Done')[0]);
+    await p.wait(300);
+    await start();
+    await p.click(p.buttons(m.host, 'Reveal answer')[0]);
+    await p.wait();
+    const offered = ratingButtons(m.host).map(b => b.textContent).join(' | ');
+    check('...practised again, it is a card rated a moment ago: not due, so to know it writes nothing', ratingButtons(m.host).length === 2 && /Knew it/.test(offered), offered);
+    p.close();
 }
 for (const [view, surface, again] of [['full-screen', 'GlobalFlashcardReview', 'Review again'], ['topic', 'FlashcardView', 'Study again']]) {
     // Another round after the last screen. What it says is about its own
@@ -1131,6 +1245,33 @@ async function playRound(p, host) {
     check('a round whose save was lost in a blip is sent again at once, with the same id',
         posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && p.kept().length === 0,
         `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${p.kept().length} kept`);
+    p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- each kind of answer says which topic its number stood for ---');
+{
+    // Only the reply that brought the stream says it (`topics`): a number alone
+    // can stand for another topic once an older copy of the library is put back.
+    const asking = { ...LCARD, preQuestions: [{ feedItemId: 21, question: MCQ(1) }] };
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD, asking], exhausted: true, topics: { [SPEC.nodeId]: 'topic-5' } }) } });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    await p.goAway();
+    const question = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(question.host, '4')[0]);
+    await p.wait(300);
+    const part = p.mount(p.h(feedCard(p, p.g.M.LessonCard, asking)));
+    await p.wait();
+    await p.click(p.buttons(part.host, 'Skip to the part')[0]);
+    await p.wait(300);
+    const drill = p.mount(p.h(p.g.M.DrillModal, { spec: SPEC, onClose() { } }));
+    await p.wait();
+    await playRound(p, drill.host);
+    const named = (kind) => p.kept().filter(a => a.kind === kind).map(a => a.node);
+    for (const [kind, what] of [['feed', 'a question of the stream'], ['pre-questions', 'the opening questions of a part'], ['drill', 'a drill round']])
+        check(`${what}: kept with the topic's own name`, JSON.stringify(named(kind)) === '[[5,"topic-5"]]', `${JSON.stringify(named(kind))} of ${p.kept().map(a => a.kind).join(' ')}`);
     p.close();
 }
 
