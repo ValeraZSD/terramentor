@@ -21,7 +21,7 @@ const TONE: Record<ChipTone, string> = {
         'can-hover:hover:brightness-95 dark:can-hover:hover:brightness-125',
     red: 'bg-danger-soft border-danger-line text-danger ' +
         'can-hover:hover:brightness-95 dark:can-hover:hover:brightness-125',
-    accent: 'bg-accent/10 border-accent/25 dark:border-accent/50 text-accent-fg can-hover:hover:bg-accent/15',
+    accent: 'bg-accent/10 border-accent-fg/25 text-accent-fg can-hover:hover:bg-accent/15',
 };
 
 interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'className'> {

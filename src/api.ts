@@ -304,7 +304,7 @@ const PLANNED_BY = ['status', 'is_note', 'estimated_weight', 'position', 'parent
 
 /** After a successful write: tell who counts what is due if it can have moved. */
 function noteDueWrite(url: string, method?: string) {
-    if (method && DUE_WRITE.test(`${method.toUpperCase()} ${url}`)) dueChanged('plan');
+    if (method && DUE_WRITE.test(`${method} ${url}`)) dueChanged('plan');
 }
 
 /** What the server says after a study-clock flush (server/studyTime.js). */
