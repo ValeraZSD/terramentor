@@ -39,6 +39,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectAppKeys } from './lib/i18nKeys.mjs';
+import { SETTINGS_INDEX } from '../server/settingsIndex.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
@@ -709,6 +710,9 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     const KEPT = new Map([
         ['{{value}} chars', 'the length of a file the learner added, and how far a running job is, after its step on its row in the task bar'],
     ]);
+    // What a person may TYPE to find a setting (the `words` lists only): one of
+    // these phrases is shown only under a result it was typed for.
+    const typed = new Set(SETTINGS_INDEX.map((e) => e.words).filter(Boolean));
     // A connection test's answer, shown in Settings under the address it tried.
     const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);
     const name = (f) => relative(root, f).replace(/\\/g, '/');
@@ -716,7 +720,7 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     let read = 0;
     for (const [key, { files: users }] of collectAppKeys(root)) {
         const seen = [...users].map(name).filter(f => !TECHNICAL.some(re => re.test(f)));
-        if (!seen.length || KEPT.has(key) || connectionTest(key)) continue;
+        if (!seen.length || KEPT.has(key) || typed.has(key) || connectionTest(key)) continue;
         read++;
         const word = key.replace(/\{\{[^}]*\}\}/g, '').match(WORKINGS)?.[0];
         if (word) worded.push(`${seen[0]}  "${word}" in ${JSON.stringify(key.slice(0, 90))}`);
