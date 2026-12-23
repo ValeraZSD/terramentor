@@ -229,8 +229,8 @@ serveIsolated(async ({ marker, fail, sleepMs }) => {
 
     // Runs queued behind a hook that stopped answering are turned away at
     // once after the first one's wait: about one wait for all, not one each.
-    // The ceiling sits far from both, 4.5 s and 12 s, so a machine that
-    // stalls for seconds is not read as a wait each.
+    // One wait for all takes about 4.5 s, one each 12 s; the 10 s ceiling
+    // leaves room for a machine that stalls.
     released.length = 0;
     const lates = [];
     globalThis.__slot = () => new Promise((r) => { lates.push(r); });
