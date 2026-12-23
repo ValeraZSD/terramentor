@@ -110,7 +110,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                             : a.tool === 'list_documents' ? tr("{{documents}} documents", { count: a.count, documents: num(a.count) })
                                 : a.tool === 'past_mistakes' ? tr("{{answers}} wrong answers", { count: a.count, answers: num(a.count) })
                                 : a.tool === 'find_photos' ? photosFound(a.count)
-                                : a.tool === 'mark_photo' ? partsMarked(a.count)
+                                : a.tool === 'mark_photo' ? (/[;\uff1b\n]/.test(a.arg) ? partsMarked(a.count) : '')
                                 : `${a.count} ${a.count === 1 ? tr("result") : tr("results")}`;
                 // The mark sits INSIDE the text, after its last word: a mark
                 // beside a wrapped text box lands at the panel's far edge,

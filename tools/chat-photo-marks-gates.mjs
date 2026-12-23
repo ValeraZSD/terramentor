@@ -70,7 +70,7 @@ const stub = createServer((req, res) => {
         requests.push(body);
         const kind = kindOf(body);
         if (kind !== 'chat') {
-            if (script.lookStatus) return json(script.lookStatus, { error: { message: 'The model is gone.' } });
+            if (script.lookStatus) return json(script.lookStatus, { error: { message: script.lookError || 'The model is gone.' } });
             const parts = [...promptOf(body).matchAll(/^(\d)\. /gm)].map(m => Number(m[1]));
             const reply = kind === 'place' ? script.place(parts)
                 : { code: script.code, ...(script.check ? script.check(parts) : { marks: parts.map(mark => ({ mark, ok: true })) }) };
@@ -275,6 +275,14 @@ script.answer = 'I cannot.';
 script.lookStatus = 500;
 r = await ask('Mark the crest.', { nodeId: topic });
 ok('a look that fails marks nothing and says it failed', r.photos.length === 0 && /gave no usable answer/i.test(r.told) && /no other cause/i.test(r.told) && r.answer?.content === 'I cannot.', r.told);
+script.lookStatus = 400;
+script.lookError = 'image exceeds the maximum size';
+r = await ask('Mark the crest.', { nodeId: topic });
+ok('a picture refused for its size is not called a model that cannot see', /gave no usable answer/i.test(r.told) && !/cannot see pictures/i.test(r.told), r.told);
+script.lookError = 'image input is not supported';
+r = await ask('Mark the crest.', { nodeId: topic });
+ok('one refused because it is a picture is', /cannot see pictures/i.test(r.told), r.told);
+script.lookError = null;
 script.lookStatus = 0;
 script.place = () => 'I see a bird.';
 r = await ask('Mark the crest.', { nodeId: topic });
@@ -341,6 +349,9 @@ else {
     const small = at({ subject: SMALL, marks: [box(1, 450, 450, 500, 500)] }, ['bill']);
     const tail = small.marks[0]?.at || [0.5, 0.5];
     ok('a part of a small subject is pointed at from outside it', small.marks[0]?.kind === 'arrow' && !(tail[0] > 0.4 && tail[0] < 0.6 && tail[1] > 0.4 && tail[1] < 0.6), JSON.stringify(small));
+    // A bird facing left: its eye stands a little under the crown, behind the bill.
+    const eye = at({ subject: SMALL, marks: [{ part: 1, found: true, kind: 'arrow', x: 450, y: 420, from: 'left' }] }, ['eye']);
+    ok('its arrow comes the shortest way over the subject, not across the bill', eye.marks[0]?.at[1] < 0.4, JSON.stringify(eye));
     const whole = at({ subject: SMALL, marks: [box(1, 395, 395, 605, 605)] }, ['the bird']);
     ok('the small subject itself is outlined when it is what was asked for', whole.marks[0]?.kind === 'box', JSON.stringify(whole));
     const crossed = at({ subject: SUBJECT, marks: [box(1, 200, 200, 500, 500), box(2, 400, 400, 700, 700)] }, ['wing', 'back']);
@@ -360,6 +371,10 @@ else {
 
 // ---- 7. the screen -----------------------------------------------------------------
 {
+    const five = [1, 2, 3, 4, 5].map(n => ({ title: `p${n}`, ...(n === 5 && { asked: true, photoMarks: [{ kind: 'box', at: [0.1, 0.1, 0.3, 0.3], label: 'bill' }] }) }));
+    let id = 0;
+    const shown = chatPhotos.placeChatPhotos([1, 2, 3, 4, 5].map(n => `[[photo:${n}]]`).join('\n\n'), five, { uuid: () => `0000000${++id}-0000-4000-8000-000000000000` }).placed.map(p => p.title);
+    ok('a marked photo written past the limit keeps its place', shown.length === 4 && shown.includes('p5'), JSON.stringify(shown));
     const { photoName } = chatPhotos;
     const line = 'Chaffinch — Look for the bright red breast and face in males, with grey wings and two bars';
     ok('a name copied with its whole caption keeps the name', photoName(`|${line}`) === 'Chaffinch', photoName(`|${line}`));
@@ -394,6 +409,7 @@ try {
     ok('marks are drawn by the lesson\'s drawing and named for a screen reader', /data-photo-marks/.test(html) && !/data-marked-box/.test(html) && /alt="[^"]*wing bar[^"]*"/.test(html), html);
     const rowOf = (count) => renderToStaticMarkup(React.createElement(client.AiActions, { actions: [{ tool: 'mark_photo', arg: '1 | wing bar', label: 'wing bar', state: 'done', count }] }));
     ok('the lookup row is in words, not the tool\'s name', /wing bar/.test(rowOf(1)) && !/mark_photo|1 \|/.test(rowOf(1)), rowOf(1));
+    ok('one part marked is no count: the photo below shows it', !/1 marked/.test(rowOf(1)), rowOf(1));
     ok('one that marked nothing says so', /not marked/i.test(rowOf(0)), rowOf(0));
     ok('and the reasoning panel\'s header is in words too', !/mark_photo/.test(client.describeLookups([{ tool: 'mark_photo', arg: 'x', state: 'done' }], (k) => k).join('')));
 } catch (e) { ok('the client half builds', false, e.message); }

@@ -212,7 +212,7 @@ export function photosGuide({ kept = [], tool = false, web = false, mark = false
             : 'find_photos finds the photos the learner\'s courses keep. Web search is off, so no archive on the internet is searched.');
     }
     lines.push(`${PLACE_RULE} Only a number from this turn's list, only a photo that shows what the learner asked about, at most ${PHOTOS_PER_ANSWER} in one answer. Never describe the details of a photo you were not shown as if you had seen them; when no photo shows the thing, say so.`);
-    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo and show that photo: an answer in words alone does not show them. Call it also when you doubt the part is on the photo: when the part is not there, the look reports that. For any other question, no marks.');
+    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo before you answer, whatever the photo is said to show, and show that photo: an answer in words alone does not show them. When the part is not there, the look reports that. For any other question, no marks.');
     return lines.join('\n');
 }
 
@@ -491,7 +491,7 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, pending 
         async run(raw) {
             const at = String(raw).indexOf('|');
             const named = askedParts(at < 0 ? '' : String(raw).slice(at + 1));
-            const tooLong = (at < 0 ? '' : String(raw).slice(at + 1)).split(/[;\n]/).filter(w => w.trim() && !askedParts(w).length);
+            const tooLong = (at < 0 ? '' : String(raw).slice(at + 1)).split(/[;\uff1b\n]/).filter(w => w.trim() && !askedParts(w).length);
             if (!named.length) return nothing(`Nothing was marked: the call named no part, or none short enough for a label. Name each part in one to four words, after the photo. ${NOT_MARKED}`);
             const e = photoNamed(at < 0 ? '' : String(raw).slice(0, at));
             if (!e) return nothing(`Nothing was marked: there is no such photo in reach. ${inReach() ? `These are: ${inReach()}.` : 'There is none yet: find_photos may find one.'} ${NOT_MARKED}`, named.join(', '));
@@ -528,10 +528,10 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, pending 
             e.photoMarks = [...kept, ...fresh];
             const names = (l) => l.map(quoted).join(', ');
             const lines = [];
-            if (fresh.length) lines.push(`Marked on Photo ${e.n}: ${names(fresh.map(m => m.label))}. Show it with [[photo:${e.n}|name]] on a line of its own, the name what the photo shows in two to eight words; the app draws the marks with their labels. Write no numbers for a box${e.kind === 'sent' ? ' and no [[img:…]] marker for this picture' : ''}.`);
+            if (fresh.length) lines.push(`Marked on Photo ${e.n}: ${names(fresh.map(m => m.label))}. Show it with [[photo:${e.n}|name]] on a line of its own, the name what the photo shows in two to eight words; the app draws the marks with their labels. The photo is the answer: add one short sentence at most, and no colour or shape the learner could find different on the photo. Write no numbers for a box${e.kind === 'sent' ? ' and no [[img:…]] marker for this picture' : ''}.`);
             if (result.missing.length) lines.push(`Not found on the photo: ${names(result.missing)}.`);
             if (result.unsure.length) lines.push(`Left out, because it could not be confirmed: ${names(result.unsure)}.`);
-            if (result.missing.length || result.unsure.length) lines.push(`Say so plainly for ${result.missing.length + result.unsure.length === 1 ? 'that part' : 'those parts'}: you could not point it out on this photo. ${NOT_MARKED}`);
+            if (result.missing.length || result.unsure.length) lines.push(`Say so plainly for ${result.missing.length + result.unsure.length === 1 ? 'that part' : 'those parts'}: you do not see it on this photo, in one short sentence. Call it "this photo", never by a number, and list no photos.${fresh.length ? '' : ` Show it with [[photo:${e.n}|name]] on a line of its own, so the learner sees which photo was looked at.`} ${NOT_MARKED}`);
             if (more.length) lines.push(`At most ${MAX_MARKS} parts are marked on a photo in one answer, so these are not marked: ${names(more)}. Say so, and that the learner can ask for them next.`);
             if (tooLong.length) lines.push(`Not looked for, because the name is too long for a label: ${names(tooLong)}. Ask again with one to four words for it.`);
             return { context: lines.join('\n'), count: fresh.length, summary: fresh.length ? `${fresh.length} marked` : 'not marked', label };
@@ -846,9 +846,13 @@ export function placeChatPhotos(text, list = [], { uuid = randomUUID } = {}) {
     const used = new Set();
     // Decided once, in order, for every numbered marker: its id or nothing.
     const ids = [];
-    for (const m of src.replace(COPIED, '').matchAll(NUMBERED)) {
+    const numbered = [...src.replace(COPIED, '').matchAll(NUMBERED)];
+    // A photo marked on request keeps a place wherever the answer writes it: it was told of the marks.
+    const promised = new Set(numbered.map(m => list[Number(m[1]) - 1]).filter(e => e?.asked && e.photoMarks?.length));
+    for (const m of numbered) {
         const e = list[Number(m[1]) - 1];
-        if (!e || used.has(e) || placed.length >= PHOTOS_PER_ANSWER) { ids.push(null); continue; }
+        promised.delete(e);
+        if (!e || used.has(e) || placed.length + promised.size >= PHOTOS_PER_ANSWER) { ids.push(null); continue; }
         used.add(e);
         const id = uuid();
         // Boxes only from a model that saw the photo: another's are guesses.

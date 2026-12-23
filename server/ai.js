@@ -1381,12 +1381,15 @@ function tellUsage(onUsage, usage, settings) {
  *  None left throws an error marked `noSight`. */
 const SEEN_AS = { listed: ['yes', 'listed'], maybe: ['yes', 'listed', 'maybe'] };
 async function seeingOnly(chain, accept = ['yes'], signal = null) {
+    // Where a model of unknown sight may be asked, one whose probe failed is of
+    // unknown sight: the call then fails in its own words, not as "cannot see".
+    const unknown = accept.includes('maybe') ? 'maybe' : 'no';
     const places = [];
     for (let i = 0; i < chain.length; i++) {
         // A stopped run asks no further model what it sees.
         signal?.throwIfAborted();
         const s = chain[i];
-        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal }).catch(() => 'no'))) places.push(i);
+        if (s.enabled && s.model && accept.includes(await visionAvailability(s.model, s, { signal, unknown }).catch(() => 'no'))) places.push(i);
     }
     signal?.throwIfAborted();
     if (!places.length) throw Object.assign(new Error('No model in the vision list is known to see pictures'), { noSight: true });

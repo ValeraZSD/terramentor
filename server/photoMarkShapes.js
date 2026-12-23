@@ -462,7 +462,9 @@ export function askedMarks(reply, parts, { width = null, height = null } = {}) {
     const marks = [];
     for (const { label, tip, from, kind, at } of placed) {
         const point = tip.map(round);
-        const tail = at ? null : arrowTail(point, aspect, { middle, around: inner, from });
+        // Over a small subject the shortest way is measured, so it goes before the
+        // side the model names: from a bird's front, an arrow to its eye hides the bill.
+        const tail = at ? null : arrowTail(point, aspect, { middle, around: inner, from: inner ? null : from });
         if (at) marks.push({ kind, at, label });
         else if (tail) marks.push({ kind, at: [...tail, ...point], label });
         else missing.push(label);

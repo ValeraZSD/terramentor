@@ -50,7 +50,7 @@ export const SHOWN_EDGE = 1600;
  *  hundreds of megabytes before anything could shrink them. */
 const MAX_SIDE = 16384;
 const MAX_PIXELS = 50_000_000;
-/** How long the look at an asked part may take: a local model on a busy
+/** How long each look at an asked part may take: a local model on a busy
  *  computer needs over a minute and a half, and the learner is waiting for it. */
 const ASKED_LOOK_MS = 180_000;
 /** The photo formats both looks are sent; any other file is left unmarked for good. */
@@ -223,11 +223,11 @@ const readBack = (said, code) => {
 /** Which of `marks` the second look passes, as booleans in their order; `{ ok, by }`. Throws when the call fails.
  *  `code`: the number drawn under the photo; a look that does not read it back
  *  saw no picture (`BlindReply`). */
-async function checkMarks(marked, row, marks, signal, wanted, { code = null } = {}) {
+async function checkMarks(marked, row, marks, signal, wanted, { code = null, timeout = 90_000 } = {}) {
     const answered = {};
     const listed = marks.map((m, i) => ({ colour: MARK_COLOURS[i % MARK_COLOURS.length][1], shape: SHAPE_WORD[m.kind], label: m.label }));
     const prompt = AI_PROMPTS.photo_mark_check(row.subject, listed, { code: !!code });
-    const text = await transcribeImageToText(marked, { prompt, mime: 'image/jpeg', timeout: 90_000, signal, wanted, answered, seenOnly: code ? 'maybe' : 'listed', callId: 'photos.mark_check' });
+    const text = await transcribeImageToText(marked, { prompt, mime: 'image/jpeg', timeout, signal, wanted, answered, seenOnly: code ? 'maybe' : 'listed', callId: 'photos.mark_check' });
     const list = markList(text);
     if (code && !readBack(parseObjectOrNull(text, 'marks')?.code, code)) throw new BlindReply('the reply did not read the number on the picture');
     const verdicts = new Map();
@@ -287,9 +287,15 @@ export async function markPhoto(row, { lang = null, signal, live = null } = {}) 
     }
 }
 
-/** True when an endpoint refused the call because it carried a picture, in its own words (ours say "vision" of any). */
-const tookNoPicture = (err) => [400, 404, 415, 422, 500].includes(Number(err?.httpStatus))
-    && /image|vision|multi-?modal|mmproj|picture/i.test(String(err?.responseBody || ''));
+/** True when an endpoint refused the call because it carried a picture, in its
+ *  own words (ours say "vision" of any). A picture refused for its size or its
+ *  format was refused by a model that sees. */
+const tookNoPicture = (err) => {
+    const said = String(err?.responseBody || '');
+    return [400, 404, 415, 422, 500].includes(Number(err?.httpStatus))
+        && /image|vision|multi-?modal|mmproj|picture/i.test(said)
+        && !/exceed|too (?:large|big|many)|size|dimension|format|decod|corrupt|download/i.test(said);
+};
 
 /**
  * Mark the parts a learner asked for on one photo: place, draw, check, as
@@ -322,7 +328,7 @@ export async function markAsked({ buf: file, subject = '' }, parts, { signal } =
         const { marks, missing } = askedMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject }, parts, { width: img.width, height: img.height });
         const placed = parse(aiProvenance({ job: 'vision', answered }));
         if (!marks.length && !code) return { marks, missing, unsure: [], by: { placed, checked: null } };
-        const check = await checkMarks(await drawMarked(buf, marks, { code }), { subject }, marks, signal, null, { code });
+        const check = await checkMarks(await drawMarked(buf, marks, { code }), { subject }, marks, signal, null, { code, timeout: ASKED_LOOK_MS });
         return {
             marks: marks.filter((_, i) => check.ok[i]), missing,
             unsure: marks.filter((_, i) => !check.ok[i]).map(m => m.label),
