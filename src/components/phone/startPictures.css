@@ -92,35 +92,59 @@
   75% { transform: none; }
 }
 
-/* History: the sun runs back and the lost stones rise into place; the temple stands
-   whole; then the sun runs on, and they fall. */
-.sp-sun { transform-origin: 70px 160px; }
-.playing .sp-sun { animation: sp-sun 3.6s both; }
-.playing .sp-stone { animation: sp-stone 3.4s both; }
+/* History: the sun sets on the ruin, and overnight the temple is built; it stands whole
+   in the morning sun, and falls before the sun is back in its place. Sun and moon only
+   ever go one way, up on the left and down on the right. */
+.sp-sun, .sp-moon { transform-origin: 70px 160px; }
+.sp-sky { fill: none; }
+.sp-night { opacity: 0; }
+.playing .sp-sky { animation: sp-sky 4.8s linear both; }
+.playing .sp-night { animation: sp-night 4.8s linear both; }
+.playing .sp-moon { animation: sp-moon 4.8s linear both; }
+.playing .sp-sun { animation: sp-sun 4.8s both; }
+.playing .sp-stone { animation: sp-stone 4.3s both; }
 .sp-stone { transform-box: fill-box; transform-origin: center; }
 .sp-seat { opacity: 0; }
-.playing .sp-seat { animation: sp-seat 3.4s 0.34s linear both; }
+.playing .sp-seat { animation: sp-seat 4.3s 0.4s linear both; }
 .sp-dust { opacity: 0; transform-box: fill-box; transform-origin: center; }
 .playing .sp-dust { animation: sp-dust 0.65s ease-out both; }
 @keyframes sp-sun {
-  0% { transform: none; animation-timing-function: cubic-bezier(0.45, 0, 0.35, 1); }
-  42% { transform: rotate(-360deg); }
-  62% { transform: rotate(-360deg); animation-timing-function: cubic-bezier(0.45, 0, 0.35, 1); }
-  100% { transform: none; }
+  0% { transform: none; animation-timing-function: cubic-bezier(0.4, 0, 0.8, 0.8); }
+  14% { transform: rotate(22deg); animation-timing-function: linear; }
+  44% { transform: rotate(302deg); animation-timing-function: cubic-bezier(0.2, 0.4, 0.4, 1); }
+  82%, 100% { transform: rotate(360deg); }
+}
+@keyframes sp-moon {
+  0%, 13% { transform: rotate(-40deg); }
+  47%, 100% { transform: rotate(40deg); }
+}
+@keyframes sp-sky {
+  0%, 2% { fill: #FEF3C7; }
+  8% { fill: #FDBA74; }
+  13% { fill: #A8517A; }
+  19%, 38% { fill: #1E1B4B; }
+  43% { fill: #A8517A; }
+  48% { fill: #FDBA74; }
+  58%, 100% { fill: #FEF3C7; }
+}
+@keyframes sp-night {
+  0%, 11% { opacity: 0; }
+  19%, 39% { opacity: 1; }
+  46%, 100% { opacity: 0; }
 }
 @keyframes sp-stone {
-  0% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
-  6% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1); }
-  32% { opacity: 1; transform: none; }
-  69% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.6); }
-  85% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
-  91% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  0%, 11% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  15% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); animation-timing-function: cubic-bezier(0.5, 0, 0.2, 1); }
+  34% { opacity: 1; transform: none; }
+  77% { opacity: 1; transform: none; animation-timing-function: cubic-bezier(0.55, 0, 0.9, 0.6); }
+  87% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  93% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
   100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
 }
 @keyframes sp-seat {
-  0%, 31% { opacity: 0; }
-  34%, 68% { opacity: 1; }
-  70%, 100% { opacity: 0; }
+  0%, 32% { opacity: 0; }
+  34%, 77% { opacity: 1; }
+  78%, 100% { opacity: 0; }
 }
 @keyframes sp-dust {
   0% { opacity: 0; transform: scale(0.3); }

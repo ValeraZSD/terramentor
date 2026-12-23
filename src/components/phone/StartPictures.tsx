@@ -70,9 +70,14 @@ const STONES = [
 /** A temple in ruins. */
 const past: Picture = {
     ground: '#FEF3C7',
-    ms: 3900,
+    ms: 4900,
     art: (
         <>
+            <rect width={SIDE} height={SIDE} className="sp-sky" />
+            <g fill="#fff" className="sp-night">
+                {[[9, 52, 1.9], [34, 4, 1.4], [97, 3.5, 1.5], [131, 54, 1.9], [122, 70, 1.3], [6, 80, 1.4], [134, 86, 1.5]].map(([x, y, r]) => <circle key={x} cx={x} cy={y} r={r} />)}
+                <path d="M74 8 a10 10 0 1 0 7 16 a8.5 8.5 0 0 1 -7 -16Z" className="sp-moon" />
+            </g>
             <circle cx="112" cy="32" r="12" fill="#F59E0B" className="sp-sun" />
             <path d="M16 50 L70 20 L81 26 L77 33 L86 38 L83 45 L89 50Z" fill="#92400E" />
             <path d="M42 45 L70 30 L73 31.7 L70 37 L78 42 L77 45Z" fill="#FDE68A" />
@@ -90,13 +95,13 @@ const past: Picture = {
             <path d="M20 103 h100 v8 h-100z M12 112 h116 v9 h-116z" fill="#92400E" />
         </>
     ),
-    // Time runs back: the stones rise from the ground and the temple stands whole. Then it runs on.
+    // The stones, built up overnight; the temple stands whole in the morning sun, and falls by day.
     extra: (
         <>
-            {STONES.map(({ art, ...stone }, i) => <g key={i} className="sp-stone" style={{ ...stone, ...after(i * 170) } as CSSProperties}>{art}</g>)}
+            {STONES.map(({ art, ...stone }, i) => <g key={i} className="sp-stone" style={{ ...stone, ...after(i * 200) } as CSSProperties}>{art}</g>)}
             {/* Seated, the roof shows no break. */}
             <path d="M72.5 31.4 L98 45 H76.5 L77.5 42.2 L69.5 37.2Z" fill="#FDE68A" className="sp-seat" />
-            <g fill="#D6B47A">{[[116, 0], [46, 170], [88, 340]].map(([x, late]) => <circle key={x} cx={x} cy="131" r="9" className="sp-dust" style={after(2880 + late)} />)}</g>
+            <g fill="#D6B47A">{[[116, 0], [46, 200], [88, 400]].map(([x, late]) => <circle key={x} cx={x} cy="131" r="9" className="sp-dust" style={after(3730 + late)} />)}</g>
         </>
     ),
 };
