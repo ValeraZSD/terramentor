@@ -172,7 +172,7 @@ takes no share.
   head start: a short review, then its mastery check.
 - **Move the date**: only for a date you set yourself.
 
-Tick **Exam date, cannot move** for a date that is not yours to change. The app then never offers
+Tick **Exam date, cannot move** for a date that is not yours to change, and save. The app then never offers
 to move it, the date is locked, and there is no **Remove schedule**. Take the tick off to change the
 date; **Remove schedule** is back once you save.
 
