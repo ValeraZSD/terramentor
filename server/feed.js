@@ -18,7 +18,7 @@ import { getNodeMasteryDetail, checkMasteryEligibility, updateMasteryFromAttempt
 import { OPEN_LEAF, OPEN_WORK_LEAF, WORK_LEAF, LEAF_NODE, ACTIVE_PROJECT_JOIN, WAITING_CONTAINER } from './today.js';
 import { hasPhaseSql } from './creationState.js';
 import { sanitizeQuestionMedia } from './agentic.js';
-import { normalizeQuestionFormat } from './answerFormats.js';
+import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
@@ -33,6 +33,7 @@ import { measureAnswer } from './answerMeasures.js';
 import { getGateConfig } from './settingsStore.js';
 import { preQuestionsFor } from './lessonPrompts.js';
 import { lookBackOffer } from './lookBack.js';
+import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, REASK_PER_PAGE } from './reask.js';
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
@@ -484,18 +485,17 @@ export function getFocusForNode(nodeId, { maxTotal } = {}) {
  * the topic BEFORE its parts are read, so the composed numbers go stale.
  */
 export function checkpointFacts(nodeId, gate) {
-    const qRows = db.prepare(`
-        SELECT result FROM feed_items WHERE node_id = ? AND kind = 'question' AND status = 'consumed'
-    `).all(nodeId);
-    let feedCorrect = 0, feedTotal = 0;
-    for (const r of qRows) {
-        const res = parseJsonText(r.result);
+    // A second go (server/reask.js) counts beside the topic's own questions,
+    // never alone: a finished topic's are swept, and "1/1" would be all it says.
+    const answered = db.prepare(`
+        SELECT kind, result FROM feed_items WHERE node_id = ? AND kind IN ('question', 'reask') AND status = 'consumed'
+    `).all(nodeId)
+        .map(r => ({ kind: r.kind, res: parseJsonText(r.result) }))
         // A question the learner reported counts neither way (server/itemReports.js).
-        if (res && typeof res.correct === 'boolean' && !res.reported) {
-            feedTotal++;
-            if (res.correct) feedCorrect++;
-        }
-    }
+        .filter(({ res }) => res && typeof res.correct === 'boolean' && !res.reported);
+    const counted = answered.some(r => r.kind === 'question') ? answered : [];
+    const feedTotal = counted.length;
+    const feedCorrect = counted.filter(r => r.res.correct).length;
     let masteryScore = 0;
     let eligible = false;
     let borrowedEstimate = false;
@@ -506,6 +506,8 @@ export function checkpointFacts(nodeId, gate) {
     let practiceCeiling = 0;
     let practiceRight = 0;
     let practiceTotal = 0;
+    let evidenceCount = 0;
+    let checkFailed = false;
     try {
         const detail = getNodeMasteryDetail(nodeId);
         masteryScore = detail?.mastery_score || 0;
@@ -522,12 +524,16 @@ export function checkpointFacts(nodeId, gate) {
         // The number shown is the one the gate counts, so '99%' never sits
         // beside 'not finished'.
         gateScore = el.gate_score ?? masteryScore;
-        // What the card prints: the gate's number, raised by right practice
-        // answers up to a ceiling under the line (its refusal quotes it too).
+        // What a learner is shown (the refusal quotes it): the gate's number, raised by right practice
+        // answers up to a ceiling under the line.
         shownScore = el.shown_score ?? gateScore;
         practiceCeiling = el.practice_ceiling ?? 0;
         practiceRight = el.practice_right ?? 0;
         practiceTotal = el.practice_total ?? 0;
+        // How many rows the evidence view would list: the card opens it only
+        // when there is something in it.
+        evidenceCount = el.evidence_count ?? 0;
+        checkFailed = !!el.check_failed;
         if (borrowedEstimate) {
             borrowedFrom = (detail?.placement_prior ?? 0) > (detail?.transferred_prior ?? 0) ? 'placement' : 'transfer';
         }
@@ -538,7 +544,7 @@ export function checkpointFacts(nodeId, gate) {
     const nodeStatus = db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status || 'not_started';
     // The mode as it is NOW: a card composed before the setting changed would
     // otherwise keep offering the old mode's ways out.
-    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, nodeStatus, gateMode: gate.mode };
+    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, evidenceCount, checkFailed, nodeStatus, gateMode: gate.mode };
 }
 
 function cardBase(f) {
@@ -1375,6 +1381,40 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     };
 
     const items = [];
+    // Second goes at questions missed in the feed (server/reask.js), each in its
+    // course's block among the other cards: never close under its miss, at most
+    // REASK_PER_PAGE a page, REASK_GAP cards apart. A finished topic's own page
+    // shows its lesson only.
+    const reasksBy = new Map();
+    try {
+        const nodeIds = scoped ? focus.filter(f => !f.closed).map(f => f.nodeId) : null;
+        for (const miss of dueReasks({ nodeIds, projectId: projectScope, now })) {
+            if (excluded(`reask-${miss.row.id}`)) continue;
+            if (!reasksBy.has(miss.projectId)) reasksBy.set(miss.projectId, []);
+            reasksBy.get(miss.projectId).push(miss);
+        }
+    } catch (err) {
+        console.warn(`[feed] missed questions left out: ${err?.message ?? err}`);
+    }
+    // A lesson part waits for its own question first, one still being written
+    // too. The last part of another course is that course's to finish.
+    let heldLesson = null;
+    const afterLesson = (pid) => {
+        if (items.length) return items.at(-1).kind === 'lesson' && items.at(-1).projectId === pid;
+        const [, held] = /^fi-(\d+)$/.exec([...excludeKeys].at(-1) ?? '') ?? [];
+        return !!held && !!(heldLesson ??= db.prepare(`
+            SELECT 1 FROM feed_items f JOIN live_nodes n ON n.id = f.node_id
+            WHERE f.id = ? AND f.kind = 'lesson' AND n.project_id = ?
+        `)).get(Number(held), pid);
+    };
+    /** The first of a course's second goes that may stand after the cards so far, or -1. */
+    const reaskFor = (pid) => {
+        const list = reasksBy.get(pid);
+        if (!list?.length || afterLesson(pid)) return -1;
+        const above = [...excludeKeys, ...items.map(i => i.key)];
+        if (above.slice(-REASK_GAP).some(k => String(k).startsWith('reask-'))) return -1;
+        return list.findIndex(miss => gapAfter(miss, above, now));
+    };
     // The blocks this page reached; one it stopped before is still to come.
     const visited = new Set();
     for (const pid of blockOrder) {
@@ -1411,10 +1451,22 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             return true;
         };
 
+        const pushReask = (room = limit) => {
+            if (teachingOnly || items.length >= room) return false;
+            if (items.filter(i => i.kind === 'reask').length >= REASK_PER_PAGE) return false;
+            const at = reaskFor(pid);
+            if (at < 0) return false;
+            items.push(reaskCard(reasksBy.get(pid).splice(at, 1)[0]));
+            sinceFlash = 0;
+            return true;
+        };
+
         while (items.length < limit && queueIdx < queues.length) {
             const queue = queues[queueIdx];
             if (queue.cards.length === 0) {
                 if (queue.taughtOut) {
+                    // Inside the chapter, with room left for its checkpoint.
+                    pushReask(limit - 1);
                     // The topic's own new cards come BEFORE its checkpoint, the
                     // chapter's end. Not on a teaching-only pull: they come as the
                     // reader scrolls.
@@ -1431,8 +1483,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             }
             items.push(queue.cards.shift());
             sinceFlash++;
-            if (sinceFlash >= flashInterval && (dueHere.length || newsHere.length)) pushFlash();
+            // A part may have more than one question; a second go follows the last.
+            const partOpen = queue.cards[0]?.kind === 'question';
+            if (sinceFlash >= flashInterval && (partOpen || !pushReask()) && (dueHere.length || newsHere.length)) pushFlash();
         }
+        pushReask();
 
         // Teaching exhausted: the rest of this course's cards close its block. A
         // course that teaches opens that run with a marker, once per stream,
@@ -1453,6 +1508,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
         while (items.length < limit && (dueHere.length || newsHere.length)) {
             if (!pushFlash()) break;
+            pushReask();
         }
     }
 
@@ -1552,6 +1608,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     const exhausted = nodeQueues.every(q => q.cards.length === 0)
         && !nodeQueues.some(q => q.taughtOut && !q.reached && !excluded(`checkpoint-${q.f.nodeId}`))
         && poolsEmpty(dueBy) && poolsEmpty(newsBy)
+        && !blockOrder.some(pid => reaskFor(pid) >= 0)
         && !blockOrder.some(pid => !visited.has(pid) && opensHere(pid)
             && ((offerOpen && offerFor(pid)) || roundFor(pid).length > 0));
 
@@ -1741,6 +1798,8 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
     };
     let row = null;
     let consumed = false;
+    let reaskOf = null;
+    let settled = false;
     if (feedItemId != null) {
         row = db.prepare(`SELECT node_id, kind, meta, content FROM feed_items WHERE id = ?`).get(feedItemId) || null;
         // An older copy of the library put back hands its row numbers out a
@@ -1752,7 +1811,18 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
             UPDATE feed_items SET status = 'consumed', consumed_at = ?, result = ?
             WHERE id = ? AND status = 'ready'
         `).run(answerIso(), result ? JSON.stringify(result) : null, feedItemId).changes > 0;
+        // A second go at a missed question (server/reask.js): the row says so,
+        // never the client. From here on it is a question like any other,
+        // under the key a report finds its evidence by.
+        if (row?.kind === 'reask') {
+            reaskOf = parseJsonText(row.meta)?.missed ?? null;
+            key = `fi-${feedItemId}`;
+            settled = consumed && !!reaskOf && missSettled(reaskOf, answerIso());
+            // Neither in the evidence nor in the count at the end of the topic.
+            if (settled) db.prepare('UPDATE feed_items SET result = NULL WHERE id = ?').run(feedItemId);
+        }
     }
+    if (kind === 'reask') kind = 'question';
     // Kept apart from the row, which is a cache: a closed topic's rows are
     // deleted at startup, and an Overview reading card has no row. The
     // first-run checklist reads this.
@@ -1786,12 +1856,13 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 if (qType) metadata.questionType = qType;
             } catch { /* meta is advisory; a missing type just uses the default */ }
         }
+        if (reaskOf) metadata.guess = Math.max(REASK_GUESS, GUESS_BY_FORMAT[metadata.questionType] ?? 0);
         const correct = !!(result && result.correct);
         // The answer as given, on its own row (server/answerLog.js), in this
         // transaction, whether or not it is evidence. The question is the
         // stored one (the row's, or the bank's), never the client's copy.
         const unmarked = result?.gradedBy === 'fallback' && !correct;
-        const answer = (evidenceId = null) => {
+        const answer = (evidenceId = null, repeat = false) => {
             let question = null;
             if (row) { try { question = JSON.parse(row.content || 'null'); } catch { /* measured as no format */ } }
             else question = feedBankQuestion(key, bankUuid);
@@ -1807,16 +1878,19 @@ function applyConsume({ key, kind, feedItemId, nodeId, result, uuid, attemptId =
                 measures: response == null ? null : measureAnswer(question, response),
                 ...readTiming(timing),
                 help: result?.helped === true ? HELP.explain : HELP.none,
+                facets: reaskOf || repeat ? { ...(reaskOf && { reaskOf }), ...(repeat && { repeat }) } : null,
                 evidenceId,
             }]);
         };
         // Nothing is left to count it on: its card is gone, so whether it was
         // ever proof cannot be read, or its topic is deleted for good; or the
-        // card was answered before, by another answer.
+        // card was answered before, by another answer; or it is a second go at
+        // a miss settled meanwhile.
         const gone = feedItemId != null ? !row : !nodeExistsStmt().get(nodeId);
-        if (gone || (row && !consumed)) {
+        if (gone || (row && !consumed) || settled) {
             logSaved(unmarked || result?.helped === true ? null : undefined);
-            answer();
+            // Said on its row: a repeat is no miss of its own (server/reask.js).
+            answer(null, !gone);
             return gone ? { ok: true, unproven: true } : { ok: true, duplicate: true };
         }
         // An open answer the grader never judged (checkAnswerWithAI's fallback

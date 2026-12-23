@@ -1229,6 +1229,13 @@ export interface FeedRecallCard extends FeedCardCommon {
     question: QuizQuestion;
 }
 
+/** A question missed in the feed, asked once more in other words (server/reask.js). */
+export interface FeedReaskCard extends FeedCardCommon {
+    kind: 'reask';
+    feedItemId: number;
+    question: QuizQuestion;
+}
+
 export interface FeedCheckpointCard extends FeedCardCommon {
     kind: 'checkpoint';
     feedCorrect: number;
@@ -1238,11 +1245,11 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /**
      * Part of `masteryScore` was seeded — from a proven topic in another
      * project, or from a placement answer — and hasn't been earned here yet, so
-     * the BKT clause of the gate is suspended. Without this the card would show
-     * a high percentage next to a refusal to complete and look broken.
+     * the BKT clause of the gate is suspended: the card says the head start
+     * does not count until the check confirms it.
      */
     borrowedEstimate?: boolean;
-    /** Which seed set the borrowed part, so the card names the right one. */
+    /** Which seed set the borrowed part, transfer or placement. */
     borrowedFrom?: 'transfer' | 'placement' | null;
     /**
      * `masteryScore` is over the threshold only because of card reviews and
@@ -1251,12 +1258,13 @@ export interface FeedCheckpointCard extends FeedCardCommon {
      */
     practiceLifted?: boolean;
     /**
-     * The estimate the gate counts (practice taken out); what the card shows,
-     * so its number agrees with the gate's refusal. Absent on an old payload.
+     * The estimate the gate counts (practice taken out). Absent on an old payload.
      */
     gateScore?: number;
     /**
-     * What the card prints: `gateScore`, raised by right card and drill answers
+     * The end card shows no score: this, `practiceCeiling`, `practiceRight` and
+     * `practiceTotal` stay for older clients.
+     * What the evidence view and a refusal print: `gateScore`, raised by right card and drill answers
      * up to `practiceCeiling` (under the line). Absent on an old payload.
      */
     shownScore?: number;
@@ -1264,6 +1272,10 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /** Card ratings and drill answers on this topic: right, of total. */
     practiceRight?: number;
     practiceTotal?: number;
+    /** Rows the evidence view lists for this topic; none = nothing to open. */
+    evidenceCount?: number;
+    /** A mastery check was taken on this topic and none has passed. */
+    checkFailed?: boolean;
     /** The topic's stored status: its own page serves it after it closed, too. */
     nodeStatus?: Node['status'];
     gateMode: 'off' | 'advisory' | 'enforced';
@@ -1567,6 +1579,7 @@ export type FeedCard =
     | FeedQuestionCard
     | FeedFlashcardCard
     | FeedRecallCard
+    | FeedReaskCard
     | FeedCheckpointCard
     | FeedPracticeCard
     | FeedRevisitCard

@@ -2607,7 +2607,7 @@ export const api = {
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
     getCheckpointFacts: (nodeId: number) =>
-        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
+        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'evidenceCount' | 'checkFailed' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
 
     // Persist an in-session visual repair into the cached card it was read in,
     // so the next load renders the fixed spec instead of repairing again (see
@@ -2623,7 +2623,7 @@ export const api = {
 
     consumeFeedCard: (payload: {
         key: string;
-        kind: 'lesson' | 'question' | 'recall';
+        kind: 'lesson' | 'question' | 'recall' | 'reask';
         feedItemId?: number | null;
         nodeId?: number;
         result?: FeedConsumeResult;
