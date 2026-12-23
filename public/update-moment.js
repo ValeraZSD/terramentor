@@ -457,6 +457,8 @@
     var opened = Promise.resolve();
     /** The wall-clock time the film's own clock reads zero at. */
     var zero = 0;
+    /** How far the picture steps back behind long words ('': not at all). */
+    var dim = '';
     var held = null, gone = null;
 
     function read() {
@@ -648,17 +650,19 @@
      *  window: then it moves up until its button is in view, over a mark that
      *  steps back, and scrolls if the window is lower than the words. */
     function settle() {
-        var w = self.innerWidth, h = self.innerHeight, at = Scene.place(w, h), edge = 16, top = at.text * h, l = words.style;
+        var w = self.innerWidth, h = self.innerHeight, at = Scene.place(w, h), edge = 16, top = at.text * h, l = words.style, read = words.scrollTop;
         l.maxHeight = 'none'; l.overflowY = 'visible';
         var tall = words.offsetHeight, over = !!record.told && top + tall + edge > h;
         if (over) {
             top = Math.max(edge, h - edge - tall);
             if (tall > h - 2 * edge) { l.maxHeight = h - 2 * edge + 'px'; l.overflowY = 'auto'; l.touchAction = 'pan-y'; }
         }
+        words.scrollTop = read;
         l.top = top / h * 100 + '%';
         var back = over && top < (at.mark + at.size * .475) * h;
         if (back) box.style.background = backdrop();
-        [canvas, still].forEach(function (el) { if (el) el.style.opacity = back ? '0.2' : ''; });
+        dim = back ? '0.2' : '';
+        [canvas, still].forEach(function (el) { if (el) el.style.opacity = dim; });
         if (!still) return;
         var n = at.size * h, s = still.style;
         s.position = 'absolute'; s.left = '50%'; s.top = at.mark * 100 + '%'; s.width = s.height = n + 'px'; s.margin = -n / 2 + 'px 0 0 ' + -n / 2 + 'px';
@@ -827,7 +831,7 @@
         // An update that did not take goes back to the button it was asked from.
         try { if (held && held.isConnected && held !== document.body) held.focus({ preventScroll: true }); } catch (e) { /* focus is a nicety */ }
         box = words = title = line = action = canvas = still = reel = watch = gone = held = null;
-        api.active = false; api.record = record = null; leaving = null; zero = 0;
+        api.active = false; api.record = record = null; leaving = null; zero = 0; dim = '';
         if (ended) ended();
         ended = null;
     }
@@ -852,7 +856,7 @@
             var first = null;
             if (record.at && threaded()) {
                 try {
-                    first = sheet(); box.insertBefore(first, words);
+                    first = sheet(); first.style.opacity = dim; box.insertBefore(first, words);
                     play(first, env(record), record.at, function () { }, 'once');
                 } catch (e) { /* the plain colours, for a moment */ }
             }
