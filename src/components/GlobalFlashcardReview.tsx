@@ -484,8 +484,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // step on the stack and the screen still describing the truth.
             undoSteps.current.pop();
             queue.back();
-            // End session on a reported last card finishes the queue: undone, it goes on.
-            setEndedEarly(false);
+            // End session on a reported last card finishes the queue: undone there, it
+            // goes on. Pressed while an undo from a card is saving, it stays ended.
+            if (undoFromComplete) setEndedEarly(false);
         } catch (e: any) {
             const stays = whyRatingStays(e);
             if (stays) {
@@ -502,7 +503,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             writing.current = false;
             setUndoing(false);
         }
-    }, [queue, cards, addToast]);
+    }, [queue, cards, addToast, undoFromComplete]);
 
     // Not while a rating or an undo is on its way: the card under the menu or
     // the editor would change as it lands, or the screen would end with the

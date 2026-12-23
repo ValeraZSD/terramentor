@@ -639,6 +639,28 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     desktop = false;
 }
 {
+    // End session while an undo from a card is still saving: it stays ended.
+    reset();
+    respond = saved;
+    desktop = true;
+    const m = globalThis.__mount('global', mkCards().slice(0, 3));
+    await flush();
+    const doc = window.document;
+    await rate('4');
+    let release = null;
+    respond = (id, data) => new Promise(r => { release = () => r({ ...mkCards()[id - 1], ...data, review_count: 1 }); });
+    await key('z');
+    const saving = !!release;
+    await click(button(doc.body, 'End session'));
+    const ended = text(doc.body).includes('Session paused');
+    await act(async () => { release?.(); });
+    await flush();
+    check('End session pressed while an undo is saving stays pressed', saving && ended && text(doc.body).includes('Session paused') && text(doc.body).includes('3 cards still due'), `${saving} ${ended} ${text(doc.body).slice(0, 120)}`);
+    respond = saved;
+    m.unmount();
+    desktop = false;
+}
+{
     // Good, Again, Again, Good: the row ends on the answer the card ended on.
     reset();
     respond = saved;
