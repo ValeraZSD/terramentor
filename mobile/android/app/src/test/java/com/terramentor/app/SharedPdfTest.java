@@ -77,5 +77,8 @@ public class SharedPdfTest {
         for (String empty : new String[] { null, "", "..", "/", "\u200B", " . " }) assertEquals("document.pdf", SharedPdf.cleanName(empty));
         String cut = SharedPdf.cleanName("\uD83D\uDE00".repeat(300) + ".pdf");
         assertTrue(cut.length() <= 120 && cut.endsWith("\uD83D\uDE00.pdf"));
+        // A file system counts bytes, and takes no more than 255.
+        String thai = SharedPdf.cleanName("\u0E01".repeat(120) + ".pdf");
+        assertTrue(thai.getBytes(StandardCharsets.UTF_8).length <= 240 && thai.endsWith("\u0E01.pdf"));
     }
 }

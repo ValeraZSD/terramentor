@@ -2,6 +2,7 @@ package com.terramentor.app;
 
 import java.io.UnsupportedEncodingException;
 import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -9,6 +10,8 @@ import java.util.regex.Pattern;
 final class FileNames {
 
     private static final int LONGEST = 120;
+    /** A file system counts bytes: 120 letters of some languages are more than it takes. */
+    private static final int MOST_BYTES = 240;
     private static final Pattern FULL = Pattern.compile("filename\\*=UTF-8''([^;]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PLAIN = Pattern.compile("filename=\"?([^\";]+)", Pattern.CASE_INSENSITIVE);
 
@@ -28,12 +31,16 @@ final class FileNames {
         String result = kept.toString().strip();
         while (result.startsWith(".")) result = result.substring(1).strip();
         if (result.isEmpty()) return fallback;
-        if (result.length() <= LONGEST) return result;
+        if (fits(result)) return result;
         int dot = result.lastIndexOf('.');
         String ending = dot > 0 && result.length() - dot <= 10 ? result.substring(dot) : "";
-        int cut = LONGEST - ending.length();
-        if (Character.isHighSurrogate(result.charAt(cut - 1))) cut--;
+        int cut = result.length() - ending.length();
+        while (!fits(result.substring(0, cut) + ending)) cut = result.offsetByCodePoints(cut, -1);
         return result.substring(0, cut).strip() + ending;
+    }
+
+    private static boolean fits(String name) {
+        return name.length() <= LONGEST && name.getBytes(StandardCharsets.UTF_8).length <= MOST_BYTES;
     }
 
     /** The name in a Content-Disposition header, or null. The one marked UTF-8 is the real one, the plain one its Latin rest. */
