@@ -155,8 +155,10 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * it centred on that line. `FLAG_FLOAT` sits beside a 24px
  * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside
  * it must be plain blocks: a flex or overflow box is narrowed for its whole height.
+ * Once reported it holds Undo, a button with an edge: it keeps its full height
+ * there, or its edge crosses the words of the second line.
  */
-export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5';
+export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5 has-[[role=status]]:my-0';
 export const FLAG_FLOAT_SM = 'float-end ms-2 -my-1.5 touch:-my-3 larger-ui:-my-3';
 /** Beside a text-xs line: 16px, or 20px with larger text on (src/index.css). */
 export const FLAG_FLOAT_XS = 'float-end ms-2 -my-2 touch:-my-3.5 larger-ui:-my-3';
