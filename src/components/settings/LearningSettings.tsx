@@ -345,10 +345,11 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                     </div>
                 </div>
                 <SettingRow
+                    id={settingTargetId('remember-offers')}
                     label={tr("Let the assistant suggest lines")}
-                    htmlFor="setting-remember-offers"
+                    htmlFor="remember-offers-switch"
                     hint={tr("When you tell the assistant something about yourself, it can offer to add that sentence here. Nothing is added until you press Add.")}
-                    control={<Switch id="setting-remember-offers" label={tr("Let the assistant suggest lines")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
+                    control={<Switch id="remember-offers-switch" label={tr("Let the assistant suggest lines")} checked={offersLines} disabled={!snapshot?.ok} onChange={(on) => void saveOffersLines(on)} />}
                 />
                 </SettingGroup>
             </section>

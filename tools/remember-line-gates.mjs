@@ -335,6 +335,8 @@ setSetting.run('user_profile', 'I study in the evenings.');
     writeFileSync(quietFile, 'export default { rememberOffers: false };\n');
     await loadExtension(quietFile);
     ok('a copy can start with the offers off, and Settings shows them off', await shown() === 'false' && (await offeredNow()).why === 'off', await shown());
+    const { readSettings } = await import('../server/settingsTools.js');
+    ok('...and the assistant reads them as off there', readSettings('remember-offers').context.includes('remember_offers = off'));
     await put('remember_offers', 'true');
     ok('...until the learner turns them on', await shown() === 'true' && (await offeredNow()).verdict === 'ok', await shown());
     db.prepare("DELETE FROM settings WHERE key = 'remember_offers'").run();
