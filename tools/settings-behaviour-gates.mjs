@@ -248,9 +248,9 @@ await mounted('SettingRow, another language', () => h(SettingRow, { label: 'Numb
 
 // ---------------------------------------------------------------------------
 section('a switch can point at the line that explains it');
-await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Offer simulations and widgets to any model', describedBy: 'visual-any-model-why' }), async (el) => {
+await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Leave out these three for small models', describedBy: 'visual-skip-small-why' }), async (el) => {
     const sw = el.querySelector('[role="switch"]');
-    check('the switch carries aria-describedby', sw?.getAttribute('aria-describedby') === 'visual-any-model-why', sw?.outerHTML.slice(0, 160));
+    check('the switch carries aria-describedby', sw?.getAttribute('aria-describedby') === 'visual-skip-small-why', sw?.outerHTML.slice(0, 160));
 });
 await mounted('Switch without a description', () => h(Switch, { checked: false, onChange() { }, label: 'x' }), async (el) => {
     check('…and none when it is given none', !el.querySelector('[role="switch"]').hasAttribute('aria-describedby'));
@@ -258,8 +258,8 @@ await mounted('Switch without a description', () => h(Switch, { checked: false, 
 {
     // Read here as text; the panel itself is mounted further down.
     const panel = read('src/components/settings/VisualKindsPanel.tsx');
-    check('"Offer simulations and widgets to any model" is described by its explanation',
-        /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-any-model-why"/.test(panel) && /id="visual-any-model-why"/.test(panel));
+    check('"Leave out these three for small models" is described by its explanation',
+        /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-skip-small-why"/.test(panel) && /id="visual-skip-small-why"/.test(panel));
 }
 
 // ---------------------------------------------------------------------------
@@ -525,10 +525,10 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         // The saved list cannot be read: nothing may be written over it.
         let sets = [];
         globalThis.__api = { getSettings: async () => { throw new Error('offline'); }, setSetting: async (...a) => { sets.push(a); } };
-        await mounted('VisualKindsPanel (settings unreadable)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (settings unreadable)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             const switches = [...el.querySelectorAll('[role="switch"]')];
-            check('control: the nine cards and the any-model switch are drawn', switches.length === 10, String(switches.length));
+            check('control: the nine cards and the small-models switch are drawn', switches.length === 10, String(switches.length));
             check('while the saved list is unread no switch is live', switches.every((s) => s.disabled), switches.filter((s) => !s.disabled).map((s) => s.id).join(', '));
             check('…and the failed read says so, instead of greyed cards with no reason', __toasts.length === 1 && __toasts[0][0] === 'error', JSON.stringify(__toasts));
             await act(async () => { kindSwitch(el, 'p5')?.click(); });
@@ -541,7 +541,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         const saved = () => ({ visual_kinds_off: 'p5,widget', visual_tier: 'full' });
         globalThis.__api = { getSettings: async () => saved(), setSetting: async (...a) => { sets.push(a); throw new Error('server down'); } };
         globalThis.__toasts = [];
-        await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             check('control: the saved list is shown (Simulations and Widgets off, Diagrams on)',
                 isOff(el, 'p5') && isOff(el, 'widget') && isOn(el, 'mermaid'));
@@ -560,7 +560,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             getSettings: async () => saved(),
             setSetting: (...a) => { sets.push(a); return sets.length === 1 ? first.p : Promise.resolve(); },
         };
-        await mounted('VisualKindsPanel (two presses)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (two presses)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
             await act(async () => { kindSwitch(el, 'plot')?.click(); });
@@ -571,7 +571,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
                 sets.length === 2 && sets[1][1] === 'p5,widget,mermaid,plot', JSON.stringify(sets.map((s) => s[1])));
         });
 
-        // The any-model switch pressed while a kind's save is still out: the
+        // The small-models switch pressed while a kind's save is still out: the
         // kind's write, which migrates a retired tier, must not land after it.
         sets = [];
         const held = deferred();
@@ -579,30 +579,84 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             getSettings: async () => ({ visual_kinds_off: '', visual_tier: 'auto' }),
             setSetting: (...a) => { sets.push(a); return sets.length === 1 ? held.p : Promise.resolve(); },
         };
-        await mounted('VisualKindsPanel (any-model behind a kind)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (small-models switch behind a kind)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
-            await act(async () => { el.querySelector('#visual-any-model')?.click(); });
+            await act(async () => { el.querySelector('#visual-skip-small')?.click(); });
             held.ok();
             await settle();
             await settle();
             const tiers = sets.filter((s) => s[0] === 'visual_tier').map((s) => s[1]);
-            check('the learner\'s last press on the any-model switch is the last write to the tier (ON = full)',
+            check('the learner\'s last press on the small-models switch is the last write to the tier (OFF = full)',
                 tiers.length > 0 && tiers[tiers.length - 1] === 'full', JSON.stringify(sets));
         });
+
+        // What the page says about the model in use has to be what the server's
+        // size gate (`p5Allowed`) does with it, and the three hard cards may not
+        // read ON while that gate leaves the model out. A name without a size is
+        // left out while the switch is on, and is never called small.
+        const HARD = ['p5', 'scene3d', 'widget'];
+        const told = async (model, tier, off = '') => {
+            let out;
+            const writes = [];
+            globalThis.__api = { getSettings: async () => ({ visual_kinds_off: off, visual_tier: tier }), setSetting: async (...a) => { writes.push(a); } };
+            await mounted(`VisualKindsPanel (${model}, ${tier})`, () => h(VisualKindsPanel, { active: true, model }), async (el) => {
+                await settle();
+                const sw = el.querySelector('#visual-skip-small');
+                const cards = () => HARD.map((k) => (isOn(el, k) ? 'on' : 'off') + (kindSwitch(el, k).disabled ? '-locked' : '')).join(' ');
+                out = { text: el.querySelector('#visual-skip-small-why').textContent, on: sw.getAttribute('aria-checked') === 'true', disabled: sw.disabled, cards: cards(), easy: isOn(el, 'mermaid') && !kindSwitch(el, 'mermaid').disabled, writes };
+                await act(async () => { kindSwitch(el, 'scene3d').closest('label').click(); });
+                await settle();
+                out.pressWrote = writes.length;
+                if (!sw.disabled) { await act(async () => { sw.click(); }); await settle(); out.after = cards(); }
+            });
+            return out;
+        };
+        const LOCKED = 'off-locked off-locked off-locked';
+        const small = await told('qwen3:8b', 'full');
+        check('size check off: a small model is called small and the three hard cards are on', /is small .*may get them wrong/.test(small.text) && !small.on && small.cards === 'on on on', JSON.stringify(small));
+        const skipped = await told('qwen3:8b', 'auto');
+        check('size check on, small model: the three show off and locked, the line says why, the easy ones stay on',
+            skipped.cards === LOCKED && /qwen3:8b.* is small .*so these three are left out/.test(skipped.text) && skipped.easy, JSON.stringify(skipped));
+        check('…a press on a locked card writes nothing, and turning the check off gives the three back',
+            skipped.pressWrote === 0 && skipped.after === 'on on on' && skipped.writes.every((w) => w[0] === 'visual_tier'), JSON.stringify(skipped));
+        const big = await told('qwen3:32b', 'auto');
+        check('a large model is called large enough and keeps the three with the size check on', /is large enough/.test(big.text) && big.on && big.cards === 'on on on', JSON.stringify(big));
+        const hosted = await told('z-ai/glm-5.3-flash', 'auto');
+        check('a name without a size is left out too, and the reason is the missing size', hosted.cards === LOCKED && /size of .* is unknown, so these three are left out/.test(hosted.text), JSON.stringify(hosted));
+        const cloud = await told('minimax-m2.5:cloud', 'auto');
+        check('a ":cloud" model counts as large', /is large enough/.test(cloud.text) && cloud.cards === 'on on on', JSON.stringify(cloud));
+        const stuck = await told('qwen3:8b', 'auto', 'p5,scene3d,widget');
+        check('small model, check on, all three off by hand: the switch stays live, or nothing could be turned on again', !stuck.disabled && stuck.after === 'off off off', JSON.stringify(stuck));
+        // The retired tier reads as three kinds off with nothing in the kinds list.
+        const left = [];
+        globalThis.__api = { getSettings: async () => ({ visual_kinds_off: '', visual_tier: 'basic' }), setSetting: async (...a) => { left.push(a.join('=')); } };
+        await mounted('VisualKindsPanel (retired tier)', () => h(VisualKindsPanel, { active: true, model: 'qwen3:32b' }), async (el) => {
+            await settle();
+            await act(async () => { el.querySelector('#visual-skip-small').click(); });
+            await settle();
+            check('leaving the retired "basic" tier stores the three as off first, so cards that show off are off',
+                HARD.every((k) => isOff(el, k)) && left.join(' ') === 'visual_kinds_off=p5,scene3d,widget visual_tier=full', left.join(' '));
+        });
+        const none = await told('qwen3:32b', 'auto', 'p5,scene3d,widget');
+        check('with the three switched off by hand they stay pressable and the size check does not take the blame', none.cards === 'off off off' && !/left out/.test(none.text), JSON.stringify(none));
+        const [under, at] = [await told('phi4:13b', 'auto'), await told('phi4:14b', 'auto')];
+        check('the line is drawn at 14B: 13B is left out, 14B is not', under.cards === LOCKED && at.cards === 'on on on', `${under.cards} / ${at.cards}`);
+        const num = (file, name) => Number(read(file).match(new RegExp(`${name}\\s*=\\s*(\\d+)`))?.[1]);
+        check('the page and the server draw the line at the same size', num('src/utils/modelTiers.ts', 'HARD_VISUALS_MIN_B') === 14 && num('server/ai.js', 'P5_MIN_PARAMS_B') === 14);
 
         // Less movement: the widget sample's pointer loop does not run.
         sets = [];
         globalThis.__api = { getSettings: async () => ({}), setSetting: async () => { } };
         globalThis.__reduced = false;
         rafCalls = 0;
-        await mounted('VisualKindsPanel (normal motion)', () => h(VisualKindsPanel, { active: true }), async () => {
+        await mounted('VisualKindsPanel (normal motion)', () => h(VisualKindsPanel, { active: true, model: '' }), async () => {
             await settle();
             check('control: with normal motion the widget sample\'s loop runs', rafCalls > 0, `${rafCalls} frame request(s)`);
         });
         globalThis.__reduced = true;
         rafCalls = 0;
-        await mounted('VisualKindsPanel (reduced motion)', () => h(VisualKindsPanel, { active: true }), async () => {
+        await mounted('VisualKindsPanel (reduced motion)', () => h(VisualKindsPanel, { active: true, model: '' }), async () => {
             await settle();
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
         });
@@ -610,7 +664,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         // The kinds are rows in a narrow pane and cards in a wide one. The switch must be
         // the same element in both, or a keyboard user loses their place when it changes.
         panelW = 358;
-        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             const sw = kindSwitch(el, 'p5');
             const shape = () => sw.closest('label').className;
