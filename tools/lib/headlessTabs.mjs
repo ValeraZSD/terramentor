@@ -14,8 +14,11 @@ const FLAGS = ['--headless=new', '--no-first-run', '--no-default-browser-check',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--lang=en-US', '--edge-skip-compat-layer-relaunch',
     '--remote-debugging-port=0'];
 
-/** Start `exe` on `profile`, a folder of the caller's, with these flags beside its own. */
-export async function startTabs(exe, profile, more = []) {
+/**
+ * Start `exe` on `profile`, a folder of the caller's.
+ * `more`: flags beside its own. `timeZone`: the zone every tab is in, instead of this computer's.
+ */
+export async function startTabs(exe, profile, { more = [], timeZone = null } = {}) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
     // A Linux CI runner refuses Chromium's own process sandbox.
@@ -65,6 +68,7 @@ export async function startTabs(exe, profile, more = []) {
         tabs.set(sessionId, { errors });
         await send('Page.enable', {}, sessionId);
         await send('Runtime.enable', {}, sessionId);
+        if (timeZone) await send('Emulation.setTimezoneOverride', { timezoneId: timeZone }, sessionId);
         /** Run `fn` in the page with these arguments (JSON) and return what it resolves to. */
         const run = async (fn, ...args) => {
             const r = await send('Runtime.evaluate', { expression: `(${fn})(${args.map(a => JSON.stringify(a) ?? 'undefined').join(', ')})`, awaitPromise: true, returnByValue: true }, sessionId);

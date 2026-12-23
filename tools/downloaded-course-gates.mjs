@@ -1245,7 +1245,7 @@ async function realPhone(c, name, away) {
     // A phone gets there by https, without which the browser gives it no service worker.
     const flags = away ? ['--host-resolver-rules=MAP *.ts.net 127.0.0.1', ...(away === 'http' ? [] : [`--unsafely-treat-insecure-origin-as-secure=${g.url}`]), '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable'] : [];
     const profile = join(scratch, name);
-    let on = await startTabs(exe, profile, flags);
+    let on = await startTabs(exe, profile, { more: flags });
     c.atEnd(async () => { await on.close(); g.close(); });
     const p = { g, tab: await on.open(`${g.url}/`) };
     const before = [];
@@ -1255,7 +1255,7 @@ async function realPhone(c, name, away) {
     p.coldStart = async (path, words) => {
         await on.kill();
         before.push(...p.tab.errors);
-        on = await startTabs(exe, profile, flags);
+        on = await startTabs(exe, profile, { more: flags });
         p.tab = await on.open('about:blank');
         const from = Date.now();
         void p.tab.go(g.url + path).catch(() => { });

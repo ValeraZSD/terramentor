@@ -44,6 +44,10 @@ const scratch = mkdtempSync(join(tmpdir(), 'waiting-answers-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
 process.env.VAULT_ROOT = join(scratch, 'vault');
 process.env.HOST = '127.0.0.1';
+// The day must not turn under a scenario, and a page's wrong clock is put right by the server's: the suite and its browser are where it is about noon.
+const fromNoon = 12 - new Date().getUTCHours();
+const ZONE = fromNoon ? `Etc/GMT${fromNoon > 0 ? '-' : '+'}${Math.abs(fromNoon)}` : 'Etc/UTC';
+process.env.TZ = ZONE;
 
 const exe = chromium(argOf('--browser'));
 if (!exe) {
@@ -291,7 +295,7 @@ for (const a of [feed(), minutes(), drill(), firstQuestions(), rating(newCard())
 
 // ---- running -------------------------------------------------------------------
 
-const browser = await startTabs(exe, join(scratch, 'profile'));
+const browser = await startTabs(exe, join(scratch, 'profile'), { timeZone: ZONE });
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
 const scenario = (title, run) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run }); };
@@ -719,7 +723,7 @@ for (const [title, query] of [['', ''], [', and with no room in localStorage', '
 scenario('the app is killed, and started with no connection', async (c) => {
     const g = await c.device();
     const profile = join(scratch, 'killed');
-    let killed = await startTabs(exe, profile);
+    let killed = await startTabs(exe, profile, { timeZone: ZONE });
     try {
         let tab = await killed.open(g.url + '/');
         g.rule = GONE;
@@ -729,7 +733,7 @@ scenario('the app is killed, and started with no connection', async (c) => {
         // On a machine too busy for its disk they are in localStorage at first, which a browser writes out seconds later.
         c.check('they are on the disk', await until(async () => { const kept = await tab.run(inPage.stored); return kept.first.length === 0 && kept.disk?.length === all.length; }), await tab.run(inPage.stored));
         await killed.kill();
-        killed = await startTabs(exe, profile);
+        killed = await startTabs(exe, profile, { timeZone: ZONE });
         tab = await killed.open(g.url + '/');
         c.check('every answer that was said to be stored is there, in order', await until(async () => same(await tab.run(inPage.waiting), all.map((a) => a.id))), await tab.run(inPage.waiting));
         await c.back(g, tab);
@@ -1740,8 +1744,7 @@ scenario('minutes studied', async (c) => {
     const [node, other] = [topic(), topic()];
     // To the minute: the suite's own running time is counted too.
     const held = (id) => Math.round(count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', id) / MIN);
-    // The minutes below are to be one day's: shortly before midnight the page's clock starts two hours back.
-    let ahead = new Date().setHours(24, 0, 0, 0) - Date.now() < 2 * HOUR ? -2 * HOUR : 0;
+    let ahead = 0;
     // The browser of this suite is on nobody's screen.
     const here = () => { for (const [name, value] of [['hasFocus', () => true], ['visibilityState', 'visible']]) Object.defineProperty(document, name, { value, configurable: true }); };
     /** The course page, which says which topics these are. It is all that comes through where the rest does not. */
