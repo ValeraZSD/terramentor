@@ -205,12 +205,11 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
                             {note && <p className="text-secondary">{note}</p>}
                         </>}
                         // Its text stands under the name's: `ps-7` and the summary's own
-                        // chevron are as wide as the icon and its gap.
+                        // chevron are as wide as the icon and its gap. On a narrow card
+                        // the row starts all of it at the icon's edge.
                         body={read.length > 0 && (
                             <Explain bare summary={t("Show what was kept")} className="-my-1.5 ps-7 open:mb-0">
-                                {/* On a narrow card it starts at the card's edge, level with the icon and
-                                    the presses: under the name it left a strip beside every line. */}
-                                <div className="space-y-6 [[data-body-stacked]_&]:-ms-[3.125rem]">
+                                <div className="space-y-6">
                                     {read.map(f => (
                                         // Two texts side by side where both have room to be read; one under the
                                         // other, they stay nearer each other than the next field.

@@ -233,8 +233,19 @@ export function SettingRow({ id, icon, label, hint, detail, body, control, more,
         </Name>
     );
 
+    // Stacked, all that stands under the name starts at one edge, the icon's:
+    // the chevron (its arrow, not the box round it), what it opens, the
+    // presses. In the name's column a text left a strip beside every line, and
+    // only its opened part at the edge broke the line down the card in two.
     const bodyBox = body && (
-        <div key="body" data-body-stacked={stacked ? '' : undefined} className={stacked ? 'min-w-0' : 'col-span-2 row-start-2 min-w-0'}>{body}</div>
+        <div
+            key="body"
+            className={stacked
+                ? 'min-w-0 [&>details]:ps-0 [&>details>.details-reveal]:ps-0 [&>details>summary>svg]:-ms-[0.2rem]'
+                : 'col-span-2 row-start-2 min-w-0'}
+        >
+            {body}
+        </div>
     );
     // ONE element in both places, moved by its classes: a phone
     // turned on its side mid-edit must not take the field, its
