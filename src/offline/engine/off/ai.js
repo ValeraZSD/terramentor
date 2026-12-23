@@ -1,4 +1,4 @@
-// No model on the phone. What only a model can do says so when it is asked for.
+// No model on the phone: whatever needs one throws NeedsComputer when it is called.
 export const getAISettings = () => ({ provider: '', model: '', enabled: false });
 export const aiConfigured = () => false;
 export const aiProvenance = () => null;
