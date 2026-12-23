@@ -71,7 +71,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [hideOthers, setHideOthers] = useState(true);
     const [past, setPast] = useState<CoverStep[]>([]);
     const [busy, setBusy] = useState(false);
-    const [saveError, setSaveError] = useState<string | null>(null);
+    const [saveError, setSaveError] = useState<{ text: string; stale: boolean } | null>(null);
     const fields = useRef(new Map<number, HTMLInputElement>());
     /** The part whose name field takes focus once its row is drawn. */
     const [typeIn, setTypeIn] = useState<number | null>(null);
@@ -255,7 +255,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
             goOn();
         } catch (e: any) {
-            setSaveError(e.message);
+            setSaveError({ text: e.message, stale: e.status === 409 });
         } finally { setBusy(false); }
     };
     const shown = set ? { src: `/api/media/${set.picture.hash}`, w: set.picture.w || 4, h: set.picture.h || 3 } : picture;
@@ -318,7 +318,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             {more
                 ? <Button disabled={busy} onClick={() => void skip()}>{t("Skip")}</Button>
                 : <Button variant="quiet" disabled={busy} onClick={() => void close()}>{t("Cancel")}</Button>}
-            <Button variant="primary" busy={busy} disabled={!parts.length || (!!set && !dirty)} onClick={() => void save()}>
+            <Button variant="primary" busy={busy} disabled={!parts.length || (!!set && !dirty) || !!saveError?.stale} onClick={() => void save()}>
                 {set ? t("Save") : parts.length ? t("Add {{count}} cards", { count: parts.length }) : t("Add cards")}
             </Button>
         </DialogFooter>
@@ -388,10 +388,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                                         {list}
                                         {/* Over the list's end, not in the frame: a line that took its own height moved the picture. */}
-                                        {saveError !== null ? (
+                                        {saveError ? (
                                             <div role="alert" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-body text-danger">
                                                 <p className="font-medium">{t("Could not save the cards")}</p>
-                                                <p>{saveError}</p>
+                                                <p>{saveError.text}</p>
                                             </div>
                                         ) : set && (change.added > 0 || change.removed > 0) && (
                                             <p role="status" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-help text-secondary">
