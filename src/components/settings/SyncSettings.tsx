@@ -18,6 +18,7 @@ import ProgressBar from '../ui/ProgressBar';
 import { Explain } from '../ui/Disclosure';
 import { Field, TextInput } from '../ui/Field';
 import { SettingGroup, SettingNote, SettingRow } from '../ui/SettingRow';
+import SyncComputers from './SyncComputers';
 import type { SyncBeginRefusal, SyncKeptItem, SyncLibraryCounts, SyncState } from '../../types';
 
 /**
@@ -238,6 +239,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
             </SettingGroup>
 
             {connected && (state.kept ?? 0) > 0 && <KeptList active={active} press={press} count={state.kept ?? 0} locale={locale} />}
+
+            {/* Not while the libraries are being joined, nor where the server cannot answer. */}
+            {connected && state.connection && !state.firstCopy && !['choose', 'copying', 'offline', 'removed'].includes(phase) && (
+                <SyncComputers key={state.connection.connectedAt} active={active} url={state.connection.url} host={host} account={!!state.connection.label} quiet={phase === 'error'} />
+            )}
 
             <Modal
                 isOpen={asking}

@@ -41,7 +41,7 @@ import { baseLanguage, inLanguage, k } from '../clientError.js';
 import { extensionAuth, fromThisComputer, hasPasswordCredential, isAuthEnabled, isLocalRequest, ownerPresent, passingStranger } from '../auth.js';
 import { isDesktop } from '../desktop.js';
 import { sameAccount } from '../callerAccount.js';
-import { addComputer, computerForKey, removeDevice } from '../devices.js';
+import { addComputer, computerForKey, listComputers, removeDevice } from '../devices.js';
 import { deviceId, syncIsOn } from '../syncChanges.js';
 import { localEndpointFetch } from '../netSafety.js';
 import { checkTrade, enableMaster, isMaster, masterHello, masterPull, masterPush, numberPending, restartMaster } from '../syncMaster.js';
@@ -271,6 +271,16 @@ app.get('/api/sync/account', syncAccess, (req, res) => {
     res.json({ label: null, storage: null });
 });
 
+// The computers that sync with this library, for the Sync screen of one of
+// them. A key reads the list and ends itself (below); it never ends another
+// computer: a key taken with a stolen laptop could then cut the owner's other
+// computers off. That is done in Settings here, signed in (routes/devices.js).
+// `at`: this library's clock, so an age is right on a computer whose own is not.
+app.get('/api/sync/computers', syncAccess, (req, res) => {
+    res.set('cache-control', 'no-store');
+    res.json({ at: new Date().toISOString(), computers: listComputers(req.syncComputer?.id ?? null) });
+});
+
 app.post('/api/sync/disconnect', syncAccess, (req, res) => {
     if (req.syncComputer) removeDevice(req.syncComputer.id);
     res.status(204).end();
@@ -364,6 +374,7 @@ app.post('/api/sync-client/choose', withDriver((req) => driver.choose(req.body?.
 app.post('/api/sync-client/now', withDriver(() => driver.syncNow()));
 app.post('/api/sync-client/focus', withDriver(() => { driver.focus(); return { ok: true }; }));
 app.post('/api/sync-client/disconnect', withDriver(async (req) => stateFor(req, await driver.disconnect())));
+app.get('/api/sync-client/computers', withDriver(() => driver.computers()));
 app.get('/api/sync-client/kept', withDriver(() => ({ kept: driver.kept() })));
 app.delete('/api/sync-client/kept/:id', withDriver((req) => ({ ok: driver.forgetKept(req.params.id) })));
 

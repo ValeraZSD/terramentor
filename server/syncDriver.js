@@ -61,6 +61,8 @@ export const BACKOFF_MS = Object.freeze([30_000, 60_000, 120_000, 300_000]);
 const ACCOUNT_EVERY_MS = 5 * 60_000;
 export const HELD_RETRY_MS = 5 * 60_000;
 const FOCUS_GAP_MS = 15_000;
+const COMPUTERS_TIMEOUT_MS = 10_000;
+const COMPUTERS_MAX = 200;
 
 const metaOf = (db, name) => (syncIsOn(db) ? db.prepare('SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null : null);
 
@@ -109,6 +111,8 @@ export function createSyncDriver(deps) {
         claimDone: null,
         running: null,
         asking: null,
+        /** @type {{ conn: object, answer: Promise<object> } | null} the list of computers now being asked for */
+        listing: null,
         again: false,
         stopping: false,
         abort: null,
@@ -839,6 +843,40 @@ export function createSyncDriver(deps) {
         };
     }
 
+    /**
+     * The computers that sync with the same account, for the Sync screen:
+     * `computers` null where there is no list to show (not connected, or a
+     * server older than the route), `failed` when it did not load. It never
+     * changes how sync itself stands: a round or "anything new?" says that.
+     */
+    async function computers() {
+        const conn = s.connection;
+        if (!conn || s.removed || s.stopping) return NO_COMPUTERS;
+        if (s.listing?.conn !== conn) {
+            const listing = { conn, answer: listComputers(conn).finally(() => { if (s.listing === listing) s.listing = null; }) };
+            s.listing = listing;
+        }
+        const list = await s.listing.answer;
+        return s.connection === conn ? list : NO_COMPUTERS;
+    }
+
+    async function listComputers(conn) {
+        try {
+            return computersOf(await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: COMPUTERS_TIMEOUT_MS }).computers());
+        } catch (err) {
+            const f = failureOf(err);
+            if (f.kind === 'not_connected') {
+                // Removed in the account, or an older server refusing a route it
+                // does not know: "anything new?" is the answer that counts.
+                if (s.connection === conn && !s.asking && !s.running) ask(checkNews);
+                return NO_COMPUTERS;
+            }
+            // 404, or an answer that is no JSON (a page): a server without the list.
+            const without = f.kind === 'failed' && (f.status === 404 || (f.status >= 200 && f.status < 300));
+            return without ? NO_COMPUTERS : { ...NO_COMPUTERS, failed: true };
+        }
+    }
+
     function kept({ limit = 200 } = {}) {
         if (!syncIsOn(db)) return [];
         return keptVersions(db, { limit }).map(k => ({
@@ -854,7 +892,7 @@ export function createSyncDriver(deps) {
     }
 
     return {
-        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, kept, forgetKept,
+        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, computers, kept, forgetKept,
         /** For the gates: run the clock once, and wait for the running round or the "anything new?" question. */
         _tick: tick,
         _idle: async () => {
@@ -874,6 +912,26 @@ const countBy = (list) => list.reduce((m, k) => ({ ...m, [k ?? 'unknown']: (m[k 
 const TITLE_COLUMNS = ['name', 'title', 'front', 'question', 'prompt', 'key', 'label'];
 
 /** A short line naming a kept row: its name, a card's front, a setting's key. */
+const NO_COMPUTERS = { at: null, computers: null, failed: false };
+
+const dateOf = (v) => {
+    const at = typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(at) ? new Date(at).toISOString() : null;
+};
+
+/** The server's list as the screen may draw it: read field by field, with an end. */
+function computersOf(answer) {
+    if (!Array.isArray(answer?.computers)) return NO_COMPUTERS;
+    return {
+        at: dateOf(answer.at),
+        computers: answer.computers.filter(c => Number.isSafeInteger(c?.id)).slice(0, COMPUTERS_MAX).map(c => ({
+            id: c.id, name: cleanName(typeof c.name === 'string' ? c.name : '', ''), current: c.current === true,
+            connectedAt: dateOf(c.connectedAt), lastSeenAt: dateOf(c.lastSeenAt),
+        })),
+        failed: false,
+    };
+}
+
 function titleOf(table, data) {
     if (!data || typeof data !== 'object') return null;
     for (const c of TITLE_COLUMNS) {

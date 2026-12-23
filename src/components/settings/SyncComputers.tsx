@@ -1,0 +1,147 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
+import { ExternalLink } from 'lucide-react';
+import { api } from '../../api';
+import { uiLocale } from '../../utils/locale';
+import { Button, ButtonLink } from '../ui/Button';
+import { SettingGroup, SettingRow } from '../ui/SettingRow';
+import type { SyncComputer, SyncComputers as Computers } from '../../types';
+
+const EVERY_MS = 60_000;
+/** Coming back to the window reads the list again, but a flick between two windows does not. */
+const RETURN_GAP_MS = 5_000;
+
+/**
+ * The computers that sync with the same account (server/syncDriver.js
+ * `computers`), under the Sync card while this one is connected.
+ *
+ * The list is for looking. This computer leaves by the switch above; another
+ * one is removed on the account's own page, where the person is signed in,
+ * because this computer's key may not end another's (server/routes/sync.js).
+ * Read while the section is open: each minute, and on return to the window,
+ * so one removed on that page is gone when they come back.
+ *
+ * A server without the list shows nothing at all and is not asked again until
+ * the section is opened again.
+ */
+export default function SyncComputers({ active, url, host, account, quiet }: {
+    active: boolean;
+    /** The server's address, its name, and whether it has accounts (a server of one's own has none). */
+    url: string;
+    host: string;
+    account: boolean;
+    /** The rows above already say the server fails: a list that did not load adds nothing. */
+    quiet: boolean;
+}) {
+    const { t } = useTranslation();
+    const [list, setList] = useState<(Computers & { readAt: number }) | null>(null);
+    const [failed, setFailed] = useState(false);
+    const [now, setNow] = useState(() => Date.now());
+    const askedAt = useRef(0);
+    const none = useRef(false);
+
+    const read = useCallback(async () => {
+        askedAt.current = Date.now();
+        let answer: Computers | null = null;
+        // An app too old for the route (a page left open over an update) has no list either.
+        try { answer = await api.getSyncComputers(); } catch (e: any) { if (e?.status === 404) none.current = true; }
+        setNow(Date.now());
+        if (answer && !answer.failed) {
+            none.current = answer.computers === null;
+            setList({ ...answer, readAt: Date.now() });
+        }
+        setFailed(!none.current && (!answer || answer.failed));
+    }, []);
+
+    useEffect(() => {
+        if (!active) return;
+        none.current = false;
+        void read();
+        const again = (gap: number) => {
+            if (none.current || document.visibilityState === 'hidden' || Date.now() - askedAt.current < gap) return;
+            void read();
+        };
+        const timer = window.setInterval(() => again(0), EVERY_MS);
+        const back = () => again(RETURN_GAP_MS);
+        window.addEventListener('focus', back);
+        document.addEventListener('visibilitychange', back);
+        return () => {
+            window.clearInterval(timer);
+            window.removeEventListener('focus', back);
+            document.removeEventListener('visibilitychange', back);
+        };
+    }, [active, read]);
+
+    const computers = list?.computers ?? null;
+    if (!computers && (!failed || quiet)) return null;
+
+    const names = new Map<string, number>();
+    for (const c of computers ?? []) names.set(c.name.toLowerCase(), (names.get(c.name.toLowerCase()) ?? 0) + 1);
+    const others = (computers ?? []).some(c => !c.current);
+    // Counted on the server's clock, plus the time this list has been on the screen.
+    const age = (c: SyncComputer) => (list?.at && c.lastSeenAt
+        ? Date.parse(list.at) - Date.parse(c.lastSeenAt) + Math.max(0, now - list.readAt) : null);
+
+    return (
+        <SettingGroup title={t("Computers that sync")}>
+            {!computers && (
+                <SettingRow
+                    label={t("Could not load this list")}
+                    control={<Button onClick={() => void read()}>{t("Try again")}</Button>}
+                />
+            )}
+            {computers?.map(c => {
+                const ms = age(c);
+                const said = [
+                    c.current ? t("This computer") : ms === null ? null : activeAgo(ms, t),
+                    // Two with one name (a school's machines, a reinstalled laptop): the day each was connected.
+                    (names.get(c.name.toLowerCase()) ?? 0) > 1 && c.connectedAt ? t("Connected {{date}}", { date: day(c.connectedAt) }) : null,
+                ].filter(Boolean).join(' · ');
+                return (
+                    <div key={c.id} data-computer="">
+                        <SettingRow label={<span className="break-words">{c.name || t("Unnamed computer")}</span>} hint={said || undefined} />
+                    </div>
+                );
+            })}
+            {computers && others && (
+                <SettingRow
+                    label={t("Remove a computer")}
+                    hint={account
+                        ? t("In your account at {{host}}, under Devices & security. The library on that computer stays there.", { host })
+                        : t("At {{host}}, under Devices & security. The library on that computer stays there.", { host })}
+                    control={(
+                        <ButtonLink href={new URL('/settings#devices', url).href} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
+                            {t("Open")}
+                        </ButtonLink>
+                    )}
+                />
+            )}
+            {computers && !others && (
+                <SettingRow
+                    label={t("Add another computer")}
+                    hint={account
+                        ? t("Install Terramentor on it, turn on sync in Settings and sign in with the same account.")
+                        : t("Install Terramentor on it, turn on sync in Settings and enter {{host}} as the server.", { host })}
+                />
+            )}
+        </SettingGroup>
+    );
+}
+
+/** "Active now", "Active 3 hours ago", "Active 8 months ago", as the account's own page says it. */
+function activeAgo(ms: number, t: TFunction): string {
+    const min = Math.max(0, Math.floor(ms / 60_000));
+    if (min < 2) return t("Active now");
+    const days = Math.floor(min / 1440);
+    const [n, unit]: [number, Intl.RelativeTimeFormatUnit] = min < 60 ? [min, 'minute']
+        : min < 1440 ? [Math.floor(min / 60), 'hour']
+            : days < 31 ? [days, 'day']
+                : days < 365 ? [Math.max(1, Math.floor(days / 30.44)), 'month']
+                    : [Math.floor(days / 365), 'year'];
+    // "last month" of 59 days ago is wrong: past a month it is always a number.
+    const numeric = unit === 'month' || unit === 'year' ? 'always' : 'auto';
+    return t("Active {{when}}", { when: new Intl.RelativeTimeFormat(uiLocale(), { numeric }).format(-n, unit) });
+}
+
+const day = (iso: string) => new Date(iso).toLocaleDateString(uiLocale(), { day: 'numeric', month: 'short', year: 'numeric' });

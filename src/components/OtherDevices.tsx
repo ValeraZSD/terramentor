@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
+import { createElement, useCallback, useEffect, useRef, useState } from 'react';
+import { Monitor, Smartphone, QrCode as QrIcon, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api';
 import { useStore } from '../store';
@@ -313,7 +313,7 @@ export default function OtherDevices({ active }: { active: boolean }) {
                     <ul className="divide-y divide-slate-100 dark:divide-slate-700/60" aria-label={t("Connected devices")}>
                         {devices.map(d => (
                             <li key={d.id} className="p-4 flex items-center gap-3">
-                                <Smartphone className="w-5 h-5 shrink-0 text-slate-400" aria-hidden="true" />
+                                {createElement(d.via === 'sync' ? Monitor : Smartphone, { className: 'w-5 h-5 shrink-0 text-slate-400', 'aria-hidden': true })}
                                 <div className="min-w-0 flex-1">
                                     <p className="font-medium text-slate-900 dark:text-white truncate">
                                         {d.name}
