@@ -717,7 +717,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                             <Button
                                 aria-pressed={marksShown}
                                 title={t("Show marks on the photo")}
-                                className={cx(marksShown && MARKS_ON, zoomed ? '!bg-slate-900/85' : marksShown && '!bg-yellow-400/15')}
+                                className={cx(marksShown && MARKS_ON, zoomed ? '!bg-canvas/85' : marksShown && '!bg-yellow-400/15')}
                                 icon={<Tag className="w-4 h-4" aria-hidden="true" />}
                                 onClick={() => setMarksShown(v => !v)}
                             >
