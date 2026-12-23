@@ -212,6 +212,8 @@ interface Surface {
     minK: number; maxK: number; fadeStart: number; fadeFull: number; followK: number; legMinK: number;
 }
 const GLOBE: Surface = { minK: 0.85, maxK: 4.5, fadeStart: 1.15, fadeFull: 2.1, followK: 3.4, legMinK: 1 };
+/** The closest a fly-to brings the sheet by itself: the country and its neighbours. */
+const FLY_TO_K = 3;
 const SHEET: Surface = { minK: 1, maxK: 16, fadeStart: 1.1, fadeFull: 2.6, followK: 6, legMinK: 1 };
 // Region-name type, the floor and the ease come from `mapLabels.ts`,
 // shared with the sheet: one library, one legibility floor, whichever surface it
@@ -371,6 +373,8 @@ interface Placed {
     cap: number;
     /** Angular radius of one topic dot inside this cap. */
     dotAngle: number;
+    /** About what a city here will measure, for as long as it has none. */
+    roomAngle: number;
     topics: { topic: AtlasTopic; u: Vec3 }[];
 }
 
@@ -513,6 +517,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             dotAngle: region.radius > 1e-9
                 ? Math.max(0.0015, (region.topicRadius / region.radius) * cap * CAP_FILL)
                 : 0.0015,
+            roomAngle: cap / Math.sqrt(Math.max(1, region.topics.length)),
             topics: region.topics.map(topic => {
                 const [ox, oy] = topicOffset(region, topic);
                 return { topic, u: capPoint(u, e1, e2, ox, oy, cap) };
@@ -574,9 +579,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }, [regions]);
     /** The usual city's half-width, as an angle: what every circle is sized by. */
     const usualCity = useMemo(() => {
-        const all = [...(cityMap?.values() ?? [])].map(c => c.cityAngle).sort((a, b) => a - b);
+        const all = placed0.map(p => cityMap?.get(p.region.id)?.cityAngle ?? p.roomAngle).sort((a, b) => a - b);
         return all.length ? all[all.length >> 1] : 0;
-    }, [cityMap]);
+    }, [cityMap, placed0]);
     /** With its country's cities built, a topic's dot sits in the middle of its
      *  city — where the route runs to and the pointer finds it. */
     const placed = useMemo<Placed[]>(() => !cityMap ? placed0 : placed0.map(p => {
@@ -843,10 +848,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const owner = live.current.terrain.ownerAt(world);
         const p = owner === OCEAN ? undefined : all.find(x => x.region.id === owner);
         const country = p && live.current.cityMap?.get(p.region.id);
-        const isOpen = !!p && (open.get(p.region.id) ?? CLOSED).ground > 0.5;
+        const opening = (p && open.get(p.region.id)) ?? CLOSED;
+        const isOpen = (country ? opening.ground : opening.circles) > 0.5;
         const found = live.current.matches;
-        if (p && country && (isOpen || found)) {
-            const id = cityAt(country, world);
+        if (p && (isOpen || found)) {
+            // With no cities (still being built, or they could not be) the
+            // nearest topic answers for the ground round it.
+            const near = (x: Placed['topics'][number]) => x.u[0] * world[0] + x.u[1] * world[1] + x.u[2] * world[2];
+            const id = country ? cityAt(country, world)
+                : p.topics.reduce((a, b) => (near(b) > near(a) ? b : a), p.topics[0])?.topic.id;
             const t = p.topics.find(x => x.topic.id === id);
             if (t && (isOpen || found?.has(t.topic.id))) return { kind: 'topic', region: p.region, topic: t.topic };
         }
@@ -1210,7 +1220,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         };
         const groundPaint = (region: AtlasRegion): Ground => {
             let key = `${region.id}`;
-            if (replaying) for (const t of region.topics) if (stepAt.has(t.id)) key += `,${shareOf(t).toFixed(2)}`;
+            // Every topic of the course, not only the ones on the route: the
+            // ones it never reaches read as not begun while it replays.
+            if (replaying) for (const t of region.topics) if (stepAt.has(t.id) || traceAt?.has(t.id)) key += `,${t.id}:${shareOf(t).toFixed(2)}`;
             let known = groundPaints.get(key);
             if (!known) {
                 if (groundPaints.size > 4000) groundPaints.clear();
@@ -1547,9 +1559,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const opened = new Map<number, Opening>();
         let arriving = false;
         const step = reduceMotion ? 0 : dt;
-        if (cityMap) for (const [id, country] of cityMap) {
+        for (const { region: { id }, roomAngle } of all) {
             if (tracedIn && !tracedIn.has(id)) continue;
-            const px = country.cityAngle * R;
+            // A country without cities still opens: its circles and names say
+            // which topics are there, and only the lines between them are missing.
+            const country = cityMap?.get(id);
+            const px = (country?.cityAngle ?? roomAngle) * R;
             const o = openingOf(detail, px * seenAt);
             // What the reader picked opens from far away: the country, or every
             // country the picked course runs through.
@@ -1559,14 +1574,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 o.ground = Math.max(o.ground, picked.ground);
                 o.circles = Math.max(o.circles, picked.circles);
             }
-            const f = cityFadeRef.current;
+            const f = country ? cityFadeRef.current : 0;
             const was = arrivingRef.current.get(id);
             const circles = arrive(was?.circles.at, was?.circles.on ?? false, o.circles, step);
             const names = arrive(was?.names.at, was?.names.on ?? false, o.names, step);
             arrivingRef.current.set(id, { circles, names });
             if (circles.at !== +circles.on || names.at !== +names.on) arriving = true;
-            const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at * f, names: names.at * f };
-            if (open.borders <= 0.01) continue;
+            const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at, names: names.at };
+            if (open.borders <= 0.01 && open.circles <= 0.01) continue;
             opened.set(id, open);
             cities.set(id, { px, open, lines: cityLines(open.borders, px) });
         }
@@ -2085,14 +2100,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // out, so the reader who came close still knows where they are.
         let sliding = false;
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
-        const placesOf = (p: Placed) => p.topics.map(t => {
+        const placesOf = (p: Placed, topics = p.topics) => topics.map(t => {
             const tv = turn(t.u);
             return { x: cx + tv[0] * R, y: cy - tv[1] * R, z: tv[2] };
         });
         let circlesNow: { x: number; y: number; z: number }[] | null = null;
-        const circles = () => (circlesNow ??= visible.filter(f => circlesOf(f.p.region.id) > 0.01)
-            .flatMap(f => placesOf(f.p)).filter(c => c.z > 0));
-        const circlesOf = (id: number) => (matched ? 1 : opened.get(id)?.circles ?? 0);
+        const circles = () => (circlesNow ??= visible.filter(f => circlesOf(f.p.region) > 0.01)
+            // A closed country shows the circles a search found and no others.
+            .flatMap(f => placesOf(f.p, (opened.get(f.p.region.id)?.circles ?? 0) > 0.01 ? undefined : f.p.topics.filter(t => matched?.has(t.topic.id))))
+            .filter(c => c.z > 0));
+        const circlesOf = (region: AtlasRegion) => (matched && regionMatches(region) ? 1 : opened.get(region.id)?.circles ?? 0);
         const landNames: { x0: number; y0: number; x1: number; y1: number; a: number }[] = [];
         /** A country is often called after the topic at its heart: that name is
          *  on the map once, as the country's. */
@@ -2136,13 +2153,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1);
             if (alpha < 0.04) continue;
             const names = opened.get(p.region.id)?.names ?? 0;
-            const style = { size: sizeAt(circlesOf(p.region.id), names), weight: isSelected ? 800 : 700, alpha };
-            const settled = { ...style, size: sizeAt(circlesOf(p.region.id) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
+            const style = { size: sizeAt(circlesOf(p.region), names), weight: isSelected ? 800 : 700, alpha };
+            const settled = { ...style, size: sizeAt(circlesOf(p.region) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
             const maxLines = on > 26 ? 3 : 2;
             const spot = spotFor(nameSpotsRef.current, {
                 id: p.region.id, x: e.x, y: e.y, on, facing: flat ? 1 : e.facing, w, h,
                 turn: flat ? 0 : Math.round(v[0] * 25) * 100 + Math.round(v[1] * 25),
-                circle: circlesOf(p.region.id) > 0.01 ? circleR : 0,
+                circle: circlesOf(p.region) > 0.01 ? circleR : 0,
+                about: [p.region.label, labelPx(100), matched, all],
                 places: () => placesOf(p),
                 circles,
                 ownerAt: (x, y) => {
@@ -2172,7 +2190,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 const inCircles = its?.open.circles ?? 0;
                 if (inCircles <= 0.01 && !matched) continue;
                 const dim = regionMatches(p.region) ? 1 : 0.16;
-                const px = its?.px ?? (cityMap?.get(p.region.id)?.cityAngle ?? 0) * R;
+                const px = its?.px ?? (cityMap?.get(p.region.id)?.cityAngle ?? p.roomAngle) * R;
                 // One size for every circle on the map, held inside a small city.
                 const rr = Math.min(circleR, Math.max(2.4, px * 0.4));
                 let slot = 0;
@@ -2197,7 +2215,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const isMatch = matched ? matched.has(topic.id) : false;
                     const isFocused = focus?.topic?.id === topic.id || carded?.topic?.id === topic.id;
                     const onCourse = !traceAt || traceAt.has(topic.id);
-                    let alpha = (isMatch ? 1 : inCircles) * edge * (matched && !isMatch ? 0.14 : dim) * (onCourse ? 1 : 0);
+                    let alpha = (isMatch ? 1 : inCircles) * edge * (matched && !isMatch ? 0.14 : dim) * (onCourse || isMatch ? 1 : 0);
                     for (const b of landNames) {
                         const away = Math.max(b.x0 - sx, sx - b.x1, b.y0 - sy, sy - b.y1);
                         // A circle goes only when a name really covers it, never for a touch.
@@ -2732,10 +2750,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const cur = camRef.current.yaw;
         const wrapped = yaw + Math.round((cur - yaw) / (Math.PI * 2)) * Math.PI * 2;
         // The whole sheet shows every country a few per cent of the frame wide,
-        // so on the sheet a fly-to also comes close enough to see the country —
-        // never further in than its topics, and never back out.
+        // so on the sheet a fly-to also comes close enough to see the country,
+        // stopping short of a small one filling the frame, and never back out.
         const k = flatRef.current
-            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), 3))
+            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), FLY_TO_K))
             : undefined;
         targetRef.current = { yaw: wrapped, pitch: pitchAt(pitch, k ?? camRef.current.k), k };
         spinRef.current = 0;

@@ -15,7 +15,7 @@
  */
 import type { Box } from './mapLabels';
 
-interface Spot { key: string; found: boolean; across?: boolean; dead: boolean; ox: number; oy: number; atX: number; atY: number; box: Box | null }
+interface Spot { key: string; about: readonly unknown[]; found: boolean; blocked: boolean; across?: boolean; dead: boolean; ox: number; oy: number; atX: number; atY: number; box: Box | null }
 export type NameSpots = Map<number, Spot>;
 export const newNameSpots = (): NameSpots => new Map();
 
@@ -28,6 +28,9 @@ export interface NameAsk {
     w: number; h: number;
     /** Changes when the planet has turned enough to look again. */
     turn: number;
+    /** What else decides the place: the name itself, its text size, the search,
+     *  the atlas drawn. Another one of any of them, and it is looked for again. */
+    about: readonly unknown[];
     /** A circle's radius, or 0 while the country's circles are not drawn. */
     circle: number;
     places: () => { x: number; y: number; z: number }[];
@@ -98,9 +101,11 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
     const near = whole ? '' : `${Math.round(x / 10)},${Math.round(y / 10)},${Math.round(ask.x / 10)}`;
     const key = `${Math.round(Math.log(on) * 16)}|${ask.turn}|${circle > 0 ? 1 : 0}|${near}|${w}|${h}`;
     let spot = spots.get(id);
-    if (!spot || spot.key !== key) {
+    // One with room of its own, only under another name or a panel, asks again
+    // on the next frame: what stands there can leave without the map moving.
+    if (!spot || spot.key !== key || spot.blocked || spot.about.some((x, i) => x !== ask.about[i])) {
         const was = spot;
-        spot = { key, found: false, dead: false, ox: was?.ox ?? 0, oy: was?.oy ?? 0, atX: was?.atX ?? 0, atY: was?.atY ?? 0, box: null };
+        spot = { key, about: ask.about, blocked: false, found: false, dead: false, ox: was?.ox ?? 0, oy: was?.oy ?? 0, atX: was?.atX ?? 0, atY: was?.atY ?? 0, box: null };
         const clear = circle + 1.5, reach = on * 1.2 + 120;
         const marks = circle > 0 ? ask.circles().filter(m => Math.abs(m.x - x) < reach && Math.abs(m.y - y) < reach) : [];
         let best = Infinity;
@@ -136,7 +141,9 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
             for (const [ox, oy] of TRIES) {
                 if (Math.hypot(ox, oy) > 0.45) continue;
                 const box = ask.boxAt(x + ox * on, y + oy * on);
-                if (!box || !ask.free(box) || !acrossIt(box, id, ask.ownerAt)) continue;
+                if (!box || !acrossIt(box, id, ask.ownerAt)) continue;
+                if (!ask.free(box)) { spot.blocked = true; continue; }
+                spot.blocked = false;
                 spot.found = true; spot.across = true; spot.ox = ox; spot.oy = oy; spot.box = box;
                 break;
             }
@@ -162,6 +169,6 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
             fitted ||= ok;
             return ok;
         },
-        tried: placed => { if (!placed && !fitted && !now.found) now.dead = true; },
+        tried: placed => { if (!placed && !fitted && !now.found && !now.blocked) now.dead = true; },
     };
 }

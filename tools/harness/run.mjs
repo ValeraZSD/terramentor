@@ -678,7 +678,14 @@ console.log('\n--- search lights up the map ---');
     check('zoomed out, a topic the search found answers a hover itself', said.length > 0 && said.every(k => k === 'topic'),
         `${said.length} found circles say ${said.join(', ')}`);
     pointer('pointermove', 3, 3);
+    // A country the search found nothing in has no circles to make room for, so
+    // its name keeps the size it had.
+    const sizes = (snap) => new Map(snap.texts.filter(t => t.weight >= 700 && !target.label.includes(t.t)).map(t => [t.t, t.size]));
     renderWith({ matches: null });
+    const calm = sizes(home());
+    const shrunk = [...sizes(searched)].filter(([name, size]) => calm.has(name) && calm.get(name) !== size);
+    check('…and the names of the countries it found nothing in keep their size', calm.size > 3 && shrunk.length === 0,
+        `${shrunk.length} of ${calm.size}: ${shrunk.slice(0, 4).map(([n, s]) => `${n} ${calm.get(n)} to ${s}`).join(', ')}`);
 }
 
 console.log('\n--- a fresh copy of the atlas leaves the camera where the reader put it ---');
@@ -832,6 +839,38 @@ check('a replay at its last step draws the whole path', (() => {
 check('a replay fills the course\'s circles as it reaches them, not before',
     fullCircles(atStart) >= 1 && fullCircles(atStart) < fullCircles(atEnd),
     `${fullCircles(atStart)} full at its first step, ${fullCircles(atEnd)} at its last`);
+{
+    // A topic still under way is on the course and never on its route: while the
+    // course replays it reads as not begun, in its circle and in its country's
+    // colour alike. New hues are a new paint cache, so that frame is painted
+    // from nothing: a colour kept from before the replay shows as a difference.
+    const apart = atlas.regions.filter(r => !r.topics.some(t => trace.points.has(t.id))).slice(0, 3).map(r => r.id);
+    const regions = atlas.regions.map(r => (apart.includes(r.id)
+        ? { ...r, topics: r.topics.map(t => ({ ...t, status: 'in_progress' })) } : r));
+    const inProgress = regions.filter(r => apart.includes(r.id));
+    const anyPoint = [...trace.points.values()][0];
+    const wider = { ...trace, points: new Map([...trace.points, ...inProgress.flatMap(r => r.topics.map(t => [t.id, anyPoint]))]) };
+    const colours = (props) => { renderWith({ regions, trace: wider, ...props }); return landColours(settle()).map(f => f.f).join(' '); };
+    const rest = colours({ journeyStep: null });
+    const kept = colours({ journeyStep: 1 });
+    const fresh = colours({ journeyStep: 1, hues: new Map(courseHueMap) });
+    check('…and a country whose topics are only under way wears the same colour however the replay was started',
+        inProgress.length > 0 && kept === fresh && kept !== rest,
+        `${inProgress.length} such countries, ${kept === fresh ? 'same' : 'stale'} colours, ${kept === rest ? 'as before it' : 'changed by it'}`);
+    renderWith({ trace, journeyStep: null });
+}
+{
+    // What a search finds is shown wherever it is, a picked course or not.
+    const outside = atlas.regions.find(r => r.size >= 3 && !r.topics.some(t => trace.points.has(t.id)));
+    const marks = () => home().arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
+    renderWith({ trace, journeyStep: null, matches: null });
+    const route = marks();
+    renderWith({ trace, journeyStep: null, matches: new Set(outside.topics.map(t => t.id)) });
+    const seen = marks().filter(a => !route.some(b => Math.hypot(a.x - b.x, a.y - b.y) < 2)).length;
+    check('with a course picked, a search still shows what it found outside it', seen > 0,
+        `${seen} circles for ${outside.topics.length} topics found`);
+    renderWith({ trace, journeyStep: null, matches: null });
+}
 check('the step on screen is named while the replay runs', (() => {
     renderWith({ trace, journeyStep: 2 });
     const mid = settle();
@@ -1609,6 +1648,40 @@ console.log('\n--- the planet draws what shows ---');
         `${dots.length} dots painted, ${outside.length} off the frame at k ${k().toFixed(2)}`);
     globalThis.__act(() => g.root.unmount());
     el4.remove();
+}
+
+// The cities are built beside the map and can fail; until they are there the
+// circles and names still say which topics a country holds. One country fewer is
+// an atlas nobody has built cities for, and nothing here waits, so none land.
+console.log('\n--- the map before its cities ---');
+{
+    const el5 = window.document.createElement('div');
+    window.document.body.appendChild(el5);
+    const chosen = [];
+    const g = globalThis.__mountGlobe(el5, {
+        ...sheetProps, regions: atlas.regions.slice(1), onOpenTopic: (t) => chosen.push(t.id), hues: courseHueMap,
+    });
+    flush(20);
+    const canvas5 = el5.querySelector('canvas');
+    const at = (type, x, y) => globalThis.__act(() => canvas5.dispatchEvent(
+        new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true })));
+    const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+    Object.assign(e, { deltaY: -Math.log(3) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+    globalThis.__act(() => canvas5.dispatchEvent(e));
+    flush(120);
+    reset();
+    at('pointermove', 3, 3);
+    flush(3);
+    const snap = snapshot();
+    const rings = snap.arcs.filter(a => a.r > 2 && a.r < 12 && inFrame(a));
+    check('close up, a country without cities still shows its circles and their names',
+        !g.ref.current.citiesSettled() && rings.length > 3 && snap.texts.some(isTopicName),
+        `cities ${g.ref.current.citiesSettled() ? 'landed' : 'not there'}, ${rings.length} circles, ${snap.texts.filter(isTopicName).length} names`);
+    const said = rings.slice(0, 12).map(a => { at('pointermove', a.x + a.r + 3, a.y); flush(2); return el5.querySelector('[data-testid="atlas-card"]')?.getAttribute('data-kind'); });
+    check('…and the ground beside a circle answers with the topic', said.filter(s => s === 'topic').length >= said.length * 0.7 && said.length > 3,
+        said.join(', '));
+    globalThis.__act(() => g.root.unmount());
+    el5.remove();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

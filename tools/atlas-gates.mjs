@@ -1325,7 +1325,7 @@ if (names) {
     const ownerOf = (right = 300) => (x, y) => (y < 100 || y > 300 || x < 100 || x > 500 ? -1 : x < right ? 1 : 2);
     const ask = (over = {}) => ({
         id: 1, x: 200, y: 200, on: 100, facing: 1, w: 800, h: 600, turn: 0, circle: 0,
-        places: () => [{ x: 200, y: 200, z: 1 }], circles: () => [], ownerAt: ownerOf(),
+        places: () => [{ x: 200, y: 200, z: 1 }], circles: () => [], about: [], ownerAt: ownerOf(),
         boxAt: (x, y) => ({ x0: x - 40, y0: y - 10, x1: x + 40, y1: y + 10 }), free: () => true, instant: true, ...over,
     });
     const boxOf = (s) => ({ x0: s.x - 40, y0: s.y - 10, x1: s.x + 40, y1: s.y + 10 });
@@ -1350,6 +1350,22 @@ if (names) {
     check('a name that still stands well holds its place through a zoom',
         Math.hypot((after.x - 200) / 107 - (before.x - 200) / 100, (after.y - 200) / 107 - (before.y - 200) / 100) < 0.02,
         JSON.stringify([before, after]));
+    // Looked for once and kept, so what decided it has to be in what is kept.
+    const tiny = { on: 20, x: 280, y: 200, ownerAt: (x, y) => (Math.abs(x - 280) < 20 && Math.abs(y - 200) < 20 ? 1 : 2) };
+    const drawn = (spots, over) => {
+        const spot = spotFor(spots, ask({ ...tiny, ...over })), box = spot && { ...boxOf(spot) };
+        const placed = !!spot && spot.fits(box) && (over.free ?? (() => true))(box);
+        spot?.tried(placed);
+        return placed;
+    };
+    const under = newNameSpots();
+    const hidden = drawn(under, { free: () => false });
+    check('a small country\'s name comes back when what stood over it leaves', !hidden && drawn(under, { free: () => true }),
+        hidden ? 'drawn under another name' : 'never asked again');
+    const renamed = newNameSpots();
+    const nowhere = drawn(renamed, { about: ['long'], ownerAt: () => 2 });
+    check('…and a name with nowhere to stand is tried again once it is another name', !nowhere && drawn(renamed, { about: ['short'] }),
+        nowhere ? 'drawn on a neighbour' : 'never asked again');
 }
 const CHAR = 7;              // stub: every glyph is 7px wide at any size
 const stubCtx = () => {
