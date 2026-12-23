@@ -45,6 +45,7 @@ import { persistDocument } from './stagedDocuments.js';
 import { documentChunkIds, freeDocumentAssets } from './documentAssets.js';
 import { KeyedError } from './clientError.js';
 import { undoOutline } from './outlineEdits.js';
+import { recordedFrom, undoSettingEdit } from './settingChanges.js';
 
 /** What a saved link's title is cut to. */
 export const LINK_TITLE_MAX = 200;
@@ -256,15 +257,20 @@ function publicSide(side) {
 /**
  * Undo an applied change: every field that still holds what Apply wrote goes
  * back; one changed since is KEPT and named. Returns `{ restored, kept, current }`,
- * `{ alreadyUndone: true }`, or `{ gone: true }` when the target was deleted.
+ * `{ alreadyUndone: true }` (with `kept` or `gone` where that is how it ended), or
+ * `{ gone: true }` when the target was deleted.
  */
 export function undoAssistantEdit(editId) {
     const rec = db.prepare('SELECT * FROM assistant_edits WHERE id = ?').get(Number(editId));
     if (!rec) throw new EditError(404, 'That change is not on record.');
-    if (rec.undone_at) return { alreadyUndone: true };
+    if (rec.undone_at) {
+        const { ended } = JSON.parse(rec.before) ?? {};
+        return { alreadyUndone: true, ...(ended?.kept ? { kept: ['value'] } : ended?.gone ? { gone: true } : {}) };
+    }
     if (rec.kind === 'link') return undoLink(rec);
     if (rec.kind === 'attachment') return undoAttachment(rec);
     if (rec.kind === 'outline') return undoOutline(rec);
+    if (rec.kind === 'setting' || rec.kind === 'search_link') return undoSettingEdit(rec);
     const k = KINDS[rec.kind];
     const row = k?.read(rec.target_id);
     if (!row) return { gone: true };
@@ -443,5 +449,10 @@ export function editBySource(source) {
         const doc = db.prepare('SELECT project_id, node_id FROM documents /* with deleted */ WHERE id = ?').get(JSON.parse(rec.after).documentId);
         if (doc) Object.assign(edit, { kept: ['attachment'], current: { projectId: doc.project_id, nodeId: doc.node_id ?? null } });
     }
+    // What Undo brings back: the message may still hold the value from before a redraw.
+    if (rec.kind === 'setting') Object.assign(edit, { from: recordedFrom(rec) });
+    // The same for a setting or a search link (server/settingChanges.js).
+    const { ended } = JSON.parse(rec.before);
+    if ((rec.kind === 'setting' || rec.kind === 'search_link') && ended) Object.assign(edit, ended.kept ? { kept: ['value'] } : { gone: true });
     return edit;
 }
