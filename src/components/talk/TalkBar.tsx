@@ -21,7 +21,7 @@ function StateIcon({ mode }: { mode: TalkMode }) {
 }
 
 /**
- * The microphone's button: filled while it is on, with a ring that follows the
+ * The microphone's button: filled while it is on and the tutor can hear, with a ring that follows the
  * learner's voice, so "it hears me" is seen and not only written. The ring is
  * drawn on every frame from `micLevel()`, outside React.
  */
@@ -30,10 +30,13 @@ function MicButton() {
     const phase = useTalk(s => s.phase);
     const mic = useTalk(s => s.mic);
     const ring = useRef<HTMLSpanElement>(null);
+    const linkUp = useTalk(s => s.linkUp);
     const on = phase === 'live' && mic;
+    /** Filled only while what is said gets there. */
+    const heard = on && linkUp;
 
     useEffect(() => {
-        if (!on) return;
+        if (!heard) return;
         let frame = 0;
         let shown = 0;
         const still = motionReduced();
@@ -49,7 +52,7 @@ function MicButton() {
         };
         frame = requestAnimationFrame(draw);
         return () => cancelAnimationFrame(frame);
-    }, [on]);
+    }, [heard]);
 
     // While paused or starting there is no microphone to switch: a mark, not a control.
     if (phase !== 'live') {
@@ -63,12 +66,12 @@ function MicButton() {
     return (
         <IconButton
             size="lg"
-            variant={on ? 'primary' : 'neutral'}
+            variant={heard ? 'primary' : 'neutral'}
             label={label}
             onClick={() => switchMic(!on)}
             className="relative !rounded-full"
             icon={on ? <>
-                <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />
+                {heard && <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />}
                 <Mic className="relative h-5 w-5" aria-hidden="true" />
             </> : <MicOff className="h-5 w-5" aria-hidden="true" />}
         />

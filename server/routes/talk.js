@@ -129,11 +129,11 @@ app.post('/api/talk', async (req, res) => {
     const node = /** @type {{ id: number, title: string, project_id: number } | undefined} */ (
         db.prepare('SELECT id, title, project_id FROM live_nodes nodes WHERE id = ?').get(nodeId));
     if (!node) return res.status(404).json(apiError('no such topic'));
-    if (current || starting) return refuse(res, 409, 'busy', k('A talk is already running. End it first.'));
+    if (current || starting) return refuse(res, 409, 'busy', k('A talk is running in another window or on another device.'));
     if (voiceInUseBeside('talk')) return refuse(res, 409, 'teacher', k('The screen teacher is running. End it first.'));
     const start = { off: false };
     // Ended from another page, for a talk of its own.
-    const busy = () => refuse(res, 409, 'busy', k('A talk is already running. End it first.'));
+    const busy = () => refuse(res, 409, 'busy', k('A talk is running in another window or on another device.'));
     starting = start;
     // Cancel, or the page gone: nobody waits for this talk.
     res.on('close', () => {

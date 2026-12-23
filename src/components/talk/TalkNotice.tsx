@@ -29,7 +29,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     if (problem) {
         const running = phase !== 'idle';
         const text = problem.kind === 'mic-blocked'
-            ? t("The microphone is blocked. Allow it for this page in the browser's address bar, or in your computer's privacy settings, then try again.")
+            ? t("The microphone is blocked. Allow it for this page in the browser's address bar, or in your device's privacy settings, then try again.")
             : problem.kind === 'mic-missing'
                 ? t("No working microphone was found. Connect one, then try again.")
                 : problem.kind === 'mic-address'

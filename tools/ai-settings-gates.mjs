@@ -395,7 +395,7 @@ await act(async () => labsSwitch()?.click());
 await flush();
 ok('…and pressing it asks before it writes', writes.length === before && document.body.textContent.includes('Turn on talking with the tutor?'), JSON.stringify(writes.slice(before)));
 await mountLabs(true, [], { recordRefused: true, talkRefused: false, values: { labs_talk: 'on', labs_talk_limit: '1' } });
-ok('while it is on, its limit is shown', host.textContent.includes('Pause a talk when it has cost'), host.textContent.slice(0, 300));
+ok('while it is on, its limit is shown', host.textContent.includes('Spending limit for one talk'), host.textContent.slice(0, 300));
 await act(async () => labsSwitch()?.click());
 await flush();
 ok('…and turning it off is written at once', writes.some(([key, value]) => key === 'labs_talk' && value === 'off'), JSON.stringify(writes.slice(-2)));

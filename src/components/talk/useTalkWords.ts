@@ -36,13 +36,13 @@ export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
         if (why === 'quiet') return { mode: 'paused', head: t("Paused: nobody spoke for 3 minutes"), line };
         return { mode: 'paused', head: t("Paused"), line };
     }
-    if (!linkUp) return { mode: 'reconnecting', head: t("Reconnecting…"), line: t("The talk goes on by itself.") };
+    if (!linkUp) return { mode: 'reconnecting', head: t("Reconnecting…"), line: t("Wait a moment before you speak.") };
     if (speaking) {
         return { mode: 'speaking', head: t("The tutor is speaking"), line: mic ? t("Talk over it to interrupt.") : t("Your microphone is off.") };
     }
     if (looking !== null) return { mode: 'looking', head: t("Looking in your files…"), line: t("For “{{query}}”", { query: looking }) };
     if (thinking) return { mode: 'thinking', head: t("Thinking…"), line: t("Say more if you were not finished.") };
-    if (!mic) return { mode: 'mic-off', head: t("Your microphone is off"), line: t("Switch it on to speak, or type your answer.") };
+    if (!mic) return { mode: 'mic-off', head: t("Your microphone is off"), line: t("You can type. The talk still costs.") };
     return { mode: 'listening', head: t("Listening"), line: half ? t("Take your time.") : t("Answer out loud, or type.") };
 }
 

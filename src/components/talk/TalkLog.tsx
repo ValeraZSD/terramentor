@@ -3,14 +3,14 @@ import { useTranslation } from 'react-i18next';
 import { Search } from 'lucide-react';
 import { useTalk } from './talk';
 
-/** The learner's words, as the assistant's log draws a question. */
+/** The learner's words, as the assistant's log draws a question; still being said, they end in an ellipsis. */
 function Mine({ text, open = false }: { text: string; open?: boolean }) {
     const { t } = useTranslation();
     return (
         <div className="relative flex justify-end">
-            <p dir="auto" className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-sm text-on-accent ${open ? 'opacity-80' : ''}`}>
+            <p dir="auto" className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-sm text-on-accent">
                 <span className="sr-only">{t("You said:")} </span>
-                {text}
+                {text}{open && '…'}
             </p>
         </div>
     );

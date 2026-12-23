@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
-import { AudioLines, MicOff } from 'lucide-react';
+import { Mic, MicOff } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
 import { pauseTalk, resumeTalk, useTalk } from './talk';
+import { useUsd } from '../live/PastSessions';
 import { useTalkWords } from './useTalkWords';
 
 /** Full-window screens drawing the line themselves: the page under them leaves it out. */
@@ -51,6 +52,9 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     const examFocus = useStore(s => s.examFocus);
     const openAssistant = useStore(s => s.openAssistant);
     const { head } = useTalkWords();
+    const usd = useUsd();
+    const spent = useTalk(s => s.usd);
+    const mic = useTalk(s => s.mic);
     const [busy, setBusy] = useState(false);
 
     if (phase === 'idle' || (panelOpen && canOpen) || examFocus) return null;
@@ -58,11 +62,14 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     return (
         <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset safe-px-3 py-2 sm:safe-px-4">
             <div className="flex flex-wrap items-center gap-2 text-help text-normal sm:gap-3">
-                {live ? <AudioLines className="h-5 w-5 shrink-0 text-accent-fg" aria-hidden="true" /> : <MicOff className="h-5 w-5 shrink-0 text-secondary" aria-hidden="true" />}
-                <p role="status" className="min-w-0 flex-1 basis-40 truncate">
-                    <span className="font-medium text-strong">{head}</span>
-                    {title && <span className="text-secondary" dir="auto"> · {title}</span>}
-                </p>
+                {/* The microphone as the talk's own bar draws it: filled while it is on. */}
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${live && mic ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
+                    {live && mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+                </span>
+                <div className="min-w-0 flex-1 basis-28">
+                    <p role="status" className="truncate font-medium text-strong">{head}</p>
+                    <p className="truncate text-xs text-secondary"><span className="tabular-nums">{usd(spent)}</span>{title && <span dir="auto"> · {title}</span>}</p>
+                </div>
                 <div className="ms-auto flex shrink-0 gap-2">
                     {live && <Button size="sm" variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>}
                     {/* Past the limit the choice is made where the cost stands. */}

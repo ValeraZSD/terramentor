@@ -81,10 +81,10 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
             {on && (
                 <SettingRow
                     id={settingTargetId('labs-talk-limit')}
-                    label={t("Pause a talk when it has cost")}
+                    label={t("Spending limit for one talk")}
                     hint={t("It pauses and asks; only you can go on past it.")}
                     control={(
-                        <Select fit value={limit} disabled={!snapshot?.ok} onChange={v => void writeLimit(v)} aria-label={t("Pause a talk when it has cost")} className="tabular-nums">
+                        <Select fit value={limit} disabled={!snapshot?.ok} onChange={v => void writeLimit(v)} aria-label={t("Spending limit for one talk")} className="tabular-nums">
                             {LIMITS.map(v => <option key={v} value={v}>{usd(Number(v))}</option>)}
                         </Select>
                     )}
@@ -105,12 +105,21 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 )}
             >
                 <div className="space-y-3 text-normal">
-                    <p>{t("While a talk runs, what you say and type goes live to Google through your Gemini key. So do the topic with its lesson and your notes on it, its place in the course, your About you text and the parts of your files that fit. A talk started from a conversation takes its latest messages along. Google may keep them for a short time under its terms.")}</p>
-                    <p>{t("The microphone is on only from the moment you start a talk until you pause or end it. Terramentor keeps the text of the talk as a conversation in the assistant, never the sound.")}</p>
-                    <p>{t("Google charges your Gemini key while you talk: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                    <div>
+                        <h3 className="font-semibold text-strong">{t("What goes to Google")}</h3>
+                        <p>{t("While a talk runs, what you say and type goes live to Google through your Gemini key. So do the topic with its lesson and your notes on it, its place in the course, your About you text and the parts of your files that fit. A talk started from a conversation takes its latest messages along. Google may keep them for a short time under its terms.")}</p>
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-strong">{t("Microphone")}</h3>
+                        <p>{t("The microphone is on only from the moment you start a talk until you pause or end it. Terramentor keeps the text of the talk as a conversation in the assistant, never the sound.")}</p>
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
+                        <p>{t("Google charges your Gemini key while you talk: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                    </div>
                     <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
-                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>
+                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what you say and type to improve its products.")}</span>
                     </label>
                 </div>
             </Modal>

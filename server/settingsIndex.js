@@ -214,7 +214,7 @@ export const SETTINGS_INDEX = [
     { id: 'labs-talk', page: 'ai', group: k("Labs"), label: k("Talk with the tutor"),
         words: k("voice, speak, spoken conversation, microphone, oral practice"), terms: ['Gemini Live'], keys: ['labs_talk'],
         unlessRefused: ['labs_talk'] },
-    { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Pause a talk when it has cost"), within: 'labs-talk',
+    { id: 'labs-talk-limit', page: 'ai', group: k("Labs"), label: k("Spending limit for one talk"), within: 'labs-talk',
         words: k("spending limit, voice cost, price of a talk"), keys: ['labs_talk_limit'],
         unlessRefused: ['labs_talk'] },
 
