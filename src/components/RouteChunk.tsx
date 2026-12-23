@@ -196,7 +196,7 @@ export default function RouteChunk<P extends object>({ name, load, props, fallba
                         : <DefaultErrorFallback error={error} componentName={name} onReset={reset} />
             )}
         >
-            <Suspense fallback={pending ?? <div className="h-full" aria-busy="true" />}>
+            <Suspense fallback={pending ?? <div className="h-full" aria-busy="true" data-code-loading />}>
                 <Component {...(props as Record<string, unknown> | undefined ?? {})} />
             </Suspense>
         </ErrorBoundary>

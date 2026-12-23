@@ -42,6 +42,15 @@ function withShellParts(text, ios) {
     return JSON.stringify([...parts, ...JSON.parse(text)]);
 }
 
+/** The page with its stylesheet back in <head>, where it holds the first paint. The build puts it below the page's own
+ *  start screen (tools/vite-plugin-start-screen.mjs), which the app does not draw: its mark is in the stylesheet
+ *  (`data-starting`, src/index.css), and a paint before that is an empty page between the phone's mark and this one. */
+export function withStylesFirst(html) {
+    const links = /[ \t]*<link\b[^>]*\brel="stylesheet"[^>]*>\r?\n?/g;
+    const found = html.match(links) ?? [];
+    return html.replace(links, '').replace('</head>', () => `${found.map((l) => `    ${l.trim()}\n`).join('')}</head>`);
+}
+
 /** BuildList.java has the same list, and takes no other type. */
 export const TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -152,6 +161,7 @@ export async function prepare({ dist, out = DEFAULT_OUT, ios = false, screens = 
             const to = join(work, path);
             mkdirSync(dirname(to), { recursive: true });
             if (path === LICENSES) writeFileSync(to, withShellParts(readFileSync(join(dist, path), 'utf8'), ios));
+            else if (path === '/index.html') writeFileSync(to, withStylesFirst(html));
             else cpSync(join(dist, path), to);
             add(path, readFileSync(to));
         }

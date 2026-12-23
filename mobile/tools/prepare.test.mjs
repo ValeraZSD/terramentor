@@ -72,6 +72,22 @@ test('the files of the build, and only those', async () => {
     assert.ok(shell.screens.includes('/project/:projectId') && shell.screens.includes('/'));
 });
 
+test('the page waits for its stylesheet before the first paint', async () => {
+    const { startScreenPlugin } = await import('../../tools/vite-plugin-start-screen.mjs');
+    const link = '<link rel="stylesheet" crossorigin href="/assets/index-AbC1.css">';
+    const source = PAGE.replace('</head>', `${link}</head>`).replace('<body>', '<body><div id="root"></div><div id="start"></div>');
+    const page = startScreenPlugin().transformIndexHtml.handler(source);
+    assert.ok(page.indexOf(link) > page.indexOf('</head>'), 'the build puts it below the start screen');
+    const { dist, out } = client({ 'index.html': page, 'assets/index-AbC1.css': 'html{}' });
+    await prepare({ dist, out });
+    const carried = readFileSync(join(out, 'client', 'index.html'), 'utf8');
+    assert.equal(carried.split(link).length, 2);
+    assert.ok(carried.indexOf(link) < carried.indexOf('</head>'));
+    assert.equal(carried.replace(/\s/g, ''), source.replace(/\s/g, ''), 'and changes nothing else');
+    const { files } = JSON.parse(readFileSync(join(out, 'app-shell.json'), 'utf8'));
+    assert.equal(files['/index.html'].sha256, createHash('sha256').update(carried).digest('hex'));
+});
+
 test("the client's list of licences, with the app's own parts before it", async () => {
     const client1 = [{ name: 'react', version: '19.2.0', identifier: 'MIT', text: 'MIT License' }];
     const { dist, out } = client({ 'licenses.json': JSON.stringify(client1) });
