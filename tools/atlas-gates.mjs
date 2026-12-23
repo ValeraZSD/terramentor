@@ -1366,6 +1366,30 @@ if (names) {
     const nowhere = drawn(renamed, { about: ['long'], ownerAt: () => 2 });
     check('…and a name with nowhere to stand is tried again once it is another name', !nowhere && drawn(renamed, { about: ['short'] }),
         nowhere ? 'drawn on a neighbour' : 'never asked again');
+    // Every country looking again on every frame of a turn was most of what a drag cost.
+    const turning = newNameSpots();
+    let looks = 0, last = null, places = 0;
+    const turnTo = (turn, x) => {
+        let asked = false;
+        last = spotFor(turning, ask({ turn, x, instant: false, circle: 5, circles: () => marks, boxAt: (bx, by) => { asked = true; places++; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
+        if (asked) looks++;
+    };
+    for (let f = 0; f < 60; f++) turnTo(f, 200 + f * 0.2);
+    check('a name on a turning map looks for a better place now and then, not on every frame', looks > 0 && looks <= 11, `${looks} of 60 frames`);
+    let more = 0;
+    const seen = looks, turned = places;
+    while (last?.moving && more < 200) { turnTo(59, 211.8); more++; }
+    check('…and still looks once more, for the view it stops at', more < 200 && looks > seen && !last.moving, `${more} frames, ${looks - seen} looks`);
+    check('…where it covers no circle, every place compared', marks.every(m => !covers(last, m, 5)) && turned < 60 * 4 && places > turned,
+        `${JSON.stringify(last)}, ${turned} places tried in the turn`);
+    // The country slides under a neighbour's name: a glance is not enough then.
+    let ground = 300;
+    const pushed = newNameSpots();
+    const at = (turn) => spotFor(pushed, ask({ turn, instant: false, ownerAt: (x, y) => ownerOf(ground)(x, y) }));
+    at(0); ground = 215;
+    let moved = null;
+    for (let f = 1; f < 40; f++) moved = at(f);
+    check('…and leaves a place that stopped being its own ground while still turning', moved.x + 40 < 232, JSON.stringify(moved));
 }
 const CHAR = 7;              // stub: every glyph is 7px wide at any size
 const stubCtx = () => {

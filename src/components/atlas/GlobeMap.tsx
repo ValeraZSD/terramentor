@@ -265,6 +265,8 @@ const SPIN_DECAY = 2.6;
  * the foreshortening, not the reader's intent); a flick is several times that.
  */
 const FLICK_MIN_PX = 900;
+/** How exactly a country's name knows whose ground it stands on, in screen px. */
+const NAME_GROUND_PX = 3;
 /**
  * …and a release is only a throw if the planet was still moving when the hand
  * came off. A hand that stops on the thing it was looking for sends no further
@@ -2168,7 +2170,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 circles,
                 ownerAt: (x, y) => {
                     const at = worldAt(x, y);
-                    return at ? terrain.ownerAt(at) : OCEAN;
+                    return at ? terrain.ownerNear(at, NAME_GROUND_PX / R) : OCEAN;
                 },
                 boxAt: (x, y) => labeller.regionBox(p.region.label, x, y, on, settled, maxLines),
                 free: labeller.free,

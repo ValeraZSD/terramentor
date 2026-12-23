@@ -735,6 +735,8 @@ console.log('\n--- the land');
     for (const [name, lay] of layouts) {
         const seeds = lay.dirs.map((u, i) => ({ id: 100 + i, u, cap: lay.caps[i] }));
         const terrain = T.buildTerrain(seeds, 6);
+        const other = T.buildTerrain(seeds, 2);
+        lay.fresh = p => other.ownerNear(p, 0.004);
 
         // THE invariant: every topic stands on its own territory. Topics are
         // placed anywhere in the unit disc of their cap (`capPoint`), rim
@@ -753,6 +755,16 @@ console.log('\n--- the land');
         }
         check(`${name}: every topic stands on its own territory`, astray === 0,
             `${astray} of ${topics} sample positions on someone else's ground or at sea`);
+        // The remembered answer (names on a turning planet) is the true one,
+        // but for places within a patch of a border.
+        const dots = Array.from({ length: 1500 }, (_, i) => {
+            const z = 1 - (2 * i + 1) / 1500, r = Math.sqrt(1 - z * z), a = i * 2.399963;
+            return [r * Math.cos(a), r * Math.sin(a), z];
+        });
+        const wrong = dots.filter(p => terrain.ownerNear(p, 0.004) !== terrain.ownerAt(p)).length;
+        const order = [...dots].reverse().filter(p => terrain.ownerNear(p, 0.004) !== lay.fresh(p)).length;
+        check(`${name}: whose ground, remembered in patches, is right away from a border`, wrong <= 30 && order === 0,
+            `${wrong} of 1500 differ, ${order} depend on who asked first`);
 
         check(`${name}: every region has land`, terrain.territories.every(t => t.loops.length > 0),
             `${terrain.territories.filter(t => !t.loops.length).length} without a single loop`);
