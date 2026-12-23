@@ -694,6 +694,62 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     }
 }
 {
+    // The same, told by another tab of the app: it sent this rating, was
+    // refused, and has written that down where this tab reads it.
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json({ error: 'Card not found' }, 404), [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD] }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    const q = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.goAway();
+    await p.click(c.host.querySelector('[data-card-plate]'));
+    await p.wait();
+    await p.click(ratingButtons(c.host)[2]);
+    await p.click(p.buttons(q.host, '4')[0]);
+    await p.wait(300);
+    const given = p.kept();
+    check('fixture: a rating and an answer wait', given.map(a => a.kind).sort().join() === 'feed,rating' && KEPT.test(c.host.textContent) && KEPT.test(q.host.textContent), JSON.stringify(given.map(a => a.kind)));
+    for (const a of given) p.w.localStorage.setItem(`terramentor.answer.${a.id}`, JSON.stringify({ ...a, refused: 'Card not found', refusedAt: Date.now() }));
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.StorageEvent('storage', { key: 'terramentor.answers' })); });
+    await p.wait(300);
+    check('refused by way of another tab: the card has no tick and can be rated again', !ticked(c.host) && !/next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0
+        && ratingButtons(c.host).length === 4 && ratingButtons(c.host).every(b => !b.disabled), c.host.textContent.slice(-200));
+    check('...the question can be sent again', !p.g.useStore.getState().feedDone[QCARD.key] && p.buttons(q.host, 'Continue').length === 1, q.host.textContent.slice(-200));
+    const said = p.toasts().filter(m => /failed to save/i.test(m)).length;
+    await p.comeBack();
+    check('...this tab says so too, and does not ask the server again', said >= 1 && p.toasts().filter(m => /failed to save/i.test(m)).length === said && p.sent('/api/ai/flashcards/9', 'PUT').length === 0 && p.sent(CONSUME).length === 0,
+        `${said} said; ${p.toasts().join(' | ')}`);
+    p.close();
+}
+{
+    // A card rated Again and its copy further down rated too: what is refused
+    // is the rating of one of them, or of both.
+    for (const firstSaved of [true, false]) {
+        let says = 200;
+        const p = page({ routes: { '/api/ai/flashcards/9': () => (says === 200 ? json({ id: 9 }) : json({ error: 'Card not found' }, says)) } });
+        p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD], feedHeader: { stats: { ...STATS, itemsDoneToday: 0 } } }));
+        const made = new Map();
+        const typeOf = (card) => made.get(card.key) ?? made.set(card.key, feedCard(p, p.g.M.FlashcardFeedCard, card)).get(card.key);
+        const Stream = () => p.g.useStore(s => s.feedCards).map(card => p.h('div', { key: card.key, 'data-k': card.key }, p.h(typeOf(card))));
+        const s = p.mount(p.h(Stream));
+        const of = (key) => s.host.querySelector(`[data-k="${key}"]`);
+        const rate = async (key, i) => { await p.click(of(key).querySelector('[data-card-plate]')); await p.wait(); await p.click(ratingButtons(of(key))[i]); await p.wait(200); };
+        await p.wait();
+        if (!firstSaved) await p.goAway();
+        await rate(FCARD.key, 0);
+        if (firstSaved) await p.goAway();
+        await rate(`${FCARD.key}-again1`, 2);
+        const state = () => { const st = p.g.useStore.getState(); return [st.feedCards.map(c => c.key).join(), Object.keys(st.feedDone).sort().join(), st.feedHeader.stats.cardsReviewedToday, st.feedHeader.stats.itemsDoneToday].join(' / '); };
+        const both = `${FCARD.key},${FCARD.key}-again1`;
+        check(`fixture: a card and its copy, both rated, ${firstSaved ? 'the first with the computer there' : 'neither sent'}`, state() === `${both} / ${both} / 2 / 2`, state());
+        says = 404;
+        await p.comeBack(800);
+        if (firstSaved) check('the copy\'s rating is refused: the copy is open again, and the card above keeps its own, and its tick', state() === `${both} / ${FCARD.key} / 1 / 1` && ticked(of(FCARD.key)), state());
+        else check('both are refused: the card is open again, its copy is gone and neither is counted', state() === `${FCARD.key} /  / 0 / 0` && !ticked(of(FCARD.key)), state());
+        p.close();
+    }
+}
+{
     // A rating that waits is taken back, and the computer is slow to say so: it
     // was never saved, so the card has no tick in between.
     const p = page({ routes: { '/api/ai/flashcards/9': (_, body) => (body.undo_answer ? new Promise(() => { }) : json({ error: 'busy' }, 500)) } });

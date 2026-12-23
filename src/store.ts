@@ -53,6 +53,20 @@ import {
 
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
+/** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
+const ratedInFeed = new Map<string, { key: string; isNew: boolean }>();
+/** The server counts them itself; its next word on it replaces this. */
+function countFeedRating(by: 1 | -1, isNew: boolean) {
+    const { feedHeader, updateFeedStats } = useStore.getState();
+    if (!feedHeader) return;
+    const s = feedHeader.stats;
+    updateFeedStats({
+        ...s,
+        itemsDoneToday: Math.max(0, s.itemsDoneToday + by),
+        cardsReviewedToday: Math.max(0, s.cardsReviewedToday + by),
+        newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday + (isNew ? by : 0)),
+    });
+}
 /** The answers held as a page of the stream is asked for: one of them may arrive while the page is on its way. */
 const heldNow = () => answersKnown().then(allAnswers);
 /** A page of the stream as this device has answered it (`utils/keptAnswers.ts`), `before` being `heldNow` of its request. */
@@ -1222,6 +1236,10 @@ interface AppState {
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
     /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
     dropRequeuedFeedCards: (key: string) => void;
+    /** The card `key` was rated, under that name: the header counts it before the server does. */
+    feedCardRated: (key: string, name: string) => void;
+    /** That rating does not stand, taken back or refused: its card is open again, its copy is gone and the header counts one less. */
+    feedRatingGone: (name: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
     openProjectNode: (projectId: number, nodeId: number) => void;
@@ -2946,6 +2964,22 @@ export const useStore = create<AppState>((set, get) => ({
         });
     },
 
+    feedCardRated: (key, name) => {
+        const card = get().feedCards.find(c => c.key === key);
+        const isNew = card?.kind === 'flashcard' && card.isNew;
+        ratedInFeed.set(name, { key, isNew });
+        countFeedRating(1, isNew);
+    },
+
+    feedRatingGone: (name) => {
+        const rated = ratedInFeed.get(name);
+        if (!rated) return;
+        ratedInFeed.delete(name);
+        get().dropRequeuedFeedCards(rated.key);
+        countFeedRating(-1, rated.isNew);
+        get().unmarkFeedCardDone(rated.key);
+    },
+
     updateFeedStats: (stats) => {
         set(state => state.feedHeader
             ? { feedHeader: { ...state.feedHeader, stats } }
@@ -3862,6 +3896,23 @@ export const useStore = create<AppState>((set, get) => ({
     },
 }));
 
+/** The feed card a refused rating was given on is open again. Another copy of it may have a rating that stands. */
+function feedRatingRefused(answer: WaitingAnswer) {
+    const { feedCards, feedRatingGone, unmarkFeedCardDone, dropRequeuedFeedCards } = useStore.getState();
+    const rated = ratedInFeed.get(answer.id);
+    if (rated) {
+        feedRatingGone(answer.id);
+        // A copy the refused rating of the card above had put there.
+        const above = /^(.*)-again\d+$/.exec(rated.key)?.[1];
+        if (above && !useStore.getState().feedDone[above]) dropRequeuedFeedCards(above);
+        return;
+    }
+    // Given before this page was loaded: the stream came with it done (`asAnsweredHere`).
+    const id = Number(/^\/ai\/flashcards\/(\d+)$/.exec(answer.path)?.[1]);
+    const here = new Set([...ratedInFeed.values()].map(r => r.key));
+    for (const c of feedCards) if (c.kind === 'flashcard' && c.card.id === id && !here.has(c.key)) unmarkFeedCardDone(c.key);
+}
+
 // What the server says of an answer, when it was given or a day later.
 onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
@@ -3879,10 +3930,7 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     // The screen that waits for it says so itself.
     if (watched || QUIET.has(answer.kind)) return;
     if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
-    if (answer.kind === 'rating') {
-        const id = Number(/^\/ai\/flashcards\/(\d+)$/.exec(answer.path)?.[1]);
-        for (const c of useStore.getState().feedCards) if (c.kind === 'flashcard' && c.card.id === id) useStore.getState().unmarkFeedCardDone(c.key);
-    }
+    if (answer.kind === 'rating') feedRatingRefused(answer);
     useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
 });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */

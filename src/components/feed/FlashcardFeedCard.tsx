@@ -44,9 +44,9 @@ interface Props {
 export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
-    const feedHeader = useStore(s => s.feedHeader);
-    const updateFeedStats = useStore(s => s.updateFeedStats);
     const requeueFeedCard = useStore(s => s.requeueFeedCard);
+    const feedCardRated = useStore(s => s.feedCardRated);
+    const feedRatingGone = useStore(s => s.feedRatingGone);
     const [flipped, setFlipped] = useState(false);
     const faceRef = useRef<HTMLDivElement>(null);
     // A click turns the card only when it was a tap: the end of a selection
@@ -120,15 +120,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             // whenever-the-feed-next-loads. The rated card travels with it, or the
             // next rating would be computed from the state before this one.
             if (rated.backAt !== null) requeueFeedCard(card.key, rated.card, rated.backAt);
-            // Optimistic header tick — the server recounts on the next consume.
-            if (feedHeader) {
-                updateFeedStats({
-                    ...feedHeader.stats,
-                    itemsDoneToday: feedHeader.stats.itemsDoneToday + 1,
-                    cardsReviewedToday: feedHeader.stats.cardsReviewedToday + 1,
-                    newCardsIntroducedToday: feedHeader.stats.newCardsIntroducedToday + (card.isNew ? 1 : 0),
-                });
-            }
+            feedCardRated(card.key, rated.given.name);
             onDone(card.key);
         } catch (e: any) {
             addToast('error', t("Failed to save review"), e.message);
@@ -138,30 +130,14 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         }
     };
 
-    /** No rating of this card stands: it is offered to be rated, with no trace of the one that was given. */
-    const reopen = useCallback(() => {
+    // A rating that waited and that the server then refuses (its card was
+    // deleted on the computer, say): `store.ts` says so and opens the card
+    // again, and here nothing may look saved.
+    useEffect(() => (given ? onAnswerSettled((s) => {
+        if (s.outcome !== 'refused' || s.watched || s.answer.id !== given.name) return;
         setGiven(null);
         setRatedWith(null);
-        const { dropRequeuedFeedCards, feedHeader: header } = useStore.getState();
-        dropRequeuedFeedCards(card.key);
-        if (header) {
-            const s = header.stats;
-            updateFeedStats({
-                ...s,
-                itemsDoneToday: Math.max(0, s.itemsDoneToday - 1),
-                cardsReviewedToday: Math.max(0, s.cardsReviewedToday - 1),
-                newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday - (card.isNew ? 1 : 0)),
-            });
-        }
-        unmarkFeedCardDone(card.key);
-    }, [card.key, card.isNew, updateFeedStats, unmarkFeedCardDone]);
-
-    // A rating that waited and that the server then refuses (its card was
-    // deleted on the computer, say): the toast says so (`store.ts`), and here
-    // nothing may look saved.
-    useEffect(() => (given ? onAnswerSettled((s) => {
-        if (s.outcome === 'refused' && !s.watched && s.answer.id === given.name) reopen();
-    }) : undefined), [given, reopen]);
+    }) : undefined), [given]);
 
     /**
      * Take the rating back, as Undo does in a review session: a tap on the
@@ -177,7 +153,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         try {
             const restored = await unrateCard(given);
             setEdited({ ...fc, ...restored });
-            reopen();
+            setGiven(null);
+            setRatedWith(null);
+            feedRatingGone(given.name);
             setRefocus(true);
         } catch (e: any) {
             addToast('error', t("Couldn't undo that"), e?.message);

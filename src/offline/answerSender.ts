@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onFoundMore, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, onFirstSend, onFoundMore, onRefusedElsewhere, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -126,7 +126,11 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
-    for (const l of listeners) try { l({ answer, watched, ...sent }); } catch (e) { console.error('[answers] a listener failed:', e); }
+    tell({ answer, watched, ...sent });
+}
+
+function tell(settled: Settled): void {
+    for (const l of listeners) try { l(settled); } catch (e) { console.error('[answers] a listener failed:', e); }
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
@@ -299,4 +303,12 @@ if (typeof window !== 'undefined') {
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
     onFoundMore(sendRead);
+    // Heard by the tab that sent it, but given here perhaps: its card must not
+    // look saved, and the learner may be looking at this tab. One that is on its
+    // way from here gets its own word.
+    onRefusedElsewhere((answer) => {
+        if (sending.has(answer.id)) return;
+        askedAgain.add(answer.id);
+        tell({ answer, outcome: 'refused', watched: false, error: new Error(answer.refused) });
+    });
 }
