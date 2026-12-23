@@ -328,7 +328,7 @@ console.log('\n--- GlobalFlashcardReview: the same rules ---');
     check('…and says that the ratings are still to be saved', saysKept(doc.body), text(doc.body).slice(-300));
     for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
     check('…on the summary too, with every rating kept once',
-        text(doc.body).includes('Session Complete') && saysKept(doc.body) && globalThis.__kept().filter(a => a.kind === 'rating').length === 3,
+        text(doc.body).includes('Session complete') && saysKept(doc.body) && globalThis.__kept().filter(a => a.kind === 'rating').length === 3,
         `${globalThis.__kept().length} kept`);
     m.unmount();
 }
@@ -467,7 +467,7 @@ console.log('\n--- GlobalFlashcardReview: Review again starts its counts from ze
 
 console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow window ---');
 {
-    reset();
+    await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards());
     await flush();
@@ -483,7 +483,7 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     m.unmount();
 }
 {
-    reset();
+    await reset();
     const m = globalThis.__mount('global', mkCards().slice(0, 1));
     await flush();
     const doc = window.document;
@@ -500,7 +500,7 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     m.unmount();
 }
 {
-    reset();
+    await reset();
     // Its own history work runs on a timer, and jsdom answers back() a task later.
     const settle = async () => { for (let i = 0; i < 8; i++) await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
     const m = globalThis.__mount('global', mkCards());
@@ -519,7 +519,7 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
     await settle();
 }
 {
-    reset();
+    await reset();
     respond = saved;
     desktop = narrow = true;
     const m = globalThis.__mount('global', mkCards());
@@ -541,7 +541,7 @@ console.log('\n--- GlobalFlashcardReview: a reported card, Back, and a narrow wi
 
 console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a More menu ---');
 {
-    reset();
+    await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards());
     await flush();
@@ -569,7 +569,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     m.unmount();
 }
 {
-    reset();
+    await reset();
     const m = globalThis.__mount('global', mkCards().slice(0, 1));
     await flush();
     const doc = window.document;
@@ -587,7 +587,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     m.unmount();
 }
 {
-    reset();
+    await reset();
     desktop = true;
     const m = globalThis.__mount('global', mkCards());
     await flush();
@@ -598,7 +598,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     desktop = false;
 }
 {
-    reset();
+    await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards().slice(0, 1));
     await flush();
@@ -611,7 +611,7 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     m.unmount();
 }
 {
-    reset();
+    await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards().slice(0, 1));
     await flush();
