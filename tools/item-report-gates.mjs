@@ -1123,10 +1123,14 @@ ok('…and the assistant\'s report and undo previews hide the answer until then'
 // The dialog's quote is read as a sentence: the marks a model writes are not in it.
 const quoted = [
     ['Blood passes **twice** in one round.\n\n```mermaid\ngraph LR\n```\n\nThe valves keep it one way.', 'Blood passes twice in one round. … The valves keep it one way.'],
-    ['## Two circuits\n\n- the *lungs*\n- the body\n\n1. right\n2. left', 'Two circuits the lungs the body right left'],
+    ['## Two circuits\n\n- the *lungs*\n- the body\n\n1. right\n2. left', 'Two circuits - the lungs - the body 1. right 2. left'],
     ['What does `__init__` do, and is **`a*b*c`** a product?', 'What does __init__ do, and is a*b*c a product?'],
     ['The area is $\\pi r^2$.', 'The area is π r².'],
     ['It costs $5 and 3 * 4 is 12.', 'It costs $5 and 3 * 4 is 12.'],
+    // What the learner is reporting is never changed by losing its marks.
+    ['> 5 V', '> 5 V'], ['- 5', '- 5'], ['1945. The war ended.', '1945. The war ended.'],
+    ['What is 2 * 3 * 4?', 'What is 2 * 3 * 4?'], ['2 ** 3 ** 4', '2 ** 3 ** 4'], ['It is *2 * 3*.', 'It is *2 * 3*.'],
+    ['$$\nx = a\n* b\n- c\n$$', 'x = a * b - c'],
     ['', ''],
 ];
 for (const [from, to] of quoted) {

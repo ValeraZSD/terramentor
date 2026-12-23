@@ -103,7 +103,8 @@ export function reportText(target: Pick<ItemReportTarget, 'kind' | 'item'>, with
 
 /**
  * One text of an item as a line to read in a quote: no Markdown or math marks,
- * a code block as an ellipsis. Inline code keeps its letters (`__init__`).
+ * a code block as an ellipsis. Inline code keeps its letters (`__init__`). A
+ * line's own `>`, `-`, `+` or number stays: "> 5 V" and "- 5" mean something.
  */
 export function quoteLine(text: string): string {
     // Each piece of inline code waits behind a character the text does not hold.
@@ -113,7 +114,7 @@ export function quoteLine(text: string): string {
     const code: string[] = [];
     const words = text
         .replace(/```[\s\S]*?```/g, '…')
-        .replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, '')
+        .replace(/(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])|^[ \t]*(?:#{1,6}|\*)[ \t]+/gm, '$1')
         .replace(/`([^`\n]+)`/g, (_, c: string) => { code.push(c); return mark; });
     return toPlainText(words).split(mark).map((part, i) => part + (code[i] ?? '')).join('');
 }
