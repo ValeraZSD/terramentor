@@ -132,6 +132,19 @@ export function layoutMarkLabels(marks: PhotoMark[], frame: Size, sizes: Size[])
     return out;
 }
 
+/**
+ * The point of a mark its label belongs to, from the label's own top-left
+ * corner: an arrow's tail, or the point of a box or a circle's bounds nearest
+ * the label's middle. A zoomed photo draws the label smaller about it, so the
+ * two stay as close on the screen as they were.
+ */
+export function labelAnchor(mark: PhotoMark, frame: Size, at: Point, size: Size): Point {
+    const s = shapeOf(mark, frame);
+    if (s.kind === 'line') return { x: s.x0 - at.x, y: s.y0 - at.y };
+    const near = (v: number, from: number, room: number) => Math.min(Math.max(v, from), from + room);
+    return { x: near(at.x + size.w / 2, s.r.x, s.r.w) - at.x, y: near(at.y + size.h / 2, s.r.y, s.r.h) - at.y };
+}
+
 /** Where an arrow's tip is drawn: `gap` px before the point it is for, and never more than a quarter of the way back. */
 export function stopShort(x0: number, y0: number, x1: number, y1: number, gap: number): Point {
     const len = Math.hypot(x1 - x0, y1 - y0) || 1;
