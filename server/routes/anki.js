@@ -10,6 +10,7 @@ import {
 import multer from 'multer';
 import { mediaStorage } from '../vaultStorage.js';
 import { buildProjectApkg } from '../ankiExport.js';
+import { studyDay } from '../studyDay.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed } from '../clientError.js';
@@ -111,7 +112,7 @@ app.get('/api/export/:projectId/anki', async (req, res) => {
     const projectId = Number(req.params.projectId);
     if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Invalid course id'));
     try {
-        const { zip, stats } = await buildProjectApkg({ db, mediaStorage }, projectId);
+        const { zip, stats } = await buildProjectApkg({ db, mediaStorage, day: studyDay() }, projectId);
         if (!stats.notes) {
             // An empty .apkg is a valid archive and a useless download; say why
             // rather than handing over a file that imports as nothing.

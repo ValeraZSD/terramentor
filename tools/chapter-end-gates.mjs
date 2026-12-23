@@ -42,6 +42,7 @@ const db = (await import('../server/database.js')).default;
 const { ROLE_TOPIC } = await import('../server/nodeRole.js');
 const { composeFeed } = await import('../server/feed.js');
 const { getGateConfig } = await import('../server/settingsStore.js');
+const { updateMasteryFromAttempt } = await import('../server/mastery.js');
 
 if (db.name !== process.env.DB_PATH) {
     console.log(`refusing to run: the database is ${db.name}, not the scratch file`);
@@ -134,9 +135,16 @@ console.log('\n--- the live numbers are the composed card\'s ---');
 const { checkpointFacts } = await import('../server/feed.js');
 const cp = composeFeed({ gate, nodeId: diphthongs }).items.find(c => c.kind === 'checkpoint');
 const facts = checkpointFacts(diphthongs, gate);
-check('checkpointFacts carries every number the card shows',
-    ['feedCorrect', 'feedTotal', 'masteryScore', 'eligible', 'borrowedEstimate', 'borrowedFrom', 'nodeStatus', 'gateMode'].every(k => JSON.stringify(facts[k]) === JSON.stringify(cp[k])),
+check('checkpointFacts carries every fact the card reads',
+    ['feedCorrect', 'feedTotal', 'masteryScore', 'eligible', 'borrowedEstimate', 'borrowedFrom', 'practiceLifted', 'evidenceCount', 'checkFailed', 'nodeStatus', 'gateMode'].every(k => JSON.stringify(facts[k]) === JSON.stringify(cp[k])),
     JSON.stringify({ facts, cp }));
+// Both sides spread one function, so a fact dropped from it is undefined on
+// both: a topic with a failed check pins the values.
+updateMasteryFromAttempt(diphthongs, 2, 5, 'mastery_check', { questionType: 'multiple_choice' });
+const failed = checkpointFacts(diphthongs, gate);
+check('a failed check: the facts count its answers and say it failed',
+    failed.evidenceCount > 0 && failed.checkFailed === true && failed.nodeStatus === 'not_started',
+    JSON.stringify(failed));
 
 console.log('\n--- a page too short for every card still ends the chapter ---');
 const short = composeFeed({ gate, nodeId: diphthongs, limit: 2 }).items.map(c => c.kind);

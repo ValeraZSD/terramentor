@@ -18,13 +18,19 @@
 // Valid Vega-Lite top-level keys (unit + layer/concat/facet container specs).
 // Anything else at the root — color, scale, axis, legend, sort, x, y, … — is an
 // encoding-level concept the model misplaced, so we drop it.
+//
+// Two real keys are left out on purpose, because vega-embed acts on them:
+// - `usermeta`: its `embedOptions` win over the options renderVega passes, so
+//   a chart could turn off `ast` (its expressions are then compiled to code).
+// - `$schema`: vega-embed reads a version range out of it with its own copy of
+//   semver, which takes seconds on a long run of "v". renderVega writes its own.
 const VALID_TOP_LEVEL = new Set([
-    '$schema', 'data', 'datasets', 'transform', 'mark', 'encoding',
+    'data', 'datasets', 'transform', 'mark', 'encoding',
     'width', 'height', 'title', 'name', 'description', 'background',
     'padding', 'autosize', 'config', 'params', 'projection', 'view',
     'resolve', 'bounds', 'spacing', 'center', 'align', 'columns',
     'layer', 'facet', 'repeat', 'concat', 'hconcat', 'vconcat', 'spec',
-    'usermeta', 'meta', 'encode',
+    'meta', 'encode',
 ]);
 
 // A transform object carries exactly one of these "operation" keys; everything
