@@ -945,6 +945,28 @@ html[data-larger-ui] [data-tick-bar] > [data-tick] {
     overflow: hidden;
   }
 }
+/* The four ratings lay out by the width of their own row: side by side while
+   the longest ("10 maanden", "10 месяцев") fits a quarter of it, two by
+   two where a quarter would cut them: a 320px screen, a feed card on a narrow
+   phone, a larger text size. */
+[data-rating-row] {
+  container-type: inline-size;
+}
+[data-rating-grid] {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@container (min-width: 20.5rem) {
+  [data-rating-grid] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@container (min-width: 36rem) {
+  [data-rating-grid] {
+    gap: 0.75rem;
+  }
+}
 /* A password or key field keeps room for its show button, which is now 44px
    wide and sits 4px in from the edge: typed text must not run under it. */
 html[data-larger-ui] [data-reveal-field] {

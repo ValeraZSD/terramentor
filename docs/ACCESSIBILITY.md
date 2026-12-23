@@ -101,8 +101,8 @@ Elsewhere in the app:
   session is open, the page behind it is inert, so browse mode reads and presses only the session.
 - A card in a topic's own card list and in the feed is turned by a Reveal answer button, as in a
   review session; its answer is read out once, and focus moves to the ratings.
-- A rating says when the card comes back in words ("Good, 1.8 months"), not as the short
-  form on the tile. A card rated in the feed has Undo beside when it comes back, as a review
+- A rating says when the card comes back in plain words ("Good 2 months"), the same words the
+  eye reads on the button. A card rated in the feed has Undo beside when it comes back, as a review
   session and a topic's card list have.
 - In the feed, Enter submits a one-line typed answer (a filled-in blank or a number) and the
   verdict is announced, Partly right included.

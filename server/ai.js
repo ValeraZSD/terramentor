@@ -4544,7 +4544,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
     // (studyMaterial.js `checkLessons`). A check then proves what they
     // taught, so the writer asks only that; without them the prompt is the
     // scope-based one it always was.
-    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '') => {
+    quiz_generator: (context, questionCount, questionType, pastPerformance, taught = '', more = null) => {
         let typeInstruction = questionType === 'multiple_choice'
             ? 'Generate ONLY multiple choice questions with exactly 4 options. correct_answer MUST match one option exactly.'
             : questionType === 'true_false'
@@ -4565,6 +4565,10 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
             ? '\n- Ask ONLY about what the LESSONS teach. Every question must be answerable by a learner who read the lessons and nothing else: what they state or show in an example, or a rule they teach applied to a new case. Never ask about anything they do not teach, even when it belongs to the topic.'
             : '\n- If the context material is sparse, use your general knowledge about the topic.';
         const lessonBlock = lessons ? `\n\nLESSONS (everything the learner was taught on this topic, part by part):\n${lessons}` : '';
+        // Only what is missing from a quiz that has the rest; last in the
+        // prompt, as every `priorFault` is.
+        const list = (items) => items.map(s => `- ${String(s).replace(/\s+/g, ' ').trim().slice(0, 300)}`).join('\n');
+        const moreBlock = more ? `\n\nTHIS QUIZ ALREADY HAS THESE QUESTIONS. Write different ones, about other points of the material:\n${list(more.written)}${more.failed.length ? `\n\nThese of them were rejected by a second solver. Do not repeat the fault:\n${list(more.failed.map(f => `${String(f.question).slice(0, 160)} (${f.reason})`))}` : ''}` : '';
 
         return {
             system: `You are a quiz generator.\nCRITICAL: Output ONLY a valid JSON array. Do not start answer options with something like "A", "A." or "A)", just answers immediately.${scopeRule}\n- For multiple_choice: exactly 4 options. correct_answer MUST match one option exactly.\n- For true_false: correct_answer MUST be exactly "True" or "False".\n- Provide clear explanations for correct answers.\n- For math, physics, chemistry or any formula, write equations as LaTeX: inline $...$ or display $$...$$ (e.g. "$E = mc^2$", "$\\\\frac{d}{dx}x^2 = 2x$"). Escape every LaTeX backslash as \\\\ so the JSON stays valid. For a multiple_choice answer, the correct_answer string must still match its option character-for-character.
@@ -4572,7 +4576,7 @@ Continue the answer from where it stopped. Do not begin again, do not repeat wha
 - NEVER put ^ or _ inside \\\\text{}: superscripts are math mode. Write units as $10^{-12}\\\\,\\\\text{W/m}^2$, never $\\\\text{W/m^2}$.
 ${QUESTION_QUALITY_RULES}
 ${quizVisualsGuide()}`,
-            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]`
+            user: `Based on the learning material, generate exactly ${questionCount} quiz questions.\n\n${typeInstruction}${performanceNote}\n\nMaterial:\n${context}${lessonBlock}\n\nOutput ONLY a JSON array:\n[\n  {\n    "question": "...",\n    "type": "multiple_choice",\n    "options": ["aaa", "bbb", "ccc", "ddd"],\n    "correct_answer": "aaa",\n    "explanation": "..."\n  }\n]${moreBlock}`
         };
     },
     // Repair ONE stored question that a verifier has already rejected.

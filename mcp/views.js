@@ -42,9 +42,9 @@ const CHECK_STRINGS = [
 ];
 const REVIEW_STRINGS = [
     'Flashcard Review', 'Reveal answer', 'How well did you know this?', 'Again', 'Hard', 'Good', 'Easy',
-    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session Complete!',
+    'Undo', 'Undo the last rating', 'This card was reviewed again since, so that rating stays.', 'Session complete',
     'You reviewed {{count}} flashcards', '{{count}} cards are still being learned and come back {{readyIn}}.',
-    'Show them now anyway', 'No Cards Due', 'Question', 'Answer',
+    'Show them now anyway', 'No cards due', 'Question', 'Answer',
 ];
 const PLURAL_SUFFIXES = ['_zero', '_one', '_two', '_few', '_many', '_other'];
 

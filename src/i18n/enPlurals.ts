@@ -8,8 +8,6 @@
 // `tools/i18n-gates.mjs` fails if this file and en.json disagree.
 
 const enPlurals: Record<string, string> = {
-    " ({{answers}} answers)_one": " ({{answers}} answer)",
-    " ({{answers}} answers)_other": " ({{answers}} answers)",
     "…and {{count}} more files not added._one": "…and {{count}} more file not added.",
     "…and {{count}} more files not added._other": "…and {{count}} more files not added.",
     "· {{fmt}} sections_one": "· {{fmt}} section",
@@ -472,6 +470,8 @@ const enPlurals: Record<string, string> = {
     "Reading {{count}} files_other": "Reading {{count}} files",
     "Recovered formulas on {{count}} pages via {{method}}_one": "Recovered formulas on {{count}} page via {{method}}",
     "Recovered formulas on {{count}} pages via {{method}}_other": "Recovered formulas on {{count}} pages via {{method}}",
+    "Replacing {{count}} faulty questions…_one": "Replacing {{count}} faulty question…",
+    "Replacing {{count}} faulty questions…_other": "Replacing {{count}} faulty questions…",
     "reviews due in the next {{length}} days_one": "review due in the next {{length}} days",
     "reviews due in the next {{length}} days_other": "reviews due in the next {{length}} days",
     "searched the web {{count}} times_one": "searched the web {{count}} time",
