@@ -111,6 +111,7 @@ await require('esbuild').build({
 globalThis.__checkSender = checkSender;
 export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
 export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');
+export const EVIDENCE_CHANGED = 'evidence';
 export const goToSiteSignIn = () => {};`,
                 loader: 'js',
             }));
