@@ -1239,11 +1239,11 @@ const onScreen = {
         return !!it;
     },
 };
-/** The built app on a device of its own: a browser that can be killed. `away`: it knows the computer by a name, as a phone does. */
+/** The built app on a device of its own: a browser that can be killed. `away`: it knows the computer by a name, as a phone does ('http': and not by https). */
 async function realPhone(c, name, away) {
     const g = await gateway(appPort, undefined, away && 'computer.tailnet.ts.net');
     // A phone gets there by https, without which the browser gives it no service worker.
-    const flags = away ? ['--host-resolver-rules=MAP *.ts.net 127.0.0.1', `--unsafely-treat-insecure-origin-as-secure=${g.url}`, '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable'] : [];
+    const flags = away ? ['--host-resolver-rules=MAP *.ts.net 127.0.0.1', ...(away === 'http' ? [] : [`--unsafely-treat-insecure-origin-as-secure=${g.url}`]), '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable'] : [];
     const profile = join(scratch, name);
     let on = await startTabs(exe, profile, flags);
     c.atEnd(async () => { await on.close(); g.close(); });
@@ -1475,6 +1475,100 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
     await p.tab.run(() => { globalThis.free(); });
 });
 
+/** Settings › Library & about, and the page of downloads in it. Each runs in the page. */
+const inSettings = {
+    /** The row that opens it: its lines. */
+    opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
+    page: () => {
+        const page = document.querySelector('[data-subpage="downloads"]');
+        return !page || page.hidden || page.closest('[hidden]') ? null : {
+            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()) })),
+            text: page.innerText.replace(/\s+/g, ' ').trim(),
+            focus: page.contains(document.activeElement),
+        };
+    },
+    press: (name, words) => {
+        const li = [...document.querySelectorAll('[data-subpage="downloads"] li')].find((e) => e.querySelector('bdi').innerText === name);
+        const button = [...li?.querySelectorAll('button') ?? []].find((b) => (b.getAttribute('aria-label') ?? b.innerText).includes(words));
+        button?.focus();
+        button?.click();
+        return !!button;
+    },
+};
+
+scenario('the downloads are listed in Settings', async (c) => {
+    // Named against the order they are made in.
+    const named = (name) => { const d = bigCourse(); db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, d.id); return { ...d, name }; };
+    const z = named('Zoology for the list'), a = named('Algebra for the list');
+    insert('feed_items', { node_id: a.node, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
+    const p = await realPhone(c, 'settings', true);
+    const { g } = p;
+    const page = () => p.tab.run(inSettings.page);
+    const sees = (what, ms = 20_000) => until(async () => { const now = await page(); return now && what(now); }, ms);
+    const row = (now, d) => now.rows.find((r) => r.name === d.name);
+    const start = async (d) => { await until(() => p.tab.run(onCard.read, d.name), 20_000); await p.tab.run(onCard.menu, d.name); await p.press('Download', MENU); await until(async () => (await p.tab.run(onCard.read, d.name)).row, 10_000); };
+
+    await p.tab.go(`${g.url}/settings#library`);
+    await until(() => p.tab.run(() => !!navigator.serviceWorker.controller));
+    c.check('nothing here yet: the row says what it is for, and no number', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection'])), await p.tab.run(inSettings.opener));
+    await p.press('Downloads');
+    c.check('it opens a page that says how to download one', await sees((x) => x.rows.length === 0 && x.text.includes('Nothing downloaded yet')), await page());
+    await p.press('Go to Courses', '[data-subpage="downloads"]');
+    c.check('…and goes where that is done', await until(() => p.tab.run(() => location.pathname === '/projects')), await p.tab.run(() => location.href));
+
+    let rest = later();
+    c.atEnd(() => rest.open());
+    g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    await start(z);
+    await start(a);
+    const settings = async () => { await p.press('Settings'); await until(() => p.tab.run(() => location.pathname === '/settings')); await p.press('Library & about', '[data-settings-root]'); await p.press('Downloads', '[data-settings-root]'); };
+    await settings();
+    c.check('on their way: each says how far it is, with one button', await sees((x) => /Downloading [0-9]+%/.test(row(x, z)?.says) && same(row(x, z).buttons, [`Stop: ${z.name}`]) && row(x, a)?.says.includes('Waiting its turn')), await page());
+    c.check('…and nothing says that there are none', !(await page()).text.includes('Nothing downloaded yet'), await page());
+    await p.tab.run(inSettings.press, a.name, 'Stop');
+    c.check('…stopped here: it is off the list', await sees((x) => x.rows.length === 1), await page());
+    rest.open();
+    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('0 of 1 topic has a lesson here.') && same(row(x, z).buttons, [`Remove ${z.name}`]), 30_000), await page());
+
+    // One that fails while it is looked at.
+    const fails = later();
+    c.atEnd(() => fails.open());
+    g.rule = (r) => (isCopy(r) ? { status: 500, after: fails } : 'pass');
+    await p.tab.go(`${g.url}/projects`);
+    await start(a);
+    await settings();
+    await sees((x) => row(x, a)?.says.includes('Downloading 0%'));
+    fails.open();
+    c.check('one that failed says so here too, with the way to try again', await sees((x) => row(x, a)?.says.startsWith(`${a.name} Could not download it.`) && same(row(x, a).buttons, [`Try again: ${a.name}`])), await page());
+    g.rule = UP;
+    await p.tab.run(inSettings.press, a.name, 'Try again');
+    c.check('…tried again: both are here, by name', await sees((x) => same(x.rows.map((r) => r.name), [a.name, z.name]) && x.rows.every((r) => r.buttons[0].startsWith('Remove')), 30_000), await page());
+    const sizes = () => p.tab.run(() => Object.fromEntries(JSON.parse(localStorage.getItem('terramentor.courses')).map((h) => [h.name, h.size])));
+    const label = (...n) => { const kb = n.reduce((x, y) => x + y) / 1024; return kb >= 1024 ? `${Math.round(kb / 1024 * 10) / 10} MB` : `${Math.round(kb)} KB`; };
+    const large = await sizes(), both = await page();
+    c.check('…each with its size, and all of them with theirs', [a, z].every((d) => large[d.name] > 400_000 && row(both, d).says.includes(label(large[d.name]))) && both.text.includes(`2 courses, ${label(large[a.name], large[z.name])}`), [large, both]);
+    c.check('nothing of it needs the computer: nothing more is said', !row(await page(), a).says.includes('connection'), row(await page(), a));
+
+    // With the computer off, which is when room is needed.
+    g.close();
+    await p.tab.run(inSettings.press, z.name, 'Remove');
+    c.check('it is asked first', await saysThere(p, 'Remove this download?'), await dialogText(p));
+    await p.press('Remove', DIALOG);
+    c.check('removed: the other stays, and the focus is still on the page', await sees((x) => same(x.rows.map((r) => r.name), [a.name]) && x.focus), await page());
+    c.check('…said once', await until(async () => (await p.tab.run(onCard.toasts)).includes('Download removed')), await p.tab.run(onCard.toasts));
+    await p.coldStart('/settings#library', 'Library & about');
+    c.check('from a cold start the row counts what is here', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection', `1 course, ${label(large[a.name])}`])), await p.tab.run(inSettings.opener) ?? await p.tab.run(() => document.body.innerText.slice(0, 300)));
+});
+
+scenario('the downloads in Settings, where no course can be kept', async (c) => {
+    bigCourse();
+    const p = await realPhone(c, 'plain', 'http');
+    await p.tab.go(`${p.g.url}/settings#downloads`);
+    const page = () => p.tab.run(inSettings.page);
+    c.check('over plain http it says what is missing, and where that is set up', await until(async () => (await page())?.text.includes('https')) && await p.tab.run(() => document.querySelector('[data-subpage="downloads"] a')?.href.endsWith('/docs/REMOTE_ACCESS.md')), await page());
+    c.check('…and does not send anyone to a menu without the item', !(await page()).text.includes('menu'), await page());
+});
+
 scenario('the app on the computer itself', async (c) => {
     const mine = bigCourse();
     const p = await realPhone(c, 'here');
@@ -1482,6 +1576,8 @@ scenario('the app on the computer itself', async (c) => {
     await until(() => p.tab.run(onCard.read, mine.name), 20_000);
     const items = await p.tab.run(onCard.menu, mine.name);
     c.check('nothing to download there: every course is here', items.includes('Export') && !items.some((x) => /ownload/.test(x)), items);
+    await p.tab.go(`${p.g.url}/settings#downloads`);
+    c.check('…and Settings says so, with the way to a phone', await until(async () => (await p.tab.run(inSettings.page))?.text.includes('Every course is on this computer already')) && await p.press('Connect a phone', '[data-subpage="downloads"]') && await until(() => p.tab.run(() => location.hash === '#devices')), [await p.tab.run(inSettings.page), await p.tab.run(() => location.href)]);
 });
 
 scenario('the app, from a cold start with the computer off', async (c) => {

@@ -18,12 +18,21 @@ export type Download =
 const now = new Map<number, Download>();
 const running = new Map<number, AbortController>();
 const watchers = new Map<number, Set<() => void>>();
+/** Those who list whichever there are, and what they read of it: a text, the same while nothing changed. */
+const listing = new Set<() => void>();
+const onListing = (fn: () => void) => { listing.add(fn); return () => { listing.delete(fn); }; };
+let ids = '';
+const readIds = () => ids;
 /** With those that were stopped and have not noticed yet: they still have their turn. */
 let atWork = 0;
 
 function say(id: number, download: Download | undefined): void {
     if (download) now.set(id, download); else now.delete(id);
     for (const w of watchers.get(id) ?? []) w();
+    const all = [...now.keys()].join();
+    if (all === ids) return;
+    ids = all;
+    for (const w of listing) w();
 }
 
 /** Can a course be taken along from here? The computer the app runs on has them all. */
@@ -38,7 +47,7 @@ export function watchDownload(id: number, fn: () => void): () => void {
     return () => {
         mine.delete(fn);
         // A card drawn again lets go and takes hold in one breath.
-        setTimeout(() => { if (!mine.size && now.get(id)?.is === 'failed') now.delete(id); });
+        setTimeout(() => { if (!mine.size && now.get(id)?.is === 'failed') say(id, undefined); });
     };
 }
 /** Does a screen show how this download goes? */
@@ -91,6 +100,11 @@ export function stopDownload(id: number): void {
 export function useDownload(id: number): Download | undefined {
     const read = () => downloadOf(id);
     return useSyncExternalStore(useCallback(fn => watchDownload(id, fn), [id]), read, read);
+}
+/** The courses with something to say of their download, live: whoever lists them watches each (`useDownload`). */
+export function useUnderway(): number[] {
+    const all = useSyncExternalStore(onListing, readIds, readIds);
+    return all ? all.split(',').map(Number) : [];
 }
 /** The courses on this device, live. */
 export const useHeld = (): readonly HeldCourse[] => useSyncExternalStore(onCoursesChange, heldCourses, heldCourses);

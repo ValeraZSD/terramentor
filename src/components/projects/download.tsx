@@ -12,6 +12,7 @@ import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHe
 import { QUIET, waitingAnswers } from '../../offline/answerStore';
 import { useServerDown } from '../../hooks/useServerDown';
 import { announce } from '../../utils/a11y';
+import { sizeLabel } from '../../utils/attachments';
 import { iosBrowserTab } from '../../utils/homeScreen';
 import { installNewBuild } from '../../utils/installUpdate';
 import { num } from '../../utils/numberFormat';
@@ -21,16 +22,19 @@ import { MenuItem } from '../ui/Popover';
 type Course = { id: number; name: string };
 type Why = Extract<Going, { is: 'failed' }>['why'];
 
-const WHY: Record<Why, () => string> = {
+export const WHY: Record<Why, () => string> = {
     room: () => i18n.t("Not enough space on this device. Remove a download or free some space."),
     newer: () => i18n.t("Update the app on this device first."),
     unsupported: () => i18n.t("This browser cannot keep a course on this device."),
     lost: () => i18n.t("Could not download it."),
 };
 /** The one thing to do about it. */
-const wayOut = (why: Why, course: Course) => (why === 'unsupported' ? undefined
+export const wayOut = (why: Why, course: Course) => (why === 'unsupported' ? undefined
     : why === 'newer' ? { label: i18n.t("Reload"), run: () => void installNewBuild() }
         : { label: i18n.t("Try again"), run: () => void download(course) });
+
+/** What these courses take up here. */
+export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(courses.reduce((all, c) => all + c.size, 0), n => num(n));
 
 /** What of a course that is here still needs the computer, a sentence each. */
 export function limitsOf({ holds }: HeldCourse): string[] {
@@ -68,8 +72,8 @@ async function ask(course: Course): Promise<void> {
     await download(course);
 }
 
-/** Asked first, everywhere it can be pressed. */
-export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | 'name'>): Promise<void> {
+/** Asked first, everywhere it can be pressed. True: it is gone. */
+export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | 'name'>): Promise<boolean> {
     const { showConfirm, addToast } = useStore.getState();
     const waiting = waitingAnswers().filter(a => !QUIET.has(a.kind)).length;
     const yes = await showConfirm({
@@ -81,12 +85,14 @@ export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | '
         confirmLabel: i18n.t("Remove"),
         variant: 'warning',
     });
-    if (!yes) return;
+    if (!yes) return false;
     try {
         await removeCourse(uuid);
         addToast('success', i18n.t("Download removed"));
+        return true;
     } catch (e) {
         addToast('error', i18n.t("Could not remove it"), (e as Error).message);
+        return false;
     }
 }
 
