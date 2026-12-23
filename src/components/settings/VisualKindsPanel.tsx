@@ -95,16 +95,10 @@ function buildSamples(t: TFunction, accent: string, nameAtoms: boolean): KindSpe
     return [
         {
             id: 'mermaid',
-            // "Experiment", not "Test": `t("Test")` is already the label on the
-            // endpoint button two panels up, and some languages render both the
-            // same — a noun there and a verb here. A separate key is the
-            // cheaper fix.
-            //
-            // THREE boxes, not four. A left-to-right chain is shrunk to the
-            // card's width, and four boxes would draw their labels at about
-            // 10.7px in a 376px card — under the 12px floor every other visual
-            // is held to.
-            sample: `flowchart LR\n  A[${q(t("Observe"))}] --> B[${q(t("Experiment"))}]\n  B --> C[${q(t("Conclude"))}]`,
+            // TWO boxes. A left-to-right chain is shrunk to the card's width,
+            // and three drew their labels at about 7px in a card of 300px, too
+            // small to read there and specks in a row's small sample.
+            sample: `flowchart LR\n  A[${q(t("Observe"))}] --> B[${q(t("Conclude"))}]`,
         },
         {
             id: 'vega-lite',
@@ -325,12 +319,15 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
     // A card's width follows the pane (the assistant opening beside it), and most
     // renderers draw for one width: a drawing left at the old one is cut at the
     // edge. It is drawn again once the pane has stopped moving, not on every step.
-    const drawnAt = useRef(0);
+    // A closed page measures 0, so a theme change there draws for a guessed width,
+    // which is what is kept here: opening the page then finds it wrong. Null while
+    // a draw is still to come, which will measure for itself.
+    const drawnAt = useRef<number | null>(null);
     const [redraw, setRedraw] = useState(0);
     useEffect(() => {
         const id = setTimeout(() => {
             const now = ref.current?.clientWidth ?? 0;
-            if (now > 0 && drawnAt.current > 0 && Math.abs(now - drawnAt.current) > 2) setRedraw(n => n + 1);
+            if (now > 0 && drawnAt.current !== null && Math.abs(now - drawnAt.current) > 2) setRedraw(n => n + 1);
         }, 250);
         return () => clearTimeout(id);
     }, [room]);
@@ -342,7 +339,7 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
         let cleanup: void | (() => void);
         const abort = new AbortController();
         setFailed(false);
-        drawnAt.current = el.clientWidth;
+        drawnAt.current = null;
         // The setting names the FENCE language ("vega-lite"); the registry
         // keys renderers by kind ("vega"), and the two differ for one of them.
         loadRenderer(getVisualKind(kind) ?? kind)
@@ -350,10 +347,12 @@ function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: 
                 if (cancelled) return;
                 const palette = readVisualPalette(theme);
                 const scratch = document.createElement('div');
+                const stage = el.clientWidth || 320;
+                drawnAt.current = stage;
                 cleanup = await render(scratch, code, {
                     isDark: palette.dark,
                     palette,
-                    width: Math.max(200, (el.clientWidth || 320) - 16),
+                    width: Math.max(200, stage - 16),
                     // What the stage can actually show: `h-40` less its `p-2`,
                     // measured rather than assumed because `ui_scale` moves the
                     // root rem under both. A renderer that picks its own height
@@ -654,7 +653,7 @@ function WidgetMock({ muted, play, reveal }: { muted: boolean; play: boolean; re
         <div
             ref={rootRef}
             aria-hidden="true"
-            className={`vk-sample relative h-40 p-4 flex flex-col justify-center gap-3 overflow-hidden ${muted ? 'vk-muted' : ''}`}
+            className={`vk-sample relative mx-auto h-40 max-w-xs p-4 flex flex-col justify-center gap-3 overflow-hidden ${muted ? 'vk-muted' : ''}`}
         >
             <div ref={barBoxRef} className="flex items-end gap-1.5 h-16 px-1">
                 {barHeights(ANGLE_REST).map((h, i) => (
@@ -722,10 +721,10 @@ export default function VisualKindsPanel({ active }: { active: boolean }) {
     const rootPx = useRootFontSize();
     // Width 0 is a page that is not open: it keeps the shape it had, so opening
     // it again draws nothing twice.
-    const wasLarge = useRef(false);
-    const large = boxWidth > 0 ? boxWidth >= TILES_REM * rootPx : wasLarge.current;
-    wasLarge.current = large;
-    const nameAtoms = large && boxWidth >= NAMED_ATOMS_REM * rootPx;
+    const openWidth = useRef(0);
+    if (boxWidth > 0) openWidth.current = boxWidth;
+    const large = openWidth.current >= TILES_REM * rootPx;
+    const nameAtoms = openWidth.current >= NAMED_ATOMS_REM * rootPx;
     const samples = useMemo(() => buildSamples(tr, palette.accent, nameAtoms), [tr, palette, nameAtoms]);
     const addToast = useStore(s => s.addToast);
     const [off, setOff] = useState<Set<Kind>>(new Set());

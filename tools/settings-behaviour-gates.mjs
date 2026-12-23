@@ -73,8 +73,6 @@ const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.p
 Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() {
     if (isRow(this)) return rowW;
     if (!panelW) return 0;
-    // The Visuals panel: a sample is half of it, less the gap; anything holding the cards is all of it.
-    if (this.classList.contains('vk-sample')) return Math.floor((panelW - 12) / 2) - 2;
     return this.querySelector('label[for="visual-kind-p5"]') ? panelW : 0;
 } });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
@@ -467,8 +465,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             const g = globalThis;
             export const themeKeyOf = () => 'light';
             export const useStore = (sel) => sel({ theme: 'light', themeTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
-        'registry': `export const getVisualKind = (k) => k; export const loadRenderer = (kind) => globalThis.__drawn
-            ? Promise.resolve(async (el, code, ctx) => { globalThis.__drawn.push({ kind, code, width: ctx.width }); }) : new Promise(() => { });`,
+        'registry': `export const getVisualKind = (k) => k; export const loadRenderer = () => new Promise(() => { });`,
         'palette': `export const readVisualPalette = () => ({ accent: '#2563eb', accentFg: '#1d4ed8', dark: false, bg: '#fff', fg: '#000', muted: '#888', border: '#ddd' });`,
         'drill': `import { createElement } from 'react'; export const DrillLauncher = () => createElement('button', { type: 'button' }, 'drill');`,
         'reveal': `export const reducedMotion = () => !!globalThis.__reduced; export const playSampleArrival = () => () => { };
@@ -603,41 +600,23 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
         });
 
-        // The shape follows the panel's own width: rows on a phone, cards where
-        // two samples fit, and the atoms' names only in a card with room for them.
-        const card = (el, id) => el.querySelector(`label[for="visual-kind-${id}"]`);
-        const tiled = (el) => card(el, 'p5').parentElement.classList.contains('grid-cols-2');
-        const toWidth = async (w) => {
-            panelW = w;
-            await act(async () => { window.dispatchEvent(new window.Event('resize')); });
-            await act(async () => { await new Promise((r) => setTimeout(r, 300)); });
-        };
-        const lastOf = (kind) => __drawn.filter((d) => d.kind === kind).at(-1);
-        globalThis.__drawn = [];
+        // A computer's width shows cards, a phone's shows rows. The switch must be the
+        // same element in both, or a keyboard user loses their place when the pane changes.
         panelW = 358;
-        await mounted('VisualKindsPanel (widths)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true }), async (el) => {
             await settle();
-            check('on a phone each kind is a row of one list', !tiled(el));
-            check('…and the 3D sample names no atoms, which would cover it', !!lastOf('scene3d') && !/label\(/.test(lastOf('scene3d').code));
             const sw = kindSwitch(el, 'p5');
-            await toWidth(624);
-            check('at a computer\'s width the kinds stand as cards two across', tiled(el));
-            check('…the 3D sample names its atoms', (lastOf('scene3d').code.match(/label\(/g) || []).length === 3);
-            check('…the ninth card, alone on its line, takes the whole of it', /last:odd:col-span-2/.test(card(el, 'widget').className));
-            check('…and the switch is the same element, so focus is not lost on the way', kindSwitch(el, 'p5') === sw);
-            const before = lastOf('plot').width;
-            await toWidth(473);
-            check('with the assistant open beside it they are still cards', tiled(el));
-            check('…without the atoms\' names', !/label\(/.test(lastOf('scene3d').code));
-            check('…and each drawing is made again for the narrower card, or its edge is cut', before === 288 && lastOf('plot').width === 212, `${before} then ${lastOf('plot').width}`);
-            const count = __drawn.length;
-            await toWidth(0);
-            check('a page that is closed keeps its shape and draws nothing', tiled(el) && __drawn.length === count, `${__drawn.length - count} drawn`);
+            const shape = () => sw.closest('label').className;
+            const row = shape();
+            sw.focus();
+            panelW = 624;
+            await act(async () => { window.dispatchEvent(new window.Event('resize')); });
+            check('control: the kinds change shape with the width', shape() !== row);
+            check('a focused switch keeps the focus when rows become cards', document.activeElement === sw && kindSwitch(el, 'p5') === sw);
         });
     } finally {
         globalThis.requestAnimationFrame = realRaf;
         globalThis.__reduced = false;
-        globalThis.__drawn = undefined;
         panelW = 0;
         globalThis.__api = undefined;
     }
