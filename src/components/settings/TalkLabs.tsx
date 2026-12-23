@@ -74,7 +74,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
             <SettingRow
                 id={settingTargetId('labs-talk')}
                 label={t("Talk with the tutor")}
-                hint={<span id={hintId}>{t("Talk about a topic out loud. The tutor asks, listens and uses your files; what is said is kept as text. Start from the sound wave beside a topic's title or in the assistant.")}</span>}
+                hint={<span id={hintId}><span className="block">{t("Talk about a topic out loud. The tutor asks, listens and uses your files; what is said is kept as text. Start from the sound wave beside a topic's title or in the assistant.")}</span><span className="block">{t("It runs on Google Gemini with your own paid key.")}</span></span>}
                 control={<Switch checked={on} disabled={!snapshot?.ok} onChange={next => { if (next) setAsking(true); else void writeOn(false); }} label={t("Talk with the tutor")} describedBy={hintId} />}
             />
             {failed === 'switch' && notSaved}
@@ -82,7 +82,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 <SettingRow
                     id={settingTargetId('labs-talk-limit')}
                     label={t("Spending limit for one talk")}
-                    hint={t("It pauses and asks; only you can go on past it.")}
+                    hint={<><span className="block">{t("It pauses and asks; only you can go on past it.")}</span><span className="block">{t("The last answer can go a little over it.")}</span></>}
                     control={(
                         <Select fit value={limit} disabled={!snapshot?.ok} onChange={v => void writeLimit(v)} aria-label={t("Spending limit for one talk")} className="tabular-nums">
                             {LIMITS.map(v => <option key={v} value={v}>{usd(Number(v))}</option>)}
@@ -99,6 +99,11 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 maxWidth="max-w-lg"
                 footer={(
                     <>
+                        {/* Beside the button it unlocks, not under a text a phone has to scroll. */}
+                        <label htmlFor={paidId} className="flex basis-full items-start gap-3 pb-1 text-normal">
+                            <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
+                            <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use all of this to improve its products.")}</span>
+                        </label>
                         <Button variant="quiet" onClick={close}>{t("Cancel")}</Button>
                         <Button variant="primary" disabled={!paid} onClick={() => { close(); void writeOn(true); }}>{t("Turn on")}</Button>
                     </>
@@ -107,8 +112,14 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 <div className="space-y-3 text-normal">
                     <div>
                         <h3 className="font-semibold text-strong">{t("What goes to Google")}</h3>
-                        <p>{t("While a talk runs, what you say and type goes live to Google through your Gemini key. So do the topic with its lesson and your notes on it, its place in the course, your About you text and the parts of your files that fit. Google may keep them for a short time under its terms.")}</p>
-                        <p className="mt-2">{t("That holds even when your other AI runs on this computer. The microphone also picks up people near you. The tutor can search this course's files, and a talk started from a conversation takes its last 20 messages along, whatever they are about.")}</p>
+                        <p>{t("While a talk runs, this goes live to Google through your Gemini key, even when your other AI runs on this computer:")}</p>
+                        <ul className="my-1 list-disc space-y-0.5 ps-5">
+                            <li>{t("What you say and type, and what people near you say")}</li>
+                            <li>{t("The topic with its lesson, your notes and its place in the course")}</li>
+                            <li>{t("The parts of this course's files that fit, and your About you text")}</li>
+                            <li>{t("The last 20 messages, when you start from a conversation")}</li>
+                        </ul>
+                        <p>{t("Google may keep it for a short time under its terms.")}</p>
                     </div>
                     <div>
                         <h3 className="font-semibold text-strong">{t("Microphone")}</h3>
@@ -116,12 +127,8 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                     </div>
                     <div>
                         <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
-                        <p>{t("Google charges your Gemini key while you talk: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
                     </div>
-                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
-                        <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
-                        <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use all of this to improve its products.")}</span>
-                    </label>
                 </div>
             </Modal>
         </>

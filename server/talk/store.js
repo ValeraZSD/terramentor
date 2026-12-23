@@ -50,9 +50,8 @@ export function createTalkStore({ nodeId, conversationId = null, title }) {
             const content = turn.role === 'assistant'
                 ? resolveCitations(`${spoken}${turn.cut ? ' …' : ''}${turn.cited.map(n => ` [[src:${n}]]`).join('')}`, passages).text
                 : spoken;
-            const at = { reasoning: 0, content: 0 };
             const actions = turn.searched.length
-                ? JSON.stringify(turn.searched.map(s => ({ tool: 'find_in_library', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }), at })))
+                ? JSON.stringify(turn.searched.map(s => ({ tool: 'find_in_course', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }), at: { reasoning: 0, content: s.at ?? 0 } })))
                 : null;
             // Heard, not typed: none of it is offered back as words the learner wrote (server/rememberLine.js).
             const messageId = Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, actions, generated_by, untyped) VALUES (?, ?, ?, ?, ?, ?)')

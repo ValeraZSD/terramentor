@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
-import { Mic, MicOff } from 'lucide-react';
-import { Button } from '../ui/Button';
+import { MessageSquare, Mic, MicOff, Pause } from 'lucide-react';
+import { Button, IconButton } from '../ui/Button';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
-import { pauseTalk, resumeTalk, useTalk } from './talk';
+import { endTalk, pauseTalk, resumeTalk, useTalk } from './talk';
 import { useUsd } from '../live/PastSessions';
 import { useTalkWords } from './useTalkWords';
 
@@ -65,19 +65,20 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
             <div className="flex flex-wrap items-center gap-2 text-help text-normal sm:gap-3">
                 {/* The microphone as the talk's own bar draws it: filled while it hears you. */}
                 <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${heard ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
-                    {live && mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+                    {!live ? <Pause className="h-4 w-4" /> : mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1 basis-28">
                     <p role="status" className="truncate font-medium text-strong">{head}</p>
-                    <p className="truncate text-xs text-secondary"><bdi className="tabular-nums">{usd(spent)}</bdi>{title && <> · <bdi>{title}</bdi></>}</p>
+                    <p className="truncate text-xs text-secondary"><bdi className="tabular-nums">{usd(spent)}</bdi> · Google Gemini{title && <> · <bdi>{title}</bdi></>}</p>
                 </div>
                 <div className="ms-auto flex shrink-0 gap-2">
                     {live && <Button size="sm" variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>}
                     {/* Past the limit the choice is made where the cost stands. */}
                     {phase === 'paused' && why !== 'limit' && (
-                        <Button size="sm" variant="neutral" busy={busy} onClick={async () => { setBusy(true); await resumeTalk(); setBusy(false); }}>{t("Go on")}</Button>
+                        <Button size="sm" variant="neutral" busy={busy} onClick={async () => { setBusy(true); await resumeTalk(); setBusy(false); }}>{t("Resume")}</Button>
                     )}
-                    {canOpen && <Button size="sm" variant="neutral" onClick={() => openAssistant()}>{t("Open the talk")}</Button>}
+                    {phase !== 'starting' && <Button size="sm" variant="neutral" onClick={() => void endTalk()}>{t("End the talk")}</Button>}
+                    {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
                 </div>
             </div>
         </div>

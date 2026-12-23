@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Mic, MicOff, Send, Square, Volume2 } from 'lucide-react';
+import { Loader2, Mic, MicOff, Pause, Send, Square, Volume2 } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
@@ -58,7 +58,8 @@ function MicButton() {
     if (phase !== 'live') {
         return (
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-fill text-secondary" aria-hidden="true">
-                <MicOff className="h-5 w-5" />
+                {/* Not the crossed microphone of a talk that goes on without it, which still costs. */}
+                {phase === 'paused' ? <Pause className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
             </span>
         );
     }
@@ -164,7 +165,7 @@ export default function TalkBar() {
                     // More money is never the button that looks like the way on.
                     <Button {...ACTION} variant="neutral" busy={resuming} onClick={() => void goOn()}>{t("Go on for {{amount}} more", { amount: usd(moreUsd) })}</Button>
                 ) : (
-                    <Button {...ACTION} variant="primary" busy={resuming} onClick={() => void goOn()}>{t("Go on")}</Button>
+                    <Button {...ACTION} variant="primary" busy={resuming} onClick={() => void goOn()}>{t("Resume")}</Button>
                 ))}
                 <Button {...ACTION} variant="neutral" onClick={() => void endTalk()}>{phase === 'starting' ? t("Cancel") : t("End the talk")}</Button>
             </div>

@@ -25,7 +25,7 @@ import { BrandMark } from './BrandMark';
 export default function AssistantHeader({ status, loading, about, children }: {
     status: AIStatus | null;
     loading: boolean;
-    /** What a running talk is about. It has a voice of its own, so the model's name gives way to this. */
+    /** Who a running talk is with and what about. It has a voice of its own, so the model's name gives way to this. */
     about?: string;
     /** The buttons at the end. */
     children: ReactNode;

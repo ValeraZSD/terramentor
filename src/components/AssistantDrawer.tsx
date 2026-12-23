@@ -2548,7 +2548,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             )}
 
             <AssistantHeader status={status} loading={status ? statusStale : statusLoading}
-                about={talking ? talkTitle || tr("Talk with the tutor") : undefined}>
+                about={talking ? `Google Gemini · ${talkTitle || tr("Talk with the tutor")}` : undefined}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams or a talk runs: what is
                         written or said belongs to the conversation on screen. */}

@@ -30,6 +30,8 @@ import { summarizeLookups } from '../utils/turnTimeline';
 const TOOL_ICON: Record<string, typeof Globe> = {
     search_web: Globe,
     find_in_library: FolderSearch,
+    // A talk's own search, which stays inside its course (server/talk/store.js).
+    find_in_course: FolderSearch,
     project_state: Gauge,
     list_documents: Files,
     read_document: FileText,
@@ -86,6 +88,7 @@ export default function AiActions({ actions, className = '', compact = false }: 
                 // socket and the others read their own database.
                 const verb = a.tool === 'search_web' ? tr("Searched the web")
                     : a.tool === 'find_in_library' ? tr("Looked through your library")
+                    : a.tool === 'find_in_course' ? tr("Looked through this course")
                     : a.tool === 'find_in_chats' ? tr("Looked through your old chats")
                     : a.tool === 'find_photos' ? tr("Looked for photos of")
                     : a.tool === 'mark_photo' ? tr("Looked on the photo for")
@@ -199,6 +202,7 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
             case 'search_web':
                 return tr("searched the web {{count}} times", { count });
             case 'find_in_library':
+            case 'find_in_course':
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });

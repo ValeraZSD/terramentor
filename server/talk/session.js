@@ -96,7 +96,7 @@ function isVoice(pcm) {
 
 /**
  * @typedef {{ n: number, title: string, content: string }} Passage
- * @typedef {{ role: 'user' | 'assistant', text: string, cited: number[], searched: { query: string, found: number | null }[], cut: boolean, typed?: boolean }} Turn
+ * @typedef {{ role: 'user' | 'assistant', text: string, cited: number[], searched: { query: string, found: number | null, at?: number }[], cut: boolean, typed?: boolean }} Turn
  * @typedef {(e: Record<string, unknown>) => void} PageWriter
  */
 
@@ -182,7 +182,8 @@ export function createTalkSession({
     /** @type {Set<number>} */
     let cited = new Set();
     /** What was looked up for the answer being given; one still `running` waits for the answer that uses it.
-     *  @type {{ query: string, found: number | null, running: boolean }[]} */
+     *  `at`: how much of the answer had been said by then.
+     *  @type {{ query: string, found: number | null, at: number, running: boolean }[]} */
     let searched = [];
     /** Searches since the learner was last heard. */
     let inARow = 0;
@@ -279,7 +280,7 @@ export function createTalkSession({
         for (const n of restsOn(answer, passages)) cited.add(n);
         if (question) keep({ role: 'user', text: question, cited: [], searched: [], cut: false });
         if (answer) {
-            const done = searched.filter(s => !s.running).map(({ query, found }) => ({ query, found }));
+            const done = searched.filter(s => !s.running).map(({ query, found, at }) => ({ query, found, at }));
             keep({ role: 'assistant', text: answer, cited: [...cited], searched: done, cut });
         }
         asked = next;
@@ -292,7 +293,7 @@ export function createTalkSession({
         broken = false;
         cited = new Set();
         // A search that is not done, or whose answer has not begun, belongs to the turn that comes of it.
-        searched = searched.filter(s => s.running || (!answer && !cut));
+        searched = searched.filter(s => s.running || (!answer && !cut)).map(s => Object.assign(s, { at: 0 }));
         // The learner's words still waiting for their turn to end.
         send({ type: 'open', heard: asked });
         recap();
@@ -337,7 +338,7 @@ export function createTalkSession({
         if (++inARow > SEARCHES_IN_A_ROW) return refuse('that is enough searching for one question: answer from what you have, or say that you did not find it', inARow > SEARCHES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
         counts.searches++;
-        const looked = { query: call.query, found: /** @type {number | null} */ (null), running: true };
+        const looked = { query: call.query, found: /** @type {number | null} */ (null), at: tidy(spokenOf(written, true, isPassage).text).length, running: true };
         searched.push(looked);
         send({ type: 'searching', query: call.query });
         running.add(callId);
