@@ -875,6 +875,8 @@ console.log('\n--- a card comes back on the day Anki had planned ---');
             { front: 'far', type: 2, queue: 2, due: since(2026, 12, 28), ivl: 90, reps: 9 },
             { front: 'learning', type: 1, queue: 1, due: NOW / 1000 + 600, ivl: 0, reps: 1, log: [[NOW - 60_000, 1, 0]] },
             { front: 'relearning', type: 3, queue: 1, due: NOW / 1000 - 3600, ivl: 7, reps: 6 },
+            { front: 'failed, first scheduler', type: 2, queue: 1, due: NOW / 1000 + 600, odue: since(2026, 11, 21), ivl: 3, reps: 8 },
+            { front: 'century', type: 2, queue: 2, due: since(2026, 11, 19), ivl: 36_500, reps: 2 },
             { front: 'learning by day', type: 3, queue: 3, due: since(2026, 11, 20), ivl: 2, reps: 6 },
             { front: 'suspended', type: 2, queue: -1, due: since(2026, 11, 25), ivl: 15, reps: 3 },
             { front: 'filtered', type: 2, queue: 2, did: 9, due: 3, odid: 5, odue: since(2026, 11, 30), ivl: 25, reps: 3 },
@@ -900,6 +902,8 @@ console.log('\n--- a card comes back on the day Anki had planned ---');
             is('a learning card comes back at its own minute', got.get('learning').next_review, new RealDate(NOW + 600_000).toISOString());
             is('…and was last answered when its history says', got.get('learning').last_reviewed, new RealDate(NOW - 60_000).toISOString());
             is('a relearning card is due at its timestamp, not after its interval', got.get('relearning').next_review, new RealDate(NOW - 3_600_000).toISOString());
+            is('a review card failed under the first scheduler comes back when its step ends', got.get('failed, first scheduler').next_review, new RealDate(NOW + 600_000).toISOString());
+            check(`${tag}: no stamp is older than 1970, which sync refuses`, [...got.values()].every(c => !(Date.parse(c.last_reviewed) < 0) && !(Date.parse(c.next_review) < 0)), got.get('century').last_reviewed);
             is('a learning step longer than a day is a day number', day('learning by day'), '2026-11-20');
             is('a suspended card keeps its day', day('suspended'), '2026-11-25');
             is('a card on loan to a filtered deck keeps the day it had before', day('filtered'), '2026-11-30');
@@ -923,11 +927,13 @@ console.log('\n--- a card comes back on the day Anki had planned ---');
             cards: [{ front: 'old', type: 2, due: dayNo(2026, 11, 19) - dayNo(2006, 10, 5), ivl: 900, reps: 20 }],
         });
         check('a twenty-year-old collection counts its days right', dateIn(old.get('old').next_review, ZONE) === '2026-11-19', old.get('old').next_review);
-        const tokyo = await bring('dates tokyo', {
-            crt: RealDate.UTC(2020, 4, 9, 19) / 1000, minutesWest: -540,
-            cards: [{ front: 'moved', type: 2, due: dayNo(2026, 11, 19) - dayNo(2020, 5, 10), ivl: 30, reps: 5 }],
-        });
-        check('a collection made in another zone keeps its days', dateIn(tokyo.get('moved').next_review, ZONE) === '2026-11-19', tokyo.get('moved').next_review);
+        for (const schema of [11, 18]) {
+            const tokyo = await bring(`dates tokyo ${schema}`, {
+                crt: RealDate.UTC(2020, 4, 9, 19) / 1000, minutesWest: -540, schema,
+                cards: [{ front: 'moved', type: 2, due: dayNo(2026, 11, 19) - dayNo(2020, 5, 10), ivl: 30, reps: 5 }],
+            });
+            check(`schema ${schema}: a collection made in another zone keeps its days`, dateIn(tokyo.get('moved').next_review, ZONE) === '2026-11-19', tokyo.get('moved').next_review);
+        }
         const undated = await bring('dates none', { crt: 0, cards: [{ front: 'undated', type: 2, due: 100, ivl: 30, reps: 5 }] });
         check('a collection with no creation day falls back to its interval from now',
             undated.get('undated').next_review === new RealDate(NOW + 30 * DAY).toISOString(), undated.get('undated').next_review);

@@ -5,7 +5,7 @@
 // collection was created, and a learning card's as a timestamp in seconds (or a
 // day number once its step crosses midnight). ankiExport.js writes the same count.
 
-import { isRunningStep } from './ankiNotes.js';
+import { isStepEnd } from './ankiNotes.js';
 import { dayBounds, learnerTimeZone, localDate } from './studyDay.js';
 
 const DAY_MS = 86_400_000;
@@ -32,11 +32,12 @@ export function ankiDates(created, { now = Date.now(), timeZone = learnerTimeZon
             : Date.parse(localDate(madeMs, timeZone)) / DAY_MS;
     const today = Date.parse(localDate(now, timeZone)) / DAY_MS;
 
-    // The first instant of a day of the learner's. Kept per day: a deck holds
+    // The first instant of a day of the learner's, never before 1970 (sync refuses
+    // an older stamp). Kept per day: a deck holds
     // tens of thousands of cards on a few hundred days.
     const starts = new Map();
     const startOf = (day) => {
-        const d = clamp(Math.round(day), today - MAX_DAYS, today + MAX_DAYS);
+        const d = clamp(Math.round(day), 1, today + MAX_DAYS);
         if (!starts.has(d)) starts.set(d, dayBounds(new Date(d * DAY_MS).toISOString().slice(0, 10), timeZone).startMs);
         return starts.get(d);
     };
@@ -47,7 +48,9 @@ export function ankiDates(created, { now = Date.now(), timeZone = learnerTimeZon
         const interval = clamp(sched.interval || 0, 0, MAX_DAYS);
         const learning = sched.type === 1 || sched.type === 3;
         const due = Number(sched.due);
-        const stamped = isRunningStep(sched);
+        // Any card but a new one: Anki's first scheduler left a failed review card
+        // typed as a review while its step ran.
+        const stamped = sched.type !== 0 && isStepEnd(due);
         const dueDay = !stamped && madeDay !== null && Number.isFinite(due) && (learning || (sched.type !== 0 && interval > 0))
             ? madeDay + due : null;
 
@@ -63,7 +66,7 @@ export function ankiDates(created, { now = Date.now(), timeZone = learnerTimeZon
             // last seen one interval before its due day, and a learning card
             // about when its step fell due.
             if (sched.lastReview > 0) last = sched.lastReview;
-            else if (learning && next !== null) last = next;
+            else if ((learning || stamped) && next !== null) last = next;
             else if (dueDay !== null) last = startOf(dueDay - interval);
             else last = now;
             last = Math.min(last, now);

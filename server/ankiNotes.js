@@ -275,8 +275,8 @@ function pickFrontBack(values, names = []) {
 const refsOf = (v) => [...(v?.images ?? []), ...(v?.sounds ?? [])];
 const hasContent = (v) => !!(v?.text || refsOf(v).length);
 
-/** A (re)learning card whose `due` is the second its step ends, not a day number (Anki's own test). */
-export const isRunningStep = ({ type, due }) => (Number(type) === 1 || Number(type) === 3) && Number(due) > 1_000_000_000;
+/** A `due` that is the second a learning step ends, not a day number (Anki's own test). */
+export const isStepEnd = (due) => Number(due) > 1_000_000_000;
 
 /**
  * Every note of a collection (`readCollection`) as flashcards, with each
@@ -290,7 +290,7 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
         // `odid` and `odue` keep the deck and the order the author gave it. A card
         // failed there has a running step: that timestamp is its real `due`.
         const c = Number(row.odid) > 0
-            ? { ...row, did: row.odid, due: isRunningStep(row) ? row.due : (row.odue ?? row.due) }
+            ? { ...row, did: row.odid, due: (Number(row.type) === 1 || Number(row.type) === 3) && isStepEnd(row.due) ? row.due : (row.odue ?? row.due) }
             : row;
         if (!cardsByNote.has(c.nid)) cardsByNote.set(c.nid, []);
         cardsByNote.get(c.nid).push(c);
