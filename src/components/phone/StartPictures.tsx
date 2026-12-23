@@ -1,4 +1,5 @@
 import { useId, useState, type CSSProperties, type MouseEvent } from 'react';
+import { cx } from '../ui/vocabulary';
 import './startPictures.css';
 
 /** One picture, drawn in 140 by 140 on its own ground. Its colours belong to the drawing, the same in every theme. */
@@ -272,7 +273,7 @@ export function StartPictures({ className }: { className?: string }) {
         if (at) setPlaying(now => now.includes(at) ? now : [...now, at]);
     };
     return (
-        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className={className} aria-hidden="true" direction="ltr" onClick={play}>
+        <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className={cx('select-none', className)} aria-hidden="true" direction="ltr" onClick={play}>
             <clipPath id={corners}><rect width={SIDE} height={SIDE} rx="23" /></clipPath>
             {COLUMNS.flatMap((column, x) => column.map(({ ground, art, extra, ms }, y) => {
                 const at = `${x}-${y}`;
@@ -281,7 +282,7 @@ export function StartPictures({ className }: { className?: string }) {
                     <g key={at} transform={`translate(${x * (SIDE + GAP)} ${y * (SIDE + GAP) + (x === 1 ? DROP : 0)})`} clipPath={`url(#${corners})`}>
                         <g
                             data-picture={at}
-                            className={on ? 'start-picture playing' : 'start-picture'}
+                            className={on ? 'playing' : undefined}
                             style={on ? { animationDuration: `${ms}ms` } : undefined}
                             // Its own end, not that of a part of it.
                             onAnimationEnd={e => { if (e.target === e.currentTarget) setPlaying(now => now.filter(p => p !== at)); }}

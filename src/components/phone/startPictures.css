@@ -2,11 +2,8 @@
    tap plays. Points are in a picture's own 140 by 140. Every play ends where the
    picture rests, so nothing jumps when `playing` comes off. Reduced motion ends
    them at once (`html[data-motion="reduce"]` in index.css). */
-.start-picture {
-  -webkit-tap-highlight-color: transparent;
-}
 /* The picture's own clock: moves nothing, and its end takes `playing` off. */
-.start-picture.playing {
+[data-picture].playing {
   animation: sp-clock 2s linear;
 }
 @keyframes sp-clock {
