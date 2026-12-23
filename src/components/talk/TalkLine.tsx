@@ -29,17 +29,17 @@ export function TalkLineOverPage({ canOpen = true }: { canOpen?: boolean }) {
 /**
  * One line under the page's header while a talk goes on with the assistant
  * closed: the microphone may be on, so every screen says so and can pause it.
- * An exam has no tutor in it: starting one pauses the talk. Always mounted, so
- * it also claims the study clock for the topic talked about.
+ * An exam or a check of what you know has no tutor in it: starting one pauses
+ * the talk. Always mounted, so it also claims the study clock for the topic talked about.
  */
 export default function TalkLine() {
     const phase = useTalk(s => s.phase);
     const nodeId = useTalk(s => s.nodeId);
-    const examFocus = useStore(s => s.examFocus);
+    const tested = useStore(s => s.examFocus || s.masteryGate.isOpen || s.placement.isOpen);
     const covered = useCovered(s => s.by > 0);
 
     useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
-    useEffect(() => { if (examFocus && phase === 'live') void pauseTalk(); }, [examFocus, phase]);
+    useEffect(() => { if (tested && phase === 'live') void pauseTalk(); }, [tested, phase]);
     return covered ? null : <Line />;
 }
 
@@ -54,6 +54,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     const { head } = useTalkWords();
     const usd = useUsd();
     const spent = useTalk(s => s.usd);
+    const heard = useTalk(s => s.phase === 'live' && s.mic && s.linkUp);
     const mic = useTalk(s => s.mic);
     const [busy, setBusy] = useState(false);
 
@@ -62,8 +63,8 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     return (
         <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset safe-px-3 py-2 sm:safe-px-4">
             <div className="flex flex-wrap items-center gap-2 text-help text-normal sm:gap-3">
-                {/* The microphone as the talk's own bar draws it: filled while it is on. */}
-                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${live && mic ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
+                {/* The microphone as the talk's own bar draws it: filled while it hears you. */}
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${heard ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
                     {live && mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1 basis-28">

@@ -186,6 +186,8 @@ export function createTalkSession({
     let inARow = 0;
     /** The link went in the middle of an answer: what the tutor is told once there is one again. */
     let resay = '';
+    /** How long a voice was heard since the link went: the learner is saying something else by now. */
+    let voicedApart = 0;
     /** The engine said an answer was broken into. It also closes that answer, a moment later: no turn of its own. */
     let brokenInto = false;
     /** Tool calls being answered; one the engine cancels is dropped. */
@@ -385,16 +387,25 @@ export function createTalkSession({
                     // The cut-off answer died with the link: nothing more of it comes.
                     dropping = false;
                     brokenInto = false;
+                    voicedApart = 0;
                     if (state === 'live') {
                         if (!e.planned) counts.reconnects++;
                         // So did one still being given: it is kept as far as it was heard, or the next
                         // answer would be written on behind it. One waiting unheard is asked for again,
                         // unless all of it is here already: then it waits on.
-                        if (held) { if (!held.over) { dropHeld(); resay = unheard(tidy(asked)); } }
-                        else if (speaking || written) { finishTurn(true); resay = asked ? '' : CUT_SHORT; }
+                        if (held) {
+                            // Asked for by name, so what comes is not kept back a second time.
+                            if (!held.over) { dropHeld(); heldOut = true; resay = unheard(tidy(asked)); }
+                        } else if (speaking || written) {
+                            finishTurn(true);
+                            // What they said over that answer is the question now.
+                            resay = !asked ? CUT_SHORT : FINISHED.test(tidy(asked)) ? unheard(tidy(asked)) : '';
+                        }
                         // A question that was over and had no answer yet: the next link may not know of it.
                         else if (typed) resay = unheard(lastTyped);
                         else if (FINISHED.test(tidy(asked))) resay = unheard(tidy(asked));
+                        // A search still running answers on the next link by itself.
+                        if (running.size) resay = '';
                     }
                 }
                 if (e.up && resay && state === 'live') { const words = resay; resay = ''; prompt(words); }
@@ -422,7 +433,7 @@ export function createTalkSession({
                 resay = '';
                 // The whole answer was waiting and the learner went on: the engine answers again.
                 if (held?.over) dropHeld();
-                if (broken) { misses = 0; broken = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
+                if (broken) { misses = 0; broken = false; heldOut = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
                 const next = typed || (speaking && now() - speakingSince > LATE_WORDS_MS);
                 if (next) over += text;
                 else {
@@ -548,7 +559,12 @@ export function createTalkSession({
             if (at !== epoch) return false;
             if (state === 'live') {
                 lastSent = now();
-                if (isVoice(pcm)) { lastLoud = now(); voicedMs += pcm.length / 32; }
+                if (isVoice(pcm)) {
+                    lastLoud = now();
+                    voicedMs += pcm.length / 32;
+                    // No words come while the link is down, so the voice itself says they went on.
+                    if (linkUpAt === null && (voicedApart += pcm.length / 32) >= VOICED_MS) resay = '';
+                }
                 engine.audio(pcm);
             }
             return true;

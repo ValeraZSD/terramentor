@@ -87,6 +87,8 @@ async function makeTalk(opts = {}) {
     return t;
 }
 const words = (t) => t.kept.map(k => `${k.role === 'user' ? 'L' : 'T'}:${k.text}${k.cut ? '~' : ''}`).join(' | ');
+/** `ms` of a loud voice as the microphone sends it: 16 kHz, 16 bits. */
+const voiceFor = (ms) => { const b = Buffer.alloc(ms * 32); for (let i = 0; i < b.length; i += 2) b.writeInt16LE(i % 4 ? 6000 : -6000, i); return b; };
 /** A turn's token counts that cost `usd` at the voice input price (USD 3 a million). */
 const costing = (usd) => ({ type: 'usage', usage: { promptTokensDetails: [{ modality: 'AUDIO', tokenCount: Math.round(usd / 3 * 1e6) }] } });
 
@@ -448,6 +450,30 @@ try {
             heard(w.f, 'It is because'); const mid = w.f.prompts.length;
             w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
             ok('...but half a sentence is left for the learner to finish', w.f.prompts.length === mid);
+            w.s.end('learner');
+            w = await makeTalk({ holdMs: 60 });
+            heard(w.f, 'Go on.'); speaks(w.f, 'The leaf is'); w.clock += 5000; heard(w.f, 'Wait, what is chlorophyll?');
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true });
+            ok(`${how} does not lose a question asked over the tutor`, /what is chlorophyll/.test(w.f.prompts.at(-1)), w.f.prompts);
+            w.s.end('learner');
+            for (const [ms, asks] of [[100, 1], [400, 0]]) {
+                w = await makeTalk({ holdMs: 60 });
+                heard(w.f, 'What is ATP?'); const was = w.f.prompts.length;
+                w.f.emit({ type: 'link', up: false, planned }); w.s.audio(voiceFor(ms), 0); w.f.emit({ type: 'link', up: true });
+                ok(`...a voice for ${ms} ms while it is away ${asks ? 'is only a noise' : 'means they went on: nothing is asked for them'}`, w.f.prompts.length === was + asks, w.f.prompts);
+                w.s.end('learner');
+            }
+            let found;
+            w = await makeTalk({ holdMs: 60, find: () => new Promise(r => { found = r; }) });
+            heard(w.f, 'What is in my file?'); w.f.emit({ type: 'tool', id: 'x1', name: 'find_in_files', args: { query: 'file' } });
+            const once = w.f.prompts.length;
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true }); found([]); await settle();
+            ok(`${how} during a search: what it finds is the one answer`, w.f.prompts.length === once && w.f.answers.length === 1, w.f.prompts);
+            w.s.end('learner');
+            w = await makeTalk({ holdMs: 5000 });
+            heard(w.f, 'It is because'); speaks(w.f, 'Because of');
+            w.f.emit({ type: 'link', up: false, planned }); w.f.emit({ type: 'link', up: true }); speaks(w.f, 'Because of what?');
+            ok('...and the answer asked for again is not kept back a second time', w.events.filter(e => e.type === 'audio').length === 1);
             w.s.end('learner');
         }
 
