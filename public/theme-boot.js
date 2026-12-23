@@ -22,6 +22,8 @@
         // cache and owns the attributes). Motion that follows the system is
         // resolved here, so an animation never starts on the first frame of
         // a load that should have none.
+        // The system's answer lands first: it holds when the cache cannot be read.
+        root.setAttribute('data-motion', still ? 'reduce' : 'full');
         try {
             var a = JSON.parse(localStorage.getItem('terramentor-a11y') || '{}');
             var motion = a.motion === 'reduce' || a.motion === 'full' ? a.motion

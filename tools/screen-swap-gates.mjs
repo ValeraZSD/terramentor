@@ -413,7 +413,7 @@ console.log('\n--- opening the app ---');
 
     // The welcome (and the sign-in) is drawn before the layout, so there is
     // no `main` yet: a route still downloading there holds the start too.
-    appRoot.innerHTML = '<div class="h-full" aria-busy="true"></div>';
+    appRoot.innerHTML = '<div class="h-full" aria-busy="true" data-code-loading></div>';
     revealFirstScreen();
     await advance(FIRST_SCREEN_READS_MS + 1000);
     check('...and while the welcome\'s code is still loading, outside any main, on a slow connection too', state() === 'pending');
@@ -444,6 +444,13 @@ console.log('\n--- opening the app ---');
     await advance(FIRST_SCREEN_READS_MS + 100);
     check('...and shows without a part that is still at work', state() !== 'pending');
     fadeEnds(appRoot);
+    // Its code is here and it draws nothing yet: the header and the rail
+    // around it are the way out, so they are not kept from the learner.
+    appRoot.innerHTML = '<nav>Projects</nav><main><div class="h-full" aria-busy="true"></div></main>';
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_READS_MS + 100);
+    check('...and without a screen that has loaded and waits for its data', state() !== 'pending');
+    fadeEnds(appRoot);
 
     appRoot.innerHTML = '';
     revealFirstScreen();
@@ -462,24 +469,31 @@ console.log('\n--- before the app\'s code ---');
     const src = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
     const page = src('index.html');
     const boot = src('public/theme-boot.js');
-    /** Whether theme-boot has this load ease from the empty tab's colour. */
-    const eases = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false } = {}) => {
+    /** <html> after theme-boot has run on such a load. */
+    const booted = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false, noStorage = false } = {}) => {
         const box = new JSDOM(page, { url: 'http://app.test/', runScripts: 'outside-only' });
         const win = box.window;
         win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : /display-mode: browser/.test(q) ? !installed : false });
         win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
         for (const [k, v] of Object.entries(cache)) win.localStorage.setItem(k, JSON.stringify(v));
+        if (noStorage) Object.defineProperty(win, 'localStorage', { get() { throw new Error('storage is blocked'); } });
         const root = win.document.documentElement;
         if (opened) { win.eval(boot); root.removeAttribute('data-opening'); }
         win.eval(boot);
-        return root.hasAttribute('data-opening');
+        return root;
     };
+    /** Whether it has this load ease from the empty tab's colour. */
+    const eases = (load) => booted(load).hasAttribute('data-opening');
     check('a fresh open eases from the empty tab\'s colour', eases() && eases({ dark: true }));
     check('...a reload, a step back and a tab the app was already open in do not (they would flash)',
         !eases({ type: 'reload' }) && !eases({ type: 'back_forward' }) && !eases({ opened: true }));
     check('...nor does an installed app, whose splash is the page\'s colour', !eases({ installed: true }));
     check('...nor does one with motion reduced, by the system or in the app',
         !eases({ still: true }) && !eases({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }));
+    const motion = (load) => booted(load).getAttribute('data-motion');
+    check('...and the system\'s reduced motion holds where the browser blocks storage; a choice in the app wins over it',
+        motion({ still: true, noStorage: true }) === 'reduce' && motion({ noStorage: true }) === 'full'
+        && motion({ still: true, cache: { 'terramentor-a11y': { motion: 'full' } } }) === 'full');
 
     // The build puts the stylesheet last in <head>, where it holds back every
     // paint, the drawing's too.
@@ -489,19 +503,22 @@ console.log('\n--- before the app\'s code ---');
     const built = plugin.transformIndexHtml.handler(page.replace('</head>', `<script type="module" crossorigin src="/assets/index-abc.js"></script>${link}</head>`));
     const at = (t) => built.indexOf(t);
     check('the built page draws the start screen before it waits for the stylesheet',
-        at('id="start"') > 0 && at(link) > at('</svg>') && at(link) < at('</body>') && built.split(link).length === 2);
+        at('id="start"') > 0 && at(link) > built.indexOf('</div>', at('id="start"')) && at(link) < at('</body>') && built.split(link).length === 2);
     let threw = false;
     try { plugin.transformIndexHtml.handler(`<head>${link}</head><body></body>`); } catch { threw = true; }
     check('...and a page without the start screen stops the build', threw);
-    const config = src('vite.config.ts');
-    check('...moved before the build id is taken from the page', config.indexOf('startScreenPlugin()') > 0
-        && config.indexOf('startScreenPlugin()') < config.indexOf('buildIdPlugin()'));
+    const { loadConfigFromFile } = await import('vite');
+    const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, fileURLToPath(new URL('../vite.config.ts', import.meta.url)));
+    const order = config.plugins.flat(Infinity).map((p) => p?.name);
+    check('...moved before the build id is taken from the page',
+        order.includes(plugin.name) && order.indexOf(plugin.name) < order.indexOf('terramentor-build-id'), order.join(', '));
 
-    const body = new JSDOM(page).window.document;
+    const { window: pageWindow } = new JSDOM(page);
+    const body = pageWindow.document;
     const start = body.getElementById('start');
     check('the drawing follows #root, is hidden from a screen reader and has no words',
         body.getElementById('root').nextElementSibling === start && start.getAttribute('aria-hidden') === 'true' && !start.textContent.trim());
-    check('...and never takes a click', /#start\s*\{[^}]*pointer-events:\s*none/.test(page));
+    check('...and never takes a click', pageWindow.getComputedStyle(start).pointerEvents === 'none');
 }
 
 // The harness above wires the pieces the way the app does; these pin that the

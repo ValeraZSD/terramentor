@@ -97,9 +97,10 @@ function whole(since: number, seq: number): Promise<void> {
  *  parts: one that hangs must not keep a usable screen from the learner. */
 export const FIRST_SCREEN_READS_MS = 1500;
 /** The longest the app is kept out of sight while there is nothing to see:
- *  nothing drawn, or the empty full-height placeholder where a screen still
- *  downloads (`RouteFallback`), not one panel's. The start screen (index.html) is on
- *  view meanwhile, and leaving it for an empty page is worse than waiting. */
+ *  nothing drawn, or a screen whose code still downloads (`data-code-loading`,
+ *  on its placeholder), never one that is here and waits for data. The start
+ *  screen (index.html) is on view meanwhile, and leaving it for an empty page
+ *  is worse than waiting. */
 export const FIRST_SCREEN_CAP_MS = 8000;
 /** How long the app fades in: when the drawing was on view (which first
  *  leaves, index.css), and when the app was here before it began to show. */
@@ -167,7 +168,7 @@ export function revealFirstScreen(): void {
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
         const unfinished = waited < FIRST_SCREEN_READS_MS
             ? readsOpenSince(0) > 0 || screenBusy('#root')
-            : !!document.querySelector('#root .h-full[aria-busy="true"]:empty');
+            : !!document.querySelector('#root [data-code-loading]');
         quiet = !drawn || unfinished ? 0 : quiet + 1;
         if (quiet >= QUIET_CHECKS) return reveal();
         setTimeout(check, CHECK_MS);
