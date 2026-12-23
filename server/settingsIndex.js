@@ -304,7 +304,8 @@ export const NOT_INDEXED_ROWS = [
  * @type {{ file: string, why: string }[]}
  */
 export const STATE_ROW_FILES = [
-    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date) and the versions it kept' },
+    { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date)' },
+    { file: 'src/components/settings/SyncKeptList.tsx', why: 'the versions sync kept on this computer' },
 ];
 
 /**
