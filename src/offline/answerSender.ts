@@ -140,7 +140,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     else if (!watched) { noteSaved(answer.id); ping(answer.id); }
     if (sent.outcome === 'recorded') void forgetAnswer(answer.id, journal?.(answer));
     else if (watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
-    else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
+    else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedKey: keyOf(sent.error), refusedAt: Date.now() });
     tell({ answer, watched, ...sent });
 }
 
@@ -158,11 +158,13 @@ function hearMeanwhile(id: string): boolean {
     // Taken back since.
     if (!isHeld(id)) return false;
     askedAgain.add(id);
-    tell({ answer, outcome: 'refused', watched: false, error: new Error(answer.refused) });
+    tell({ answer, outcome: 'refused', watched: false, error: Object.assign(new Error(answer.refused), { data: { messageKey: answer.refusedKey } }) });
     return true;
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
+/** What a screen tells one refusal from another by (`isCardGone`). */
+const keyOf = (e: unknown) => (e as { data?: { messageKey?: string } } | null)?.data?.messageKey;
 
 /** Answers this page is sending now, so that a pass leaves them alone. */
 const sending = new Set<string>();
