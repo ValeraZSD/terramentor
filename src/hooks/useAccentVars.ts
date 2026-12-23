@@ -11,6 +11,6 @@ import { accentVars } from '../utils/accentVars';
 
 export function useAccentVars(color: string | null | undefined) {
     const theme = useStore(s => s.theme);
-    const tint = useStore(s => s.themeTint);
+    const tint = useStore(s => s.pageTint);
     return accentVars(color, isDarkTheme(theme) ? 'dark' : 'light', tint);
 }

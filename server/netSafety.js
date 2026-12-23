@@ -492,12 +492,15 @@ function redirectedInit(init, status, crossOrigin) {
  * A credential can also ride in the BODY (an OAuth token request), and a 307/308 keeps it. Such a
  * caller passes `allowRedirect(url)`: every hop is asked, and a refused one throws before anything
  * is sent.
+ *
+ * A caller whose permission can be taken back passes `beforeConnect()`: it is asked at every hop,
+ * after the name is resolved and just before the connection, and a throw there sends nothing.
  * @param {string | URL} rawUrl
- * @param {Record<string, any> & { allowRedirect?: (next: URL) => boolean }} [init] undici's fetch init
+ * @param {Record<string, any> & { allowRedirect?: (next: URL) => boolean, beforeConnect?: () => void }} [init] undici's fetch init
  */
 export async function safeFetch(rawUrl, init = {}) {
     let target = String(rawUrl);
-    const { allowRedirect, ...rest } = init;
+    const { allowRedirect, beforeConnect, ...rest } = init;
     let hopInit = rest;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
         // Each hop is resolved, vetted and pinned afresh: a redirect names a
@@ -505,6 +508,7 @@ export async function safeFetch(rawUrl, init = {}) {
         const vetted = await vetUrl(target);
         const { url, host } = vetted;
         const addresses = vetted.addresses ?? await resolveHost(host);
+        beforeConnect?.();
         // `pipelining: 0` turns keep-alive off: this Agent serves one response
         // and is never reused.
         const dispatcher = new Agent({ pipelining: 0, connect: { lookup: pinnedLookup(host, addresses) } });

@@ -454,6 +454,9 @@ const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
     ok('a same-origin redirect keeps the search-backend token', same['x-subscription-token'] === 'secret-brave-token');
     ok('a caller asking for redirect:"follow" still has every hop vetted',
         /refused a redirect/.test(landed?.followRefused || '') && landed?.trapHits === 0, `${landed?.followRefused} · trap hit ${landed?.trapHits}`);
+    ok('beforeConnect is asked before each hop, and a refusal during the lookup or between hops sends nothing',
+        landed?.askedHops === 2 && landed?.offDuringLookup === 'leave taken back' && landed?.offBetweenHops === 'leave taken back' && landed?.hitsWithoutLeave === 0,
+        JSON.stringify({ asked: landed?.askedHops, lookup: landed?.offDuringLookup, hops: landed?.offBetweenHops, hits: landed?.hitsWithoutLeave }));
 
     // --- 5c. and a page that never ends does not hold the process ----------
     // `response.text()` waits for the body to finish, and the body here was

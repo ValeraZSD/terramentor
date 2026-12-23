@@ -88,7 +88,7 @@ globalThis.__repair = { calls: [], answers: [] };
 globalThis.__refs = [];
 
 const stubs = {
-    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490' });
+    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490' });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
     api: `export const newAttemptId = () => 'attempt-1';

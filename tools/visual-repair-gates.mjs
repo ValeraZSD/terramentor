@@ -68,7 +68,7 @@ globalThis.__plot = { seen: [], draws: () => true };
 globalThis.__repair = { calls: [], answer: '', unusable: [] };
 
 const stubs = {
-    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] });
+    store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
     api: `export const newAttemptId = () => 'attempt-1';

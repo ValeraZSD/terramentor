@@ -808,7 +808,7 @@ console.log('\nthe renderer: a dropped connection, and a rebuild');
     const rstubs = {
         store: `export const themeKeyOf = (theme, tint) => theme + ':' + tint;
             export const useStore = Object.assign(() => undefined, {
-                getState: () => ({ theme: 'light', themeTint: '', accentColor: '#0e7490' }),
+                getState: () => ({ theme: 'light', themeTint: '', pageTint: '', accentColor: '#0e7490' }),
                 subscribe: () => () => { },
             });`,
         api: `export const api = {

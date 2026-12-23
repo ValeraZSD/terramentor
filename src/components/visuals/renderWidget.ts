@@ -300,13 +300,13 @@ async function compileVerified(
     throw new Error(lastError || 'the widget build failed.');
 }
 
-type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'themeTint' | 'accentColor'>;
+type ThemeState = Pick<ReturnType<typeof useStore.getState>, 'theme' | 'pageTint' | 'accentColor'>;
 // What a widget's colours follow: the mode, the tint (a lavender page and a
 // cream one are both `light`) and the accent.
-const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.themeTint)}|${s.accentColor}`;
+const widgetThemeKey = (s: ThemeState) => `${themeKeyOf(s.theme, s.pageTint)}|${s.accentColor}`;
 const currentPalette = () => {
     const s = useStore.getState();
-    return readVisualPalette(themeKeyOf(s.theme, s.themeTint));
+    return readVisualPalette(themeKeyOf(s.theme, s.pageTint));
 };
 
 /**
