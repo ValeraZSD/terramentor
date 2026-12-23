@@ -109,10 +109,13 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
     });
 }
 
-/** Does a rating of this card wait to be sent, or was one saved after it had waited? */
-export const useCardWaits = (cardId: number): 'rating' | 'saved' | null =>
+/**
+ * Does a rating of this card wait to be sent, or was one saved after it had
+ * waited? With `name` the rating of that name: a stream can hold a card twice.
+ */
+export const useCardWaits = (cardId: number, name?: string): 'rating' | 'saved' | null =>
     useWaiting((waiting, saved) => {
-        const ofCard = (a: WaitingAnswer) => a.kind === 'rating' && a.subject === subjectOf(cardId);
+        const ofCard = (a: WaitingAnswer) => a.kind === 'rating' && (name ? a.id === name : a.subject === subjectOf(cardId));
         return waiting.some(ofCard) ? 'rating' : saved.some(ofCard) ? 'saved' : null;
     });
 /**
@@ -131,24 +134,27 @@ export const useRatingsWait = (names: readonly string[]): 'ratings' | 'undo' | '
         const onItsWay = (a: WaitingAnswer) => (a.kind === 'rating' || a.kind === 'undo') && a.refused === undefined && !waiting.includes(a);
         return allAnswers().some(a => names.includes(a.id) || onItsWay(a)) ? null : 'saved';
     });
+/** What the server said only once it was reached. `gone`: it no longer has the card. */
+interface RefusedLate { cardId: number; name: string; gone: boolean }
 /**
- * A card rated in this session was deleted on another device, which the server
- * could only say once the rating reached it: `drop` takes the card out of the
- * session, as when that is known at once, and is told which rating it was. Not
- * while the session is `busy`: a rating on its way moves the queue on from what
- * it was when it was given, and a list on its way is of other cards.
+ * The server will not have a rating given in this session, or its taking back,
+ * and could only say so once that reached it: the card was deleted on another
+ * device, or reported there. `heard` does what the session does when that is
+ * known at once. Not while the session is `busy`: a rating on its way moves the
+ * queue on from what it was when it was given, and a list on its way is of
+ * other cards.
  */
-export function useDeletedMeanwhile(busy: boolean, drop: (cardId: number, name: string) => void): void {
-    const [gone, setGone] = useState<{ cardId: number; name: string }[]>([]);
+export function useRefusedMeanwhile(busy: boolean, heard: (refused: RefusedLate) => void): void {
+    const [refused, setRefused] = useState<RefusedLate[]>([]);
     useEffect(() => onAnswerSettled(({ answer, outcome, watched, error }) => {
         // The screen that waits for the reply does this itself.
-        if (outcome !== 'refused' || watched || (answer.kind !== 'rating' && answer.kind !== 'undo') || !isCardGone(error)) return;
-        setGone(all => [...all, { cardId: Number(answer.subject.slice(subjectOf(0).length - 1)), name: answer.id }]);
+        if (outcome !== 'refused' || watched || (answer.kind !== 'rating' && answer.kind !== 'undo')) return;
+        setRefused(all => [...all, { cardId: Number(answer.subject.slice(subjectOf(0).length - 1)), name: answer.id, gone: isCardGone(error) }]);
     }), []);
     useEffect(() => {
-        if (busy || !gone.length) return;
-        setGone(all => all.slice(1));
-        drop(gone[0].cardId, gone[0].name);
+        if (busy || !refused.length) return;
+        setRefused(all => all.slice(1));
+        heard(refused[0]);
     });
 }
 const undoes = (a: WaitingAnswer, names: readonly string[]) => a.kind === 'undo' && names.includes(String(a.body.undo_answer));

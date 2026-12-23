@@ -354,8 +354,10 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         return (
             <FlashcardView
                 flashcards={runnable}
-                onClose={() => {
+                onClose={(seen) => {
                     setPractising(false);
+                    // What the run left, for a computer that cannot be asked now.
+                    setFlashcards(prev => prev.map(c => ({ ...c, ...seen[c.id] })));
                     loadData();
                 }}
                 onDelete={forgetFlashcard}
