@@ -200,7 +200,9 @@ export function spotFor(spots: NameSpots, ask: NameAsk): {
     return {
         x: x + now.atX * on, y: y + now.atY * on, moving, waiting: later || now.glanced, nowhere: false,
         fits: box => {
-            // The place just looked at, or one on the way to it, is known good.
+            // The place just looked at, or one on the way to it, is known good. On
+            // the way it may cross a corner of the neighbour for a few frames: a
+            // name that glides there reads better than one that blinks out and back.
             const same = now.found && now.box && Math.abs((box.x1 - box.x0) - (now.box.x1 - now.box.x0)) < 24
                 && Math.abs((box.y1 - box.y0) - (now.box.y1 - now.box.y0)) < 4
                 && Math.abs((box.y0 + box.y1) / 2 - (y + now.atY * on)) < 4;

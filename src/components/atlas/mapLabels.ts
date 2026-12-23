@@ -545,6 +545,8 @@ export function createLabeller(
                 const box = boxOf(lines, cx, cy + dy, size, 'middle');
                 const { dx, ...shifted } = slideIn(box, cy);
                 if (shifted.y0 < 0 || shifted.y1 > height) continue;
+                // One long word can be wider than the map itself: smaller, or not at all.
+                if (shifted.x0 < 0 || shifted.x1 > width) continue;
                 if (free(shifted) && (!fits || fits(shifted))) { draw(lines, cx + dx, shifted, attempt); return shifted; }
             }
         }

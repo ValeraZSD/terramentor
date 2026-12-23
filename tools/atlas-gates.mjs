@@ -1187,6 +1187,13 @@ if (colors && look) {
                 : proofColor(wheel.get(Number(l.who.slice(7))), 'course', '#0E7490', dark);
             return [l.country, ...l.cities.values()].map(g => contrast(mine, g));
         });
+        // …and a course may carry the purest colour there is, in any hue.
+        for (let i = 0; i < 72; i++) {
+            const pure = new Map([[1, { h: i / 72, s: 1 }]]);
+            const { country, cities } = groundOf(Array.from({ length: 8 }, (_, id) => ({ id, projectId: 1, share: 1 })),
+                [{ id: 1, count: 8 }], 'course', pure, '#0E7490', dark);
+            for (const g of [country, ...cities.values()]) marks.push(contrast(proofColor(pure.get(1), 'course', '#0E7490', dark), g));
+        }
         check(`a proven circle stands 3:1 off every ground it can be on (${theme})`, Math.min(...marks) >= 3,
             Math.min(...marks).toFixed(2));
     }
@@ -1462,6 +1469,14 @@ if (createLabeller) {
     check('a small bubble is named too',
         lab.placeRegion('Geometry', 200, 150, 12, { ...style, size: 9 })
         && ctx.drawn.every(d => d.x === 200), JSON.stringify(ctx.drawn));
+
+    // One long word cannot wrap: it gets smaller, and where even that is wider
+    // than the map there is no name rather than one cut off at both ends.
+    ctx = stubCtx();
+    lab = createLabeller(ctx, surface);
+    const endless = lab.placeRegion('W'.repeat(Math.ceil(surface.width / CHAR) + 2), 200, 150, 60, style);
+    check('a word wider than the map is left out, not cut off at its edges', endless === null && ctx.drawn.length === 0,
+        JSON.stringify(ctx.drawn.map(d => d.t.length)));
 
     // A name is never cut in half by the edge of the map.
     ctx = stubCtx();
