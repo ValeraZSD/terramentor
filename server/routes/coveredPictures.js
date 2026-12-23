@@ -1,10 +1,11 @@
 // Pictures with covered parts, one card per part (server/coverCards.js): make
-// them, read them for the editor, save an edit, delete them.
+// them, find a picture's labels, read them for the editor, save an edit, delete them.
 //
 // A picture is named by any one of its cards: the page always has a card, and
 // a set's own id is no concern of its own.
 import multer from 'multer';
 import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
+import { findLabels } from '../labelFinder.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { routeTable } from './routeTable.js';
 import { errorBody, keyed, sendError } from '../clientError.js';
@@ -39,6 +40,23 @@ app.post('/api/nodes/:id/covered-pictures', handleUpload, (req, res) => {
             keep: (projectId) => keepCoverPicture(projectId, req.file.buffer, { filename: req.file.originalname }),
         }));
     } catch (err) { sendError(res, err); }
+});
+
+/**
+ * Where the labels of a picture stand and what they say, for the editor to
+ * offer (server/labelFinder.js). Nothing is kept. A page that leaves stops it.
+ */
+app.post('/api/covered-pictures/labels', handleUpload, async (req, res) => {
+    if (!req.file) return res.status(400).json(keyed('That file is not a picture the app can show.'));
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    try {
+        res.json(await findLabels(req.file.buffer, { signal: gone.signal }));
+    } catch (err) {
+        if (gone.signal.aborted) return;
+        const status = err.status ?? 500;
+        res.status(status).json({ ...errorBody(err, status), ...(err.reason ? { reason: err.reason } : {}) });
+    }
 });
 
 app.get('/api/covered-pictures/:cardId', (req, res) => {

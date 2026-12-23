@@ -1,0 +1,274 @@
+// tools/label-finder-gates.mjs — the labels of a picture, found on this machine.
+//
+// Run:  node tools/label-finder-gates.mjs
+//
+// `POST /api/covered-pictures/labels` answers where the labels of a diagram
+// stand and what they say (server/labelFinder.js, labelFinderWorker.js), so the
+// editor can offer a cover for each. No model bill, no network:
+//
+//   1. the geometry (server/labelBoxes.js) on maps and lines whose answer is
+//      worked out by hand: patches to lines, lines to labels, what is no label;
+//   2. the real models on a plant we drew ourselves
+//      (tools/fixtures/label-finder/): the places come from the drawing, never
+//      from the finder. Also turned by a photo's own rotation tag, in letters
+//      the reader does not know, small, and with no label at all;
+//   3. one picture at a time; a request given up on stops; a time limit; a copy
+//      of the app without its models, or with a damaged one, says so;
+//   4. the route: its answer, its refusals, and nothing written to the library.
+
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+import { createCanvas } from '@napi-rs/canvas';
+import { drawPlant, PLANT, PLANT_GREEK } from './fixtures/label-finder/draw.mjs';
+
+const scratch = mkdtempSync(join(tmpdir(), 'label-finder-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${(typeof extra === 'string' ? extra : JSON.stringify(extra))?.slice(0, 500)}` : ''}`); }
+};
+const same = (label, got, want) => ok(label, JSON.stringify(got) === JSON.stringify(want), { got, want });
+const near = (label, got, want, by) => ok(label, got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= by), { got, want });
+const section = (s) => console.log(`\n=== ${s} ===`);
+
+const B = new URL('../server/', import.meta.url).href;
+const { cutAtGaps, isNoLabel, labelsOf, linesOf, nameOf, pointersOf, readingOrder } = await import(`${B}labelBoxes.js`);
+
+// ---------------------------------------------------------------------------
+section('patches of the text map become lines');
+{
+    const map = (w, h, patches) => {
+        const m = new Float32Array(w * h);
+        for (const [x0, y0, x1, y1, v] of patches) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * w + x] = v;
+        return m;
+    };
+    // 20 wide and 4 high: it grows on every side by 1.4 x area / outline = 1.4 x 80 / 48.
+    const d = 1.4 * 80 / 48;
+    const [one] = linesOf(map(60, 30, [[10, 5, 30, 9, 0.9]]), 60, 30);
+    near('a level patch is a level line, grown to the letters\' edges', [one.cx, one.cy, one.w, one.h, one.angle], [20, 7, 20 + 2 * d, 4 + 2 * d, 0], 0.01);
+    const [big] = linesOf(map(60, 30, [[10, 5, 30, 9, 0.9]]), 60, 30, 2, 2);
+    near('…in the picture\'s own pixels when the map is half its size', [big.cx, big.cy, big.w, big.h], [40, 14, 40 + 4 * d, 8 + 4 * d], 0.01);
+    same('a faint patch, and a speck, are no line', linesOf(map(60, 30, [[10, 5, 30, 9, 0.3], [50, 20, 52, 22, 0.9]]), 60, 30).length, 0);
+    same('two patches are two lines', linesOf(map(60, 30, [[5, 5, 25, 9, 0.9], [30, 5, 50, 9, 0.9]]), 60, 30).length, 2);
+
+    // A bar 40 long and 6 wide, going down to the right at 45 degrees.
+    const slant = new Float32Array(100 * 100);
+    for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) {
+        const u = ((x - 50) + (y - 50)) / Math.SQRT2, v = ((y - 50) - (x - 50)) / Math.SQRT2;
+        if (Math.abs(u) <= 20 && Math.abs(v) <= 3) slant[y * 100 + x] = 0.9;
+    }
+    const [bar] = linesOf(slant, 100, 100);
+    near('a slanting patch keeps its angle', [bar.cx, bar.cy, bar.angle], [50.5, 50.5, Math.PI / 4], 0.7);
+}
+
+// ---------------------------------------------------------------------------
+section('lines become labels');
+{
+    // A line of writing from its left edge and its middle height, 20 high.
+    const line = (text, x, cy, w, more = {}) => ({ cx: x + w / 2, cy, w, h: 20, angle: 0, score: 0.9, text, conf: 0.98, ...more });
+    const names = (lines) => labelsOf(lines, 1000, 1000).map(l => l.name);
+
+    same('a second line in small letters goes on with the first', names([line('Superior', 100, 100, 80), line('vena cava', 100, 124, 90)]), ['Superior vena cava']);
+    const [both] = labelsOf([line('Superior', 100, 100, 80), line('vena cava', 100, 124, 90)], 1000, 1000);
+    same('…in one box around both', both.box, [100, 90, 190, 134]);
+    same('a list of names stays a list', names([line('Heart', 100, 100, 60), line('Lung', 100, 124, 50), line('Liver', 100, 148, 55), line('Kidney', 100, 172, 70)]), ['Heart', 'Lung', 'Liver', 'Kidney']);
+    same('two lines with a pointer each are two labels', names([line('Aorta', 100, 100, 60, { pointers: [null, 0] }), line('Vein', 100, 126, 50, { pointers: [null, 0.4] })]), ['Aorta', 'Vein']);
+    same('a word broken over two lines is one word', nameOf([{ text: 'Photo-' }, { text: 'synthesis' }]), 'Photosynthesis');
+    same('…and a double name keeps its dash', nameOf([{ text: 'Austria-' }, { text: 'Hungary' }]), 'Austria-Hungary');
+
+    ok('numbers, distances, addresses, credits and lone letters are no label',
+        ['12', '5 cm', '0 50 100 km', 'www.example.org', '© 2020 A. Person', 'Not to scale', 'B'].every(isNoLabel), ['12', '5 cm', '0 50 100 km', 'www.example.org', '© 2020 A. Person', 'Not to scale', 'B'].filter(n => !isNoLabel(n)));
+    ok('…and words, a year and a name with a number are', ['Aorta', '1914', 'Vitamin B12', '心臓'].every(n => !isNoLabel(n)));
+
+    const parts = [line('Heart', 100, 200, 60), line('Lung', 500, 300, 50), line('Liver', 100, 400, 55), line('Kidney', 500, 500, 70)];
+    same('the title, far larger than the rest, is left out', names([line('The human body', 300, 60, 400, { h: 50 }), ...parts]), ['Heart', 'Lung', 'Liver', 'Kidney']);
+    same('a line read with doubt is offered, not trusted', labelsOf([...parts, line('Splcen', 700, 600, 60, { conf: 0.7 })], 1000, 1000).map(l => l.sure), [true, true, true, true, false]);
+
+    const unread = parts.map(l => ({ ...l, conf: 0.3 }));
+    same('letters the reader does not know leave places without names', labelsOf(unread, 1000, 1000).map(l => [l.name, l.sure]), Array(4).fill(['', false]));
+
+    const box = (x, y) => ({ box: [x, y, x + 50, y + 20] });
+    const [a, b, c] = [box(600, 100), box(100, 106), box(300, 200)];
+    ok('labels on one height read left to right, then down', readingOrder([c, a, b]).every((l, i) => l === [b, a, c][i]));
+}
+
+// ---------------------------------------------------------------------------
+section('what the pixels beside the writing say');
+{
+    const w = 400, h = 60;
+    const paper = (marks) => {
+        const px = new Uint8ClampedArray(w * h * 4).fill(255);
+        for (const [x0, y0, x1, y1] of marks) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) px.fill(0, (y * w + x) * 4, (y * w + x) * 4 + 3);
+        return px;
+    };
+    // Letters as bars 8 wide with 4 between: "words" from 20 to 128 and from 200 to 308.
+    const bars = (from) => Array.from({ length: 9 }, (_, i) => [from + i * 12, 20, from + i * 12 + 8, 40]);
+    const line = { cx: 164, cy: 30, w: 296, h: 26, angle: 0 };
+    const cut = cutAtGaps(line, paper([...bars(20), ...bars(200)]), w, h);
+    same('a wide empty stretch parts two labels', cut.length, 2);
+    ok('…each around its own letters', cut[0].cx + cut[0].w / 2 < 200 && cut[1].cx - cut[1].w / 2 > 124, cut.map(l => [l.cx - l.w / 2, l.cx + l.w / 2]));
+    same('a space between words does not', cutAtGaps({ ...line, cx: 130, w: 228 }, paper([...bars(20), ...bars(136)]), w, h).length, 1);
+
+    const word = { cx: 74, cy: 30, w: 116, h: 26, angle: 0 };
+    const [before, after] = pointersOf(word, paper([...bars(20), [140, 29, 300, 31]]), w, h);
+    ok('a line that ends beside a word is its pointer', before === null && after !== null && Math.abs(after) < 0.1, [before, after]);
+    same('a picture beside a word is not', pointersOf(word, paper([...bars(20), [140, 0, 300, 60]]), w, h), [null, null]);
+}
+
+// ---------------------------------------------------------------------------
+section('the models on a picture we drew');
+
+const { LABEL_FINDER, findLabels, stopLabelFinder } = await import(`${B}labelFinder.js`);
+const fixture = new URL('./fixtures/label-finder/', import.meta.url);
+const plantPng = readFileSync(new URL('plant.png', fixture));
+const plant = JSON.parse(readFileSync(new URL('plant.json', fixture), 'utf8'));
+
+const area = ([a, b, c, d]) => Math.max(0, c - a) * Math.max(0, d - b);
+const shared = (p, q) => area([Math.max(p[0], q[0]), Math.max(p[1], q[1]), Math.min(p[2], q[2]), Math.min(p[3], q[3])]);
+/** Every drawn label under one box of its own, and no box beside. */
+const checkPlaces = (what, found, drawn) => {
+    const boxes = found.labels.map(l => [l.at[0] * found.w, l.at[1] * found.h, l.at[2] * found.w, l.at[3] * found.h]);
+    const own = drawn.labels.map(t => boxes.findIndex(b => shared(b, t.ink) >= 0.95 * area(t.ink)));
+    ok(`${what}: each label is under a box of its own`, own.every(i => i >= 0) && new Set(own).size === own.length, { own, found: found.labels });
+    same(`${what}: and nothing else is offered`, found.labels.length, drawn.labels.length);
+    ok(`${what}: no box is much larger than its words`, own.every((i, n) => i < 0 || area(boxes[i]) < 3.2 * area(drawn.labels[n].ink)), own.map((i, n) => Math.round(10 * area(boxes[i] ?? [0, 0, 0, 0]) / area(drawn.labels[n].ink)) / 10));
+    return own.map(i => found.labels[i]);
+};
+{
+    const redrawn = await drawPlant(PLANT);
+    same('the committed picture is the one its file draws', [plant.w, plant.h, plant.labels], [redrawn.w, redrawn.h, redrawn.labels]);
+
+    const found = await findLabels(plantPng);
+    same('the picture\'s own size', [found.w, found.h], [plant.w, plant.h]);
+    const own = checkPlaces('the plant', found, plant);
+    same('each is read, the sideways one and the two-line one too', own.map(l => l?.name), plant.labels.map(l => l.text));
+    ok('…and the reader is sure', own.every(l => l?.sure === true), own);
+    ok('places are fractions of the picture', found.labels.every(l => l.at.every(v => v >= 0 && v <= 1) && l.at[0] < l.at[2] && l.at[1] < l.at[3]), found.labels);
+
+    const greek = await drawPlant(PLANT_GREEK);
+    const unread = await findLabels(greek.png);
+    checkPlaces('in Greek letters', unread, greek);
+    ok('…a place without a name, never a wrong one', unread.labels.every(l => l.name === '' && l.sure === false), unread.labels);
+
+    // A small copy, as pictures from an old page are.
+    const small = createCanvas(plant.w * 0.45, plant.h * 0.45);
+    small.getContext('2d').imageSmoothingQuality = 'high';
+    small.getContext('2d').drawImage(redrawn.canvas, 0, 0, small.width, small.height);
+    const less = await findLabels(small.toBuffer('image/png'));
+    checkPlaces('at less than half the size', less, { labels: plant.labels.map(l => ({ ...l, ink: l.ink.map(v => v * 0.45) })) });
+
+    // A phone's photo lies on its side with a tag that says which way is up
+    // (orientation 6: turn it a quarter to the right to show it).
+    const side = createCanvas(plant.h, plant.w), g = side.getContext('2d');
+    g.translate(0, plant.w); g.rotate(-Math.PI / 2); g.drawImage(redrawn.canvas, 0, 0);
+    const jpg = side.toBuffer('image/jpeg', 92);
+    const tag = Buffer.from('ffe1002245786966' + '0000' + '4d4d002a00000008' + '0001' + '011200030000000100060000' + '00000000', 'hex');
+    const photo = await findLabels(Buffer.concat([jpg.subarray(0, 2), tag, jpg.subarray(2)]));
+    same('a photo is measured the way it is shown', [photo.w, photo.h], [plant.w, plant.h]);
+    checkPlaces('a photo on its side', photo, plant);
+
+    const bare = createCanvas(600, 400), q = bare.getContext('2d');
+    q.fillStyle = '#fff'; q.fillRect(0, 0, 600, 400);
+    q.fillStyle = '#5a9e4b'; q.beginPath(); q.ellipse(300, 200, 150, 90, 0, 0, 7); q.fill();
+    same('a picture without words has no labels', await findLabels(bare.toBuffer('image/png')), { labels: [], w: 600, h: 400 });
+    same('…nor has a dot of a picture', (await findLabels(createCanvas(3, 2).toBuffer('image/png'))).labels, []);
+}
+
+// ---------------------------------------------------------------------------
+section('one at a time, stopped, out of time, missing');
+{
+    const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
+    const [one, two] = await Promise.all([findLabels(plantPng), findLabels(plantPng)]);
+    ok('two asked for together are both answered', one.labels.length === plant.labels.length && two.labels.length === plant.labels.length);
+
+    const gone = new AbortController();
+    const given = refusal(findLabels(plantPng, { signal: gone.signal }));
+    const next = findLabels(plantPng);
+    setTimeout(() => gone.abort(), 50);
+    ok('one given up on ends as such', (await given)?.name === 'AbortError', String(await given));
+    ok('…and the next one is answered', (await next).labels.length === plant.labels.length);
+    ok('one given up on before its turn is never looked at', (await refusal(findLabels(plantPng, { signal: AbortSignal.abort() })))?.name === 'AbortError');
+
+    const usual = { ...LABEL_FINDER };
+    LABEL_FINDER.limitMs = 1;
+    const late = await refusal(findLabels(plantPng));
+    same('past the time limit it stops, and says so', [late?.status, late?.reason], [504, 'too_slow']);
+    LABEL_FINDER.limitMs = usual.limitMs;
+    ok('…and the next one is answered', (await findLabels(plantPng)).labels.length === plant.labels.length);
+
+    const unreadable = await refusal(findLabels(Buffer.concat([plantPng.subarray(0, 60), Buffer.alloc(200)])));
+    same('a broken picture is refused', [unreadable?.status, unreadable?.message], [400, 'That file is not a picture the app can show.']);
+    same('a file that is no picture is refused', (await refusal(findLabels(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))))?.status, 400);
+    // A picture's size stands in its first bytes: 20000 by 5000 is not opened at all.
+    const huge = Buffer.from(plantPng); huge.writeUInt32BE(20000, 16); huge.writeUInt32BE(5000, 20);
+    same('a picture too large to open is not opened', (await refusal(findLabels(huge)))?.status, 413);
+
+    // The shipped files carry the hashes the code expects: a changed byte is refused.
+    const copy = join(scratch, 'models');
+    mkdirSync(copy);
+    await stopLabelFinder();
+    LABEL_FINDER.models = copy;
+    const quiet = console.error; const said = []; console.error = (...a) => said.push(a.join(' '));
+    const missing = await refusal(findLabels(plantPng));
+    same('without its models it says it cannot', [missing?.status, missing?.reason], [503, 'unavailable']);
+    for (const f of readdirSync(usual.models)) copyFileSync(join(usual.models, f), join(copy, f));
+    const model = join(copy, readdirSync(copy).filter(f => f.endsWith('.onnx')).sort()[0]);
+    const bytes = readFileSync(model); bytes[bytes.length >> 1] ^= 1; writeFileSync(model, bytes);
+    const damaged = await refusal(findLabels(plantPng));
+    same('…nor with a damaged one', [damaged?.status, damaged?.reason], [503, 'unavailable']);
+    console.error = quiet;
+    ok('…and the log says which', said.length === 2 && /ENOENT|no such file/i.test(said[0]) && /damaged/.test(said[1]), said);
+}
+
+// ---------------------------------------------------------------------------
+section('the route');
+{
+    const { default: db } = await import(`${B}database.js`);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false'), ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const { createApp } = await import(`${B}app.js`);
+    const server = createServer(createApp());
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${server.address().port}/api/covered-pictures/labels`;
+    const ask = async (bytes, signal) => {
+        const f = new FormData();
+        if (bytes) f.set('picture', new Blob([bytes], { type: 'image/png' }), 'plant.png');
+        const r = await fetch(url, { method: 'POST', body: f, signal });
+        return { status: r.status, body: await r.json() };
+    };
+    const quiet = console.error; console.error = () => {};
+    const cannot = await ask(plantPng);
+    console.error = quiet;
+    same('a copy without its models: a sentence to show, and a reason to act on',
+        [cannot.status, cannot.body.reason, cannot.body.messageKey], [503, 'unavailable', 'This copy of the app cannot find labels by itself. Cover them by hand.']);
+    ok('…which names no file', !cannot.body.error.includes(scratch), cannot.body.error);
+
+    LABEL_FINDER.models = new URL('../server/labelModels/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+    const found = await ask(plantPng);
+    same('the labels, with the picture\'s size', [found.status, found.body.w, found.body.h, found.body.labels?.length], [200, plant.w, plant.h, plant.labels.length]);
+    same('…each a place, a name and how sure', [...new Set(found.body.labels.map(l => Object.keys(l).join()))], ['at,name,sure']);
+    same('no picture', (await ask(null)).status, 400);
+    same('no picture either', (await ask(Buffer.from('hello, this is only text'))).body.messageKey, 'That file is not a picture the app can show.');
+    same('a file past the limit', (await ask(Buffer.concat([plantPng, Buffer.alloc(12 * 1024 * 1024)]))).status, 413);
+
+    const gone = new AbortController();
+    const left = ask(plantPng, gone.signal).catch(e => e.name);
+    setTimeout(() => gone.abort(), 80);
+    same('a page that left', await left, 'AbortError');
+    same('…does not hold up the next', (await ask(plantPng)).status, 200);
+    same('finding keeps nothing', ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), [0, 0]);
+
+    await stopLabelFinder();
+    server.closeAllConnections?.();
+    server.close();
+    db.close();
+}
+
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the system clears its temp folder */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

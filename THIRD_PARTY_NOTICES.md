@@ -93,7 +93,8 @@ Notable direct dependencies by licence:
 - **ISC**: `lucide-react`
 - **MIT OR Apache-2.0**: `sqlite-vec` (taken under MIT)
 - **MIT**: everything remaining, including `react`, `express`,
-  `better-sqlite3`, `@napi-rs/canvas`, `mermaid`, `katex`, `ts-fsrs`,
+  `better-sqlite3`, `@napi-rs/canvas`, `onnxruntime-web` (Microsoft
+  Corporation), `mermaid`, `katex`, `ts-fsrs`,
   `zustand`, `vite` and `tailwindcss`
 
 ## Fonts, models and data
@@ -105,8 +106,12 @@ draws instrument pictures with Noto Sans (Regular and Bold), shipped in
 `server/instruments/fonts` with its licence beside it (SIL Open Font License
 1.1, Copyright 2022 The Noto Project Authors). No other font is vendored.
 
-One model file does ship: the English OCR data that PDF math recovery
+Two sets of model files ship. One is the English OCR data that PDF math recovery
 uses (`@tesseract.js-data/eng`, packaged under MIT; the trained data itself comes
 from the Tesseract project's `tessdata`, Apache-2.0), so that recovery never
-downloads anything. The language model is whichever endpoint the reader configures;
+downloads anything. The other finds and reads the labels of a diagram
+(`server/labelModels/`): PP-OCRv6 tiny detection and PP-OCRv6 small recognition,
+by the PaddleOCR team at PaddlePaddle (Baidu), Apache-2.0, code and weights,
+unchanged but for their file names. Their sources, revisions and checksums are in
+`server/labelModels/README.md`, the licence text beside it. The language model is whichever endpoint the reader configures;
 it is not shipped, not downloaded by the app, and not covered by this file.
