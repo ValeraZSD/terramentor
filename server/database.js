@@ -1786,6 +1786,9 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// On a question: the model it was sent to, in the stamp's own shape. Its own
+// column, since `generated_by` on a person's words means a model wrote them.
+addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
 
 /**
  * `now` as a string that compares correctly against a stored ISO timestamp.
