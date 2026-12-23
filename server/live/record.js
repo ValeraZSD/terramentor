@@ -55,12 +55,12 @@ export function createRecorder() {
          * @param {RecordEntry & { jpeg?: Buffer }} e
          */
         add(e) {
+            if (entries.length >= MAX_ENTRIES) return;
             const last = entries.at(-1);
             if ((e.kind === 'you' || e.kind === 'teacher') && last?.kind === e.kind) {
                 last.text = String(last.text) + String(e.text ?? '');
                 return;
             }
-            if (entries.length >= MAX_ENTRIES) return;
             if (e.kind === 'turn') { entries.push({ t: e.t, kind: 'turn' }); return; }
             if (e.kind === 'picture') {
                 if (!e.jpeg) return;
