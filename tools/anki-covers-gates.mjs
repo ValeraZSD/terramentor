@@ -1,0 +1,552 @@
+// tools/anki-covers-gates.mjs — covered-picture cards from Anki and back.
+//
+// Run:  node tools/anki-covers-gates.mjs
+//
+// The packages in tools/fixtures/anki-covers/ were made with the real Anki
+// library (`native.apkg`) or in the add-on's own form (`enhanced.apkg`), over
+// drawings made for the purpose. `expected.json` is what the ANKI LIBRARY says
+// is in them: the shapes in picture pixels, which card asks which shape, each
+// card's due date and last review. Nothing expected here comes from this
+// repository's code; the corners are worked out below, from Anki's own rule (a
+// shape turns about its left top corner, in pixels).
+//
+//   1. Anki's own notes: the drawing, the grouping, gaps, one shape on two
+//      cards, text labels, words, tags, schedule, review history;
+//   2. the older add-on's notes: one picture per batch, polygons, groups;
+//   3. other forms: the beta's pixels, renamed and reordered fields, a missing
+//      card row, a missing picture, a turned photo;
+//   4. hostile and broken mask files;
+//   5. the preview, a refused picture, and what is said about what is lost;
+//   6. export and back: the same drawing and the same schedule;
+//   7. the refresh tool updates a drawing and keeps the reviews.
+
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import JSZip from 'jszip';
+import { createCanvas } from '@napi-rs/canvas';
+
+const scratch = mkdtempSync(join(tmpdir(), 'anki-covers-gates-'));
+process.env.DB_PATH = join(scratch, 'test.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+let pass = 0, fail = 0;
+const ok = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${(typeof extra === 'string' ? extra : JSON.stringify(extra))?.slice(0, 600)}` : ''}`); }
+};
+const same = (label, got, want) => ok(label, JSON.stringify(got) === JSON.stringify(want), { got, want });
+const section = (s) => console.log(`\n=== ${s} ===`);
+
+const B = new URL('../server/', import.meta.url).href;
+const FIX = fileURLToPath(new URL('./fixtures/anki-covers/', import.meta.url));
+const { default: db } = await import(`${B}database.js`);
+const { parseApkg, buildPreview, commitImport, stageImport, releaseStaged } = await import(`${B}ankiImport.js`);
+const { exportProjectApkg } = await import(`${B}ankiExport.js`);
+const { readMasks } = await import(`${B}ankiCovers.js`);
+const { readCoverSet, updateCoverSet } = await import(`${B}coverCards.js`);
+const { coverCardUuid } = await import(`${B}syncTables.js`);
+const { coversColumn, parseCovers } = await import(`${B}pictureCovers.js`);
+const { mediaStorage } = await import(`${B}vaultStorage.js`);
+const { localDate, studyDay } = await import(`${B}studyDay.js`);
+
+const expected = JSON.parse(readFileSync(join(FIX, 'expected.json'), 'utf8'));
+const pkg = (name) => readFileSync(join(FIX, `${name}.apkg`));
+
+// ---- the drawing, in picture pixels, by Anki's own rule ---------------------
+
+const turn = ([x, y], [cx, cy], deg) => {
+    const r = deg * Math.PI / 180, dx = x - cx, dy = y - cy;
+    return [cx + dx * Math.cos(r) - dy * Math.sin(r), cy + dx * Math.sin(r) + dy * Math.cos(r)];
+};
+const corners = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+/** The points Anki draws a shape of expected.json through. */
+const wanted = (s) => {
+    if (s.type === 'polygon') return s.points;
+    const box = s.type === 'ellipse' ? corners(s.x, s.y, s.rx * 2, s.ry * 2) : corners(s.x, s.y, s.w, s.h);
+    return box.map(p => turn(p, [s.x, s.y], s.angle_deg ?? 0));
+};
+/** The points this app draws a cover through: a turn is about the middle. */
+const drawn = (s, W, H) => {
+    if (s.kind === 'polygon') return s.points.map(([x, y]) => [x * W, y * H]);
+    const [a, b, c, d] = s.at;
+    const px = corners(a * W, b * H, (c - a) * W, (d - b) * H);
+    return px.map(p => turn(p, [(a + c) / 2 * W, (b + d) / 2 * H], s.angle ?? 0));
+};
+const KIND = { rect: 'box', ellipse: 'circle', polygon: 'polygon' };
+/** Every point of one within `tol` px of a point of the other, both ways. */
+const near = (a, b, tol) => a.length === b.length
+    && a.every(p => b.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol))
+    && b.every(p => a.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) <= tol));
+const matches = (cover, shape, W, H, tol = 0.0006) => cover.kind === KIND[shape.type]
+    && near(drawn(cover, W, H), wanted(shape), tol * Math.max(W, H));
+/** Do the covers and the expected shapes pair off, whatever their order? */
+const pairOff = (covers, shapes, W, H, tol) => {
+    const left = [...covers];
+    for (const s of shapes) {
+        const i = left.findIndex(c => matches(c, s, W, H, tol));
+        if (i < 0) return false;
+        left.splice(i, 1);
+    }
+    return left.length === 0;
+};
+
+// ---- packages made from the fixtures ----------------------------------------
+
+/** A legacy package opened: `edit(db)` on the collection, `files` replaces, adds or (null) drops media by name. */
+async function variant(name, { edit, files = {} } = {}) {
+    const zip = await JSZip.loadAsync(pkg(name));
+    const entry = zip.file('collection.anki21') ? 'collection.anki21' : 'collection.anki2';
+    const c = new Database(await zip.file(entry).async('nodebuffer'));
+    edit?.(c);
+    zip.file(entry, c.serialize());
+    c.close();
+    const index = JSON.parse(await zip.file('media').async('string'));
+    for (const [file, bytes] of Object.entries(files)) {
+        let at = Object.keys(index).find(k => index[k] === file);
+        if (bytes === null) { zip.remove(at); delete index[at]; continue; }
+        at ??= String(Object.keys(index).length + 500);
+        index[at] = file;
+        zip.file(at, bytes);
+    }
+    zip.file('media', JSON.stringify(index));
+    return zip.generateAsync({ type: 'nodebuffer' });
+}
+const setFields = (c, change, where = '') => {
+    for (const n of c.prepare(`SELECT id, flds FROM notes ${where}`).all()) {
+        c.prepare('UPDATE notes SET flds = ? WHERE id = ?').run(change(n.flds.split('\x1f')).join('\x1f'), n.id);
+    }
+};
+const changeModel = (c, change) => {
+    const models = JSON.parse(c.prepare('SELECT models FROM col').get().models);
+    for (const m of Object.values(models)) change(m);
+    c.prepare('UPDATE col SET models = ?').run(JSON.stringify(models));
+};
+const handmade = (occlusion, more = {}) => variant('handmade', {
+    files: more.files,
+    edit: (c) => { setFields(c, f => { f[0] = occlusion; return more.fields ? more.fields(f) : f; }); more.edit?.(c); },
+});
+const reasons = (p) => Object.keys(p.stats.skipReasons);
+const all = (sql, ...a) => db.prepare(sql).all(...a);
+const cardsOf = (projectId) => all('SELECT f.* FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? ORDER BY f.id', projectId);
+const picturePng = (w, h) => {
+    const c = createCanvas(w, h), g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#345'; g.fillRect(w * 0.1, h * 0.1, w * 0.3, h * 0.3);
+    return c.toBuffer('image/png');
+};
+
+// ---------------------------------------------------------------------------
+section('Anki’s own notes');
+const native = await parseApkg(pkg('native'));
+{
+    const total = expected.native.reduce((n, x) => n + x.cards.length, 0);
+    same('every card of every picture came', native.cards.length, total);
+    same('and nothing is said to be left behind', native.stats.skipped, 0);
+    ok('each is a card with covers', native.cards.every(c => c.covers && c.cover_set));
+    same('the report counts them', [native.stats.coverCards, native.stats.coverPictures], [total, expected.native.length]);
+    for (const note of expected.native) {
+        const { width: W, height: H } = note.picture;
+        const cards = native.cards.filter(c => c.media.front[0]?.name === note.picture.file);
+        same(`${note.slug}: one card per number`, cards.map(c => c.covers.ask), note.cards.map(c => c.number));
+        same(`${note.slug}: one set`, new Set(cards.map(c => c.cover_set)).size, 1);
+        same(`${note.slug}: the picture's size`, [cards[0].covers.w, cards[0].covers.h], [W, H]);
+        ok(`${note.slug}: hides ${note.mode}`, cards.every(c => c.covers.hide === (note.mode === 'hide_all_guess_one' ? 'all' : 'one')));
+        for (const want of note.cards) {
+            const card = cards.find(c => c.covers.ask === want.number);
+            const asked = card.covers.shapes.filter(s => s.n === want.number);
+            ok(`${note.slug} c${want.number}: asks the parts Anki asks`, pairOff(asked, want.asked.map(i => note.shapes[i]), W, H), asked);
+            // Text (number 0) is not a mask. The rest stays covered once each,
+            // a shape on two cards included: a second copy over the asked part
+            // would hide the answer.
+            const others = note.shapes.filter((s, i) => s.type !== 'text' && !want.asked.includes(i));
+            ok(`${note.slug} c${want.number}: the other covers`, pairOff(card.covers.shapes.filter(s => s.n !== want.number), others, W, H), card.covers.shapes);
+            same(`${note.slug} c${want.number}: deck`, card.deck, want.deck);
+        }
+        same(`${note.slug}: tags`, [...cards[0].tags].sort(), [...note.tags].sort());
+    }
+    const turned = native.cards.find(c => c.media.front[0].name === 'tm_flower.png').covers.shapes.find(s => s.angle);
+    ok('a turned box stays a turned box', turned && Math.abs(turned.angle - 20) < 0.11, turned);
+
+    const flower = native.cards.filter(c => c.media.front[0].name === 'tm_flower.png');
+    ok('the header is the heading', flower.every(c => c.front === 'Parts of a **flower**'), flower[0]);
+    ok('the back extra is the note, line breaks kept', flower.every(c => c.extra === 'The anther carries the pollen.\nSecond line.'), flower[0]);
+    ok('a card comes without a name: the answer is the uncovered part', native.cards.every(c => c.back === ''));
+    ok('no coordinate and no private comment is on any card', native.cards.every(c => !/image-occlusion|left=|Private comment/.test(`${c.front}${c.back}${c.extra}`)));
+    const said = native.warnings.join(' ');
+    ok('the report says the text labels were left out', /2 text labels/.test(said), said);
+    ok('and the colour', /1 cover colour|colour of 1 cover/.test(said), said);
+    ok('and the private comment', /comment/i.test(said), said);
+}
+
+section('written to the library');
+const nativeProject = commitImport(native, { projectName: 'Native' });
+{
+    const rows = cardsOf(nativeProject.projectId);
+    same('every card is a row', rows.length, native.cards.length);
+    ok('with its covers, its set and its picture marked as the question', rows.every(r => parseCovers(r.covers) && r.cover_set && JSON.parse(r.media).front[0].prompt === true && JSON.parse(r.media).back.length === 0));
+    ok('each has the uuid the app itself would give it', rows.every(r => r.uuid === coverCardUuid(r.cover_set, parseCovers(r.covers).ask)));
+    let good = 0, days = 0, answers = 0, history = 0, wantedDays = 0, wantedHistory = 0;
+    for (const note of expected.native) for (const want of note.cards) {
+        const row = rows.find(r => JSON.parse(r.media).front[0].name === note.picture.file && parseCovers(r.covers).ask === want.number);
+        const count = db.prepare('SELECT COUNT(*) FROM review_log WHERE card_id = ?').pluck().get(row.id);
+        if (count === want.reviews) history++; else console.log('     ', note.slug, want.number, 'reviews', count, 'not', want.reviews);
+        wantedHistory++;
+        if (row.review_count === want.reps && row.lapses === want.lapses) good++;
+        if (want.dueDate === null ? row.next_review === null : localDate(Date.parse(row.next_review)) === want.dueDate) days++;
+        else console.log('     ', note.slug, want.number, row.next_review, 'not', want.dueDate);
+        wantedDays++;
+        if (want.lastReview === null ? row.last_reviewed === null : Math.floor(Date.parse(row.last_reviewed) / 1000) === want.lastReview) answers++;
+    }
+    same('the counts of reviews and lapses', good, wantedDays);
+    same('the day each card is due', days, wantedDays);
+    same('the moment it was last answered', answers, wantedDays);
+    same('and its review history, answer by answer', history, wantedHistory);
+
+    const flower = rows.find(r => JSON.parse(r.media).front[0].name === 'tm_flower.png');
+    const set = readCoverSet(flower.id);
+    same('the picture opens in the editor with its cards', set.cards.map(c => c.n), [1, 2, 3]);
+    updateCoverSet(flower.id, { shapes: set.shapes.map(s => (s.n === 1 ? { ...s, name: 'Petal' } : s)), hide: set.hide, heading: set.heading, note: set.note });
+    const after = db.prepare('SELECT back, review_count FROM flashcards WHERE id = ?').get(flower.id);
+    same('an edit there keeps the reviews that came from Anki', [after.back, after.review_count], ['Petal', flower.review_count]);
+    const swapped = commitImport(await parseApkg(pkg('native')), { projectName: 'Swapped', swapFrontBack: true });
+    ok('a swap of the sides leaves a covered picture the way it is', cardsOf(swapped.projectId).every(r => r.back === '' && JSON.parse(r.media).front.length === 1));
+    ok('a second copy of the deck is a second course, its cards not mixed up with the first', cardsOf(swapped.projectId).every(r => r.uuid && !rows.some(o => o.uuid === r.uuid)));
+}
+
+// ---------------------------------------------------------------------------
+section('the older add-on’s notes');
+{
+    const p = await parseApkg(pkg('enhanced'));
+    same('every note is a card', p.cards.length, expected.enhanced.length);
+    same('one picture per batch', new Set(p.cards.map(c => c.cover_set)).size, 2);
+    const num = (v) => Number(v);
+    const asShapes = (o) => (o.tag === 'g' ? o.children.flatMap(asShapes)
+        : o.tag === 'rect' ? [{ type: 'rect', x: num(o.x), y: num(o.y), w: num(o.width), h: num(o.height) }]
+            : o.tag === 'ellipse' ? [{ type: 'ellipse', x: num(o.cx) - num(o.rx), y: num(o.cy) - num(o.ry), rx: num(o.rx), ry: num(o.ry) }]
+                // `m720,222l180,298l-385,0l125,-180z`, added up by hand.
+                : [{ type: 'polygon', points: [[720, 222], [900, 520], [515, 520], [640, 340]] }]);
+    for (const note of expected.enhanced) {
+        const n = Number(note.id.split('-').pop());
+        const uniq = note.id.slice(0, 32);
+        const { width: W, height: H } = note.picture;
+        const card = p.cards.find(c => c.covers.ask === n && c.media.front[0].name === note.picture.file);
+        ok(`${uniq.slice(0, 6)} mask ${n}: is there`, !!card);
+        const asked = note.cards[0].asked;
+        ok(`${uniq.slice(0, 6)} mask ${n}: asks its mask`, pairOff(card.covers.shapes.filter(s => s.n === n), asked.flatMap(i => asShapes(note.original[i])), W, H), card.covers.shapes);
+        ok(`${uniq.slice(0, 6)} mask ${n}: covers the others`, pairOff(card.covers.shapes.filter(s => s.n !== n), note.original.flatMap((o, i) => (asked.includes(i) ? [] : asShapes(o))), W, H), card.covers.shapes);
+        same(`${uniq.slice(0, 6)} mask ${n}: hides`, card.covers.hide, note.mode === 'hide_all_guess_one' ? 'all' : 'one');
+    }
+    const water = p.cards.find(c => c.media.front[0].name === 'tm_water_cycle.png');
+    same('the words over the picture are the heading', water.front, 'Water cycle');
+    same('the words under it are the note', water.extra, 'Name the covered part\nLine one\nLine two\ndrawn for this test\nextra');
+    ok('no mask file is counted or stored as a picture', p.stats.mediaFiles === 2 && p.stats.mediaUnresolved === 0 && !p.warnings.some(w => /svg|not an image/.test(w)), p.warnings);
+    const { projectId } = commitImport(p, { projectName: 'Enhanced' });
+    const rows = cardsOf(projectId);
+    ok('due days and counts', expected.enhanced.every(note => {
+        const n = Number(note.id.split('-').pop()), want = note.cards[0];
+        const row = rows.find(r => parseCovers(r.covers).ask === n && JSON.parse(r.media).front[0].name === note.picture.file);
+        return row.review_count === want.reps && (want.dueDate === null ? row.next_review === null : localDate(Date.parse(row.next_review)) === want.dueDate)
+            && db.prepare('SELECT COUNT(*) FROM review_log WHERE card_id = ?').pluck().get(row.id) === want.reviews;
+    }));
+
+    const ID = 'a4262121d928458c8d4042dce7a5bfef-ao';
+    const gone = await parseApkg(await variant('enhanced', { edit: c => { const id = c.prepare("SELECT id FROM notes WHERE flds LIKE ?").get(`${ID}-2%`).id; c.prepare('DELETE FROM notes WHERE id = ?').run(id); c.prepare('DELETE FROM cards WHERE nid = ?').run(id); } }));
+    const left = gone.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png');
+    ok('a mask whose note was deleted makes no card and still covers its part', left.length === 4 && left.every(c => c.covers.shapes.some(s => s.n === 2)), left.length);
+    const noO = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: null } }));
+    const fromQ = noO.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png');
+    ok('without the shared file each note’s own file says its mask', fromQ.length === 5 && fromQ.every(c => c.covers.shapes.length >= 5), fromQ.map(c => c.covers.shapes.length));
+    const none = await parseApkg(await variant('enhanced', { files: Object.fromEntries(['O', '1-Q', '2-Q', '3-Q', '4-Q', '5-Q'].map(k => [`${ID}-${k}.svg`, null])) }));
+    ok('no mask file at all: counted, with its reason', none.cards.length === 3 && none.stats.skipped === 5 && reasons(none).some(r => /covers file/.test(r)), none.stats.skipReasons);
+    const twice = await parseApkg(await variant('enhanced', { edit: c => setFields(c, f => { f[0] = `${ID}-1`; return f; }, `WHERE flds LIKE '${ID}-2%'`) }));
+    ok('two notes for one mask: one card, the other counted', twice.stats.skipped === 1 && reasons(twice).some(r => /second card/.test(r)), twice.stats.skipReasons);
+}
+
+// ---------------------------------------------------------------------------
+section('other forms of the same notes');
+{
+    const R = 'left=.42:top=.08:width=.16:height=.088';
+    const at = (p, n = 1) => p.cards.find(c => c.covers.ask === n)?.covers.shapes.find(s => s.n === n);
+    const base = await parseApkg(pkg('handmade'));
+    same('the hand-made package', [base.cards.length, at(base).at], [3, [0.42, 0.08, 0.58, 0.168]]);
+    same('its words', [base.cards[0].front, base.cards[0].extra], ['Header text', 'Back text']);
+    same('a note id that is a uuid is the picture’s own set', base.cards[0].cover_set, '5785a5b6-89ed-4ee4-84ba-dc3cca8bf018');
+
+    // The beta wrote pixels of a picture scaled down to a million at most, and
+    // `hideinactive`, which says the opposite of `oi`. 1000x500 is not scaled.
+    const beta = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=420:top=40:width=160:height=44:hideinactive=true}}<br>{{c2::image-occlusion:ellipse:left=690:top=228:rx=55:ry=22:hideinactive=true}}<br>{{c3::image-occlusion:polygon:left=200:top=228:points=200,228 330,228 330,272:hideinactive=true}}',
+        { fields: f => { f[1] = "<img src='tm_circuit.png'>"; return f; } }));
+    same('the beta’s pixels', [at(beta).at, at(beta, 2).kind, at(beta, 2).at], [[0.42, 0.08, 0.58, 0.168], 'circle', [0.69, 0.456, 0.8, 0.544]]);
+    same('its polygon', at(beta, 3).points, [[0.2, 0.456], [0.33, 0.456], [0.33, 0.544]]);
+    same('hideinactive=true hides one', beta.cards[0].covers.hide, 'one');
+    const big = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=707:top=353:width=353:height=176:hideinactive=false}}', { files: { 'tm_circuit.png': picturePng(2000, 1000) } }));
+    // 2,000,000 pixels: scaled by 1/sqrt(2) to 1414 x 707.
+    ok('a large picture’s pixels are of the scaled copy', near([[at(big).at[0], at(big).at[1]], [at(big).at[2], at(big).at[3]]], [[0.5, 0.4993], [0.7496, 0.7482]], 0.0003), at(big));
+    same('hideinactive=false hides all', big.cards[0].covers.hide, 'all');
+
+    const renamed = await parseApkg(await variant('handmade', { edit: c => changeModel(c, m => { m.flds.forEach((f, i) => { f.name = ['遮蔽', '画像', '見出し', '裏面', 'コメント'][i]; }); }) }));
+    same('fields under translated names', renamed.cards.map(c => [c.front, c.extra]), base.cards.map(c => [c.front, c.extra]));
+    // Reordered by the learner: the tag says which is which.
+    const order = [2, 1, 3, 0, 4];
+    const moved = await parseApkg(await variant('handmade', { edit: c => {
+        changeModel(c, m => { m.flds = order.map((o, i) => ({ ...m.flds[o], tag: o, ord: i })); });
+        setFields(c, f => order.map(o => f[o]));
+    } }));
+    same('fields in another order are found by their tag', moved.cards.map(c => [c.front, c.extra, c.covers.ask]), base.cards.map(c => [c.front, c.extra, c.covers.ask]));
+    const untagged = await parseApkg(await variant('handmade', { edit: c => changeModel(c, m => m.flds.forEach(f => delete f.tag)) }));
+    same('and by place when there is no tag', untagged.cards.map(c => [c.front, c.extra]), base.cards.map(c => [c.front, c.extra]));
+
+    const one = await parseApkg(await variant('handmade', { edit: c => c.prepare('DELETE FROM cards WHERE ord > 0').run() }));
+    ok('a cover with no card row is a new card', one.cards.length === 3 && one.cards.filter(c => c.sched === null).length === 2, one.cards.map(c => c.sched));
+    const noPic = await parseApkg(await variant('handmade', { files: { 'tm_circuit.png': null } }));
+    ok('no picture: no card, and why', noPic.cards.length === 0 && noPic.stats.skipped === 3 && reasons(noPic).every(r => /picture/.test(r)), noPic.stats.skipReasons);
+    const blank = await parseApkg(await handmade(''));
+    ok('no cover left: counted, and why', blank.cards.length === 0 && blank.stats.skipped === 3 && reasons(blank).every(r => /no cover/.test(r)), blank.stats.skipReasons);
+    const orphan = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}`));
+    ok('a card whose cover was deleted is counted', orphan.cards.length === 1 && orphan.stats.skipped === 2, orphan.stats);
+    const many = await parseApkg(await handmade(Array.from({ length: 201 }, (_, i) => `{{c${i + 1}::image-occlusion:rect:left=${(i % 20) / 20}:top=${Math.floor(i / 20) / 20}:width=.04:height=.04}}`).join('<br>')));
+    ok('more covers than a picture may have: refused with its reason, not cut short', many.cards.length === 0 && reasons(many).some(r => /covers/.test(r)), many.stats.skipReasons);
+    const slope = await parseApkg(await handmade(`{{c1::image-occlusion:rect:left=.5:top=.5:angle=1250:width=.2:height=.1}}`));
+    ok('45 degrees on a wide picture, about the corner and in pixels', matches(at(slope), { type: 'rect', x: 500, y: 250, w: 200, h: 50, angle_deg: 45 }, 1000, 500), at(slope));
+    const quarter = await parseApkg(await handmade(`{{c1::image-occlusion:rect:left=.5:top=.5:angle=2500:width=.1:height=.1}}`));
+    // A quarter turn about (500,250) puts 100x50 at x 450..500, y 250..350.
+    same('a quarter turn is an upright box', [at(quarter).at, at(quarter).angle], [[0.45, 0.5, 0.5, 0.7], undefined]);
+    const edge = await parseApkg(await handmade(`{{c1::image-occlusion:rect:left=-.05:top=.1:width=.2:height=.1}}<br>{{c2::image-occlusion:rect:left=.95:top=.9:angle=9000:width=.2:height=.1}}`));
+    same('a cover past the edge ends at the edge', at(edge).at, [0, 0.1, 0.15, 0.2]);
+    ok('a turned one becomes its outline inside the picture', at(edge, 2)?.kind === 'polygon' && at(edge, 2).points.every(p => p.every(v => v >= 0 && v <= 1)), at(edge, 2));
+    const dots = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=.:top=.0000:width=1.:height=.5:oi=1}}'));
+    same('“.” is zero and “1.” is one', at(dots).at, [0, 0, 1, 0.5]);
+    const junk = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c2::image-occlusion:rect:left=x:top=NaN:width=:height=.1}}<br>{{c3::image-occlusion:blob:left=.1}}`));
+    ok('a shape that says nothing usable is counted, the others come', junk.cards.length === 1 && junk.stats.skipped === 2, junk.stats.skipReasons);
+    // A label over 100 points is drawn through fewer, never cut off half way.
+    const ring = Array.from({ length: 300 }, (_, i) => `${(0.5 + 0.3 * Math.cos(i / 300 * 2 * Math.PI)).toFixed(4)},${(0.5 + 0.3 * Math.sin(i / 300 * 2 * Math.PI)).toFixed(4)}`).join(' ');
+    const round = await parseApkg(await handmade(`{{c1::image-occlusion:polygon:left=.2:top=.2:points=${ring}}}`));
+    ok('a polygon of 300 points keeps its whole outline', at(round).points.length <= 100 && Math.abs(at(round).at[2] - 0.8) < 0.002 && Math.abs(at(round).at[1] - 0.2) < 0.002, at(round).at);
+    const words = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}`, { fields: f => { f[2] = 'See <img src="tm_circuit.png">[sound:a.mp3]'; f[3] = '<script>alert(1)</script>Read <a href="https://example.org/x">this</a>'; return f; } }));
+    ok('markup in the words is cleaned like any other card’s', words.cards[0].front === 'See' && words.cards[0].extra === 'Read [this](https://example.org/x)', words.cards[0]);
+    ok('another picture or clip beside the words is said to be left out', words.warnings.some(w => /2 other pictures or clips/.test(w)), words.warnings);
+
+    // A photo stored on its side: the browser stands it up, so covers are placed on the upright one.
+    const upright = createCanvas(300, 600); upright.getContext('2d').fillRect(0, 0, 10, 10);
+    const jpg = createCanvas(600, 300).toBuffer('image/jpeg');
+    const exif = Buffer.from('ffe1002245786966000049492a00080000000100120103000100000006000000000000000000', 'hex');
+    exif.writeUInt16BE(exif.length - 2, 2);
+    const side = Buffer.concat([jpg.subarray(0, 2), exif, jpg.subarray(2)]);
+    const photo = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=.5:top=.5:angle=1250:width=.2:height=.1}}', { files: { 'tm_circuit.png': side } }));
+    same('a photo on its side has its upright size', [photo.cards[0].covers.w, photo.cards[0].covers.h], [300, 600]);
+}
+
+// ---------------------------------------------------------------------------
+section('mask files are data, and may be hostile');
+{
+    const ID = 'a4262121d928458c8d4042dce7a5bfef-ao';
+    const svg = (masks, open = '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700">') => `${open}<g><title>Labels</title></g><g><title>Masks</title>${masks}</g></svg>`;
+    const refused = (label, text, why) => { const t0 = Date.now(); let said = null; try { readMasks(text); } catch (e) { said = e.message; } ok(`${label}: refused, at once`, why.test(said ?? '') && Date.now() - t0 < 2000, { said, ms: Date.now() - t0 }); };
+    // The reason is checked too: a file refused for another one leaves its own limit untested.
+    refused('entities', `<!DOCTYPE svg [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]>${svg('<rect id="x" width="&b;"/>')}`, /document type/);
+    refused('an external entity', `<!DOCTYPE svg SYSTEM "http://127.0.0.1:1/x.dtd">${svg('')}`, /document type/);
+    refused('100,000 elements', svg('<rect x="1"/>'.repeat(100_000)), /too many elements/);
+    refused('4,000 groups in each other', svg('<g>'.repeat(4000) + '</g>'.repeat(4000)), /too deep/);
+    refused('three megabytes', svg(`<!--${'x'.repeat(3_000_000)}-->`), /too large/);
+    refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
+    for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
+        const t0 = Date.now(); try { readMasks(text); } catch { /* refusing is fine */ }
+        ok(`${label}: over at once`, Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+    }
+    const plain = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(`<image id="${ID}-2" href="http://127.0.0.1:1/a.png" width="9" height="9"/><script>x</script><use href="http://127.0.0.1:1/#a"/><rect id="${ID}-1" x="100" y="100" width="90" height="70"/>`), ...Object.fromEntries([2, 3, 4, 5].map(n => [`${ID}-${n}-Q.svg`, null])) } }));
+    ok('links, scripts and pictures in it are no masks', plain.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png').length === 1, plain.stats.skipReasons);
+    ok('and none of its text is on a card', !JSON.stringify(plain.cards).includes('127.0.0.1'));
+
+    const read = async (shape, open) => {
+        const p = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(shape.replace('ID', `id="${ID}-1"`), open) } }));
+        return p.cards.find(c => c.covers.ask === 1 && c.media.front[0].name === 'tm_water_cycle.png')?.covers.shapes.find(s => s.n === 1);
+    };
+    const spun = await read('<rect ID x="300" y="200" width="200" height="100" transform="rotate(30 400 250)"/>');
+    ok('a mask turned by the drawing program', spun?.angle === 30 && near(drawn(spun, 900, 700), corners(300, 200, 200, 100).map(p => turn(p, [400, 250], 30)), 0.6), spun);
+    const nudged = await read('<g ID transform="translate(50, 20) scale(2)"><rect x="100" y="100" width="100" height="50"/></g>');
+    ok('a mask moved and scaled', nudged && near(drawn(nudged, 900, 700), corners(250, 220, 200, 100), 0.2), nudged);
+    const viewed = await read('<rect ID x="45" y="35" width="90" height="70"/>', '<svg width="100%" height="100%" viewBox="0 0 450 350">');
+    same('a file that names its own space', viewed?.at, [0.1, 0.1, 0.3, 0.3]);
+    const curve = await read('<path ID d="M100 100 C 100 200, 300 200, 300 100 Z"/>');
+    // The curve's lowest point is at t = 1/2: y = 100/8 + 3*200/8 + 3*200/8 + 100/8 = 175.
+    ok('a curved outline is followed', curve?.kind === 'polygon' && Math.abs(curve.at[3] * 700 - 175) < 1.5, curve?.at);
+    const abs = await read('<path ID d="M100,100H300V200H100Z"/>');
+    ok('straight lines given whole', abs && near(drawn(abs, 900, 700), corners(100, 100, 200, 100), 0.2), abs);
+}
+
+// ---------------------------------------------------------------------------
+section('the preview, and the picture refused');
+{
+    const p = buildPreview(await parseApkg(pkg('native')));
+    ok('a sample carries its covers', p.samples.some(s => s.covers?.shapes.length && s.media.front[0].hash));
+    // One covered card among many others is shown.
+    const mixed = await parseApkg(await variant('handmade', { edit: c => {
+        const models = JSON.parse(c.prepare('SELECT models FROM col').get().models);
+        const m = structuredClone(Object.values(models)[0]);
+        Object.assign(m, { id: 77, name: 'Basic', type: 0, originalStockKind: 1, flds: m.flds.slice(0, 2).map((f, i) => ({ name: ['Front', 'Back'][i], ord: i })), tmpls: [{ name: 'Card 1', ord: 0, qfmt: '{{Front}}', afmt: '{{FrontSide}}<hr>{{Back}}' }] });
+        models[77] = m;
+        c.prepare('UPDATE col SET models = ?').run(JSON.stringify(models));
+        const did = c.prepare('SELECT did FROM cards LIMIT 1').get().did;
+        for (let i = 0; i < 40; i++) {
+            c.prepare("INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES (?, ?, 77, 0, 0, '', ?, '', 0, 0, '')").run(i + 1, `b${i}`, `word ${i}\x1fanswer ${i}`);
+            c.prepare("INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data) VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '')").run(i + 1, i + 1, did, i);
+        }
+    } }));
+    const view = buildPreview(mixed);
+    ok('three covered cards among forty others: one of them is a sample', view.samples.length === 3 && view.samples.some(s => s.covers) && view.samples.some(s => !s.covers), view.samples.map(s => !!s.covers));
+    same('the counts say how many ask about a picture', [view.stats.cards, view.stats.coverCards], [43, 3]);
+    const bare = commitImport(mixed, { projectName: 'No media', includeMedia: false });
+    same('without the pictures the covered cards stay out, and are counted', [bare.imported, bare.skipped], [40, 3]);
+    ok('with the reason', Object.keys(bare.skipReasons).some(r => /picture/.test(r)), bare.skipReasons);
+    ok('and none is in the library without its picture', cardsOf(bare.projectId).every(c => !c.covers && !c.cover_set));
+    ok('the course’s own text counts what came', /^40 cards/.test(db.prepare('SELECT description FROM projects WHERE id = ?').pluck().get(bare.projectId)));
+    const noMedia = await parseApkg(pkg('handmade'), { importMedia: false });
+    ok('a deck read without media makes no covered card', noMedia.cards.length === 0 && noMedia.stats.skipped === 3, noMedia.stats);
+    const staged = stageImport(await parseApkg(pkg('handmade')));
+    releaseStaged(staged);
+}
+
+// ---------------------------------------------------------------------------
+section('export, and back');
+const day = studyDay();
+const out = (id) => exportProjectApkg({ db, mediaStorage, day }, id);
+const openExport = async (buffer) => {
+    const zip = await JSZip.loadAsync(buffer);
+    return { c: new Database(await zip.file('collection.anki2').async('nodebuffer')), media: JSON.parse(await zip.file('media').async('string')) };
+};
+{
+    const { buffer, stats } = await out(nativeProject.projectId);
+    writeFileSync(join(scratch, 'out.apkg'), buffer);
+    if (process.env.KEEP_EXPORT) writeFileSync(process.env.KEEP_EXPORT, buffer);
+    same('one note per picture, one card per number', [stats.notes, stats.cards, stats.skipped], [expected.native.length, native.cards.length, 0]);
+    const { c, media } = await openExport(buffer);
+    const models = JSON.parse(c.prepare('SELECT models FROM col').get().models);
+    const notes = c.prepare('SELECT * FROM notes').all();
+    const model = models[notes[0].mid];
+    same('the note type Anki opens in its mask editor', [model.type, model.originalStockKind, model.flds.map(f => f.tag), model.tmpls.length], [1, 6, [0, 1, 2, 3, 4], 1]);
+    ok('its template asks Anki to draw', /\{\{cloze:Occlusion\}\}/.test(model.tmpls[0].qfmt) && /id="image-occlusion-canvas"/.test(model.tmpls[0].qfmt) && /anki\.imageOcclusion\.setup\(\)/.test(model.tmpls[0].qfmt));
+    ok('the picture is named in double quotes and is in the package', notes.every(n => { const m = /^<img src="([^"]+)">$/.exec(n.flds.split('\x1f')[1]); return m && Object.values(media).includes(m[1]); }));
+    ok('a card row for every number, its place one below', notes.every(n => {
+        const numbers = new Set([...n.flds.split('\x1f')[0].matchAll(/\{\{c([\d,]+)::/g)].flatMap(m => m[1].split(',').map(Number)));
+        const ords = c.prepare('SELECT ord FROM cards WHERE nid = ?').pluck().all(n.id);
+        return ords.length === numbers.size && ords.every(o => numbers.has(o + 1));
+    }));
+    const again = JSON.parse((await openExport((await out(nativeProject.projectId)).buffer)).c.prepare('SELECT models FROM col').get().models);
+    ok('the note type has the same id every time', Object.keys(again).includes(String(notes[0].mid)));
+    c.close();
+
+    const back = await parseApkg(buffer);
+    same('every card comes back', [back.cards.length, back.stats.skipped], [native.cards.length, 0]);
+    const first = cardsOf(nativeProject.projectId);
+    let worst = 0;
+    const lost = [];
+    for (const row of first) {
+        const a = parseCovers(row.covers);
+        const card = back.cards.find(x => x.cover_set === row.cover_set && x.covers.ask === a.ask);
+        if (!card) { lost.push([row.id, 'no card']); continue; }
+        if (card.covers.hide !== a.hide || card.front !== row.front || card.back !== row.back || (card.extra || null) !== row.extra || card.covers.shapes.length !== a.shapes.length) lost.push([row.id, card.back, row.back, card.covers.shapes.length, a.shapes.length]);
+        for (const s of a.shapes) {
+            const p = drawn(s, a.w, a.h);
+            const far = Math.min(...card.covers.shapes.filter(t => t.n === s.n && t.kind === s.kind).map(t => Math.max(...drawn(t, a.w, a.h).map((q, i) => Math.hypot(q[0] - p[i][0], q[1] - p[i][1]) / Math.max(a.w, a.h)))));
+            worst = Math.max(worst, far);
+        }
+    }
+    same('with its set, words, name and mode', lost, []);
+    ok(`the drawing within 0.001 of the picture (furthest corner ${worst.toFixed(5)})`, worst < 0.001);
+    const second = cardsOf(commitImport(back, { projectName: 'Back' }).projectId);
+    const key = (r) => `${r.cover_set}:${parseCovers(r.covers).ask}`;
+    // A learning step leaves as a review card, like every other card's.
+    // An overdue card leaves as due on the day of the export (`schedulingForCard`):
+    // Anki has no due day before its collection's first.
+    const today = localDate(Date.now());
+    const dueDay = (r) => { const d = localDate(Date.parse(r.next_review)); return d < today ? today : d; };
+    const sched = (r) => [r.next_review && dueDay(r), r.next_review ? r.last_interval : 0, r.review_count, r.lapses];
+    const wrong = first.filter(r => r.last_interval > 0 && r.next_review && JSON.stringify(sched(r)) !== JSON.stringify(sched(second.find(x => key(x) === key(r)))));
+    ok(`the same day, interval, reviews and lapses (${first.filter(r => r.next_review).length} studied cards)`, wrong.length === 0, wrong.map(r => [sched(r), sched(second.find(x => key(x) === key(r)))]));
+}
+{
+    // What the app itself makes: names, a turned box, words that would mean something to Anki.
+    const node = db.prepare("INSERT INTO nodes (project_id, title) VALUES ((SELECT id FROM projects WHERE name = 'Back'), 'Own')").run().lastInsertRowid;
+    const project = db.prepare("SELECT id FROM projects WHERE name = 'Back'").pluck().get();
+    db.prepare('UPDATE flashcards SET deleted_at = ? WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(new Date().toISOString(), project);
+    const { createCoverSet, keepCoverPicture } = await import(`${B}coverCards.js`);
+    const shapes = [
+        { n: 1, kind: 'box', at: [0.1, 0.1, 0.3, 0.2], angle: 33.3, name: 'Left {{c9::ventricle}} :: a}}' },
+        { n: 2, kind: 'circle', at: [0.5, 0.5, 0.7, 0.6], name: 'Aorta & <valve>' },
+        { n: 4, kind: 'polygon', points: [[0.8, 0.1], [0.9, 0.3], [0.7, 0.25]] },
+    ];
+    const made = createCoverSet({ nodeId: node, keep: () => keepCoverPicture(project, picturePng(1200, 500), { filename: 'my heart.png' }), body: { shapes, hide: 'all', heading: 'The {{c8::heart}}', note: 'Two\nlines' } });
+    db.prepare("UPDATE flashcards SET extra = 'Only this one' WHERE id = ?").run(made.cards[1].id);
+    const { buffer, stats } = await out(project);
+    if (process.env.KEEP_OWN) writeFileSync(process.env.KEEP_OWN, buffer);
+    same('a picture made here leaves as one note', [stats.notes, stats.cards], [1, 3]);
+    const { c } = await openExport(buffer);
+    const note = c.prepare('SELECT * FROM notes').get();
+    same('its id in Anki is the set’s', note.guid, made.set);
+    const numbers = new Set([...note.flds.matchAll(/\{\{c([\d,]+)::/g)].map(m => m[1]));
+    same('no word on it makes a card of its own', [...numbers].sort(), ['1', '2', '4']);
+    c.close();
+    const back = await parseApkg(buffer);
+    same('names and words come back', back.cards.map(x => [x.covers.ask, x.front, x.back, x.extra]), [
+        [1, 'The {{c8::heart}}', 'Left {{c9::ventricle}} :: a}}', 'Two\nlines'],
+        [2, 'The {{c8::heart}}', 'Aorta & <valve>', 'Only this one'],
+        [4, 'The {{c8::heart}}', '', 'Two\nlines'],
+    ]);
+    ok('a turned box is the same box', Math.abs(back.cards[0].covers.shapes[0].angle - 33.3) < 0.11 && near(drawn(back.cards[0].covers.shapes[0], 1200, 500), drawn(shapes[0], 1200, 500), 1.2), back.cards[0].covers.shapes[0]);
+    ok('and its names are said nowhere else', !back.warnings.some(w => /comment/i.test(w)), back.warnings);
+
+    // A card deleted on its own: Anki would make it anew from its cover.
+    db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), made.cards[0].id);
+    const less = await openExport((await out(project)).buffer);
+    ok('a deleted card’s cover does not leave without a card', !/\{\{c1::/.test(less.c.prepare('SELECT flds FROM notes').get().flds) && less.c.prepare('SELECT COUNT(*) FROM cards').pluck().get() === 2);
+    less.c.close();
+
+    // A copied topic holds the same numbers of the same picture again. One note
+    // can say each number once, so the copy is a note of its own.
+    const copy = db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Own, copied')").run(project).lastInsertRowid;
+    db.prepare('INSERT INTO flashcards (node_id, front, back, extra, media, covers, cover_set) SELECT ?, front, back, extra, media, covers, cover_set FROM flashcards WHERE node_id = ? AND deleted_at IS NULL').run(copy, node);
+    const twice = await out(project);
+    same('a copied topic leaves as a second note', [twice.stats.notes, twice.stats.cards, twice.stats.skipped], [2, 4, 0]);
+    const { c: t } = await openExport(twice.buffer);
+    same('with an id of its own', t.prepare('SELECT COUNT(DISTINCT guid) FROM notes').pluck().get(), 2);
+    same('and no card row twice', t.prepare('SELECT COUNT(*) FROM (SELECT DISTINCT nid, ord FROM cards)').pluck().get(), 4);
+    t.close();
+    same('all of them come back', (await parseApkg(twice.buffer)).cards.map(x => x.covers.ask).sort(), [2, 2, 4, 4]);
+}
+
+// ---------------------------------------------------------------------------
+section('the refresh tool');
+{
+    const { projectId } = commitImport(await parseApkg(pkg('handmade')), { projectName: 'Refresh' });
+    const before = cardsOf(projectId);
+    db.prepare("UPDATE flashcards SET review_count = 7, last_interval = 12, next_review = '2027-01-01T00:00:00.000Z', back = 'My name' WHERE id = ?").run(before[1].id);
+    const drawing = parseCovers(before[1].covers), namedShape = drawing.shapes.find(s => s.n === 2);
+    namedShape.name = 'My name';
+    db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(coversColumn(drawing), before[1].id);
+    const deck = join(scratch, 'moved.apkg');
+    writeFileSync(deck, await variant('handmade', { edit: c => setFields(c, f => { f[0] = f[0].replace('left=.69', 'left=.6'); f[2] = 'New header'; return f; }) }));
+    const run = (...a) => spawnSync(process.execPath, [fileURLToPath(new URL('./anki-refresh-text.mjs', import.meta.url)), '--project', String(projectId), '--deck', deck, ...a], { env: process.env, encoding: 'utf8' });
+    const dry = run();
+    ok('says what it would change, and changes nothing', /changed: 3/.test(dry.stdout) && JSON.stringify(cardsOf(projectId)[0]) === JSON.stringify(before[0]), dry.stdout + dry.stderr);
+    const wrote = run('--write');
+    const after = cardsOf(projectId);
+    ok('the drawing moved on every card of the picture', after.length === 3 && after.every(r => parseCovers(r.covers).shapes.find(s => s.n === 2).at[0] === 0.6), wrote.stdout + wrote.stderr);
+    ok('the heading too', after.every(r => r.front === 'New header'));
+    same('the reviews, the date and the learner’s name for the part stay', [after[1].review_count, after[1].last_interval, after[1].next_review, after[1].back], [7, 12, '2027-01-01T00:00:00.000Z', 'My name']);
+    same('its name is on the drawing too', parseCovers(after[1].covers).shapes.find(s => s.n === 2).name, 'My name');
+
+    // The deck's picture was replaced by one of other proportions: its covers would stand elsewhere on ours.
+    writeFileSync(deck, await variant('handmade', { edit: c => setFields(c, f => { f[2] = 'Third header'; return f; }), files: { 'tm_circuit.png': picturePng(500, 500) } }));
+    const other = run('--write');
+    ok('another picture under the same name: the cards are left alone, and it says so', /other picture \(skipped\): 3/.test(other.stdout) && JSON.stringify(cardsOf(projectId)) === JSON.stringify(after), other.stdout + other.stderr);
+}
+
+db.close();
+try { rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* temp dir */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
