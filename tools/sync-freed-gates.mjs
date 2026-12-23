@@ -334,8 +334,14 @@ console.log('--- the library saved before a sync replaced it ---');
 console.log('--- saved libraries that take long to read ---');
 {
     const list = Array.from({ length: 5 }, () => ({ store: 'vault', hash: site.stores.vault.put(pdf()).hash }));
-    const slow = () => { const t = performance.now(); while (performance.now() - t < 60) { /* a large library */ } return { vault: new Set(), media: new Set(), unreadable: 0 }; };
-    const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow });
+    // A clock that only the reading moves: on a busy disk two files can take longer than the go.
+    let ms = 0;
+    const slow = () => { ms += 60; return { vault: new Set(), media: new Set(), unreadable: 0 }; };
+    const realNow = performance.now;
+    performance.now = () => ms;
+    let go;
+    try { go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: list, forMs: 50, saved: slow }); }
+    finally { performance.now = realNow; }
     check('the time it takes to read them is not taken from the go: more than one file goes', go.files > 1, true);
     for (const f of go.left) site.stores.vault.remove(f.hash);
 
@@ -487,7 +493,7 @@ console.log('--- a course with many files ---');
     masterPush(siteDb, { protocol: WIRE_PROTOCOL, device: deviceId(A.db), lines: [{ t: 'projects', k: c.uuid, g: 'gone', base: null, at: new Date(clock + 1000).toISOString() }] });
     const go = freed.freeUnnamed(siteDb, site.stores, { rounds: false, forMs: 0 });
     check('a go that is out of time stops after a file and names the rest', [before, go.files, go.left.length, unnamed(site)], [40, 1, 42, 42]);
-    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left });
+    const rest = freed.freeUnnamed(siteDb, site.stores, { rounds: false, files: go.left, forMs: 60_000 });
     check('...the next go takes them', [rest.files, rest.left.length, unnamed(site), many.filter(f => holds(site, f)).length], [42, 0, 0, 0]);
     await A.sync();
     check('...and the computer frees its own', [which(A, c.files), many.filter(f => holds(A, f)).length], [[], 0]);
