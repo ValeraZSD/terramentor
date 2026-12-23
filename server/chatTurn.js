@@ -2,7 +2,7 @@
 // background task that streams and stores it. Used by routes/chat.js.
 import db from './database.js';
 import {
-    AI_PROMPTS, aiProvenance, isReasoningLoop, searchDocuments,
+    AI_PROMPTS, chatModelIdentity, isReasoningLoop, searchDocuments, settingsIdentity,
     streamResponse,
 } from './ai.js';
 import { firstChoice } from './aiJobs.js';
@@ -473,8 +473,15 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     // `untyped`: what in it the learner did not type (routes/chat.js); `[]`
     // says all of it was typed, null that nobody said (server/rememberLine.js
     // then counts none of it as theirs).
-    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped) VALUES (?, ?, ?, ?)')
-        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null).lastInsertRowid);
+    // `asked_with`: the model it goes to. The answer says who wrote it, which may
+    // be a backup; both are needed to tell a switch from a backup taking over.
+    // A call that will be refused before any model is asked goes to none: a
+    // question asked again then keeps the model it was really sent to.
+    const askedWith = aiSettings.unavailable ? null : settingsIdentity(aiSettings);
+    const askedJson = askedWith ? JSON.stringify(askedWith) : null;
+    if (askedAgain && askedJson) db.prepare('UPDATE chat_messages SET asked_with = ? WHERE id = ?').run(askedJson, askedAgain);
+    const userMessageId = askedAgain ?? Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, untyped, asked_with) VALUES (?, ?, ?, ?, ?)')
+        .run(conversationId, 'user', message, Array.isArray(untyped) ? JSON.stringify(untyped) : null, askedJson).lastInsertRowid);
     touch();
     emit({ userMessageId });
 
@@ -526,6 +533,10 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     let finalActions = null;
     // The sentences it took from a source, each with the words that support it.
     let finalCitations = null;
+    // Who wrote it and what its setting markers replace, as stored: the client
+    // shows both without reading the conversation back.
+    let answeredBy = null;
+    let before = null;
     // The photos the stored answer placed, as the screen draws them.
     let finalPhotos = [];
     const saveAssistant = () => {
@@ -556,12 +567,13 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         ({ content: finalContent, actions: finalActions, citations: finalCitations } = stored(photos));
         // The settings its markers are about to replace, read NOW, before the
         // client applies them at settle, so the next turn can put them back.
-        const before = settingsBefore(finalContent, getSetting);
+        before = settingsBefore(finalContent, getSetting);
+        answeredBy = chatModelIdentity(() => firstChoice('conversation'));
         const info = db.prepare('INSERT INTO chat_messages (conversation_id, role, content, reasoning, actions, generated_by, settings_before, citations) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
             .run(conversationId, 'assistant', finalContent,
                 keptReasoning,
                 finalActions ? JSON.stringify(finalActions) : null,
-                aiProvenance({ job: 'conversation' }),
+                answeredBy ? JSON.stringify(answeredBy) : null,
                 before ? JSON.stringify(before) : null,
                 finalCitations ? JSON.stringify(finalCitations) : null);
         const messageId = Number(info.lastInsertRowid);
@@ -839,7 +851,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
             // Explicit Stop/cancel: keep the partial answer + reasoning in the
             // conversation so it can be continued (server-side context intact).
             const assistantMessageId = saveAssistant();
-            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
+            return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations };
         }
         // Same on an outright failure: whatever arrived before it broke is kept,
         // and a turn that arrived at nothing takes its question with it.
@@ -848,14 +860,14 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
     }
     if (signal.aborted) {
         const assistantMessageId = saveAssistant();
-        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
+        return { cancelled: true, assistantMessageId, partial: !!fullResponse.trim(), content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations };
     }
     const assistantMessageId = saveAssistant();
     // After the reply, never before it: whether the model sees, for the next turn's photo hint.
     warmChatVision();
     // `actions` beside `content`: both are the STORED turn, measured in the
     // same text (see finalActions).
-    return { assistantMessageId, content: finalContent || null, actions: finalActions, photos: finalPhotos, citations: finalCitations };
+    return { assistantMessageId, content: finalContent || null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations };
 }
 
 export { buildSourceContext, collectRunningWork, runChatTurn, runLateLookups, withActions };

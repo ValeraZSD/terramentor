@@ -2,7 +2,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import db from '../database.js';
 import {
-    apiKeyOriginOf, statusHealth, clearActiveKey, deleteModel, getAISettings,
+    apiKeyOriginOf, chatModelIdentity, statusHealth, clearActiveKey, deleteModel, getAISettings,
     getInstalledModels, modelEndpointPath, normalizeOpenAIBaseUrl, pullModel, saveActiveKey, servingEndpointRows,
 } from '../ai.js';
 import {
@@ -15,7 +15,7 @@ import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
-import { jobReady } from '../aiJobs.js';
+import { firstChoice, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -82,6 +82,8 @@ app.get('/api/ai/status', wrap(async (req, res) => {
     // alone, since a job can have a model of its own while that one is unset.
     res.json({
         ...settings, hasApiKey, connected: aiConnected(settings),
+        // Who answers the assistant: its own list's first model, not always the main one.
+        chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,

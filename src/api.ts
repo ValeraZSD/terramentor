@@ -1,6 +1,7 @@
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { ModelIdentity } from './utils/modelNames';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
@@ -642,7 +643,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; photos?: ChatPhoto[] | null; citations?: Citation[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null; citations?: Citation[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -812,6 +813,8 @@ async function* streamChatSse(
                 cancelled: !!json.cancelled,
                 content: typeof json.content === 'string' ? json.content : null,
                 actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+                answeredBy: json.answeredBy ?? null,
+                settingsBefore: json.settingsBefore ?? null,
                 // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
                 photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
                 citations: Array.isArray(json.citations) ? json.citations as Citation[] : null,

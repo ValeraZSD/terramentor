@@ -1790,6 +1790,9 @@ addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
 // it (server/passageLinks.js). Null for a turn that cited nothing and for every
 // turn written before the column.
 addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
+// On a question: the model it was sent to, in the stamp's own shape. Its own
+// column, since `generated_by` on a person's words means a model wrote them.
+addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
 
 /**
  * `now` as a string that compares correctly against a stored ISO timestamp.

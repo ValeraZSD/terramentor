@@ -460,8 +460,16 @@ export function withAnswerScope(fn) {
     return answerScope.run({ last: null, byJob: {} }, fn);
 }
 
+/** The host a model answers at, for naming its provider; null for Ollama, whose
+ *  name says it. A ChatGPT plan is stored under OpenAI's address and is not it. */
+function answeringHost(settings) {
+    if (!settings || settings.provider === 'ollama') return null;
+    if (settings.apiFormat === 'chatgpt') return 'chatgpt.com';
+    try { return new URL(settings.baseUrl).hostname || null; } catch { return null; }
+}
+
 function recordAnswer(job, settings, answered) {
-    const who = { job, provider: settings.provider, model: settings.model, connectionId: settings.connectionId ?? null };
+    const who = { job, provider: settings.provider, model: settings.model, connectionId: settings.connectionId ?? null, host: answeringHost(settings) };
     if (answered && typeof answered === 'object') Object.assign(answered, who);
     const box = answerScope.getStore();
     if (box) { box.last = who; box.byJob[job] = who; }
@@ -489,6 +497,43 @@ export function aiProvenance(overrides = {}) {
         const model = overrides.model || s.model;
         if (!model) return null;
         return JSON.stringify({ provider: overrides.provider || s.provider, model });
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Who is answering the assistant, WITH the host: `{ provider, model, host }`,
+ * or null when no model is set. A chat names the provider beside each change
+ * of model; every other stamp stays the pair `aiProvenance` writes. Inside a
+ * turn it is the model that answered; before one has, what `fallback()` returns,
+ * the settings the turn would run on (aiJobs.js `firstChoice('conversation')`).
+ * A function, so resolving them is inside the try and only when needed: naming
+ * the model never costs the learner the answer or the status.
+ */
+export function chatModelIdentity(fallback) {
+    try {
+        const seen = answerScope.getStore()?.byJob.conversation;
+        if (seen?.model) return { provider: seen.provider, model: seen.model, host: seen.host ?? null };
+        return settingsIdentity(fallback());
+    } catch {
+        return null;
+    }
+}
+
+/** The model a settings object asks for, as `{ provider, model, host }`, or null when it names none
+ *  or stands in for a job whose own connection was removed (aiJobs.js firstChoice). */
+export function settingsIdentity(s) {
+    return s?.model && !s.noModel && !s.routeGone ? { provider: s.provider, model: s.model, host: answeringHost(s) } : null;
+}
+
+/** A stored chat stamp as `{ provider, model, host }`, or null for one that names nothing. */
+export function readChatStamp(raw) {
+    try {
+        const s = JSON.parse(raw ?? 'null');
+        if (!s || typeof s.model !== 'string' || !s.model) return null;
+        const text = (v) => (typeof v === 'string' && v ? v : null);
+        return { provider: text(s.provider), model: s.model, host: text(s.host) };
     } catch {
         return null;
     }
