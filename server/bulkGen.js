@@ -113,7 +113,7 @@ export function bulkCandidates(projectId) {
     `).all(projectId).map(r => [r.id, r.c]));
     const cardCounts = new Map(db.prepare(`
         SELECT f.node_id AS id, COUNT(*) AS c FROM live_flashcards f
-        JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.photo_uuid IS NULL /* photo cards teach nothing of the topic */ GROUP BY f.node_id
+        JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.photo_uuid IS NULL AND f.covers IS NULL /* cards that ask with a picture do not cover the topic's text */ GROUP BY f.node_id
     `).all(projectId).map(r => [r.id, r.c]));
 
     // The ancestor path ("Phase 2 › Recursion"), since leaf titles alone often

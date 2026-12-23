@@ -2217,6 +2217,12 @@ export interface Flashcard {
     learning_steps?: number | null;
     /** The topic photo a card was made from (server/photoCards.js); reported as that photo. */
     photo_uuid?: string | null;
+    /** Set on a card that asks for one covered part of a picture: the drawing and
+     *  the number it asks, as the JSON string the column holds
+     *  (server/pictureCovers.js `parseCovers`). `cover_set` is what the cards of
+     *  one picture share. */
+    covers?: string | null;
+    cover_set?: string | null;
     /** Supporting lines shown under the ANSWER — a reading, an example sentence,
      *  its translation. Newline-separated; never part of the answer itself. */
     extra?: string | null;

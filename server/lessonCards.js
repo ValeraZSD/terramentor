@@ -88,11 +88,13 @@ export function cardKey(s) {
  * the app withdrew, as when a learner's report has it rewritten, does not
  * block its replacement, and neither does any card of a deleted topic: the
  * learner no longer has those words, so a later lesson may card them again.
+ * Not a covered picture's cards: "The heart" over a diagram teaches no word.
  * `?` = the topic.
  */
 const COURSE_CARDS = `
     FROM flashcards /* with deleted */ f JOIN live_nodes n ON n.id = f.node_id
     WHERE n.project_id = (SELECT project_id FROM live_nodes WHERE id = ?)
+      AND f.covers IS NULL
       AND (f.deleted_at IS NULL OR (f.origin = 'lesson' AND f.deleted_by IS NULL))`;
 
 /**

@@ -187,8 +187,10 @@ function itemLine(target, shown, max = PAGE_ITEM_CHARS) {
             if (v.explanation) after.push(`Explanation stored with it: ${clip(v.explanation, 300)}`);
         }
     } else if (target.kind === 'card') {
-        lead.push(`Front: ${clip(v.front, 300)}`);
-        keyed.push(key ? `Back: ${clip(v.back, 300)}` : 'Back: not turned over yet, so not given here');
+        // The words of a covered picture's card are a heading and the part's name, often neither.
+        lead.push(v.covered ? `A picture with a part covered: "what is under it?"${v.front ? ` Heading: ${clip(v.front, 300)}` : ''}` : `Front: ${clip(v.front, 300)}`);
+        if (v.covered && key && !v.back) keyed.push('The covered part has no name written on the card');
+        else keyed.push(key ? `Back: ${clip(v.back, 300)}` : 'Back: not turned over yet, so not given here');
     } else if (target.kind === 'drill') {
         lead.push(`Prompt: ${clip(v.prompt, 200)}`);
         keyed.push(key ? `Answer key: ${clip(v.answer, 200)}` : WITHHELD);
