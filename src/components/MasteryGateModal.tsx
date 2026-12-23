@@ -982,7 +982,7 @@ export default function MasteryGateModal({
                                             is coming from instead — the gate stays a real
                                             assessment, and nobody has to guess whether guessing
                                             is a dead end. */}
-                                        {!currentReport && (
+                                        {!currentReport && !locked && (
                                             <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
                                                 {t("Answer your best guess — after you submit, every missed question comes with a full explanation and a video link.")}
                                             </p>

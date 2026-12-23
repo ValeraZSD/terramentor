@@ -1488,8 +1488,9 @@ for (const [what, here, there, shows, hides] of [
     let taken = false;
     const c = await judgedHere(null, () => (taken ? json(THERE_NOT) : json({ error: 'Not a check.' }, 400)));
     const name = c.p.kept()[0]?.id;
+    check('handed in, it no longer says what comes after Submit', /You get the result once/.test(c.text()) && !/after you submit/.test(c.text()), c.text().slice(-500));
     await c.p.comeBack(700);
-    check('fixture: refused, and it can be handed in again', !!name && c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled === false, c.text().slice(-300));
+    check('...refused, it can be handed in again, and it says so again', !!name && /after you submit/.test(c.text()) && c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled === false, c.text().slice(-300));
     taken = true;
     c.p.deviceSays(HERE);
     c.p.net.mode = 'gone';
