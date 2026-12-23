@@ -101,8 +101,8 @@ const ROW_GAP = 16;
 const NAME_MIN_FRACTION = 0.5;
 const NAME_MIN_REM = 12;
 /** A row with a `detail` paragraph reads it in the name's column, and a
- *  paragraph needs more of a narrow card than a name does: at 45% of a phone's
- *  row it came out as "Paused until / Terramentor is / updated" over six lines
+ *  paragraph needs more of a narrow card than a name does: in under half of a
+ *  phone's row it came out as "Paused until / Terramentor is / updated" over six lines
  *  of text beside "Check for updates". On a wide card the 12rem floor binds
  *  either way, so only narrow ones change. */
 const PROSE_MIN_FRACTION = 0.6;

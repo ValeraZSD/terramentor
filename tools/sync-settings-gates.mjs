@@ -986,19 +986,20 @@ if (bundle) {
         // "Paused until / Terramentor is / updated" and six lines of text in a
         // column beside "Check for updates". A row with a paragraph keeps its
         // name column at 12rem or puts the control under the whole text; a
-        // name with one hint line keeps the old floor.
+        // name with one hint line needs only half the row.
         const paused = on({ phase: 'paused', paused: { refused: 'update_needed', side: 'receiver' } });
-        const rowOf = (s, words) => s.q('div.justify-between').find(r => r.textContent.includes(words));
-        const narrow = await show('sync', { [STATE]: paused }, undefined, { row: 326, control: 150 });
-        check('326px row, a 150px button beside a paragraph: under it', rowOf(narrow, 'Paused until Terramentor is updated')?.classList.contains('mb-3') === true,
+        const rowOf = (s, words) => s.q('[data-setting-line]').find(r => r.textContent.includes(words));
+        const under = (row) => (row ? !!row.querySelector('[data-under-name]') : null);
+        const narrow = await show('sync', { [STATE]: paused }, undefined, { row: 326, control: 140 });
+        check('326px row, a 140px button beside a paragraph: under it', under(rowOf(narrow, 'Paused until Terramentor is updated')) === true,
             rowOf(narrow, 'Paused until Terramentor is updated')?.className);
         narrow.close();
-        const idle = await show('sync', { [STATE]: on() }, undefined, { row: 326, control: 150 });
-        check('…a name with one hint line beside the same button: beside it', rowOf(idle, 'Up to date')?.classList.contains('mb-3') === false,
+        const idle = await show('sync', { [STATE]: on() }, undefined, { row: 326, control: 140 });
+        check('…a name with one hint line beside the same button: beside it', under(rowOf(idle, 'Up to date')) === false,
             rowOf(idle, 'Up to date')?.className);
         idle.close();
         const wide = await show('sync', { [STATE]: paused }, undefined, { row: 700, control: 150 });
-        check('…a 700px row: beside it', rowOf(wide, 'Paused until Terramentor is updated')?.classList.contains('mb-3') === false);
+        check('…a 700px row: beside it', under(rowOf(wide, 'Paused until Terramentor is updated')) === false);
         wide.close();
     }
 

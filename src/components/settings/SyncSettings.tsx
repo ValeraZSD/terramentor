@@ -38,7 +38,7 @@ import type { SyncBeginRefusal, SyncKeptItem, SyncLibraryCounts, SyncState } fro
  */
 export default function SyncSettings({ active }: { active: boolean }) {
     const state = useSyncState(active);
-    if (!state?.available) return <section className={active ? 'mb-8' : 'hidden'} />;
+    if (!state?.available) return <section className={active ? 'mb-section' : 'hidden'} />;
     return <SyncPanel active={active} state={state} />;
 }
 
@@ -103,7 +103,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
 
     if (state.isMaster) {
         return (
-            <div className={active ? 'mb-8' : 'hidden'}>
+            <div className={active ? 'mb-section' : 'hidden'}>
                 <SettingGroup title={t("Sync")} className="mb-0">
                     <SettingRow
                         label={t("Other computers sync with this library")}
@@ -118,7 +118,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const connected = !!state.connection && !['off', 'waiting', 'checking'].includes(phase);
 
     return (
-        <div className={active ? 'mb-8' : 'hidden'}>
+        <div className={active ? 'mb-section' : 'hidden'}>
             <SettingGroup title={t("Sync")}>
                 <SettingRow
                     id={settingTargetId('sync-account')}
