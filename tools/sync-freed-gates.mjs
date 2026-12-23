@@ -507,7 +507,7 @@ console.log('--- a file put here for a row that comes later ---');
 
     // Every caller that stores a file and writes its row after an await says so.
     const later = { 'ankiMedia.js': 1, 'paper.js': 1, 'routes/bundle.js': 1 };
-    const sameTick = { 'chatAttachments.js': 2, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
+    const sameTick = { 'chatAttachments.js': 2, 'chatPhotos.js': 1, 'stagedDocuments.js': 1, 'topicPhotos.js': 1, 'routes/documents.js': 1 };
     const found = { later: {}, sameTick: {} };
     const files = (dir, at = '') => readdirSync(new URL(dir, B), { withFileTypes: true }).flatMap(e => (e.isDirectory() ? files(`${dir}${e.name}/`, `${at}${e.name}/`) : e.name.endsWith('.js') ? [`${at}${e.name}`] : []));
     for (const f of files('./')) {
