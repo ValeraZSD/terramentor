@@ -227,7 +227,8 @@ different cases, covered with the other limits under "What is NOT protected".
   tab. `script-src 'self'` means the page runs only the app's own script files: no inline
   script, and no code built from a string (`eval`, `new Function`). Nothing in the page needs
   either. Charts are evaluated by an interpreter, and a chart cannot choose another way to be
-  drawn (`src/components/visuals/sanitizeVega.ts`); the function plotter's formulas by an
+  drawn (`src/components/visuals/sanitizeVega.ts`, pinned by `tools/visual-sanitizer-gates.mjs`);
+  the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
   and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
