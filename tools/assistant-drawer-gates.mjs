@@ -1146,6 +1146,31 @@ if (!BASE) {
     o.close(); p.close();
 }
 if (!BASE) {
+    section('a question asked before the assistant is here is neither lost nor sent late');
+    const Q = 'why does ice float?';
+    const store = (p, f) => p.act(async () => { f(p.useStore.getState()); await settle(); });
+    for (const [what, meanwhile, sent] of [
+        ['the assistant opened again meanwhile', (p) => store(p, s => s.openAssistant()), true],
+        ['it was closed and opened again', async (p) => { await store(p, s => s.closeAssistant()); await store(p, s => s.openAssistant()); }, false],
+        ['a mock exam began and ended', async (p) => { await store(p, s => s.setExamFocus(true)); await store(p, s => s.setExamFocus(false)); }, false],
+    ]) {
+        const p = page();
+        const arrive = heldFonts(p);
+        await store(p, s => s.openAssistant(Q, { send: true }));
+        const o = p.mountOverlay('AssistantDrawer', { open: true, onClose: () => { }, docked: true, width: 420, onResize: () => { } });
+        await p.act(async () => { await settle(); });
+        const waited = !p.w.document.querySelector('textarea');
+        await meanwhile(p);
+        await arrive();
+        await p.answer(/\/ai\/status/, json({ provider: 'ollama', ollamaUrl: '', baseUrl: '', hasApiKey: false, connected: true, chatReady: true, model: 'm', enabled: true, available: true }));
+        await p.answer(/\/ai\/conversations$/, json([]));
+        const sends = p.requests.filter(q => /\/ai\/assistant\/stream$/.test(q.url)).length;
+        const box = p.w.document.querySelector('textarea')?.value;
+        check(`${what}: ${sent ? 'it is sent, once' : 'it waits in the box'}`, waited && sends === (sent ? 1 : 0) && box === (sent ? '' : Q), `${waited} ${sends} "${box}"`);
+        o.close(); p.close();
+    }
+}
+if (!BASE) {
     section('a dialog pressed before its code is here says so and can be taken back');
     const p = page();
     const arrive = heldFonts(p);

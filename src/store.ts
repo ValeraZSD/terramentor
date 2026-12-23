@@ -1684,8 +1684,13 @@ export const useStore = create<AppState>((set, get) => ({
     assistantOpen: false,
     assistantPrefill: null,
     assistantPrefillSends: false,
-    openAssistant: (prefill, how) => set({ assistantOpen: true, assistantPrefill: prefill ?? null, assistantPrefillSends: !!prefill && !!how?.send }),
-    closeAssistant: () => set({ assistantOpen: false }),
+    // Opened with nothing in hand, it keeps a question the panel has not read
+    // yet (its code may still be on the way). Closed, or put away by an exam,
+    // that question waits in the box: it never goes out later by itself.
+    openAssistant: (prefill, how) => set(prefill
+        ? { assistantOpen: true, assistantPrefill: prefill, assistantPrefillSends: !!how?.send }
+        : { assistantOpen: true }),
+    closeAssistant: () => set({ assistantOpen: false, assistantPrefillSends: false }),
     consumeAssistantPrefill: () => {
         const { assistantPrefill: text, assistantPrefillSends: send } = get();
         if (text === null) return null;
@@ -3661,7 +3666,7 @@ export const useStore = create<AppState>((set, get) => ({
         set({ searchQuery: '', searchResults: null, searchResultsQuery: null, searchError: null, searchLoading: false, searchOpen: false });
     },
 
-    setExamFocus: (on) => set({ examFocus: on }),
+    setExamFocus: (on) => set(on ? { examFocus: true, assistantPrefillSends: false } : { examFocus: false }),
     setWorkspaceView: (view) => {
         const nav = get()._navigate;
         const pid = get().currentProjectId;
