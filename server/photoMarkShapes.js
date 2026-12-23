@@ -444,14 +444,15 @@ export function askedMarks(reply, parts, { width = null, height = null } = {}) {
     const pointOf = (m) => [m.x, m.y].map(num);
     const boundsOfPart = (m) => [m.left, m.top, m.right, m.bottom].map(num);
     const scale = unitOf(list.flatMap(m => [...pointOf(m), ...boundsOfPart(m)]));
-    const placed = [], missing = [];
+    const placed = [], missing = [], unsure = [];
     parts.forEach((label, i) => {
         const m = list.find(x => num(x.part) === i + 1);
         const at = m && (m.found === true || m.found === 'true') ? fractionsOf(boundsOfPart(m), scale) : null;
         const point = m && (m.found === true || m.found === 'true') ? fractionsOf(pointOf(m), scale) : null;
         const area = at && at[2] > at[0] && at[3] > at[1] ? at.map(round) : null;
         const tip = area ? [(at[0] + at[2]) / 2, (at[1] + at[3]) / 2] : point;
-        if (!tip) { missing.push(label); return; }
+        // Only the reply's own no means the photo does not show it.
+        if (!tip) { (String(m?.found) === 'false' ? missing : unsure).push(label); return; }
         const share = area && inner ? areaOf({ at }) / areaOf({ at: inner }) : 1;
         const outlined = area && m.kind !== 'arrow' && boundsOk(area) && share >= WHOLE_SHARE;
         placed.push({ label, tip, from: m.from, kind: outlined ? (m.kind === 'circle' ? 'circle' : 'box') : 'arrow', at: outlined ? area : null });
@@ -467,9 +468,9 @@ export function askedMarks(reply, parts, { width = null, height = null } = {}) {
         const tail = at ? null : arrowTail(point, aspect, { middle, around: inner, from: inner ? null : from });
         if (at) marks.push({ kind, at, label });
         else if (tail) marks.push({ kind, at: [...tail, ...point], label });
-        else missing.push(label);
+        else unsure.push(label);
     }
-    return { marks, missing };
+    return { marks, missing, unsure };
 }
 
 /** True when an answer about asked parts can be read: a list that says of at least one part whether it was found. */

@@ -212,7 +212,7 @@ export function photosGuide({ kept = [], tool = false, web = false, mark = false
             : 'find_photos finds the photos the learner\'s courses keep. Web search is off, so no archive on the internet is searched.');
     }
     lines.push(`${PLACE_RULE} Only a number from this turn's list, only a photo that shows what the learner asked about, at most ${PHOTOS_PER_ANSWER} in one answer. Never describe the details of a photo you were not shown as if you had seen them; when no photo shows the thing, say so.`);
-    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo before you answer, and show that photo: an answer in words alone does not show them. Call it also when the name or description of the photo does not mention the part, or seems to rule it out (a nest on a photo of a bird): those words never list all a photo shows, so only the look can tell. "This photo" is the first one listed above, unless the learner sent one. For any other question, no marks. The numbers are for you: to the learner say "this photo".');
+    if (mark) lines.push('When the learner asks where a part is on a photo, or to mark, circle or point at one, call mark_photo before you answer, and show that photo: an answer in words alone does not show them. Call it also when the name or description of the photo does not mention the part, or seems to rule it out (a nest on a photo of a bird): those words never list all a photo shows, so only the look can tell. "This photo" is the one the learner sent with the question, else the one your latest answer showed, else the first one listed above. For any other question, no marks. The numbers are for you: to the learner say "this photo".');
     return lines.join('\n');
 }
 
@@ -519,7 +519,7 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, pending 
             }
             if (result.problem === 'file') return nothing(`Nothing was marked: Photo ${e.n} is a file no mark can be put on (an animation, one too large, or one that is gone). Say so plainly.`, label);
             if (result.problem === 'blind') return nothing(`Nothing was marked: the model this app looks at pictures with cannot see pictures. Say so plainly, and that a model that sees images can be chosen in Settings → AI & Models. ${NOT_MARKED}`, label);
-            if (result.problem) return nothing(`Nothing was marked: the model that looks at the photo gave no usable answer. The photo itself is fine. Say plainly that it could not be marked this time and that asking again may work; name no other cause. ${NOT_MARKED}`, label);
+            if (result.problem) return nothing(`Nothing was marked: the model that looks at the photo gave no usable answer. Say plainly that it could not be marked this time and that asking again may work; name no other cause. ${NOT_MARKED}`, label);
             const by = result.by?.placed ?? null;
             // Counted again: another ask about this photo may have ended while this one looked.
             const kept = (e.photoMarks ?? []).filter(m => !result.marks.some(f => kin(f.label, m.label)));
@@ -528,10 +528,10 @@ export function createPhotoTurn({ nodeId = null, conversationId = null, pending 
             e.photoMarks = [...kept, ...fresh];
             const names = (l) => l.map(quoted).join(', ');
             const lines = [];
-            if (fresh.length) lines.push(`Marked on Photo ${e.n}: ${names(fresh.map(m => m.label))}. Show it with [[photo:${e.n}|name]] on a line of its own, the name what the photo shows in two to eight words; the app draws the marks with their labels. The photo is the answer: add one short sentence at most, and no colour or shape the learner could find different on the photo. Write no numbers for a box${e.kind === 'sent' ? ' and no [[img:…]] marker for this picture' : ''}.`);
-            if (result.missing.length) lines.push(`Not found on the photo: ${names(result.missing)}.`);
-            if (result.unsure.length) lines.push(`Left out, because it could not be confirmed: ${names(result.unsure)}.`);
-            if (result.missing.length || result.unsure.length) lines.push(`Say so plainly for ${result.missing.length + result.unsure.length === 1 ? 'that part' : 'those parts'}: you do not see it on this photo, in one short sentence. Call it "this photo", never by a number, and list no photos.${fresh.length ? '' : ` Show it with [[photo:${e.n}|name]] on a line of its own, so the learner sees which photo was looked at.`} ${NOT_MARKED}`);
+            if (fresh.length) lines.push(`Marked on Photo ${e.n}: ${names(fresh.map(m => m.label))}. Show it with [[photo:${e.n}|name]] on a line of its own, the name what the photo shows in two to eight words; the app draws the marks with their labels. The photo is the answer: add one short sentence at most about what is marked, and no colour or shape the learner could find different on the photo. Write no numbers for a box${e.kind === 'sent' ? ' and no [[img:…]] marker for this picture' : ''}.`);
+            if (result.missing.length) lines.push(`Not found on the photo: ${names(result.missing)}. Say so plainly: you do not see it on this photo.`);
+            if (result.unsure.length) lines.push(`Left out, because its place could not be confirmed: ${names(result.unsure)}. Say so plainly: you could not point it out for certain on this photo. Never say that the photo does not show it.`);
+            if (result.missing.length || result.unsure.length) lines.push(`One short sentence for each of these, always said. Call it "this photo", never by a number, and list no photos.${fresh.length ? '' : ` Show it with [[photo:${e.n}|name]] on a line of its own, so the learner sees which photo was looked at.`} ${NOT_MARKED}`);
             if (more.length) lines.push(`At most ${MAX_MARKS} parts are marked on a photo in one answer, so these are not marked: ${names(more)}. Say so, and that the learner can ask for them next.`);
             if (tooLong.length) lines.push(`Not looked for, because the name is too long for a label: ${names(tooLong)}. Ask again with one to four words for it.`);
             return { context: lines.join('\n'), count: fresh.length, summary: fresh.length ? `${fresh.length} marked` : 'not marked', label };

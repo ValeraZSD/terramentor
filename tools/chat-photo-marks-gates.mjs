@@ -261,7 +261,7 @@ script.answer = 'There is no crest to see.\n\n[[photo:1|Chaffinch|100,100,300,30
 script.place = () => ({ subject: SUBJECT, marks: [{ part: 1, found: false }, box(2, 300, 300, 400, 400)] });
 r = await ask('Mark the crest and the bill.', { nodeId: topic });
 ok('a part that is not there gets no mark, the other does', same(marksOf(r.photos[0])?.map(m => m.label), ['bill']), r.photos[0]?.marks);
-ok('and the model is told to say which was not found', /Not found on the photo: “crest”/.test(r.told) && /say so plainly/i.test(r.told), r.told);
+ok('and the model is told to say which was not found', /Not found on the photo: “crest”/.test(r.told) && /do not see it on this photo/i.test(r.told) && !/could not point it out/i.test(r.told), r.told);
 script.place = () => ({ subject: SUBJECT, marks: [{ part: 1, found: false }, { part: 2, found: false }] });
 r = await ask('Mark the crest and the bill.', { nodeId: topic });
 ok('with none found, no second look is made, and the answer\'s own box is not drawn', same(looks().map(kindOf), ['place']) && r.photos[0]?.marks === null, JSON.stringify([looks().map(kindOf), r.photos[0]?.marks]));
@@ -269,16 +269,23 @@ ok('the row says nothing was marked', r.row?.count === 0, JSON.stringify(r.row))
 script.place = () => ({ subject: SUBJECT, marks: [box(1, 300, 300, 400, 400), box(2, 500, 500, 600, 600)] });
 script.check = () => ({ marks: [{ mark: 1, ok: false }, { mark: 2, ok: true }] });
 r = await ask('Mark the crest and the bill.', { nodeId: topic });
-ok('a mark the second look turns down never shows', same(marksOf(r.photos[0])?.map(m => m.label), ['bill']) && /could not be confirmed: “crest”/i.test(r.told), r.told);
+ok('a mark the second look turns down never shows', same(marksOf(r.photos[0])?.map(m => m.label), ['bill']) && /could not be confirmed: “crest”/i.test(r.told) && !/do not see it/i.test(r.told), r.told);
 script.check = null;
 script.answer = 'I cannot.';
 script.lookStatus = 500;
 r = await ask('Mark the crest.', { nodeId: topic });
 ok('a look that fails marks nothing and says it failed', r.photos.length === 0 && /gave no usable answer/i.test(r.told) && /no other cause/i.test(r.told) && r.answer?.content === 'I cannot.', r.told);
 script.lookStatus = 400;
-script.lookError = 'image exceeds the maximum size';
-r = await ask('Mark the crest.', { nodeId: topic });
-ok('a picture refused for its size is not called a model that cannot see', /gave no usable answer/i.test(r.told) && !/cannot see pictures/i.test(r.told), r.told);
+for (const said of ['image exceeds the maximum size', 'You uploaded an unsupported image. Please make sure your image has of one the following formats: png, jpeg']) {
+    script.lookError = said;
+    r = await ask('Mark the crest.', { nodeId: topic });
+    ok('a picture refused for its size or format is not called a model that cannot see', /gave no usable answer/i.test(r.told) && !/cannot see pictures/i.test(r.told), r.told);
+}
+for (const said of ['image input is not supported by this model. For more information see the docs', 'Invalid request format: image content is not supported']) {
+    script.lookError = said;
+    r = await ask('Mark the crest.', { nodeId: topic });
+    ok('nor is one that cannot see excused by a word in its refusal', /cannot see pictures/i.test(r.told), r.told);
+}
 script.lookError = 'image input is not supported';
 r = await ask('Mark the crest.', { nodeId: topic });
 ok('one refused because it is a picture is', /cannot see pictures/i.test(r.told), r.told);
@@ -359,7 +366,7 @@ else {
     const nested = at({ subject: SUBJECT, marks: [box(1, 200, 200, 700, 700), box(2, 400, 400, 500, 500)] }, ['head', 'eye']);
     ok('one inside another stays as it is', same(nested.marks.map(m => m.kind), ['box', 'box']), JSON.stringify(nested));
     const off = at({ subject: SUBJECT, marks: [{ part: 2, found: true, kind: 'box', left: 9000, top: 1, right: 9100, bottom: 50 }] }, ['wing', 'back']);
-    ok('a part left out or placed off the photo is not found', off.marks.length === 0 && same(off.missing, ['wing', 'back']), JSON.stringify(off));
+    ok('a part left out or placed off the photo has no sure place, and is not called absent', off.marks.length === 0 && same(off.missing, []) && same([...off.unsure].sort(), ['back', 'wing']), JSON.stringify(off));
     const unsaid = at({ subject: SUBJECT, marks: [{ ...box(1, 200, 200, 300, 300), found: undefined }] }, ['wing']);
     ok('a part it does not say it found is not marked', unsaid.marks.length === 0, JSON.stringify(unsaid));
     const huge = at({ subject: SUBJECT, marks: [box(1, 0, 0, 1000, 1000)] }, ['bird']);

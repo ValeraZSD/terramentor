@@ -294,15 +294,15 @@ const tookNoPicture = (err) => {
     const said = String(err?.responseBody || '');
     return [400, 404, 415, 422, 500].includes(Number(err?.httpStatus))
         && /image|vision|multi-?modal|mmproj|picture/i.test(said)
-        && !/exceed|too (?:large|big|many)|size|dimension|format|decod|corrupt|download/i.test(said);
+        && !/exceed|too (?:large|big|many|small)|\bsizes?\b|\bdimensions?\b|(?<!request )\bformats?\b|decod|corrupt|download/i.test(said);
 };
 
 /**
  * Mark the parts a learner asked for on one photo: place, draw, check, as
  * `markPhoto` does, with nothing left out for being plain to see. `buf` is the
  * photo's file, `subject` what it shows ('' when nobody said). Resolves
- * `{ marks, missing, unsure, by }`: the marks to show, the parts not found and
- * those the second look did not pass, by name. Models known to see are asked
+ * `{ marks, missing, unsure, by }`: the marks to show, the parts the photo does not show and
+ * those with no sure place (none given, or one the second look did not pass), by name. Models known to see are asked
  * first; only when there is none is one of unknown sight, and that one reads a
  * number back, also when it says the photo shows no such part. Or `{ problem }`: 'file' (no
  * photo a look can be sent), 'blind' (no model that sees pictures) or 'failed'
@@ -325,13 +325,13 @@ export async function markAsked({ buf: file, subject = '' }, parts, { signal } =
         });
         const list = markList(text);
         if (!readableAsked(list)) throw new UnreadableReply('the reply said of no part whether it was found');
-        const { marks, missing } = askedMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject }, parts, { width: img.width, height: img.height });
+        const { marks, missing, unsure } = askedMarks({ marks: list, subject: parseObjectOrNull(text, 'marks')?.subject }, parts, { width: img.width, height: img.height });
         const placed = parse(aiProvenance({ job: 'vision', answered }));
-        if (!marks.length && !code) return { marks, missing, unsure: [], by: { placed, checked: null } };
+        if (!marks.length && !code) return { marks, missing, unsure, by: { placed, checked: null } };
         const check = await checkMarks(await drawMarked(buf, marks, { code }), { subject }, marks, signal, null, { code, timeout: ASKED_LOOK_MS });
         return {
             marks: marks.filter((_, i) => check.ok[i]), missing,
-            unsure: marks.filter((_, i) => !check.ok[i]).map(m => m.label),
+            unsure: [...unsure, ...marks.filter((_, i) => !check.ok[i]).map(m => m.label)],
             by: { placed, checked: parse(check.by) },
         };
     } catch (err) {
