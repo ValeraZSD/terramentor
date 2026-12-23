@@ -399,6 +399,8 @@ section('deleting the whole picture');
 
     await edit([...moved, extra[0]]);
     same('a part removed alone goes by its own name', (await call('GET', '/api/deleted')).body.items.find(i => i.id === pair[1])?.title, 'Extra two');
+    // Parts deleted at one moment are one entry: a clock that has not moved since would make these one.
+    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/covered-pictures/${ids[0]}`);
     ok('removed for good as one', (await call('DELETE', `/api/deleted/flashcards/${ids[0]}`)).status === 200
         && !one(`SELECT 1 AS x FROM flashcards WHERE id IN (${ids.join(',')})`) && !!one('SELECT 1 AS x FROM flashcards WHERE id = ?', pair[1]));
