@@ -1332,7 +1332,8 @@ the window itself (`server/live/`, `server/routes/live.js`, and the helper descr
   notes, pauses and level changes, and the picture of the window the teacher had as each of its
   replies began. Never the audio. The switch is read when the session ends: off at that moment, and
   no record of that session is kept. A very long session reaches a limit: at 4,000 pictures or
-  256 MiB of them the record takes no new picture, and at 20,000 entries nothing more.
+  256 MiB of them the record takes no new picture, and at 20,000 entries
+  (ends of turns counted, though not saved) nothing more.
   You open or delete a record from the session list under Labs. The list holds the newest 400
   sessions: when a new one passes that number, the oldest goes with its record. If the system will
   not let a record go (a file held open), it stays on the disk, out of the list, and is tried again
