@@ -469,6 +469,7 @@ for (const kind of ['view', 'global']) {
     await key('z');
     await key('z');
     check('asked again and refused again, it no longer stands before the one under it', undoCalls().map(c => c.id).join() === '2,2' && toasts.length === 2, JSON.stringify(undoCalls().map(c => c.id)));
+    check('…and is not told to undo the report first: that would not bring it back', /reported/.test(toasts[0][2]) && toasts[1][1] === "Couldn't undo that" && !toasts[1][2], JSON.stringify(toasts));
     await key('z');
     check('…which is taken back', undoCalls().map(c => c.id).join() === '2,2,1' && text(window.document.body).includes('Question 1'), JSON.stringify(undoCalls().map(c => c.id)));
     m.unmount();
@@ -960,6 +961,49 @@ for (const how of ['loads', 'fails']) {
     respond = goneFirst(saved);
     await sendAll();
     check('the answers in the summary are those that count', text(doc.body).includes('You reviewed 2 flashcards') && text(doc.body).includes('Your answers2Easy'), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+{
+    await reset();
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    respond = saved;
+    await key(' '); await key('4');
+    respond = gone;
+    await key('z');
+    respond = saved;
+    for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+    check('a card found deleted by its undo takes its answer along', text(doc.body).includes('You reviewed 2 flashcards') && text(doc.body).includes('Your answers2Easy'), text(doc.body).slice(0, 200));
+    m.unmount();
+}
+{
+    // Refused while its report holds the card on screen, its answer is out of
+    // the summary; the undo that later comes by it must not take another one out.
+    await reset();
+    const m = globalThis.__mount('global', mkCards().slice(0, 2));
+    await flush();
+    const doc = window.document;
+    const { useItemReports, cardRef } = globalThis.__reports;
+    const ref = cardRef(2);
+    respond = saved;
+    await key(' '); await key('1');
+    respond = offline;
+    await key(' '); await key('1');
+    respond = saved;
+    await key(' '); await key('3');
+    await key(' ');
+    await act(async () => { useItemReports.getState().setReport(ref, { id: 1, ref, reason: 'wrong', createdAt: '2026-12-03T10:00:00.000Z', undoneAt: null, rewrite: null }); });
+    let refusedOne = 0;
+    respond = (...a) => (a[0] === 2 ? (refusedOne++, gone) : saved)(...a);
+    await sendAll();
+    check('fixture: its rating is refused, and its report keeps the card', refusedOne === 1 && text(doc.body).includes('Question 2') && !!button(doc.body, 'Next card'), text(doc.body).slice(0, 200));
+    respond = saved;
+    await key('z');
+    await key('z');
+    await act(async () => { useItemReports.getState().setReport(ref, null); });
+    for (let i = 0; i < 8 && !text(doc.body).includes('Session complete'); i++) { await key(' '); await key('4'); }
+    check('an answer that was refused is taken out of the summary once', text(doc.body).includes('Your answers1Again') && text(doc.body).includes('2Easy'), text(doc.body).slice(0, 300));
     m.unmount();
 }
 for (const when of ['before', 'after']) {

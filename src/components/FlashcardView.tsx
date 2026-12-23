@@ -176,10 +176,11 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                 return;
             }
             // The server will not take this one back, so the step leaves the
-            // undo stack: the one before it still undoes.
+            // undo stack: the one before it still undoes. The advice to undo
+            // the report goes with it.
             undoSteps.current.pop();
             queue.forgetLast();
-            addToast('error', t("Couldn't undo that"), e?.message);
+            addToast('error', t("Couldn't undo that"), e?.data?.conflict === 'reported' ? undefined : e?.message);
         } finally {
             writing.current = false;
             setUndoing(false);

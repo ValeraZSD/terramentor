@@ -90,7 +90,7 @@ interface Props {
  * shape that matches `history`.
  */
 type UndoStep =
-    | { kind: 'rate'; index: number; rating: ReviewRating; given: GivenRating<EnrichedFlashcard>; refused?: boolean }
+    | { kind: 'rate'; index: number; given: GivenRating<EnrichedFlashcard>; refused?: boolean }
     | { kind: 'skip'; index: number }
     /** Moved on from a reported card: nothing was written, so nothing is restored. */
     | { kind: 'pass'; index: number };
@@ -274,8 +274,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [results, setResults] = useState<Record<ReviewRating, number>>({
         again: 0, hard: 0, good: 0, easy: 0,
     });
-    /** The answers of this round, by the name each was given under. */
+    /** The answers of this round that count, by the name each was given under. */
     const ratedAs = useRef(new Map<string, ReviewRating>());
+    /** Out of the summary, once: one refused by the server can still be undone after. */
+    const uncount = useCallback((name: string) => {
+        const rating = ratedAs.current.get(name);
+        ratedAs.current.delete(name);
+        if (rating) setResults(prev => ({ ...prev, [rating]: Math.max(0, prev[rating] - 1) }));
+    }, []);
 
     const queue = useReviewQueue(cards.length);
     // One entry per step taken, newest last — the same shape as the queue's own
@@ -433,9 +439,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     }, [queue, cards]);
     useDeletedMeanwhile(loading || loadError !== null || saving || undoing || editing || moreOpen, (id, name) => {
         // That answer counts nowhere.
-        const rating = ratedAs.current.get(name);
-        ratedAs.current.delete(name);
-        if (rating) setResults(prev => ({ ...prev, [rating]: Math.max(0, prev[rating] - 1) }));
+        uncount(name);
         // A reported card is gone with its report, and leaves by its own button.
         const index = cards.findIndex(c => c.id === id);
         if (!heldByReport(useItemReports.getState().byRef[refOf(cards[index]) ?? ''])) dropCard(index);
@@ -454,7 +458,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             // more than once per session.
             setCards(prev => prev.map(c => (c.id === currentCard.id ? { ...c, ...rated.card } : c)));
             setGiven(prev => [...prev, rated.given.name]);
-            undoSteps.current.push({ kind: 'rate', index: queue.index, rating, given: rated.given });
+            undoSteps.current.push({ kind: 'rate', index: queue.index, given: rated.given });
             setResults(prev => ({ ...prev, [rating]: prev[rating] + 1 }));
             ratedAs.current.set(rated.given.name, rating);
             // A rating that leaves the card on a (re)learning step schedules it
@@ -496,8 +500,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
             if (step.kind === 'rate' && card) {
                 const restored = await unrateCard(step.given);
                 setCards(prev => prev.map(c => (c.id === card.id ? { ...c, ...restored } : c)));
-                ratedAs.current.delete(step.given.name);
-                setResults(prev => ({ ...prev, [step.rating]: Math.max(0, prev[step.rating] - 1) }));
+                uncount(step.given.name);
             } else if (step.kind === 'skip') {
                 setSkipped(n => Math.max(0, n - 1));
             } else if (step.kind === 'pass') {
@@ -508,6 +511,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         } catch (e: any) {
             if (isCardGone(e)) {
                 // Deleted elsewhere since it was rated: nothing to give back.
+                if (step.kind === 'rate') uncount(step.given.name);
                 dropCard(step.index);
                 addToast('info', t("Flashcard deleted"));
                 return;
@@ -520,15 +524,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 return;
             }
             // The server will not take this one back, so the step leaves the
-            // undo stack: the one before it still undoes.
+            // undo stack: the one before it still undoes. The advice to undo
+            // the report goes with it.
             undoSteps.current.pop();
             queue.forgetLast();
-            addToast('error', t("Couldn't undo that"), e.message);
+            addToast('error', t("Couldn't undo that"), e?.data?.conflict === 'reported' ? undefined : e.message);
         } finally {
             writing.current = false;
             setUndoing(false);
         }
-    }, [queue, cards, addToast, dropCard]);
+    }, [queue, cards, addToast, dropCard, uncount]);
 
     // Not while a rating or an undo is on its way: the card under the menu or
     // the editor would change as it lands, or the screen would end with the

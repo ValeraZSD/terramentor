@@ -560,6 +560,8 @@ scenario('the note of an answer the computer has taken', async (c) => {
 
     // Something else is writing there, for longer than an answer waits for the note of another.
     await until(async () => (await kept(tab)).length === 0);
+    // The note of the first may have come after the page last read them. Read now, or the third answer waits below for as long as that is not possible.
+    await tab.run(inPage.journal);
     await tab.run(() => new Promise((ok) => {
         const r = indexedDB.open('terramentor-courses');
         r.onsuccess = () => { const s = r.result.transaction('journal', 'readwrite').objectStore('journal'); (function on() { if (!globalThis.enough) s.count().onsuccess = () => { ok(); on(); }; })(); };
