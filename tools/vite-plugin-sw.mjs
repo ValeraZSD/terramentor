@@ -7,12 +7,13 @@
 // apart. See the long note at the top of `src/sw-template.js` for what a
 // fixed cache name does to a slow launch.
 //
-// This stamps four things into the template:
+// This stamps five things into the template:
 //   __BUILD__     a hash of the emitted file names. Deterministic, so rebuilding
 //                 unchanged sources produces an identical worker and browsers
 //                 correctly see no update; and it moves whenever any hashed
 //                 asset does, which is exactly when the cache must be replaced.
 //   __PRECACHE__  the shell this build needs before it can paint.
+//   __STARTUP__   the hashed files of it that every page of this build loads.
 //   __LANGUAGES__ the file of each interface language, for a device that uses it.
 //   __ENGINE__    what a downloaded course is opened with (tools/vite-plugin-engine.mjs),
 //                 for a device that keeps one.
@@ -30,9 +31,10 @@ const TEMPLATE = join(root, 'src', 'sw-template.js');
  *  hashed: index.html's classic scripts, without which an offline launch
  *  paints in the default theme (`theme-boot.js`), states English as the
  *  page's language (`lang-boot.js`), or has nothing watching for a page that
- *  never comes up (`boot-guard.js`). Their CONTENT goes into the build id,
+ *  never comes up (`boot-guard.js`); and the film an update is installed
+ *  behind (`update-moment.js`), wanted while the server is away. Their CONTENT goes into the build id,
  *  since their name never changes. */
-const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js'];
+const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js', 'update-moment.js'];
 
 /** What the first screen does without and an offline launch must not: the
  *  feed's cards, what the app frame opens over any page and the other screens,
@@ -64,7 +66,8 @@ const ENGINE_FILE = new RegExp(`^assets/(${ENGINE_NAME}|${WASM_NAME})-[^/]+$`);
 
 /** The entry chunk and everything it imports up front, plus the stylesheets:
  *  what the browser must already have to paint offline, and the on-demand code
- *  above. Any other lazy chunk is cached the first time it is opened. */
+ *  above. Any other lazy chunk is cached the first time it is opened.
+ *  `startup`: the part index.html itself loads. */
 function shellFiles(bundle) {
     const out = new Set(['/', ...PUBLIC_SHELL.map(f => '/' + f)]);
     const seen = new Set();
@@ -80,6 +83,7 @@ function shellFiles(bundle) {
     for (const [fileName, chunk] of Object.entries(bundle)) {
         if (chunk.type === 'chunk' && chunk.isEntry) walk(fileName);
     }
+    const startup = [...out].filter((url) => url.startsWith('/assets/'));
     const chunks = Object.entries(bundle).filter(([, c]) => c.type === 'chunk');
     // A bundle that names its modules must hold every one: a file renamed
     // without its line above would leave the offline copy quietly short.
@@ -92,7 +96,7 @@ function shellFiles(bundle) {
         }
         for (const fileName of Object.keys(bundle)) if (MATH_FONTS.test(fileName)) out.add('/' + fileName);
     }
-    return [...out];
+    return { shell: [...out], startup };
 }
 
 /** The file of each interface language (`src/i18n/index.ts`). English is in the app itself. */
@@ -109,9 +113,11 @@ export function serviceWorkerPlugin({ readPublic = (f) => readFileSync(join(root
             const hash = createHash('sha256').update(names.join('\n'));
             for (const f of PUBLIC_SHELL) hash.update(`\n${f}\n`).update(readPublic(f));
             const build = hash.digest('hex').slice(0, 12);
+            const { shell, startup } = shellFiles(bundle);
             const source = readFileSync(TEMPLATE, 'utf8')
                 .replace('__BUILD__', build)
-                .replace('__PRECACHE__', JSON.stringify(shellFiles(bundle)))
+                .replace('__PRECACHE__', JSON.stringify(shell))
+                .replace('__STARTUP__', JSON.stringify(startup))
                 .replace('__LANGUAGES__', JSON.stringify(languageFiles(bundle)))
                 .replace('__ENGINE__', JSON.stringify(names.filter(n => ENGINE_FILE.test(n)).map(n => '/' + n)));
             this.emitFile({ type: 'asset', fileName: 'sw.js', source });

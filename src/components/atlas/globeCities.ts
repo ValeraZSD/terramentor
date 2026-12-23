@@ -1,10 +1,10 @@
 /**
  * Every country cut into CITIES of about the same size, one per topic.
  *
- * Zoomed out, the atlas is countries: one region, one territory
- * (`globeTerritories.ts`). Zoomed in, each country resolves into the topics it
- * holds, and a topic is a place with a border of its own rather than a dot on
- * open ground. The cities fill the whole country and are about one size: a
+ * A region is a country, one territory (`globeTerritories.ts`), and a country
+ * is the topics it holds: each a place with a border of its own rather than a
+ * dot on open ground, at every zoom that leaves it large enough to see
+ * (`cityLines.ts`). The cities fill the whole country and are about one size: a
  * city is ONE topic, so a big one would say "this topic is bigger" and a sliver
  * would say "this one barely counts", and neither is true.
  *
@@ -44,8 +44,46 @@ export interface CountryCities {
     spread: number;
 }
 
+/**
+ * Which city of a country a place on its ground is in: what the pointer is over.
+ *
+ * The cells are not nearest-centre cells, so the few nearest are asked whether
+ * their outline holds the place. Two neighbours' simplified edges can miss a
+ * hair of ground between them, and that goes to the nearer.
+ */
+export function cityAt(country: CountryCities, v: Vec3): number | null {
+    const near = country.cities
+        .map(c => {
+            const at = country.centres.get(c.id);
+            return { c, d: at ? at[0] * v[0] + at[1] * v[1] + at[2] * v[2] : -1 };
+        })
+        .sort((a, b) => b.d - a.d);
+    const [e1, e2] = tangentBasis(v);
+    for (const { c } of near.slice(0, CITY_AT_TRIES)) {
+        let inside = false;
+        for (const { pts } of c.loops) {
+            const n = pts.length;
+            // The outline as seen from `v`, which is the origin: how often a ray
+            // to the right crosses it.
+            let px = 0, py = 0;
+            for (let i = -3; i < n; i += 3) {
+                const k = i < 0 ? n - 3 : i;
+                const x = pts[k] * e1[0] + pts[k + 1] * e1[1] + pts[k + 2] * e1[2];
+                const y = pts[k] * e2[0] + pts[k + 1] * e2[1] + pts[k + 2] * e2[2];
+                if (i >= 0 && (y > 0) !== (py > 0) && x - y * (px - x) / (py - y) > 0) inside = !inside;
+                px = x; py = y;
+            }
+        }
+        if (inside) return c.id;
+    }
+    return near[0]?.c.id ?? null;
+}
+
 /** Lattice samples per city. Fewer and the borders go blocky; more is time. */
 const SAMPLES_PER_CITY = 45;
+/** How many of the nearest cities `cityAt` asks. A city's own neighbours are
+ *  about six. */
+const CITY_AT_TRIES = 9;
 /** The most lattice points a country may take, per sample it needs. */
 const LATTICE_SLACK = 40;
 /** Rounds of the share-out, plus more for a bigger country (see below). */

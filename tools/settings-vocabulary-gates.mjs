@@ -153,8 +153,8 @@ function namedDisclosures(src, file) {
 // the right. This checks the one row every setting is built from.
 function rowNeverWraps(src, file) {
     if (!file.endsWith('ui/SettingRow.tsx')) return;
-    // The row itself: a flex line whose first child is the name column.
-    const row = /<div\s+ref=\{row\}[^>]*\n\s*>\s*\n\s*<div className=\{stacked \? 'min-w-0' : 'min-w-0 flex-1'\}>/.exec(src);
+    // The row itself: a line whose first child is the name column, with or without an icon in it.
+    const row = /<div\s+ref=\{row\}[^>]*\n\s*>\s*\n\s*<div className=\{(?:cx\()?stacked \? 'min-w-0' : 'min-w-0 flex-1'(?:, !!icon && '[^']*'\))?\}>/.exec(src);
     if (!row) {
         fail('row', file, 1, 'the setting row is no longer a flex line with a `min-w-0 flex-1` name column',
             'name left, control right — see the comment above it');

@@ -63,7 +63,7 @@ export default function ConfirmDialog() {
                 className="relative bg-white dark:bg-slate-800 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-700 w-full max-w-sm overflow-hidden animate-scale-in outline-none"
                 role="dialog" aria-modal="true" aria-labelledby={titleId} aria-describedby={messageId}
             >
-                <div className="p-6">
+                <div className="max-h-[70dvh] overflow-y-auto p-6">
                     <div className="flex items-start gap-4">
                         <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${V.iconWrap}`}>
                             {V.icon}
@@ -72,7 +72,7 @@ export default function ConfirmDialog() {
                             <h3 id={titleId} className="text-lg font-semibold text-slate-900 dark:text-white">
                                 {dialog.title}
                             </h3>
-                            <p id={messageId} className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                            <p id={messageId} className="mt-2 break-words text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
                                 {dialog.message}
                             </p>
                         </div>
