@@ -96,9 +96,10 @@ export interface ReviewQueue {
      * Settle a card that no longer exists: off the ladder, never served again,
      * and every step that would return to it forgotten. The steps of the other
      * cards stay, so their ratings can still be taken back. Moves on when it is
-     * the card on screen.
+     * the card on screen. Several go in ONE call: each reads the queue as it
+     * was drawn, so a second call would forget the first.
      */
-    drop: (card: number) => void;
+    drop: (...cards: number[]) => void;
     /**
      * Forget the newest step without taking it back: its rating stands. For an
      * undo the server refused because the card was rated since (another tab or
@@ -282,14 +283,14 @@ export function useReviewQueue(total: number): ReviewQueue {
         return last.index;
     }, [history]);
 
-    const drop = useCallback((card: number) => {
-        const nextReviewed = new Set(reviewed).add(card);
+    const drop = useCallback((...cards: number[]) => {
+        const nextReviewed = new Set([...reviewed, ...cards]);
         const nextPending = new Map(pending);
-        nextPending.delete(card);
+        for (const card of cards) nextPending.delete(card);
         setReviewed(nextReviewed);
         setPending(nextPending);
-        setHistory(h => h.filter(s => s.index !== card));
-        if (card !== index) return;
+        setHistory(h => h.filter(s => !cards.includes(s.index)));
+        if (!cards.includes(index)) return;
         setFlipped(false);
         setWaitingOverride(false);
         const target = findNext(index, nextReviewed, nextPending, Date.now());

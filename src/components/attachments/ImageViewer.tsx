@@ -14,7 +14,7 @@ import { inlineArrow, isRtl } from '../../utils/direction';
 import { Button, IconButton, IconLink } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import OwnLine from '../ui/OwnLine';
-import MarkedImage, { type ImageMark } from './MarkedImage';
+import MarkedImage, { type CoverView, type ImageMark } from './MarkedImage';
 import type { PhotoMark } from '../../utils/photoMarks';
 import { albumIndex, albumOffset, nearestToCentre, swipeStep, WHEEL_STEP_PX } from './albumSwipe';
 import {
@@ -81,6 +81,8 @@ export interface ViewerPicture {
     marks?: ImageMark[] | null;
     /** A lesson photo's marks, drawn over it (`PhotoMarks`). */
     photoMarks?: PhotoMark[] | null;
+    /** A card's covered parts, as the card shows them now. */
+    covers?: CoverView | null;
     /** The picture's text for a screen reader; else its name. */
     alt?: string;
 }
@@ -798,6 +800,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                                                     height={a.height}
                                                     marks={a.marks}
                                                     photoMarks={marksShown ? a.photoMarks : null}
+                                                    covers={a.covers}
                                                     maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
                                                     maxHeight={maxHeight}
                                                     className="rounded-lg select-none"

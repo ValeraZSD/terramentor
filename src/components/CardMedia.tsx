@@ -442,7 +442,7 @@ function MediaRegion({ media, size = 'feed', title, className = '' }: Props) {
  * itself. Keyed on the element: a flip can swap the <img> (the back's opener
  * wraps it), and the new one must be fitted, not the detached old one.
  */
-function useFitInCard(img: HTMLImageElement | null, on: boolean) {
+export function useFitInCard(img: HTMLImageElement | null, on: boolean) {
     useLayoutEffect(() => {
         const plate = img?.closest<HTMLElement>('[data-card-scroll]');
         if (!on || !img || !plate) return;

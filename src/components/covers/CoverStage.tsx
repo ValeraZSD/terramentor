@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Button, IconButton } from '../ui/Button';
+import { cx, FOCUS_RING } from '../ui/vocabulary';
+import { fitCover, MIN_DRAWN_PX, moveCover, nameFits, nameOfCover, type Box, type Cover } from '../../utils/covers';
+import { CoverShape } from './CoverLayer';
+
+const ZOOM_MAX = 6;
+const STEP = 0.01;
+interface View { s: number; x: number; y: number }
+const FITTED: View = { s: 1, x: 0, y: 0 };
+type Corner = 0 | 1 | 2 | 3;
+
+/** What the pointer that is down is doing. */
+type Press =
+    | { does: 'draw'; id: number; from: [number, number]; px: [number, number]; mouse: boolean }
+    | { does: 'move'; id: number; i: number; from: [number, number]; px: [number, number]; was: Cover; moved: boolean }
+    | { does: 'size'; id: number; i: number; corner: Corner; was: Cover; moved: boolean }
+    | { does: 'pan'; id: number; px: [number, number]; was: View };
+
+/**
+ * The picture being covered: drag across a part to cover it, drag a cover to
+ * move it, its corners to resize it. Two fingers (or Ctrl and the wheel) zoom,
+ * so a small label on a phone can be covered exactly.
+ *
+ * Everything a drag does has a key and a button: "Add a cover" puts one in the
+ * middle of what is on screen, the arrow keys move the focused cover, with
+ * Shift they resize it, Delete takes it off.
+ *
+ * A cover shows its part's name when it fits, else its number, the one its row
+ * carries. The chosen one is see-through, to read the label it lies on.
+ */
+export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoose, onAdd, onStart, onShape, onRemove, onUndo, onName, className }: {
+    src: string;
+    w: number;
+    h: number;
+    shapes: Cover[];
+    /** The chosen cover's place in `shapes`. */
+    chosen: number | null;
+    canUndo: boolean;
+    onChoose: (i: number | null) => void;
+    /** `typing`: drawn with a mouse, so the name can be typed at once; on touch the keyboard would cover the picture. */
+    onAdd: (at: Box, typing: boolean) => void;
+    /** Before a cover is moved or resized: the moment Undo comes back to. */
+    onStart: () => void;
+    onShape: (i: number, shape: Cover) => void;
+    onRemove: (i: number) => void;
+    onUndo: () => void;
+    /** Enter on a cover: type its name. */
+    onName: (i: number) => void;
+    className?: string;
+}) {
+    const { t } = useTranslation();
+    const stage = useRef<HTMLDivElement>(null);
+    const frame = useRef<HTMLDivElement>(null);
+    const [room, setRoom] = useState({ w: 0, h: 0 });
+    const [view, setView] = useState<View>(FITTED);
+    const [drawing, setDrawing] = useState<Box | null>(null);
+    const press = useRef<Press | null>(null);
+    const fingers = useRef(new Map<number, [number, number]>());
+    const pinch = useRef<{ gap: number; mid: [number, number]; was: View } | null>(null);
+
+    useLayoutEffect(() => {
+        const el = stage.current;
+        if (!el) return;
+        const measure = () => setRoom({ w: el.clientWidth, h: el.clientHeight });
+        measure();
+        const ro = new ResizeObserver(measure);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    const fit = Math.max(0, Math.min((room.w - 24) / w, (room.h - 24) / h, 3));
+    const fw = w * fit, fh = h * fit;
+
+    /** Kept so some of the picture's middle never leaves the stage. */
+    const settle = useCallback((v: View): View => {
+        const s = Math.min(ZOOM_MAX, Math.max(1, v.s));
+        if (s === 1) return FITTED;
+        const mx = fw * s / 2, my = fh * s / 2;
+        return { s, x: Math.min(mx, Math.max(-mx, v.x)), y: Math.min(my, Math.max(-my, v.y)) };
+    }, [fw, fh]);
+    /** Zoom about a point given from the stage's middle: what is under it stays under it. */
+    const zoomAbout = useCallback((s: number, px: number, py: number) => setView(v => {
+        const next = Math.min(ZOOM_MAX, Math.max(1, s)), k = next / v.s;
+        return settle({ s: next, x: px - (px - v.x) * k, y: py - (py - v.y) * k });
+    }), [settle]);
+
+    const fromMiddle = (cx: number, cy: number): [number, number] => {
+        const r = stage.current!.getBoundingClientRect();
+        return [cx - r.left - r.width / 2, cy - r.top - r.height / 2];
+    };
+    /** Where on the picture, in fractions of it. */
+    const at = (e: { clientX: number; clientY: number }): [number, number] => {
+        const r = frame.current!.getBoundingClientRect();
+        return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+    };
+
+    // The wheel: not a React handler, which is passive and could not keep the page from zooming.
+    useEffect(() => {
+        const el = stage.current;
+        if (!el) return;
+        const onWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                const [px, py] = fromMiddle(e.clientX, e.clientY);
+                zoomAbout(view.s * Math.exp(-e.deltaY / 300), px, py);
+            } else if (view.s > 1) {
+                e.preventDefault();
+                setView(v => settle({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+            }
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => el.removeEventListener('wheel', onWheel);
+    }, [view.s, zoomAbout, settle]);
+
+    const down = (e: ReactPointerEvent) => {
+        const target = e.target as HTMLElement;
+        if (e.pointerType === 'touch') {
+            fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+            if (fingers.current.size === 2) {
+                // The first finger was not drawing after all: put back what it moved.
+                const p = press.current;
+                if (p && (p.does === 'move' || p.does === 'size') && p.moved) onShape(p.i, p.was);
+                press.current = null;
+                setDrawing(null);
+                const [a, b] = [...fingers.current.values()];
+                pinch.current = { gap: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mid: fromMiddle((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), was: view };
+                return;
+            }
+        }
+        if (press.current || pinch.current) return;
+        if (e.button === 1) {
+            e.preventDefault();
+            press.current = { does: 'pan', id: e.pointerId, px: [e.clientX, e.clientY], was: view };
+        } else if (e.button !== 0) return;
+        else {
+            const corner = target.closest<HTMLElement>('[data-corner]');
+            const cover = target.closest<HTMLElement>('[data-cover-at]');
+            if (corner && chosen != null) press.current = { does: 'size', id: e.pointerId, i: chosen, corner: Number(corner.dataset.corner) as Corner, was: shapes[chosen], moved: false };
+            else if (cover) {
+                const i = Number(cover.dataset.coverAt);
+                onChoose(i);
+                press.current = { does: 'move', id: e.pointerId, i, from: at(e), px: [e.clientX, e.clientY], was: shapes[i], moved: false };
+            } else press.current = { does: 'draw', id: e.pointerId, from: at(e), px: [e.clientX, e.clientY], mouse: e.pointerType === 'mouse' };
+        }
+        stage.current?.setPointerCapture(e.pointerId);
+    };
+    const move = (e: ReactPointerEvent) => {
+        if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+        if (pinch.current) {
+            const [a, b] = [...fingers.current.values()];
+            if (!a || !b) return;
+            const { gap, mid, was } = pinch.current;
+            const s = Math.min(ZOOM_MAX, Math.max(1, was.s * Math.hypot(a[0] - b[0], a[1] - b[1]) / gap)), k = s / was.s;
+            const now = fromMiddle((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+            setView(settle({ s, x: now[0] - (mid[0] - was.x) * k, y: now[1] - (mid[1] - was.y) * k }));
+            return;
+        }
+        const p = press.current;
+        if (!p || p.id !== e.pointerId) return;
+        const [x, y] = at(e);
+        if (p.does === 'pan') setView(settle({ ...p.was, x: p.was.x + e.clientX - p.px[0], y: p.was.y + e.clientY - p.px[1] }));
+        else if (p.does === 'draw') setDrawing([p.from[0], p.from[1], x, y]);
+        else if (p.does === 'move') {
+            // A press on a cover chooses it; only a real drag moves it.
+            if (!p.moved && Math.hypot(e.clientX - p.px[0], e.clientY - p.px[1]) < 4) return;
+            if (!p.moved) { p.moved = true; onStart(); }
+            onShape(p.i, moveCover(p.was, x - p.from[0], y - p.from[1]));
+        } else {
+            if (!p.moved) { p.moved = true; onStart(); }
+            const [a, b, c, d] = p.was.at;
+            onShape(p.i, fitCover(p.was, [p.corner % 2 ? a : Math.min(x, c - 0.005), p.corner > 1 ? b : Math.min(y, d - 0.005), p.corner % 2 ? Math.max(x, a + 0.005) : c, p.corner > 1 ? Math.max(y, b + 0.005) : d]));
+        }
+    };
+    const up = (e: ReactPointerEvent) => {
+        fingers.current.delete(e.pointerId);
+        if (pinch.current) {
+            if (fingers.current.size === 0) pinch.current = null;
+            return;
+        }
+        const p = press.current;
+        if (!p || p.id !== e.pointerId) return;
+        press.current = null;
+        if (p.does !== 'draw') return;
+        setDrawing(null);
+        if (e.type === 'pointercancel') return;
+        const [x, y] = at(e);
+        if (Math.abs(e.clientX - p.px[0]) < MIN_DRAWN_PX || Math.abs(e.clientY - p.px[1]) < MIN_DRAWN_PX) { onChoose(null); return; }
+        const box = fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, [p.from[0], p.from[1], x, y]).at;
+        if (box[2] - box[0] < 0.005 || box[3] - box[1] < 0.005) return;
+        onAdd(box, p.mouse);
+    };
+
+    const addInView = () => {
+        const s = stage.current!.getBoundingClientRect();
+        const [cx, cy] = at({ clientX: s.left + s.width / 2, clientY: s.top + s.height / 2 });
+        // About a label's size on the screen, whatever the zoom.
+        const hw = Math.min(0.45, 56 / (fw * view.s)), hh = Math.min(0.45, 16 / (fh * view.s));
+        const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
+        onAdd([x - hw, y - hh, x + hw, y + hh], false);
+    };
+
+    const keys = (i: number) => (e: KeyboardEvent) => {
+        const c = shapes[i];
+        const dx = e.key === 'ArrowLeft' ? -STEP : e.key === 'ArrowRight' ? STEP : 0;
+        const dy = e.key === 'ArrowUp' ? -STEP : e.key === 'ArrowDown' ? STEP : 0;
+        if (dx || dy) {
+            e.preventDefault();
+            if (!e.repeat) onStart();
+            onShape(i, e.shiftKey
+                ? fitCover(c, [c.at[0], c.at[1], Math.max(c.at[0] + STEP, c.at[2] + dx), Math.max(c.at[1] + STEP, c.at[3] + dy)])
+                : moveCover(c, dx, dy));
+        } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); onRemove(i); }
+        else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onName(i); }
+    };
+
+    const box = drawing && fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, drawing).at;
+    const pct = (v: number) => `${v * 100}%`;
+    return (
+        <div className={cx('flex min-h-0 min-w-0 flex-col', className)}>
+            <div
+                ref={stage}
+                dir="ltr"
+                data-cover-stage
+                onPointerDown={down}
+                onPointerMove={move}
+                onPointerUp={up}
+                onPointerCancel={up}
+                className="relative min-h-0 flex-1 cursor-crosshair touch-none select-none overflow-hidden bg-sunken"
+            >
+                {fit > 0 && (
+                    <div
+                        ref={frame}
+                        className="absolute bg-[rgb(var(--picture-page))]"
+                        style={{ width: fw, height: fh, left: (room.w - fw) / 2, top: (room.h - fh) / 2, transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}
+                    >
+                        <img src={src} alt="" draggable={false} className="pointer-events-none block h-full w-full" />
+                        <svg aria-hidden="true" viewBox={`0 0 1000 ${1000 * h / w}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full forced-color-adjust-none">
+                            {shapes.map((s, i) => (
+                                <CoverShape key={i} shape={s} w={1000} h={1000 * h / w} vectorEffect="non-scaling-stroke"
+                                    fill={i === chosen ? 'rgb(var(--accent-rgb) / 0.18)' : 'rgb(var(--cover))'}
+                                    stroke={i === chosen ? 'rgb(var(--accent-rgb))' : 'rgb(var(--cover-edge))'}
+                                    style={{ strokeWidth: `calc(${i === chosen ? 2 : 1}px / ${view.s})` }} />
+                            ))}
+                        </svg>
+                        {shapes.map((s, i) => {
+                            const [x0, y0, x1, y1] = s.at;
+                            const pw = (x1 - x0) * fw * view.s, ph = (y1 - y0) * fh * view.s;
+                            const name = nameOfCover(shapes, s.n);
+                            const fits = !!name && nameFits(name, pw, ph);
+                            return (
+                                <div
+                                    key={i}
+                                    role="button"
+                                    tabIndex={0}
+                                    data-cover-at={i}
+                                    aria-pressed={i === chosen}
+                                    aria-label={name ? t("Cover {{number}}: {{name}}", { number: s.n, name }) : t("Cover {{number}}", { number: s.n })}
+                                    aria-describedby="cover-keys"
+                                    onFocus={() => { if (!press.current) onChoose(i); }}
+                                    onKeyDown={keys(i)}
+                                    className={cx('absolute flex cursor-move items-center justify-center rounded', FOCUS_RING)}
+                                    style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), transform: s.angle ? `rotate(${s.angle}deg)` : undefined }}
+                                >
+                                    {i !== chosen && ph >= 10 && (
+                                        <span dir="auto" className="flex max-h-full shrink-0 items-center justify-center overflow-hidden text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
+                                            style={{ width: pw, transform: `scale(${1 / view.s})` }}>
+                                            {fits ? name : s.n}
+                                        </span>
+                                    )}
+                                </div>
+                            );
+                        })}
+                        {chosen != null && shapes[chosen] && !shapes[chosen].angle && ([0, 1, 2, 3] as Corner[]).map(c => {
+                            const [x0, y0, x1, y1] = shapes[chosen].at;
+                            return (
+                                <span
+                                    key={c}
+                                    data-corner={c}
+                                    aria-hidden="true"
+                                    className={cx('absolute h-3 w-3 rounded-full border-2 border-accent bg-[rgb(var(--picture-page))] before:absolute before:-inset-1.5 before:content-[\'\'] touch:before:-inset-3.5', c === 0 || c === 3 ? 'cursor-nwse-resize' : 'cursor-nesw-resize')}
+                                    // Just outside the corner: on a cover the size of a word the four would leave nothing to hold it by.
+                                    style={{ left: pct(c % 2 ? x1 : x0), top: pct(c > 1 ? y1 : y0), transform: `translate(${c % 2 ? '-25%' : '-75%'}, ${c > 1 ? '-25%' : '-75%'}) scale(${1 / view.s})`, transformOrigin: `${c % 2 ? '25%' : '75%'} ${c > 1 ? '25%' : '75%'}` }}
+                                />
+                            );
+                        })}
+                        {box && <span aria-hidden="true" className="absolute rounded border-2 border-accent bg-accent/20" style={{ left: pct(box[0]), top: pct(box[1]), width: pct(box[2] - box[0]), height: pct(box[3] - box[1]) }} />}
+                    </div>
+                )}
+            </div>
+            <p id="cover-keys" className="sr-only">{t("Arrow keys move the cover. Shift and an arrow key resize it. Delete removes it. Enter goes to its name.")}</p>
+            <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2 [@media(max-height:30rem)]:py-1">
+                <Button size="sm" onClick={addInView} icon={<Plus className="h-4 w-4" />}>{t("Add a cover")}</Button>
+                <IconButton size="sm" onClick={onUndo} disabled={!canUndo} label={t("Undo")} icon={<Undo2 className="h-4 w-4" />} />
+                <span className="flex-1" />
+                <IconButton size="sm" onClick={() => zoomAbout(view.s / 1.5, 0, 0)} disabled={view.s <= 1} label={t("Zoom out")} icon={<ZoomOut className="h-4 w-4" />} />
+                <IconButton size="sm" onClick={() => zoomAbout(view.s * 1.5, 0, 0)} disabled={view.s >= ZOOM_MAX} label={t("Zoom in")} icon={<ZoomIn className="h-4 w-4" />} />
+            </div>
+        </div>
+    );
+}

@@ -11,6 +11,7 @@ import { readSse } from './utils/sse';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import type { Cover, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
@@ -902,6 +903,20 @@ export { newAttemptId };
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
+
+/** What the cover editor saves: the drawing, and what every card of the picture shares. */
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string }
+/** A picture with covered parts and the card each part has. */
+export interface CoverSet extends CoverSetEdit {
+    set: string;
+    cardId: number;
+    nodeId: number;
+    projectId: number;
+    picture: { hash: string; name: string | null; w: number | null; h: number | null };
+    cards: { id: number; n: number; name: string; reviews: number }[];
+    /** The highest number the picture ever gave a part, removed ones included. */
+    highest: number;
+}
 
 export const api = {
     /** Selectable study languages. Served from server/language.js so the catalog
@@ -2225,6 +2240,24 @@ export const api = {
     resetMasteryParams: () => request<{ ok: boolean }>('/mastery/params', { method: 'DELETE' }),
 
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
+
+    // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit): Promise<CoverSet & { added: number }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify(data));
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw new Error(msg);
+        }
+        return res.json();
+    },
+    getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
+    updateCoverSet: (cardId: number, data: CoverSetEdit) =>
+        request<CoverSet & { added: number; removed: number }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents
     uploadDocument: (data: { nodeId?: number; projectId?: number; title: string; content: string; fileType?: string }) =>

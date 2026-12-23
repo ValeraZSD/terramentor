@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { shortcutLetter, singleKeyShortcutsOn } from '../utils/escapeKey';
 
 /**
@@ -42,6 +42,8 @@ export interface FlashcardKeyHandlers {
     /** Take back the last rating. `z` or Ctrl/Cmd+Z. */
     onUndo?: () => void;
     flipped?: boolean;
+    /** The run's own element: the dialog it is drawn in does not take its keys, any other does. */
+    within?: RefObject<HTMLElement | null>;
 }
 
 /** A key press that belongs to whatever the learner is typing into. */
@@ -59,23 +61,24 @@ function isOwnControl(target: EventTarget | null): boolean {
     return !!el.closest('button, a[href], summary, [role="button"], [role="switch"], [role="checkbox"], [role="radio"], [role="tab"], [role="menuitem"], [role="option"]');
 }
 
-export function useFlashcardKeys({ enabled = true, onFlip, onRate, onUndo, flipped = false }: FlashcardKeyHandlers) {
+export function useFlashcardKeys({ enabled = true, onFlip, onRate, onUndo, flipped = false, within }: FlashcardKeyHandlers) {
     // The handler is read from a ref so the listener is attached once and never
     // re-bound mid-session: re-attaching on every flip is how a listener ends up
     // running twice for one press.
-    const latest = useRef({ enabled, onFlip, onRate, onUndo, flipped });
-    latest.current = { enabled, onFlip, onRate, onUndo, flipped };
+    const latest = useRef({ enabled, onFlip, onRate, onUndo, flipped, within });
+    latest.current = { enabled, onFlip, onRate, onUndo, flipped, within };
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
-            const { enabled: on, onFlip: flip, onRate: rate, onUndo: undo, flipped: isFlipped } = latest.current;
+            const { enabled: on, onFlip: flip, onRate: rate, onUndo: undo, flipped: isFlipped, within: run } = latest.current;
             if (!on || e.defaultPrevented) return;
             if (isTypingTarget(e.target)) return;
             // A modal owns the keyboard while it is open, and a review session
             // can still be mounted underneath one (the card editor, the mastery
             // check). Claiming Space there would swallow it from whatever the
             // dialog has focused.
-            if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+            const own = run?.current;
+            if ([...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some(d => !own || !d.contains(own))) return;
             // Nor from the Explain panel over the card: its keys are its own.
             if ((e.target as Element | null)?.closest?.('[data-selection-explain]')) return;
 

@@ -171,7 +171,7 @@ export function nextCoverNumber(shapes, used = []) {
  *   'answer'   the part just asked, uncovered and outlined (answer side)
  *   null       not drawn
  * On the answer side the other parts stay covered: they are the next cards'
- * questions. The learner may uncover them there (CoverPicture.tsx).
+ * questions. The learner may uncover them there (covers/CoverFace.tsx).
  */
 export function coverState(shape, covers, flipped) {
     if (shape.n === covers.ask) return flipped ? 'answer' : 'asked';

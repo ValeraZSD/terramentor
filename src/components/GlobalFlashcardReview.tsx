@@ -343,7 +343,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const retention = useProjectRetention(currentCard?.project_id ?? projectId);
     const cardMedia = parseCardMedia(currentCard?.media);
     // A photo card asks which topic it shows: the topic chips wait for the turn.
-    const placeHidden = !queue.flipped && isPhotoPromptCard(currentCard?.front, cardMedia);
+    const placeHidden = !queue.flipped && !currentCard?.covers && isPhotoPromptCard(currentCard?.front, cardMedia);
     // A card reported as wrong is out of the session: a model-written one is
     // gone, the learner's own is set aside until they edit it. It is not rated
     // (a rating would schedule it again); the footer offers Next instead. Once
@@ -394,10 +394,10 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // would silently renumber every card it has already seen.
     // Its own undo steps go with it: a step back to it would offer to restore a
     // row that isn't there. The other cards' steps stay.
-    const dropCard = useCallback((index: number) => {
-        setRemoved(n => n + 1);
-        undoSteps.current = undoSteps.current.filter(s => s.index !== index);
-        queue.drop(index);
+    const dropCard = useCallback((...gone: number[]) => {
+        setRemoved(n => n + gone.length);
+        undoSteps.current = undoSteps.current.filter(s => !gone.includes(s.index));
+        queue.drop(...gone);
     }, [queue]);
     const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
 
@@ -1021,6 +1021,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                         extra={currentCard.extra}
                                         extraFront={currentCard.extra_front}
                                         say={currentCard.say}
+                                        covers={currentCard.covers}
                                         flipped={queue.flipped}
                                         media={cardMedia}
                                         autoPlay
@@ -1117,7 +1118,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={handleSaved}
-                    onDeleted={handleDeleted}
+                    onDeleted={ids => dropCard(...ids.map(id => cards.findIndex(c => c.id === id)).filter(i => i >= 0))}
                 />
             )}
         </SessionSurface>

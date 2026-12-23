@@ -110,6 +110,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     }, [flipped]);
 
     const handleSaved = (saved: Flashcard) => {
+        // The cards of one picture are saved together; this is one of them.
+        if (saved.id !== fc.id) return;
         setEdited(saved);
         // An edit settles the report on the server: ask, so the card opens again.
         if (ref && useItemReports.getState().byRef[ref]) void useItemReports.getState().refresh([ref]);
@@ -276,6 +278,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                             extra={fc.extra}
                             extraFront={fc.extra_front}
                             say={fc.say}
+                            covers={fc.covers}
                             flipped={flipped}
                             media={media}
                             autoPlay={flipped}
@@ -367,7 +370,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     card={fc}
                     onClose={() => setEditing(false)}
                     onSaved={handleSaved}
-                    onDeleted={() => {
+                    onDeleted={ids => {
+                        if (!ids.includes(fc.id)) return;
                         setDeleted(true);
                         beforeRating.current = null;
                         if (ref) void useItemReports.getState().refresh([ref]);

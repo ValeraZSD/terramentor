@@ -94,11 +94,11 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      * would offer to restore a row that is not there. The other cards' steps
      * stay. The caller owns the list and its own bookkeeping.
      */
-    const dropCard = (index: number) => {
-        onDelete(flashcards[index].id);
-        setDeleted(n => n + 1);
-        undoSnapshots.current = undoSnapshots.current.filter(s => s.index !== index);
-        queue.drop(index);
+    const dropCard = (...cards: number[]) => {
+        for (const index of cards) onDelete(flashcards[index].id);
+        setDeleted(n => n + cards.length);
+        undoSnapshots.current = undoSnapshots.current.filter(s => !cards.includes(s.index));
+        queue.drop(...cards);
     };
 
     const handleRate = async (rating: ReviewRating) => {
@@ -204,7 +204,9 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    const runRef = useRef<HTMLDivElement>(null);
     useFlashcardKeys({
+        within: runRef,
         enabled: !editing,
         flipped: queue.flipped,
         // The Complete screen still holds the last card, unseen: Space and 1-4
@@ -221,7 +223,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         // The run's own cards: the caller's list can grow meanwhile, when more are being made.
         const reviewed = flashcards.length - deleted;
         return (
-            <div className="p-4 space-y-6">
+            <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
                     {t("Back")}
                 </Button>
@@ -252,7 +254,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     if (!currentCard) return null;
 
     return (
-        <div className="p-4 space-y-4 h-full flex flex-col">
+        <div ref={runRef} className="p-4 space-y-4 h-full flex flex-col [@media(max-height:44rem)]:space-y-2 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:space-y-1 [@media(max-height:30rem)]:py-1">
             <div className="flex items-center justify-between">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
                     {t("Exit")}
@@ -293,7 +295,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             <div
                 data-card-plate
                 onClick={() => queue.setFlipped(f => !f)}
-                className="flex-1 min-h-[12.5rem] cursor-pointer select-none rounded-2xl"
+                className="flex-1 min-h-[12.5rem] [@media(max-height:30rem)]:min-h-[10rem] cursor-pointer select-none rounded-2xl"
             >
                 {/* One surface in the theme's colour on both sides — accent is
                     for the answer line and the controls, not for the plate. */}
@@ -301,12 +303,12 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     the full review session. `min-h-full` centres a short card
                     and simply stops applying once the card is taller than the
                     plate, instead of overflowing out of both ends. */}
-                <div data-card-scroll className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
+                <div data-card-scroll className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:!py-1 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'
                     }`}>
                     <div className="flex flex-col items-center justify-center min-h-full text-center">
-                        <span className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                        <span className="text-xs text-slate-500 dark:text-slate-400 mb-4 [@media(max-height:44rem)]:mb-1 [@media(max-height:30rem)]:mb-0">
                             {queue.flipped ? t("Answer") : t("Question")}
                         </span>
                         {/* A dedicated review session is the one place Anki's
@@ -321,6 +323,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                                 extra={currentCard.extra}
                                 extraFront={currentCard.extra_front}
                                 say={currentCard.say}
+                                covers={currentCard.covers}
                                 flipped={queue.flipped}
                                 media={media}
                                 autoPlay
@@ -396,7 +399,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={() => dropCard(queue.index)}
+                    onDeleted={ids => dropCard(...ids.map(id => flashcards.findIndex(c => c.id === id)).filter(i => i >= 0))}
                 />
             )}
         </div>
