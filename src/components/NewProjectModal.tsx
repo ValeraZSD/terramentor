@@ -17,7 +17,7 @@
 // one level for one video or a short document, phases for a subject or a book.
 //
 // One column at every width: the name (with the icon-and-colour tile at its
-// start), the goal, the deadline, the size, the lessons' language, the material, and one button, in a
+// start), the goal, the deadline, the size, the material, the lessons' language, and one button, in a
 // box of fixed size (`COURSE_DIALOG_SIZE`). Appearance is a single tile rather
 // than a set of open controls beside the form.
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
@@ -52,7 +52,7 @@ import AppearancePicker from './creation/AppearancePicker';
 import CourseDeadlineField, { deadlineProblem } from './creation/CourseDeadlineField';
 import CourseSizeField from './creation/CourseSizeField';
 import ChoiceTile from './creation/ChoiceTile';
-import { filesWait, onFormFiles } from './creation/formFiles';
+import { onFormFiles } from './creation/formFiles';
 import { DEFAULT_PROJECT_ICON } from './ProjectIcon';
 import { useToday } from '../hooks/useToday';
 import { courseTime } from '../../server/courseTime.js';
@@ -466,8 +466,6 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         if (mode === 'external') externalFrom.current = createMode === 'ai' ? 'ai' : 'import';
         setCreateMode(mode);
     };
-    // Read before the effect under it takes them, and kept while the window is open: nothing in it moves.
-    const [fromFiles] = useState(filesWait);
     const takeGiven = useEffectEvent((given: File[]) => { go('ai'); addFiles(given, true); });
     useEffect(() => onFormFiles((given) => takeGiven(given)), []);
     // Past the first choice, the title's ← says how to come back. The chatbot
@@ -515,13 +513,11 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
         profile,
         learning: findLearningLanguage({ name, description: newDescription }).named,
     }).code;
-    // NAME, GOAL, DEADLINE, SIZE, LANGUAGE, then the course's MATERIAL.
-    // A course is made from a name and a goal; files are an optional extra it
-    // is built FROM when there are some, so they come last — and at the
-    // bottom the list grows where nothing is under it. A window opened FOR a
-    // file has it right under the name: at the bottom of a phone's window it is
-    // out of sight, and looks lost. Name takes the focus (the dialog's first
-    // field, `useDialogFocus`).
+    // NAME, GOAL, DEADLINE, SIZE, the course's MATERIAL, then the lessons'
+    // language: the same order whether a file opened the window or not. Files
+    // are an optional extra a course is built FROM, so they follow what every
+    // course has; the language, which almost nobody changes, goes last. Name
+    // takes the focus (the dialog's first field, `useDialogFocus`).
     //
     // The goal and the lessons' language are SHOWN, never behind a fold: what
     // the learner is aiming at shapes the whole course. The language is one
@@ -570,7 +566,6 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
                     </>
                 )}
             </Field>
-            {fromFiles && material}
             {/* "(optional)" right after the label, read with it — at the far
                 end of the row it would sit a dialog's width away. */}
             <Field label={<>{t("Goal")} <span className="font-normal text-slate-500 dark:text-slate-400">{t("(optional)")}</span></>}>
@@ -590,8 +585,8 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
             </Field>
             <CourseDeadlineField deadline={deadline} setDeadline={setDeadline} byDate={byDate} setByDate={setByDate} today={today} fit={wide} />
             <CourseSizeField size={newSize} setSize={setNewSize} time={time} />
+            {material}
             <StudyLanguageField language={newLanguage} setLanguage={setNewLanguage} isNew automaticAs={automaticAs} fit={wide} />
-            {!fromFiles && material}
         </>
     );
 
