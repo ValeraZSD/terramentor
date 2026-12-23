@@ -395,13 +395,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // Its own undo steps go with it: a step back to it would offer to restore a
     // row that isn't there. The other cards' steps stay.
     const dropCard = useCallback((index: number) => {
+        setRemoved(n => n + 1);
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
     }, [queue]);
-    const handleDeleted = useCallback(() => {
-        setRemoved(n => n + 1);
-        dropCard(queue.index);
-    }, [queue, dropCard]);
+    const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
 
     const handleRate = useCallback(async (rating: ReviewRating) => {
         if (!cardOnScreen || !currentCard || writing.current || reportHolds || serverDown()) return;

@@ -359,6 +359,12 @@ for (const kind of ['view', 'global']) {
     respond = saved;
     await key(' '); await key('4');
     check('a card on the ladder does not come back once its undo found it deleted', text(doc.body).includes('Session complete'), text(doc.body).slice(0, 160));
+    check('and is not counted as reviewed', text(doc.body).includes(kind === 'view' ? 'You reviewed all 2 flashcards' : 'You reviewed 2 flashcards'), text(doc.body).slice(0, 200));
+    if (kind === 'view') {
+        await click(button(doc.body, 'Study again'));
+        for (let i = 0; i < 2; i++) { await key(' '); await key('4'); }
+        check('nor is it in the next run', text(doc.body).includes('You reviewed all 2 flashcards'), text(doc.body).slice(0, 160));
+    }
     m.unmount();
 }
 

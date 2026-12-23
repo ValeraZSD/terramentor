@@ -89,20 +89,16 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     );
 
     /**
-     * Out of the run and out of Undo: the card is still in `flashcards`
-     * (indices must stay stable) but gone from the server, so a step back to it
-     * would offer to restore a row that is not there. The other cards' steps stay.
+     * The server no longer has this card: out of the run and out of Undo. It is
+     * still in `flashcards` (indices must stay stable), so a step back to it
+     * would offer to restore a row that is not there. The other cards' steps
+     * stay. The caller owns the list and its own bookkeeping.
      */
     const dropCard = (index: number) => {
+        onDelete(flashcards[index].id);
+        setDeleted(n => n + 1);
         undoSnapshots.current = undoSnapshots.current.filter(s => s.index !== index);
         queue.drop(index);
-    };
-
-    /** Go on past a card the server no longer has. The caller owns the list and its own bookkeeping. */
-    const passDeleted = (id: number) => {
-        onDelete(id);
-        setDeleted(n => n + 1);
-        dropCard(queue.index);
     };
 
     const handleRate = async (rating: ReviewRating) => {
@@ -143,7 +139,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             // opened: rating it again can never work, so the run goes on.
             if (isCardGone(e)) {
                 unsent.current = null;
-                passDeleted(currentCard.id);
+                dropCard(queue.index);
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
@@ -397,7 +393,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={passDeleted}
+                    onDeleted={() => dropCard(queue.index)}
                 />
             )}
         </div>
