@@ -57,7 +57,8 @@ final class PhoneViewController: CAPBridgeViewController {
         descriptor.zoomingEnabled = false
         descriptor.contentInsetAdjustmentBehavior = .never
         descriptor.backgroundColor = UIColor(named: "Page")
-        descriptor.pluginConfigurations = ["CapacitorCookies": ["disabled": true], "CapacitorHttp": ["disabled": true]]
+        // The last one gives the clock and icons at the top a colour of its own (drawLook).
+        descriptor.pluginConfigurations = ["CapacitorCookies": ["disabled": true], "CapacitorHttp": ["disabled": true], "SystemBars": ["disabled": true]]
         return descriptor
     }
 
