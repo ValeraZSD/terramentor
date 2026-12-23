@@ -62,7 +62,7 @@ globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) 
 
 await import(pathToFileURL(out).href);
 const { React, createRoot, act, MemoryRouter, Shell, storeSaw, RouteChunk, preloadRouteChunk, swap, screenOf, navigate } = globalThis.__harness;
-const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS } = swap;
+const { swapScreen, trackRead, revealFirstScreen, HOLD_CAP_MS, FIRST_SCREEN_CAP_MS, FIRST_SCREEN_READS_MS } = swap;
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -344,37 +344,181 @@ console.log('\n--- opening the app ---');
 {
     const html = doc.documentElement;
     const appRoot = doc.getElementById('root');
+    const state = () => html.getAttribute('data-first-screen');
+    /** The start screen index.html draws after #root, as far into its fade as `opacity`. */
+    const startScreen = (opacity) => {
+        doc.getElementById('start')?.remove();
+        const el = doc.createElement('div');
+        el.id = 'start';
+        el.style.opacity = String(opacity);
+        appRoot.after(el);
+    };
+    // The page's frames, on the gate's clock: a hidden tab draws none.
+    let frames = 0, hidden = false;
+    dom.window.requestAnimationFrame = (fn) => { if (!hidden) globalThis.setTimeout(() => { frames++; fn(clock.now); }, 16); return 0; };
     appRoot.innerHTML = '';
+    startScreen(0.6);
     revealFirstScreen();
-    check('the app is out of sight while it starts', html.getAttribute('data-first-screen') === 'pending');
+    check('the app is out of sight while it starts', state() === 'pending');
     await advance(200);
-    check('...and stays so while nothing is drawn yet', html.getAttribute('data-first-screen') === 'pending');
+    check('...and stays so while nothing is drawn yet', state() === 'pending');
     const read = deferred();
     trackRead(read.promise, 'GET', '/api/projects');
     appRoot.innerHTML = '<main><p>Your projects</p></main>';
     await advance(150);
-    check('...and while the first screen\'s read is out', html.getAttribute('data-first-screen') === 'pending');
+    check('...and while the first screen\'s read is out', state() === 'pending');
     read.resolve({});
-    await advance(60);
-    check('it is shown once the first screen is drawn and read', !html.hasAttribute('data-first-screen'));
+    for (let i = 0; i < 100 && state() === 'pending'; i++) await advance(1);
+    // An app that is not on view is not drawn, and a fade whose clock starts
+    // before the first drawing is over spends its first steps on it: the page
+    // jumps in half-shown.
+    check('once the first screen is drawn and read, the browser gets to draw it before the fade begins',
+        state() === 'painting' && !!doc.getElementById('start') && frames === 0, `${state()} after ${frames} frames`);
+    for (let i = 0; i < 100 && state() === 'painting'; i++) await advance(1);
+    check('...for a few frames, not longer', frames >= 2 && frames <= 4, `${frames} frames`);
+    check('...then the start screen hands over to it instead of being cut',
+        state() === 'leaving' && !!doc.getElementById('start'), String(state()));
+    check('...leaving from the strength it had reached, not from full',
+        html.style.getPropertyValue('--start-from') === '0.6', html.style.getPropertyValue('--start-from'));
+    const fadeEnds = (el) => el.dispatchEvent(new dom.window.Event('animationend', { bubbles: true }));
+    fadeEnds(appRoot.firstElementChild);
+    check('...for as long as the fade takes, whatever animation inside the app ends first', state() === 'leaving' && !!doc.getElementById('start'));
+    fadeEnds(appRoot);
+    check('...then both are gone, and nothing is left on the page', !html.hasAttribute('data-first-screen')
+        && !doc.getElementById('start') && !/start-from|first-screen/.test(html.getAttribute('style') ?? ''), html.getAttribute('style') ?? '');
+
+    // A quick open, over before the drawing began to show: a shorter fade.
+    const handover = async (opacity) => {
+        startScreen(opacity);
+        revealFirstScreen();
+        for (let i = 0; i < 100 && (state() === 'pending' || state() === 'painting'); i++) await advance(5);
+        const ms = parseFloat(html.style.getPropertyValue('--first-screen-ms')) || 0;
+        if (state()) fadeEnds(appRoot);
+        return ms;
+    };
+    const quick = await handover(0), full = await handover(1);
+    check('a quick open, where the drawing never showed, hands over faster', quick > 0 && quick < full && full <= 500, `${quick} ms, ${full} ms`);
+    // The mark is drawn over the middle of the page: while both can be read,
+    // each is in the other's way. So it goes first, and the page waits for it.
+    const css = readFileSync(fileURLToPath(new URL('../src/index.css', import.meta.url)), 'utf8');
+    const rule = (sel) => css.match(new RegExp(`\\[data-first-screen="leaving"\\] ${sel} \\{\\s*animation: ([^;]+);`))?.[1] ?? '';
+    const share = Number(rule('#start').match(/--first-screen-ms\) \* ([\d.]+)/)?.[1]);
+    const wait = Number(rule('#root').match(/--start-from\) \* (\d+)ms/)?.[1]);
+    check('the page waits for most of the mark\'s fade, and not at all when no mark was on view',
+        wait >= full * share * 0.6 && wait <= full * share && wait + full <= 500, `waits ${wait} ms of ${full * share}`);
+    html.setAttribute('data-motion', 'reduce');
+    const still = await handover(1);
+    html.removeAttribute('data-motion');
+    check('with motion reduced the screen simply replaces it', still === 0 && !doc.getElementById('start'), `${still} ms`);
 
     // The welcome (and the sign-in) is drawn before the layout, so there is
     // no `main` yet: a route still downloading there holds the start too.
-    appRoot.innerHTML = '<div class="h-full" aria-busy="true"></div>';
+    appRoot.innerHTML = '<div class="h-full" aria-busy="true" data-code-loading></div>';
     revealFirstScreen();
-    await advance(300);
-    check('...and while the welcome\'s code is still loading, outside any main', html.getAttribute('data-first-screen') === 'pending');
+    await advance(FIRST_SCREEN_READS_MS + 1000);
+    check('...and while the welcome\'s code is still loading, outside any main, on a slow connection too', state() === 'pending');
     appRoot.innerHTML = '<div><main><h1>Welcome</h1></main></div>';
-    await advance(60);
-    check('...then shown once the welcome is drawn', !html.hasAttribute('data-first-screen'));
+    await advance(100);
+    check('...then shown once the welcome is drawn', state() === 'leaving');
+    hidden = true;
+    await advance(2000);
+    check('a fade that never reports its end (a hidden tab) is ended all the same', !state());
+
+    revealFirstScreen();
+    await advance(3000);
+    check('...and one that gets no frame to draw in is shown all the same', !state(), String(state()));
+    hidden = false;
+
+    // A read that hangs does not keep a drawn screen from the learner.
+    const hung = deferred();
+    trackRead(hung.promise, 'GET', '/api/projects');
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_READS_MS - 40);
+    const waited = state() === 'pending';
+    await advance(150);
+    check(`a drawn screen waits ${FIRST_SCREEN_READS_MS} ms for its reads, then shows without them`, waited && state() !== 'pending');
+    hung.resolve({});
+    fadeEnds(appRoot);
+    appRoot.innerHTML = '<main><p>Your projects</p><div aria-busy="true"><p>Drawing the picture</p></div><div class="h-24" aria-busy="true"></div></main>';
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_READS_MS + 100);
+    check('...and shows without a part that is still at work', state() !== 'pending');
+    fadeEnds(appRoot);
+    // Its code is here and it draws nothing yet: the header and the rail
+    // around it are the way out, so they are not kept from the learner.
+    appRoot.innerHTML = '<nav>Projects</nav><main><div class="h-full" aria-busy="true"></div></main>';
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_READS_MS + 100);
+    check('...and without a screen that has loaded and waits for its data', state() !== 'pending');
+    fadeEnds(appRoot);
 
     appRoot.innerHTML = '';
     revealFirstScreen();
     await advance(FIRST_SCREEN_CAP_MS - 20);
-    const early = html.hasAttribute('data-first-screen');
+    const early = state() === 'pending';
     await advance(40);
     check(`a start that never draws is shown at the cap (${FIRST_SCREEN_CAP_MS} ms), never kept hidden`,
-        early && !html.hasAttribute('data-first-screen'));
+        early && state() !== 'pending');
+    fadeEnds(appRoot);
+}
+
+// What stands before the app's code is here: index.html's own drawing and
+// colours, and public/theme-boot.js deciding which.
+console.log('\n--- before the app\'s code ---');
+{
+    const src = (p) => readFileSync(fileURLToPath(new URL(`../${p}`, import.meta.url)), 'utf8');
+    const page = src('index.html');
+    const boot = src('public/theme-boot.js');
+    /** <html> after theme-boot has run on such a load. */
+    const booted = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false, noStorage = false } = {}) => {
+        const box = new JSDOM(page, { url: 'http://app.test/', runScripts: 'outside-only' });
+        const win = box.window;
+        win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : /display-mode: browser/.test(q) ? !installed : false });
+        win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
+        for (const [k, v] of Object.entries(cache)) win.localStorage.setItem(k, JSON.stringify(v));
+        if (noStorage) Object.defineProperty(win, 'localStorage', { get() { throw new Error('storage is blocked'); } });
+        const root = win.document.documentElement;
+        if (opened) { win.eval(boot); root.removeAttribute('data-opening'); }
+        win.eval(boot);
+        return root;
+    };
+    /** Whether it has this load ease from the empty tab's colour. */
+    const eases = (load) => booted(load).hasAttribute('data-opening');
+    check('a fresh open eases from the empty tab\'s colour', eases() && eases({ dark: true }));
+    check('...a reload, a step back and a tab the app was already open in do not (they would flash)',
+        !eases({ type: 'reload' }) && !eases({ type: 'back_forward' }) && !eases({ opened: true }));
+    check('...nor does an installed app, whose splash is the page\'s colour', !eases({ installed: true }));
+    check('...nor does one with motion reduced, by the system or in the app',
+        !eases({ still: true }) && !eases({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }));
+    const motion = (load) => booted(load).getAttribute('data-motion');
+    check('...and the system\'s reduced motion holds where the browser blocks storage; a choice in the app wins over it',
+        motion({ still: true, noStorage: true }) === 'reduce' && motion({ noStorage: true }) === 'full'
+        && motion({ still: true, cache: { 'terramentor-a11y': { motion: 'full' } } }) === 'full');
+
+    // The build puts the stylesheet last in <head>, where it holds back every
+    // paint, the drawing's too.
+    const { startScreenPlugin } = await import('./vite-plugin-start-screen.mjs');
+    const plugin = startScreenPlugin();
+    const link = '<link rel="stylesheet" crossorigin href="/assets/index-abc.css">';
+    const built = plugin.transformIndexHtml.handler(page.replace('</head>', `<script type="module" crossorigin src="/assets/index-abc.js"></script>${link}</head>`));
+    const at = (t) => built.indexOf(t);
+    check('the built page draws the start screen before it waits for the stylesheet',
+        at('id="start"') > 0 && at(link) > built.indexOf('</div>', at('id="start"')) && at(link) < at('</body>') && built.split(link).length === 2);
+    let threw = false;
+    try { plugin.transformIndexHtml.handler(`<head>${link}</head><body></body>`); } catch { threw = true; }
+    check('...and a page without the start screen stops the build', threw);
+    const { loadConfigFromFile } = await import('vite');
+    const { config } = await loadConfigFromFile({ command: 'build', mode: 'production' }, fileURLToPath(new URL('../vite.config.ts', import.meta.url)));
+    const order = config.plugins.flat(Infinity).map((p) => p?.name);
+    check('...moved before the build id is taken from the page',
+        order.includes(plugin.name) && order.indexOf(plugin.name) < order.indexOf('terramentor-build-id'), order.join(', '));
+
+    const { window: pageWindow } = new JSDOM(page);
+    const body = pageWindow.document;
+    const start = body.getElementById('start');
+    check('the drawing follows #root, is hidden from a screen reader and has no words',
+        body.getElementById('root').nextElementSibling === start && start.getAttribute('aria-hidden') === 'true' && !start.textContent.trim());
+    check('...and never takes a click', pageWindow.getComputedStyle(start).pointerEvents === 'none');
 }
 
 // The harness above wires the pieces the way the app does; these pin that the
@@ -390,11 +534,19 @@ console.log('\n--- the app is wired to it ---');
     const api = src('src/api.ts');
     check('every request goes through the read counter, with its full address',
         /return trackRead\(sendRequest<T>\(url, options\), options\?\.method, `\$\{BASE\}\$\{url\}`\)/.test(api) && /const BASE = '\/api'/.test(api));
+    check('both placeholders of a screen still downloading say so, for the start to wait on',
+        /RouteFallback = \(\) => <div [^>]*data-code-loading/.test(app) && /<Suspense fallback=\{pending \?\? <div [^>]*data-code-loading/.test(src('src/components/RouteChunk.tsx')));
     check('the app starts hidden until its first screen is whole', /revealFirstScreen\(\)/.test(src('src/main.tsx')));
     const css = src('src/index.css');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',
-        !!rule && /opacity:\s*0/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+        !!rule && /opacity:\s*0;/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+    check('...then painted too faint to see, and kept so until its fade begins',
+        /\[data-first-screen="painting"\] #root \{\s*opacity:\s*0\.01;/.test(css)
+        && /\[data-first-screen="leaving"\] #root \{\s*animation: [^;]* backwards;/.test(css)
+        && /@keyframes first-screen-in \{\s*from \{ opacity: 0\.01; \}/.test(css));
+    check('a first open keeps the tab\'s colour for a moment, so a slow first drawing does not skip into the ease',
+        /html\[data-opening\] \{[^}]*animation: page-in [\d.]+s \.[1-9]\d*s [\w-]+ backwards;/.test(src('index.html')));
 }
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}: ${pass} passed, ${fail} failed`);
