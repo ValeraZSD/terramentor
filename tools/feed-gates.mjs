@@ -750,6 +750,8 @@ console.log('\n--- the grader can say "unsure" ---');
         r = noticeOf(deck);
         okc('a deck past today\'s new cards is "done for today", not "all caught up"',
             r.message === "That's today's cards done — more come back tomorrow.", r.message);
+        const inTopic = composeFeed({ nodeId: stage }).items;
+        okc('…and so is its topic, never "nothing to study here"', inTopic.length === 1 && inTopic[0].key === 'notice-today', JSON.stringify(inTopic.map(i => i.key)));
         db.prepare(`UPDATE projects SET status = 'archived' WHERE id = ?`).run(deck);
     }
     db.prepare('DELETE FROM settings WHERE key = ?').run('ai_model');
