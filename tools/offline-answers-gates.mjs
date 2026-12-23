@@ -199,10 +199,10 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
 }
 
 // Our own words for the states.
-const KEPT = /not saved yet/i;
-const RATINGS_KEPT = /your ratings will be saved once your computer is back/i;
-const WHEN_REACHED = /not saved yet.*when your computer can be reached/i;
-const BY_ITSELF = /not saved yet.*saved by itself/i;
+const KEPT = /kept on this device/i;
+const RATINGS_KEPT = /ratings kept on this device until your computer is back/i;
+const WHEN_REACHED = /kept on this device until your computer is back/i;
+const BY_ITSELF = /kept on this device\. it will be sent by itself/i;
 const KEEP_OPEN = /not saved yet.*keep this page open/i;
 const LINE = /can'?t reach .*computer/i;
 const UNCHECKED = /can'?t be checked|wasn'?t checked|weren'?t checked|not checked yet/i;
@@ -233,7 +233,7 @@ console.log('--- a feed question answered while the computer is gone ---');
     await p.wait(300);
     const first = p.kept()[0];
     check('the answer is kept on this device, with an attempt id', p.kept().length === 1 && !!first?.body?.attemptId && first.body.attemptId === first.id, JSON.stringify(p.kept()));
-    check('the card says the answer is not saved yet, and is saved when the computer can be reached', WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
+    check('the card says where the answer is kept, and until when', WHEN_REACHED.test(c.host.textContent), c.host.textContent.slice(0, 200));
     check('...and no toast for it (the line already says why)', p.toasts().length === 0, p.toasts().join(' | '));
     // Away and back: the card is mounted again from nothing.
     c.done();
@@ -646,9 +646,8 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     await p.wait(200);
     check('...it brings the card back, and is kept to be sent', /de fiets/.test(p.w.document.body.textContent) && p.kept().length === 1
         && p.kept()[0].body.undo_answer === given?.name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
-    check('...the review says that this is not saved yet', KEPT.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
+    check('...the card is asked again, with no word on what is saved', /How well did you know this/.test(p.w.document.body.textContent) && !/kept on this device|saved yet/i.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
     await p.comeBack();
-    check('...until it is', !KEPT.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and goes once, naming the rating, when the computer answers', puts.length === 2 && puts[1].body?.undo_answer === given?.name && p.kept().length === 0,
         `${puts.length} sent, ${p.kept().length} kept`);

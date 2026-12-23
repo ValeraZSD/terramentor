@@ -11,7 +11,7 @@
 //     unchanged and an error toast, and offers no undo of a rating that never
 //     landed;
 //   - one it could not take now (an HTTP 500, a dropped connection) is kept on
-//     this device: the session goes on, says it is not saved yet, and its undo
+//     this device: the session goes on, says where it is kept, and its undo
 //     works;
 //   - while a save is in flight, a second press (button or key) sends nothing;
 //   - an undo names the rating it takes back (`undo_answer`, the name the rating
@@ -139,7 +139,7 @@ const undoButton = (doc) => doc.querySelector('button[aria-label="Undo the last 
 const ratingCalls = () => calls.filter(c => c.data.rating != null);
 const undoCalls = () => calls.filter(c => c.data.undo_answer);
 /** What a review session says under the next card and on its summary, while ratings before it wait to be sent. */
-const KEPT = ["Your ratings aren't saved yet. You can go on.", 'Your ratings will be saved once your computer is back.'];
+const KEPT = ['Ratings kept on this device. They will be sent by themselves.', 'Ratings kept on this device until your computer is back.'];
 const saysKept = (root) => KEPT.some(words => text(root).includes(words));
 
 const mkCards = () => [1, 2, 3].map(id => ({
@@ -306,9 +306,25 @@ for (const kind of ['view', 'global']) {
         await key('z');
         check(`${kind}, a rating ${when}: only its undo waits, on the card it was for`,
             text(doc.body).includes('Question 1') && globalThis.__kept().map(a => a.kind).join() === 'undo', globalThis.__kept().map(a => a.kind).join());
-        check('…and the note does not speak of ratings', text(doc.body).includes('Not saved yet.') && !saysKept(doc.body), text(doc.body).slice(-300));
+        check('…which is asked again, with no word on what is saved',
+            text(doc.body).includes('How well did you know this?') && !/kept on this device|saved yet/i.test(text(doc.body)), text(doc.body).slice(-300));
         m.unmount();
     }
+    // No storage takes it: closing the page would bring the rating back.
+    await reset();
+    const m = globalThis.__mount(kind, mkCards());
+    await flush();
+    const doc = window.document;
+    respond = saved;
+    await key(' ');
+    await key('4');
+    const real = window.Storage.prototype.setItem;
+    window.Storage.prototype.setItem = () => { throw new Error('full'); };
+    respond = offline;
+    await key('z');
+    check(`${kind}, an undo this device cannot store: the page is to stay open`, text(doc.body).includes('Not saved yet. Keep this page open until it is.'), text(doc.body).slice(-300));
+    window.Storage.prototype.setItem = real;
+    m.unmount();
 }
 
 console.log('\n--- GlobalFlashcardReview: no card on screen, nothing rated ---');

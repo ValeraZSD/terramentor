@@ -1,7 +1,7 @@
 import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
-import { isOnlyHere, useWaiting } from '../offline/answerStore';
+import { isStored, useWaiting } from '../offline/answerStore';
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -42,21 +42,22 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * With an answer this device could not store, the page must stay open for it.
+ * It says where the answer is, for that is what tells a learner whether the page
+ * can be closed: with one that is not in this device's storage it must stay open.
  * `many`: ratings of a review session, where it stands under the next card and
- * speaks of those before it. An undo brings its own card back: not `many`.
+ * speaks of those before it.
  */
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
     const down = useServerDown();
-    const onlyHere = useWaiting(waiting => waiting.some(a => isOnlyHere(a.id)));
+    const onlyHere = useWaiting(waiting => waiting.some(a => !isStored(a.id)));
     return (
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {onlyHere ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
-                    : down ? (many ? t("Your ratings will be saved once your computer is back.") : t("Not saved yet. It will be saved when your computer can be reached again."))
-                        : (many ? t("Your ratings aren't saved yet. You can go on.") : t("Not saved yet. You can go on: it will be saved by itself."))}
+                    : down ? (many ? t("Ratings kept on this device until your computer is back.") : t("Kept on this device until your computer is back."))
+                        : (many ? t("Ratings kept on this device. They will be sent by themselves.") : t("Kept on this device. It will be sent by itself."))}
             </span>
         </p>
     );

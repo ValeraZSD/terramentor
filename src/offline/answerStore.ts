@@ -150,9 +150,10 @@ export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
     // Given again after a refusal, under the same name.
     forgotten.delete(answer.id);
     held.set(answer.id, answer);
-    publish();
     const text = spill(answer);
     if (text === null) loose.add(answer.id);
+    // Only now: a screen that hears of it asks at once whether it is stored.
+    publish();
     const stored = await onDisk(() => browserDisk!.put(answer));
     if (stored) onStorage(answer.id);
     else if (text === null && held.has(answer.id)) { onlyHere.add(answer.id); publish(); }
@@ -163,8 +164,8 @@ export async function writeAnswer(answer: WaitingAnswer): Promise<boolean> {
 
 /** It does not depend on this page any more. */
 function onStorage(id: string): void {
-    loose.delete(id);
-    if (onlyHere.delete(id)) publish();
+    const news = loose.delete(id);
+    if (onlyHere.delete(id) || news) publish();
 }
 
 /** The server has it, or it is not wanted any more. */
@@ -261,6 +262,8 @@ export const allAnswers = (): readonly WaitingAnswer[] => every;
 export const waitingAnswers = (): readonly WaitingAnswer[] => unsent;
 /** This device would not store it: it lasts as long as the page. */
 export const isOnlyHere = (id: string): boolean => onlyHere.has(id);
+/** A copy of it is known to be in one of this device's storages. One that is slow to say so is not counted yet. */
+export const isStored = (id: string): boolean => !loose.has(id);
 /** Is it still to be sent? One can be taken back while a pass is on its way to it. */
 export const isHeld = (id: string): boolean => held.has(id);
 /** The number after the last one given. */

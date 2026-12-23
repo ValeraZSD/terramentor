@@ -74,7 +74,7 @@ const script = (await build({
     stdin: {
         contents: `
             export { giveAnswer, sendWaiting, onAnswerSettled } from './src/offline/answerSender';
-            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, readAnswers, waitingAnswers } from './src/offline/answerStore';
+            export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, waitingAnswers } from './src/offline/answerStore';
             export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
             export { flushStudyTime } from './src/hooks/useStudyClock';
@@ -935,12 +935,21 @@ scenario('a disk that takes seconds to write, and no room in localStorage', asyn
     const g = await c.device();
     const tab = await c.open(g, 'disk=slow-writes&storage=full&hurry');
     g.rule = GONE;
-    const a = feed();
-    c.expect(a);
-    c.check('the screen goes on before it is written', same(await c.give(tab, a), { saved: false, stored: false }));
-    c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
-    await sleep(300);
-    c.check('…and nobody has been told that this device could not', same(await tab.run(() => t.unkept), []) && !await tab.run((id) => t.isOnlyHere(id), a.id), await tab.run(() => t.unkept));
+    // The second time the computer is known to be gone: nothing is sent, so nothing reads the disk after the write.
+    for (const known of [false, true]) {
+        const a = feed();
+        c.expect(a);
+        // What a note on the screen finds each time it is told of a change.
+        await tab.run((id) => { window.stopTold?.(); window.told = []; window.stopTold = t.onAnswersChange(() => window.told.push(t.isStored(id))); }, a.id);
+        c.check(`${known ? 'gone, and known to be: ' : ''}the screen goes on before it is written`, same(await c.give(tab, a), { saved: false, stored: false }));
+        const early = await tab.run(() => window.told);
+        c.check('…and is told of an answer that this device does not keep yet', early.length > 0 && !early.includes(true), early);
+        c.check('it is written', await until(async () => (await tab.run(inPage.stored)).disk.includes(a.id), 20_000), await tab.run(inPage.stored));
+        await sleep(300);
+        const late = await tab.run(() => window.told);
+        c.check('…of which the screen is told', late.at(-1) === true, late);
+        c.check('…and nobody has been told that this device could not', same(await tab.run(() => t.unkept), []) && !await tab.run((id) => t.isOnlyHere(id), a.id), await tab.run(() => t.unkept));
+    }
     await c.back(g, tab);
 });
 
