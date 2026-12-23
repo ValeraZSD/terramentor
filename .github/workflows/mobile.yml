@@ -1,0 +1,146 @@
+name: Phone app
+
+# Tests and builds the apps under mobile/ when a pull request changes them or
+# what they are made from. The builds are unsigned or signed with a debug key
+# made on the runner: no secret is read and nothing is published. It is not a
+# required check, and a pull request that leaves the apps alone does not start it.
+#
+# The iPhone app's logic is a Swift package without UIKit, so its tests run on
+# Linux first and a mistake there is known before a Mac is asked for.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - src/phoneApp.ts
+      - src/appRoutes.json
+      - server/pageHeaders.js
+      - server/runnerFrame.js
+      - server/sandboxFrame.js
+      - .github/workflows/mobile.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - name: Install, no package's scripts
+        run: |
+          npm ci --ignore-scripts
+          npm ci --ignore-scripts --prefix mobile
+
+      - name: Tests of the tools and of the iPhone project's files
+        run: npm test --prefix mobile
+
+      - name: The client, and into the app
+        run: |
+          npm run build
+          npm run prepare-client --prefix mobile
+
+      - name: Unit tests and a debug build
+        working-directory: mobile/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug -PtmHost=learn.example
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: android-test-reports
+          retention-days: 5
+          if-no-files-found: ignore
+          path: mobile/android/app/build/reports
+
+  iphone-logic:
+    name: iPhone app, its logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - run: swift --version
+
+      - run: swift test --package-path mobile/ios/PhoneLogic
+
+  iphone:
+    name: iPhone app, for the simulator
+    # Capacitor 9 asks for Xcode 27.
+    runs-on: xcode-27
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - name: Install, no package's scripts
+        run: |
+          npm ci --ignore-scripts
+          npm ci --ignore-scripts --prefix mobile
+
+      - name: The client, and into the app
+        run: |
+          npm run build
+          node mobile/tools/prepare.mjs --dist dist --out mobile/ios/App/App/Client
+
+      # The whole log is kept: xcodebuild says a compile error once, thousands of
+      # lines before its end.
+      - name: Build
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -version
+          for configuration in Debug Release; do
+            log="$RUNNER_TEMP/$configuration.log"
+            if xcodebuild build -project App.xcodeproj -scheme App -configuration "$configuration" \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO > "$log" 2>&1; then
+              echo "$configuration: built"
+              grep -E 'warning: ' "$log" | grep -v node_modules | sort -u || true
+            else
+              echo "$configuration: failed"
+              grep -E 'error: ' "$log" | sort -u || tail -60 "$log"
+              failed=1
+            fi
+          done
+          exit "${failed:-0}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: iphone-build-logs
+          retention-days: 5
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/*.log
