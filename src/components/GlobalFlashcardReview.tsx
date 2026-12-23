@@ -325,9 +325,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         if (!stillDue || saving || undoing) return;
         setStillDue(null);
         const gone = queue.dropUnseen(i => !stillDue.has(cards[i].id));
-        setPassed(n => n + gone);
+        // Not a step back to one of them either: only a skip leaves such a step.
+        const left = undoSteps.current.filter(s => !gone.has(s.index));
+        const skips = undoSteps.current.length - left.length;
+        undoSteps.current = left;
+        setSkipped(n => n - skips);
+        setPassed(n => n + gone.size);
     }, [stillDue, saving, undoing, queue, cards]);
-    useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);
+    // With no card on screen there is none to keep: the computer may have some.
+    useReloadOnReturn(loadError !== null || fromCopy, () => (loadError !== null || cards.length === 0 ? loadDueCards() : askAgain().catch(() => { /* gone again: asked at the next return */ })), loading);
 
     const currentCard = cards[queue.index];
     // A load error may have no message (''), so it is tested against null.

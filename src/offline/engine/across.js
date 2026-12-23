@@ -20,12 +20,14 @@ export const NEVER_HERE = {
 const NO_MORE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
 const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
 const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE } : item);
+/** The stream of every course. With nothing on its first page, the page would say that there is no course to study. */
+const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE }]);
 
 const uncounted = header => ({ ...header, stats: null });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
 export const WITHOUT_EVERY_COURSE = {
-    // The feed of one course says so of that course, and is right.
-    '/api/feed': (reply, { projectId }) => ({ ...reply, header: uncounted(reply.header), items: projectId ? reply.items : reply.items.map(ofThese) }),
+    // The feed of one course or topic says so of that one, and is right.
+    '/api/feed': (reply, query) => ({ ...reply, header: uncounted(reply.header), items: query.projectId || query.nodeId ? reply.items : homeStream(reply.items, query) }),
     '/api/feed/header': uncounted,
     '/api/feed/consume': ({ stats: _, ...reply }) => reply,
     '/api/today/activity': () => null,

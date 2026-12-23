@@ -1096,6 +1096,84 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     p.close();
 }
 {
+    // Skipped in the copy, and reviewed on the computer meanwhile. Then a copy
+    // with nothing due, of a course that has two due by now.
+    const five = [9, 10, 11, 12, 13].map(id => ({ ...FC, id, front: `card ${id}` }));
+    const path = '/api/projects/1/flashcards/due';
+    for (const [here, there] of [[five, [11, 13]], [[], [9, 10]]]) {
+        const p = page({ routes: { ...Object.fromEntries(five.map(card => [`/api/ai/flashcards/${card.id}`, () => json(card)])), [path]: () => json(five.filter(card => there.includes(card.id))) } });
+        p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== path) return network(); const res = json(here); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+        await p.goAway();
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { projectId: 1, onClose() { } }));
+        await p.wait(400);
+        const body = p.w.document.body;
+        const said = () => body.querySelector('[role="region"]')?.textContent ?? '';
+        const front = () => /card (\d+)/.exec(said())?.[1] ?? 'none';
+        if (!here.length) {
+            check('fixture: the copy has no card due', /No cards due/.test(said()), said().slice(0, 200));
+            await p.comeBack(600);
+            check('...and the two that are due on the computer come', front() === '9' && !/No cards due/.test(said()), said().slice(0, 200));
+            p.close();
+            continue;
+        }
+        const label = (b) => b.getAttribute('aria-label') ?? b.textContent.trim();
+        await p.click(p.buttons(body, 'More')[0]);
+        await p.click([...body.querySelectorAll('button, [role="menuitem"]')].find(b => /^Skip this card/.test(label(b))));
+        await p.wait(150);
+        check('fixture: the first card is skipped, the second is on the screen', front() === '10' && /1 skipped/.test(body.textContent), `${front()}; ${[...body.querySelectorAll('button')].map(label)}`);
+        await p.comeBack(600);
+        const undo = p.buttons(body, 'Undo the last rating')[0];
+        check('...reviewed elsewhere: Undo does not bring it back', p.sent(path, 'GET').length === 1 && front() === '10' && (!undo || undo.disabled), `${front()}, undo ${!!undo} ${undo?.disabled}`);
+        check('...nor is it counted as skipped', !/\d skipped/.test(body.textContent), body.textContent.slice(0, 200));
+        const asked = [];
+        for (let i = 0; i < 5 && ratingButtons(body).length + p.buttons(body, 'Reveal answer').length; i++) { asked.push(front()); await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200); }
+        check('...and the end counts those rated', asked.join() === '10,11,13' && /reviewed 3 flashcards/.test(said()), `${asked}; ${said().slice(0, 200)}`);
+        p.close();
+    }
+    {
+        // One rated, the next skipped, and that one is gone: the step back is the rating's.
+        const p = page({ routes: { ...Object.fromEntries(five.map(card => [`/api/ai/flashcards/${card.id}`, () => json(card)])), [path]: () => json([five[2]]) } });
+        p.g.setDeviceReplies((url, init, network) => { if (p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== path) return network(); const res = json(five.slice(0, 3)); res.headers.set('x-study-engine', '1'); return Promise.resolve(res); });
+        await p.goAway();
+        p.mount(p.h(p.g.M.GlobalFlashcardReview, { projectId: 1, onClose() { } }));
+        await p.wait(400);
+        const body = p.w.document.body;
+        const front = () => /card (\d+)/.exec(body.querySelector('[role="region"]')?.textContent ?? '')?.[1] ?? 'none';
+        const takenBack = () => p.sent('/api/ai/flashcards/9', 'PUT').filter(r => r.body.undo_answer).length;
+        await p.click(p.buttons(body, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(body)[2]); await p.wait(200);
+        await p.click(p.buttons(body, 'More')[0]);
+        await p.click([...body.querySelectorAll('button, [role="menuitem"]')].find(b => /^Skip this card/.test(b.getAttribute('aria-label') ?? b.textContent.trim())));
+        await p.wait(150);
+        await p.comeBack(600);
+        check('fixture: one rated, one skipped, the third on the screen', front() === '11' && p.sent('/api/ai/flashcards/9', 'PUT').length === 1 && !takenBack(), `${front()}, ${p.sent('/api/ai/flashcards/9', 'PUT').length} sent`);
+        await p.click(p.buttons(body, 'Undo the last rating')[0]);
+        await p.wait(300);
+        check('...Undo goes to the rated one, and takes its rating back', front() === '9' && takenBack() === 1, `${front()}, ${takenBack()} taken back`);
+        p.close();
+    }
+}
+{
+    // The end of the stream of every course: a device with some of them does not say that there is nothing left.
+    const LEFT = "That's everything for now — come back later or open a course to go deeper.";
+    const HERE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
+    const notice = (message) => ({ key: 'notice-clear', kind: 'notice', message });
+    for (const [what, stats, cards, says] of [
+        ['with every course', STATS, [LCARD], LEFT],
+        ['with some of the courses', null, [LCARD], HERE],
+        ['with some of the courses, and a notice that says it', null, [notice(HERE)], HERE],
+        ['with every course, and a notice that says it', STATS, [notice(LEFT)], LEFT],
+        ['with every course again, after this device said its own', STATS, [notice(HERE)], HERE],
+    ]) {
+        const p = page();
+        p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], projectsLoaded: true });
+        const f = p.mount(p.h(p.g.M.FeedView));
+        await p.wait();
+        const lines = f.host.textContent.match(/That's everything for now[^.]*\.(?: Your other courses are on your computer\.)?/g) ?? [];
+        check(`the home feed's end, ${what}: said once, and of what is here`, lines.length === 1 && lines[0] === says, JSON.stringify(lines));
+        p.close();
+    }
+}
+{
     // What the screen has may be older than what the computer has: another
     // field of it was changed there meanwhile.
     const LINK = { id: 3, node_id: 5, title: 'A grammar', url: 'https://example.org/a', type: 'article', position: 0, completed: 0 };

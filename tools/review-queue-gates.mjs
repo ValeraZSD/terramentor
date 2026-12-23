@@ -332,16 +332,28 @@ console.log('\n--- forgetLast drops the newest step and nothing else ---');
 console.log('\n--- dropUnseen takes out what is still to come ---');
 {
     const h = mountQueue(6);
-    const dropped = (gone) => { let n; h.act(q => { n = q.dropUnseen(i => gone.includes(i)); }); return n; };
+    const dropped = (gone) => { let out; h.act(q => { out = q.dropUnseen(i => gone.includes(i)); }); return [...out].join(); };
     h.act(q => q.advance());
     h.act(q => q.advance(Date.now() + 5 * MIN));
-    check('only those still to come are counted', dropped([0, 1, 2, 4]) === 1, `reviewed ${h.q.reviewedCount}`);
+    check('only those still to come are named', dropped([0, 1, 2, 4]) === '4', `reviewed ${h.q.reviewedCount}`);
     check('the card on the screen stays', h.q.index === 2 && !h.q.isComplete);
     const seen = [];
     while (!h.q.isComplete && seen.length < 9) { h.act(q => q.advance()); if (!h.q.isComplete) seen.push(h.q.index); }
     check('...the one it took out is not served, the one on the ladder is', seen.join() === '3,5,1', seen.join());
-    check('none that is out already is taken out again', dropped([0, 1, 2, 3, 4, 5]) === 0);
+    check('none that is out already is taken out again', dropped([0, 1, 2, 3, 4, 5]) === '');
     h.unmount();
+
+    // Skipped before it was taken out: the way back does not lead to it.
+    const s = mountQueue(5);
+    s.act(q => q.advance());
+    s.act(q => q.skip());
+    s.act(q => q.skip());
+    s.act(q => q.dropUnseen(i => i === 1));
+    check('fixture: two were skipped, and the first of them is out', s.q.index === 3 && s.q.reviewedCount === 2, `index ${s.q.index}, reviewed ${s.q.reviewedCount}`);
+    const back = [];
+    while (s.q.canGoBack) { s.act(q => q.back()); back.push(s.q.index); }
+    check('a step back goes to the other one skipped, then to the one rated', back.join() === '2,0', back.join());
+    s.unmount();
 }
 
 rmSync(scratch, { recursive: true, force: true });

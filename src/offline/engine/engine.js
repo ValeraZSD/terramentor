@@ -10,11 +10,17 @@ import { use } from './database.js';
 /** SQLite's own ways to keep a file in the browser: not used, and some ask for a worker of their own. */
 const NO_FILES = { vfs: { opfs: true, 'opfs-sahpool': true, 'opfs-wl': true, kvvfs: true } };
 
-/** The package would fetch its file by address; the page has handed the bytes over already. */
-const from = (wasm) => (imports, done) => {
-    WebAssembly.instantiate(wasm, imports).then(({ instance, module }) => done(instance, module));
-    return {};
-};
+/**
+ * The package would fetch its file by address; the page has handed the bytes
+ * over already. It never hears of bytes that are not its file, and would wait.
+ */
+const sqliteOf = (wasm) => new Promise((ok, bad) => {
+    const instantiateWasm = (imports, done) => {
+        WebAssembly.instantiate(wasm, imports).then(({ instance, module }) => done(instance, module)).catch(bad);
+        return {};
+    };
+    startSqlite({ instantiateWasm }).then(ok, bad);
+});
 
 const quoted = (name) => `"${name.replace(/"/g, '""')}"`;
 
@@ -50,7 +56,7 @@ function fill(db, copies) {
  */
 export async function startEngine({ wasm, copies }) {
     globalThis.sqlite3ApiConfig = { disable: NO_FILES };
-    const Database = driverOf(await startSqlite({ instantiateWasm: from(wasm) }));
+    const Database = driverOf(await sqliteOf(wasm));
     const db = new Database();
     db.pragma('foreign_keys = OFF');
     db.transaction(() => {

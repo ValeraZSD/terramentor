@@ -652,6 +652,14 @@ section('8. some of the courses');
         await p.close();
     }
     setSetting('deck_new_per_day', '20');
+    {
+        // Put away on the computer, which has another one being studied. Its stream is no other than that of a phone with nothing to study.
+        const p = await holding(begun('Put away', { done: 1, open: 1, status: 'archived' }));
+        const home = await noticesOf(p.ask);
+        check('a phone whose one course is put away does not say that there is none to study', home.length === 1 && home[0] === HERE, JSON.stringify(home));
+        check('...once: the next page brings nothing', (await feedOf(p.ask, '&exclude=notice-clear')).length === 0, JSON.stringify(await feedOf(p.ask, '&exclude=notice-clear')));
+        await p.close();
+    }
     db.prepare('DELETE FROM projects').run();
 
     // Two with a date, which their own record gives no pace for: the learner's is in a course since put away.

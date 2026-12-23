@@ -23,6 +23,7 @@ import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
 import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { k } from '../../i18n/key';
 import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
 import { feedCardActivity, type StudyActivity } from '../../utils/studyTime';
@@ -51,6 +52,16 @@ import { LoadFailedPage } from '../LoadFailed';
  * — no scroll jumps) and auto-scrolls the next one into view. Paging is
  * exclude-key based: the sentinel near the end fetches the next batch.
  */
+
+/**
+ * The end of the home feed, once: a notice in the stream may have said either.
+ * A device that holds only some of the courses sends no numbers of the day, and
+ * does not say that there is nothing left (engine/across.js).
+ */
+const HOME_ENDS = [
+    k("That's everything for now — come back later or open a course to go deeper."),
+    k("That's everything for now from the courses on this device. Your other courses are on your computer."),
+];
 
 /**
  * ONE STREAM, THREE SCOPES — the same component draws all of them, because
@@ -829,9 +840,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                                 </Button>
                             </div>
                         </div>
-                    ) : (
+                    ) : !feedCards.some(c => c.kind === 'notice' && HOME_ENDS.includes(c.message)) && (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">
-                            {tr("That's everything for now — come back later or open a course to go deeper.")}
+                            {tr(HOME_ENDS[feedHeader && !feedHeader.stats ? 1 : 0])}
                         </p>
                     )
                 )}
