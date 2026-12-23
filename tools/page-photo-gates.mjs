@@ -80,7 +80,7 @@ const { blur, linesAlpha, wavesAlpha, dotsAlpha, quantile, tintAlpha, paintInk, 
     await import(pathToFileURL(join(root, 'server/pagePhotoLooks.js')).href);
 const { stillPhotoHeader } = await import(pathToFileURL(join(root, 'server/imageHeader.js')).href);
 const {
-    renderRequest, renderFile, drawLook, storePhoto, removePhoto, prunePhotos, RENDER_WIDTHS, RENDER_KEEP, PRUNE_GRACE_MS, LOOK_MAX_WIDTH, LOOKS_VERSION,
+    renderRequest, renderFile, drawLook, storePhoto, removePhoto, prunePhotos, RENDER_WIDTHS, RENDER_KEEP, PRUNE_GRACE_MS, LOOK_MAX_WIDTH, LOOKS_VERSION, drawsInWorker,
 } = await import(pathToFileURL(join(root, 'server/pagePhoto.js')).href);
 const { SETTINGS, settingScope } = await import(pathToFileURL(join(root, 'server/settingsSchema.js')).href);
 const { createCanvas, loadImage } = await import('@napi-rs/canvas');
@@ -682,6 +682,7 @@ try {
             if (!again.equals(fresh)) wrong.push(`${look} ${dark ? 'dark' : 'light'}`);
         }
         ok('render · another colour of a look is the same drawing as one made fresh', wrong.length === 0, wrong.join(', '));
+        ok('render · the looks are drawn off the server\'s thread', drawsInWorker(), 'the worker did not start, or died');
         const kept = () => readdirSync(join(photoDir, 'renders')).length;
         const before = kept();
         const draft = await fetch(`${base}/api/page-photo/${id}/lines?w=1280&dark=0&page=f1f5f9&ink=123456&draft=1`);
@@ -829,8 +830,9 @@ console.log('\n7. the settings card');
     }
     ok('store · theme, tint, pattern and colour all change the page through that one step',
         ['setTheme', 'setPagePattern', 'setPatternPhoto'].every((f) => new RegExp(`\\n    ${f}: async[\\s\\S]{0,900}?paintPage\\(get\\);`).test(STORE))
-        && ['setThemeTint', 'setPatternColour'].every((f) => new RegExp(`\\n    ${f}: async[\\s\\S]{0,900}?paintColour\\(get\\);`).test(STORE)),
-        'a setting changes the page before its picture is ready');
+        && ['setThemeTint', 'setPatternColour'].every((f) => new RegExp(`\\n    ${f}: async[\\s\\S]{0,900}?paintColour\\(get\\);`).test(STORE))
+        && /const dragging = now - lastColourChangeAt < DRAG_REST_MS;/.test(STORE) && /page: pagePicture\(mode, tint, pref\.colour, dragging\),/.test(STORE),
+        'a drag asks for kept pictures, or a setting changes the page before its picture is ready');
     ok('card · a photo is redrawn before it is sent, and the one it replaces removed only once the new one is saved',
         /prepareImage\(file, \{ maxEdge: 2560, always: true \}\)/.test(PB)
         && /if \(useStore\.getState\(\)\.patternPhoto\.id !== id\) return putBack\(back\);\s*if \(before\.id && before\.id !== id\) \{\s*void api\.removePagePhoto\(before\.id\)/.test(PB),

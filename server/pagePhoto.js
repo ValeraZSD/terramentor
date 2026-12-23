@@ -332,6 +332,10 @@ function drawingWorker() {
 }
 
 /** One look's bytes, from the worker or, without one, from here. */
+/** Whether looks are drawn off the server's thread now (for the gate: the
+ *  fallback below draws the same picture, only slower). */
+export const drawsInWorker = () => worker !== null && !workerBroken;
+
 async function draw(r) {
     const w = drawingWorker();
     if (w) {

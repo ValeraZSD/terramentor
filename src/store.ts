@@ -2315,7 +2315,6 @@ export const useStore = create<AppState>((set, get) => ({
             const themeChoice: ThemeChoice = legacy?.theme
                 ?? (settings.theme == null || settings.theme === '' ? 'system'
                     : THEME_CHOICES.includes(settings.theme as ThemeChoice) ? settings.theme as ThemeChoice : 'light');
-            const theme: Theme = resolveTheme(themeChoice);
             const a11y = readA11yPrefs(settings);
             // An explicit tint wins over the legacy one: a learner who has
             // chosen a colour since the migration is not sent back to cream.
@@ -2386,7 +2385,8 @@ export const useStore = create<AppState>((set, get) => ({
             setSingleKeyShortcuts(keyShortcuts);
             const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
             patchThemeCache({ phoneNavIconsOnly });
-            set({ theme, themeChoice, a11y, themeTint, pageTint: themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            // `theme` and `pageTint` follow with the page itself (repaintA11y below).
+            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
