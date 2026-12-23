@@ -38,6 +38,7 @@ import {
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_GLIDE_SETTLE,
     type PagePhoto, clampPagePhoto, storedPagePhoto, pagePhotoUrl, photoHide, photoVeils, photoWidthFor,
 } from './utils/pagePattern';
+import { dropRepaint, repaint } from './utils/pagePainter';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
@@ -297,19 +298,27 @@ const pagePhotoWidth = () => (typeof window === 'undefined'
     ? 1280
     : photoWidthFor(Math.max(window.screen?.width || 0, window.screen?.height || 0), window.devicePixelRatio));
 
-// Your photo in a tinted or lined look is drawn by the server, up to a fifth
-// of a second a colour and one drawing at a time. The colour field reports
-// every step of a drag through its picker, and each step asked for three new
-// drawings (the page's and two cards') that queued behind the last. So a
-// colour changed again within PHOTO_INK_REST_MS of the last change holds the
-// photo in the colour it is drawn in, until the colour rests that long; a
-// change after a rest (a swatch pressed) is drawn at once.
-const PHOTO_INK_REST_MS = 400;
-let photoInkHeld: PatternColour | null = null;
-let photoInkTimer: ReturnType<typeof setTimeout> | undefined;
+// Your photo in an ink look is drawn by the server, a picture per colour. A
+// colour or tint changed again within DRAG_REST_MS of the last change is a drag
+// through the picker: the page follows it with drafts the server does not keep,
+// and once it rests that long the page and the cards take the picture kept.
+const DRAG_REST_MS = 300;
 let lastColourChangeAt = 0;
-/** The colour Your photo is drawn in now. */
-const photoInk = () => photoInkHeld ?? pagePatternPref.colour;
+let dragRestTimer: ReturnType<typeof setTimeout> | undefined;
+/** The colour Your photo is drawn in on the page, and whether as a draft. */
+let photoInk: { colour: PatternColour; draft: boolean } = { colour: pagePatternPref.colour, draft: false };
+
+/** What the page is painted in, for what is drawn from it (the background
+ *  cards in Settings), so the two change together (`paintPage`). */
+export interface Painted { theme: Theme; tint: string; colour: PatternColour; photo: PagePhoto }
+
+/** The pictures the background cards on view would show for a page, while
+ *  Settings shows them (PageBackground.tsx). */
+let cardPictures: ((page: Painted) => string[]) | null = null;
+export const watchCardPictures = (of: (page: Painted) => string[]) => {
+    cardPictures = of;
+    return () => { if (cardPictures === of) cardPictures = null; };
+};
 
 // ---- The page gliding to a new strength, size or spacing ----------------------
 //
@@ -397,7 +406,7 @@ const paintPatternFrame = () => {
     const root = document.documentElement;
     if (id === 'photo') {
         // Only Strength glides a photo: the page colour over it, and the veils.
-        const veils = photoVeils(lastPaint.theme, lastPaint.tint, shown.strength.value, photo, photoInk());
+        const veils = photoVeils(lastPaint.theme, lastPaint.tint, shown.strength.value, photo, photoInk.colour);
         root.style.setProperty('--page-photo-hide', String(photoHide(shown.strength.value)));
         root.style.setProperty('--page-veil-narrow', String(veils.narrow));
         root.style.setProperty('--page-veil-lane', String(veils.lane));
@@ -412,6 +421,18 @@ const paintPatternFrame = () => {
     if (id !== 'custom') root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
     root.style.setProperty('--page-veil-narrow', String(f.narrow));
     root.style.setProperty('--page-veil-lane', String(f.lane));
+};
+
+/** The picture behind the page in a mode and tint, as CSS, or null for none.
+ *  Your photo is one the server draws, named by its address, in `ink`. Higher
+ *  contrast draws none. */
+const pagePicture = (mode: Theme, tint: string, ink: PatternColour, draft = false): string | null => {
+    if (contrastMore) return null;
+    const { id, strength, size, spacing, colour, custom, photo } = pagePatternPref;
+    const rootPx = Number.parseFloat(document.documentElement.style.fontSize) || BASE_ROOT_PX;
+    if (id !== 'photo') return pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx, custom);
+    const url = pagePhotoUrl(photo, mode, tint, ink, pagePhotoWidth(), draft);
+    return url ? `url("${url}")` : null;
 };
 
 /**
@@ -440,20 +461,13 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     // Higher contrast draws no pattern, and caches none, so the boot script
     // (which runs before the contrast is known) never paints one either.
     // Your photo is a picture the server draws, named by its address.
-    const photoWidth = pagePhotoWidth();
-    const imageFor = (mode: Theme) => {
-        if (contrastMore) return null;
-        if (id !== 'photo') return pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx, custom);
-        const url = pagePhotoUrl(photo, mode, tint, photoInk(), photoWidth);
-        return url ? `url("${url}")` : null;
-    };
-    const image = imageFor(theme);
+    const image = pagePicture(theme, tint, photoInk.colour, photoInk.draft);
     // Your design's veils read past each of its marks' colours.
     const drawn = id === 'custom' ? custom : undefined;
     // A canvas with no room beside its column (a phone) shows the drawing
     // behind the text under this veil (`.page-canvas` in index.css).
     const veilsFor = (mode: Theme) => (id === 'photo'
-        ? photoVeils(mode, tint, strength, photo, photoInk())
+        ? photoVeils(mode, tint, strength, photo, photoInk.colour)
         : { narrow: narrowVeil(mode, tint, strength, colour, drawn), lane: laneVeil(mode, tint, strength, colour, drawn) });
     const { narrow: veil, lane } = veilsFor(theme);
     const tileRem = patternTileRem(spacing, size);
@@ -486,8 +500,9 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     const other: Theme = theme === 'dark' ? 'light' : 'dark';
     const otherVeils = choice === 'system' ? veilsFor(other) : undefined;
     patchThemeCache({
-        pagePattern: image,
-        otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
+        // Never a draft: the next start asks for a picture that is kept.
+        pagePattern: photoInk.draft ? pagePicture(theme, tint, colour) : image,
+        otherPagePattern: choice === 'system' ? pagePicture(other, tint, colour) : undefined,
         pageVeilNarrow: veil,
         otherPageVeilNarrow: otherVeils?.narrow,
         pageVeilLane: lane,
@@ -562,14 +577,73 @@ const applyThemeToDom = (theme: Theme, tint: string, choice: ThemeChoice = theme
  * change (dark mode at sunset, high contrast switched on), for every choice
  * that follows the system.
  */
-const repaintA11y = (get: () => AppState) => {
+const repaintA11y = (get: () => AppState, atOnce = false) => {
     const { a11y, themeChoice, themeTint, accentColor } = get();
     applyA11yToDom(a11y);
     contrastMore = resolveContrast(a11y.contrast) === 'more';
+    if (!atOnce) { paintPage(get); return; }
+    dropRepaint();
     const mode = resolveTheme(themeChoice);
-    if (mode !== get().theme) useStore.setState({ theme: mode });
+    photoInk = { colour: pagePatternPref.colour, draft: false };
     applyThemeToDom(mode, themeTint, themeChoice);
     applyAccentVars(accentColor, mode, themeTint);
+    useStore.setState({ theme: mode, pageTint: themeTint, painted: { theme: mode, tint: themeTint, colour: pagePatternPref.colour, photo: pagePatternPref.photo } });
+};
+
+/**
+ * The page as the settings now say it: mode, tint, accent text and background,
+ * changed in one step once its picture is ready (`utils/pagePainter.ts`). The
+ * settings themselves (`themeChoice`, `themeTint`, `pagePattern`...) are set by
+ * the caller before, so the control pressed answers at once; `theme` and
+ * `pageTint`, what the page is IN, and `painted` change with the page.
+ */
+const paintPage = (get: () => AppState, dragging = false) => {
+    const { themeChoice, themeTint: tint } = get();
+    const mode = resolveTheme(themeChoice);
+    const pref = pagePatternPref;
+    const next: Painted = { theme: mode, tint, colour: pref.colour, photo: pref.photo };
+    const showCards = () => useStore.setState({ painted: next });
+    repaint({
+        page: pagePicture(mode, tint, pref.colour, dragging),
+        cards: dragging ? [] : cardPictures?.(next) ?? [],
+        quick: dragging,
+        paint: (cards) => {
+            // A step of a drag, painted after the background itself changed.
+            if (dragging && (pagePatternPref.id !== pref.id || pagePatternPref.photo !== pref.photo)) return;
+            photoInk = { colour: pref.colour, draft: dragging };
+            const recoloured = !lastPaint || lastPaint.theme !== mode || lastPaint.tint !== tint;
+            // Controls fade their own colours over 150 ms; inside the page's
+            // one step that is a second one, so they change with it.
+            if (recoloured) holdTransitions();
+            applyThemeToDom(mode, tint, themeChoice);
+            // What clears AA as accent TEXT depends on the page under it.
+            applyAccentVars(get().accentColor, mode, tint);
+            useStore.setState({ theme: mode, pageTint: tint, ...(cards && !dragging && { painted: next }) });
+        },
+        paintCards: showCards,
+    });
+};
+
+/** A colour or tint changed: a step of a drag, or a choice of its own. */
+const paintColour = (get: () => AppState) => {
+    const now = Date.now();
+    const dragging = now - lastColourChangeAt < DRAG_REST_MS;
+    lastColourChangeAt = now;
+    clearTimeout(dragRestTimer);
+    if (dragging) dragRestTimer = setTimeout(() => paintPage(get), DRAG_REST_MS);
+    paintPage(get, dragging);
+};
+
+let heldTransitions = 0;
+const holdTransitions = () => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    const root = document.documentElement;
+    root.setAttribute('data-recolouring', '');
+    cancelAnimationFrame(heldTransitions);
+    // Two frames: the new colours are computed in the first.
+    heldTransitions = requestAnimationFrame(() => {
+        heldTransitions = requestAnimationFrame(() => root.removeAttribute('data-recolouring'));
+    });
 };
 let stopSystemWatch: (() => void) | null = null;
 
@@ -945,6 +1019,9 @@ interface AppState {
     /** The colour every surface is tinted toward. `#ffffff` is no tint at all —
      *  see `src/utils/themeRamp.ts`. */
     themeTint: string;
+    /** The tint the page is painted in now. What reads its colours back from
+     *  the page (visuals, the atlas) follows this and `theme`, never the setting. */
+    pageTint: string;
     accentColor: string;
     /** Which cut of the mark, on what colour, how round. See `utils/appIcon.ts`. */
     appIcon: AppIcon;
@@ -958,9 +1035,9 @@ interface AppState {
     patternCustom: CustomDesign;
     /** Your photo (pattern `photo`) and its look: kept while another pattern is chosen. */
     patternPhoto: PagePhoto;
-    /** While a colour is dragged, the colour Your photo stays drawn in; null at
-     *  rest, when it is drawn in `patternColour`. See PHOTO_INK_REST_MS. */
-    photoInkHeld: PatternColour | null;
+    /** What the page is painted in now. The settings above change at once; this
+     *  follows with the page itself, when its picture is ready. */
+    painted: Painted;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -1588,6 +1665,7 @@ export const useStore = create<AppState>((set, get) => ({
     themeChoice: initialThemeChoice(),
     a11y: cachedA11yPrefs(),
     themeTint: initialThemeTint(),
+    pageTint: initialThemeTint(),
     accentColor: DEFAULT_ACCENT_COLOR,
     appIcon: DEFAULT_APP_ICON,
     pagePattern: pagePatternPref.id,
@@ -1597,7 +1675,7 @@ export const useStore = create<AppState>((set, get) => ({
     patternColour: pagePatternPref.colour,
     patternCustom: pagePatternPref.custom,
     patternPhoto: pagePatternPref.photo,
-    photoInkHeld: null,
+    painted: { theme: initialTheme(), tint: initialThemeTint(), colour: pagePatternPref.colour, photo: pagePatternPref.photo },
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
@@ -1850,11 +1928,8 @@ export const useStore = create<AppState>((set, get) => ({
     setTheme: async (choice) => {
         const before = get().themeChoice;
         const paint = (value: ThemeChoice) => {
-            const mode = resolveTheme(value);
-            set({ theme: mode, themeChoice: value });
-            applyThemeToDom(mode, get().themeTint, value);
-            // Accent text brightness depends on the light/dark axis, so re-apply it.
-            applyAccentVars(get().accentColor, mode, get().themeTint);
+            set({ themeChoice: value });
+            paintPage(get);
         };
         paint(choice);
         await saveSetting(get, 'theme', choice, before, choice, paint);
@@ -1876,11 +1951,7 @@ export const useStore = create<AppState>((set, get) => ({
         const before = get().themeTint;
         const paint = (value: string) => {
             set({ themeTint: value });
-            applyThemeToDom(get().theme, value, get().themeChoice);
-            // The page the accent's TEXT is read on just changed, so what clears AA
-            // on it did too. Without this the link colour stayed whatever the last
-            // tint asked for until a reload.
-            applyAccentVars(get().accentColor, get().theme, value);
+            paintColour(get);
         };
         paint(hex);
         await saveSetting(get, 'theme_tint', hex, before, hex, paint);
@@ -1974,7 +2045,7 @@ export const useStore = create<AppState>((set, get) => ({
         const before = get().accentColor;
         const paint = (value: string) => {
             set({ accentColor: value });
-            applyAccentVars(value, get().theme, get().themeTint);
+            applyAccentVars(value, get().theme, get().pageTint);
         };
         paint(hex);
         await saveSetting(get, 'accent_color', hex, before, hex, paint);
@@ -2005,7 +2076,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (value: number) => {
             set({ uiScale: value });
             applyUiScale(value);
-            if (pagePatternPref.colour.mode === 'gradient') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            if (pagePatternPref.colour.mode === 'gradient') paintPage(get);
         };
         paint(pct);
         await saveSetting(get, 'ui_scale', String(pct), before, pct, paint);
@@ -2017,7 +2088,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PagePatternId) => {
             set({ pagePattern: next });
             pagePatternPref = { ...pagePatternPref, id: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            paintPage(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern', value, before, value, paint);
@@ -2031,7 +2102,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: number, to: number = next) => {
             set({ patternStrength: next });
             pagePatternPref = { ...pagePatternPref, strength: next };
-            glidePattern('strength', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('strength', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(strength) ? strength : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2047,7 +2118,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PatternSize, to: number = next) => {
             set({ patternSize: next });
             pagePatternPref = { ...pagePatternPref, size: next };
-            glidePattern('size', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('size', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(size) ? size : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2064,7 +2135,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PatternSpacing, to: number = next) => {
             set({ patternSpacing: next });
             pagePatternPref = { ...pagePatternPref, spacing: next };
-            glidePattern('spacing', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('spacing', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(spacing) ? spacing : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2076,23 +2147,9 @@ export const useStore = create<AppState>((set, get) => ({
         const value = clampPatternColour(colour);
         const before = get().patternColour;
         const paint = (next: PatternColour) => {
-            // A change within PHOTO_INK_REST_MS of the last holds Your photo
-            // in the colour it is drawn in, until the colour rests.
-            const now = Date.now();
-            const drawn = photoInk();
-            clearTimeout(photoInkTimer);
-            photoInkHeld = now - lastColourChangeAt < PHOTO_INK_REST_MS ? drawn : null;
-            lastColourChangeAt = now;
-            if (photoInkHeld) {
-                photoInkTimer = setTimeout(() => {
-                    photoInkHeld = null;
-                    set({ photoInkHeld: null });
-                    applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
-                }, PHOTO_INK_REST_MS);
-            }
-            set({ patternColour: next, photoInkHeld });
+            set({ patternColour: next });
             pagePatternPref = { ...pagePatternPref, colour: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            paintColour(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern_colour', JSON.stringify(value), before, value, paint);
@@ -2104,7 +2161,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: CustomDesign) => {
             set({ patternCustom: next });
             pagePatternPref = { ...pagePatternPref, custom: next };
-            if (pagePatternPref.id === 'custom') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            if (pagePatternPref.id === 'custom') applyPagePatternToDom(get().theme, get().pageTint, get().themeChoice);
             else patchThemeCache({ pagePatternCustom: storedCustomDesign(next) });
         };
         paint(value);
@@ -2119,8 +2176,9 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PagePhoto) => {
             set({ patternPhoto: next });
             pagePatternPref = { ...pagePatternPref, photo: next };
-            if (pagePatternPref.id === 'photo') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
-            else patchThemeCache({ pagePhoto: storedPagePhoto(next) });
+            if (pagePatternPref.id !== 'photo') patchThemeCache({ pagePhoto: storedPagePhoto(next) });
+            // Not behind the page, the photo still shows on its card.
+            paintPage(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern_photo', storedPagePhoto(value), before, value, paint);
@@ -2328,7 +2386,7 @@ export const useStore = create<AppState>((set, get) => ({
             setSingleKeyShortcuts(keyShortcuts);
             const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
             patchThemeCache({ phoneNavIconsOnly });
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ theme, themeChoice, a11y, themeTint, pageTint: themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
@@ -2342,7 +2400,7 @@ export const useStore = create<AppState>((set, get) => ({
             // The interface size first: a gradient pattern is drawn in pixels
             // from the root font size, so it has to see the loaded one.
             applyUiScale(uiScale);
-            repaintA11y(get);
+            repaintA11y(get, true);
             if (!stopSystemWatch) stopSystemWatch = watchSystemPreferences(() => repaintA11y(get));
             applyIcon(appIcon);
             // The server's choice wins over this device's cache — a language picked

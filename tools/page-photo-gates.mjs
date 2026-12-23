@@ -575,6 +575,7 @@ try {
     hugePng.writeUInt32BE(20000, 20);
     const huge = await upload(hugePng, 'huge.png');
     ok('upload · a picture too large to open is refused by its header', huge.status === 413 && huge.body?.reason === 'too_big', JSON.stringify(huge));
+    const pictureType = (b) => (b.subarray(8, 12).toString('latin1') === 'WEBP' ? 'image/webp' : b[0] === 0xff && b[1] === 0xd8 ? 'image/jpeg' : '');
     const looks = {};
     const cardBytes = {};
     for (const look of SERVER_LOOKS) {
@@ -582,10 +583,10 @@ try {
         const res = await fetch(`${base}/api/page-photo/${id}/${look}?w=320${q}`);
         const bytes = Buffer.from(await res.arrayBuffer());
         cardBytes[look] = bytes;
-        looks[look] = { status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), sniff: res.headers.get('x-content-type-options'), webp: bytes.subarray(8, 12).toString('latin1') };
+        looks[look] = { status: res.status, type: res.headers.get('content-type'), cache: res.headers.get('cache-control'), sniff: res.headers.get('x-content-type-options'), drawn: pictureType(bytes) };
     }
-    const badLooks = Object.entries(looks).filter(([, r]) => r.status !== 200 || r.type !== 'image/webp' || r.webp !== 'WEBP' || r.sniff !== 'nosniff' || !/private/.test(r.cache ?? '') || !/immutable/.test(r.cache ?? ''));
-    ok('render · every look is served as a WebP the browser keeps privately for good', badLooks.length === 0, JSON.stringify(badLooks));
+    const badLooks = Object.entries(looks).filter(([, r]) => r.status !== 200 || !r.drawn || r.type !== r.drawn || r.sniff !== 'nosniff' || !/private/.test(r.cache ?? '') || !/immutable/.test(r.cache ?? ''));
+    ok('render · every look is served as the picture it is, kept privately for good by the browser', badLooks.length === 0, JSON.stringify(badLooks));
     // A card is the page's drawing made small: lines found at a card's own
     // size are under a pixel wide, and the card came back blank.
     const inkShare = async (bytes) => {
@@ -646,7 +647,7 @@ try {
             const q = SERVER_INK_LOOKS.includes(look) ? '&dark=0&page=f1f5f9&ink=336699' : '';
             const res = await fetch(`${base}/api/page-photo/${t.body.id}/${look}?w=1280${q}`);
             const bytes = Buffer.from(await res.arrayBuffer());
-            if (res.status !== 200 || bytes.subarray(8, 12).toString('latin1') !== 'WEBP') thinBad.push(`${w}x${h} ${look} ${res.status}`);
+            if (res.status !== 200 || !pictureType(bytes)) thinBad.push(`${w}x${h} ${look} ${res.status}`);
         }
     }
     ok('upload · a photo a pixel tall or wide is kept and every look is drawn', thinBad.length === 0, thinBad.join('; '));
@@ -668,6 +669,26 @@ try {
     await (await fetch(`${base}/api/page-photo/${id}/tinted?w=320&dark=1&page=0f172a&ink=336699`)).arrayBuffer();
     await (await fetch(`${base}/api/page-photo/${id}/tinted?w=320&dark=0&page=f1f5f9&ink=993366`)).arrayBuffer();
     ok('render · each mode and each colour is a drawing of its own', renders().length === SERVER_LOOKS.length + 2, `${renders().length} renders`);
+    // The worker keeps where the ink goes and paints it again in the next
+    // colour: a second colour must be the drawing a fresh start makes of it.
+    {
+        const photoImg = await loadImage(readFileSync(join(photoDir, `${id}.webp`)));
+        const wrong = [];
+        for (const look of SERVER_INK_LOOKS) for (const dark of [true, false]) {
+            const ask = `${base}/api/page-photo/${id}/${look}?w=320&dark=${dark ? 1 : 0}&page=203040&ink=`;
+            await (await fetch(`${ask}aa5511`)).arrayBuffer();
+            const again = Buffer.from(await (await fetch(`${ask}11cc88`)).arrayBuffer());
+            const fresh = Buffer.from(await drawLook(photoImg, { look, width: 320, dark, inks: ['#11cc88'], page: '#203040' }));
+            if (!again.equals(fresh)) wrong.push(`${look} ${dark ? 'dark' : 'light'}`);
+        }
+        ok('render · another colour of a look is the same drawing as one made fresh', wrong.length === 0, wrong.join(', '));
+        const kept = () => readdirSync(join(photoDir, 'renders')).length;
+        const before = kept();
+        const draft = await fetch(`${base}/api/page-photo/${id}/lines?w=1280&dark=0&page=f1f5f9&ink=123456&draft=1`);
+        const draftBytes = Buffer.from(await draft.arrayBuffer());
+        ok('render · a draft for a colour being dragged is drawn and not kept', draft.status === 200 && !!pictureType(draftBytes) && kept() === before
+            && !/immutable/.test(draft.headers.get('cache-control') ?? ''), `${draft.status}, ${kept() - before} kept`);
+    }
     const nameIt = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
     nameIt.run('page_pattern_photo', JSON.stringify({ id, look: 'original' }));
     const delNamed = await fetch(`${base}/api/page-photo/${id}`, { method: 'DELETE' });
@@ -730,7 +751,7 @@ try {
     const filler = Array.from({ length: RENDER_KEEP + 2 }, (_, i) => join(photoDir, 'renders', `${c.id}-old-${i}-v${LOOKS_VERSION}.webp`));
     for (const f of filler) { writeFileSync(f, 'x'); utimesSync(f, old, old); }
     const newest = await renderFile(renderRequest({ id: c.id, look: 'original', w: '320' }));
-    const left = readdirSync(join(photoDir, 'renders')).filter((n) => n.endsWith('.webp'));
+    const left = readdirSync(join(photoDir, 'renders')).filter((n) => /\.(webp|jpg)$/.test(n));
     ok('render · the most recently used drawings are kept, RENDER_KEEP of them', left.length === RENDER_KEEP && !!newest && existsSync(newest), `${left.length} kept`);
     await removePhoto(c.id);
 } finally {
@@ -777,15 +798,39 @@ console.log('\n7. the settings card');
     ok('card · Remove keeps the photo when No pattern could not be saved',
         /await setPagePattern\('none'\);\s*(\/\/[^\n]*\n\s*)*if \(useStore\.getState\(\)\.pagePattern !== 'none'\) \{ focusChosen\.current = false; return; \}\s*await setPatternPhoto\(\{ id: '', look: photo\.look \}\);/.test(PB),
         'the photo is cleared and deleted with the photo card still chosen');
-    // Each step of a colour dragged through the picker asked the server for
-    // three drawings of a fifth of a second each, queued one behind another.
+    // Changed at once, the page stood blank until its picture was drawn, and
+    // the cards came in after it.
     const STORE = read('src/store.ts');
-    ok('store · a colour dragged is drawn into the photo when it rests, on the page and its cards alike',
-        /pagePhotoUrl\(photo, mode, tint, photoInk\(\), photoWidth\)/.test(STORE)
-        && (STORE.match(/photoVeils\([^)]*photoInk\(\)\)/g) ?? []).length === 2
-        && /photoInkHeld = now - lastColourChangeAt < PHOTO_INK_REST_MS \? drawn : null;/.test(STORE)
-        && /useStore\(s => s\.photoInkHeld\) \?\? colour/.test(PB) && /pagePhotoUrl\(\{ \.\.\.photo, look \}, theme, tint, photoInk, PHOTO_CARD_WIDTH\)/.test(PB),
-        'the photo is drawn in each colour a drag passes');
+    // A picture here arrives when the test says so.
+    const asked = new Map();
+    globalThis.Image = class { decode() { return new Promise((r) => asked.set(this.src, r)); } };
+    const painter = await bundleTs('src/utils/pagePainter.ts', scratch, { what: 'the page changing in one step', needs: ['repaint'] });
+    if (painter) {
+        const log = [];
+        const step = (name, page, cards = [`url("${name}-card")`], quick = true) => painter.repaint({ page: page && `url("${page}")`, cards, quick, paint: (all) => log.push(`${name}${all ? '+cards' : ''}`), paintCards: () => log.push(`${name} cards`) });
+        const settle = () => new Promise((r) => setTimeout(r, 20));
+        step('first', 'a');
+        await settle();
+        const waited = log.length === 0;
+        step('second', 'b');
+        step('third', 'c');
+        for (const src of ['first-card', 'a', 'b', 'second-card', 'third-card', 'c']) { asked.get(src)?.(); await settle(); }
+        ok('page · a change waits for its picture, the newest one wins, and the cards come with it', waited && log.at(-1)?.startsWith('third') && log.join().includes('third+cards') && !log.some((l) => l.startsWith('second')), JSON.stringify(log));
+        log.length = 0;
+        step('plain', null, []);
+        await settle();
+        ok('page · a page with no picture to fetch changes at once', log[0]?.startsWith('plain') === true, JSON.stringify(log));
+        step('slow', 'never');
+        await settle();
+        log.length = 0;
+        step('none', null, [], false);
+        await settle();
+        ok('page · a choice made while a slow picture loads does not wait for it', log[0] === 'none+cards', JSON.stringify(log));
+    }
+    ok('store · theme, tint, pattern and colour all change the page through that one step',
+        ['setTheme', 'setPagePattern', 'setPatternPhoto'].every((f) => new RegExp(`\\n    ${f}: async[\\s\\S]{0,900}?paintPage\\(get\\);`).test(STORE))
+        && ['setThemeTint', 'setPatternColour'].every((f) => new RegExp(`\\n    ${f}: async[\\s\\S]{0,900}?paintColour\\(get\\);`).test(STORE)),
+        'a setting changes the page before its picture is ready');
     ok('card · a photo is redrawn before it is sent, and the one it replaces removed only once the new one is saved',
         /prepareImage\(file, \{ maxEdge: 2560, always: true \}\)/.test(PB)
         && /if \(useStore\.getState\(\)\.patternPhoto\.id !== id\) return putBack\(back\);\s*if \(before\.id && before\.id !== id\) \{\s*void api\.removePagePhoto\(before\.id\)/.test(PB),

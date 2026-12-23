@@ -464,7 +464,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         'store': `import { useSyncExternalStore } from 'react';
             const g = globalThis;
             export const themeKeyOf = () => 'light';
-            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
+            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', pageTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
         'registry': `export const getVisualKind = (k) => k; export const loadRenderer = () => new Promise(() => { });`,
         'palette': `export const readVisualPalette = () => ({ accent: '#2563eb', accentFg: '#1d4ed8', dark: false, bg: '#fff', fg: '#000', muted: '#888', border: '#ddd' });`,
         'drill': `import { createElement } from 'react'; export const DrillLauncher = () => createElement('button', { type: 'button' }, 'drill');`,

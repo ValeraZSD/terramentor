@@ -1084,6 +1084,10 @@ export const api = {
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
 
+    /** The background section is open: the server gets this photo's looks ready
+     *  to be redrawn in any colour (server/pagePhotoWorker.js). */
+    warmPagePhoto: (id: string, dark: boolean) => apiFetch(`${BASE}/page-photo/${id}/warm?dark=${dark ? 1 : 0}`, { method: 'POST' }),
+
     /** Your photo behind the page (Settings → Appearance → Background), sent
      *  already redrawn (`prepareImage`). Resolves with the id the setting
      *  names it by; rejects with the server's reason in the interface language. */

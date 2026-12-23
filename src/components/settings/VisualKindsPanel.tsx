@@ -305,7 +305,7 @@ function readOff(raw: string | undefined): Set<Kind> {
  */
 function Sample({ kind, code, muted, reveal, large, room }: { kind: Kind; code: string; muted: boolean; reveal: number; large: boolean; room: number }) {
     const ref = useRef<HTMLDivElement>(null);
-    const theme = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const theme = useStore(s => themeKeyOf(s.theme, s.pageTint));
     const accentColor = useStore(s => s.accentColor);
     const [failed, setFailed] = useState(false);
     // Read by the sandbox's `load` handler, which outlives the render that
@@ -713,7 +713,7 @@ const NAMED_ATOMS_REM = 34;
 
 export default function VisualKindsPanel({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
-    const theme = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const theme = useStore(s => themeKeyOf(s.theme, s.pageTint));
     const accentColor = useStore(s => s.accentColor);
     // Rebuilt when the language changes — the words are INSIDE the pictures, so
     // a stale spec would leave four English labels in a Russian panel — and when
