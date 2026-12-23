@@ -8,6 +8,7 @@ import CardMedia from './CardMedia';
 import Checkbox from './Checkbox';
 import CardExtra from './CardExtra';
 import CardText from './CardText';
+import CoverFace from './covers/CoverFace';
 import { useStore } from '../store';
 import type { AnkiPreview, AnkiImportResult } from '../types';
 import { useTranslation } from 'react-i18next';
@@ -222,14 +223,18 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     // the same glance. Media flips WITH its side — the commit does the same
     // (a picture belongs to the side it was written on, not to a position), and
     // a preview that showed otherwise would be showing a different import.
-    const samples = (preview?.samples ?? []).map(s => (swap
+    // A covered picture has no sides to swap, and does not come without its picture.
+    const samples = (preview?.samples ?? []).filter(s => includeMedia || !s.covers).map(s => (swap && !s.covers
         ? { ...s, front: s.back, back: s.front, media: { front: s.media.back, back: s.media.front } }
         : s));
     // Clamped rather than trusted: a second deck can have fewer samples than
     // the one before it, and an out-of-range index would render nothing at all
     // where the whole point of this screen is that something is visible.
     const shown = samples.length ? Math.min(sample, samples.length - 1) : 0;
-    const mediaCount = stats?.mediaFiles ?? 0;
+    const coverCards = stats?.coverCards ?? 0;
+    const cardCount = (stats?.cards ?? 0) - (includeMedia ? 0 : coverCards);
+    // Nothing would be left to import: the pictures are not a choice then.
+    const mediaCount = stats && coverCards < stats.cards ? stats.mediaFiles ?? 0 : 0;
 
     return (
         <div className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm ${SHEET_OVERLAY}`}
@@ -337,7 +342,19 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                 )}
                             </div>
                             <div className="space-y-2">
-                                {samples.slice(shown, shown + 1).map((s, i) => (
+                                {samples.slice(shown, shown + 1).map((s, i) => (s.covers ? (
+                                    // Both sides at once, as for a card of words:
+                                    // beside each other where there is room.
+                                    <div key={i} data-testid="anki-sample"
+                                        className="grid grid-cols-[repeat(auto-fit,minmax(15rem,1fr))] gap-px overflow-hidden rounded-xl border border-line text-sm text-strong">
+                                        {[false, true].map(flipped => (
+                                            <div key={String(flipped)} className={`min-w-0 px-3 pt-2.5 pb-3 outline outline-1 outline-line ${flipped ? 'bg-sunken' : 'bg-surface'}`}>
+                                                <span className="mb-1.5 block text-xs font-semibold text-muted">{flipped ? t("Answer") : t("Question")}</span>
+                                                <CoverFace covers={s.covers!} picture={s.media.front[0]} heading={s.front} name={s.back} note={s.extra} flipped={flipped} size="feed" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                ) : (
                                     <div key={i} data-testid="anki-sample"
                                         className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden text-sm bg-white dark:bg-slate-800">
                                         {/* Both sides are LABELLED. The swap
@@ -369,13 +386,13 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                             {includeMedia && <CardMedia media={s.media.back} size="preview" className="mt-2" />}
                                         </div>
                                     </div>
-                                ))}
+                                )))}
                             </div>
                             {/* The swap control sits UNDER the card it changes,
                                 next to the question it answers — at the top of
                                 the block it was a setting to be configured
                                 before there was anything to judge it against. */}
-                            <div className="mt-2 flex items-center justify-between gap-3">
+                            {!samples[shown]?.covers && <div className="mt-2 flex items-center justify-between gap-3">
                                 <p className="text-sm text-slate-500 dark:text-slate-400">
                                     {t("Wrong way round?")}
                                 </p>
@@ -388,7 +405,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                 >
                                     {swap ? t("Swapped") : t("Swap front/back")}
                                 </Button>
-                            </div>
+                            </div>}
                         </div>
 
                         {/* What is coming — the deck tree becomes topics. */}
@@ -472,6 +489,9 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                     </span>
                                     {' '}
                                     {t("· {{bytes}} kept on this machine.", { bytes: formatBytes(stats.mediaBytes ?? 0) })}
+                                    {!includeMedia && coverCards > 0 && (
+                                        <span className="block">{t("{{value}} cards ask about a part of a picture and stay out without it.", { count: coverCards, value: num(coverCards) })}</span>
+                                    )}
                                 </OptionRow>
                             )}
                             <OptionRow
@@ -523,7 +543,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                             {t("Cancel")}
                         </Button>
                         <Button variant="primary" onClick={commit} busy={busy}>
-                            {busy ? t("Importing…") : t("Import {{n}} cards", { count: stats.cards, n: num(stats.cards) })}
+                            {busy ? t("Importing…") : t("Import {{n}} cards", { count: cardCount, n: num(cardCount) })}
                         </Button>
                         {/* Said BEFORE they commit, not after — that is what
                             makes pressing the button feel cheap. */}

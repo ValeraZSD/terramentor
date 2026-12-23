@@ -68,6 +68,26 @@ export function decodeTemplateConfig(blob) {
     return out;
 }
 
+/** One whole-number field of a protobuf message, or null when it holds none. */
+export function protobufNumber(blob, wanted) {
+    const buf = Buffer.isBuffer(blob) ? blob : Buffer.from(blob || []);
+    for (let pos = 0; pos < buf.length;) {
+        const tag = readVarint(buf, pos);
+        if (!tag) return null;
+        const field = Math.floor(tag.value / 8), wire = tag.value % 8;
+        pos = tag.pos;
+        if (wire === 0 || wire === 2) {
+            const v = readVarint(buf, pos);
+            if (!v) return null;
+            if (wire === 0 && field === wanted) return v.value;
+            pos = v.pos + (wire === 2 ? v.value : 0);
+        } else if (wire === 5) pos += 4;
+        else if (wire === 1) pos += 8;
+        else return null;
+    }
+    return null;
+}
+
 /**
  * Note type id → the card templates it defines, in ordinal order.
  *

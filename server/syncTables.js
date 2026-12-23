@@ -313,6 +313,9 @@ export function derivedUuid(parts) {
     return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20)}`;
 }
 
+/** The card of cover `n` has this uuid in every copy of the library, so two that made it have one card. */
+export const coverCardUuid = (set, n) => derivedUuid(['cover-card', set, n]);
+
 /**
  * Give every row of `table` that has no uuid a derived one.
  *

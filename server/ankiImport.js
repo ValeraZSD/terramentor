@@ -35,7 +35,10 @@ import db, { DB_PATH } from './database.js';
 import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
 import { ankiDates, MAX_DAYS } from './ankiDates.js';
-import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
+import { extractMedia, mediaReader, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
+import { finishCovers } from './ankiCoverImport.js';
+import { coverCardUuid } from './syncTables.js';
+import { coverMedia, coversColumn } from './pictureCovers.js';
 import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
@@ -120,8 +123,12 @@ async function loadCollectionDb(zip, workDir, limits) {
  * the learner commits to anything. The collection's rows are read in a child
  * process (`readCollectionIsolated`); `limits` ({ heapMb, timeoutMs }) narrows
  * its ceilings and is for gates only.
+ *
+ * Without media a card about a covered picture is left out and counted;
+ * `coverSizes` keeps it, its drawing read and its picture not stored: for a
+ * library that has the picture already (tools/anki-refresh-text.mjs).
  */
-export async function parseApkg(buffer, { importMedia = true, onProgress, limits } = {}) {
+export async function parseApkg(buffer, { importMedia = true, coverSizes = false, onProgress, limits } = {}) {
     const workDir = mkdtempSync(join(tmpdir(), 'anki-import-'));
     let stagingId = null;
     try {
@@ -141,7 +148,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         // (`notesToCards`, ankiNotes.js): nothing of the deck's text is parsed on
         // this thread.
         const {
-            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, noteCount, revlog, created,
+            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, pictures, noteCount, revlog, created,
         } = loaded.collection;
 
         // ---- media ----------------------------------------------------------
@@ -160,6 +167,13 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
                 }))));
             startStagingClock(stagingId);
         }
+
+        // Before the references are resolved: a card dropped here has none.
+        const covered = pictures.length ? await finishCovers({
+            cards: out, pictures, skipped, deckCounts, files: mediaFiles,
+            read: await mediaReader(zip),
+            mode: importMedia ? 'stored' : coverSizes ? 'sizes' : 'none',
+        }) : null;
 
         // Resolve every reference to a stored blob; drop (and count) the rest.
         let attached = 0, unresolved = 0;
@@ -184,6 +198,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
                 }
                 card.media[side] = kept;
             }
+            if (card.covers && card.media.front.length) card.media = coverMedia(card.media.front[0]);
         }
 
         // A side may be a picture with no words, never EMPTY: a media-only side
@@ -191,6 +206,8 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         // and counted like every other refusal.
         for (let i = out.length - 1; i >= 0; i--) {
             const c = out[i];
+            // A covered picture asks and answers by itself, with or without words.
+            if (c.covers) continue;
             const blank = (text, refs) => !text && refs.length === 0;
             if (blank(c.front, c.media.front) || blank(c.back, c.media.back)) {
                 skipped.push({ note: null, reason: SKIP_REASONS.MEDIA_ONLY });
@@ -226,6 +243,7 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
             }
         }
         if (loaded.empty) warnings.push('This collection appears to be empty.');
+        if (covered) warnings.push(...coverWarnings(covered));
 
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
@@ -255,18 +273,15 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
                 mediaUnresolved: unresolved,
                 mediaSkipped: mediaSkipped.length,
                 cardsWithMedia: withMediaCards,
+                // Cards that ask for a covered part, and the pictures they stand on.
+                coverCards: covered?.cards ?? 0,
+                coverPictures: covered?.pictures ?? 0,
                 links: allLinks.size,
                 cardsWithLinks,
-                // Stages per deck, from the SAME function commit cuts with, so the
-                // preview shows the consequence before the decision.
-                decks: [...deckCounts.entries()].map(([name, count]) => ({
-                    name,
-                    count,
-                    stages: planStages(out.filter(c => (c.deck || 'Imported') === name), { deckName: name }).length,
-                })).sort((a, b) => a.name.localeCompare(b.name)),
+                decks: decksOf(deckCounts, out),
                 noteTypes: [...typeCounts.entries()].map(([name, count]) => ({ name, count }))
                     .sort((a, b) => b.count - a.count),
-                skipReasons: skipped.reduce((acc, s) => { acc[s.reason] = (acc[s.reason] ?? 0) + 1; return acc; }, {}),
+                skipReasons: countReasons(skipped),
             },
             warnings,
         };
@@ -276,6 +291,43 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
     } finally {
         try { rmSync(workDir, { recursive: true, force: true }); } catch { }
     }
+}
+
+/** Stages per deck, from the SAME function commit cuts with, so the preview shows the consequence before the decision. */
+const decksOf = (deckCounts, cards) => [...deckCounts.entries()].map(([name, count]) => ({
+    name,
+    count,
+    stages: planStages(cards.filter(c => (c.deck || 'Imported') === name), { deckName: name }).length,
+})).sort((a, b) => a.name.localeCompare(b.name));
+
+const countReasons = (skipped) => skipped.reduce((acc, s) => { acc[s.reason] = (acc[s.reason] ?? 0) + 1; return acc; }, {});
+
+/** What the covered pictures of a deck held that no card here shows. */
+function coverWarnings({ labels, colours, comments, otherMedia, unread }) {
+    const of = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const out = [];
+    if (unread) out.push(`${of(unread, 'cover on a picture', 'covers on pictures')} could not be read and ${unread === 1 ? 'was' : 'were'} left out.`);
+    if (labels) out.push(`${of(labels, 'text label', 'text labels')} drawn on a picture ${labels === 1 ? 'was' : 'were'} left out.`);
+    if (colours) out.push(`The colour of ${of(colours, 'cover', 'covers')} was left out: covers have one colour here.`);
+    if (comments) out.push(`The private comments on ${of(comments, 'picture', 'pictures')} were left out.`);
+    if (otherMedia) out.push(`${of(otherMedia, 'other picture or clip', 'other pictures or clips')} beside a covered picture ${otherMedia === 1 ? 'was' : 'were'} left out.`);
+    return out;
+}
+
+/** The deck as it comes without its pictures: a card about a covered part of one stays out. */
+function withoutPictures(parsed) {
+    const cards = parsed.cards.filter(c => !c.covers);
+    if (cards.length === parsed.cards.length) return parsed;
+    const skipped = [...parsed.skipped, ...parsed.cards.filter(c => c.covers).map(c => ({ note: c.noteId, reason: SKIP_REASONS.COVER_UNSEEN }))];
+    const deckCounts = new Map();
+    for (const c of cards) deckCounts.set(c.deck || 'Imported', (deckCounts.get(c.deck || 'Imported') ?? 0) + 1);
+    return {
+        ...parsed, cards, skipped,
+        stats: {
+            ...parsed.stats, cards: cards.length, coverCards: 0, coverPictures: 0, mediaImages: 0, mediaSounds: 0,
+            decks: decksOf(deckCounts, cards), skipped: skipped.length, skipReasons: countReasons(skipped),
+        },
+    };
 }
 
 /**
@@ -293,6 +345,12 @@ export function buildPreview(parsed, { samples = 3 } = {}) {
         for (let i = 0; i < Math.min(samples, pool.length); i++) {
             picks.push(pool[Math.floor(((i + 0.5) * pool.length) / Math.min(samples, pool.length))]);
         }
+        // Both kinds are seen when the deck has both: a covered picture looks
+        // and is answered unlike a card of words.
+        for (const kind of [(c) => !!c.covers, (c) => !c.covers]) {
+            const first = pool.find(kind);
+            if (picks.length > 1 && first && !picks.some(kind)) picks[picks.length - 1] = first;
+        }
     }
     return {
         stats: parsed.stats,
@@ -304,6 +362,7 @@ export function buildPreview(parsed, { samples = 3 } = {}) {
             // Real media: the blobs are already stored, so samples render from
             // the same URL the imported card will use.
             media: c.media ?? { front: [], back: [] },
+            ...(c.covers ? { covers: c.covers } : {}),
         })),
         suggestedName: suggestProjectName(parsed),
     };
@@ -424,10 +483,11 @@ export function dropStaged(id) {
  * Never merged into an existing project: deleting the project cascades to every
  * node and card the import created, so undo is one delete.
  */
-export function commitImport(parsed, {
+export function commitImport(staged, {
     projectName, swapFrontBack = false, keepSchedule = true, color = '#3B82F6',
     includeMedia = true,
 } = {}) {
+    const parsed = includeMedia ? staged : withoutPictures(staged);
     const name = (projectName || suggestProjectName(parsed)).slice(0, 200);
 
     const insertProject = db.prepare(
@@ -438,9 +498,10 @@ export function commitImport(parsed, {
     );
     const insertCard = db.prepare(`
         INSERT INTO flashcards (node_id, front, back, extra, extra_front, difficulty, last_interval, ease_factor,
-                                review_count, lapses, next_review, last_reviewed, media, generated_by)
-        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
+                                review_count, lapses, next_review, last_reviewed, media, generated_by, covers, cover_set, uuid)
+        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
+    const uuidTaken = db.prepare('SELECT 1 FROM flashcards /* with deleted */ WHERE uuid = ?').pluck();
     const insertMedia = db.prepare(`
         INSERT OR IGNORE INTO media_files (project_id, hash, filename, mime, kind, size, description, described_by)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -563,13 +624,15 @@ export function commitImport(parsed, {
         for (const card of parsed.cards) {
             const nodeId = nodeOfCard.get(card);
             if (!nodeId) continue;
-            const front = swapFrontBack ? card.back : card.front;
-            const back = swapFrontBack ? card.front : card.back;
+            // A covered picture has no other side to ask from.
+            const swap = swapFrontBack && !card.covers;
+            const front = swap ? card.back : card.front;
+            const back = swap ? card.front : card.back;
             // Media belongs to its side, so a swap moves it too.
             const fm = includeMedia ? (card.media?.front ?? []) : [];
             const bm = includeMedia ? (card.media?.back ?? []) : [];
             const media = (fm.length || bm.length)
-                ? JSON.stringify(swapFrontBack ? { front: bm, back: fm } : { front: fm, back: bm })
+                ? JSON.stringify(swap ? { front: bm, back: fm } : { front: fm, back: bm })
                 : null;
 
             // Anki's SM-2 state goes into the columns src/utils/srs.ts migrates
@@ -581,10 +644,14 @@ export function commitImport(parsed, {
             // **A swap moves the question-side lines off the question**: reversed,
             // a sentence containing the word is the answer key. They join the
             // supporting lines instead.
-            const extraFront = swapFrontBack ? null : (card.extraFront || null);
-            const extra = swapFrontBack && card.extraFront
+            const extraFront = swap ? null : (card.extraFront || null);
+            const extra = swap && card.extraFront
                 ? [card.extra, card.extraFront].filter(Boolean).join('\n')
                 : (card.extra || null);
+            // The uuid the app gives this cover's card (syncTables.js). It is taken
+            // when the deck was imported before: then the row's own trigger names it.
+            let uuid = card.covers ? coverCardUuid(card.cover_set, card.covers.ask) : null;
+            if (uuid && uuidTaken.get(uuid)) uuid = null;
             const info = insertCard.run(
                 nodeId, front, back, extra, extraFront,
                 interval ?? 1,
@@ -597,6 +664,9 @@ export function commitImport(parsed, {
                 // A deck our own export tagged `ai-written::<model>` keeps that
                 // as the file's claim, as a course file's card does (courseFiles.js).
                 card.generated_by ? JSON.stringify({ model: card.generated_by, via: 'import' }) : null,
+                card.covers ? coversColumn(card.covers) : null,
+                card.covers ? card.cover_set : null,
+                uuid,
             );
             written++;
             if (s?.ankiCardId) idOfAnkiCard.set(s.ankiCardId, Number(info.lastInsertRowid));

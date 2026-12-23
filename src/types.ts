@@ -1475,11 +1475,16 @@ export interface AnkiSample {
     /** The real pictures and clips, already in the blob store — a sample card
      *  renders exactly what the imported card will. */
     media: { front: CardMediaRef[]; back: CardMediaRef[] };
+    /** The card asks for a covered part of its picture (server/pictureCovers.js). */
+    covers?: import('./utils/covers').CardCovers;
 }
 
 export interface AnkiStats {
     notes: number;
     cards: number;
+    /** Cards that ask for a covered part of a picture: without the pictures they stay out. */
+    coverCards?: number;
+    coverPictures?: number;
     skipped: number;
     withImages: number;
     withSounds: number;

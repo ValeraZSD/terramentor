@@ -15,7 +15,7 @@ import { softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
 import { cardEdited } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
-import { derivedUuid } from './syncTables.js';
+import { coverCardUuid } from './syncTables.js';
 import { LEAF_NODE } from './today.js';
 import { statusError } from './clientError.js';
 import { imageSize } from './imageHeader.js';
@@ -37,9 +37,6 @@ const PICTURE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/g
 
 const line = (raw, max) => (typeof raw === 'string' ? raw.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const block = (raw, max) => (typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
-
-/** The card of cover `n` has this uuid in every copy of the library, so two that made it have one card. */
-export const coverCardUuid = (set, n) => derivedUuid(['cover-card', set, n]);
 
 function topicFor(nodeId) {
     const node = stmt(`SELECT n.id, n.project_id, n.is_note, (${LEAF_NODE}) AS leaf FROM live_nodes n WHERE n.id = ?`).get(Number(nodeId));

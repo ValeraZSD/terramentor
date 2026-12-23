@@ -43,6 +43,46 @@ export function imageSize(buf) {
     return { width: null, height: null };
 }
 
+/** A JPEG's EXIF orientation, 1 to 8; 1 when it says none. */
+function jpegOrientation(buf) {
+    try {
+        for (let p = 2; p + 4 < buf.length && buf[p] === 0xff;) {
+            const marker = buf[p + 1];
+            if (marker === 0xff) { p++; continue; }
+            if (marker === 0xda || marker === 0xd9) break;
+            const len = buf.readUInt16BE(p + 2);
+            if (marker === 0xe1 && buf.slice(p + 4, p + 8).toString('latin1') === 'Exif') {
+                const t = p + 10, end = p + 2 + len;
+                const little = buf.slice(t, t + 2).toString('latin1') === 'II';
+                const u16 = (at) => (little ? buf.readUInt16LE(at) : buf.readUInt16BE(at));
+                const dir = t + (little ? buf.readUInt32LE(t + 4) : buf.readUInt32BE(t + 4));
+                for (let i = 0, n = u16(dir); i < n; i++) {
+                    const at = dir + 2 + i * 12;
+                    if (at + 12 > end) break;
+                    if (u16(at) === 0x0112) { const v = u16(at + 8); return v >= 1 && v <= 8 ? v : 1; }
+                }
+                return 1;
+            }
+            p += 2 + len;
+        }
+    } catch { /* a tag we cannot read is no turn */ }
+    return 1;
+}
+
+/**
+ * Width and height as a browser shows the picture: a photo stored on its side
+ * is stood up first. A place on a picture (server/pictureCovers.js) is a place
+ * on this one. Nulls for a kind whose header this module does not read.
+ */
+export function shownSize(buf) {
+    if (buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d && buf.readUInt32LE(14) >= 40) {
+        // A negative height is a picture stored from the top down.
+        return { width: Math.abs(buf.readInt32LE(18)), height: Math.abs(buf.readInt32LE(22)) };
+    }
+    const { width, height } = imageSize(buf);
+    return buf[0] === 0xff && jpegOrientation(buf) >= 5 ? { width: height, height: width } : { width, height };
+}
+
 /**
  * A still photo's header: `{ type, width, height, animated }` for a JPEG, a
  * PNG or a WebP, null for anything else. `animated` is an APNG (an `acTL`

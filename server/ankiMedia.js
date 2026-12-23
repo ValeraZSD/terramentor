@@ -24,6 +24,7 @@ import { readZipEntry } from './extract.js';
 import { keepFile } from './storageRoom.js';
 import { freeMediaFiles } from './vaultBlobs.js';
 import { sniffMediaType } from './fileKinds.js';
+import { shownSize } from './imageHeader.js';
 
 /**
  * One file bigger than this is skipped. Also the ceiling every media entry is
@@ -149,6 +150,22 @@ export function storeMediaBuffer(buf, { budgetUsed = 0 } = {}) {
 }
 
 /**
+ * One media file of the deck by its name, for a file that is read and not
+ * stored: `(name, cap) => bytes`, null when it is missing, too large or broken.
+ */
+export async function mediaReader(zip) {
+    const { map, format } = await readMediaIndex(zip);
+    return async (name, cap) => {
+        const zipName = map.get(name);
+        if (zipName === undefined || !zip.file(zipName)) return null;
+        try {
+            const buf = await readZipEntry(zip, zipName, { cap, what: 'This deck' });
+            return format === 'v3' ? zstdDecompressSync(buf, { maxOutputBytes: cap, what: `"${name}"` }) : buf;
+        } catch { return null; }
+    };
+}
+
+/**
  * Pull the media the notes reference (`wanted`) out of the zip into the
  * content-addressed store; returns what each filename became. Bytes go to disk
  * one file at a time and are not kept, so a large deck never sits in memory
@@ -189,7 +206,8 @@ export async function extractMedia(zip, wanted, { onProgress, onFile } = {}) {
         }
         if (stored.reason) { skipped.push({ name, reason: stored.reason }); continue; }
         bytes += stored.size;
-        const file = { ...stored, filename: name };
+        // The size a covered picture's shapes are placed on (ankiCoverImport.js).
+        const file = { ...stored, filename: name, ...(stored.kind === 'image' ? shownSize(buf) : {}) };
         files.set(name, file);
         onFile?.(file);
 

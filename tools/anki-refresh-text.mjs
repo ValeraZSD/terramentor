@@ -25,6 +25,12 @@
 // Matching is by the card's QUESTION, compared with markup stripped from both
 // sides, within the project. A question that is not unique in the deck (or not
 // unique in the project) is skipped rather than guessed at.
+//
+// A card about a covered part of a picture has no question in words. It is
+// matched by its picture's set and its cover's number, and gets the deck's
+// drawing, heading and note. What the learner called the part stays, and a
+// picture whose proportions changed is left alone: its covers would stand
+// somewhere else on the picture stored here.
 
 import { readFileSync } from 'node:fs';
 
@@ -45,6 +51,7 @@ if (!projectId || !deckPath) {
 
 const { default: db } = await import('../server/database.js');
 const { parseApkg } = await import('../server/ankiImport.js');
+const { coversColumn, parseCovers } = await import('../server/pictureCovers.js');
 
 /** The words, with our two card conventions removed — see src/utils/cardText.ts. */
 const bare = (s) => String(s ?? '')
@@ -58,7 +65,7 @@ const project = db.prepare('SELECT id, name FROM projects WHERE id = ?').get(pro
 if (!project) { console.error(`No project ${projectId}.`); process.exit(1); }
 
 const existing = db.prepare(`
-    SELECT f.id, f.front, f.back, f.extra, f.extra_front, f.media
+    SELECT f.id, f.front, f.back, f.extra, f.extra_front, f.media, f.covers, f.cover_set
     FROM flashcards f JOIN nodes n ON n.id = f.node_id
     WHERE n.project_id = ?
 `).all(projectId);
@@ -68,7 +75,7 @@ console.log(`Reading ${deckPath} …`);
 
 // Media is left alone entirely: the blobs are already stored and referenced, and
 // re-extracting them would write a second copy of a 100 MB deck to do nothing.
-const parsed = await parseApkg(readFileSync(deckPath), { importMedia: false });
+const parsed = await parseApkg(readFileSync(deckPath), { importMedia: false, coverSizes: true });
 console.log(`Deck parsed: ${parsed.cards.length} cards.`);
 
 // **The question is the front AND its question-side line.** A phrasebook
@@ -89,15 +96,16 @@ const index = (map, key, value) => {
 
 const byKey = new Map(), byFront = new Map();
 for (const card of parsed.cards) {
+    if (card.covers) continue;
     index(byKey, keyOf(card.front, card.extraFront ?? ''), card);
     index(byFront, keyOf(card.front, null), card);
 }
 
 const existingByKey = new Map();
-for (const row of existing) index(existingByKey, keyOf(row.front, row.extra_front), row);
+for (const row of existing) if (!row.cover_set) index(existingByKey, keyOf(row.front, row.extra_front), row);
 const lookup = (key) => key.includes('\u0000') ? byKey.get(key) : byFront.get(key);
 
-const update = db.prepare('UPDATE flashcards SET front = ?, back = ?, extra = ?, extra_front = ?, media = ? WHERE id = ?');
+const update = db.prepare('UPDATE flashcards SET front = ?, back = ?, extra = ?, extra_front = ?, media = ?, covers = ? WHERE id = ?');
 
 /** The stored media JSON with each clip's `at` taken from the fresh parse; the unchanged string when nothing moves. */
 function reanchorMedia(stored, refs) {
@@ -148,13 +156,41 @@ for (const [key, row] of existingByKey) {
     if (bare(next.back) !== bare(row.back)) {
         console.log(`  ! id ${row.id} answer would change: ${JSON.stringify(row.back)} -> ${JSON.stringify(next.back)}`);
     }
-    changes.push({ id: row.id, before: row, after: next });
+    changes.push({ id: row.id, before: row, after: { ...next, covers: row.covers } });
+}
+
+// ---- covered pictures -------------------------------------------------------
+
+const coverKey = (set, covers) => (set && covers ? `${set}:${covers.ask}` : '');
+const freshCovers = new Map(), storedCovers = new Map();
+for (const card of parsed.cards) index(freshCovers, coverKey(card.cover_set, card.covers), card);
+for (const row of existing) index(storedCovers, coverKey(row.cover_set, parseCovers(row.covers)), row);
+/** The deck's drawing with the names the learner gave its parts here. */
+const named = (shapes, old) => {
+    const names = new Map(old.filter(s => s.name).map(s => [s.n, s.name]));
+    return shapes.map((s) => {
+        const name = names.get(s.n);
+        names.delete(s.n);
+        return name ? { ...s, name } : s;
+    });
+};
+let otherPicture = 0;
+for (const [key, row] of storedCovers) {
+    const fresh = row && freshCovers.get(key);
+    if (row === null || fresh === null) { ambiguous++; continue; }
+    if (!fresh) { unmatched++; continue; }
+    const old = parseCovers(row.covers), now = fresh.covers;
+    if (old.w && old.h && now.w && now.h && Math.abs((old.w / old.h) / (now.w / now.h) - 1) > 0.01) { otherPicture++; continue; }
+    const covers = coversColumn({ ...now, shapes: named(now.shapes, old.shapes) });
+    if (covers === row.covers && fresh.front === row.front && (fresh.extra || '') === (row.extra || '')) { unchanged++; continue; }
+    changes.push({ id: row.id, before: row, after: { ...row, front: fresh.front, extra: fresh.extra || null, covers } });
 }
 
 console.log(`\nmatched & changed: ${changes.length}`);
 console.log(`already current:   ${unchanged}`);
 console.log(`not in the deck:   ${unmatched}`);
 console.log(`ambiguous (skipped): ${ambiguous}`);
+if (otherPicture) console.log(`other picture (skipped): ${otherPicture}`);
 
 const sample = changes.slice(0, limit || 3);
 for (const c of sample) {
@@ -162,6 +198,7 @@ for (const c of sample) {
     console.log(`  front: ${JSON.stringify(c.before.front)} -> ${JSON.stringify(c.after.front)}`);
     console.log(`  extra: ${JSON.stringify(c.before.extra)}`);
     console.log(`      -> ${JSON.stringify(c.after.extra)}`);
+    if (c.before.covers !== c.after.covers) console.log('  covers: moved');
     console.log(`  question-side: ${JSON.stringify(c.before.extra_front)} -> ${JSON.stringify(c.after.extra_front)}`);
 }
 
@@ -171,7 +208,7 @@ if (!write) {
 }
 
 const run = db.transaction(() => {
-    for (const c of changes) update.run(c.after.front, c.after.back, c.after.extra, c.after.extra_front || null, c.after.media ?? null, c.id);
+    for (const c of changes) update.run(c.after.front, c.after.back, c.after.extra, c.after.extra_front || null, c.after.media ?? null, c.after.covers ?? null, c.id);
 });
 run();
 console.log(`\nWrote ${changes.length} cards. Scheduling, mastery and the media files were not touched.`);
