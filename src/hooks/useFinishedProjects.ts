@@ -14,16 +14,15 @@ import { useStore } from '../store';
  * One at a time, and each one asked about ONCE. Taking only the first
  * candidate would be wrong: a finished project that is dismissed but left
  * in Active stays first in that list forever, so a second project
- * finishing behind it would never get its screen at all. The key carries the
- * progress with the id, so a project that drops below 100% and climbs back
- * is a new question rather than one already answered.
+ * finishing behind it would never get its screen at all. A project that drops
+ * below 100% is forgotten here, so finishing it again is a new question.
  */
 export function useFinishedProjects(): void {
     const projects = useStore(s => s.projects);
-    const askedAbout = useRef(new Set<string>());
+    const askedAbout = useRef(new Set<number>());
     const candidates = projects
         .filter(p => (p.status ?? 'active') === 'active' && (p.progress_fraction ?? 0) >= 0.999)
-        .map(p => `${p.id}:${Math.round((p.progress_fraction ?? 0) * 1000)}`);
+        .map(p => p.id);
     const candidateKey = candidates.join(',');
     const completionOpen = useStore(s => s.completion != null);
     const completionPending = useStore(s => s.completionPending);
@@ -44,13 +43,14 @@ export function useFinishedProjects(): void {
     };
 
     useEffect(() => {
+        for (const p of projects) if ((p.progress_fraction ?? 0) < 0.999) askedAbout.current.delete(p.id);
         // Asking while one is on screen, put off or on its way would waste the
         // answer; the effect runs again when that is over, and picks up the next.
         if (completionOpen || completionPending != null || asking.current) return;
-        const next = candidates.find(key => !askedAbout.current.has(key));
-        if (!next) return;
+        const next = candidates.find(id => !askedAbout.current.has(id));
+        if (next == null) return;
         askedAbout.current.add(next);
-        ask(Number(next.split(':')[0]));
+        ask(next);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [candidateKey, completionOpen, completionPending, turn]);
 

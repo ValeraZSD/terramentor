@@ -1818,6 +1818,11 @@ export const useStore = create<AppState>((set, get) => ({
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
             if (data.project.status !== 'active') return;
+            // The answer takes a moment: a session can have begun or another
+            // ending can have opened since the question. Then it waits its turn.
+            const open = get().completion;
+            if (open?.project.id === projectId) return;
+            if (open || !canReloadNow()) { set({ completionPending: projectId }); return; }
             set({ completion: data });
         } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
     },

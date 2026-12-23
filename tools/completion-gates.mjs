@@ -664,6 +664,34 @@ section('the screen');
             eq('and the second follows when it is closed', shown(), 2);
             eq('never both asked at once', state.asked.join(','), '1,2');
         });
+        await run([project(1, 1)], [1], async ({ state, shown, set }) => {
+            await until(() => state.asked.length === 1);
+            await set([project(1, 0.6)]);
+            state.seen.delete(1); // the server forgets it too, once the work is open again
+            await set([project(1, 1)]);
+            await until(() => shown() === 1);
+            eq('a course opened up again and finished again is offered again', shown(), 1);
+        });
+        await run([], [], async ({ state, shown, close }) => {
+            let release = null;
+            await offer.act(async () => {
+                const answer = offer.useStore.getState().checkProjectCompletion(4);
+                release = offer.holdReload('gate'); // a session begins before the answer is in
+                await answer;
+            });
+            eq('an answer that arrives inside a session waits', shown(), null);
+            release();
+            await until(() => shown() === 4);
+            eq('and shows when the session is over', shown(), 4);
+            await offer.act(async () => {
+                offer.useStore.setState({ completion: null });
+                await Promise.all([offer.useStore.getState().checkProjectCompletion(5), offer.useStore.getState().checkProjectCompletion(6)]);
+            });
+            eq('two asked at the same moment: one opens', shown(), 5);
+            await close();
+            await until(() => shown() === 6);
+            eq('and the other follows it', shown(), 6);
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);
