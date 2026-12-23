@@ -583,6 +583,17 @@ export function profileInUse(profileDir, { platform = process.platform, fs = { r
     return alive(pid);
 }
 
+/** Wait, for `ms` at most, until no browser runs on the profile: one told to
+ *  close takes a moment to be gone. False when one still does. */
+export async function profileFree(profileDir, { ms = 5_000, inUse = profileInUse, now = Date.now, pause = () => new Promise((r) => setTimeout(r, 100)) } = {}) {
+    const until = now() + ms;
+    while (inUse(profileDir)) {
+        if (now() >= until) return false;
+        await pause();
+    }
+    return true;
+}
+
 /**
  * Before the launcher that serves the app opens its window: drop the
  * profile's saved pages unless its marker says a page of this build already

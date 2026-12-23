@@ -789,7 +789,8 @@ These are the edges of what the app can promise, and what to do at each one.
   window: a browser sends a site's cookies to every port of that site. The other is a program of
   another account that takes the app's own port while the app is away and its window is still
   open, as it is while an update restarts the app: the window goes on asking there. Either
-  receives the window's owner cookie, and the server accepts a copy of it for up to 30 days.
+  receives the window's owner cookie. The server accepts a copy of it for 30 days, and for longer
+  when the copy is used, since a cookie in use is renewed.
 
   With a password set, a copy of that cookie opens nothing: every request needs the password, the
   API key or a connected device, whichever account sends it. A signed-in window's session cookie

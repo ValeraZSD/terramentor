@@ -566,7 +566,7 @@ ok('desktop/lib.js has clearStaleWindowContent', typeof lib.clearStaleWindowCont
 // so nothing is cleared then; one opened in its place must not start from what
 // kept the first one silent.
 ok('a window opened in place of one that stayed silent starts from cleared pages too',
-    /closeWindows\(\);\s*clearSavedPages\(\);\s*openWindow\(/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')));
+    /closeWindows\(\);\s*await profileFree\(profileDir\);\s*clearSavedPages\(\);\s*openWindow\(/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')));
 ok('...and profileInUse', typeof lib.profileInUse === 'function');
 if (typeof lib.clearStaleWindowContent === 'function') {
     const STALE = ['Service Worker', 'Cache', 'Code Cache', 'GPUCache'];
@@ -636,6 +636,14 @@ if (typeof lib.profileInUse === 'function') {
     check('...EPERM too', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: err('EPERM') } }), true);
     check('...no lockfile: free', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: err('ENOENT') } }), false);
     check('...one removed: free', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: () => { } } }), false);
+    // A browser told to close is there for a moment longer.
+    const leaving = async (looks) => {
+        let clock = Date.UTC(2026, 0, 5, 9), n = 0;
+        const free = await lib.profileFree('/p', { ms: 5_000, inUse: () => ++n <= looks, now: () => clock, pause: async () => { clock += 100; } });
+        return [free, n];
+    };
+    check('a browser on its way out is waited for', await leaving(7), [true, 8]);
+    check('...and one that stays is not waited for without end', await leaving(Infinity), [false, 51]);
     const posix = (link, alive) => lib.profileInUse('/p', { platform: 'linux', hostname: 'box', fs: { readlinkSync: link }, alive });
     check('POSIX: a SingletonLock naming a live process here means in use', posix(() => 'box-4242', () => true), true);
     check('...a dead one: free', posix(() => 'box-4242', () => false), false);
@@ -656,14 +664,15 @@ if (typeof lib.profileInUse === 'function') {
     // the clearing must be done by then.
     const clears = at('clearSavedPages();');
     const opensThere = at('openWindow(address, running.status');
-    const opensOwn = at('openWindow(await windowAddress(ready.url');
+    // The last of each: the first is the window opened in place of a silent one.
+    const opensOwn = src.lastIndexOf('openWindow(await windowAddress(ready.url');
     const serverImport = at("import(pathToFileURL(join(appRoot, 'server', 'index.js'))");
     ok('...and clears the profile in the run that will serve the app, before its server listens',
         serverImport > 0 && clears > at('await settleStart(') && clears < serverImport);
     ok('...never from a launch that only opens a window on a running app',
         opensThere > 0 && clears > opensThere);
     ok('...and deletes what it set aside only after it opened its own window',
-        opensOwn > 0 && at('sweepAsidesSoon();') > opensOwn);
+        opensOwn > 0 && src.lastIndexOf('sweepAsidesSoon();') > opensOwn);
     // `--check` starts a server too, and leaves the profile alone: the
     // clearing sits inside the block that `checkOnly` skips.
     const block = at('if (!checkOnly) {');

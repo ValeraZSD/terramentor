@@ -20,6 +20,7 @@ import {
     LAST_LIBRARY, libraryFallbackNotice, userDataDir, relaunchCommand, launcherInstanceKey,
     whenStarted, START_LOCK, settleStart, markStartLockUp, releaseStartLock, writeLaunchPage,
     clearStaleWindowContent,
+    profileFree,
     removeAsides,
     openRequest, registerOpenFile, openFileUrl, installedBySetup, uninstallVersionUpdate, UNINSTALL_KEY,
     windowReadyCommand,
@@ -755,8 +756,9 @@ async function startedMidSwap() {
     let openedWindow = false;
     if (has(WINDOW_STAYS_FLAG)) {
         // The update was asked for in the app's own window, which is still up
-        // and loads this version itself. Exactly one window either way: one
-        // that says nothing is closed before a new one opens.
+        // and loads this version itself. One that says nothing is closed
+        // before a new one opens, unless another launch has opened one since:
+        // closing goes by profile and would take that one too.
         openedWindow = true;
         const until = Date.now() + WINDOW_STAYS_MS;
         const look = setInterval(async () => {
@@ -766,6 +768,7 @@ async function startedMidSwap() {
             if (seen) { console.log('A window is open on this version; no other is opened'); return; }
             console.log('The window the update was asked in did not come back; opening another');
             closeWindows();
+            await profileFree(profileDir);
             clearSavedPages();
             openWindow(await windowAddress(ready.url, ready.port), (await windowPreferences(ready.url)).windowMode);
             sweepAsidesSoon();
