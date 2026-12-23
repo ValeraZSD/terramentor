@@ -145,6 +145,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             {/* First: under the pitch and the server fold, it was missed. */}
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            {/* Before the first press: the server runs the app on the library, so it reads it (SECURITY.md). */}
+                            <p className="mt-1">{t("Whoever runs {{host}} can read the library you sync, including its files and what you wrote in About you.", { host: typedHost ?? defaultHost })}</p>
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")
