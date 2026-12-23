@@ -16,7 +16,8 @@
 //   * what stays: a file another course, topic, chat or staged source names; a
 //     file in Recently deleted (Restore brings the course back whole); a file
 //     the library saved before a sync replaced it names, until that copy is
-//     gone; a file an edit kept on this computer names; a file an import or a
+//     gone; a file an edit kept on this computer names, until it is dismissed, and
+//     after its Restore while its course is there; a file an import or a
 //     grading put there whose row comes later; a file still coming up or down;
 //   * a push that failed, or a round cut before its end, frees nothing; the
 //     next whole round does;
@@ -548,6 +549,70 @@ console.log('--- a version kept on this computer ---');
     await A.sync();
     check('...and goes once that version is dismissed', which(A, c.files), []);
 }
+
+// Restore waits while the computer's clock is wrong, and the rounds above ran it ahead of the site's.
+const ranTo = clock;
+clock = Date.now();
+console.log('--- a kept card with a picture is restored ---');
+{
+    const c = course(site, 'Restored card');
+    const { hash } = c.files.picture;
+    const at = new Date(clock).toISOString(), uuid = randomUUID();
+    const nid = siteDb.prepare('SELECT id FROM nodes WHERE project_id = ?').pluck().get(idOf(site, c.uuid));
+    siteDb.prepare('INSERT INTO flashcards (uuid, node_id, front, back, media, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(uuid, nid, 'What is this?', 'A cell', JSON.stringify({ front: [{ hash, kind: 'image' }] }), at);
+    await A.sync();
+    const card = () => A.db.prepare('SELECT front, media FROM flashcards WHERE uuid = ?').get(uuid);
+    const listed = () => A.driver.kept().filter(k => k.table === 'flashcards');
+    A.db.prepare("UPDATE flashcards SET front = 'My question' WHERE uuid = ?").run(uuid);
+    siteDb.prepare('DELETE FROM flashcards WHERE uuid = ?').run(uuid);
+    await A.sync();
+    await A.sync();
+    const [kept] = listed();
+    check('the removed card is kept, its picture stays', [listed().length, kept?.restore, card() ?? null, which(A, c.files)], [1, 'ready', null, ALL]);
+    check('Restore makes it again', A.driver.restoreKept(kept?.id, kept?.keptAt).ok, true);
+    await A.sync();
+    await A.sync();
+    const back = card();
+    check('...with its picture named, and no entry left', [back?.front, back?.media?.includes(hash), listed().length], ['My question', true, 0]);
+    check('...the picture is on both sides after the next rounds', [which(A, c.files), which(site, c.files)], [ALL, ALL]);
+    check('...and the site holds the card', siteDb.prepare('SELECT front FROM flashcards WHERE uuid = ?').pluck().get(uuid), 'My question');
+    forGood(site, c);
+    await A.sync();
+    check('its course removed for good: the computer frees its files', [listed().length, which(A, c.files)], [0, []]);
+}
+
+console.log('--- a kept text naming a file is restored over another ---');
+{
+    clock = Date.now();
+    const c = course(site, 'Replaced text');
+    const { hash } = c.files.picture;
+    await A.sync();
+    const nodeOf = (copy) => copy.db.prepare('SELECT uuid, notes FROM nodes WHERE project_id = ?').get(idOf(copy, c.uuid));
+    const { uuid } = nodeOf(site);
+    const write = (copy, notes, ms) => copy.db.prepare('UPDATE nodes SET notes = ?, updated_at = ? WHERE uuid = ?').run(notes, new Date(clock + ms).toISOString(), uuid);
+    write(A, `Mine: ![](/api/media/${hash})`, 1000);
+    write(site, 'Theirs', 2000);
+    await A.sync();
+    const listed = () => A.driver.kept().filter(k => k.table === 'nodes');
+    const [mine] = listed();
+    check('(the older text is kept)', [mine?.restore, nodeOf(A).notes], ['ready', 'Theirs']);
+    A.driver.restoreKept(mine?.id, mine?.keptAt);
+    const [theirs] = listed();
+    check('Restore: the text is back, the one it replaced is listed', [nodeOf(A).notes.includes(hash), listed().length, theirs?.reason], [true, 1, 'replaced']);
+    A.driver.restoreKept(theirs?.id, theirs?.keptAt);
+    await A.sync();
+    check('taken back: the text with the picture is the listed one, and the file stays', [nodeOf(A).notes, listed().length, which(A, c.files)], ['Theirs', 1, ALL]);
+    forGood(site, c);
+    await A.sync();
+    const left = listed();
+    check('its course removed for good: only the file that text names waits', [left.length, which(A, c.files)], [1, ['picture']]);
+    A.driver.forgetKept(left[0]?.id, left[0]?.keptAt);
+    await A.sync();
+    check('...until it is dismissed', which(A, c.files), []);
+}
+
+clock = ranTo;
 
 console.log('--- a freed file named again by a computer that was away ---');
 {
