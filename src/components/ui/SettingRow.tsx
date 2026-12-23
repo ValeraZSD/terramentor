@@ -100,6 +100,12 @@ const ROW_GAP = 16;
  *  narrow card the fraction binds, on a wide one the absolute does. */
 const NAME_MIN_FRACTION = 0.5;
 const NAME_MIN_REM = 12;
+/** A row with a `detail` paragraph reads it in the name's column, and a
+ *  paragraph needs more of a narrow card than a name does: in under half of a
+ *  phone's row it came out as "Paused until / Terramentor is / updated" over six lines
+ *  of text beside "Check for updates". On a wide card the 12rem floor binds
+ *  either way, so only narrow ones change. */
+const PROSE_MIN_FRACTION = 0.6;
 /** How much more room a `fill` row needs before its control comes back
  *  beside the name. Filling its line, a `block="narrow"` switch pads each
  *  segment 12px tighter than beside the name, so it measures up to 48px
@@ -128,7 +134,7 @@ const FILL_RETURN_REM = 3;
  * the one exception: it pads its segments tighter while it fills its line, so
  * a `fill` row needs `FILL_RETURN_REM` more room to come back beside the name.)
  */
-function useStacksWhenTight(enabled: boolean, fill = false) {
+function useStacksWhenTight(enabled: boolean, fill = false, prose = false) {
     const row = useRef<HTMLDivElement>(null);
     const control = useRef<HTMLDivElement>(null);
     const [stacked, setStacked] = useState(false);
@@ -141,7 +147,7 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
         // again the moment the tab is shown.
         if (!enabled || !rowEl || !controlEl || rowEl.clientWidth === 0) return;
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-        const floor = Math.min(rowEl.clientWidth * NAME_MIN_FRACTION, NAME_MIN_REM * rem);
+        const floor = Math.min(rowEl.clientWidth * (prose ? PROSE_MIN_FRACTION : NAME_MIN_FRACTION), NAME_MIN_REM * rem);
         // Read at `max-content`: a control stacked under the name is as wide
         // as the row, and that width would keep it stacked for good. The
         // width is put back before anything paints, so nothing moves.
@@ -152,7 +158,7 @@ function useStacksWhenTight(enabled: boolean, fill = false) {
         const forName = rowEl.clientWidth - natural - ROW_GAP;
         const back = fill ? FILL_RETURN_REM * rem : 0;
         setStacked(prev => forName < floor + (prev ? back : 0));
-    }, [enabled, fill]);
+    }, [enabled, fill, prose]);
 
     useLayoutEffect(() => {
         const rowEl = row.current;
@@ -201,7 +207,7 @@ export function SettingRow({ id, label, hint, detail, control, more, block = fal
     // <label for> naming nothing is a promise to a screen reader that the app
     // does not keep.
     const Name = htmlFor ? 'label' : 'span';
-    const { row, control: controlRef, stacked } = useStacksWhenTight(!block && !!control, fill);
+    const { row, control: controlRef, stacked } = useStacksWhenTight(!block && !!control, fill, !!detail);
     const hintId = useId();
     const name = (
         <Name

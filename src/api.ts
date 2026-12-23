@@ -15,7 +15,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
@@ -1164,6 +1164,25 @@ export const api = {
     // uses one any more", which would otherwise need the password gate removed
     // from the whole app.
     deleteApiKey: () => request<{ apiKey: null }>('/auth/apikey', { method: 'DELETE' }),
+
+    // Sync with an account (server/routes/sync.js, the desktop end). Every
+    // press acts on the computer; a phone reads the state.
+    getSyncState: () => request<SyncState>('/sync-client/state', { timeout: 8000 }),
+    /** Opens the person's browser at the account's connect page; `address` names a server of their own. */
+    syncConnect: (address?: string) =>
+        request<{ url: string; opened: boolean } | { refused: SyncBeginRefusal; status?: number }>('/sync-client/connect', { method: 'POST', body: JSON.stringify({ address: address || null }), timeout: 15000 }),
+    syncCancel: () => request<SyncState>('/sync-client/cancel', { method: 'POST' }),
+    syncChoose: (keep: 'computer' | 'account', question: number) => request<{ ok?: boolean; refused?: string }>('/sync-client/choose', { method: 'POST', body: JSON.stringify({ keep, question }) }),
+    syncNow: () => request<{ ok?: boolean; refused?: string }>('/sync-client/now', { method: 'POST' }),
+    syncFocus: () => request<{ ok: boolean }>('/sync-client/focus', { method: 'POST' }),
+    syncDisconnect: () => request<SyncState>('/sync-client/disconnect', { method: 'POST', timeout: 20000 }),
+    getSyncKept: () => request<{ kept: SyncKeptItem[] }>('/sync-client/kept'),
+    forgetSyncKept: (id: number) => request<{ ok: boolean }>(`/sync-client/kept/${id}`, { method: 'DELETE' }),
+    /** A server of the person's own (`/connect`): may a computer connect to this library. */
+    getSyncConnectInfo: () => request<{ available: boolean; owner?: boolean; name: string }>('/sync/connect/info'),
+    /** The owner pressed Connect: a one-time code for that computer, and where the browser takes it. */
+    syncConnectOffer: (ask: { return: string; state: string; challenge: string; name: string }) =>
+        request<{ redirect: string }>('/sync/connect/offer', { method: 'POST', body: JSON.stringify(ask) }),
 
     // Import/Export
     exportProject: (projectId: number, options: { includeNotes: boolean; includeResources: boolean; includeProgress: boolean }) => {

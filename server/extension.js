@@ -70,6 +70,11 @@
 //                             that runs many libraries on one machine caps
 //                             their children together with it. An error it
 //                             throws (or rejects with) refuses that run.
+//   syncFileRoom({ store, hash, size, device }, req)  asked before a
+//                             connected computer's file is taken in
+//                             (routes/sync.js): null takes it, 'over_plan'
+//                             holds it on that computer until there is room.
+//                             A deployment with a storage plan counts it here.
 //
 // A name that is not on this list, or a member of the wrong type, stops the
 // server from starting: a misspelt or mistyped hook would otherwise be a hook
@@ -98,7 +103,7 @@ const HOOK_TYPES = Object.freeze({
     startProblem: 'function', listenPath: 'string', stopOnSignals: 'boolean', quietStart: 'boolean',
     trustProxy: 'trust', requestGuard: 'function', authenticate: 'function', setupCode: 'function',
     settingRefusal: 'function', serverControls: 'boolean', modelChain: 'function', modelFetch: 'function',
-    rememberStrict: 'boolean', childSlot: 'function',
+    rememberStrict: 'boolean', childSlot: 'function', syncFileRoom: 'function',
 });
 export const EXTENSION_HOOKS = Object.freeze(Object.keys(HOOK_TYPES));
 

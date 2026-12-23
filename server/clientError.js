@@ -43,6 +43,7 @@
 //     collects it into en.json like the app's own k().
 
 import crypto from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { SPEND_LIMIT_RE } from './spendLimit.js';
 
 // A thrown value is typed `any` throughout: it is usually an Error carrying
@@ -68,6 +69,39 @@ const SLOT = /\{\{\s*(\w+)\s*\}\}/g;
 export function fillKey(key, params) {
     if (!params) return key;
     return String(key).replace(SLOT, (slot, name) => (params[name] == null ? slot : String(params[name])));
+}
+
+/**
+ * The language code a page the server writes itself is in: the app's
+ * `ui_language` setting, or the computer's locale for "auto"; its base only.
+ * @param {string | null | undefined} lang
+ */
+export function baseLanguage(lang) {
+    let code = String(lang || '').trim();
+    if (!code || code === 'auto') {
+        try { code = Intl.DateTimeFormat().resolvedOptions().locale; } catch { code = 'en'; }
+    }
+    const base = code.split(/[-_]/)[0].toLowerCase();
+    return /^[a-z]{2,3}$/.test(base) ? base : 'en';
+}
+
+/**
+ * `key` in `lang` from the app's own translations (src/locales), filled; English
+ * when there is none. For text the server shows itself, with no app to
+ * translate it: a page in the browser, an error a migration throws.
+ * @param {string | null | undefined} lang
+ * @param {string} key
+ * @param {KeyParams} [params]
+ */
+export function inLanguage(lang, key, params) {
+    const base = baseLanguage(lang);
+    if (base !== 'en') {
+        try {
+            const table = JSON.parse(readFileSync(new URL(`../src/locales/${base}.json`, import.meta.url), 'utf8'));
+            if (typeof table[key] === 'string' && table[key]) return fillKey(table[key], params);
+        } catch { /* no file for this language: English below */ }
+    }
+    return fillKey(key, params);
 }
 
 /**
