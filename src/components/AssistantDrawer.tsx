@@ -2319,7 +2319,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             {/* Resize grip. A hairline that widens its hit area beyond what it
                 paints, so it is grabbable without drawing a bar down the page.
                 Focusable and arrow-key operable, because a control that only a
-                drag can reach doesn't exist for a keyboard. */}
+                drag can reach doesn't exist for a keyboard. Over the atlas's
+                full-screen map (z-30), which ends at the edge the grip straddles. */}
             {docked && (
                 <div
                     onPointerDown={startResize}
@@ -2337,7 +2338,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     aria-label={tr("Resize the assistant")}
                     aria-valuenow={width}
                     title={tr("Drag to resize · double-click to reset")}
-                    className="absolute start-0 top-0 bottom-0 -ms-1 w-2 cursor-col-resize z-10 hover:bg-accent/30 active:bg-accent/50 focus-visible:bg-accent/50 focus:outline-none transition-colors"
+                    className="absolute start-0 top-0 bottom-0 -ms-1 w-2 cursor-col-resize z-[31] hover:bg-accent/30 active:bg-accent/50 focus-visible:bg-accent/50 focus:outline-none transition-colors"
                 />
             )}
 

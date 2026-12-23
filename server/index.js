@@ -6,6 +6,7 @@
 import './ownerOnlyUmask.js';
 import { closeDatabase, DB_PATH } from './database.js';
 import { stopWithin } from './shutdown.js';
+import { endLiveSession } from './routes/live.js';
 import { announceSetupCode, isAuthEnabled } from './auth.js';
 import { extension, loadExtension } from './extension.js';
 import { syncBuiltinProviders } from './searchProviders.js';
@@ -227,6 +228,7 @@ serverReady.catch((err) => {
  */
 export function shutdownProcess(reason = 'signal') {
     console.log(`[server] Shutting down (${reason})`);
+    endLiveSession('shutdown');
     stopWithin(server, { closeDatabase });
 }
 if (isDesktop() || hooks.stopOnSignals === true) {
