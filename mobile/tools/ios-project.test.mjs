@@ -166,6 +166,20 @@ test('the words, pictures and colours the code asks for are in its target', () =
     }
 });
 
+test('every plural form in a catalog holds its number, which Xcode asks for', () => {
+    const plurals = Object.entries(JSON.parse(read('Shared/Localizable.xcstrings')).strings).filter(([key]) => key.includes('%lld'));
+    assert.equal(plurals.length, 6);
+    for (const [key, { localizations }] of plurals) {
+        for (const [language, { variations }] of Object.entries(localizations)) {
+            for (const [many, { stringUnit }] of Object.entries(variations.plural)) {
+                assert.equal(stringUnit.value.split('%lld').length, 2, `${key}, ${language}, ${many}`);
+                // The words that stand under a number of their own: the app cuts at the line break.
+                if (key.includes('_unit ')) assert.match(stringUnit.value, /^%lld\n[^\n]+$/, `${key}, ${language}, ${many}`);
+            }
+        }
+    }
+});
+
 test('the property lists hold what the code and the phone read, in both builds', () => {
     const builds = ['Debug', 'Release'].map((build) => {
         const settings = {};

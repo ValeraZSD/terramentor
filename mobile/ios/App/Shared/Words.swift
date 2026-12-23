@@ -28,8 +28,11 @@ enum Words {
     static func cards(_ count: DueCount) -> String { String(localized: "due_count \(Int(count.cards))", locale: digits) }
 
     /// Under a number of its own.
-    static func topicsUnit(_ count: DueCount) -> String { String(localized: "topics_unit \(Int(count.topics))", locale: digits) }
-    static func cardsUnit(_ count: DueCount) -> String { String(localized: "cards_unit \(Int(count.cards))", locale: digits) }
+    static func topicsUnit(_ count: DueCount) -> String { below(String(localized: "topics_unit \(Int(count.topics))", locale: digits)) }
+    static func cardsUnit(_ count: DueCount) -> String { below(String(localized: "cards_unit \(Int(count.cards))", locale: digits)) }
+
+    /// The words alone: Xcode wants the number in every plural form, so these have it on a line above.
+    private static func below(_ text: String) -> String { text.split(separator: "\n").last.map(String.init) ?? text }
 
     /// In the digits the site prints, whatever the phone's language.
     static func number(_ count: Int64) -> String { String(count) }

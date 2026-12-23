@@ -39,6 +39,9 @@ const SHARED = {
 /** The same for the words that go with a number, which here is a part of the key. */
 const COUNTED = ['topics_today', 'due_count', 'topics_unit', 'cards_unit', 'topics_short', 'cards_short'];
 
+/** Xcode takes no plural form without its number, and these stand under a number of their own: `Words.swift` cuts it off at the line break. */
+const numbered = (name, text) => name.endsWith('_unit') ? `%lld\n${text}` : text.replaceAll('%s', '%lld');
+
 /** Words only the iPhone needs: a share sheet cannot open its app there, and the phone asks for a reason before the camera and before a picture is saved. */
 const OWN = {
     share_saved: {
@@ -156,7 +159,7 @@ function words() {
     }
     for (const name of COUNTED) {
         app[`${name} %lld`] = every(name, (l) => android[l].plurals[name] && {
-            variations: { plural: Object.fromEntries(Object.entries(android[l].plurals[name]).map(([many, text]) => [many, unit(text.replaceAll('%s', '%lld'))])) },
+            variations: { plural: Object.fromEntries(Object.entries(android[l].plurals[name]).map(([many, text]) => [many, unit(numbered(name, text))])) },
         });
     }
     return {

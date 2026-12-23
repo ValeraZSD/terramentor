@@ -423,37 +423,37 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقة للمراجعة"
+                  "value": "%lld\nبطاقة للمراجعة"
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقة للمراجعة"
+                  "value": "%lld\nبطاقة للمراجعة"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقتان للمراجعة"
+                  "value": "%lld\nبطاقتان للمراجعة"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقات للمراجعة"
+                  "value": "%lld\nبطاقات للمراجعة"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقة للمراجعة"
+                  "value": "%lld\nبطاقة للمراجعة"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "بطاقة للمراجعة"
+                  "value": "%lld\nبطاقة للمراجعة"
                 }
               }
             }
@@ -465,13 +465,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Karte zum Wiederholen"
+                  "value": "%lld\nKarte zum Wiederholen"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Karten zum Wiederholen"
+                  "value": "%lld\nKarten zum Wiederholen"
                 }
               }
             }
@@ -483,13 +483,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "card to review"
+                  "value": "%lld\ncard to review"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cards to review"
+                  "value": "%lld\ncards to review"
                 }
               }
             }
@@ -501,19 +501,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tarjeta por repasar"
+                  "value": "%lld\ntarjeta por repasar"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tarjetas por repasar"
+                  "value": "%lld\ntarjetas por repasar"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tarjetas por repasar"
+                  "value": "%lld\ntarjetas por repasar"
                 }
               }
             }
@@ -525,13 +525,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "کارت برای مرور"
+                  "value": "%lld\nکارت برای مرور"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "کارت برای مرور"
+                  "value": "%lld\nکارت برای مرور"
                 }
               }
             }
@@ -543,19 +543,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "carte à réviser"
+                  "value": "%lld\ncarte à réviser"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cartes à réviser"
+                  "value": "%lld\ncartes à réviser"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cartes à réviser"
+                  "value": "%lld\ncartes à réviser"
                 }
               }
             }
@@ -567,13 +567,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "दोहराने के लिए कार्ड"
+                  "value": "%lld\nदोहराने के लिए कार्ड"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "दोहराने के लिए कार्ड"
+                  "value": "%lld\nदोहराने के लिए कार्ड"
                 }
               }
             }
@@ -585,7 +585,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "kartu perlu diulang"
+                  "value": "%lld\nkartu perlu diulang"
                 }
               }
             }
@@ -597,19 +597,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "carta da ripassare"
+                  "value": "%lld\ncarta da ripassare"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "carte da ripassare"
+                  "value": "%lld\ncarte da ripassare"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "carte da ripassare"
+                  "value": "%lld\ncarte da ripassare"
                 }
               }
             }
@@ -621,7 +621,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "復習するカード"
+                  "value": "%lld\n復習するカード"
                 }
               }
             }
@@ -633,7 +633,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "복습할 카드"
+                  "value": "%lld\n복습할 카드"
                 }
               }
             }
@@ -645,13 +645,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "kaart te herhalen"
+                  "value": "%lld\nkaart te herhalen"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "kaarten te herhalen"
+                  "value": "%lld\nkaarten te herhalen"
                 }
               }
             }
@@ -663,25 +663,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "karta do powtórki"
+                  "value": "%lld\nkarta do powtórki"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "karty do powtórki"
+                  "value": "%lld\nkarty do powtórki"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "kart do powtórki"
+                  "value": "%lld\nkart do powtórki"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "kart do powtórki"
+                  "value": "%lld\nkart do powtórki"
                 }
               }
             }
@@ -693,19 +693,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cartão para rever"
+                  "value": "%lld\ncartão para rever"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cartões para rever"
+                  "value": "%lld\ncartões para rever"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "cartões para rever"
+                  "value": "%lld\ncartões para rever"
                 }
               }
             }
@@ -717,25 +717,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карточка к повторению"
+                  "value": "%lld\nкарточка к повторению"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карточки к повторению"
+                  "value": "%lld\nкарточки к повторению"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карточек к повторению"
+                  "value": "%lld\nкарточек к повторению"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карточек к повторению"
+                  "value": "%lld\nкарточек к повторению"
                 }
               }
             }
@@ -747,7 +747,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "การ์ดที่ต้องทบทวน"
+                  "value": "%lld\nการ์ดที่ต้องทบทวน"
                 }
               }
             }
@@ -759,13 +759,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tekrar kartı"
+                  "value": "%lld\ntekrar kartı"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tekrar kartı"
+                  "value": "%lld\ntekrar kartı"
                 }
               }
             }
@@ -777,25 +777,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "картка до повторення"
+                  "value": "%lld\nкартка до повторення"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "картки до повторення"
+                  "value": "%lld\nкартки до повторення"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карток до повторення"
+                  "value": "%lld\nкарток до повторення"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "карток до повторення"
+                  "value": "%lld\nкарток до повторення"
                 }
               }
             }
@@ -807,7 +807,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "thẻ cần ôn tập"
+                  "value": "%lld\nthẻ cần ôn tập"
                 }
               }
             }
@@ -819,7 +819,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "待复习的卡片"
+                  "value": "%lld\n待复习的卡片"
                 }
               }
             }
@@ -3325,37 +3325,37 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "موضوع لليوم"
+                  "value": "%lld\nموضوع لليوم"
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "موضوع لليوم"
+                  "value": "%lld\nموضوع لليوم"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "موضوعان لليوم"
+                  "value": "%lld\nموضوعان لليوم"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "مواضيع لليوم"
+                  "value": "%lld\nمواضيع لليوم"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "موضوعًا لليوم"
+                  "value": "%lld\nموضوعًا لليوم"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "موضوع لليوم"
+                  "value": "%lld\nموضوع لليوم"
                 }
               }
             }
@@ -3367,13 +3367,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Thema für heute"
+                  "value": "%lld\nThema für heute"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Themen für heute"
+                  "value": "%lld\nThemen für heute"
                 }
               }
             }
@@ -3385,13 +3385,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "topic for today"
+                  "value": "%lld\ntopic for today"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "topics for today"
+                  "value": "%lld\ntopics for today"
                 }
               }
             }
@@ -3403,19 +3403,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tema para hoy"
+                  "value": "%lld\ntema para hoy"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "temas para hoy"
+                  "value": "%lld\ntemas para hoy"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "temas para hoy"
+                  "value": "%lld\ntemas para hoy"
                 }
               }
             }
@@ -3427,13 +3427,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "مبحث برای امروز"
+                  "value": "%lld\nمبحث برای امروز"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "مبحث برای امروز"
+                  "value": "%lld\nمبحث برای امروز"
                 }
               }
             }
@@ -3445,19 +3445,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "sujet pour aujourd’hui"
+                  "value": "%lld\nsujet pour aujourd’hui"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "sujets pour aujourd’hui"
+                  "value": "%lld\nsujets pour aujourd’hui"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "sujets pour aujourd’hui"
+                  "value": "%lld\nsujets pour aujourd’hui"
                 }
               }
             }
@@ -3469,13 +3469,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "आज का विषय"
+                  "value": "%lld\nआज का विषय"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "आज के विषय"
+                  "value": "%lld\nआज के विषय"
                 }
               }
             }
@@ -3487,7 +3487,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "topik untuk hari ini"
+                  "value": "%lld\ntopik untuk hari ini"
                 }
               }
             }
@@ -3499,19 +3499,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "argomento per oggi"
+                  "value": "%lld\nargomento per oggi"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "argomenti per oggi"
+                  "value": "%lld\nargomenti per oggi"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "argomenti per oggi"
+                  "value": "%lld\nargomenti per oggi"
                 }
               }
             }
@@ -3523,7 +3523,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "今日のトピック"
+                  "value": "%lld\n今日のトピック"
                 }
               }
             }
@@ -3535,7 +3535,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "오늘의 주제"
+                  "value": "%lld\n오늘의 주제"
                 }
               }
             }
@@ -3547,13 +3547,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "onderwerp vandaag"
+                  "value": "%lld\nonderwerp vandaag"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "onderwerpen vandaag"
+                  "value": "%lld\nonderwerpen vandaag"
                 }
               }
             }
@@ -3565,25 +3565,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "temat na dziś"
+                  "value": "%lld\ntemat na dziś"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tematy na dziś"
+                  "value": "%lld\ntematy na dziś"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tematów na dziś"
+                  "value": "%lld\ntematów na dziś"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tematu na dziś"
+                  "value": "%lld\ntematu na dziś"
                 }
               }
             }
@@ -3595,19 +3595,19 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tópico para hoje"
+                  "value": "%lld\ntópico para hoje"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tópicos para hoje"
+                  "value": "%lld\ntópicos para hoje"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "tópicos para hoje"
+                  "value": "%lld\ntópicos para hoje"
                 }
               }
             }
@@ -3619,25 +3619,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "тема на сегодня"
+                  "value": "%lld\nтема на сегодня"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "темы на сегодня"
+                  "value": "%lld\nтемы на сегодня"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "тем на сегодня"
+                  "value": "%lld\nтем на сегодня"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "темы на сегодня"
+                  "value": "%lld\nтемы на сегодня"
                 }
               }
             }
@@ -3649,7 +3649,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "หัวข้อสำหรับวันนี้"
+                  "value": "%lld\nหัวข้อสำหรับวันนี้"
                 }
               }
             }
@@ -3661,13 +3661,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "bugünkü konu"
+                  "value": "%lld\nbugünkü konu"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "bugünkü konu"
+                  "value": "%lld\nbugünkü konu"
                 }
               }
             }
@@ -3679,25 +3679,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "тема на сьогодні"
+                  "value": "%lld\nтема на сьогодні"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "теми на сьогодні"
+                  "value": "%lld\nтеми на сьогодні"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "тем на сьогодні"
+                  "value": "%lld\nтем на сьогодні"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "теми на сьогодні"
+                  "value": "%lld\nтеми на сьогодні"
                 }
               }
             }
@@ -3709,7 +3709,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "chủ đề cho hôm nay"
+                  "value": "%lld\nchủ đề cho hôm nay"
                 }
               }
             }
@@ -3721,7 +3721,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "今天的主题"
+                  "value": "%lld\n今天的主题"
                 }
               }
             }
