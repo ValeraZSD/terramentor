@@ -55,8 +55,6 @@ const ALLOWED = [
       why: "a typed answer's own submit, under its text box: it sends the answer, it is not the dialog's way on (Next and Skip are in the footer)" },
     { file: 'src/components/QrScanner.tsx', tag: 'onClick={photo.open}',
       why: 'drawn only when the live camera is off, as the dialog\'s whole body: one sentence and this button, which never overflows' },
-    { file: 'src/components/MasteryGateModal.tsx', tag: 'data-link="atlas"',
-      why: "a line of the result's own text that is a link; the ways on (Continue, or a way past the topic and Retry) are in the footer" },
     { file: 'src/components/atlas/AtlasSettingsModal.tsx', tag: 'isDefaultAtlasSettings(settings)',
       why: "Reset to defaults ends the settings list it resets, like a Settings page's; Render is in its own row above" },
 ];

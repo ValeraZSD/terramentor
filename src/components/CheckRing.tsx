@@ -52,6 +52,8 @@ export default function CheckRing({ results, passed, start, dialog, body, childr
             const rem = remPx(), at = box.getBoundingClientRect(), d = frame.getBoundingClientRect(), s = scroller.getBoundingClientRect();
             const width = scroller.clientWidth || s.width, phone = d.width < 480 * rem, height = ringHeight(phone) * rem;
             const dpr = Math.min(3, window.devicePixelRatio || 1);
+            // The words inside grow with the ring, so by the dialog's width too.
+            box.toggleAttribute('data-wide', !phone);
             box.style.height = `${(2 * ringRadius(phone)) / 16}rem`;
             el.width = Math.round(width * dpr);
             el.height = Math.round(height * dpr);
@@ -103,7 +105,7 @@ export default function CheckRing({ results, passed, start, dialog, body, childr
     }, [key, passed, start, dialog, body, themeKey]);
 
     return (
-        <div ref={host} className="relative flex items-center justify-center" style={{ height: `${(2 * ringRadius(true)) / 16}rem` }}>
+        <div ref={host} className="group relative flex items-center justify-center" style={{ height: `${(2 * ringRadius(true)) / 16}rem` }}>
             <canvas ref={canvas} aria-hidden="true" className="pointer-events-none absolute" />
             {children}
         </div>

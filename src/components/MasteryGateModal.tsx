@@ -21,7 +21,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DialogFooter } from './ui/Dialog';
-import { cx, FOCUS_RING } from './ui/vocabulary';
+import TextLink from './ui/TextLink';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { UncheckedNote } from './ConnectionLine';
 import { useServerDown } from '../hooks/useServerDown';
@@ -95,7 +95,7 @@ export default function MasteryGateModal({
     const [helped, setHelped] = useState<ReadonlySet<number>>(() => new Set());
     // `completed`: the server finished the topic in the same write that
     // recorded this pass (server/masteryCheck.js), so nothing here has to.
-    const [result, setResult] = useState<{ score: number; total: number; passed: boolean; passThreshold: number; completed: boolean; filledOnAtlas: boolean } | null>(null);
+    const [result, setResult] = useState<{ score: number; total: number; passed: boolean; judged: { score: number; total: number }; passThreshold: number; completed: boolean; filledOnAtlas: boolean } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -624,6 +624,9 @@ export default function MasteryGateModal({
             setResult({
                 score: correct,
                 total,
+                judged: Number(result.proven_total) > 0
+                    ? { score: Number(result.proven_score) || 0, total: Number(result.proven_total) }
+                    : { score: correct, total },
                 passed,
                 passThreshold: typeof result.pass_threshold === 'number' ? result.pass_threshold : 0.8,
                 completed: passed && result.completed === true,
@@ -701,7 +704,12 @@ export default function MasteryGateModal({
     })();
     // The ring's pieces: every question the score counts, in the order asked.
     const ringResults = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [answerResults[i].correct] : []));
-    const moreToPass = (r: { score: number; total: number; passThreshold: number }) => Math.max(1, Math.ceil(r.passThreshold * r.total - 1e-9) - r.score);
+    // Counted as the server judged it (it leaves out a question its bank no longer
+    // holds), until a report made here changes the check.
+    const moreToPass = (r: NonNullable<typeof shownResult>) => {
+        const { score, total } = r.total === result?.total ? r.judged : r;
+        return Math.max(1, Math.ceil(r.passThreshold * total - 1e-9) - score);
+    };
     const missedAt = (i: number) => !answerResults[i].correct && !answerResults[i].unmarked;
     const answeredAt = questions.flatMap((_, i) => (i in answerResults ? [i] : []));
     const reviewOrder = [...answeredAt.filter(missedAt), ...answeredAt.filter(i => !missedAt(i))];
@@ -997,7 +1005,7 @@ export default function MasteryGateModal({
                                             {!result.passed && (
                                                 // Two short lines that fit inside the ring in every language.
                                                 <p className="relative">
-                                                    <span className="block text-base sm:text-lg font-bold leading-6 sm:leading-6 text-strong">{t("{{n}} more", { n: num(moreToPass(result)) })}</span>{' '}
+                                                    <span className="block text-base group-data-[wide]:text-lg font-bold leading-6 group-data-[wide]:leading-6 text-strong">{t("{{n}} more", { n: num(moreToPass(result)) })}</span>{' '}
                                                     <span className="block text-caption text-secondary">{t("to pass")}</span>
                                                 </p>
                                             )}
@@ -1027,14 +1035,9 @@ export default function MasteryGateModal({
                                             topic is finished before the Atlas opens. */}
                                         {result.passed && result.filledOnAtlas && onShowOnAtlas && (
                                             <p className="mt-2 text-help">
-                                                <button
-                                                    type="button"
-                                                    data-link="atlas"
-                                                    onClick={() => { leave(); onShowOnAtlas(); }}
-                                                    className={cx('-my-0.5 inline-block rounded py-0.5 font-medium text-accent-fg underline underline-offset-2 can-hover:hover:decoration-2 touch:-my-3 touch:py-3', FOCUS_RING)}
-                                                >
+                                                <TextLink name="atlas" onClick={() => { leave(); onShowOnAtlas(); }}>
                                                     {t("This topic is now filled in on your Atlas")}
-                                                </button>
+                                                </TextLink>
                                             </p>
                                         )}
                                     </>

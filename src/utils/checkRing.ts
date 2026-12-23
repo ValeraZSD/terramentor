@@ -31,7 +31,7 @@ export interface RingSpec {
     bar: Box;
     /** The bar's own colour, which the ring starts in. */
     fill: Rgb;
-    /** The course's colour, and the card it is drawn on. */
+    /** The accent in force on the page, and the card it is drawn on. */
     accent: Rgb;
     card: Rgb;
 }
@@ -110,7 +110,7 @@ export function createRing(x: CanvasRenderingContext2D, spec: RingSpec): { draw:
     const open = n < 2 ? 0 : gap / 2 / Math.sin(Math.PI / n);
     const r0 = out - thickness / 2 - open;
     const corner = passed ? 2.8 : 2.4, line = 2.2, half = Math.PI / n;
-    // Not passed is told in plain ink; the course's colour comes with the pass.
+    // Not passed is told in plain ink; the accent comes with the pass.
     const ink: Rgb = passed ? ringInk(accent, card, dark) : dark ? [190, 190, 190] : [88, 88, 88];
     // One light from above over the whole ring, not one per piece.
     const light = [lift(ink, dark ? 0.05 : 0.04), ink, lift(ink, dark ? -0.05 : -0.02)];

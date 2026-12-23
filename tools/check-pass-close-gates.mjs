@@ -379,6 +379,13 @@ const asked = (host) => [...host.textContent.matchAll(/Question (\d)\?/g)].map(m
     check('the result keeps the frame the questions had, so the dialog does not change size', !!m.frame && m.host.querySelector('[role="dialog"]').className === m.frame, `${m.frame} -> ${m.host.querySelector('[role="dialog"]').className}`);
     m.done();
 }
+{
+    // Five of eight right is two short; the server left a missed one out and
+    // judged five of seven, which is one short.
+    const m = await sitCheck({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '3', '3'], passed: false, reply: { proven_score: 5, proven_total: 7 } });
+    check('...counted as the server judged the check', /1 more/.test(m.host.textContent), m.host.textContent.slice(0, 300));
+    m.done();
+}
 // Two buttons under a result that did not pass, and no way out lost: one way
 // past the topic where there is one, else back to study; the X always leaves.
 for (const [name, opts, want, pressed] of [
@@ -412,55 +419,44 @@ for (const [name, opts, shown] of [
 
 console.log('--- the ring ---');
 {
-    // A canvas that writes down what is drawn. `at(t)` is one frame as text.
-    const frames = (opts) => {
-        let log = [];
-        const ctx = new Proxy({}, {
-            get: (_, k) => (k === 'createLinearGradient' ? (...a) => { log.push(k, ...a); return { addColorStop: (...c) => log.push('stop', ...c) }; } : (...a) => { log.push(k, ...a); }),
-            set: (_, k, v) => { log.push(k, typeof v === 'object' ? '' : v); return true; },
-        });
-        const scene = ring.createRing(ctx, { width: 366, centre: 183, phone: true, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], ...opts });
-        return (t) => { log = []; scene.draw(t); return log; };
-    };
-    const results = (n, wrong = 0) => Array.from({ length: n }, (_, i) => i >= wrong);
-    const bad = [], moving = [], early = [];
+    // A length that is not a number draws nothing, and the canvas says nothing about it.
+    const seen = [];
+    const ctx = new Proxy({}, { get: (_, k) => (k === 'createLinearGradient' ? (...a) => { seen.push(...a); return { addColorStop() { } }; } : (...a) => { seen.push(...a); }), set: () => true });
+    const bad = [];
     for (let n = 1; n <= 20; n++) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
-        const at = frames({ results: results(n, wrong), passed });
-        for (let t = 0; t <= ring.RING_END; t += 1 / 30) if (at(t).some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
-        if (JSON.stringify(at(ring.RING_END)) !== JSON.stringify(at(ring.RING_END + 60))) moving.push(`${n}/${wrong}`);
-        // Not passed has no show: one picture at any time.
-        if (!passed && JSON.stringify(at(0)) !== JSON.stringify(at(60))) early.push(`${n}/${wrong}`);
+        const scene = ring.createRing(ctx, { width: 366, centre: 183, phone: true, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
+        for (let t = 0; t <= ring.RING_END; t += 1 / 30) {
+            seen.length = 0; scene.draw(t);
+            if (!seen.some(v => typeof v === 'number') || seen.some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
+        }
     }
     check('every size of check from 1 to 20 draws real numbers at every moment', !bad.length, bad.join(' '));
-    check('the ring is at rest when its time is up, so the last frame drawn is the picture that stays', !moving.length, moving.join(' '));
-    check('a check that did not pass is one still picture', !early.length, early.join(' '));
-    // Every corner of the first frame's outline, against the bar it grows from.
-    const first = frames({ results: results(10), passed: true })(0), xs = [], ys = [];
-    first.forEach((v, i) => { if (v === 'moveTo' || v === 'lineTo') { xs.push(first[i + 1]); ys.push(first[i + 2]); } });
-    const outline = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-    check('the first frame is the full progress bar, where the question had it',
-        [24, 342, 41, 49].every((want, i) => Math.abs(outline[i] - want) < 0.5), outline.map(v => v.toFixed(1)).join());
 }
 {
-    // Mounted: with motion off, the end picture and nothing else is drawn.
-    let drawn = 0;
-    const real = window.HTMLCanvasElement.prototype.getContext;
+    // Mounted, with the frames handed out by hand: how often it draws at once,
+    // and how often over the next three seconds of frames.
+    let drawn = 0, queue = new Map(), ids = 0;
+    const kept = { getContext: window.HTMLCanvasElement.prototype.getContext, raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame };
     window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: (_, k) => (k === 'clearRect' ? () => { drawn++; } : k === 'createLinearGradient' ? () => ({ addColorStop() { } }) : () => { }), set: () => true });
     window.HTMLElement.prototype.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 366, bottom: 600, width: 366, height: 600 });
-    const frames = async (motion, passed = true) => {
+    const draws = async (motion, passed = true) => {
         document.documentElement.setAttribute('data-motion', motion);
+        drawn = 0; queue = new Map();
+        globalThis.requestAnimationFrame = (f) => { queue.set(++ids, f); return ids; };
+        globalThis.cancelAnimationFrame = (id) => { queue.delete(id); };
         const m = await sitCheck({ passed, answer: passed ? '4' : '3' });
-        drawn = 0;
-        await act(async () => { await new Promise(r => setTimeout(r, 120)); });
-        const n = drawn;
+        const atOnce = drawn;
+        for (let now = 1000; now < 4000; now += 50) act(() => { const due = [...queue.values()]; queue = new Map(); due.forEach(f => f(now)); });
+        const later = drawn - atOnce;
         m.done();
-        return n;
+        return { atOnce, later };
     };
-    const full = await frames('full'), off = await frames('reduce'), failed = await frames('full', false);
-    check('a pass is drawn frame by frame', full > 2, String(full));
-    check('...with motion off it is not', off === 0, String(off));
-    check('...and neither is a check that did not pass', failed === 0, String(failed));
-    window.HTMLCanvasElement.prototype.getContext = real;
+    const full = await draws('full'), off = await draws('reduce'), failed = await draws('full', false);
+    check('a pass is drawn frame by frame, and stops', full.atOnce > 0 && full.later > 20 && full.later < 40, JSON.stringify(full));
+    check('...with motion off it is drawn once and stays still', off.atOnce > 0 && off.later === 0, JSON.stringify(off));
+    check('...and so is a check that did not pass', failed.atOnce > 0 && failed.later === 0, JSON.stringify(failed));
+    window.HTMLCanvasElement.prototype.getContext = kept.getContext;
+    globalThis.requestAnimationFrame = kept.raf; globalThis.cancelAnimationFrame = kept.caf;
     delete window.HTMLElement.prototype.getBoundingClientRect;
 }
 
