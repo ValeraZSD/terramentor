@@ -155,7 +155,7 @@ export async function buildStudyEngine({ minify = true } = {}) {
     const inputs = Object.keys(out.metafile.inputs).filter(p => !/^\w+:/.test(p) || /^[A-Za-z]:[\\/]/.test(p));
     return {
         code: out.outputFiles[0].text,
-        wasm: readFileSync(join(repoRoot, 'node_modules', '@sqlite.org', 'sqlite-wasm', 'dist', 'sqlite3.wasm')),
+        wasm: readFileSync(fileURLToPath(import.meta.resolve('@sqlite.org/sqlite-wasm/sqlite3.wasm'))),
         inputs: [...inputs.map(p => resolve(repoRoot, p)), ...watched, join(repoRoot, 'server', 'database.js')],
         absent: absent.sort(),
         modules: inputs.filter(p => p.startsWith('server/')).sort(),
