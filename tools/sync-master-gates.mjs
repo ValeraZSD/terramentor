@@ -1480,6 +1480,27 @@ console.log('--- settings the deployment keeps for itself ---');
     await w.settle();
     check('a value set again after a removal whose round was cut short stays', [get(d1, EFFORT), roundState(d1.db).lines, roundState(d1.db).inbox], ['high', 0, 0]);
 
+    // A master of an older version refuses a setting it does not know with the
+    // same reason, and does not name it in its hello.
+    const hello = w.net.hello;
+    w.net.hello = async (req) => { const { settingsKept: _, ...rest } = await hello(req); return rest; };
+    w.later();
+    put(d1, 'ai_provider_sort', 'latency');
+    await w.settle();
+    check('a setting refused by a server that does not say it keeps it stays here and is listed as kept, once',
+        [get(d1, 'ai_provider_sort'), kept(d1).map(r => [r.tbl, r.reason, r.data.value]), roundState(d1.db).lines, roundState(d1.db).inbox],
+        ['latency', [['settings', 'unknown_column', 'latency']], 0, 0]);
+    w.later();
+    d1.stamp(() => d1.run('DELETE FROM settings WHERE key = ?', 'ai_provider_sort'));
+    w.net.pull = () => { throw new Error('offline'); };
+    try { await w.sync(d1); } catch { /* the push went, the pull did not */ }
+    w.net.pull = pull;
+    w.later();
+    put(d1, 'ai_provider_sort', 'price');
+    await w.settle();
+    check('...and one set again after a removal whose round was cut short stays too', [get(d1, 'ai_provider_sort'), roundState(d1.db).lines, roundState(d1.db).inbox], ['price', 0, 0]);
+    w.net.hello = hello;
+
     const { P } = course(d1);
     put(d1, `desired_retention_${P}`, '0.85');
     await w.settle();

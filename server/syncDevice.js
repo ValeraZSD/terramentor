@@ -321,7 +321,7 @@ function refusedAbsent(ctx, { wire, local, sent }, a, tally, now) {
 }
 
 /** Take one push's answers: clear what went, keep what lost, queue the master's rows. */
-function takeAnswers(ctx, batch, res, tally, now) {
+function takeAnswers(ctx, batch, res, tally, now, settingsKept) {
     const db = ctx.db;
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
     const own = deviceId(db);
@@ -342,11 +342,13 @@ function takeAnswers(ctx, batch, res, tally, now) {
                 return;
             }
             if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; return; }
-            // A setting the master keeps to itself: this computer goes on with its
-            // own value or none. Nothing is sent again or listed as kept, and the
-            // master's "not here" is no removal: in the inbox it would take away a
-            // value set here later.
-            if (a.s === 'refused' && wire.t === 'settings' && a.reason === 'unknown_column') {
+            // A setting the master keeps to itself (its hello names it): this computer
+            // goes on with its own value or none. Nothing is sent again or listed as
+            // kept, and the master's "not here" is no removal: in the inbox it would
+            // take away a value set here later. A value it refuses without naming the
+            // setting (a master of an older version) is listed as kept, below.
+            if (a.s === 'refused' && wire.t === 'settings' && a.reason === 'unknown_column'
+                && (settingsKept.includes(wire.k) || !present(db, 'settings', wire.k))) {
                 if (local && same) clearLine(db, local);
                 return;
             }
@@ -617,7 +619,7 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
         db.transaction(() => {
             quietly(db, () => {
                 cached(db, `DELETE FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).run();
-                removeAllButInbox(db, Array.isArray(hello.settingsKept) ? hello.settingsKept : []);
+                removeAllButInbox(db, keptThere(hello));
                 out = applyInbox(wireContext(db, { now: Math.max(now, hello.clock ?? now) }), now, fault);
                 setFirstCopy(db, 'down-files');
                 setMeta(db, 'last_round_at', isoOf(now));
@@ -633,6 +635,8 @@ export async function replaceRound(db, master, { now = Date.now(), fault = null,
 
 // ---- the round --------------------------------------------------------------------------------
 
+/** The settings the master said it keeps to itself; an older one says nothing. */
+const keptThere = (hello) => (Array.isArray(hello.settingsKept) ? hello.settingsKept : []);
 const clockIsOff = (hello) => hello.clockOff != null && Math.abs(hello.clockOff) > CLOCK_WARN_MS;
 
 /**
@@ -704,7 +708,7 @@ export async function syncRound(db, master, { now = Date.now(), fault = null, pa
         if (!res || res.refused) return { paused: res ?? { refused: 'no answer' }, ...tally };
         tally.sent += batch.length;
         fault?.('pushed');
-        takeAnswers(ctx, batch, res, tally, now);
+        takeAnswers(ctx, batch, res, tally, now, keptThere(hello));
     }
 
     const stopped = await pullAll(db, master, base, tally, { fault, pageRows });
