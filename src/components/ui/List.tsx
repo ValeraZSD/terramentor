@@ -55,6 +55,11 @@ export const NOTE_TEXT = 'text-help text-muted';
  *  their own corners instead (`ROW_CORNERS`, `ITEM_CORNERS`). */
 const LIST_CARD = 'divide-y divide-hairline rounded-xl bg-surface shadow-sm';
 
+/** One item of a `tiles` section: the list's surface with a line round it, since
+ *  a picture's ground can be the page's own colour in dark. An odd last item takes
+ *  the whole line. */
+export const TILE = 'rounded-xl border bg-surface shadow-sm last:odd:col-span-2';
+
 /** A row's own fill (hover, press) follows the card's rounded corners: the
  *  row is the card's child, or its `<li>` is. */
 const ROW_CORNERS = 'first:rounded-t-xl last:rounded-b-xl';
@@ -73,7 +78,7 @@ const ROW_PRESS = 'group/row transition-colors can-hover:hover:bg-hover active:b
 /** Inside a `list` section the rows are `<li>`s of a `<ul>`. */
 const InList = createContext(false);
 
-export function ListSection({ id, heading, intro, footer, list = false, className, children }: {
+export function ListSection({ id, heading, intro, footer, list = false, tiles = false, className, children }: {
     /** For a link into Settings (`utils/settingTarget.ts`) to find it. */
     id?: string;
     /** The caption over the card, an `<h2>`. Leave it out when the page's own
@@ -87,6 +92,10 @@ export function ListSection({ id, heading, intro, footer, list = false, classNam
      *  the card is a `<ul>`, each row an `<li>`, so a screen reader says how
      *  many there are. */
     list?: boolean;
+    /** The items stand as cards two across, not as rows of one card: for items
+     *  that ARE a picture, where the section has room to show it large. Each item
+     *  then draws its own surface (`TILE`). */
+    tiles?: boolean;
     /** Spacing from the page around it, never colour or padding: those are
      *  the list's own. It REPLACES the default `mb-section` (`mb-0` for the
      *  last section): two margin classes on one element are settled by the
@@ -107,7 +116,7 @@ export function ListSection({ id, heading, intro, footer, list = false, classNam
                 </div>
             )}
             <InList.Provider value={list}>
-                <Card className={LIST_CARD}>{children}</Card>
+                <Card className={tiles ? 'grid grid-cols-2 gap-3' : LIST_CARD}>{children}</Card>
             </InList.Provider>
             {footer && <p className={cx('mt-stack px-1', NOTE_TEXT)}>{footer}</p>}
         </section>

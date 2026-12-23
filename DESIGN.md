@@ -146,7 +146,9 @@ Settings `/settings` (`src/App.tsx`).
 Depth is the surface ladder, not shadows: canvas, then a `shadow-sm` card on
 it, then a popover with `border-popover` and a shadow. In dark mode an inset
 goes down toward the page, never toward its parent. No box in a box, no card in
-a card.
+a card: an item inside a card is parted from its neighbours by a hairline and
+space, never by a frame or a tint of its own. The one exception is an `Explain`
+the reader has opened: a thin outline, no fill, one level deep.
 
 ## Shapes
 
@@ -162,6 +164,7 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 |---|---|---|
 | `Button`, `IconButton`, `ButtonLink`, `IconLink` | every action: `primary` (once a screen), `neutral`, `subtle`, `quiet` (a dismissal), `danger` | a link inside text |
 | `ListSection` + `ListRow` (`ui/List.tsx`) | a grouped list of rows that open a page (chevron) or show a value | a row holding a control |
+| `ListSection tiles` + `TILE` (`ui/List.tsx`) | items that ARE a picture (the Visuals samples), two across where the section has room; under that width the same items are rows with a small picture | items made of words |
 | `AddRow` (`ui/List.tsx`) | the last row of a list the reader can add to; it names what it adds ("Add a search link") and the form opens in its place | a separate button under the list, or "Add one" |
 | `SettingGroup` + `SettingRow` | a row with a control on the right (switch, select, stepper); one that does not fit goes under its name and fills the line, a switch stays at the end | a row that opens a page |
 | `Switch`, `Radio`, `SegmentedControl`, `Select`, `Stepper`, `Slider` | on/off, one of a few, one of many, a number, a range | inventing a toggle from a button |

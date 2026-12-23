@@ -96,8 +96,8 @@
   "dark": 4
  },
  "src/components/DetailPanel.tsx": {
-  "raw": 54,
-  "dark": 32
+  "raw": 49,
+  "dark": 30
  },
  "src/components/DocumentTextDialog.tsx": {
   "raw": 12,
@@ -551,7 +551,7 @@
  },
  "src/components/drills/DrillLauncher.tsx": {
   "raw": 8,
-  "dark": 8
+  "dark": 5
  },
  "src/components/drills/DrillModal.tsx": {
   "raw": 6,
@@ -639,8 +639,8 @@
   "dark": 6
  },
  "src/components/feed/PracticeCard.tsx": {
-  "raw": 53,
-  "dark": 33,
+  "raw": 41,
+  "dark": 23,
   "tiny": 3
  },
  "src/components/feed/QuestionCard.tsx": {

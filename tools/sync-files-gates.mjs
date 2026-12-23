@@ -215,8 +215,7 @@ console.log('--- the round ---');
     const r3 = await w.both(d1);
     check('a file stored on the site comes down to a desktop', [r3.fetched, holds(d1, { store: 'media', hash: siteHash, bytes: siteFile })], [1, true]);
 
-    // A row removed for good takes its mark with it; the file stays on disk
-    // for the app's own sweep to free.
+    // A row removed for good takes its mark with it (its file: sync-freed-gates.mjs).
     w.sim.now += 60_000;
     d1.stamp(() => d1.run('DELETE FROM paper_attempts'));
     await w.both(d1);

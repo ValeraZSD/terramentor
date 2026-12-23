@@ -63,13 +63,18 @@ globalThis.ResizeObserver = window.ResizeObserver = RO;
 // what a case widens; `resize()` then fires the observers as a browser would.
 let CONTROL_W = 300;
 let rowW = 340;
+let panelW = 0; // the Visuals panel's width; 0 = not measured
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
 const isRow = (el) => el.hasAttribute('data-setting-line');
 const isControl = (el) => /\bshrink-0\b/.test(el.className) && el.parentElement && isRow(el.parentElement);
 // A control under the name fills its line: a box as wide as the row, unless it
 // is being read at `max-content`.
 const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.parentElement);
-Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? rowW : 0; } });
+Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() {
+    if (isRow(this)) return rowW;
+    if (!panelW) return 0;
+    return this.querySelector('label[for="visual-kind-p5"]') ? panelW : 0;
+} });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
@@ -244,7 +249,7 @@ await mounted('Switch without a description', () => h(Switch, { checked: false, 
     check('…and none when it is given none', !el.querySelector('[role="switch"]').hasAttribute('aria-describedby'));
 });
 {
-    // The panel is too heavy to mount (it draws every visual kind's sample).
+    // Read here as text; the panel itself is mounted further down.
     const panel = read('src/components/settings/VisualKindsPanel.tsx');
     check('"Offer simulations and widgets to any model" is described by its explanation',
         /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-any-model-why"/.test(panel) && /id="visual-any-model-why"/.test(panel));
@@ -594,9 +599,25 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             await settle();
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
         });
+
+        // The kinds are rows in a narrow pane and cards in a wide one. The switch must be
+        // the same element in both, or a keyboard user loses their place when it changes.
+        panelW = 358;
+        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+            await settle();
+            const sw = kindSwitch(el, 'p5');
+            const shape = () => sw.closest('label').className;
+            const row = shape();
+            sw.focus();
+            panelW = 624;
+            await act(async () => { window.dispatchEvent(new window.Event('resize')); });
+            check('control: the kinds change shape with the width', shape() !== row);
+            check('a focused switch keeps the focus when rows become cards', document.activeElement === sw && kindSwitch(el, 'p5') === sw);
+        });
     } finally {
         globalThis.requestAnimationFrame = realRaf;
         globalThis.__reduced = false;
+        panelW = 0;
         globalThis.__api = undefined;
     }
 }
