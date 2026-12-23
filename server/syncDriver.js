@@ -36,7 +36,8 @@ import { askMaster, firstCopyOf, queueUnknownRows, queueWholeLibrary, replaceRou
 import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
-import { restoreKept as putBack, restoreState } from './syncRestore.js';
+import { cached } from './syncWire.js';
+import { restoreKept as putBack, restoreState, textNow, topicWaitedFor } from './syncRestore.js';
 import { isMaster } from './syncMaster.js';
 import { backupName, forgetMaster, holdsLibrary, librarySummary, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
@@ -828,6 +829,7 @@ export function createSyncDriver(deps) {
             error: s.error,
             waiting: { lines, inbox: rs?.inbox ?? 0 },
             kept: rs?.kept ?? 0,
+            keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
                 named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
@@ -843,15 +845,21 @@ export function createSyncDriver(deps) {
 
     function kept({ limit = 200 } = {}) {
         if (!syncIsOn(db)) return [];
-        return keptVersions(db, { limit }).map(k => ({
-            id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
-            title: titleOf(k.data) ?? titleOf(rowNow(k)), fields: fieldsOf(k.data), restore: restoreState(db, k, restoreAsk()),
-        }));
+        return keptVersions(db, { limit }).map(k => {
+            const restore = restoreState(db, k, restoreAsk());
+            return {
+                id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
+                title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
+                // Where the list says to copy the text by hand, it is all there.
+                fields: fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
+                ...(restore === 'topic_first' ? { topic: titleOf({ title: topicWaitedFor(db, k) }) } : {}),
+            };
+        });
     }
 
-    const restoreAsk = () => ({ clockWrong: s.clockWarning, mayHold: restoreHooks.mayHold });
+    const restoreAsk = () => ({ now: now(), clockWrong: s.clockWarning, mayHold: restoreHooks.mayHold });
     /** The row an entry is about, for the name of one that holds only a part of it. */
-    const rowNow = (k) => (k.tbl === 'settings' ? null : db.prepare(`SELECT * FROM "${k.tbl}" WHERE uuid = ? /* with deleted */`).get(k.row_key));
+    const rowNow = (k) => (k.tbl === 'settings' ? null : cached(db, `SELECT * FROM "${k.tbl}" WHERE uuid = ? /* with deleted */`).get(k.row_key));
 
     /** `keptAt` names the entry with its number: SQLite uses a freed number again. */
     function forgetKept(id, keptAt = null) {
@@ -862,7 +870,7 @@ export function createSyncDriver(deps) {
 
     function restoreKept(id, keptAt) {
         if (!syncIsOn(db)) return { ok: false, why: 'not_listed' };
-        const out = putBack(db, id, keptAt, { ...restoreAsk(), now: now(), hooks: restoreHooks });
+        const out = putBack(db, id, keptAt, { ...restoreAsk(), hooks: restoreHooks });
         // The open screens read the course again, as after a round.
         if (out.ok) s.changes++;
         return out;
@@ -905,10 +913,18 @@ function titleOf(data) {
  */
 const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'extra_front', 'back', 'extra', 'description', 'notes', 'content', 'url'];
 
-/** The kept values a person may want back: what they wrote, at most 2,000 characters each, a longer one ending in "…". */
-function fieldsOf(data) {
+/** What Restore cannot put back: the person copies it, so none of it may be cut. */
+const COPIED_BY_HAND = new Set(['no_place', 'by_hand']);
+
+/**
+ * The kept values a person may want back: what they wrote, and in `now` what
+ * the course holds in its place. At most 2,000 characters each, a longer one
+ * ending in "…", unless `whole`.
+ */
+function fieldsOf(data, { now = {}, whole = false } = {}) {
+    const cut = (v) => (!whole && v.length > 2000 ? `${v.slice(0, 2000)}…` : v);
     if (!data || typeof data !== 'object') return [];
     return WRITTEN_COLUMNS
         .filter(c => typeof data[c] === 'string' && data[c].trim())
-        .map(c => ({ column: c, text: data[c].length > 2000 ? `${data[c].slice(0, 2000)}…` : data[c] }));
+        .map(c => ({ column: c, text: cut(data[c]), ...(now[c] === undefined ? {} : { now: cut(now[c]) }) }));
 }

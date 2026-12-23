@@ -135,6 +135,7 @@ console.log('--- changed on another device at the same time ---');
     check('Restore puts our text back', [c.press(k), val(c.db, 'SELECT description FROM nodes')], [{ ok: true, table: 'nodes', made: false, replaced: true }, 'my words']);
     const r = c.list();
     check('…what it replaced takes its place on the list, by its own reason', r.map(x => [x.reason, shown(x), x.title, x.restore]), [['replaced', { description: 'their words' }, 'Respiration', 'ready']]);
+    check('…counted apart: that text did sync', [c.driver.status().kept, c.driver.status().keptReplaced], [1, 1]);
     await c.sync();
     check('…and it goes up as a new edit, and stays', [val(m.db, 'SELECT description FROM nodes'), val(c.db, 'SELECT description FROM nodes'), c.list().length], ['my words', 'my words', 1]);
     check('the other text can be put back the same way', [c.press(c.list()[0]).ok, val(c.db, 'SELECT description FROM nodes'), c.list().map(x => shown(x))], [true, 'their words', [{ description: 'my words' }]]);
@@ -194,6 +195,30 @@ console.log('--- changed on another device at the same time ---');
         ['no_text', 'What makes ATP?', false, 0]);
 }
 
+{
+    // One line carries every field of the topic, so an old copy of a field this
+    // computer never touched is in the entry too: the list shows what each would replace.
+    const { m, c } = await pair();
+    await lose(m, c, 'nodes', { title: 'Cell respiration' }, { description: 'their words' });
+    const k = c.one('conflict');
+    check('each field shows what the course holds in its place', k.fields.map(f => [f.column, f.text, f.now]),
+        [['title', 'Cell respiration', 'Respiration'], ['description', 'How cells get energy', 'their words']]);
+    run(c.db, "UPDATE nodes SET title = 'Cell respiration'");
+    check('…and nothing where both hold the same', c.one('conflict').fields.map(f => f.now ?? null), [null, 'their words']);
+}
+{
+    const { c } = await pair();
+    ensureKept(c.db);
+    const long = 'word '.repeat(1000).trim();
+    const keep = (reason, data) => keepVersion(c.db, { table: 'nodes', key: val(c.db, 'SELECT uuid FROM nodes'), group: 'row', reason, at: iso(), data });
+    keep('too_large', { notes: long });
+    check('text to copy by hand is all there, not cut', [c.list()[0].restore, c.list()[0].fields[0].text === long], ['by_hand', true]);
+    keep('conflict', { notes: long });
+    check('…text Restore puts back is shown in part', [c.list()[0].restore, c.list()[0].fields[0].text.length], ['ready', 2001]);
+    keep('conflict', { notes: 'a' + String.fromCharCode(0) + 'b' });
+    check('text the sync check refuses gets no Restore that always fails', [c.list()[0].restore, c.press(c.list()[0])], ['by_hand', { ok: false, why: 'by_hand' }]);
+}
+
 // ============================================================================
 console.log('--- removed for good on another device ---');
 {
@@ -225,6 +250,47 @@ console.log('--- removed for good on another device ---');
     check('…and now the card and the link can too', [by('flashcards')?.restore, c.press(by('flashcards')).ok, c.press(by('resources')).ok], ['ready', true, true]);
     await c.sync();
     check('…all three go up', [val(m.db, 'SELECT notes FROM nodes'), val(m.db, 'SELECT back FROM flashcards'), val(m.db, 'SELECT title FROM resources'), c.list()], ['my notes', 'my answer', 'My link', []]);
+}
+{
+    // Put in Recently deleted here, and removed for good there: two lines lose, the second an edit time alone.
+    const { m, c } = await pair();
+    run(m.db, 'DELETE FROM nodes');
+    run(c.db, "UPDATE nodes SET deleted_at = ?, updated_at = ?", iso(), iso(Date.now() + 5));
+    await c.sync();
+    check('a lost edit time does not take the kept text with it', c.list().filter(k => k.table === 'nodes').map(k => [k.reason, shown(k)?.title]), [['gone', 'Respiration']]);
+}
+{
+    // A section and the topic in it, both removed: from the top of the list the topic comes first.
+    const { m, c } = await pair();
+    const { id, project_id } = get(c.db, 'SELECT id, project_id FROM nodes');
+    run(c.db, "INSERT INTO nodes (project_id, parent_id, title, position, created_at, updated_at) VALUES (?, ?, 'Glycolysis', 0, ?, ?)", project_id, id, iso(), iso());
+    await c.sync();
+    run(m.db, 'DELETE FROM nodes');
+    run(c.db, "UPDATE nodes SET notes = 'mine ' || title");
+    run(c.db, "UPDATE flashcards SET back = 'my answer'");
+    await c.sync();
+    const by = (title) => c.list().find(k => k.title === title);
+    check('the topic waits for its section, by name', [by('Glycolysis')?.restore, by('Glycolysis')?.topic, c.press(by('Glycolysis')).why], ['topic_first', 'Respiration', 'topic_first']);
+    const card = c.list().find(k => k.table === 'flashcards');
+    check('…and a card names the topic it waits for', [card?.restore, card?.topic], ['topic_first', 'Respiration']);
+    check('the section first, then the topic is under it again', [c.press(by('Respiration')).ok, c.press(by('Glycolysis')).ok,
+        val(c.db, "SELECT p.title FROM nodes n JOIN nodes p ON p.id = n.parent_id WHERE n.title = 'Glycolysis'")], [true, true, 'Respiration']);
+}
+{
+    const { c } = await pair();
+    ensureKept(c.db);
+    const { uuid } = get(c.db, 'SELECT uuid FROM nodes'), course = val(c.db, 'SELECT uuid FROM projects');
+    const key = '11111111-1111-4111-8111-111111111111', other = '22222222-2222-4222-8222-222222222222';
+    const keep = (k, title, parent) => keepVersion(c.db, { table: 'nodes', key: k, group: 'row', reason: 'gone', at: iso(), data: { project_id: course, parent_id: parent, title, is_note: 0, role: null } });
+    keep(key, 'Made again', uuid);
+    run(c.db, 'UPDATE nodes SET deleted_at = ?', iso());
+    check('its section is in Recently deleted: that comes back first', c.list()[0].restore, 'deleted');
+    run(c.db, 'UPDATE nodes SET deleted_at = NULL, is_note = 1');
+    check('its section is a note now: it goes to the top level, never under a note', [c.press(c.list()[0]).ok, val(c.db, "SELECT parent_id FROM nodes WHERE title = 'Made again'")], [true, null]);
+    run(c.db, "DELETE FROM nodes WHERE title = 'Made again'");
+    keep(key, 'One', other);
+    keep(other, 'Two', key);
+    check('two that name each other as their section do not wait for ever', c.list().map(k => k.restore).includes('ready'), true);
 }
 {
     const { m, c } = await pair();

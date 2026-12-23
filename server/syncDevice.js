@@ -356,7 +356,8 @@ function takeAnswers(ctx, batch, res, tally, now) {
             if (lost && wire.v && !ratedApart) {
                 // Removed for good there: the row goes here too, so the whole of it is
                 // kept (Restore makes it again from that), once, whatever lines it had.
-                const whole = a.reason === 'gone' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
+                // An edit time alone keeps nothing (`keepVersion`), so it replaces nothing.
+                const whole = a.reason === 'gone' && wire.g !== 'edited' ? encodeByKey(ctx, wire.t, wire.k)?.v : null;
                 if (whole) cached(db, "DELETE FROM sync_kept WHERE tbl = ? AND row_key = ? AND reason = 'gone'").run(wire.t, wire.k);
                 keepVersion(db, {
                     table: wire.t, key: wire.k, group: wire.g, device: own, reason: a.s === 'refused' ? a.reason : 'conflict',
@@ -715,6 +716,7 @@ export function roundState(db) {
         lines: cached(db,`SELECT COUNT(*) FROM sync_changes WHERE tbl IN (${WIRE_LIST})`).pluck().get(),
         inbox: cached(db,'SELECT COUNT(*) FROM sync_inbox').pluck().get(),
         kept: cached(db,'SELECT COUNT(*) FROM sync_kept').pluck().get(),
+        keptReplaced: cached(db, "SELECT COUNT(*) FROM sync_kept WHERE reason = 'replaced'").pluck().get(),
         pulled: Number(metaOf(db, 'pulled') ?? 0),
         known: knownPair(db),
     };
