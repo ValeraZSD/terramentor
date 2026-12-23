@@ -1976,7 +1976,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             const answered = {};
             const draft = liftQuotes(
                 await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest }),
-                grounding.sources,
+                grounding.sources, grounding.passages.map(p => p.content),
             );
             quotes = draft.quotes;
             const candidate = stripSelfCertifyingCloser(clampLesson(draft.text), lang);

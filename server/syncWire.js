@@ -237,7 +237,7 @@ const DECLARATION = {
         node_id: ref('nodes'), project_id: ref('projects'),
         title: text(SHORT), content: text(DOC), file_type: word(), created_at: time(),
         original_filename: text(SHORT), file_hash: hash(), file_size: int(0, 1e12),
-        status: word(), error: text(), page_count: int(0, 1e7), source_url: text(8_192),
+        status: word(), error: text(), page_count: int(0, 1e7),
         recovery_status: word(), recovery_meta: json(TEXT, [], isPlainObject),
         embedding_status: local('how far this computer\'s search index has read it'),
         generated_by: json(SHORT, [], isPlainObject), error_key: text(SHORT), error_params: json(TEXT, [], isPlainObject),
@@ -465,7 +465,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '6cf7e9f76be7b665ae5cff7a7fd850c3675a700c9153b17896af92e346106859',
+    1: '6d6e3fad22efe1bff4b46546110e618603078b7d7b6325e30a04c4f162ce3e3b',
 });
 
 /**

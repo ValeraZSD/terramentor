@@ -544,7 +544,7 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         // The stored text and its lookup rows, measured in that same text.
         const stored = (placedText) => {
-            const resolved = resolveCitations(placedText.text, ragSources);
+            const resolved = resolveCitations(placedText.text, ragSources, ragItems.map(i => i.content));
             const content = stripSendStamp(resolved.text);
             const citations = citationsFor(resolved.marks, ragItems);
             const calls = placedText.placed.length || placedText.text !== fullResponse

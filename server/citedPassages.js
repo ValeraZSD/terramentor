@@ -20,13 +20,20 @@ const QUOTE_MIN_UNSPACED = 5;
 /** A quote longer than this is read by its first part. */
 export const QUOTE_MAX = 800;
 /** The share of the cited sentence's weight a source sentence must hold. */
-const FLOOR = 0.42;
+const FLOOR = 0.55;
+/** ...and of a quote's that is in the source only with a slip: its own words, so nearly all of them. */
+const QUOTE_FLOOR = 0.7;
 /** A marked stretch grown to whole sentences stays under this. */
 const SPAN_MAX = 420;
+/** A table's cells reach the text as lines this short, each a paragraph of its own; this many in a row are a table. */
+const CELL_MAX = 40;
+const CELLS_LEAST = 4;
+/** Cells shown each way of the one that was quoted, in a table too long to show whole. */
+const CELLS_AROUND = 3;
 
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-/** What a source's text holds that a quote of it leaves out: reference numbers, page marks. */
-const NOISE = /\[(?:\d{1,3}|note \d{1,3}|[a-z])\]|(?:^|\n)-- \d+ of \d+ --(?=\n|$)|(?:^|\n)\[Page \d+\](?=\n|$)/g;
+/** What a source's text holds that a quote of it leaves out: reference numbers, page marks, a transcript's times. */
+const NOISE = /\[(?:\d{1,3}|note \d{1,3}|[a-z])\]|(?:^|\n)\[(?:\d+:)?\d{1,2}:\d{2}\]|(?:^|\n)-- \d+ of \d+ --(?=\n|$)|(?:^|\n)\[Page \d+\](?=\n|$)/g;
 
 /**
  * `text` as its letters and digits alone, lower-cased, with where each came
@@ -102,7 +109,7 @@ export function sentencesOf(text) {
         if (b > a) out.push({ start: a, end: b });
     };
     let start = 0;
-    const END = /[.!?\u061F]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2022\u25CF\u25AA]|\d+[.)]|#{1,6}|\[\d+:\d\d)\s)|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
+    const END = /[.!?\u061F]["'\u201D\u2019)\]]*(?:\[[^\]\n]{1,8}\])*(?=\s|$)|[\u3002\uFF01\uFF1F][\u300D\u300F]*|\n\s*\n|\n(?=\s*(?:[-*\u2013\u2014\u2022\u25CF\u25AA]|\d+[.)]|#{1,6})\s)|\n(?=\[(?:\d+:)?\d{1,2}:\d\d\]|Notes: )|\n(?=\[Page \d|-- \d)|(?<=^|\n)(?:#{1,6} [^\n]*|-- \d+ of \d+ --|\[Page \d+\])\n/g;
     for (const m of s.matchAll(END)) {
         const end = m.index + m[0].length;
         // "e.g. ", "Fig. 3", "(See Sec. 10)" end no sentence.
@@ -122,6 +129,27 @@ export function sentencesOf(text) {
     });
 }
 
+/**
+ * `units` with every run of table cells as one: "10 minutes" on its own says
+ * nothing, beside "Chlorine" and "Contact time" it does. A run too long to
+ * show whole stays in its cells, each knowing its neighbours (`wholeSentence`).
+ */
+function withTables(text, units) {
+    const cell = (u) => u.end - u.start <= CELL_MAX && !/[.!?:;\u3002]$|^(?:[-*\u2013\u2014\u2022\u25CF\u25AA#[]|\d+[.)]\s)/.test(text.slice(u.start, u.end));
+    const out = [];
+    for (let i = 0; i < units.length;) {
+        let j = i;
+        while (j < units.length && cell(units[j]) && (j === i || /^\s*\n\s*\n\s*$/.test(text.slice(units[j - 1].end, units[j].start)))) j++;
+        const run = units.slice(i, j);
+        if (run.length < CELLS_LEAST) { out.push(units[i]); i++; continue; }
+        const whole = { start: run[0].start, end: run[run.length - 1].end };
+        if (whole.end - whole.start <= SPAN_MAX) out.push(whole);
+        else run.forEach((u, k) => out.push({ ...u, table: { start: run[Math.max(0, k - CELLS_AROUND)].start, end: run[Math.min(run.length - 1, k + CELLS_AROUND)].end } }));
+        i = j;
+    }
+    return out;
+}
+
 /** The words of a sentence as they are compared: beginnings for long ones, pairs for scripts without spaces. */
 function termsOf(text) {
     const out = new Set();
@@ -139,10 +167,10 @@ function termsOf(text) {
 }
 
 /** The sentence of `text` that says what `sentence` says, or null when none says enough of it. */
-export function matchSentence(text, sentence) {
+export function matchSentence(text, sentence, floor = FLOOR) {
     const wanted = termsOf(sentence);
     if (wanted.size < 2) return null;
-    const units = sentencesOf(text).map(u => ({ ...u, terms: termsOf(text.slice(u.start, u.end)) }));
+    const units = withTables(text, sentencesOf(text)).map(u => ({ ...u, terms: termsOf(text.slice(u.start, u.end)) }));
     if (!units.length) return null;
     const weight = new Map();
     let total = 0;
@@ -167,15 +195,16 @@ export function matchSentence(text, sentence) {
         consider([u]);
         if (i + 1 < units.length && units[i + 1].end - u.start <= SPAN_MAX) consider([u, units[i + 1]]);
     });
-    return best && bestScore >= FLOOR ? { ...best, score: bestScore } : null;
+    return best && bestScore >= floor ? { ...best, score: bestScore } : null;
 }
 
 /** A quoted stretch grown to the sentence it stands in, so the reader meets a whole statement. */
 export function wholeSentence(text, span) {
-    const units = sentencesOf(text).filter(u => u.end > span.start && u.start < span.end);
+    const units = withTables(text, sentencesOf(text)).filter(u => u.end > span.start && u.start < span.end);
     if (!units.length) return span;
-    const start = Math.min(span.start, units[0].start);
-    const end = Math.max(span.end, units[units.length - 1].end);
+    const first = units[0], last = units[units.length - 1];
+    const start = Math.min(span.start, (first.table ?? first).start);
+    const end = Math.max(span.end, (last.table ?? last).end);
     return end - start <= SPAN_MAX ? { start, end } : span;
 }
 
@@ -192,6 +221,6 @@ export function locateSupport(text, { sentence = '', quote = '' } = {}) {
     if (quoted) return { ...wholeSentence(source, quoted), how: 'quote' };
     // Words copied with a slip still say, in the source's own language, which
     // sentence was meant; the answer may be in another.
-    const matched = (quote && matchSentence(source, quote)) || matchSentence(source, sentence);
-    return matched ? { start: matched.start, end: matched.end, how: 'words' } : null;
+    const matched = (quote && matchSentence(source, quote, QUOTE_FLOOR)) || matchSentence(source, sentence);
+    return matched ? { ...wholeSentence(source, matched), how: 'words' } : null;
 }

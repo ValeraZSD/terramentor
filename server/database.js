@@ -2525,8 +2525,13 @@ addColumnIfMissing('projects', 'made_from', 'TEXT DEFAULT NULL');
 // The same, for a source Read staged before its course exists.
 addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
 // The page or video a document's text was read from, so a passage of it can be
-// opened where it lives (server/passageLinks.js). Null for a file.
-addColumnIfMissing('documents', 'source_url', 'TEXT DEFAULT NULL');
+// opened where it lives (server/passageLinks.js). No row for a file. A table of
+// this computer's own rather than a column of `documents`: a column would be
+// sent to copies whose build refuses one it does not know (server/syncWire.js).
+db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    url TEXT NOT NULL
+)`);
 // A mock exam drawn from the course's own questions (server/mockExams.js) is a
 // question set in the past paper's tables, kept apart from any attempt at it:
 // `source` 'course' (a draw) or 'paper' (a past paper); `pass_right` the real

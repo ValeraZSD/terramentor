@@ -27,8 +27,8 @@ const NEARBY = 20_000;
 
 const docByIdStmt = lazyStatement('SELECT uuid, content FROM live_documents documents WHERE id = ?');
 const docByUuidStmt = lazyStatement(`
-    SELECT id, title, original_filename, content, file_type, file_hash, project_id, source_url
-    FROM live_documents documents WHERE uuid = ?`);
+    SELECT documents.id, title, original_filename, content, file_type, file_hash, project_id, a.url AS source_url
+    FROM live_documents documents LEFT JOIN document_addresses a ON a.document_id = documents.id WHERE uuid = ?`);
 
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {

@@ -182,7 +182,7 @@ ok('the turn builds the block INSIDE the turn (per message), after the prompt is
 ok('…in one place', (turn.match(/chatNowBlock\(/g) || []).length === 1);
 ok('the turn stamps its conversation\'s history', (turn.match(/stampHistory\(/g) || []).length === 1);
 ok('the turn leaves its own task out of the list', /collectRunningWork\(t => t\.kind === 'today_chat'\)/.test(turn));
-ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /placeChatPhotos\(fullResponse\b/.test(turn) && /stripSendStamp\(resolveCitations\(placedText\.text/.test(turn));
+ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /placeChatPhotos\(fullResponse\b/.test(turn) && /resolved = resolveCitations\(placedText\.text/.test(turn) && /stripSendStamp\(resolved\.text\)/.test(turn));
 ok('the block comes after the system prompt, never before (prompt-cache prefix stays stable)', /\$\{system\}\\n\\n\$\{chatNowBlock/.test(turn));
 ok('no chat-history SELECT reads content without the time it was sent', !/SELECT role, content FROM chat_messages/.test(turn));
 ok('the route passes the page\'s zone on', (index.match(/timeZone: req\.body\.timeZone/g) || []).length === 1);

@@ -265,10 +265,12 @@ export function claimStaged(ids, projectId, jobs = null, { all = false } = {}) {
             const gone = db.prepare('DELETE FROM staged_documents WHERE id = ?').run(row.id);
             if (!gone.changes) continue;
             const r = db.prepare(`INSERT INTO documents
-                (node_id, project_id, title, content, file_type, original_filename, file_hash, file_size, status, page_count, source_url)
-                VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)`)
-                .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count, pageOf(row.origin));
+                (node_id, project_id, title, content, file_type, original_filename, file_hash, file_size, status, page_count)
+                VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, 'ready', ?)`)
+                .run(projectId, row.title, row.content, row.file_type, row.original_filename, row.file_hash, row.file_size, row.page_count);
             const docId = r.lastInsertRowid;
+            const address = pageOf(row.origin);
+            if (address) db.prepare('INSERT INTO document_addresses (document_id, url) VALUES (?, ?)').run(docId, address);
             const insertChunk = db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)');
             chunkText(row.content).forEach((c, i) => insertChunk.run(docId, i, c));
             claimed.set(row.id, { docId: Number(docId), kind: row.file_type });

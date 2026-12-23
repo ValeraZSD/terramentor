@@ -9,10 +9,13 @@
 //     and nonsense in a Copy.
 //   - A marker naming a source that was not retrieved produces NOTHING: no
 //     guess, no nearest document. Citing source 7 when three were offered
-//     invents a provenance.
+//     invents a provenance. The one thing that overrules a number is the
+//     marker's own quote, found word for word in another source (`meantBy`).
 //   - The resolved form is part of the message TEXT, so it is stored and a
 //     reopened conversation still says where its answer came from, on every
 //     surface.
+
+import { findQuote } from './citedPassages.js';
 
 /**
  * `[[src:N]]` in every spelling a model writes: a list or a range
@@ -60,6 +63,21 @@ function citedIn(body, sources) {
             .sort((x, y) => Number(x.n) - Number(y.n)).forEach(add);
     }
     return out;
+}
+
+/**
+ * The sources a marker means. Its number is what the model wrote; its quote is
+ * what it read, and a small model often copies the right words under the wrong
+ * number. So words that do not stand in the numbered source and do stand in
+ * another one of this turn name that one. `contents[i]` is the text of source
+ * i + 1; without it the number is taken as written.
+ */
+function meantBy(body, sources, contents) {
+    const cited = citedIn(body, sources);
+    const quote = contents ? quoteIn(body) : '';
+    if (!quote || cited.some(s => findQuote(contents[s.n - 1], quote))) return cited;
+    const held = sources.find(s => findQuote(contents[s.n - 1], quote));
+    return held ? [held] : cited;
 }
 
 /** The words a marker's body quotes, without their quotation marks, or ''. */
@@ -223,11 +241,12 @@ function isOwnSourcesTail(text, sources) {
  *
  * @param {string} text the model's answer, markers included
  * @param {{n: number, title: string, url?: string}[]} sources what this turn retrieved
+ * @param {string[]} [contents] the text of each source, in number order: a quote then corrects a wrong number
  * @returns {{text: string, cited: string[], marks: {n: number, entry: number, near: string, sentence: string, quote: string}[]}}
  *   the answer as the learner reads it, the entries of its Sources line, and
  *   every sentence that was marked: with which source, and which entry
  */
-export function resolveCitations(text, sources = []) {
+export function resolveCitations(text, sources = [], contents = null) {
     const body = String(text ?? '').replace(/\r\n?/g, '\n');
     // The Sources line is the app's account of what it retrieved, so every ruled
     // "Sources:" line the MODEL wrote goes, at the end or not, and the app
@@ -254,7 +273,7 @@ export function resolveCitations(text, sources = []) {
     const stripped = withoutRuledSources(marked.replace(CITATION_MARKER, (m, markerBody, at) => {
         before = (before + marked.slice(last, at)).slice(-2000);
         last = at + m.length;
-        for (const source of citedIn(markerBody, sources)) {
+        for (const source of meantBy(markerBody, sources, contents)) {
             const rendered = sourceEntry(source);
             if (!rendered) continue;
             if (!cited.includes(rendered)) cited.push(rendered);
@@ -282,9 +301,10 @@ const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+
  * lesson is checked, repaired and cut before its markers are resolved, and the
  * quotes are not part of the lesson those steps read.
  *
+ * @param {string[]} [contents] as in `resolveCitations`
  * @returns {{text: string, quotes: Map<string, string>}}
  */
-export function liftQuotes(text, sources = []) {
+export function liftQuotes(text, sources = [], contents = null) {
     const body = String(text ?? '');
     const quotes = new Map();
     let before = '', last = 0;
@@ -293,7 +313,7 @@ export function liftQuotes(text, sources = []) {
         last = at + m.length;
         const quote = quoteIn(markerBody);
         if (!quote) return m;
-        const cited = citedIn(markerBody, sources);
+        const cited = meantBy(markerBody, sources, contents);
         for (const s of cited) quotes.set(quoteKey(s.n, nearOf(before)), quote);
         return `${/^\s*/.exec(m)[0]}[[src:${cited.map(s => s.n).join(',')}]]`;
     });
