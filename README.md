@@ -135,9 +135,10 @@ and a card not yet scheduled a day or more ahead goes as new.
 ### The atlas
 
 Every topic in your library on a map, or on a planet you can turn, placed by what it is about
-rather than which course it belongs to. Each region is a country, coloured by how much of it you
-have proven; zoom in and it opens into cities, one per topic, each with a circle that is empty,
-half full or full. Pick a course and it replays the order you finished its topics in,
+rather than which course it belongs to. Each region is a country, stronger in colour the more
+of it you have proven, in one colour or a colour per course. Zoom in and it opens into cities, one
+per topic, each with a circle: empty before you start, half full while you study, full once you
+have proven it. Pick a course and it replays the order you finished its topics in,
 and can save the replay as a video or a GIF. The list beside it opens with up to three topics to study next,
 each close in meaning to one you have finished. Drawing it takes an embedding model, a second,
 small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
