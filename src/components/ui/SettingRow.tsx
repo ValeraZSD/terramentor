@@ -119,6 +119,8 @@ const PROSE_MIN_FRACTION = 0.6;
 const FILL_RETURN_REM = 3;
 /** What an icon takes from the name's column: its tile (`ROW_TILE`) and the gap after it. */
 const ICON_REM = 3.125;
+/** A row with a `body` and no control is narrow under this (`ActionLine`'s line). */
+const BODY_NARROW_REM = 30;
 
 /**
  * Does the control still fit BESIDE the name?
@@ -141,7 +143,7 @@ const ICON_REM = 3.125;
  * the one exception: it pads its segments tighter while it fills its line, so
  * a `fill` row needs `FILL_RETURN_REM` more room to come back beside the name.)
  */
-function useStacksWhenTight(enabled: boolean, fill = false, prose = false, icon = false) {
+function useStacksWhenTight(enabled: boolean, fill = false, prose = false, icon = false, body = false) {
     const row = useRef<HTMLDivElement>(null);
     const control = useRef<HTMLDivElement>(null);
     const [stacked, setStacked] = useState(false);
@@ -152,8 +154,12 @@ function useStacksWhenTight(enabled: boolean, fill = false, prose = false, icon 
         // and 0 − 0 − 16 reads as "does not fit", which stacked every row of a
         // tab that was not the one the page opened on. The observer measures
         // again the moment the tab is shown.
-        if (!enabled || !rowEl || !controlEl || rowEl.clientWidth === 0) return;
+        if (!enabled || !rowEl || rowEl.clientWidth === 0) return;
         const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+        if (!controlEl) {
+            setStacked(body && rowEl.clientWidth < BODY_NARROW_REM * rem);
+            return;
+        }
         const floor = Math.min(rowEl.clientWidth * (prose ? PROSE_MIN_FRACTION : NAME_MIN_FRACTION), NAME_MIN_REM * rem);
         // Read at `max-content`: a control stacked under the name is as wide
         // as the row, and that width would keep it stacked for good. The
@@ -165,7 +171,7 @@ function useStacksWhenTight(enabled: boolean, fill = false, prose = false, icon 
         const forName = rowEl.clientWidth - natural - ROW_GAP - (icon ? ICON_REM * rem : 0);
         const back = fill ? FILL_RETURN_REM * rem : 0;
         setStacked(prev => forName < floor + (prev ? back : 0));
-    }, [enabled, fill, prose, icon]);
+    }, [enabled, fill, prose, icon, body]);
 
     useLayoutEffect(() => {
         const rowEl = row.current;
@@ -181,8 +187,8 @@ function useStacksWhenTight(enabled: boolean, fill = false, prose = false, icon 
     // size the observer watches, and the row would stay stacked for good.
     useLayoutEffect(() => { measure(); });
 
-    // Not measured while there is no control (a row whose button gives way to
-    // what it opened), so the last answer is stale: it would put the stacked
+    // Not measured while there is no control and no body (a row whose button gives
+    // way to what it opened), so the last answer is stale: it would put the stacked
     // row's bottom margin over the opened panel's own top margin.
     return { row, control, stacked: enabled && stacked };
 }
@@ -222,7 +228,7 @@ export function SettingRow({ id, icon, label, hint, detail, body, control, more,
     // <label for> naming nothing is a promise to a screen reader that the app
     // does not keep.
     const Name = htmlFor ? 'label' : 'span';
-    const { row, control: controlRef, stacked } = useStacksWhenTight(!block && !!control, fill, !!detail, !!icon);
+    const { row, control: controlRef, stacked } = useStacksWhenTight(!block && (!!control || !!body), fill, !!detail, !!icon, !!body);
     const hintId = useId();
     const name = (
         <Name
@@ -234,7 +240,7 @@ export function SettingRow({ id, icon, label, hint, detail, body, control, more,
     );
 
     // Stacked, all that stands under the name starts at one edge, the icon's:
-    // the chevron (its arrow, not the box round it), what it opens, the
+    // the chevron (its open arrow, not the box round it), what it opens, the
     // presses. In the name's column a text left a strip beside every line, and
     // only its opened part at the edge broke the line down the card in two.
     const bodyBox = body && (

@@ -212,8 +212,9 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
                                 <div className="space-y-6">
                                     {read.map(f => (
                                         // Two texts side by side where both have room to be read; one under the
-                                        // other, they stay nearer each other than the next field.
-                                        <dl key={f.column} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-3">
+                                        // other, they stay nearer each other than the next field, and
+                                        // no nearer than an empty line inside a text.
+                                        <dl key={f.column} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-5">
                                             <div className="min-w-0">
                                                 <dt className="text-caption font-medium text-muted">
                                                     {/* Beside the course's text, both read as what is there now. */}
