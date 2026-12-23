@@ -10,7 +10,10 @@ import { createHash } from 'node:crypto';
 import db from './database.js';
 import { PROJECT_SETTING_PREFIXES, settingSpec } from './settingsSchema.js';
 
-/** Goes up when a copy made before could not be read as one made now. */
+/**
+ * Goes up when a copy made before could not be read as one made now. The tag
+ * changes with it, so a device takes the new one the next time it asks.
+ */
 export const COPY_VERSION = 1;
 
 const TOPICS = 'SELECT id FROM live_nodes WHERE project_id = @project';
@@ -46,6 +49,7 @@ export const COPIED = Object.freeze({
     pre_questions: OF_TOPIC,
     explain_backs: OF_TOPIC,
     answer_log: OF_TOPIC,
+    // With the words of a card or question deleted since: the report still shows them.
     item_reports: `(project_id = @project OR ${OF_TOPIC})`,
     study_time: OF_TOPIC,
     // What a rating was, for its undo and its card's report (lateRating.js,

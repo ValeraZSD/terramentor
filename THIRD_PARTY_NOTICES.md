@@ -88,7 +88,10 @@ transitive packages declare no licence in `package.json`:
 
 Notable direct dependencies by licence:
 
-- **Apache-2.0**: `pdfjs-dist`, `pdf-parse`, `tesseract.js`, `typescript`
+- **Apache-2.0**: `pdfjs-dist`, `pdf-parse`, `tesseract.js`, `typescript`,
+  `@sqlite.org/sqlite-wasm` (its wrapper and types; SQLite itself, the
+  `.wasm` file the page loads to open a course kept on the device, is in the
+  public domain)
 - **BSD**: `vega-embed` (3-clause), `mammoth` (2-clause)
 - **ISC**: `lucide-react`
 - **MIT OR Apache-2.0**: `sqlite-vec` (taken under MIT)

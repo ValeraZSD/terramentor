@@ -14,6 +14,7 @@ import type { Flashcard } from '../types';
 import { computeSrsUpdate, requeueAt, SRS_STATE_FIELDS, type ReviewRating, type SrsUpdate } from '../utils/srs';
 import { giveAnswer } from './answerSender';
 import { allAnswers, answersKnown, forgetAnswer, isStored, useWaiting, waitingAnswers, type Named, type WaitingAnswer } from './answerStore';
+import { sameSource } from './fromDevice';
 import { topicName } from './topicNames';
 
 /** What Undo needs of a rating: its name, and the card before it. */
@@ -102,10 +103,10 @@ export async function cardsAsRated<C extends Flashcard>(load: () => Promise<C[]>
     const cards = await load();
     const ratings = [...new Map([...before, ...ratingsHere()].map(a => [a.id, a])).values()];
     if (!ratings.length) return cards;
-    return cards.flatMap((card) => {
+    return sameSource(cards, cards.flatMap((card) => {
         const now = ratedHere(card, ratings);
         return now ? (due && !owed(now) ? [] : [now]) : [card];
-    });
+    }));
 }
 
 /** Does a rating of this card wait to be sent, or was one saved after it had waited? */

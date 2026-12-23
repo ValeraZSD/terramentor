@@ -4047,13 +4047,12 @@ onServerReachChange(() => {
 async function readAgain(): Promise<void> {
     const { getState } = useStore;
     if (fromHere.settings) void getState().loadSettings();
-    if (fromHere.nodes) {
-        // The open topic's text is read again with it (`outlineReread`).
-        void getState().refreshNodes().then(() => {
-            const open = getState().selectedNodeId;
-            return open == null ? undefined : getState().loadResources(open);
-        }).catch(() => { /* the same */ });
-    }
+    // The open topic's text is read again with the outline (`outlineReread`).
+    void (async () => {
+        if (fromHere.nodes) await getState().refreshNodes();
+        const open = getState().selectedNodeId;
+        if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
+    })().catch(() => { /* the same */ });
     // A page of it that is out has its own say about where it came from.
     if (getState().feedLoading) await new Promise<void>((ok) => { const stop = useStore.subscribe((s) => { if (!s.feedLoading) { stop(); ok(); } }); });
     if (!fromHere.feed || serverDown()) return;

@@ -58,14 +58,12 @@ let journal: ((answer: WaitingAnswer) => Promise<unknown> | null) | null = null;
 /**
  * Writes down an answer the server has taken, for the copies here that were
  * made before it (`courses.ts`), or null: nothing to write. The answer leaves
- * this device's store only then: a page closed in between would show it as
- * not given.
+ * this device's store only then: a page closed in between, or a write that
+ * failed, would show it as not given.
  */
 export function setJournal(fn: typeof journal): void {
     journal = fn;
 }
-/** A disk that takes longer does not keep the answers behind it waiting. */
-const JOURNAL_MS = 1_000;
 
 const unkept = new Set<(answer: WaitingAnswer) => void>();
 /** Told of an answer that waits and that this device has refused to store: it lasts as long as the page. */
@@ -140,10 +138,8 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     // Before it is off the disk: a tab that no longer finds it there has to know why.
     else if (!watched) { noteSaved(answer.id); ping(answer.id); }
-    const written = sent.outcome === 'recorded' ? journal?.(answer) : null;
-    if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) {
-        void forgetAnswer(answer.id, written && Promise.race([written, new Promise(ok => setTimeout(ok, JOURNAL_MS))]));
-    }
+    if (sent.outcome === 'recorded') void forgetAnswer(answer.id, journal?.(answer));
+    else if (watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedAt: Date.now() });
     tell({ answer, watched, ...sent });
 }

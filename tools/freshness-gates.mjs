@@ -364,10 +364,10 @@ console.log('\n--- the service worker is a build artefact ----------------------
             return {
                 asked, has: (name) => held.has(name), files: (name) => [...(held.get(name)?.keys() ?? [])].sort(),
                 run: async (type) => { let work; listeners[type]({ waitUntil: (p) => { work = p; } }); await work; },
-                /** What it says to a page that has loaded `urls`, and the shell `shell`: each word, with what it had asked for by then. */
-                words: async (urls, shell = ['/assets/index-1.js']) => {
+                /** What it says to a page that has loaded `urls`, and the shell `shell`, and opens its courses with `engine`: each word, with what it had asked for by then. */
+                words: async (urls, shell = ['/assets/index-1.js'], engine) => {
                     const said = []; let work;
-                    listeners.message({ data: { type: 'KEEP', urls, shell }, ports: [{ postMessage: (a) => { said.push([a, asked.length]); } }], waitUntil: (p) => { work = p; } });
+                    listeners.message({ data: { type: 'KEEP', urls, shell, engine }, ports: [{ postMessage: (a) => { said.push([a, asked.length]); } }], waitUntil: (p) => { work = p; } });
                     await work; return said;
                 },
                 async keep(...of) { return (await this.words(...of)).at(-1)[0]; },
@@ -397,6 +397,12 @@ console.log('\n--- the service worker is a build artefact ----------------------
         await keeps.run('activate');
         ok('the courses\' cache outlives the old build\'s', keeps.has(OFFLINE) && !keeps.has('terramentor-old'));
         check('...and the old engine leaves it', keeps.files(OFFLINE), [code, wasm]);
+
+        // A name that never changes says nothing of what is in the file.
+        const twice = device({ [CACHE]: ['/', '/theme-boot.js', '/assets/index-1.js'] }, fine);
+        await twice.run('install');
+        check('an install asks again for a file whose name never changes, and not for one named after its content',
+            ['/theme-boot.js', '/assets/index-1.js'].map((p) => twice.asked.includes(p)), [true, false]);
 
         const later = device({ [OFFLINE]: [code, wasm] }, gone);
         check('with no connection the engine comes from there', (await later.get(code)).body, `kept ${code}`);
@@ -439,11 +445,20 @@ console.log('\n--- the service worker is a build artefact ----------------------
             await kept.run('activate');
             check('...and through a handover', kept.files(OFFLINE), [old[0], code, wasm].sort());
         }
+        // A page can be of another build than its worker: the new build's when its
+        // worker could not come in, or the one from before, left open alone.
+        const apart = device({ [CACHE]: ['/'], [OFFLINE]: [old[0], '/assets/study-engine-9y.js'] }, fine);
+        check('a page of another build asks, alone: what it opens its courses with stays, a third build\'s goes',
+            [await apart.keep([], ['/assets/index-0.js'], old), apart.files(OFFLINE)], [true, [old[0], code, wasm].sort()]);
         check('a window of another build gets the engine it asks for from there', (await device({ [OFFLINE]: old }, gone).get(old[0])).body, `kept ${old[0]}`);
 
         for (const [what, reply] of [['has a script that does not arrive', gone]]) {
             const cut = device({ 'terramentor-old': ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
             ok(`a build that ${what} does not take over a device that keeps a course`, await cut.run('install').then(() => false, () => true));
+            check('...and leaves nothing of itself behind', [cut.has(CACHE), cut.has('terramentor-old')], [false, true]);
+            const second = device({ [CACHE]: ['/'], [OFFLINE]: [code, wasm] }, (path) => (path === first ? reply() : fine(path)));
+            await second.run('install').catch(() => { });
+            ok('...but not without what it had already, which may be the one in charge', second.files(CACHE).includes('/'));
             ok('...and does take over any other, as before', await device({ 'terramentor-old': ['/'] }, (path) => (path === first ? reply() : fine(path))).run('install').then(() => true, () => false));
         }
         for (const [what, reply] of [['is not there', () => answer('', { status: 404 })], ['is answered by a page', () => answer('', { type: 'text/html' })], ['does not arrive', gone]]) {
@@ -571,6 +586,24 @@ console.log('\n--- the service worker is a build artefact ----------------------
             there = true;
             await within(back('/', 'navigate'), 1500);
             check('...and once it answers, they come from it again', (await within(back('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+
+            // A page opened before the computer went asks for files only, no page.
+            const files = [];
+            let up = false;
+            const some = { match: async (key) => (/lazy/.test(key.url ?? key) ? undefined : answer('kept')), put: async () => { } };
+            const open = runWorker({ open: async () => some, fetchImpl: async (req) => { files.push(new URL(req.url).pathname); if (!up) throw new TypeError('Failed to fetch'); return network('fresh')(req); } });
+            await within(open('/boot-guard.js'), 1500);
+            await within(open('/theme-boot.js'), 1500);
+            check('a file that got no answer spares the next one the wait as well', files, ['/boot-guard.js']);
+            up = true;
+            await within(open('/assets/lazy-1.js'), 1500);
+            check('...and one that got an answer ends that', (await within(open('/theme-boot.js'), 1500))?.body ?? 'no answer', 'fresh');
+        }
+        {
+            // Stored as it came, compressed; read as text, it is neither that nor that long.
+            const packed = { match: async () => ({ ...answer('kept'), headers: new Headers({ 'content-type': 'text/html', 'content-encoding': 'br', 'content-length': '12' }) }), put: async () => { } };
+            const page = await within(runWorker({ open: async () => packed, fetchImpl: offline })('/', 'navigate'), 1500);
+            check('the kept page does not say that it is compressed, nor how long it was', [...(page?.headers?.keys?.() ?? ['no answer'])], ['content-type']);
         }
 
         // A missing file answered with the app's page (a 200): kept under the
@@ -824,6 +857,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 // Vite's entry tag: the one script this build's document loads.
                 baseURI: 'http://localhost/',
                 querySelectorAll: (sel) => (/script/.test(sel) ? [{ getAttribute: () => tab.pageEntry }] : []),
+                querySelector: (sel) => (/study-engine/.test(sel) ? { content: '/assets/study-engine-0z.js /assets/study-sqlite-0z.wasm' } : null),
             });
             Object.defineProperty(globalThis, 'navigator', { value: { serviceWorker: container }, configurable: true, writable: true });
             globalThis.sessionStorage = {
@@ -1027,7 +1061,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             const waits = [];
             globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
             try {
-                return { said: await tab.app.keepApp(), waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell };
+                return { said: await tab.app.keepApp(), waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
             } finally { globalThis.setTimeout = real; }
         };
         const yes = (say) => { say('coming'); say(true); };
@@ -1037,6 +1071,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const one = await ask({ active: yes });
         check('the app is kept when its worker says so', one.said, true);
         check('...which is told what page is asking', one.shell, ['/assets/index-old.js']);
+        check('...and what that page opens its courses with', one.engine, ['/assets/study-engine-0z.js', '/assets/study-sqlite-0z.wasm']);
         const two = await ask({ active: yes, waiting: yes, installing: yes });
         check('an update that waits or is coming in is asked too', [two.said, two.asked], [true, ['active', 'waiting', 'installing']]);
         check('...and the app is not kept when that one lacks something', (await ask({ active: yes, waiting: no })).said, false);

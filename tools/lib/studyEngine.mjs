@@ -78,7 +78,6 @@ function schemaOf() {
         child.on('close', code => (code === 0 ? done(out.slice(out.indexOf('{'))) : fail(new Error(`the study engine's schema could not be made: ${err.slice(-2000)}`))));
     });
 }
-let schema = null;
 
 /**
  * `{ code, wasm, inputs, absent, modules }`: the worker's text, SQLite's file,
@@ -86,8 +85,7 @@ let schema = null;
  * modules in it.
  */
 export async function buildStudyEngine({ minify = true } = {}) {
-    schema ??= schemaOf().catch(err => { schema = null; throw err; });
-    const schemaText = await schema;
+    const schemaText = await schemaOf();
     const absent = [];
     const watched = [];
     const met = new Set();

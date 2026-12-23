@@ -16,18 +16,27 @@ export const NEVER_HERE = {
     '/api/today/activity': reply => ({ ...reply, time: null }),
 };
 
-const uncounted = header => ({ ...header, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] } });
+/** In place of what says that nothing is left: here that is true of these courses only. */
+const NO_MORE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
+const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
+const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE } : item);
+
+const NOTHING_LATE = { active: false, overdueLeaves: 0, projects: [] };
+const uncounted = header => ({ ...header, stats: null, catchUp: NOTHING_LATE });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
 export const WITHOUT_EVERY_COURSE = {
-    '/api/feed': reply => ({ ...reply, header: uncounted(reply.header) }),
+    // The feed of one course says so of that course, and is right.
+    '/api/feed': (reply, { projectId }) => ({ ...reply, header: uncounted(reply.header), items: projectId ? reply.items : reply.items.map(ofThese) }),
     '/api/feed/header': uncounted,
     '/api/feed/consume': ({ stats: _, ...reply }) => reply,
     '/api/today/activity': () => null,
 };
+/** By the pace the computer also holds courses back, and those are not late. */
+const unjudged = header => ({ ...header, deadline: null, catchUp: NOTHING_LATE });
 /** On a phone without every course the learner's pace is read from: those done with and put away are part of it (server/pace.js). */
 export const WITHOUT_THE_RECORD = {
-    '/api/feed': reply => ({ ...reply, header: { ...reply.header, deadline: null } }),
-    '/api/feed/header': header => ({ ...header, deadline: null }),
+    '/api/feed': reply => ({ ...reply, header: unjudged(reply.header) }),
+    '/api/feed/header': unjudged,
     '/api/projects/:id/pace': ({ workOverTime: _, ...pace }) => ({ ...pace, verdict: null, learnerPace: null, weekSoFar: null, workSoFar: null }),
     '/api/schedule/overview': reply => ({ ...reply, projects: reply.projects.map(p => ({ ...p, verdict: null })) }),
 };

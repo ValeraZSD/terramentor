@@ -8,7 +8,8 @@
 // is no longer so: another copy, or an answer that was not to count after all.
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
-import { courseTexts, coursesOpen, engineFiles, heldCourses, journalAnswers } from './courses';
+import { engineFiles } from '../sw-register';
+import { courseTexts, coursesOpen, heldCourses, journalAnswers } from './courses';
 import { MARK } from './fromDevice';
 
 export interface DeviceRequest { method: string; url: string; headers?: Record<string, string>; body?: unknown }
@@ -17,6 +18,8 @@ export interface DeviceReply { status: number; headers: Record<string, string>; 
 /** Far past the slowest seen: then it hangs. */
 const START_MS = 60_000;
 const REPLY_MS = 30_000;
+/** Its files are on this device. One the browser has cleared may still come from the computer, unless that is silent. */
+const FILE_MS = 10_000;
 /** How long it stays after the computer is back, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
 
@@ -49,7 +52,7 @@ async function start(key: string): Promise<Engine | null> {
     if (!files) return null;
     const [texts, wasm] = await Promise.all([
         courseTexts(heldCourses()),
-        fetch(files[1]).then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${files[1]}: ${res.status}`)))),
+        fetch(files[1], { signal: AbortSignal.timeout(FILE_MS) }).then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${files[1]}: ${res.status}`)))),
     ]);
     if (!texts) return null;
     const worker = new Worker(files[0]);

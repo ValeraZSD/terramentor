@@ -10,8 +10,11 @@ export const MARK = 'x-study-engine';
 
 const here = new WeakSet<object>();
 
-export function noteSource(res: Response, body: unknown): void {
-    if (body && typeof body === 'object' && res.headers.has(MARK)) here.add(body);
+/** True when it came from here. */
+export function noteSource(res: Response, body: unknown): boolean {
+    const device = res.headers.has(MARK);
+    if (device && body && typeof body === 'object') here.add(body);
+    return device;
 }
 /** `made` is what a page has made of `read`: it comes from where that came from. */
 export function sameSource<T extends object>(read: unknown, made: T): T {

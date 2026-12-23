@@ -217,9 +217,12 @@ function onStorage(id: string): void {
     if (onlyHere.delete(id) || news) publish();
 }
 
+/** What is behind a forgotten answer on the disk waits for its `after`, and not longer than this. */
+const AFTER_MS = 1_000;
 /**
  * The server has it, or it is not wanted any more. This page knows it no longer
- * from now on; the storages let go of it once `after` is done.
+ * from now on. The storages let go of it once `after` is done, and not at all
+ * when that fails: the next page then sends it again, which the server counts once.
  */
 export async function forgetAnswer(id: string, after: Promise<unknown> | null = null): Promise<void> {
     forgotten.add(id);
@@ -227,11 +230,19 @@ export async function forgetAnswer(id: string, after: Promise<unknown> | null = 
     onlyHere.delete(id);
     fresh.delete(id);
     if (held.delete(id)) publish();
-    if (after) {
-        const text = firstCopy(id);
-        void after.then(() => { if (text !== null) unspill(id, text); leaveOldList(id); });
-    } else { unspill(id); leaveOldList(id); }
-    await onDisk(async () => { await after; await browserDisk!.remove(id); });
+    const text = after ? firstCopy(id) : undefined;
+    const done = (after ?? Promise.resolve()).then(() => {
+        if (text !== null) unspill(id, text);
+        leaveOldList(id);
+        return true;
+    }, () => false);
+    if (!after) await done;
+    const went = await onDisk(async () => {
+        const may = await Promise.race([done, new Promise<null>(ok => setTimeout(() => ok(null), AFTER_MS))]);
+        if (may) await browserDisk!.remove(id);
+        return may;
+    });
+    if (went?.value === null && await done) await onDisk(() => browserDisk!.remove(id));
     ping();
 }
 

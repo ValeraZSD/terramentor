@@ -12,7 +12,7 @@ import type { WaitingAnswer } from './offline/answerStore';
 import { readServerClock } from './offline/serverClock';
 import { noteTopic } from './offline/topicNames';
 import { noteSource } from './offline/fromDevice';
-import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
+import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, serverDown, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
 import { trackRead } from './utils/screenSwap';
@@ -209,7 +209,8 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
             throw err;
         }
         noteEvidenceWrite(url, options?.method);
-        noteSource(res, body);
+        // Back while this device's reply was being read: no screen would ask the computer any more.
+        if (noteSource(res, body) && !serverDown()) return sendRequest<T>(url, options);
         return body;
     } finally {
         clearTimeout(timeoutId);

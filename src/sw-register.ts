@@ -142,7 +142,7 @@ function isOwnBuild(worker: ServiceWorker): Promise<boolean> {
 }
 
 /** A worker's yes or no; no answer within `ms` is a no. One that says first that it is at work gets `longer`. */
-function askWorker(worker: ServiceWorker, question: { type: string; urls: string[]; shell?: string[] }, ms: number, longer = ms): Promise<boolean> {
+function askWorker(worker: ServiceWorker, question: { type: string; urls: string[]; shell?: string[]; engine?: string[] }, ms: number, longer = ms): Promise<boolean> {
     if (typeof MessageChannel === 'undefined') return Promise.resolve(false);
     return new Promise((resolve) => {
         const channel = new MessageChannel();
@@ -163,6 +163,12 @@ const loadedFiles = (): string[] => performance.getEntriesByType('resource')
     .filter(({ origin, pathname }) => origin === window.location.origin && pathname.startsWith('/assets/'))
     .map(({ pathname }) => pathname);
 
+/** The study engine's worker and SQLite, where this page's build put them (tools/vite-plugin-engine.mjs). */
+export function engineFiles(): [code: string, wasm: string] | null {
+    const [code, wasm] = document.querySelector<HTMLMetaElement>('meta[name="study-engine"]')?.content.split(' ') ?? [];
+    return code && wasm ? [code, wasm] : null;
+}
+
 /** A worker says at once that it is fetching what an install left out... */
 const FIRST_WORD_MS = 5_000;
 /** ...and over a phone's connection that may take this long. */
@@ -174,7 +180,7 @@ function keptBy(worker: ServiceWorker): Promise<boolean | null> {
         const look = () => { if (worker.state === 'redundant') resolve(null); };
         worker.addEventListener('statechange', look);
         look();
-        void askWorker(worker, { type: 'KEEP', urls: loadedFiles(), shell: documentShell(document) }, FIRST_WORD_MS, KEEP_MS)
+        void askWorker(worker, { type: 'KEEP', urls: loadedFiles(), shell: documentShell(document), engine: engineFiles() ?? [] }, FIRST_WORD_MS, KEEP_MS)
             .then(resolve).finally(() => worker.removeEventListener('statechange', look));
     });
 }

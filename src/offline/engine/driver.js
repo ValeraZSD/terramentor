@@ -1,15 +1,18 @@
 // better-sqlite3's calls over SQLite's own WebAssembly build, so that the
 // server's study code runs in a page's Worker as it is. In memory only: what
-// has to last is kept by the page (src/offline/courseCopies.ts).
+// has to last is kept by the page (src/offline/courses.ts).
 //
 // The same strictness as better-sqlite3, because the server relies on it: a
-// missing parameter, one too many, `undefined` and booleans are refused.
+// missing parameter, one too many, `undefined` and booleans are refused, and
+// so are two statements in one and reading from a write. A number is SQLite's
+// REAL, whole or not.
 //
 // A compiled statement is kept by its text and lent out while it runs. Routes
 // prepare as they go and better-sqlite3 frees what is no longer referenced;
 // here nothing would, and a loop may run the text it is iterating over.
 
 const KEPT = 400;
+const COMMENTS = /--.*|\/\*[\s\S]*?\*\//g;
 
 export function driverOf(sqlite3) {
     const { capi } = sqlite3;
@@ -63,7 +66,8 @@ export function driverOf(sqlite3) {
                         if (next >= positional.length) throw new RangeError('Too few parameter values were provided');
                         v = positional[next++];
                     }
-                    c.st.bind(i + 1, bindable(v));
+                    if (typeof v === 'number') capi.sqlite3_bind_double(c.st.pointer, i + 1, v);
+                    else c.st.bind(i + 1, bindable(v));
                 });
                 if (next < positional.length) throw new RangeError('Too many parameter values were provided');
             } catch (e) {
@@ -71,6 +75,10 @@ export function driverOf(sqlite3) {
                 throw own(e);
             }
             return c;
+        }
+
+        mustReturn() {
+            if (!this.reader) throw new TypeError('This statement does not return data. Use run() instead');
         }
 
         row(c) {
@@ -83,11 +91,13 @@ export function driverOf(sqlite3) {
         }
 
         get(...args) {
+            this.mustReturn();
             const c = this.start(args);
             try { return c.st.step() ? this.row(c) : undefined; } catch (e) { throw own(e); } finally { this.database.giveBack(c); }
         }
 
         all(...args) {
+            this.mustReturn();
             const c = this.start(args);
             const rows = [];
             try { while (c.st.step()) rows.push(this.row(c)); } catch (e) { throw own(e); } finally { this.database.giveBack(c); }
@@ -95,6 +105,7 @@ export function driverOf(sqlite3) {
         }
 
         *iterate(...args) {
+            this.mustReturn();
             const c = this.start(args);
             try { while (c.st.step()) yield this.row(c); } catch (e) { throw own(e); } finally { this.database.giveBack(c); }
         }
@@ -133,6 +144,11 @@ export function driverOf(sqlite3) {
             }
             try {
                 const st = this.handle.prepare(source);
+                // SQLite compiles the first and says nothing of the rest.
+                if (/[^\s;]/.test(source.slice(capi.sqlite3_sql(st.pointer).length).replace(COMMENTS, ''))) {
+                    st.finalize();
+                    throw new RangeError('The supplied SQL string contains more than one statement');
+                }
                 const params = [];
                 for (let i = 1; i <= st.parameterCount; i++) {
                     const name = capi.sqlite3_bind_parameter_name(st.pointer, i);
@@ -172,7 +188,11 @@ export function driverOf(sqlite3) {
                 name,
                 arity: options.varargs ? -1 : fn.length,
                 deterministic: !!options.deterministic,
-                xFunc: (_context, ...args) => fn(...args) ?? null,
+                xFunc: (context, ...args) => {
+                    const value = fn(...args) ?? null;
+                    if (typeof value !== 'number') return value;
+                    capi.sqlite3_result_double(context, value);
+                },
             });
             return this;
         }

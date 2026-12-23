@@ -83,7 +83,7 @@ export function dispatcher(copies, { everyCourse, wholeRecord }) {
         if (!res.writableEnded || needed() || res.statusCode === 404) return null;
         const less = res.statusCode === 200 ? without.flatMap(by => by[route.path] ?? []) : [];
         if (!less.length) return { status: res.statusCode, headers: res.headers, text: res.text };
-        const reply = less.reduce((value, leaves) => value && leaves(value), JSON.parse(res.text));
+        const reply = less.reduce((value, leaves) => value && leaves(value, query), JSON.parse(res.text));
         return reply && { status: res.statusCode, headers: res.headers, text: JSON.stringify(reply) };
     }
 

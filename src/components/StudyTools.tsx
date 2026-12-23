@@ -157,14 +157,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             const read = ++latestRead.current[kind];
             const revision = writes.current[kind];
             try {
-                let here = false;
-                const noted = <T,>(read: T): T => { here = fromDevice(read); return read; };
-                const data = kind === 'questions' ? noted(await api.getQuizzes(nodeId)) : await cardsAsRated(async () => noted(await api.getFlashcards(nodeId)));
+                const data = kind === 'questions' ? await api.getQuizzes(nodeId) : await cardsAsRated(() => api.getFlashcards(nodeId));
                 if (latestRead.current[kind] !== read) return;
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
-                fromHere.current[kind] = here;
+                fromHere.current[kind] = fromDevice(data);
                 setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
@@ -186,7 +184,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await Promise.all(kinds.map(readList));
     };
     // A list the computer never answered for comes back by itself with it.
-    useReloadOnReturn(failed.questions != null || failed.cards != null || fromHere.current.questions || fromHere.current.cards, () => loadData());
+    useReloadOnReturn(failed.questions != null || failed.cards != null || fromHere.current.questions || fromHere.current.cards, () => loadData(), loading);
     const loadFirst = async () => {
         setLoading(true);
         await loadData();

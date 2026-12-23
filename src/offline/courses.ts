@@ -15,7 +15,7 @@
 // opened in between, a course shows it as answered. Kept too long it does no
 // harm, for the engine counts an answer once by its id, as the server does.
 import { api, setSignedOutHandler } from '../api';
-import { keepApp } from '../sw-register';
+import { engineFiles, keepApp } from '../sw-register';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { sendWaiting, setJournal } from './answerSender';
 import { answersRead, type WaitingAnswer } from './answerStore';
@@ -137,6 +137,8 @@ async function mend(): Promise<void> {
         const now = leaving ? 'gone' : is === 'gone' ? is : told ?? is;
         if (now !== is) say(now);
         mirror(found);
+        // A first download that was cut short: what is there of its files says that a course is here (src/sw-template.js).
+        if (!found.length) await caches.delete(FILES);
     }
     mended = true;
     if (word().is === 'gone') await empty();
@@ -181,12 +183,6 @@ export function closeCourses(shut: boolean): void {
 export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
 
 // ---- the app and the engine's files -----------------------------------------------
-
-/** The worker and SQLite, where this page's build put them (tools/vite-plugin-engine.mjs). */
-export function engineFiles(): [code: string, wasm: string] | null {
-    const [code, wasm] = document.querySelector<HTMLMetaElement>('meta[name="study-engine"]')?.content.split(' ') ?? [];
-    return code && wasm ? [code, wasm] : null;
-}
 
 async function keepFiles(): Promise<void> {
     const files = engineFiles();
@@ -380,7 +376,7 @@ async function dropLost(): Promise<void> {
 }
 
 if (typeof window !== 'undefined') {
-    setJournal(answer => (heldCourses().length || !mended ? remember(answer).catch(() => { /* this page still knows it */ }) : null));
+    setJournal(answer => (heldCourses().length || !mended ? remember(answer) : null));
     setSignedOutHandler(() => closeCourses(true));
     const lookSoon = () => { if (heldCourses().length && !serverDown()) void sendWaiting().then(refreshCourses); };
     /** Asked a while ago, or by a clock that has since been changed. */

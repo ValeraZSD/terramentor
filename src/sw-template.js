@@ -86,11 +86,18 @@ async function fill(urls, installing) {
 self.addEventListener('install', (event) => {
     event.waitUntil(
         (async () => {
-            const whole = await fill([...PRECACHE, ...(await languagesHere())], true);
-            if (!(await caches.has(OFFLINE))) return;
-            // A build that cannot open the courses here does not take over yet.
-            if (!whole) throw new Error('not all of this build is there');
-            await fillEngine();
+            const again = await caches.has(CACHE);
+            try {
+                const whole = await fill([...PRECACHE, ...(await languagesHere())], true);
+                if (!(await caches.has(OFFLINE))) return;
+                // A build that cannot open the courses here does not take over yet.
+                if (!whole) throw new Error('not all of this build is there');
+                await fillEngine();
+            } catch (err) {
+                // Nothing else would clear it: only a worker that takes over does.
+                if (!again) await caches.delete(CACHE);
+                throw err;
+            }
         })()
     );
 });
@@ -102,13 +109,13 @@ async function fillEngine() {
     }
 }
 // Another build's engine goes once nothing can want it any more: a window left
-// open beside an update opens its courses with the one it came with, and a
-// newer worker has fetched its own already.
-async function tidyEngine() {
+// open beside an update opens its courses with the one it came with (`its`), and
+// a newer worker has fetched its own already.
+async function tidyEngine(its = []) {
     const { installing, waiting } = self.registration;
     if (installing || waiting || (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).length > 1) return;
     const cache = await caches.open(OFFLINE);
-    const left = (await cache.keys()).filter(({ url }) => /^\/assets\//.test(new URL(url).pathname) && !ENGINE.includes(new URL(url).pathname));
+    const left = (await cache.keys()).filter(({ url }) => /^\/assets\//.test(new URL(url).pathname) && ![...ENGINE, ...its].includes(new URL(url).pathname));
     await Promise.all(left.map((req) => cache.delete(req)));
 }
 
@@ -138,14 +145,14 @@ self.addEventListener('message', (event) => {
 
 // Is all of this build here now, and on a device with courses its engine too?
 // A worker that installed before the first course was kept has yet to fetch that.
-async function keepWhole({ urls, shell }) {
+async function keepWhole({ urls, shell, engine }) {
     const loaded = (Array.isArray(urls) ? urls : []).filter((u) => /^\/assets\//.test(u) && !isEngine(u));
     // The files of a page of another build are not this one's: only its language is.
     const own = Array.isArray(shell) && shell.length > 0 && shell.every((u) => PRECACHE.includes(u));
     const whole = await fill([...new Set([...PRECACHE, ...(own ? loaded : languagesOf(loaded))])], false);
     if (whole && (await caches.has(OFFLINE))) {
         await fillEngine();
-        await tidyEngine();
+        await tidyEngine(Array.isArray(engine) ? engine : []);
     }
     return whole;
 }
