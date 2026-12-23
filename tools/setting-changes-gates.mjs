@@ -629,6 +629,27 @@ for (const [key, value] of [['ai_enabled', 'off'], ['ai_web_search', 'on'], ['ma
 }
 
 // ---- 7. whole turns --------------------------------------------------------------------
+// What else happens when a row is written happens for the assistant's change too.
+{
+    const { webSearchLeave } = await import('../server/webContext.js');
+    const { writeSettingChecked } = await import('../server/settingsWriter.js');
+    writeSettingChecked('ai_web_search', 'on');
+    const leave = webSearchLeave();
+    const open = leave();
+    writeSettingChecked('ai_web_search', 'off');
+    writeSettingChecked('ai_web_search', 'on');
+    ok('web search turned off and on again: a request still waiting stays unsent', open === true && leave() === false && webSearchLeave()() === true);
+    drop.run('ai_web_search');
+    writeSettingChecked('user_profile', 'I study in the evenings.\nI am new to statistics');
+    const id = Number(db.prepare("INSERT INTO assistant_edits (kind, target_id, before, after, applied_at) VALUES ('about_you', 0, '\"\"', ?, ?)").run(js('I am new to statistics'), '2026-01-01T10:00:00.000Z').lastInsertRowid);
+    const keptLine = () => db.prepare('SELECT after FROM assistant_edits WHERE id = ?').get(id).after;
+    writeSettingChecked('user_profile', 'I study in the mornings.\nI am new to statistics');
+    const still = keptLine();
+    writeSettingChecked('user_profile', 'I study in the mornings.');
+    ok('a line taken out of About you is gone from where Add kept it', still === js('I am new to statistics') && keptLine() === js(''), js([still, keptLine()]));
+    drop.run('user_profile');
+}
+
 section('7. whole turns, both protocols');
 /** One turn over the real route, read to its end. */
 async function chat(message, { untyped = [], conversationId, attachments, picked, context } = {}) {
@@ -695,6 +716,24 @@ ok('a picture refused after the change: answered again, the change made once and
 ok('...and the second try is told what is done', /ALREADY DONE IN THIS TURN[^]*PubChem/.test(systemOf(requests[3])), systemOf(requests[3]).slice(-900));
 clean();
 
+// The same refusal after words and a photo marker were on screen: the change's row
+// is kept inside the text that stays.
+script = [OPEN, { text: 'One moment.\n\n[[photo:9]]\n\nAdding it.', calls: [{ name: 'add_search_link', args: PUB }] }, { refuse: 'this model does not support image input' }, 'Done, without the picture.'];
+{
+    const again = new FormData();
+    again.append('files', new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')], { type: 'image/png' }), 'b.png');
+    const second = (await (await fetch(`${base}/api/ai/attachments`, { method: 'POST', body: again })).json()).attachments?.[0];
+    // A refusal is remembered by model: another name is asked afresh.
+    process.env.AI_MODEL = 'stub-model-b';
+    r = await chat('add PubChem to my search links', { attachments: [second?.id] });
+    process.env.AI_MODEL = 'stub-model';
+    const kept = r.last?.actions?.find(a => a.change);
+    ok('...and after words were shown: one change, its place inside the words that stay', requests.length === 4 && changesOf(r.last).length === 1
+        && /^One moment\./.test(r.last.content) && !/photo:/.test(r.last.content) && /Done, without the picture\.$/.test(r.last.content)
+        && kept.at?.content === r.last.content.indexOf('Adding it.') + 'Adding it.'.length, js([r.last, requests.length]));
+}
+clean();
+
 script = ['It is dark now.\n[[set:theme:dark]]'];
 r = await chat('make it dark');
 // What a marker replaces is on the record only when it may be applied as it lands:
@@ -704,6 +743,13 @@ const lands = () => r.end.settingsBefore?.theme !== undefined && !('held' in r.e
 const held = () => r.end.settingsBefore?.held === true && r.end.settingsBefore.theme !== undefined && r.end.content?.includes('[[set:theme:dark]]')
     && JSON.parse(db.prepare("SELECT settings_before AS b FROM chat_messages WHERE role = 'assistant' ORDER BY id DESC LIMIT 1").get().b)?.held === true;
 ok('a marker their typed words ask for is applied as it lands, asked about with what it changes from', lands() && judged.length === 1 && /theme from system to dark/.test(judged[0].change), js([r.end, judged]));
+// A photo marker nobody can place is taken out as the answer is stored: what is left of a
+// marker written around it is judged like any other.
+verdict = { asked: false };
+script = ['Start with the first one.\n[[set:theme:da[[photo:9]]rk]]'];
+r = await chat('what should I study?');
+ok('a marker put together by a photo marker inside it is held too', held() && judged.length === 1, js([r.end, judged]));
+verdict = { asked: true };
 verdict = { asked: false };
 script = ['Start with the first one.\n[[set:theme:dark]]'];
 r = await chat('what should I study?');
