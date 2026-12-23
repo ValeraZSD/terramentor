@@ -1582,7 +1582,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             </div>
             {status === 'ok' && twinHasBody(twin) && <TwinText id={twinId} twin={twin} />}
             {reportedNote && keptForQuestion && (
-                <div className="flex justify-end border-t border-slate-200 px-4 py-1 dark:border-slate-700">{reportedNote}</div>
+                <div className="flex justify-end border-t border-line px-4 py-1">{reportedNote}</div>
             )}
 
             {/* A brief (or a widget spec) that is not built. Not an error and
