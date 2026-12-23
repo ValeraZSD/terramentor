@@ -476,7 +476,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  that is inside its city, and the view it was looked for in. `none`: it was
      *  looked for and there is no place for it. */
     const topicSpotsRef = useRef(new Map<number, { view: string; at: NamePlace | null; inside: boolean; none?: boolean }>());
-    const groundSeenRef = useRef<{ cityMap: unknown; terrain: unknown; turn: number }>({ cityMap: null, terrain: null, turn: 0 });
+    const lookedAtRef = useRef<{ of: unknown[]; turn: number }>({ of: [], turn: 0 });
     /** Where each country's name stands on its land (`countryNames.ts`). */
     const nameSpotsRef = useRef(newNameSpots());
     /**
@@ -2321,9 +2321,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const spots = topicSpotsRef.current;
             // The ground is part of what was looked at: borders that arrive under a
             // still map, or a library that changed, are looked at again.
-            const ground = groundSeenRef.current;
-            if (ground.cityMap !== cityMap || ground.terrain !== terrain) groundSeenRef.current = { cityMap, terrain, turn: ground.turn + 1 };
-            const seen = `${cam.yaw} ${cam.pitch} ${cam.k} ${w} ${h} ${flat} ${style.size} ${groundSeenRef.current.turn}`;
+            // So is a pick or a search that comes or goes: it names topics that
+            // have no room, and gives the room back.
+            const pinnedTopic = pinnedRef.current?.topic?.id;
+            const of = [cityMap, terrain, matched, pinnedTopic], known = lookedAtRef.current;
+            if (of.some((v, i) => v !== known.of[i])) lookedAtRef.current = { of, turn: known.turn + 1 };
+            const seen = `${cam.yaw} ${cam.pitch} ${cam.k} ${w} ${h} ${flat} ${style.size} ${lookedAtRef.current.turn}`;
             const sheetW = 2 * Math.PI * FLAT_DX_DLON * R;
             /** A city's border on screen, or null when part of it is round the back. */
             const outlineOf = (region: number, id: number, x: number) => {
@@ -2429,10 +2432,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 };
                 if (outline && take(all.map(at => ({ at, cost: at.cost })), true, at => nameInside(outline, at, ...middle(at), lands))) continue;
                 // The topic the reader picked or searched for is always named.
-                const asked = !!matched?.has(topic.id) || pinnedRef.current?.topic?.id === topic.id;
+                const asked = !!matched?.has(topic.id) || pinnedTopic === topic.id;
                 const outside = () => {
-                    // In its way is a card opened over it, or a name that moved
-                    // with the view: it is left out until the next look.
+                    // In its way is a name that moved with the view: it is left
+                    // out until the next look.
                     if (!look && held) { finish(put(held), next); return; }
                     if (outline) {
                         const places = all.flatMap(at => {

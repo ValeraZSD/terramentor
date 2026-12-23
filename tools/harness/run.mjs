@@ -1813,6 +1813,19 @@ console.log('\n--- the planet draws what shows ---');
             if (over > 3) astray.push(`${t.t} at x${to}`);
         }
     }
+    // A search names what it found, room or not, and gives the place up again
+    // when it is cleared, on a map nobody moved.
+    const lines = (snap) => snap.texts.filter(isTopicName).map(t => `${t.t} ${Math.round(t.x)} ${Math.round(t.y)}`).sort().join('|');
+    const plain = lines(await rested(k0 * 2));
+    const search = async (found) => {
+        globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, matches: found })));
+        for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 110)); flush(40); }
+        return lines(redrawn());
+    };
+    const named = await search(new Set(atlas.regions.flatMap(r => r.topics.map(t => t.id)))), cleared = await search(null);
+    check('a search names topics that had no room, and clearing it takes those names away',
+        named.split('|').length > plain.split('|').length && cleared === plain,
+        `${plain.split('|').length} lines, ${named.split('|').length} searched, ${cleared.split('|').length} cleared`);
     resizeTo(900, 600);
     flush(20);
     check('no name stands mostly on other ground', placedNames > 5 && astray.length === 0,
