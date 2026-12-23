@@ -39,28 +39,33 @@ const PRECACHE = __PRECACHE__;
 // before it has the one it is shown in. A worker cannot ask which that is; what
 // the builds before it have kept says so.
 const LANGUAGES = __LANGUAGES__;
+/** This build's file of each language that one of these paths, of any build, is the file of. */
+const languagesOf = (paths) => LANGUAGES.filter((url) => paths.some((path) => path.startsWith(url.slice(0, url.indexOf('-') + 1))));
 async function languagesHere() {
     const kept = [];
     for (const name of await caches.keys()) {
         for (const { url } of await (await caches.open(name)).keys()) kept.push(new URL(url).pathname);
     }
-    return LANGUAGES.filter((url) => kept.some((path) => path.startsWith(url.slice(0, url.indexOf('-') + 1))));
+    return languagesOf(kept);
 }
 
 // A device that keeps courses has this cache too (src/offline/courses.ts makes
 // it), and in it what a course is opened with. It belongs to no build: an
 // update must leave the courses as openable as they were.
 const OFFLINE = 'terramentor-offline';
-// This build's study engine, wanted in that cache.
+// This build's study engine, wanted in that cache, and what any build calls its own.
 const ENGINE = __ENGINE__;
+const isEngine = (path) => /^\/assets\/study-(engine|sqlite)-/.test(path);
 
 // Fetched and put by hand, not `cache.add`, which follows a redirect and stores
 // where it landed: a maintenance page answering for '/' would become the shell.
-// And '/' must be a page and nothing else may: one answering for a script is
-// never kept under the script's name (see the fetch handler below).
+// And '/' must be this build's page, and nothing else may be a page: one
+// answering for a script is never kept under the script's name (see the fetch
+// handler below).
 async function fetchInto(cache, url, init) {
     const res = await fetch(url, init);
-    if (!res.ok || res.redirected || (url === '/') !== isPage(res)) throw new Error(`${url} is not there`);
+    const right = url === '/' ? isPage(res) && await isOwnPage(res.clone()) : !isPage(res);
+    if (!res.ok || res.redirected || !right) throw new Error(`${url} is not there`);
     await cache.put(url, res);
 }
 // What of these the build's cache lacks is fetched; an install also asks again
@@ -85,13 +90,27 @@ self.addEventListener('install', (event) => {
             if (!(await caches.has(OFFLINE))) return;
             // A build that cannot open the courses here does not take over yet.
             if (!whole) throw new Error('not all of this build is there');
-            const cache = await caches.open(OFFLINE);
-            for (const url of ENGINE) {
-                if (!(await cache.match(url, { ignoreVary: true }))) await fetchInto(cache, url);
-            }
+            await fillEngine();
         })()
     );
 });
+
+async function fillEngine() {
+    const cache = await caches.open(OFFLINE);
+    for (const url of ENGINE) {
+        if (!(await cache.match(url, { ignoreVary: true }))) await fetchInto(cache, url);
+    }
+}
+// Another build's engine goes once nothing can want it any more: a window left
+// open beside an update opens its courses with the one it came with, and a
+// newer worker has fetched its own already.
+async function tidyEngine() {
+    const { installing, waiting } = self.registration;
+    if (installing || waiting || (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).length > 1) return;
+    const cache = await caches.open(OFFLINE);
+    const left = (await cache.keys()).filter(({ url }) => /^\/assets\//.test(new URL(url).pathname) && !ENGINE.includes(new URL(url).pathname));
+    await Promise.all(left.map((req) => cache.delete(req)));
+}
 
 // The app asks for the handover: the "Update available → Reload" prompt, the
 // automatic reload when a new build is detected (src/utils/freshness.ts), and a
@@ -108,24 +127,35 @@ self.addEventListener('message', (event) => {
     }
     // "Keep the app for when the network is gone, with what I have loaded of it."
     // A page's first visit is over before there is a worker to see its requests,
-    // and an install leaves out what did not arrive (src/sw-register.ts).
+    // and an install leaves out what did not arrive (src/sw-register.ts). The
+    // files can take a minute, so the first word is that they are on their way.
     if (event.data && event.data.type === 'KEEP') {
-        const loaded = (Array.isArray(event.data.urls) ? event.data.urls : []).filter((u) => /^\/assets\//.test(u) && !ENGINE.includes(u));
         const port = event.ports && event.ports[0];
-        event.waitUntil(fill([...new Set([...PRECACHE, ...loaded])], false).catch(() => false).then((whole) => { if (port) port.postMessage(whole); }));
+        if (port) port.postMessage('coming');
+        event.waitUntil(keepWhole(event.data).catch(() => false).then((whole) => { if (port) port.postMessage(whole); }));
     }
 });
+
+// Is all of this build here now, and on a device with courses its engine too?
+// A worker that installed before the first course was kept has yet to fetch that.
+async function keepWhole({ urls, shell }) {
+    const loaded = (Array.isArray(urls) ? urls : []).filter((u) => /^\/assets\//.test(u) && !isEngine(u));
+    // The files of a page of another build are not this one's: only its language is.
+    const own = Array.isArray(shell) && shell.length > 0 && shell.every((u) => PRECACHE.includes(u));
+    const whole = await fill([...new Set([...PRECACHE, ...(own ? loaded : languagesOf(loaded))])], false);
+    if (whole && (await caches.has(OFFLINE))) {
+        await fillEngine();
+        await tidyEngine();
+    }
+    return whole;
+}
 
 self.addEventListener('activate', (event) => {
     event.waitUntil(
         (async () => {
             const keys = await caches.keys();
             await Promise.all(keys.filter((k) => k !== CACHE && k !== OFFLINE).map((k) => caches.delete(k)));
-            if (keys.includes(OFFLINE)) {
-                const cache = await caches.open(OFFLINE);
-                const left = (await cache.keys()).filter(({ url }) => /^\/assets\//.test(new URL(url).pathname) && !ENGINE.includes(new URL(url).pathname));
-                await Promise.all(left.map((req) => cache.delete(req)));
-            }
+            if (keys.includes(OFFLINE)) await tidyEngine();
             await self.clients.claim();
         })()
     );
@@ -190,8 +220,11 @@ function isPage(res) {
 // The page kept as the shell is this build's: a newer build's, kept here by a
 // worker about to be replaced, would come up beside files that are not its own.
 async function keepShell(res) {
-    const names = [...(await res.clone().text()).matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
-    if (names.length > 0 && names.every((name) => PRECACHE.includes(name))) keep('/', res);
+    if (await isOwnPage(res.clone())) keep('/', res);
+}
+async function isOwnPage(res) {
+    const names = [...(await res.text()).matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]);
+    return names.length > 0 && names.every((name) => PRECACHE.includes(name));
 }
 // The kept page says that it is one: the app then does not spend a screen's
 // patience on a computer that has just not answered (src/offline/deviceReplies.ts).
@@ -270,7 +303,7 @@ self.addEventListener('fetch', (event) => {
     //
     // The study engine has its own cache, which the page fills with a course.
     const hashed = url.pathname.startsWith('/assets/');
-    const engine = ENGINE.includes(url.pathname);
+    const engine = isEngine(url.pathname);
     event.respondWith(
         (async () => {
             if (hashed || Date.now() - silentAt < SILENT_MS) {

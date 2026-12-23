@@ -229,8 +229,8 @@ different cases, covered with the other limits under "What is NOT protected".
   either. Charts are evaluated by an interpreter, the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
-  and a sketch is syntax-checked by the frame it runs in. One file has a policy of its own:
-  the worker that opens a downloaded course runs SQLite, which is WebAssembly, so its policy is
+  and a sketch is syntax-checked by the frame it runs in. The worker that opens a downloaded
+  course has a policy of its own: it runs SQLite, which is WebAssembly, so that policy is
   `default-src 'none'; script-src 'wasm-unsafe-eval'`. It may start WebAssembly, runs no string
   as code and can load or ask for nothing: the page hands it the course and passes on its
   answers. Pinned by `tools/script-src-gates.mjs`,

@@ -141,14 +141,18 @@ function isOwnBuild(worker: ServiceWorker): Promise<boolean> {
     return urls.length ? askWorker(worker, { type: 'HOLDS', urls }, HOLDS_MS) : Promise.resolve(false);
 }
 
-/** A worker's yes or no; no answer within `ms` is a no. */
-function askWorker(worker: ServiceWorker, question: { type: string; urls: string[] }, ms: number): Promise<boolean> {
+/** A worker's yes or no; no answer within `ms` is a no. One that says first that it is at work gets `longer`. */
+function askWorker(worker: ServiceWorker, question: { type: string; urls: string[]; shell?: string[] }, ms: number, longer = ms): Promise<boolean> {
     if (typeof MessageChannel === 'undefined') return Promise.resolve(false);
     return new Promise((resolve) => {
         const channel = new MessageChannel();
         const done = (answer: boolean) => { clearTimeout(timer); channel.port1.close(); resolve(answer); };
-        const timer = setTimeout(() => done(false), ms);
-        channel.port1.onmessage = (e) => done(e.data === true);
+        let timer = setTimeout(() => done(false), ms);
+        channel.port1.onmessage = (e) => {
+            if (typeof e.data === 'boolean') { done(e.data); return; }
+            clearTimeout(timer);
+            timer = setTimeout(() => done(false), longer);
+        };
         try { worker.postMessage(question, [channel.port2]); } catch { done(false); }
     });
 }
@@ -159,23 +163,42 @@ const loadedFiles = (): string[] => performance.getEntriesByType('resource')
     .filter(({ origin, pathname }) => origin === window.location.origin && pathname.startsWith('/assets/'))
     .map(({ pathname }) => pathname);
 
-/** A phone's connection may take this long over what an install left out. */
+/** A worker says at once that it is fetching what an install left out... */
+const FIRST_WORD_MS = 5_000;
+/** ...and over a phone's connection that may take this long. */
 const KEEP_MS = 60_000;
 
+/** Is all of the app kept by this worker? `null`: it was replaced meanwhile, and opens nothing any more. */
+function keptBy(worker: ServiceWorker): Promise<boolean | null> {
+    return new Promise((resolve) => {
+        const look = () => { if (worker.state === 'redundant') resolve(null); };
+        worker.addEventListener('statechange', look);
+        look();
+        void askWorker(worker, { type: 'KEEP', urls: loadedFiles(), shell: documentShell(document) }, FIRST_WORD_MS, KEEP_MS)
+            .then(resolve).finally(() => worker.removeEventListener('statechange', look));
+    });
+}
+
 /**
- * Have the worker keep the whole app for when the network is gone, with what
- * this page has loaded of it besides the shell: the interface language above
- * all, without which the app does not paint. True once all of it is kept, and
- * where no worker is registered (development), which opens nothing anyway.
+ * Have the app kept whole for when the network is gone, with what this page has
+ * loaded of it besides the shell: the interface language above all, without
+ * which the app does not paint. True once all of it is kept, by every worker
+ * there is: the next start may be the waiting one's. `null` where none is
+ * registered, so that the app opens from nothing. Development has none, and no
+ * need of one.
  */
-export async function keepApp(): Promise<boolean> {
-    const reg = await navigator.serviceWorker?.getRegistration();
-    if (!reg) return true;
-    const worker = reg.active ?? await Promise.race([
-        navigator.serviceWorker.ready.then(({ active }) => active),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), KEEP_MS)),
+export async function keepApp(): Promise<boolean | null> {
+    if (import.meta.env.DEV) return true;
+    const container = navigator.serviceWorker;
+    // The page registers it once it has loaded.
+    const reg = await container?.getRegistration() ?? await Promise.race([
+        container?.ready,
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), FIRST_WORD_MS)),
     ]);
-    return worker !== null && askWorker(worker, { type: 'KEEP', urls: loadedFiles() }, KEEP_MS);
+    if (!reg) return null;
+    const workers = [reg.active, reg.waiting, reg.installing].filter((w) => w !== null);
+    const kept = await Promise.all(workers.map(keptBy));
+    return kept.includes(true) && !kept.includes(false);
 }
 
 /** The shell a document was loaded with, as same-origin paths — the form the
