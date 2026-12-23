@@ -187,9 +187,9 @@ export const SETTINGS_INDEX = [
         help: k("Draws the atlas and searches your files by meaning. Keyword search works without it."),
         words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'] },
     { id: 'labs-screen-teacher', page: 'ai', group: k("Labs"), label: k("Screen teacher"),
-        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'] },
+        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'], notIn: 'phone' },
     { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
-        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'] },
+        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'], notIn: 'phone' },
 
     // ---- Account & sync -------------------------------------------------------
     { id: 'sync-account', page: 'sync', group: k("Sync"), label: k("Sync with my account"), only: 'desktop', needs: 'sync',
