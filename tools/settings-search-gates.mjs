@@ -452,14 +452,14 @@ console.log('\n5. the assistant\'s readers');
     const envModel = say(readSettings, 'ai-connections');
     delete process.env.AI_MODEL;
     check('the model in use is the one the server calls (AI_MODEL wins over the row)',
-        /model in use: llama3\.1:8b/.test(envModel) && !/model in use: gpt-test-model/.test(envModel), envModel);
+        /main model in use: llama3\.1:8b/.test(envModel) && !/model in use: gpt-test-model/.test(envModel), envModel);
     // The row the other provider left behind is not the model in use.
     put.run('ai_provider', 'openai');
     put.run('ai_openai_model', 'vendor/served-model');
     const inUse = say(readSettings, 'ai-model');
     db.prepare("DELETE FROM settings WHERE key IN ('ai_provider', 'ai_openai_model')").run();
     check('the model setting names the one that answers, not the other provider\'s old row',
-        /model in use: vendor\/served-model/.test(inUse) && !/gpt-test-model/.test(inUse), inUse);
+        /main model in use: vendor\/served-model/.test(inUse) && !/gpt-test-model/.test(inUse), inUse);
     // The path is the words on the screen, whatever language that is in.
     put.run('ui_language', 'ru');
     const localised = [say(findSetting, 'тёмная тема'), say(readSettings, 'theme')];

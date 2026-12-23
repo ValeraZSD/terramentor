@@ -353,8 +353,10 @@ section('5. web search off: the library only');
 setSetting.run('ai_web_search', 'off');
 archive.requests.length = 0;
 script.query = 'great tit';
-script.answer = 'Here is one from your course.\n\n[[photo:1]]';
-r = await ask('Show me a great tit.');
+// A change to a setting beside the photo: the answer carries both.
+script.answer = 'Here is one from your course.\n\n[[photo:1]] [[set:theme:dark]]';
+setSetting.run('theme', 'light');
+r = await ask('Show me a great tit, and make it dark.');
 ok('the archive is asked nothing', archive.requests.length === 0, archive.requests.map(q => q.url.toString()).join(' '));
 const offSecond = chatCalls().find(b => (b.messages || []).some(m => m.role === 'tool'));
 const offText = textOf((offSecond?.messages || []).find(m => m.role === 'tool')?.content);
@@ -364,6 +366,12 @@ const offStored = lastAnswer(r.conversationId);
 const offRow = db.prepare('SELECT * FROM chat_photos WHERE message_id = ?').get(offStored?.id);
 ok('placed, it is kept with the course\'s credit and its own copy of the bytes', offRow?.source_url === KEPT_SOURCE && offRow?.author === 'Bea Smit' && offRow?.licence === 'CC BY 4.0'
     && vault.readBuffer(offRow.file_hash).equals(KEPT_BYTES), JSON.stringify(offRow));
+
+const offListed = (await messagesOf(r.conversationId)).find(m => m.id === offStored?.id);
+ok('a setting change beside a photo: the stored answer holds both, and the turn and the history hand over the photo and what the setting was',
+    offStored?.content.includes(`[[photo:${offRow?.uuid}]]`) && offStored.content.includes('[[set:theme:dark]]')
+    && [[r.done.photos, r.done.settingsBefore], [offListed?.photos, offListed?.settings_before]].every(([p, before]) => p?.length === 1 && p[0].uuid === offRow?.uuid && before?.theme === 'light'),
+    JSON.stringify({ content: offStored?.content, done: r.done, listed: offListed }));
 
 // ---- 6. a topic's kept photos on its page ---------------------------------------
 section('6. a topic\'s kept photos, offered on its page');
