@@ -779,7 +779,7 @@ if (bundle) {
         check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Question|In your course now', s.q('dt').map(d => d.textContent).join('|'));
         // A Restore replaced text nobody could see before the press.
         check('…with the text the course holds in its place under it', s.q('dd').map(d => d.textContent).join('|') === 'What makes ATP?|Where is ATP made?', s.q('dd').map(d => d.textContent).join('|'));
-        check('an item with no text says so', s.text().includes('It holds no text, so there is nothing to put back.'), s.text());
+        check('an item with no text says so', s.text().includes('Your text is not affected, so there is nothing to put back.'), s.text());
         // Refused by the computer: the item comes back, and the screen says so.
         const dismissals = () => s.q('button').filter(b => b.textContent.trim() === 'Dismiss');
         routes['DELETE /api/sync-client/kept/8'] = { status: 500, body: { error: 'locked' } };
@@ -890,6 +890,12 @@ if (bundle) {
         const all = { kept: [...Object.keys(why), 'clock'].map((r, i) => item(i + 1, `Item ${r}`, r, r === 'topic_first' ? { topic: 'Membranes' } : {})) };
         const n = await show('sync', { [STATE]: on({ kept: 7 }), 'GET /api/sync-client/kept': all });
         check('where it cannot work there is no Restore, and the item says why', labels(n, 'Restore').length === 0 && Object.values(why).every(x => n.text().includes(x)), n.text());
+        // Told to copy the text, readers looked for the button that does it.
+        check('…and where it says to copy the text, a Copy does', labels(n, 'Copy').map(b => b.getAttribute('aria-label')).join('|') === 'Copy: Item no_place|Copy: Item by_hand');
+        let copied = null;
+        n.w.navigator.clipboard = { writeText: async (x) => { copied = x; } };
+        await n.press(labels(n, 'Copy')[0]);
+        check('…the kept text, and says so', copied === 'text of Item no_place' && n.w.__gate.toasts().includes('Copied'), `${copied} ${n.w.__gate.toasts()}`);
         check('…the wrong clock, which holds every item, is said once', n.text().split(why.clock).length === 2, n.text());
         check('…nor does the list speak of one', !n.text().includes('Restore puts it back'), n.text());
         n.close();

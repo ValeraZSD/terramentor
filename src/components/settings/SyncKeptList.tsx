@@ -4,6 +4,7 @@ import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
 import { k } from '../../i18n';
 import { useStore } from '../../store';
+import { copyText } from '../../utils/clipboard';
 import { refreshSyncState } from '../../hooks/useSyncState';
 import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
@@ -15,6 +16,8 @@ const TABLE_WORD: Record<string, string> = {
     projects: k("Course"), nodes: k("Topic"), flashcards: k("Card"), quizzes: k("Quiz"), documents: k("Document"),
     lessons: k("Lesson"), resources: k("Resource"), settings: k("Setting"), exam_papers: k("Exam paper"), node_photos: k("Photo"),
 };
+/** Where the note says to copy the text, a Copy stands where others have Restore. */
+const COPIED_BY_HAND: (SyncRestoreState | undefined)[] = ['no_place', 'by_hand'];
 /** A kept field under the name its editor gives it (server/syncDriver.js `WRITTEN_COLUMNS`). */
 const FIELD_WORD: Record<string, string> = {
     // A card's two sides as its editor names them: "Back" is the word of a Back button in most languages.
@@ -37,7 +40,7 @@ const NO_RESTORE: Partial<Record<SyncRestoreState, string>> = {
     no_place: k("The course or topic it belongs to is gone. Copy the text if you need it."),
     clock: k("Restore works again once this computer's date and time are right and it has synced."),
     by_hand: k("This cannot be put back from here. Copy the text if you need it."),
-    no_text: k("It holds no text, so there is nothing to put back."),
+    no_text: k("Your text is not affected, so there is nothing to put back."),
 };
 
 /**
@@ -142,6 +145,11 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
         setRefocus(place);
     };
 
+    const copy = async (item: SyncKeptItem) => {
+        if (await copyText(item.fields.map(f => f.text).join('\n\n'))) addToast('success', t("Copied"));
+        else addToast('error', t("Could not copy"));
+    };
+
     // What the items are, then what each press does, while it is there to press.
     const intro = shown.length > 0 && [
         t("Text that did not go online or was replaced, kept here so nothing is lost."),
@@ -184,7 +192,7 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
                                                 <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
                                                 {press && f.now && <>
                                                     <dt className="mt-2 text-caption font-medium text-muted">{t("In your course now")}</dt>
-                                                    <dd className="whitespace-pre-wrap break-words text-help text-muted">{f.now}</dd>
+                                                    <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.now}</dd>
                                                 </>}
                                             </div>
                                         ))}
@@ -193,11 +201,15 @@ export default function SyncKeptList({ active, press, count, locale }: { active:
                             )}
                         </>}
                         control={press ? (
-                            // One width for one button or two, so on a narrow card every row's go under its text.
-                            <div className="flex min-w-32 justify-end gap-2 [[data-under-name]_&>*]:grow">
+                            // One width for one button or two, so on a narrow card every row's go under its
+                            // text; each takes its own half there, or a lone Dismiss lay where Restore was.
+                            <div className="flex min-w-32 justify-end gap-2 [[data-under-name]_&>*]:basis-[calc(50%-0.25rem)]">
                                 {item.restore === 'ready' && (
                                     <Button size="sm" disabled={held} aria-busy={held || undefined}
                                         aria-label={`${t("Restore")}: ${name}`} onClick={e => void restore(item, placeOf(e.currentTarget))}>{t("Restore")}</Button>
+                                )}
+                                {COPIED_BY_HAND.includes(item.restore) && item.fields.length > 0 && (
+                                    <Button size="sm" aria-label={`${t("Copy")}: ${name}`} onClick={() => void copy(item)}>{t("Copy")}</Button>
                                 )}
                                 {/* Last in every row: where one item has Dismiss, the next must not have Restore. */}
                                 <Button size="sm" disabled={held} aria-label={`${t("Dismiss")}: ${name}`} onClick={e => void dismiss(item, placeOf(e.currentTarget))}>{t("Dismiss")}</Button>
