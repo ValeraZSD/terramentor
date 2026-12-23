@@ -791,7 +791,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             {/* Every kind the tutor may draw, with a switch each. */}
             <SubPage id="visuals" active={active}>
                 <section id={settingTargetId('visuals')}>
-                    <VisualKindsPanel active={active && sub === 'visuals'} />
+                    <VisualKindsPanel active={active && sub === 'visuals'} model={snapshot?.ok ? currentModel : ''} />
                 </section>
             </SubPage>
 
