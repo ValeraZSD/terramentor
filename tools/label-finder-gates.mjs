@@ -124,7 +124,8 @@ section('what the pixels beside the writing say');
 // ---------------------------------------------------------------------------
 section('the models on a picture we drew');
 
-const { LABEL_FINDER, findLabels, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
+const { LABEL_FINDER, findLabels, labelFinderLoaded, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
+const shippedModels = LABEL_FINDER.models;
 const fixture = new URL('./fixtures/label-finder/', import.meta.url);
 const plantPng = readFileSync(new URL('plant.png', fixture));
 const plant = JSON.parse(readFileSync(new URL('plant.json', fixture), 'utf8'));
@@ -202,6 +203,13 @@ section('one at a time, stopped, out of time, missing');
     LABEL_FINDER.limitMs = usual.limitMs;
     ok('…and the next one is answered', (await findLabels(plantPng)).labels.length === plant.labels.length);
 
+    LABEL_FINDER.idleMs = 50;
+    await findLabels(plantPng);
+    const held = labelFinderLoaded();
+    for (let i = 0; labelFinderLoaded() && i < 100; i++) await new Promise(r => setTimeout(r, 20));
+    same('the models stay loaded for the next picture, and are let go when none comes', [held, labelFinderLoaded()], [true, false]);
+    LABEL_FINDER.idleMs = usual.idleMs;
+
     const unreadable = await refusal(findLabels(Buffer.concat([plantPng.subarray(0, 60), Buffer.alloc(200)])));
     same('a broken picture is refused', [unreadable?.status, unreadable?.message], [400, 'That file is not a picture the app can show.']);
     same('a file that is no picture is refused', (await refusal(findLabels(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))))?.status, 400);
@@ -227,6 +235,14 @@ section('one at a time, stopped, out of time, missing');
 }
 
 // ---------------------------------------------------------------------------
+section('the engine\'s licences');
+{
+    const { version } = JSON.parse(readFileSync(new URL('../node_modules/onnxruntime-web/package.json', import.meta.url), 'utf8'));
+    ok('the notices name the version installed', readFileSync(new URL('../THIRD_PARTY_NOTICES.md', import.meta.url), 'utf8').includes(`\`onnxruntime-web\` (${version},`), version);
+    ok('…and its licence texts ship beside the models', ['LICENSE', 'ThirdPartyNotices'].every(n => /Microsoft|Eigen/.test(readFileSync(join(shippedModels, `onnxruntime-${n}.txt`), 'utf8'))));
+}
+
+// ---------------------------------------------------------------------------
 section('the route');
 {
     const { default: db } = await import(`${B}database.js`);
@@ -248,7 +264,7 @@ section('the route');
         [cannot.status, cannot.body.reason, cannot.body.messageKey], [503, 'unavailable', 'This copy of the app cannot find labels by itself. Cover them by hand.']);
     ok('…which names no file', !cannot.body.error.includes(scratch), cannot.body.error);
 
-    LABEL_FINDER.models = new URL('../server/labelModels/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+    LABEL_FINDER.models = shippedModels;
     const found = await ask(plantPng);
     same('the labels, with the picture\'s size', [found.status, found.body.w, found.body.h, found.body.labels?.length], [200, plant.w, plant.h, plant.labels.length]);
     same('…each a place, a name and how sure', [...new Set(found.body.labels.map(l => Object.keys(l).join()))], ['at,name,sure']);

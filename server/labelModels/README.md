@@ -12,6 +12,11 @@ on the learner's machine, inside the server, and are never downloaded.
 `labelFinderWorker.js` checks the SHA-256 of each before it loads it, so a new
 file needs its new hash there and here.
 
+The engine that runs them is ONNX Runtime, from the npm package `onnxruntime-web`,
+which carries no licence file: `onnxruntime-LICENSE.txt` and
+`onnxruntime-ThirdPartyNotices.txt` are those of its repository at the tag of the
+installed version. A new version of the package needs both again.
+
 The reader knows Chinese, Japanese, English and the other languages in Latin
 letters. Of a word in another script (Greek, Cyrillic, Arabic, Hebrew, Hindi,
 Thai, Korean) only the place is found.

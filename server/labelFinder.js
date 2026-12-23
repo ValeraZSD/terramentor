@@ -48,6 +48,9 @@ function checkPicture(buf) {
 let worker = null;
 let idleTimer;
 
+/** Are the models in memory? */
+export const labelFinderLoaded = () => worker !== null;
+
 /** Ends the worker, and with it whatever it is doing. */
 export async function stopLabelFinder() {
     clearTimeout(idleTimer);

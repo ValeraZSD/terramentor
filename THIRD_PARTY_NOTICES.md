@@ -57,6 +57,22 @@ CPython's interpreter and standard library (`python_stdlib.zip`), under the
 Python Software Foundation License, a permissive licence whose copyright
 notice travels inside that archive.
 
+## ONNX Runtime (MIT, with Eigen under MPL-2.0)
+
+`onnxruntime-web` (1.31.1, Microsoft Corporation, MIT) runs the two models that
+find the labels of a diagram, on the learner's machine (`server/labelFinder.js`).
+Its package carries no licence file, so its licence and the notices of what is
+compiled into its WebAssembly file are shipped beside the models:
+`server/labelModels/onnxruntime-LICENSE.txt` and
+`server/labelModels/onnxruntime-ThirdPartyNotices.txt`.
+
+One of those parts, the matrix library Eigen, is under the Mozilla Public License
+2.0. It is not modified here, and its source is available at
+`gitlab.com/libeigen/eigen`, commit `1d8b82b0740839c0de7f1242a3585e3390ff5f33`,
+the one ONNX Runtime 1.31.1 names in `cmake/deps.txt`.
+
+## The JavaScript runner
+
 The JavaScript runner, `quickjs-emscripten-core` with the
 `@jitl/quickjs-ng-wasmfile-release-sync` build of QuickJS-ng (both 0.32.0,
 pinned exact), is MIT.
