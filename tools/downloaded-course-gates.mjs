@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, gateway, listen, until } from './lib/gateway.mjs';
 import { startTabs } from './lib/headlessTabs.mjs';
@@ -87,6 +87,8 @@ const bundle = async (contents, dev) => (await build({
 const modules = `
     import './src/offline/deviceReplies';
     export * from './src/offline/courses';
+    export * from './src/offline/downloads';
+    export { canReloadNow } from './src/utils/freshness';
     export { askDevice, deviceTake } from './src/offline/engineClient';
     export { allAnswers, answersRead } from './src/offline/answerStore';
     export { rateCard, unrateCard } from './src/offline/ratings';
@@ -149,6 +151,14 @@ function course(cards = 3) {
     const ids = Array.from({ length: cards }, (_, i) => insert('flashcards', { node_id: node, front: `Front ${n}.${i + 1}`, back: 'Back' }));
     return { id, node, cards: ids, name: `Course ${n}` };
 }
+/** The same, with a text that takes a while on its way: 400 kB that hardly pack, and letters of three bytes, some of them cut in two by any way of sending it. */
+function bigCourse() {
+    const big = course();
+    db.prepare('UPDATE nodes SET notes = ? WHERE id = ?').run('\u20ac'.repeat(100_000) + randomBytes(200_000).toString('hex'), big.node);
+    return big;
+}
+/** A promise, and `open` to resolve it. */
+function later() { let open; return Object.assign(new Promise((ok) => { open = ok; }), { open: () => open() }); }
 /** How often the server holds the rating given under this name. */
 const ratingHeld = (name) => {
     const kept = db.prepare("SELECT outcome FROM answer_attempts WHERE surface = 'card_rating' AND attempt_id = ?").get(name);
@@ -160,6 +170,15 @@ const ratingHeld = (name) => {
 const inPage = {
     keep: (id) => t.downloadCourse(id).then((c) => ({ ...c }), (e) => ({ why: e.reason ?? e.message })),
     held: () => t.heldCourses().map((c) => c.id),
+    /** A download as a screen follows it, which does not wait for its end. `stopAt`: stopped by the so manieth word on how far it is. */
+    start: (id, stopAt) => {
+        const by = new AbortController(), d = { shares: [], ended: null, stop: () => by.abort() };
+        (globalThis.downloads ??= {})[id] = d;
+        void t.downloadCourse(id, { signal: by.signal, onShare: (share) => { if (d.shares.push(share) === stopAt) by.abort(); } })
+            .then((c) => { d.ended = { ...c }; }, (e) => { d.ended = { why: e.reason ?? e.name }; });
+    },
+    follow: (id) => ({ shares: downloads[id].shares, ended: downloads[id].ended }),
+    stop: (id) => downloads[id].stop(),
     /** A read as a screen makes it: the reply, or what it was told. */
     read: async (name, ...args) => {
         const from = performance.now();
@@ -717,6 +736,254 @@ scenario('a phone that cannot keep one', async (c) => {
         c.check(`…and a read gets what it would get without one (${time} time)`, r.unreached === true, r);
     }
     g.files[code] = engine;
+});
+
+scenario('a download, for the one who waits for it', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const one = bigCourse(), two = bigCourse(), three = bigCourse();
+    const of = (d) => tab.run(inPage.follow, d.id);
+    const last = async (d) => (await of(d)).shares.at(-1);
+    const rises = (shares) => shares[0] === 0 && shares.at(-1) === 1 && shares.every((s, i) => !i || s >= shares[i - 1]);
+    let rest = later();
+    c.atEnd(() => rest.open());
+    /** Half of a course comes, and the rest of it once `rest` is opened. */
+    const HALF = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    g.rule = HALF;
+    await tab.run(inPage.start, one.id);
+    await until(async () => (await last(one)) > 0.5, 10_000);
+    await sleep(300);
+    c.check('the first: the app and the engine come with it, then a part of the course is here, and not all', (await of(one)).shares.includes(0.5) && (await last(one)) > 0.6 && (await last(one)) < 0.95, await of(one));
+    await tab.run(inPage.start, two.id);
+    await sleep(500);
+    c.check('one asked for meanwhile waits for its turn, and nothing is said of it', same(await of(two), { shares: [], ended: null }), await of(two));
+    rest.open();
+    await until(async () => (await of(one)).ended);
+    const first = await of(one);
+    c.check('it only ever rises, from nothing to all of it', rises(first.shares) && new Set(first.shares).size > 5, first.shares);
+    const { text } = await tab.run(inPage.onDisk, 'copies', first.ended.uuid) ?? {};
+    c.check('its size is the bytes of its text', text?.length > 400_000 && first.ended.size === Buffer.byteLength(text) && first.ended.size > text.length, [first.ended.size, text?.length]);
+    c.check('…and what the learner has with it is the computer\'s word', same(first.ended.holds, { topics: 1, lessons: 0, files: 0 }), first.ended.holds);
+    await until(async () => (await of(two)).ended);
+    c.check('then the other: it has only the course to wait for', rises((await of(two)).shares) && same((await of(two)).shares.slice(0, 2), [0, 0]), (await of(two)).shares);
+
+    // The time limit of a request is for the next piece, not for all of them.
+    await tab.run(() => { const set = setTimeout; globalThis.setTimeout = (fn, ms, ...a) => set(fn, ms === 120_000 ? 1_500 : ms, ...a); });
+    g.rule = (r) => (isCopy(r) ? { of: 5, piece: () => sleep(600) } : 'pass');
+    c.check('slow, and it never stops coming: kept', (await tab.run(inPage.keep, three.id)).id === three.id);
+    rest = later();
+    g.rule = HALF;
+    await tab.run(inPage.start, one.id);
+    c.check('the computer falls silent in the middle of it: given up', await until(async () => (await of(one)).ended?.why === 'AbortError', 10_000), await of(one));
+    // A copy holds things of the whole library too (its settings), which the scenarios beside this one change: it may have been read anew.
+    const still = await tab.run(inPage.onDisk, 'copies', first.ended.uuid);
+    c.check('…and the course is still here, whole', (await tab.run(inPage.held)).includes(one.id) && JSON.parse(still.text).course.uuid === first.ended.uuid && still.text.length > 400_000, still?.text.length);
+});
+
+scenario('a download that is stopped', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const one = bigCourse(), two = bigCourse(), three = bigCourse();
+    const of = (d) => tab.run(inPage.follow, d.id);
+    const ended = async (d) => { await until(async () => (await of(d)).ended, 10_000); return (await of(d)).ended; };
+    const left = async () => [await tab.run(inPage.held), await tab.run(inPage.caches), (await tab.run(inPage.onDisk, 'copies')).length];
+    const asked = () => g.log.filter(isCopy);
+    let rest = later();
+    c.atEnd(() => rest.open());
+    const HALF = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    g.rule = HALF;
+    await tab.run(inPage.start, one.id);
+    await until(async () => (await of(one)).shares.at(-1) > 0.6, 10_000);
+    await tab.run(inPage.stop, one.id);
+    c.check('at half: it ends at once', same(await ended(one), { why: 'AbortError' }), await of(one));
+    c.check('…nothing of it is left, nor of what came with it', same(await left(), [[], {}, 0]), await left());
+    c.check('…and the rest of it is not sent any more', await until(() => { rest.open(); return asked()[0].left === true; }, 5_000), asked());
+
+    // The engine itself is still on its way.
+    const engine = Object.keys(FILES)[1];
+    rest = later();
+    g.files[engine] = [(res) => void rest.then(() => { res.writeHead(200, { 'content-type': 'application/wasm' }); res.end(built.wasm); })];
+    await tab.run(inPage.start, one.id);
+    await until(async () => (await of(one)).shares.at(-1) > 0, 10_000);
+    await tab.run(inPage.stop, one.id);
+    c.check('before the engine is here: it ends at once', same([await ended(one), (await left())[1], asked().length], [{ why: 'AbortError' }, {}, 1]), [await of(one), await left()]);
+    rest.open();
+    g.files[engine] = FILES[engine];
+
+    // It is here, and is being asked about once more.
+    rest = later();
+    g.log.length = 0;
+    g.rule = (r) => (isCopy(r) && asked().length ? { hold: rest } : 'pass');
+    await tab.run(inPage.start, one.id);
+    await until(() => asked().length === 2, 10_000);
+    await tab.run(inPage.stop, one.id);
+    rest.open();
+    c.check('at the very end of it: it goes again', same([await ended(one), await left()], [{ why: 'AbortError' }, [[], {}, 0]]), [await of(one), await left()]);
+
+    g.rule = UP;
+    const before = await tab.run(inPage.keep, one.id);
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', one.node);
+    rest = later();
+    g.rule = HALF;
+    await tab.run(inPage.start, one.id);
+    await until(async () => (await of(one)).shares.at(-1) > 0.3, 10_000);
+    await tab.run(inPage.stop, one.id);
+    const now = await tab.run(() => ({ ...t.heldCourses()[0] }));
+    c.check('one that was here, at half: it is still here, as it was', (await ended(one)).why === 'AbortError' && now.id === one.id && !(await tab.run(inPage.onDisk, 'copies', before.uuid)).text.includes('Renamed') && (await left())[1]['terramentor-offline'] === 2, [await of(one), now]);
+
+    rest.open();
+    rest = later();
+    g.log.length = 0;
+    g.rule = (r) => (isCopy(r) && asked().length ? { hold: rest } : 'pass');
+    await tab.run(inPage.start, one.id);
+    await until(() => asked().length === 2, 10_000);
+    await tab.run(inPage.stop, one.id);
+    rest.open();
+    c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
+
+    rest = later();
+    g.log.length = 0;
+    g.rule = HALF;
+    await tab.run(inPage.start, two.id);
+    await until(async () => (await of(two)).shares.at(-1) > 0.3, 10_000);
+    await tab.run(inPage.start, three.id);
+    await tab.run(inPage.stop, three.id);
+    c.check('one that waits for its turn: it ends at once, and never began', same([await ended(three), (await of(three)).shares, asked().length], [{ why: 'AbortError' }, [], 1]), [await of(three), asked()]);
+    rest.open();
+    c.check('…and the one before it goes on', (await ended(two)).id === two.id, await of(two));
+    g.log.length = 0;
+    await tab.run(inPage.start, three.id, 2);
+    c.check('before the computer was asked: it is not asked, and nothing is kept', (await ended(three)).why === 'AbortError' && !asked().length && same((await tab.run(inPage.held)).sort(), [one.id, two.id].sort()), [await of(three), await tab.run(inPage.held), asked()]);
+});
+
+scenario('a download, as the cards show it', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const one = bigCourse(), two = bigCourse(), three = bigCourse();
+    /** Follow a course as its card does, and write down each thing said of it. */
+    const watch = (d) => tab.run((id) => {
+        const w = (globalThis.cards ??= {})[id] = { said: [], ends: [] };
+        w.off = t.watchDownload(id, () => { w.said.push(t.downloadOf(id) ?? null); });
+    }, d.id);
+    const press = (d) => tab.run((id) => { void t.startDownload(id).then((end) => { (globalThis.ends ??= []).push(end && ('course' in end ? end.course.id : end.why)); }); }, d.id);
+    const of = (d) => tab.run((id) => t.downloadOf(id) ?? null, d.id);
+    const said = (d) => tab.run((id) => cards[id].said, d.id);
+    const ends = () => tab.run(() => globalThis.ends ?? []);
+    const stop = (d) => tab.run((id) => { t.stopDownload(id); return t.downloadOf(id) ?? null; }, d.id);
+    let rest = later();
+    c.atEnd(() => rest.open());
+    const HALF = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    g.rule = HALF;
+    for (const d of [one, two, three]) await watch(d);
+
+    await press(one);
+    c.check('the first shows how far it is from its first moment', same((await said(one))[0], { is: 'running', percent: 0 }), await said(one));
+    await press(two);
+    c.check('one asked for meanwhile waits', same(await of(two), { is: 'waiting' }), await of(two));
+    await press(two);
+    c.check('…and is not asked for twice', same(await ends(), [null]) && same(await of(two), { is: 'waiting' }), await ends());
+    await until(async () => (await of(one)).percent > 55, 10_000);
+    c.check('the app does not reload itself meanwhile', await tab.run(() => t.canReloadNow()) === false);
+    rest.open();
+    await until(async () => (await ends()).length === 3);
+    const steps = (await said(one)).map((x) => x && x.percent);
+    c.check('its percent only rises, each is said once, and 100 is never said', steps.at(-1) === null && steps.slice(0, -1).every((p, i, all) => Number.isInteger(p) && p < 100 && (!i || p > all[i - 1])) && steps.length > 4, steps);
+    c.check('both end with their course, in their order', same(await ends(), [null, one.id, two.id]) && same((await tab.run(inPage.held)).sort((a, b) => a - b), [one.id, two.id]), [await ends(), await tab.run(inPage.held)]);
+    c.check('…the second ran in its turn, and nothing is said of either any more', same((await said(two)).slice(0, 2), [{ is: 'waiting' }, { is: 'running', percent: 0 }]) && same([await of(one), await of(two)], [null, null]), await said(two));
+    c.check('…and the app may reload itself again', await tab.run(() => t.canReloadNow()) === true);
+
+    // Stopped, and asked for again before it has noticed.
+    rest = later();
+    await tab.run(() => { ends.length = 0; });
+    await press(three);
+    await until(async () => (await of(three)).percent > 20, 10_000);
+    c.check('stopped: at once nothing is said of it', await stop(three) === null);
+    await tab.run((id) => { void t.startDownload(id); t.stopDownload(id); void t.startDownload(id).then((end) => ends.push(end?.course?.id)); }, three.id);
+    rest.open();
+    await until(async () => (await ends()).includes(three.id), 10_000);
+    c.check('…and asked for again it comes, whatever the stopped ones still do', same((await ends()).filter(Boolean), [three.id]) && await of(three) === null && (await tab.run(inPage.held)).includes(three.id), await ends());
+    c.check('…and nothing holds the app back', await tab.run(() => t.canReloadNow()) === true);
+
+    // Stopped while it looks which files are here, which does not notice: it goes on to the next step.
+    await tab.run(() => {
+        const { match } = Cache.prototype;
+        globalThis.held = 0;
+        const gate = new Promise((ok) => { globalThis.letGo = () => { Cache.prototype.match = match; ok(); }; });
+        Cache.prototype.match = async function (...a) { held++; await gate; return match.apply(this, a); };
+        for (const id in cards) cards[id].said.length = 0;
+    });
+    await press(three);
+    c.check('nothing else is at work: it runs from its first moment', same((await said(three))[0], { is: 'running', percent: 0 }), await said(three));
+    await until(() => tab.run(() => held > 0));
+    await stop(three);
+    await tab.run(() => { letGo(); });
+    await until(() => tab.run(() => t.canReloadNow()));
+    c.check('stopped where it cannot notice at once: nothing more is said of it', (await said(three)).at(-1) === null && await of(three) === null, await said(three));
+
+    // What stood in the way stays for as long as a card shows it.
+    await tab.run(() => { ends.length = 0; });
+    g.rule = NO_COPY;
+    await press(one);
+    await until(async () => (await ends()).length === 1);
+    c.check('it does not arrive: said on the card', same([await of(one), await ends()], [{ is: 'failed', why: 'lost' }, ['lost']]), [await of(one), await ends()]);
+    await tab.run((id) => { cards[id].off(); cards[id].off = t.watchDownload(id, () => { }); return new Promise((ok) => setTimeout(ok, 20)); }, one.id);
+    c.check('…the card drawn anew still says it', same(await of(one), { is: 'failed', why: 'lost' }), await of(one));
+    await tab.run((id) => { cards[id].off(); return new Promise((ok) => setTimeout(ok, 20)); }, one.id);
+    c.check('…and with the card gone it is forgotten', await of(one) === null);
+    await press(one);
+    await until(async () => (await ends()).length === 2);
+    c.check('no card shows it: only the one who asked is told', same([await of(one), (await ends())[1]], [null, 'lost']), [await of(one), await ends()]);
+    await press(two);
+    await until(async () => (await ends()).length === 3);
+    g.rule = UP;
+    await press(two);
+    c.check('tried again: it runs, and the failure is no longer said', (await of(two))?.is !== 'failed' && await until(async () => (await ends())[3] === two.id, 10_000) && await of(two) === null, [await of(two), await ends()]);
+    await tab.run(() => { IDBObjectStore.prototype.put = function () { throw new DOMException('no room', 'QuotaExceededError'); }; });
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', two.node);
+    await press(two);
+    await until(async () => (await of(two))?.is === 'failed', 10_000);
+    c.check('no room: that is what is said', same(await of(two), { is: 'failed', why: 'room' }), await of(two));
+});
+
+scenario('the courses that are not here, by name', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), other = await c.open(g);
+    const mine = course(), second = course();
+    const all = (...names) => names.map((name, i) => ({ id: 9000 + i, name, color: '#00aa88', icon: 'book', status: i ? 'completed' : 'active' }));
+    /** As the list of courses gives them, with more than their names. */
+    const note = (on, ...names) => on.run((list) => t.noteLibrary(list), all(...names).map((x) => ({ ...x, description: 'All about it', mastery: 12 })));
+    const names = (on) => on.run(() => t.libraryNames().map((x) => x.name).join(''));
+    const mirror = () => tab.run(() => localStorage.getItem('terramentor.courseNames'));
+    const row = () => tab.run(inPage.onDisk, 'state', 'names');
+    for (const on of [tab, other]) await on.run(async () => { await t.listKnown(); globalThis.told = 0; t.onCoursesChange(() => { globalThis.told++; }); });
+    await note(other, 'A', 'Z');
+    await sleep(20);
+    await note(tab, 'A', 'B');
+    const databases = () => tab.run(async () => (await indexedDB.databases()).map((d) => d.name).filter((n) => /courses/.test(n)));
+    c.check('none is kept: none is written down', same([await mirror(), await names(tab), await databases()], [null, '', []]), [await mirror(), await databases()]);
+    await tab.run(inPage.keep, mine.id);
+    c.check('one is kept: all are named, with what a list shows of them and no more', same(await tab.run(() => t.libraryNames()), all('A', 'B')) && same((await row())?.all, all('A', 'B')), [await mirror(), await row()]);
+    c.check('this tab hears of it, and so does another', await until(async () => (await tab.run(() => told)) > 0 && (await other.run(() => told)) > 0, 2_000), [await tab.run(() => told), await other.run(() => told)]);
+    await note(tab, 'A', 'B', 'C');
+    c.check('a course more: it is named in both, and on the disk', await names(tab) === 'ABC' && await until(async () => await names(other) === 'ABC' && (await row()).all.length === 3, 5_000), [await names(other), await row()]);
+    await other.run(inPage.keep, second.id);
+    c.check('the other tab has read an older list: what it keeps does not bring that back', await names(tab) === 'ABC' && (await row()).all.length === 3, [await names(tab), await row()]);
+    await note(tab, 'A', 'B');
+    c.check('one deleted on the computer is no longer named', await until(async () => await names(other) === 'AB' && (await row()).all.length === 2, 5_000), [await names(other), await row()]);
+    await note(other, 'A', 'Z');
+    c.check('…whichever tab read it last', await until(async () => await names(tab) === 'AZ' && (await row()).all[1].name === 'Z', 5_000), [await names(tab), await row()]);
+    // The browser was killed before it wrote its localStorage.
+    await tab.run(() => { localStorage.clear(); });
+    await tab.go(`${g.url}/`);
+    await tab.run(() => t.listKnown());
+    c.check('killed: the next page knows them from the disk', await names(tab) === 'AZ', await mirror());
+    await tab.run(() => Promise.all(t.heldCourses().map((h) => t.removeCourse(h.uuid))));
+    c.check('the last course is taken off: the names go with it', same([await tab.run(inPage.held), await mirror(), await row(), await names(tab)], [[], null, null, '']), [await mirror(), await row()]);
+    await note(tab, 'A', 'B');
+    await tab.run(inPage.keep, mine.id);
+    c.check('fixture: kept again, and named', await names(tab) === 'AB' && !!(await row()));
+    await tab.run(() => t.forgetCourses());
+    c.check('signed out: gone as well', same([await mirror(), await row(), await names(tab)], [null, null, '']), [await mirror(), await row()]);
 });
 
 scenario('an engine whose file does not come', async (c) => {

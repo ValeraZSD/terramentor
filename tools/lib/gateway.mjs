@@ -39,6 +39,7 @@ export function chromium(asked) {
  *   'wordless'     the reply arrives without the word on what became of the answer
  *   {hold}         reaches the server once that promise resolves
  *   {reply}        the server has it, and its reply arrives once that promise resolves
+ *   {piece, of}    the reply arrives in so many pieces, each once what piece(0), piece(1)... returned has resolved
  *   {status, type, body, headers?, after?}   something else answers, after so many ms or once that promise resolves
  */
 export async function gateway(appPort, own = () => false) {
@@ -76,6 +77,15 @@ export async function gateway(appPort, own = () => false) {
                     if (reply.statusCode !== 304) headers['content-length'] = body.length;
                     if (how === 'wordless') delete headers['x-answer-outcome'];
                     res.writeHead(reply.statusCode, headers);
+                    if (how?.piece) {
+                        // The page hung up before it had all of it.
+                        res.on('close', () => { seen.left = !res.writableFinished; });
+                        for (let i = 0; i < how.of && !res.destroyed; i++) {
+                            await how.piece(i);
+                            res.write(body.subarray(Math.round(body.length * i / how.of), Math.round(body.length * (i + 1) / how.of)));
+                        }
+                        return res.end();
+                    }
                     if (how !== 'half') return res.end(body);
                     res.write(body.subarray(0, 1));
                     setTimeout(() => req.socket.destroy(), 60);

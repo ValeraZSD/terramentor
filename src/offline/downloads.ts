@@ -1,0 +1,96 @@
+// The downloads started on this page: how far each is, or what stood in its
+// way. The course itself is `courses.ts`'s; this is what a card shows meanwhile.
+//
+// A course is on the list of those kept here a moment before its download has
+// ended (it is asked about once more), so a card looks here first.
+import { useCallback, useSyncExternalStore } from 'react';
+import { holdReload } from '../utils/freshness';
+import { isThisComputer } from '../utils/thisComputer';
+import { canKeep, downloadCourse, heldCourses, NotKeptError, onCoursesChange, type HeldCourse, type NotKept } from './courses';
+
+export type Download =
+    /** Behind another one of this page. */
+    | { is: 'waiting' }
+    | { is: 'running'; percent: number }
+    /** `lost`: the computer gave no copy, or it did not arrive. */
+    | { is: 'failed'; why: NotKept | 'lost' };
+
+const now = new Map<number, Download>();
+const running = new Map<number, AbortController>();
+const watchers = new Map<number, Set<() => void>>();
+/** With those that were stopped and have not noticed yet: they still have their turn. */
+let atWork = 0;
+
+function say(id: number, download: Download | undefined): void {
+    if (download) now.set(id, download); else now.delete(id);
+    for (const w of watchers.get(id) ?? []) w();
+}
+
+/** Can a course be taken along from here? The computer the app runs on has them all. */
+export const canDownload = (): boolean => canKeep() && !isThisComputer(window.location.hostname);
+
+export const downloadOf = (id: number): Download | undefined => now.get(id);
+
+/** Follow a course's download. A failure is forgotten once nobody does. */
+export function watchDownload(id: number, fn: () => void): () => void {
+    const mine = watchers.get(id) ?? new Set();
+    watchers.set(id, mine.add(fn));
+    return () => {
+        mine.delete(fn);
+        // A card drawn again lets go and takes hold in one breath.
+        setTimeout(() => { if (!mine.size && now.get(id)?.is === 'failed') now.delete(id); });
+    };
+}
+/** Does a screen show how this download goes? */
+export const isWatched = (id: number): boolean => !!watchers.get(id)?.size;
+
+/** Its course, or what stood in the way. Null: it was stopped, or runs already. */
+export async function startDownload(id: number): Promise<{ course: HeldCourse } | { why: NotKept | 'lost' } | null> {
+    if (running.has(id)) return null;
+    const by = new AbortController();
+    running.set(id, by);
+    const mine = () => running.get(id) === by;
+    say(id, atWork ? { is: 'waiting' } : { is: 'running', percent: 0 });
+    atWork++;
+    // It is this page's: the app does not reload itself meanwhile.
+    const release = holdReload('a course on its way to this device');
+    try {
+        const course = await downloadCourse(id, {
+            signal: by.signal,
+            onShare: (share) => {
+                const percent = Math.min(99, Math.floor(share * 100)), last = now.get(id);
+                if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', percent });
+            },
+        });
+        if (!mine()) return null;
+        running.delete(id);
+        say(id, undefined);
+        return { course };
+    } catch (e) {
+        if (!mine()) return null;
+        const why = e instanceof NotKeptError ? e.reason : 'lost';
+        if (why === 'lost') console.error('[courses] a download failed:', e);
+        running.delete(id);
+        say(id, isWatched(id) ? { is: 'failed', why } : undefined);
+        return { why };
+    } finally {
+        atWork--;
+        release();
+    }
+}
+
+/** At once for whoever looks, whatever it is still busy with. */
+export function stopDownload(id: number): void {
+    const by = running.get(id);
+    if (!by) return;
+    running.delete(id);
+    by.abort();
+    say(id, undefined);
+}
+
+export function useDownload(id: number): Download | undefined {
+    const read = () => downloadOf(id);
+    return useSyncExternalStore(useCallback(fn => watchDownload(id, fn), [id]), read, read);
+}
+/** The courses on this device, live. */
+export const useHeld = (): readonly HeldCourse[] => useSyncExternalStore(onCoursesChange, heldCourses, heldCourses);
