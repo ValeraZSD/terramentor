@@ -156,7 +156,7 @@ export default function App() {
     // New course dialog lives; it waits through a lock screen.
     const appShown = authChecked && (!authEnabled || authenticated) && (welcome === 'done' || welcomeWaits) && !isOpenRouterReturn() && !isSyncConnectPage();
     // On the entry's key, not the path: the welcome's last step navigates
-    // right after this one, and the two can land in one render with the path
+    // as it ends, and the two can land in one render with the path
     // back where it was, which would not run this again. A link opened in this
     // tab later changes neither, so it counts too.
     const { pathname, key: entry } = useLocation();
