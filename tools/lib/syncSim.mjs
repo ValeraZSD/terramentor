@@ -662,6 +662,9 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         }
     }
 
+    // Rows made while a copy's clock was more than a day ahead wait on that copy
+    // until their date comes (syncDevice.js `refusedAbsent`): it comes.
+    sim.now += Math.max(0, ...desktops.map(d => d.offset));
     // Everyone syncs until nothing moves.
     let settled = false;
     for (let pass = 0; pass < 12 && !settled; pass++) {

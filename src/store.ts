@@ -39,6 +39,7 @@ import {
     type PagePhoto, clampPagePhoto, storedPagePhoto, pagePhotoUrl, photoHide, photoVeils, photoWidthFor,
 } from './utils/pagePattern';
 import { taskPlace, placeRoute } from './utils/taskPlace';
+import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
 import { normalizeDrillTimeScale, type DrillTimeScale } from './components/drills/parseDrill';
 import { loadedRunner } from './runner/load';
@@ -252,10 +253,11 @@ const patchThemeCache = (patch: ThemeCache) => {
     } catch { /* private mode — the cache is an optimisation, never a requirement */ }
 };
 
-/** Theme to start with: the last one this device saw, else light. */
+/** Theme to start with: the last one this device saw, else the system's, as
+ *  `theme-boot.js` painted it. */
 const initialTheme = (): Theme => {
     const cached = readThemeCache().theme;
-    return cached && THEME_IDS.includes(cached) ? cached : 'light';
+    return cached && THEME_IDS.includes(cached) ? cached : resolveTheme('system');
 };
 
 const initialThemeChoice = (): ThemeChoice => {
@@ -1060,6 +1062,8 @@ interface AppState {
     /** The phone's bottom bar draws its icons alone, its names kept for a
      *  screen reader (`phone_nav_icons_only`); off, each name sits under its icon. */
     phoneNavIconsOnly: boolean;
+    /** The atlas's map fills the screen, over the header and the bottom bars. */
+    mapFullscreen: boolean;
     /** The atlas VIEWER's own dials — how fast a course replays, how long it
      *  stands on each topic, whether the regions print their names, and the
      *  shape of a video made of it. One object because it is one panel, and a
@@ -1248,15 +1252,17 @@ interface AppState {
      * The global assistant's open state lives here, not in Layout, so ANY screen
      * can hand it a question — "ask about this project" from the dashboard, and
      * whatever else earns the affordance later. `assistantPrefill` is consumed
-     * once by the drawer (it fills the composer but does NOT send: the learner
-     * still owns the message).
+     * once by the drawer: it fills the composer and does NOT send, because the
+     * learner still owns a message a screen wrote. `send` is for the learner's
+     * own words under a button that says "Ask" (search with no results).
      */
     assistantOpen: boolean;
     assistantPrefill: string | null;
-    openAssistant: (prefill?: string) => void;
+    assistantPrefillSends: boolean;
+    openAssistant: (prefill?: string, how?: { send?: boolean }) => void;
     closeAssistant: () => void;
     /** Read-and-clear, so re-opening the drawer doesn't refill an old question. */
-    consumeAssistantPrefill: () => string | null;
+    consumeAssistantPrefill: () => { text: string; send: boolean } | null;
 
     ankiImportOpen: boolean;
     /** A deck dropped somewhere else in the app (the create-project dropzone
@@ -1393,7 +1399,8 @@ interface AppState {
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
-    loadSettings: () => Promise<void>;
+    /** Whether the settings were read; what is shown stays when they were not. */
+    loadSettings: () => Promise<boolean>;
     /** Leave the welcome screen for good on this library, finished or skipped. */
     finishWelcome: () => Promise<void>;
     openProject: (id: number) => Promise<void>;
@@ -1540,7 +1547,7 @@ function emptiedBy(before: Node[], after: Node[], parentId: number | null): Empt
 }
 
 /** Nodes, then the plan figures and the dashboard the course's shape feeds. */
-async function refreshCourse() {
+export async function refreshCourse() {
     const { refreshNodes, loadPaceData, loadDashboard, currentProjectId, projects } = useStore.getState();
     await refreshNodes();
     if (!currentProjectId) return;
@@ -1623,6 +1630,7 @@ export const useStore = create<AppState>((set, get) => ({
     atlasColorMode: 'course',
     atlasSurface: 'map',
     phoneNavIconsOnly: readThemeCache().phoneNavIconsOnly === true,
+    mapFullscreen: false,
     atlasSettings: { ...DEFAULT_ATLAS_SETTINGS },
     drillTimeScale: '1',
     codeRunner: true,
@@ -1675,12 +1683,19 @@ export const useStore = create<AppState>((set, get) => ({
     _navigate: null,
     assistantOpen: false,
     assistantPrefill: null,
-    openAssistant: (prefill) => set({ assistantOpen: true, assistantPrefill: prefill ?? null }),
-    closeAssistant: () => set({ assistantOpen: false }),
+    assistantPrefillSends: false,
+    // Opened with nothing in hand, it keeps a question the panel has not read
+    // yet (its code may still be on the way). Closed, or put away by an exam,
+    // that question waits in the box: it never goes out later by itself.
+    openAssistant: (prefill, how) => set(prefill
+        ? { assistantOpen: true, assistantPrefill: prefill, assistantPrefillSends: !!how?.send }
+        : { assistantOpen: true }),
+    closeAssistant: () => set({ assistantOpen: false, assistantPrefillSends: false }),
     consumeAssistantPrefill: () => {
-        const pending = get().assistantPrefill;
-        if (pending !== null) set({ assistantPrefill: null });
-        return pending;
+        const { assistantPrefill: text, assistantPrefillSends: send } = get();
+        if (text === null) return null;
+        set({ assistantPrefill: null, assistantPrefillSends: false });
+        return { text, send };
     },
     ankiImportOpen: false,
     ankiImportFile: null,
@@ -2327,10 +2342,12 @@ export const useStore = create<AppState>((set, get) => ({
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
             void applyUiLanguage(resolveLanguagePreference(uiLanguage));
+            return true;
         } catch {
             // No settings, no verdict — and the welcome must never be the
             // reason the app does not open, so an unanswered question is "done".
             if (get().welcome === 'unknown') set({ welcome: 'done' });
+            return false;
         }
     },
 
@@ -3631,6 +3648,7 @@ export const useStore = create<AppState>((set, get) => ({
             const results = await api.search(trimmed, {
                 projectId: currentProjectId || undefined,
                 limit: 8,
+                lang: i18n.language,
             });
             if (seq !== searchSeq) return;
             set({ searchResults: results, searchResultsQuery: trimmed, searchLoading: false });
@@ -3648,7 +3666,7 @@ export const useStore = create<AppState>((set, get) => ({
         set({ searchQuery: '', searchResults: null, searchResultsQuery: null, searchError: null, searchLoading: false, searchOpen: false });
     },
 
-    setExamFocus: (on) => set({ examFocus: on }),
+    setExamFocus: (on) => set(on ? { examFocus: true, assistantPrefillSends: false } : { examFocus: false }),
     setWorkspaceView: (view) => {
         const nav = get()._navigate;
         const pid = get().currentProjectId;
@@ -3837,7 +3855,10 @@ export const useStore = create<AppState>((set, get) => ({
                         const prev = get().aiTasks;
                         const wordsLanded = tasks.some(t => t.kind === 'search_words' && t.status === 'done'
                             && !prev.some(p => p.id === t.id && p.status === 'done'));
-                        set({ aiTasks: dismissedTasks.size ? tasks.filter(t => !dismissedTasks.has(t.id)) : tasks });
+                        // Nothing moved since the last one: nothing to write,
+                        // and nobody who reads the list draws again.
+                        const list = mergeTaskList(prev, dismissedTasks.size ? tasks.filter(t => !dismissedTasks.has(t.id)) : tasks);
+                        if (list !== prev) set({ aiTasks: list });
                         if (wordsLanded) void get().loadProjects();
                     }, undefined, ({ conversationId }) => {
                         set(s => {

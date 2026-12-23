@@ -105,6 +105,11 @@ const NOTED = '<svg viewBox="0 0 360 240" xmlns="http://www.w3.org/2000/svg"><ci
 const WORDED = NOTED.replace('coiling; envelope breaks', 'The threads coil up');
 let afterWording = WORDED;
 let firstWording = NOTED;
+// `scene`: a 3D scene with nothing named; the scene check's redraw (its note
+// says "Fix these in the scene") gets `afterScene`.
+const SCENE_UNNAMED = "title('Water');\nconst O = sphere({r: 0.6, color: 'red'});\nconst H = sphere({r: 0.35, at: [0.9, 0.6, 0]});\nviews({Front: [0, 0, 1], Above: [0, 1, 0.01]});";
+const SCENE_NAMED = SCENE_UNNAMED.replace('\nviews(', "\nlabel(O, 'Oxygen');\nlabel(H, 'Hydrogen');\nviews(");
+let afterScene = SCENE_NAMED;
 let mode = 'draw';
 let holdThen = 'draw';
 let busyFor = 0;
@@ -163,7 +168,8 @@ const stub = createServer((req, res) => {
         }
         const held = mode === 'hold';
         const kindOf = held ? holdThen : mode;
-        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : kindOf === 'notes' ? (/do not teach/.test(String(user)) ? afterWording : firstWording) : SVG;
+        const content = kindOf === 'junk' ? 'I would draw a circle moving right.' : kindOf === 'collide' ? (/words collide/.test(String(user)) ? afterLayout : COLLIDING) : kindOf === 'notes' ? (/do not teach/.test(String(user)) ? afterWording : firstWording)
+            : kindOf === 'scene' ? (/Fix these in the scene/.test(String(user)) ? afterScene : SCENE_UNNAMED) : SVG;
         const chunk = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
         if (parsed.stream === true) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -305,11 +311,12 @@ db.prepare('DELETE FROM visual_builds').run();
 // not is a picture drawn for nothing, or one never drawn ahead.
 const registrySrc = readFileSync(new URL('../src/components/visuals/registry.ts', import.meta.url), 'utf8');
 const aliasBlock = registrySrc.slice(registrySrc.indexOf('const ALIASES'), registrySrc.indexOf('};', registrySrc.indexOf('const ALIASES')));
-const clientFences = [...aliasBlock.matchAll(/^\s*'?([\w-]+)'?\s*:\s*'(animation|p5)'/gm)].map(m => `${m[1]}=${m[2]}`).sort();
+const clientFences = [...aliasBlock.matchAll(/^\s*'?([\w-]+)'?\s*:\s*'(animation|p5|scene3d)'/gm)].map(m => `${m[1]}=${m[2]}`).sort();
 const authorSrc = readFileSync(new URL('../server/visualAuthor.js', import.meta.url), 'utf8');
-const serverFences = [...authorSrc.matchAll(/\['([\w-]+)', '(animation|p5)'\]/g)].map(m => `${m[1]}=${m[2]}`).sort();
-check('the client names animation and p5 fences at all (this check reads its source)', clientFences.length >= 2, String(clientFences.length));
-eq('the server reads exactly the fence names the card renders as animation or p5', serverFences, clientFences);
+const serverFences = [...authorSrc.matchAll(/\['([\w-]+)', '(animation|p5|scene3d)'\]/g)].map(m => `${m[1]}=${m[2]}`).sort();
+check('the client names animation, p5 and 3D scene fences at all (this check reads its source)',
+    ['animation', 'p5', 'scene3d'].every((k) => clientFences.some((f) => f.endsWith('=' + k))), clientFences.join(' '));
+eq('the server reads exactly the fence names the card renders as animation, p5 or a 3D scene', serverFences, clientFences);
 const { briefsIn } = await import(B + 'visualAuthor.js');
 const found = clientFences.map((pair) => {
     const [name, kind] = pair.split('=');
@@ -749,7 +756,7 @@ const widgetAt = burst.indexOf('pendingWidget(f.nodeId)');
 check('…and the rest of the topic\'s briefs later: after the paper exercise, before the widget builds',
     practiceAt !== -1 && farAt !== -1 && widgetAt !== -1 && practiceAt < farAt && farAt < widgetAt, `practice ${practiceAt}, far ${farAt}, widget ${widgetAt}`);
 check('the step names what it does on the chip, and carries the build key while it draws',
-    /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : 'drawing animation'\)/.test(burst)
+    /missing\.type === 'visual' \? \(missing\.kind === 'p5' \? 'drawing simulation' : missing\.kind === 'scene3d' \? 'drawing 3D model' : 'drawing animation'\)/.test(burst)
     && /handle\.building\(missing\.type === 'visual' \? `visual:\$\{missing\.hash\}` : null\)/.test(burst));
 const one = src.slice(src.indexOf('async function generateOne'), src.indexOf("if (missing.type === 'widget')"));
 check('generateOne hands a missing drawing to drawAheadStep', /if \(missing\.type === 'visual'\) return drawAheadStep\(f, missing, signal\);/.test(one), one.slice(-300));
@@ -1128,6 +1135,23 @@ mode = 'draw';
 drawCalls.length = 0;
 await authorVisual({ kind: 'animation', brief: brief('a drawing with nothing touching') });
 check('a drawing with no collision costs one call', drawCalls.length === 1, `${drawCalls.length} calls`);
+
+section('8. a 3D scene with nothing named goes back once');
+mode = 'scene';
+afterScene = SCENE_NAMED;
+drawCalls.length = 0;
+const UNNAMED = 'Shows: a water molecule.\nViews: front, above.';
+const named3d = await authorVisual({ kind: 'scene3d', brief: UNNAMED });
+check('a scene that names nothing is drawn once more, told what to fix',
+    drawCalls.length === 2 && drawCalls[1].includes('Nothing in the scene is named'), `${drawCalls.length} calls`);
+check('…and the redraw that names its parts is the one kept', named3d.spec === SCENE_NAMED, named3d.spec);
+afterScene = SCENE_NAMED.replace("const H = sphere({r: 0.35, at: [0.9, 0.6, 0]});\n", 'const H = O;\n');
+drawCalls.length = 0;
+const fewer = await authorVisual({ kind: 'scene3d', brief: 'Shows: a water molecule, its hydrogen dropped on the redraw.\nViews: front, above.' });
+check('a redraw that names its parts by dropping a shape is not kept', drawCalls.length === 2 && fewer.spec === SCENE_UNNAMED, `${drawCalls.length} calls`);
+drawCalls.length = 0;
+const readerFixed = await authorVisual({ kind: 'scene3d', brief: 'Shows: a water molecule, names left off.\nViews: front, above.', readerNote: 'Leave the names off, they cover the atoms.' });
+check('a scene drawn to a reader\'s own fix note is not sent back by the check',drawCalls.length === 1 && readerFixed.spec === SCENE_UNNAMED, `${drawCalls.length} calls`);
 
 db.close();
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* a locked WAL on Windows; the OS temp sweep takes it */ }

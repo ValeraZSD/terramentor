@@ -50,6 +50,7 @@ export const DRAWN_FENCES = new Set([
     'mermaid', 'vega', 'vega-lite', 'vegalite', 'chart', 'plot', 'graph', 'function-plot', 'smiles', 'molecule',
     'animation', 'animate', 'anim', 'smil', 'svg-anim', 'svg-animation',
     'p5', 'p5js', 'p5-js', 'sketch', 'simulation', 'widget', 'interactive', 'applet',
+    'scene3d', '3d', 'scene-3d',
     'drill', 'practice', 'quiz-drill', 'flashdrill',
 ]);
 const MATH_FENCES = new Set(['math', 'latex', 'katex', 'tex']);

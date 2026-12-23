@@ -2343,7 +2343,7 @@ async function runBurst() {
             handle.setProject(target.projectId, target.projectName, target.projectColor);
             const detail = missing.type === 'plan' ? 'outline'
                 : missing.type === 'widget' ? 'building widget'
-                : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : 'drawing animation')
+                : missing.type === 'visual' ? (missing.kind === 'p5' ? 'drawing simulation' : missing.kind === 'scene3d' ? 'drawing 3D model' : 'drawing animation')
                 : missing.type === 'material' ? (missing.kind === 'flashcards' ? 'flashcards' : 'mastery check')
                 : missing.type === 'verify' ? 'checking a question'
                 : missing.type === 'recheck' ? 'checking a lesson'
@@ -2358,9 +2358,14 @@ async function runBurst() {
                 // Capped at 99 while work remains: settle() writes the real 100
                 // when the burst finishes, and a chip reading 100% next to a
                 // breathing "running" dot is worse than one reading 97%.
-                // With every topic finished there is no buffer to count.
-                percent: buffer.total ? Math.min(99, Math.round((buffer.ready / buffer.total) * 100)) : 0,
-                message: `${buffer.total ? `${buffer.ready}/${buffer.total} lessons ready · ` : ''}${target.title} — ${detail}`,
+                // With every topic finished there is no buffer to count: the
+                // topic's name alone reads the same in every language.
+                ...(buffer.total ? {
+                    percent: Math.min(99, Math.round((buffer.ready / buffer.total) * 100)),
+                    message: `${buffer.ready}/${buffer.total} lessons ready · ${target.title} — ${detail}`,
+                    messageKey: '{{ready}} of {{total}} lessons ready. Now: “{{title}}”',
+                    params: { ready: buffer.ready, total: buffer.total, title: target.title },
+                } : { percent: 0, message: target.title }),
             });
 
             try {

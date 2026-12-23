@@ -178,11 +178,11 @@ export function cancelBulk() {
     return true;
 }
 
-/** Pause while a person is waiting on the model. Resolves when it's our turn. */
+/** Pause while any task that is not bulk runs or waits. Resolves when it's our turn. */
 async function waitForModel(j) {
     if (!tasks.interactiveActive(['bulk'])) return;
     j.waiting = true;
-    j.handle?.update({ message: 'Paused — the model is answering you', percent: j.percent() });
+    j.handle?.update({ message: 'Paused until other work is done', messageKey: 'Paused until other work is done', percent: j.percent() });
     while (tasks.interactiveActive(['bulk']) && !j.cancelled) {
         await new Promise(r => setTimeout(r, YIELD_POLL_MS));
     }
@@ -309,6 +309,10 @@ async function runJob(j) {
                 j.handle?.update({
                     percent: j.percent(),
                     message: `${j.done + 1}/${j.total} · ${target.title} — ${kind === 'mastery_check' ? 'mastery check' : 'flashcards'}`,
+                    ...(kind === 'mastery_check'
+                        ? { messageKey: '{{n}} of {{total}}: mastery check for “{{title}}”' }
+                        : { messageKey: '{{n}} of {{total}}: flashcards for “{{title}}”' }),
+                    params: { n: j.done + 1, total: j.total, title: target.title },
                     // This run's own timings, so the dock shows the dialog's ETA
                     // instead of one derived from percent.
                     etaMs: j.eta(),

@@ -131,7 +131,11 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
         if (!open) return;
         const container = containerRef.current;
         const token = Symbol('dialog');
-        const opener = openerRef.current;
+        // Drawn in place of another dialog (a panel whose code has just arrived,
+        // over its placeholder), the opener read while rendering went with that
+        // one, which has given focus back by now: its opener is ours too.
+        const seen = openerRef.current;
+        const opener = seen?.isConnected ? seen : document.activeElement as HTMLElement | null;
         stack.push(token);
         lockScroll();
 

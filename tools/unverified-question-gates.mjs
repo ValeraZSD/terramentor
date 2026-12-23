@@ -205,6 +205,48 @@ if (argv[0] === '--client') {
         m.done();
     }
     {
+        // Closed while the questions were being checked, and opened again: the
+        // row is saved and all held back, and the work is still going.
+        let joined = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => ({ size: 10, bankSize: 0, unverified: 10, writing: true, minQuestions: 4, status: 'in_progress', questions: [] }),
+            streamGenerateQuiz: (...args) => { joined++; args[7]?.('verifying', 0, { verified: 3, verifyTotal: 10 }); return new Promise(() => { }); },
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        const text = m.host.textContent;
+        check('reopened while its questions are being checked, the dialog rejoins that work', joined === 1 && /Checking the questions…/.test(text) && /Written: 10 of 10\s*Ready: 3 of 10/.test(text), text.slice(0, 240));
+        check('...says one can leave, and does not say none could be checked', /You can leave and come back/.test(text) && !/could be checked yet/.test(text), text.slice(0, 300));
+        m.done();
+    }
+    {
+        // It ended between the draw and the request: the server refuses to
+        // start another, and the dialog draws what the finished one left.
+        const asked = [];
+        let draws = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => (draws++
+                ? { size: 10, bankSize: 4, unverified: 0, writing: false, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(i => mcq(`Late ${i}?`, i)) }
+                : { size: 10, bankSize: 0, unverified: 10, writing: true, minQuestions: 4, status: 'in_progress', questions: [] }),
+            streamGenerateQuiz: async (...args) => { asked.push(args[8]?.joinOnly); throw Object.assign(new Error('over'), { code: 'not_writing' }); },
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        const text = m.host.textContent;
+        check('a generation that ended in between is not started again: the check opens on what it wrote', JSON.stringify(asked) === '[true]' && draws === 2 && /Question 1 of 4/.test(text), `${JSON.stringify(asked)} ${draws} ${text.slice(0, 200)}`);
+        m.done();
+    }
+    {
+        // The joined quiz was asked for with review questions of other topics,
+        // and the draw after it failed: those are not this check's.
+        let draws = 0;
+        globalThis.__api = {
+            drawMasteryCheck: async () => { if (draws++) throw new Error('offline'); return { size: 10, bankSize: 0, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [] }; },
+            streamGenerateQuiz: async () => ({ id: 9, questions: [...[0, 1, 2, 3].map(i => mcq(`Own ${i}?`, i)), { ...mcq('Other topic?', 4), isGhost: true }] }),
+        };
+        const m = await mount(h(MasteryGateModal, { isOpen: true, onClose() { }, nodeId: 3, nodeTitle: 'Adding', projectId: 1, onPassed() { } }));
+        check("another topic's review questions stay out of the check", /Question 1 of 4/.test(m.host.textContent), m.host.textContent.slice(0, 200));
+        m.done();
+    }
+    {
         let sent = null;
         globalThis.__api = {
             drawMasteryCheck: async () => ({ size: 10, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions: [0, 1, 2, 3].map(i => mcq(`Question ${i}?`, i)) }),
@@ -297,7 +339,7 @@ if (argv[0] === '--client') {
         act(() => { buttons(m.host, 'Retry the mastery check')[0]?.click(); });
         await settle();
         const text = m.host.textContent;
-        check('a redraw after Retry is loading, not still "checking every answer"', /Loading questions\.\.\./.test(text) && !/Checking every answer/.test(text) && !/of 4 checked/.test(text), text.slice(0, 240));
+        check('a redraw after Retry is loading, not still "checking the questions"', /Loading questions\.\.\./.test(text) && !/Checking the questions/.test(text) && !/Ready: /.test(text), text.slice(0, 240));
         m.done();
     }
 
@@ -354,13 +396,22 @@ const check = (name, ok, detail = '') => {
 
 // ---- the stub verifier: loopback only ---------------------------------------
 const verifierCalls = new Map();
+/** What the writer answers, reply by reply; with none left it is not part of the case. */
+const writerReplies = [];
 const stub = createServer((req, res) => {
+    // Asked for by the check that the endpoint is there.
+    if (req.method === 'GET') { res.end('{"data":[{"id":"stub-model"}]}'); return; }
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
         const msgs = (() => { try { return JSON.parse(body).messages || []; } catch { return []; } })();
         const system = msgs.find(m => m.role === 'system')?.content || '';
         const user = msgs.find(m => m.role === 'user')?.content || '';
+        if (/quiz/i.test(system) && JSON.parse(body).stream && writerReplies.length) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify(writerReplies.shift()) } }] })}\n\ndata: [DONE]\n\n`);
+            return;
+        }
         if (!/checking a question before it is shown/.test(system)) {
             res.writeHead(400, { 'content-type': 'application/json' });
             res.end('{"error":{"message":"stub: not part of this gate"}}');
@@ -517,6 +568,43 @@ const stampedBank = mkBank(allStamped, [stamp(mc('S1')), stamp(mc('S2'))]);
 const drawn = await api(`/api/nodes/${allStamped}/mastery-check/draw`);
 check('the draw hands out none of them, and SAYS it held two back, so the check does not write another bank',
     drawn.status === 200 && drawn.body?.questions?.length === 0 && drawn.body?.unverified === 2, JSON.stringify(drawn.body));
+check('...and that nothing is being written for it', drawn.body?.writing === false, JSON.stringify(drawn.body));
+{
+    // The same topic while its generation is still going, and a second screen
+    // that joins it halfway through the checking.
+    const tasks = await import(B + 'tasks.js');
+    let finish;
+    const { task } = tasks.createTask({
+        kind: 'mastery_check', label: 'All stamped', nodeId: allStamped, dedupeKey: `quiz:${allStamped}`,
+        origin: { surface: 'app' },
+        run: ({ emit }) => { emit({ phase: 'verifying', verified: 1, verifyTotal: 2, written: 2, replacing: 1 }); return new Promise(res => { finish = res; }); },
+    });
+    for (let i = 0; i < 50 && !finish; i++) await new Promise(res => setTimeout(res, 20));
+    const during = await api(`/api/nodes/${allStamped}/mastery-check/draw`);
+    check('while a generation for the topic runs, the draw says so', during.body?.writing === true && during.body?.unverified === 2, JSON.stringify(during.body));
+    const seen = [];
+    tasks.subscribe(task.id, evt => seen.push(evt))?.();
+    check('...and a screen that joins it hears how far the checking is', seen.some(e => e.phase === 'verifying' && e.verified === 1 && e.verifyTotal === 2 && e.written === 2 && e.replacing === 1), JSON.stringify(seen));
+    finish?.({});
+    for (let i = 0; i < 50 && tasks.findByDedupeKey(`quiz:${allStamped}`); i++) await new Promise(res => setTimeout(res, 20));
+    check('...and once it is over the draw says so again', (await api(`/api/nodes/${allStamped}/mastery-check/draw`)).body?.writing === false);
+    const late = await api('/api/ai/quiz/stream', { method: 'POST', body: JSON.stringify({ nodeId: allStamped, masteryCheck: true, joinOnly: true }) });
+    check('...and a screen that only wanted to join it starts nothing', late.status === 409 && late.body?.code === 'not_writing' && !tasks.findByDedupeKey(`quiz:${allStamped}`), String(late.status));
+}
+{
+    // The route's own events, from the writer to the last check: one of two fails and is replaced.
+    const node = mkNode('Written while somebody waits', 40);
+    writerReplies.push([mc('CONFIRM-J: What is 2 + 2?'), mc('DISPUTE-K: What is 1 + 3?')], [mc('CONFIRM-L: What is 3 + 1?')]);
+    const res = await rawReq('/api/ai/quiz/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nodeId: node, questionCount: 2, masteryCheck: true }) });
+    const events = res.buf.toString('utf8').split('\n').filter(l => l.startsWith('data:')).map(l => JSON.parse(l.slice(5)));
+    const steps = events.filter(e => e.verifyTotal);
+    const last = steps.at(-1);
+    check('the route streams how many are written and ready, and which are being replaced',
+        steps[0]?.phase === 'generating' && steps.every(e => e.verifyTotal === 2)
+        && steps.some(e => e.phase === 'generating' && e.replacing === 1 && e.written === 1 && e.verified === 1)
+        && last?.phase === 'verifying' && last.written === 2 && last.verified === 2, JSON.stringify(steps));
+    check('...and ends with the checked two', (await api(`/api/nodes/${node}/mastery-check/draw`)).body?.questions?.length === 2, JSON.stringify(events.at(-1)).slice(0, 200));
+}
 r = await submit(allStamped, 2, 2, [0, 1].map(i => ({ quizId: stampedBank, index: i, correct: true })));
 check('nothing checked at all: the check says it did not happen', r.status === 200 && r.body?.unproven === true && r.body?.passed === false, JSON.stringify(r.body));
 check('...writes no evidence', evidenceOf(allStamped).length === 0, JSON.stringify(evidenceOf(allStamped)));

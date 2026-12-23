@@ -33,11 +33,11 @@ import 'katex/dist/katex.min.css';
 // A copied selection gives each formula's TeX, not KaTeX's glyphs.
 import '../utils/copyTex';
 import { useTranslation } from 'react-i18next';
-import { useNumberFormat } from '../hooks/useNumberFormat';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
+import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
 
 /** Fence languages held back / labelled while streaming: visuals, the drill
@@ -57,7 +57,7 @@ const pendingKindOf = (language: string): string | null => getVisualKind(languag
 function splitPendingVisual(
     content: string,
     streaming: boolean,
-): { body: string; pending: { kind: string; language: string; chars: number } | null } {
+): { body: string; pending: { kind: string; language: string } | null } {
     if (!streaming) return { body: content, pending: null };
     const fences = content.match(/```/g);
     if (!fences || fences.length % 2 === 0) return { body: content, pending: null };
@@ -69,16 +69,12 @@ function splitPendingVisual(
     const kind = pendingKindOf(language);
     if (!kind) return { body: content, pending: null }; // ordinary code — let it stream
 
-    // Spec chars streamed so far (everything past the ```language line) — the
-    // live ticker that shows the model is still emitting the visual.
-    const chars = afterFence.slice(language.length).replace(/^\r?\n/, '').length;
-    return { body: content.slice(0, openIdx).replace(/\s+$/, ''), pending: { kind, language, chars } };
+    return { body: content.slice(0, openIdx).replace(/\s+$/, ''), pending: { kind, language } };
 }
 
 /** Header-only placeholder shown while a visual block is still streaming in. */
-const PendingVisual = memo(({ kind, language, chars }: { kind: string; language: string; chars: number }) => {
+const PendingVisual = memo(({ kind, language }: { kind: string; language: string }) => {
     const { t, i18n } = useTranslation();
-    const num = useNumberFormat();
     const english = PENDING_KIND_LABELS[kind] ?? kind;
     const label = t(english);
     // English writes the kind mid-sentence in lower case; a translation keeps its own.
@@ -94,7 +90,7 @@ const PendingVisual = memo(({ kind, language, chars }: { kind: string; language:
             </div>
             <div className="flex items-center gap-2 px-4 py-6 text-sm text-slate-500 dark:text-slate-400 justify-center">
                 <Loader2 size={14} className="animate-spin" />
-                {t("Generating {{label}}…", { label: inSentence })}{' '}{chars > 0 && <span className="tabular-nums text-slate-500 dark:text-slate-300">{t("{{chars}} chars", { count: chars, chars: num(chars) })}</span>}
+                {t("Generating {{label}}…", { label: inSentence })}
             </div>
         </div>
     );
@@ -379,18 +375,20 @@ const htmlComponents: Components = {
     h2: ({ children }) => <h2 className="text-lg font-semibold mb-3 mt-5 text-slate-900 dark:text-slate-100">{children}</h2>,
     h3: ({ children }) => <h3 className="text-base font-semibold mb-2 mt-4 text-slate-900 dark:text-slate-100">{children}</h3>,
 
-    ul: ({ children }) => <ul className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
-    ol: ({ children }) => <ol className="list-decimal ps-6 mb-4 space-y-2">{children}</ol>,
+    // The marker stands in the list's indent, on the side the LIST starts from
+    // (`listSide`). An Arabic list under a line that opens in Latin letters
+    // would otherwise have its bullets across the page from its words. A style,
+    // not `dir`: the answer's own `dir="auto"` skips a child that has one.
+    // `start`: a list that goes on after a code block keeps its count, and one
+    // that starts at a year gets the room its longer numbers take.
+    ul: ({ children, node }) => <ul style={{ direction: listSide(node) }} className="list-disc ps-6 mb-4 space-y-2">{children}</ul>,
+    ol: ({ children, node, start }) => <ol start={start} style={{ direction: listSide(node), paddingInlineStart: numberRoom(node, start) }} className="list-decimal ps-8 mb-4 space-y-2">{children}</ol>,
     // The `marker:` prefix must be repeated per variant — `dark:text-slate-400`
     // (without it) greyed the whole item's TEXT in dark mode, not just the
     // bullet, costing contrast on every list the tutor writes.
     // `[&>p]:mb-2`: a loose item's paragraphs sit as close as the items do,
     // not a full paragraph gap apart (a title line above a nested list).
-    // `[&>p:first-child]:inline`: inside `.prose` the markers are `list-inside`
-    // (index.css), and there a block first paragraph starts on the line BELOW
-    // its number. Inline, it runs beside the marker the way a tight item's text
-    // does; the paragraphs after it stay blocks, `[&>p+p]:mt-2` apart.
-    li: ({ children }) => <li className="marker:text-slate-500 dark:marker:text-slate-400 leading-relaxed [&>p]:mb-2 [&>p:first-child]:inline [&>p+p]:mt-2">{children}</li>,
+    li: ({ children }) => <li className="marker:text-slate-500 dark:marker:text-slate-400 leading-relaxed [&>p]:mb-2">{children}</li>,
 
     /**
      * A collapsible step (see utils/details.ts). Native `<details>`, so the
@@ -558,7 +556,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     );
     // A card still arriving cuts the answer where it opens, so nothing after
     // it can be pending too.
-    const pending = compared.pending ? { kind: 'compare', language: 'compare', chars: compared.pending.chars } : pendingVisual;
+    const pending = compared.pending ? { kind: 'compare', language: 'compare' } : pendingVisual;
 
     return (
         <StreamingContext.Provider value={streaming}>
@@ -578,7 +576,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
                             >
                                 {body}
                             </ReactMarkdown>
-                            {pending && <PendingVisual kind={pending.kind} language={pending.language} chars={pending.chars} />}
+                            {pending && <PendingVisual kind={pending.kind} language={pending.language} />}
                             {sources.length > 0 && <SourceList sources={sources} />}
                         </div>
                        </VisualOriginContext.Provider>

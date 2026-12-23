@@ -13,6 +13,7 @@
  */
 import { normalizeTitle } from './chartTitle';
 import { evalFreeDsv } from './vegaDsv';
+import { isSceneCode, sceneTwin } from './scene3dSpec';
 
 export interface TextTwin {
     /** The visual's own title, '' when it has none. */
@@ -249,6 +250,7 @@ export function textTwinFor(kind: string, code: string): TextTwin {
             case 'animation': return animationTwin(code);
             case 'p5':
             case 'widget': return isSketchCode(code) ? { title: '' } : briefTwin(code);
+            case 'scene3d': return isSceneCode(code) ? sceneTwin(code) : briefTwin(code);
             default: return { title: '' };
         }
     } catch {

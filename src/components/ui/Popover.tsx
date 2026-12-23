@@ -204,12 +204,14 @@ export function popoverBounds(): Box {
  *  bar, or the task dock when that stands taller. The dock publishes its height
  *  (`--task-dock-h`, set on the root while it shows) and floats 0.75rem off
  *  the bottom edge (`safe-bottom-3`); the safe area is already out of the bounds.
- *  On a phone both stand on the bottom bar (`--phone-nav-h`, which counts the
- *  safe area as its own padding). */
+ *  On a phone it stands on the bottom bar (`--phone-nav-h`, which counts the
+ *  safe area as its own padding) and on the task bar above that, which is part
+ *  of the page there (`--phone-task-h`). */
 export function touchBottomKeep(): number {
     const root = document.documentElement;
-    const dock = parseFloat(root.style.getPropertyValue('--task-dock-h')) || 0;
-    const bar = parseFloat(root.style.getPropertyValue('--phone-nav-h')) || 0;
+    const px = (name: string) => parseFloat(root.style.getPropertyValue(name)) || 0;
+    const dock = px('--task-dock-h');
+    const bar = px('--phone-nav-h') + px('--phone-task-h');
     if (dock <= 0 && bar <= 0) return TOUCH_BOTTOM_KEEP;
     const css = getComputedStyle(root);
     const rem = parseFloat(css.fontSize) || 16;
@@ -765,7 +767,7 @@ export function SelectionSurface({ open, rangeRef, surfaceRef, touch, framed, la
     }, [open, sheet, measure, surfaceRef]);
     if (!open) return <span ref={accentAnchor} className="hidden" aria-hidden="true" />;
     const style = sheet
-        ?{ ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + max(var(--safe-bottom), var(--phone-nav-h, 0px)))' }
+        ?{ ...accent, bottom: lift > 0 ? `calc(0.75rem + ${lift}px)` : 'calc(0.75rem + var(--task-dock-h, 0px) + max(var(--safe-bottom), var(--phone-nav-h, 0px) + var(--phone-task-h, 0px)))' }
         : {
             ...accent,
             left: place?.left ?? -9999,

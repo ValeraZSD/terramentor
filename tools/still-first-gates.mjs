@@ -174,7 +174,8 @@ await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import VisualBlock from './src/components/visuals/VisualBlock';
             import renderAnimation from './src/components/visuals/renderAnimation';
-            import { listenWhileShown, buildSketchDoc } from './src/components/visuals/renderP5';
+            import { buildSketchDoc } from './src/components/visuals/renderP5';
+            import { listenWhileShown } from './src/components/visuals/frameListen';
             import { readVisualPalette } from './src/components/visuals/palette';
             globalThis.__listenWhileShown = listenWhileShown;
             globalThis.__buildSketchDoc = buildSketchDoc;
@@ -220,6 +221,17 @@ const scene = () => stage()?.querySelector('svg[viewBox]');
 const strip = () => [...(stage()?.querySelectorAll('div') ?? [])].find(d => /replay/.test(d.textContent || '') && d.querySelector('button'));
 const pauseButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Pause the animation');
 const button = (re) => [...host.querySelectorAll('button')].find(b => !b.closest('[inert]') && re.test(b.textContent || ''));
+// A drawing arrives after an async render, and a slow CI runner did not always
+// finish inside a fixed wait (red on windows-latest only, on branches that touch
+// no drawing). Wait at least `ms`, as long as a check that something does NOT
+// happen needs, then until `ready`, at most 5 s in all: a state that never
+// comes still fails the check that follows.
+const settleUntil = async (ms, ready) => {
+    await settle(ms);
+    for (let waited = ms; !ready() && waited < 5000; waited += 100) await settle(100);
+};
+const held = () => !!scene() && !!playButton();
+const runs = () => !!scene() && !playButton() && scene().__paused === false;
 // A new width redraws through a debounce and an async render, and a slow CI
 // runner did not always finish inside a fixed 300 ms ("redrawn false" on
 // windows-latest only, three times in four days). Given the scene drawn
@@ -260,7 +272,7 @@ const lessonProps = { kind: 'animation', language: 'animation', live: false, aut
 console.log('\n--- a drawn animation in a lesson arrives still, under Play ---');
 {
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     check('the scene is drawn', !!scene(), text());
     check('…and held still', scene()?.__paused === true, `paused ${scene()?.__paused}`);
     check('…on its most drawn moment, not a blank start (0.55 of its 3 s loop)', Math.abs((scene()?.__t ?? -1) - 1.65) < 1e-6, `held at ${scene()?.__t}`);
@@ -301,7 +313,7 @@ console.log('\n--- a drawn animation in a lesson arrives still, under Play ---')
     // Twice: the source is debounced, and act flushes the debounced value only
     // when the first settle ends, so the render runs in the second.
     await settle(450);
-    await settle(700);
+    await settleUntil(700, held);
     check('a new source arrives still again', !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     await click(playButton());
     check('…its Play fades the mark out too', !!fading());
@@ -317,7 +329,7 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     // Play, and its Play goes on from the frame it stopped on.
     const replayButton = () => [...(stage()?.querySelectorAll('button') ?? [])].find(b => b.title === 'Restart the animation');
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     await settle(450);
     const running = scene();
@@ -373,7 +385,7 @@ console.log('\n--- a click on the running picture pauses it, under the same Play
     check('…and played on, a new width redraws it running: that Play ended the pause', !playButton() && scene() !== playedOn && scene()?.__paused === false && !stage()?.classList.contains('vb-held'), `play ${!!playButton()}, redrawn ${scene() !== playedOn}, paused ${scene()?.__paused}`);
     m.render({ ...lessonProps, code: SPEC2 });
     await settle(450);
-    await settle(700);
+    await settleUntil(700, held);
     await click(playButton());
     await settle(450);
     check('a new source after a pause is its own drawing: its Play runs it, and it runs', !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
@@ -384,15 +396,15 @@ console.log('\n--- a pause belongs to its drawing: a new source asked for plays 
 {
     globalThis.__author.answer = SPEC2;
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     await settle(450);
     await click(scene());
     check('paused under its Play', !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.render({ ...lessonProps, code: BRIEF });
-    await settle(600);
+    await settleUntil(600, () => button(/Draw it/));
     await click(button(/Draw it/));
-    await settle(700);
+    await settleUntil(700, runs);
     check('a new source then drawn on request plays when it lands (the press was the ask), not held by the old pause', !!scene() && !playButton() && scene()?.__paused === false, `scene ${!!scene()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 }
@@ -401,7 +413,7 @@ console.log('\n--- a pause belongs to its drawing: a new source asked for plays 
     // still shows, and its pause stays with it.
     globalThis.__author.answer = SPEC2;
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     await settle(450);
     let answerLookup;
@@ -409,17 +421,17 @@ console.log('\n--- a pause belongs to its drawing: a new source asked for plays 
     globalThis.__author.calls = [];
     m.render({ ...lessonProps, code: BRIEF });
     await settle(450);
-    await settle(200);
+    await settleUntil(200, () => globalThis.__author.calls.length > 0);
     const old = scene();
     check('while a new source is looked up, the old drawing still shows, running', !!old && old.__paused === false && !playButton() && globalThis.__author.calls.length > 0, `scene ${!!old}, paused ${old?.__paused}, lookups ${globalThis.__author.calls.length}`);
     await click(old);
     check('…a click pauses it there, under its Play', !!playButton() && old?.__paused === true, `play ${!!playButton()}, paused ${old?.__paused}`);
     answerLookup();
     globalThis.__author.gate = null;
-    await settle(600);
+    await settleUntil(600, () => button(/Draw it/));
     check('…the new source, undrawn, offers Draw it', !!button(/Draw it/), text());
     await click(button(/Draw it/));
-    await settle(700);
+    await settleUntil(700, () => scene() !== old && runs());
     check('…and drawn on that press, it plays when it lands: the pause was the old drawing\'s', !!scene() && scene() !== old && !playButton() && scene()?.__paused === false, `scene ${!!scene()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 }
@@ -429,7 +441,7 @@ console.log('\n--- paused while a redraw is drawn: under Play now, and the redra
     // A new width is drawn behind the running picture, which shows until the
     // swap; a click on it in that moment is a pause like any other.
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     await settle(450);
     const old = scene();
@@ -441,7 +453,7 @@ console.log('\n--- paused while a redraw is drawn: under Play now, and the redra
     check('…a click on it pauses it under Play all the same, not frozen with no Play', old.__paused === true && !!playButton() && stage()?.classList.contains('vb-held') === true, `paused ${old.__paused}, play ${!!playButton()}, ${stage()?.className}`);
     globalThis.__imageGate = null;
     open();
-    await settle(700);
+    await settleUntil(700, () => scene() !== old && held());
     check('…and the redraw arrives held under that Play, not playing', scene() !== old && scene()?.__paused === true && !!playButton(), `redrawn ${scene() !== old}, paused ${scene()?.__paused}, play ${!!playButton()}`);
     await click(playButton());
     await settle(200);
@@ -460,17 +472,18 @@ console.log('\n--- Play on a held picture while its redraw is drawn: focus stays
     window.document.body.appendChild(outside);
     for (const movedOn of [true, false]) {
         const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-        await settle(600);
-        const old = scene();
+        await settleUntil(600, held);
         let open;
         globalThis.__imageGate = new Promise(r => { open = r; });
         await resize(globalThis.__widths.block - 60);
         await click(playButton());
         await settle(100);
+        // Play runs a fresh copy of the old scene: the redraw is the one after it.
+        const old = scene();
         if (movedOn) outside.focus();
         globalThis.__imageGate = null;
         open();
-        await settle(700);
+        await settleUntil(700, () => scene() !== old && runs());
         const redrawnPlaying = scene() !== old && scene()?.__paused === false && !playButton();
         if (movedOn) check('a reader who moved on keeps focus where they took it when the redraw arrives playing', redrawnPlaying && window.document.activeElement === outside, `playing ${redrawnPlaying}, focus ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
         else check('…one still on the old picture\'s controls gets the new picture\'s pause', redrawnPlaying && !!pauseButton() && window.document.activeElement === pauseButton(), `playing ${redrawnPlaying}, focus ${window.document.activeElement?.outerHTML?.slice(0, 120)}`);
@@ -484,7 +497,7 @@ console.log('\n--- Space or Enter on the stage pauses a running sketch ---');
     // jsdom runs no sandbox: a stand-in frame with the doorbell renderP5
     // leaves on it (data-p5-token), listening as the sketch would.
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     const frame = window.document.createElement('iframe');
     frame.dataset.p5Token = 'tok';
     const asked = [];
@@ -541,17 +554,19 @@ console.log('\n--- a fade cut short stays gone ---');
     const release = holdFadeFallback();
     globalThis.__author.calls = [];
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     check('a fade under way (its end held back, as in a background tab)', !!fading());
     m.render({ ...lessonProps, code: BRIEF });
     await settle(450);
-    await settle(700);
+    await settleUntil(700, () => /Ready to draw/.test(text()));
     check('…the block turns to an offer: the fade goes with the drawing', /Ready to draw from this description/.test(text()) && !fading(), text());
     globalThis.__author.answer = SPEC;
+    // The scene that played before is still in the stage behind the offer.
+    const before = scene();
     await click(button(/Draw it/));
-    await settle(700);
-    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
+    await settleUntil(700, () => scene() !== before && runs());
+    check('…and the drawing asked for there lands playing, with no fade over it', !!scene() && scene() !== before && scene()?.__paused === false && !playButton() && !fading(), `scene ${!!scene()}, paused ${scene()?.__paused}, play ${!!playButton()}, fading ${!!fading()}`);
     m.unmount();
     release();
 }
@@ -560,27 +575,27 @@ console.log('\n--- what is not held ---');
 {
     globalThis.__author.calls = [];
     let m = globalThis.__mount(host, { ...lessonProps, code: BRIEF });
-    await settle(500);
+    await settleUntil(500, () => /Ready to draw/.test(text()));
     check('a brief not drawn yet keeps its offer, with no Play over it', /Ready to draw from this description/.test(text()) && !playButton(), text());
     globalThis.__author.answer = SPEC;
     await click(button(/Draw it/));
-    await settle(700);
+    await settleUntil(700, runs);
     check('a drawing the reader asked for here plays when it lands', !!scene() && !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 
     globalThis.__author.calls = [];
     m = globalThis.__mount(host, { ...lessonProps, surface: 'assistant', code: BRIEF, autoBuild: true });
-    await settle(700);
+    await settleUntil(700, held);
     check('a drawing made without a press (a fresh answer) arrives still', !!scene() && !!playButton(), `scene ${!!scene()}, play ${!!playButton()}`);
     m.unmount();
 
     m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2"}]}', live: false, surface: 'feed' });
-    await settle(500);
+    await settleUntil(500, () => stage()?.querySelector('svg[data-drawn]'));
     check('a graph is never held: it does not move by itself', !!stage()?.querySelector('svg[data-drawn]') && !playButton(), text());
     m.unmount();
 
     m = globalThis.__mount(host, { ...lessonProps, code: '<svg viewBox="0 0 10 10"><circle r="1"/></svg>' });
-    await settle(600);
+    await settleUntil(600, () => /Couldn't render/.test(text()));
     check('a scene that fails to draw keeps its error card, with no Play', /Couldn't render/.test(text()) && !playButton(), text());
     m.unmount();
 }
@@ -651,11 +666,14 @@ console.log('\n--- a repaired drawing, written back as its source ---');
     };
     m = globalThis.__mount(host, props);
     await settle(700);
-    await settle(700);
+    await settleUntil(700, () => open);
+    // The written-back source is debounced: let it arrive while the drawing is
+    // still held midway, which is the case this block is about.
+    await settle(450);
     const heldMidway = !!open;
     globalThis.__imageGate = null;
     open?.();
-    await settle(700);
+    await settleUntil(700, held);
     check('a fix written back while it is still being drawn: drawn, held under Play', heldMidway && !!scene() && !!playButton(), `held midway ${heldMidway}, scene ${!!scene()}, play ${!!playButton()}, ${text().slice(0, 120)}`);
     await click(playButton());
     await settle(200);
@@ -672,9 +690,9 @@ console.log('\n--- motion reduced: still, a press or not ---');
     globalThis.__author.calls = [];
     globalThis.__author.answer = SPEC;
     const m = globalThis.__mount(host, { ...lessonProps, code: BRIEF });
-    await settle(500);
+    await settleUntil(500, () => button(/Draw it/));
     await click(button(/Draw it/));
-    await settle(700);
+    await settleUntil(700, held);
     check('a drawing asked for with Draw it still arrives still', !!scene() && !!playButton() && scene()?.__paused === true, `play ${!!playButton()}, paused ${scene()?.__paused}`);
     await click(playButton());
     await settle(200);
@@ -704,13 +722,13 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
         await click(button(/^Fix this$/));
         await typeNote('The ball should be bigger.');
         await click(button(/^Save and rebuild$/));
-        await settle(700);
+        await settleUntil(700, () => radius() === (answer === SPEC2 ? '10' : '8'));
     };
     const radius = () => scene()?.querySelector('circle')?.getAttribute('r');
 
     window.document.documentElement.setAttribute('data-motion', 'reduce');
     let m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await click(playButton());
     await settle(200);
     check('motion reduced: the first drawing plays after its Play', !!scene() && !playButton() && scene()?.__paused === false, `play ${!!playButton()}, paused ${scene()?.__paused}`);
@@ -723,7 +741,7 @@ console.log('\n--- a rebuild from "Fix this" is a new drawing: its own Play ---'
     window.document.documentElement.removeAttribute('data-motion');
 
     m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     await rebuild(SPEC2);
     check('motion on: a rebuild they asked for plays when it lands, with no Play', radius() === '10' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     await click(scene());
@@ -741,7 +759,7 @@ console.log('\n--- Play on the old picture while a new source is drawn ---');
     // different drawing and arrives held, under its own Play.
     const radius = () => scene()?.querySelector('circle')?.getAttribute('r');
     const m = globalThis.__mount(host, { ...lessonProps, code: SPEC });
-    await settle(600);
+    await settleUntil(600, held);
     check('the first source is held under Play', radius() === '8' && !!playButton(), `r ${radius()}, play ${!!playButton()}`);
     let open;
     globalThis.__imageGate = new Promise(r => { open = r; });
@@ -754,7 +772,7 @@ console.log('\n--- Play on the old picture while a new source is drawn ---');
     check('…its Play plays the old picture', radius() === '8' && !playButton() && scene()?.__paused === false, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     globalThis.__imageGate = null;
     open();
-    await settle(700);
+    await settleUntil(700, () => radius() === '10');
     check('…and the new drawing arrives held, under its own Play', radius() === '10' && !!playButton() && scene()?.__paused === true, `r ${radius()}, play ${!!playButton()}, paused ${scene()?.__paused}`);
     m.unmount();
 }
@@ -806,8 +824,11 @@ console.log('\n--- p5: a sketch being redrawn off screen still pauses while it s
     } finally {
         window.removeEventListener = realRemove;
     }
-    const p5 = read('src/components/visuals/renderP5.ts');
-    check('…and the renderer listens to its shown sketch that way', /const stopListening = listenWhileShown\(frame, onMessage\);/.test(p5) && /return \(\) => \{\s*stopListening\(\);\s*stopShowing\(\);\s*\};/.test(p5));
+    // Both sandbox renderers, the sketch and the 3D scene, share the listener (frameListen.ts).
+    for (const file of ['renderP5.ts', 'renderScene3d.ts']) {
+        const src = read(`src/components/visuals/${file}`);
+        check(`…and ${file} listens to its shown frame that way`, /const stopListening = listenWhileShown\(frame, onMessage\);/.test(src) && /return \(\) => \{\s*stopListening\(\);\s*stopShowing\(\);\s*\};/.test(src));
+    }
 }
 
 console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
@@ -1134,7 +1155,9 @@ console.log('\n--- p5: the same terms, in its sandbox (at source) ---');
     check('the shell keeps a paused drawing held through a redraw of it, never through a new source\'s', /const arrivesStill = \(\) => STILL_KINDS\.has\(kind\)\s*&& \(pausedRef\.current === sourceGenRef\.current \|\| !motionAskedRef\.current/.test(block)
         && /pausedRef\.current = shownGenRef\.current;/.test(block)
         && /if \(cancelled && pausedRef\.current === sourceGenRef\.current\) setRenderNonce\(/.test(block));
-    check('the shell holds both kinds that move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5'\]\)/.test(block));
+    // A 3D scene is in the set, but its renderer holds only one that moves
+    // (renderScene3d: `ctx.still && probed.moves`); a still one is there to turn.
+    check('the shell holds the kinds that can move by themselves, and nothing else', /const STILL_KINDS = new Set\(\['animation', 'p5', 'scene3d'\]\)/.test(block));
     const css = read('src/index.css');
     const overlay = read('src/components/ui/PlayOverlay.tsx');
     // The mark grown under a resting pointer and keeping that size as it fades, the Play

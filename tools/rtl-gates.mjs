@@ -65,6 +65,7 @@ const ISLANDS = {
     'src/components/plan/PlanStrip.tsx': 'a timeline from today forward, placed in pixels from the left (dir="ltr"); its labels have dir="auto"',
     'src/components/attachments/MarkedImage.tsx': 'a box on a picture, placed in the picture\'s own left-to-right space (dir="ltr"); its label has dir="auto", so a logical inset would follow the label\'s language',
     'src/components/answer/CodeEditor.tsx': 'program code reads left to right (.cm-editor is direction: ltr)',
+    'src/components/visuals/scene3dKit.ts': 'a 3D stage in its own frame document: names placed in pixels from the canvas\'s left, and the arrow keys turn the model the way they point in every language',
 };
 const CSS_ALLOWED = {
     'pre': 'program code reads left to right',
@@ -79,6 +80,8 @@ const STAYS = {
     // Playback glyphs keep the direction of the tape in every language, as
     // Play does (the convention of Material and Apple's guidelines).
     SkipForward: 'a playback glyph', SkipBack: 'a playback glyph', FastForward: 'a playback glyph', Rewind: 'a playback glyph',
+    // The mark on the Enter key itself, which Arabic and Persian keyboards print the same way.
+    CornerDownLeft: 'the Enter key',
 };
 const SIDEWAYS = /Left|Right|Chevron|Arrow|Undo|Redo|Send|LogIn|LogOut|Reply|Forward|Corner|ListTree|Indent|Outdent/;
 
