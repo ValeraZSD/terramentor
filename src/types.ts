@@ -3148,6 +3148,8 @@ export interface SyncKeptItem {
     detail: string | null;
     keptAt: string;
     title: string | null;
+    /** For a setting: the key of its row, by which its name is found (server/settingsIndex.js). */
+    setting?: string;
     /** `now`: what the course holds in its place, which a Restore would replace. */
     fields: { column: string; text: string; now?: string }[];
     /** What Restore can do with it now (server/syncRestore.js). */

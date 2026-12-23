@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { BookOpen, File, FileText, Image, Layers, Link2, ListChecks, SlidersHorizontal, StickyNote } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { api } from '../../api';
 import { isCancelledRefusal } from '../../cancelledRefusal';
 import { k } from '../../i18n';
@@ -10,11 +12,16 @@ import { Button } from '../ui/Button';
 import { Explain } from '../ui/Disclosure';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import { StateRow } from './SettingsParts';
+import { SETTINGS_INDEX } from '../../../server/settingsIndex.js';
 import type { SyncKeptItem, SyncRestoreState } from '../../types';
 
 const TABLE_WORD: Record<string, string> = {
     projects: k("Course"), nodes: k("Topic"), flashcards: k("Card"), quizzes: k("Quiz"), documents: k("Document"),
     lessons: k("Lesson"), resources: k("Resource"), settings: k("Setting"), exam_papers: k("Exam paper"), node_photos: k("Photo"),
+};
+const TABLE_ICON: Record<string, LucideIcon> = {
+    projects: BookOpen, nodes: FileText, flashcards: Layers, quizzes: ListChecks, documents: File, lessons: StickyNote,
+    resources: Link2, settings: SlidersHorizontal, exam_papers: ListChecks, node_photos: Image,
 };
 /** Where the note says to copy the text, a Copy stands where others have Restore. */
 const COPIED_BY_HAND: (SyncRestoreState | undefined)[] = ['no_place', 'by_hand'];
@@ -25,6 +32,8 @@ const FIELD_WORD: Record<string, string> = {
     extra_front: k("Extra on the front"), extra: k("Extra on the back"),
     description: k("Description"), notes: k("My notes"), content: k("Text"), url: k("Link"),
 };
+/** Those an item takes its name from (server/syncDriver.js `titleOf`). */
+const NAMING = ['name', 'title', 'front'];
 const KEPT_REASON: Record<string, string> = {
     conflict: k("Changed on another device at the same time"),
     gone: k("Deleted on another device"),
@@ -100,7 +109,8 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
         setRefocus(-1);
         if (document.activeElement && document.activeElement !== document.body) return;
         const rows = rowsNow();
-        rows[Math.min(refocus, rows.length - 1)]?.querySelector<HTMLElement>('summary, button:not([disabled])')?.focus({ preventScroll: true });
+        const row = rows[Math.min(refocus, rows.length - 1)];
+        (row?.querySelector<HTMLElement>('summary') ?? row?.querySelector<HTMLElement>('button:not([disabled])'))?.focus({ preventScroll: true });
     }, [refocus]);
 
     const shown = (items ?? []).filter(i => !gone.has(keyOf(i)));
@@ -164,49 +174,65 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
 
     return (
         <div ref={box}>
-        <SettingGroup title={t("Kept on this computer")} intro={intro}>
+        <SettingGroup title={t("Kept on this computer")} intro={intro} apart>
             {items === null && !failed && <StateRow busy label={t("Loading…")} />}
             {failed && <SettingRow label={t("Could not load this list")} control={<Button onClick={() => void load()}>{t("Try again")}</Button>} />}
             {shown.map(item => {
                 const kind = t(TABLE_WORD[item.table] ?? k("Item"));
                 const name = nameOf(item, t);
-                // With no text of its own the kind heads the item; the line under it
-                // does not say it again.
-                const why = [item.title ? kind : null, t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"))].filter(Boolean).join(' · ');
+                const reason = t(KEPT_REASON[item.reason] ?? k("Not accepted by the server"));
                 // Why there is no Restore, where there could be one.
-                const no = press && item.restore && item.restore !== 'clock' && NO_RESTORE[item.restore];
+                const no = press && item.table !== 'settings' && item.restore && item.restore !== 'clock' && NO_RESTORE[item.restore];
                 const note = no && (item.restore === 'topic_first' && item.topic
                     ? t("Its topic “{{topic}}” is on this list too. Restore that first.", { topic: item.topic }) : t(no));
+                const Icon = TABLE_ICON[item.table] ?? File;
+                // The name over it says a title already; alone, it is what was kept.
+                const read = item.fields.filter(f => (press && f.now) || f.text !== name || !NAMING.includes(f.column) || item.fields.length === 1);
                 const held = restoring.has(keyOf(item));
                 return (
                     <SettingRow
                         key={keyOf(item)}
+                        icon={<Icon />}
                         label={<span className="break-words">{name}</span>}
                         alignTop
                         detail={<>
-                            <p>{why}{'\u00a0· '}<span className="whitespace-nowrap">{day(item.keptAt, locale)}</span></p>
+                            {/* What and when on one line, why on the next: in one line the date
+                                broke off alone. An item headed by its kind does not say it
+                                again. */}
+                            <p>{name !== kind && `${kind} · `}<span className="whitespace-nowrap">{day(item.keptAt, locale)}</span></p>
+                            <p className="text-secondary">{reason}</p>
                             {note && <p>{note}</p>}
-                            {item.fields.length > 0 && (
-                                <Explain summary={t("Show what was kept")} className="mt-1">
-                                    <dl className="space-y-2">
-                                        {item.fields.map(f => (
-                                            <div key={f.column}>
-                                                <dt className="text-caption font-medium text-muted">{t(FIELD_WORD[f.column] ?? k("Text"))}</dt>
-                                                <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
-                                                {press && f.now && <>
-                                                    <dt className="mt-2 text-caption font-medium text-muted">{t("In your course now")}</dt>
-                                                    <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.now}</dd>
-                                                </>}
-                                            </div>
-                                        ))}
-                                    </dl>
-                                </Explain>
-                            )}
                         </>}
+                        // Its text stands under the name's: `ps-7` and the summary's own
+                        // chevron are as wide as the icon and its gap.
+                        body={read.length > 0 && (
+                            <Explain bare summary={t("Show what was kept")} className="-my-1.5 ps-7 open:mb-0">
+                                <div className="space-y-3">
+                                    {read.map(f => (
+                                        // Two texts side by side where both have room to be read.
+                                        <dl key={f.column} className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-x-6 gap-y-5">
+                                            <div className="min-w-0">
+                                                <dt className="text-caption font-medium text-muted">
+                                                    {/* Beside the course's text, both read as what is there now. */}
+                                                    {press && f.now ? t("Kept: {{field}}", { field: t(FIELD_WORD[f.column] ?? k("Text")) }) : t(FIELD_WORD[f.column] ?? k("Text"))}
+                                                </dt>
+                                                <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.text}</dd>
+                                            </div>
+                                            {press && f.now && (
+                                                <div className="min-w-0">
+                                                    <dt className="text-caption font-medium text-muted">{t("In your course now")}</dt>
+                                                    <dd className="whitespace-pre-wrap break-words text-help text-normal">{f.now}</dd>
+                                                </div>
+                                            )}
+                                        </dl>
+                                    ))}
+                                </div>
+                            </Explain>
+                        )}
                         control={press ? (
-                            // One width for one button or two, so on a narrow card every row's go under its
-                            // text; each takes its own half there, or a lone Dismiss lay where Restore was.
-                            <div className="flex min-w-32 justify-end gap-2 [[data-under-name]_&>*]:basis-[calc(50%-0.25rem)]">
+                            // One width for one button or two, so on a narrow card every row's go under
+                            // its text, and fill that line: two in halves, one alone.
+                            <div className="flex min-w-32 justify-end gap-2 [[data-under-name]_&>*]:flex-1">
                                 {item.restore === 'ready' && (
                                     <Button size="sm" disabled={held} aria-busy={held || undefined}
                                         aria-label={`${t("Restore")}: ${name}`} onClick={e => void restore(item, placeOf(e.currentTarget))}>{t("Restore")}</Button>
@@ -227,5 +253,6 @@ export default function SyncKeptList({ active, press, count, changes, locale }: 
 }
 
 const keyOf = (i: SyncKeptItem) => `${i.id} ${i.keptAt}`;
-const nameOf = (i: SyncKeptItem, t: (key: string) => string) => i.title ?? t(TABLE_WORD[i.table] ?? k("Item"));
+const settingName = (key?: string) => SETTINGS_INDEX.find(e => key !== undefined && e.keys?.includes(key))?.label;
+const nameOf = (i: SyncKeptItem, t: (key: string) => string) => i.title ?? t(settingName(i.setting) ?? TABLE_WORD[i.table] ?? k("Item"));
 const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });

@@ -772,11 +772,18 @@ if (bundle) {
         // An item with no text of its own is headed by its kind ("Topic"); the line
         // under it repeating "Topic ·" read as a stutter in the shots.
         const meta = s.q('p').map(p => p.textContent.trim());
-        check('a titled item names its kind under the title', meta.some(m => m.startsWith('Card · Changed on another device')), meta.join(' | '));
+        check('a titled item names its kind under the title', meta.some(m => /^Card · .*2026$/.test(m)) && meta.includes('Changed on another device at the same time'), meta.join(' | '));
         check('an item with no title names its kind once', meta.some(m => m.startsWith('Deleted on another device'))
             && !meta.some(m => m.startsWith('Topic · ')), meta.join(' | '));
         check('the kept text can be read', /What makes ATP\?/.test(s.text()));
-        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Question|In your course now', s.q('dt').map(d => d.textContent).join('|'));
+        // In the column beside the presses, the opened text left a dead strip under them.
+        const opened = s.q('details').find(d => /What makes ATP/.test(d.textContent));
+        check('…under the whole item, not in the column beside its presses', opened?.parentElement.parentElement?.hasAttribute('data-setting-line') && (opened.parentElement.className.includes('col-span-2') || opened.closest('.flex-col') === opened.parentElement.parentElement), opened?.parentElement.outerHTML.slice(0, 200));
+        check('…beside what the course holds now, in one pair', opened?.querySelectorAll('dl').length === 1 && opened.querySelectorAll('dl > div').length === 2 && opened.querySelector('dl').className.includes('auto-fit'), opened?.innerHTML.slice(0, 300));
+        const cards = s.q('[data-setting-row]').filter(r => /Dismiss/.test(r.textContent));
+        check('each item is a card of its own with a mark of its kind', cards.length === 2 && cards.every(r => r.parentElement.className.includes('gap-stack') && !r.parentElement.className.includes('divide-y'))
+            && new Set(cards.map(r => r.querySelector('[aria-hidden] svg')?.innerHTML)).size === 2);
+        check('…under the name the card editor gives it, not a column name', s.q('dt').map(d => d.textContent.trim()).join('|') === 'Kept: Question|In your course now', s.q('dt').map(d => d.textContent).join('|'));
         // A Restore replaced text nobody could see before the press.
         check('…with the text the course holds in its place under it', s.q('dd').map(d => d.textContent).join('|') === 'What makes ATP?|Where is ATP made?', s.q('dd').map(d => d.textContent).join('|'));
         check('an item with no text says so', s.text().includes('Your text is not affected, so there is nothing to put back.'), s.text());
@@ -829,7 +836,9 @@ if (bundle) {
         const item = (id, title, restore, more) => ({ id, table: 'nodes', group: 'row', reason: 'conflict', detail: null, keptAt: '2026-12-20T09:00:00.000Z', title, fields: [{ column: 'description', text: `text of ${title}` }], restore, ...more });
         const labels = (s, word) => s.q('button').filter(b => b.textContent.trim() === word);
         const one = 'POST /api/sync-client/kept/1/restore';
-        const routes = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { kept: [item(1, 'Cells', 'ready'), item(2, 'Enzymes', 'ready')] } };
+        const titled = item(1, 'Cells', 'ready');
+        titled.fields.unshift({ column: 'title', text: 'Cells' });
+        const routes = { [STATE]: on({ kept: 2 }), 'GET /api/sync-client/kept': { kept: [titled, item(2, 'Enzymes', 'ready')] } };
         const s = await show('sync', routes);
         check('a Restore per item, each named by its item', labels(s, 'Restore').map(b => b.getAttribute('aria-label')).join('|') === 'Restore: Cells|Restore: Enzymes');
         // Busy until the computer has answered and the list is read again.
@@ -840,6 +849,22 @@ if (bundle) {
         check('while it runs: its own two presses are held, the other item\'s are not',
             labels(s, 'Restore')[0]?.getAttribute('aria-busy') === 'true' && [...labels(s, 'Restore'), ...labels(s, 'Dismiss')].map(b => b.disabled).join() === 'true,false,true,false'
             && s.q('.animate-spin').length === 0);
+        const terms = (page) => page.q('dt').map(d => d.textContent.trim()).join('|');
+        check('a kept title the name already says is not said again', terms(s) === 'Description|Description', terms(s));
+        {
+            // Said again where it is all there is, where it would replace another, and
+            // where the words are of another field.
+            const f = (column, text, now) => ({ column, text, ...(now ? { now } : {}) });
+            const own = await show('sync', { [STATE]: on({ kept: 4 }), 'GET /api/sync-client/kept': { kept: [
+                item(1, 'Alone', 'ready', { fields: [f('title', 'Alone')] }),
+                item(2, 'Renamed', 'ready', { fields: [f('title', 'Renamed', 'Old name'), f('notes', 'n')] }),
+                item(3, 'Python', 'ready', { table: 'flashcards', fields: [f('front', 'Python'), f('back', 'Python')] }),
+                item(4, null, 'no_text', { table: 'settings', setting: 'theme', fields: [] }),
+            ] } });
+            check('…but is where the reader needs it', terms(own) === 'Title|Kept: Title|In your course now|My notes|Answer', terms(own));
+            const row = own.q('[data-setting-row]').find(r => /Theme/.test(r.textContent) && /Dismiss/.test(r.textContent));
+            check('a kept setting goes by its name, and is not told about text', !!row && /Setting · /.test(row.textContent) && !row.textContent.includes('Your text is not affected'), row?.textContent);
+        }
         // Where one item has Dismiss, the next must not have Restore under the same finger.
         check('Dismiss is the last press of every item', s.q('button').filter(b => ['Restore', 'Dismiss'].includes(b.textContent.trim())).map(b => b.textContent.trim()).join() === 'Restore,Dismiss,Restore,Dismiss');
         // The count is the same after it: one item went, the text it replaced came.

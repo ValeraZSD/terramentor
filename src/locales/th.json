@@ -2043,6 +2043,7 @@
   "Kept as they are now: {{titles}}. The rest is back as it was.": "คงสถานะปัจจุบันของ: {{titles}} ส่วนที่เหลือคืนค่าเดิมแล้ว",
   "Kept on this computer": "เก็บไว้ในคอมพิวเตอร์เครื่องนี้",
   "Kept what you changed since: {{fields}}. The rest is back as it was.": "คงส่วนที่คุณแก้ไขไว้: {{fields}} ส่วนที่เหลือคืนค่าเดิมแล้ว",
+  "Kept: {{field}}": "ที่เก็บไว้: {{field}}",
   "Kept: you have reviewed this card since, so its history stays. To delete it, open it where you review it.": "คงไว้: คุณได้ทบทวนการ์ดนี้ไปแล้ว ประวัติจึงยังอยู่ หากต้องการลบ ให้เปิดการ์ดนี้ในหน้าทบทวน",
   "Kept: you renamed it again since.": "คงไว้: คุณได้เปลี่ยนชื่อรายการนี้ใหม่แล้ว",
   "Kept: you renamed or moved it since it was saved, so it stays in the library. To delete it, open it there.": "คงไว้: คุณได้เปลี่ยนชื่อหรือย้ายรายการนี้ตั้งแต่บันทึก จึงยังคงอยู่ในห้องสมุด หากต้องการลบ ให้เปิดที่นั่น",

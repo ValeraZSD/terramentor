@@ -900,6 +900,7 @@ export function createSyncDriver(deps) {
                 // Where the list says to copy the text by hand, it is all there.
                 fields: fieldsOf(k.data, { now: restore === 'ready' ? textNow(db, k) : {}, whole: COPIED_BY_HAND.has(restore) }),
                 ...(first ? { topic: titleOf(first.data) } : {}),
+                ...(k.tbl === 'settings' ? { setting: k.row_key } : {}),
             });
         }
         return out;
