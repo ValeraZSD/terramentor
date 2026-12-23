@@ -29,8 +29,8 @@ import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
-import { allAnswers, answersKnown, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, QUIET, sendWaiting } from './offline/answerSender';
+import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendWaiting } from './offline/answerSender';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
@@ -1498,9 +1498,9 @@ const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
 /** True while a held no-answer toast is shown after its probe found the computer there, or one about kept answers (`sayOfAnswers`). */
-let toastProbed = false;
-/** What is said of kept answers is no error and takes as long to read. */
-const toastDuration = (type: Toast['type']) => (type === 'error' || toastProbed ? TOAST_ERROR_DURATION : TOAST_DURATION);
+let toastAsIs = false;
+/** What is said of kept answers takes as long to read as an error, whichever it is. */
+const toastDuration = (type: Toast['type']) => (type === 'error' || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -3545,15 +3545,15 @@ export const useStore = create<AppState>((set, get) => ({
         // toast waits for the probe: the computer gone drops it, an answer
         // shows it. Only an error from a request that got no answer is held
         // (`seemsNoAnswer`); any other is shown at once.
-        if (type === 'error' && !action && !toastProbed && seemsNoAnswer(details, message)) {
+        if (type === 'error' && !action && !toastAsIs && seemsNoAnswer(details, message)) {
             if (serverDown()) return;
             void confirmUnreachable().then(gone => {
                 if (gone) return;
                 // The computer answered: a blip, shown, but never with the
                 // browser's "Failed to fetch" in its details.
                 const shown = details?.trim() && !seemsNoAnswer(details) ? details : undefined;
-                toastProbed = true;
-                try { get().addToast(type, message, shown); } finally { toastProbed = false; }
+                toastAsIs = true;
+                try { get().addToast(type, message, shown); } finally { toastAsIs = false; }
             });
             return;
         }
@@ -3965,8 +3965,8 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
 });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
 function sayOfAnswers(type: Toast['type'], message: string): void {
-    toastProbed = true;
-    try { useStore.getState().addToast(type, message); } finally { toastProbed = false; }
+    toastAsIs = true;
+    try { useStore.getState().addToast(type, message); } finally { toastAsIs = false; }
 }
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until it is saved.")));
 // Nothing is lost and nothing is asked of the learner: not in red.

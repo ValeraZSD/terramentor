@@ -1,7 +1,7 @@
 import { CloudUpload, Hourglass, WifiOff } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useServerDown } from '../hooks/useServerDown';
-import { usePageHoldsOne } from '../offline/answerStore';
+import { useMustStay } from '../offline/answerStore';
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -50,12 +50,12 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  */
 export function KeptNote({ many = false, className = '' }: { many?: boolean; className?: string }) {
     const { t } = useTranslation();
-    const onlyHere = usePageHoldsOne();
+    const mustStay = useMustStay();
     return (
         <p data-kept-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <CloudUpload className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
-                {onlyHere ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
+                {mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open.") : t("Not saved yet. Keep this page open until it is."))
                     : many ? t("Ratings kept on this device. You can close this page.") : t("Kept on this device. You can close this page.")}
             </span>
         </p>
