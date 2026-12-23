@@ -369,6 +369,15 @@ section('the courses behind schedule are named once, above the cards');
     check('…which writes the course\'s schedule over its own dates', pg.asked.includes('POST /api/projects/2/schedule'), pg.asked.filter(a => /schedule/.test(a)).join(' | '));
     pg.close();
 
+    // Reorder mode is the order and nothing else.
+    const mode = await page('/projects', lib, overview);
+    const before = !!mode.el.querySelector('[data-behind-line]');
+    await mode.press(mode.el.querySelector('button[data-reorder-toggle]'));
+    check('in Reorder mode the line steps aside', before && !mode.el.querySelector('[data-behind-line]'), `before ${before}`);
+    await mode.press(mode.el.querySelector('button[data-reorder-toggle]'));
+    check('…and Done brings it back', !!mode.el.querySelector('[data-behind-line]'));
+    mode.close();
+
     const quiet = await page('/projects');
     check('with nothing behind there is no line', !quiet.el.querySelector('[data-behind-line]'));
     quiet.close();
