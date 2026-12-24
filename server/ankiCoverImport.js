@@ -9,11 +9,11 @@
 import { MAX_MEDIA_BYTES } from './ankiMedia.js';
 import { SKIP_REASONS } from './ankiNotes.js';
 import {
-    ANKI_MAX_NUMBER, MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, readMasks, tooManyCovers,
+    MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, readMasks, tooManyCovers,
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { pictureCredit } from './pictureCovers.js';
+import { ANKI_MAX_NUMBER, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -23,6 +23,13 @@ const DRAWN = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'im
 const MAX_MASKS_TOTAL_BYTES = 64 * 1024 * 1024;
 /** The points of their outlines, together: about a second of work. */
 const MAX_MASKS_TOTAL_POINTS = 2_000_000;
+/**
+ * The drawings of one deck as they are stored, together. Every card holds its
+ * picture's whole drawing, so a small file of long outlines asked by hundreds
+ * of numbers unfolds to hundreds of megabytes. A thousand pictures of twenty
+ * boxes come to 25 MB.
+ */
+const MAX_DRAWN_TOTAL_BYTES = 64 * 1024 * 1024;
 
 /**
  * Finish the covered cards of `cards`, in place: each gets `covers`, `cover_set`
@@ -47,7 +54,7 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         deckCounts.set(card.deck, (deckCounts.get(card.deck) ?? 1) - 1);
     };
     const sets = new Set();
-    const budget = { bytes: 0, points: 0 };
+    const budget = { bytes: 0, points: 0, drawn: 0 };
 
     for (const [i, row] of pictures.entries()) {
         const own = mine[i];
@@ -58,7 +65,9 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         const picture = await pictureOf(row, { files, read, mode });
         if (!picture) { dropAll(SKIP_REASONS.COVER_PICTURE); continue; }
         const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture);
-        if (!drawing) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
+        const drawn = drawing ? JSON.stringify(drawing.list.map(s => s.cover)).length * new Set(own.map(c => c.ask)).size : 0;
+        if (!drawing || budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
+        budget.drawn += drawn;
 
         const set = setOf(row, sets);
         const seen = new Set();
