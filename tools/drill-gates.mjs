@@ -468,7 +468,7 @@ section('A drill keeps its last full round');
     const launcher = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillLauncher.tsx', import.meta.url)), 'utf8');
     const modal = readFileSync(fileURLToPath(new URL('../src/components/drills/DrillModal.tsx', import.meta.url)), 'utf8');
     check('the round is recorded WITH its key and its items', /drillKey: spec\.key/.test(modal) && /items: result\.items/.test(modal)
-        && /recordDrillResult\(nodeId, round\.score, round\.total, round\.drillKey, round\.items, round\.id[,)]/.test(modal));
+        && /giveAnswer\(\{\s*kind: 'drill'[\s\S]{0,300}?score: result\.correct, total: result\.total, attemptId: id,/.test(modal));
     check('the launcher reads the stored score back', /api\.getDrillScores\(spec\.nodeId\)/.test(launcher));
 }
 
