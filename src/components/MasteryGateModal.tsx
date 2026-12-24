@@ -1339,11 +1339,16 @@ export default function MasteryGateModal({
                                 {handedInWaits === 'waits' && <p className="ps-[1.375rem] text-sm text-pretty text-secondary">{t("You get the result once your computer has the check.")}</p>}
                             </div>
                         )
-                            : down && !canHandIn ? <UncheckedNote why="down" many kept={onDisk} className="mb-2" />
-                            : down && onlyThere > 0 ? (
+                            // A warning only where something would be lost: answers this device could not write down.
+                            : down && !canHandIn && onDisk === false ? <UncheckedNote why="down" many className="mb-2" />
+                            : down && (!canHandIn || onlyThere > 0) ? (
                                 <p role="status" className="mb-2 flex items-start gap-1.5 text-sm text-pretty text-secondary">
                                     <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                                    <span className="min-w-0">{onDisk
+                                    <span className="min-w-0">{!canHandIn
+                                        ? onDisk
+                                            ? t("Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.")
+                                            : t("Answers can't be checked while your computer can't be reached.")
+                                        : onDisk
                                         ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: onlyThere })
                                         : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
                                 </p>
@@ -1377,7 +1382,7 @@ export default function MasteryGateModal({
                                     <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
-                                ) : nothingLeft || locked ? (
+                                ) : nothingLeft || locked || (down && !canHandIn && onDisk && allAnswered) ? (
                                     <Button variant="primary" onClick={onClose}>
                                         {t("Close")}
                                     </Button>

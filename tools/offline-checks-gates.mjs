@@ -573,7 +573,7 @@ for (const [what, verdict, theirs, left] of [
 // ---------------------------------------------------------------------------
 console.log('--- a check begun, and not handed in when the computer went ---');
 {
-    const MAY_CLOSE = 'Your answers are kept on this device, so you can close this check and submit it later.';
+    const MAY_CLOSE = 'Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.';
     const OPEN_OR_LOST = 'Keep this check open, or your answers are lost.';
     /** The day in one piece: a line never ends inside it. */
     const FROM_BEFORE = /Your answers from [^,\s]+\u00a0[^,\s]+, not submitted yet/;
@@ -626,6 +626,23 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         q.close();
     }
     {
+        const { p, c } = await leave(memoryDisk());
+        const button = (label) => p.buttons(c.body, label).find(b => b.textContent.trim() === label);
+        const ways = () => ['Submit mastery check', 'Close'].map(l => (button(l) ? (button(l).disabled ? 'grey' : 'on') : 'none')).join();
+        await p.click(button('Next'));
+        const unanswered = ways();
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        check('every question answered, the way on is to close the check, not a Submit that does nothing', ways() === 'none,on', ways());
+        check('...before that a second press on Next closes nothing', unanswered === 'grey,none', unanswered);
+        check('...and nothing on it warns', !c.body.querySelector('[data-unchecked-note]'), c.text().slice(-300));
+        await p.click(button('Close'));
+        check('...it closes', shut === 1, shut);
+        await p.comeBack(100);
+        check('...and it is Submit again once the computer is back', ways() === 'on,none', ways());
+        p.close();
+    }
+    {
         // Closed, the end of its topic says that it is there: the button alone reads like a new one.
         const disk = memoryDisk();
         const { p, c } = await leave(disk);
@@ -638,6 +655,8 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await gate(false);
         await p.wait();
         check('the check closed: the end of its topic says from when the answers are, and that of another topic does not', FROM_BEFORE.test(mine.host.textContent) && !FROM_BEFORE.test(other.host.textContent), JSON.stringify([mine, other].map(m => m.host.textContent)));
+        const offers = (m) => ['Take the mastery check', 'Continue the mastery check'].map(l => p.buttons(m.host, l).length).join();
+        check('...and its button goes on with it, where the other takes a new one', offers(mine) === '0,1' && offers(other) === '1,0', JSON.stringify([mine, other].map(offers)));
         await p.comeBack(100);
         await gate(true);
         const again = await reopen(p);
@@ -645,7 +664,7 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await again.submit();
         await gate(false);
         await p.wait();
-        check('...and no longer once it is handed in', p.sent(CHECK).length === 1 && !FROM_BEFORE.test(mine.host.textContent), mine.host.textContent);
+        check('...and no longer once it is handed in', p.sent(CHECK).length === 1 && !FROM_BEFORE.test(mine.host.textContent) && !/Continue the mastery/.test(mine.host.textContent), mine.host.textContent);
         p.close();
     }
     {
@@ -653,6 +672,10 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         disk.broken = true;
         const { p, c, atOnce } = await leave(disk);
         check('a device that cannot keep them: the dialog says to keep the check open, not that they are kept', c.text().includes(OPEN_OR_LOST) && !c.text().includes(MAY_CLOSE) && !atOnce.includes(MAY_CLOSE), c.text().slice(-300));
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        check('...as an alert, and with no button to close it in the place of Submit', c.body.querySelector('[data-unchecked-note]')?.getAttribute('role') === 'alert' && p.buttons(c.body, 'Submit mastery check')[0]?.disabled === true && !p.buttons(c.body, 'Close').some(b => b.textContent.trim() === 'Close'), c.text().slice(-300));
         p.close();
     }
     {
