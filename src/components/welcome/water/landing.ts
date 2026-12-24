@@ -21,8 +21,8 @@ export const still = () => ({
 });
 export type Frame = ReturnType<typeof still>;
 
-/** Where an edge of the water stands: `share` 1 is off the page, 0 the button's own edge. */
-const edge = (button: number, page: number, share: number) => mix(button, page + Math.sign(page - button) * max(.32 * Math.abs(page - button), .14), share);
+/** Where an edge of the water stands: `share` 1 is off the page, 0 the button's own edge. `out` says which way is off: a button under the fold lies past the page's edge itself. */
+const edge = (button: number, page: number, out: 1 | -1, share: number) => mix(button, (out < 0 ? min : max)(page, button) + out * max(.32 * Math.abs(page - button), .14), share);
 
 /** Parts of the gathering: when the button's water is on its own and begins to rock, and when its label may come. */
 export const OWN = .8, LABEL = .77;
@@ -34,7 +34,7 @@ export const rock = (y: number): number => .7 * ease(0, .25, y);
 export function shape(f: Frame, b: Vessel, j: number, asp: number): void {
     // slow, then faster, and softly in; the sides run a little ahead, or it would end as a long bar
     const k = min(1, j / OWN), p = pow(k * k * (3 - 2 * k), 1.12), up = 1 - p, across = pow(up, 1.22);
-    const left = edge(b.x - b.w, -asp / 2, across), right = edge(b.x + b.w, asp / 2, across), foot = edge(b.y - b.h, 0, up), top = edge(b.y + b.h, 1, up);
+    const left = edge(b.x - b.w, -asp / 2, -1, across), right = edge(b.x + b.w, asp / 2, 1, across), foot = edge(b.y - b.h, 0, -1, up), top = edge(b.y + b.h, 1, 1, up);
     const small = 1 - .5 * ease(OWN, OWN + .1, j), w = (right - left) / 2 * small, h = (top - foot) / 2 * small, lean = -.11 * ease(0, .3, p) * (1 - ease(.55, .97, p));
     f.B = [(left + right) / 2, (top + foot) / 2]; f.E = [w, w, h, h]; f.size = (w + h) / 2; f.wo = .22;
     // the page's corners go early, the button's come last

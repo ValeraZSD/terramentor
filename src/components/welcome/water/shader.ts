@@ -47,7 +47,7 @@ void main(){
  wb=1.6*N(wp*.55+t*vec2(.05,.09)+.3)+(K.x>0.?.35:.7)*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km;
  // a body between a square and a round one: its own distance, and which way its edge faces
  if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
- // the mass of the water: a body that grows or shrinks, or a sea with a level that falls
+ // the mass of the water: a body that grows or shrinks
  km=(O.x-l*am+wo*wb)/max(gd,.4);
  // the two hang together by a neck
  float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=K.x>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);

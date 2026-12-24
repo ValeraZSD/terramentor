@@ -73,6 +73,7 @@ const bundle = (await esbuild.build({
             import AboutYouCard from './src/components/feed/AboutYouCard';
             import * as entry from './src/components/welcome/entryWater';
             import LivingWater from './src/components/welcome/LivingWater';
+            import * as landing from './src/components/welcome/water/landing';
             import { api } from './src/api';
             import { useShownLocation } from './src/hooks/useShownLocation';
             import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -93,7 +94,7 @@ const bundle = (await esbuild.build({
                 if (done && at !== '/projects') window.__today = true;
                 return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
             };
-            window.__gate = { entry, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
+            window.__gate = { entry, landing, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -771,6 +772,17 @@ for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphi
     await p.press();
     check(`${why}: the page opens at the press, with the focus on New course`, !p.over() && p.path() === '/projects' && p.w.document.activeElement === p.home() && p.seen());
     p.close();
+}
+{
+    // y up, in page heights: 0 is the page's lower edge
+    const w = page(), { shape, still } = w.__gate.landing, asp = 844 / 390;
+    const foot = (bottom, j) => { const f = still(), h = .06; shape(f, { x: 0, y: bottom + h, w: .2, h, r: .02 }, j, asp); return f.B[1] - f.E[3]; };
+    for (const [where, bottom] of [['in view', .3], ['on the lower edge', -.06], ['under the fold', -.7]]) {
+        check(`New course ${where}: let go, the water still covers the page down to its lower edge`, foot(bottom, 0) < -.1, String(foot(bottom, 0)));
+        const way = Array.from({ length: 33 }, (_, i) => foot(bottom, i / 41));
+        check('...and its lower edge rises to the button without turning back', way.every((y, i) => !i || y >= way[i - 1] - 1e-9), way.map(y => y.toFixed(2)).join(' '));
+    }
+    w.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
