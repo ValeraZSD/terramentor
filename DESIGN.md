@@ -13,7 +13,7 @@ typography:
 spacing: { stack: 0.5rem, row: 0.75rem, gutter: 1rem, section: 1.5rem }
 rounded: { control: lg, card: xl, chip: full }
 components: src/components/ui/
-gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs
+gates: tools/design-system-gates.mjs, tools/control-gates.mjs, tools/rtl-gates.mjs, tools/quiet-status-gates.mjs
 ---
 
 # Terramentor design system
@@ -182,6 +182,27 @@ a `Chip` (one line of text in a strip), in-row `SegmentedControl` segments,
 | `ScrollShade`, `Reveal`, `OwnLine`, `ReadingLine`, `ReadAloudButton`, `PlayOverlay` | as named in each file's header | |
 
 Each file's header says why it looks the way it does.
+
+## When the app speaks
+
+Put one question to every status, count, badge and notice: **what would the
+reader do differently for knowing this, now?** Nothing: leave it out. Something,
+but only when it goes wrong: say it then, once. Only when they ask: one press away.
+
+- **A mark on every row marks none.** A row says what sets it apart: the file
+  that failed, the cards that are due. What is true of all of them is silent.
+- **A control is its own answer.** A switch that moved has saved; only a save
+  that was refused speaks, and the control goes back.
+- **A success toast needs a reason**: the result is on another screen, a wait of
+  minutes ended, a press asked a question (Test), or it carries Undo.
+  `tools/quiet-status-gates.mjs` holds the list, a reason per file.
+- **A failure is always said**, with what to do next. So is anything unsent,
+  left out or changed on the way in. Quiet is never hidden.
+- **Do it and offer Undo.** Ask first only when there is no way back, or when
+  more goes than the press named.
+- **Say it once, where the reader is looking.** A panel that shows the result
+  needs no toast. Give it `role="status"`, so a screen reader hears it too, and
+  keep in the label what the eye reads from a colour.
 
 ## Do's and Don'ts
 

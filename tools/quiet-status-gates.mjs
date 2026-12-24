@@ -1,0 +1,544 @@
+// tools/quiet-status-gates.mjs — the app speaks when there is something to do.
+//
+// Run:  node tools/quiet-status-gates.mjs
+//
+// WHY. A mark on every row says nothing about any of them and hides the one
+// row that has a problem, and a "Saved" notice over a switch that has just
+// moved teaches the reader to skip notices, the failed one included. The rule
+// is in DESIGN.md ("When the app speaks"): what goes well is silent where the
+// screen already shows it, a failure is always said, and an action that can be
+// taken back is done at once and offers Undo.
+//
+// The first part MOUNTS the real components in jsdom (store, api and
+// translations are stubs, no server) and presses the controls, once with a
+// server that accepts and once with one that refuses. The second counts every
+// success notice in `src` against the list below, each with its reason: a new
+// one fails until its reason is written down.
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs';
+import { join, resolve, dirname, relative } from 'node:path';
+import { parseTsx, forEachChild, isCall } from './lib/tsxAst.mjs';
+
+const require = createRequire(import.meta.url);
+const esbuild = require('esbuild');
+const { JSDOM } = require('jsdom');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra ? ` — ${extra}` : ''}`); }
+};
+const section = (s) => console.log(`\n${s}`);
+
+// --- jsdom ----------------------------------------------------------------
+const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+const { window } = dom;
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLTextAreaElement', 'Element', 'Node', 'getComputedStyle', 'MutationObserver', 'localStorage', 'File']) {
+    Object.defineProperty(globalThis, key, { value: key === 'window' ? window : window[key], configurable: true, writable: true });
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.requestAnimationFrame = (f) => setTimeout(() => f(Date.now()), 0);
+globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+globalThis.IntersectionObserver = window.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
+window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
+window.scrollTo = () => { };
+
+// --- the real components, bundled ------------------------------------------
+const PARTS = {
+    VaultPanel: 'VaultPanel', SearchProvidersPanel: 'SearchProvidersPanel', DeckStages: 'deck/DeckStages',
+    ModelJobsSection: 'settings/ModelJobsSection', WebAnswersSection: 'settings/WebAnswersSection',
+    LearningSettings: 'settings/LearningSettings', FeedSettingsPanel: 'settings/FeedSettingsPanel',
+    RecentlyDeletedSection: 'settings/RecentlyDeletedSection', MasteryTuningPanel: 'settings/MasteryTuningPanel',
+    SrsTuningPanel: 'settings/SrsTuningPanel', BulkGenerateModal: 'BulkGenerateModal',
+};
+const stubs = {
+    'react-i18next': `const fill = (k, o) => o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? '')) : k;
+        const t = (k, o) => fill(k, o);
+        export const useTranslation = () => ({ t, i18n: { language: 'en' } });
+        export const Trans = ({ children }) => children ?? null;
+        export const initReactI18next = { type: '3rdParty', init() { } };`,
+    'i18n': `const t = (k, o) => o ? k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? '')) : k;
+        export default { t, language: 'en', on() { }, off() { } }; export const k = (s) => s; export const currentLocale = () => 'en'; export const uiLocale = () => 'en';`,
+    'store': `import { useSyncExternalStore } from 'react';
+        const g = globalThis;
+        g.__st = { state: {}, subs: new Set() };
+        g.__setState = (patch) => { g.__st.state = { ...g.__st.state, ...patch }; g.__st.subs.forEach(f => f()); };
+        export const useStore = (sel) => useSyncExternalStore(
+            (cb) => { g.__st.subs.add(cb); return () => g.__st.subs.delete(cb); },
+            () => sel(g.__st.state));
+        useStore.getState = () => g.__st.state;
+        useStore.setState = (p) => g.__setState(typeof p === 'function' ? p(g.__st.state) : p);`,
+    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
+        export const siteApi = api;
+        export const newAttemptId = () => 'attempt';`,
+};
+mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
+const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'quiet-status-'));
+const out = join(scratch, 'bundle.cjs');
+let bundled;
+try {
+    await esbuild.build({
+        stdin: {
+            contents: Object.entries(PARTS).map(([name, file]) => `export { default as ${name} } from './src/components/${file}';`).join('\n')
+                + `\nexport { MaterialPassPanel, OutlineBriefPanel } from './src/components/ExternalAuthoring';`
+                + `\nexport { completionCaption } from './src/components/completion/summary';`
+                + `\nexport { useEmbeddingStatus } from './src/components/settings/useEmbeddingStatus';`,
+            resolveDir: root, loader: 'tsx',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: out,
+        jsx: 'automatic', loader: { '.css': 'empty', '.svg': 'dataurl' },
+        packages: 'external',
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+        plugins: [{
+            name: 'stubs',
+            setup(b) {
+                b.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'react-i18next', namespace: 'stub' }));
+                for (const name of ['store', 'i18n', 'api']) {
+                    b.onResolve({ filter: new RegExp(`^(\\.\\.?/)+${name}$`) }, () => ({ path: name, namespace: 'stub' }));
+                }
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
+            },
+        }],
+        logLevel: 'silent',
+    });
+    bundled = require(out);
+} finally {
+    rmSync(scratch, { recursive: true, force: true });
+}
+const React = require('react');
+const { createRoot } = require('react-dom/client');
+const h = React.createElement;
+const act = (fn) => React.act(fn);
+const doc = window.document;
+const flush = async (ms = 0) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+
+let toasts = [];
+let asked = [];
+/** A fresh store and server for one case. `showConfirm` answers yes, so a case
+ *  that only passes because nobody pressed Cancel still counts the question. */
+function world({ api = {}, state = {} } = {}) {
+    toasts = []; asked = [];
+    globalThis.__api = api;
+    globalThis.__setState({
+        addToast: (type, message, details, action) => { toasts.push({ type, message, details, action }); },
+        showConfirm: async (q) => { asked.push(q); return true; },
+        searchProviders: [], currentProjectId: 1,
+        loadProjects: async () => { }, loadSearchProviders: async () => { },
+        ...state,
+    });
+}
+const good = () => toasts.filter((x) => x.type === 'success');
+const bad = () => toasts.filter((x) => x.type === 'error');
+const said = () => JSON.stringify(toasts.map((x) => `${x.type}: ${x.message}`));
+
+async function mounted(label, element, body) {
+    const el = doc.createElement('div');
+    doc.body.appendChild(el);
+    const r = createRoot(el);
+    try {
+        await act(async () => r.render(element));
+        await flush();
+        await body(el);
+    } catch (e) {
+        check(`${label}: mounted and ran`, false, String(e?.stack ?? e).split('\n').slice(0, 2).join(' '));
+    } finally {
+        await act(async () => r.unmount());
+        el.remove();
+    }
+}
+const buttons = (el) => [...el.querySelectorAll('button,[role="switch"]')];
+const byName = (el, name) => buttons(el).find((b) => (b.getAttribute('aria-label') || b.textContent || '').trim().startsWith(name));
+const press = async (node) => {
+    if (!node) throw new Error('nothing to press');
+    await act(async () => { node.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true })); });
+    await flush();
+};
+const type = async (node, value) => {
+    const proto = node.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(node, value);
+        node.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+};
+/** What a screen reader is told without moving: the text of every live region. */
+const announced = (el) => [...el.querySelectorAll('[role="status"],[aria-live="polite"]')].map((x) => x.textContent).join(' | ');
+const refuse = async () => { throw new Error('disk full'); };
+
+// ---------------------------------------------------------------------------
+section('the vault marks the file that needs something, never the ones that are fine');
+const file = (id, more = {}) => ({
+    id, title: `File ${id}.md`, original_filename: `File ${id}.md`, file_type: 'text', status: 'ready',
+    char_count: 1500, embedding_status: 'indexed', ...more,
+});
+world({ api: { getDocuments: async () => [
+    file(1), file(2), file(3),
+    file(4, { embedding_status: 'error' }),
+    file(5, { embedding_status: 'unavailable' }),
+    file(6, { embedding_status: null }),
+    file(7, { file_type: 'pdf', recovery_status: 'recovered', recovery_meta: JSON.stringify({ method: 'vision', recovered: 3 }) }),
+    file(8, { file_type: 'pdf', recovery_status: 'recovered', recovery_meta: JSON.stringify({ method: 'ocr', recovered: 3 }) }),
+    file(9, { file_type: 'pdf', recovery_status: 'recovered', recovery_meta: JSON.stringify({ method: 'vision', recovered: 3, cancelled: true }) }),
+    file(10, { file_type: 'pdf', recovery_status: 'failed', recovery_meta: JSON.stringify({ reason: 'no-gain' }) }),
+    file(11, { status: 'failed', error: 'No text in it' }),
+] } });
+await mounted('VaultPanel rows', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+    const row = (id) => [...el.querySelectorAll('li')].find((li) => li.textContent.includes(`File ${id}.md`))?.textContent ?? '';
+    check('an indexed file says nothing about indexing', [1, 2, 3].every((id) => row(id) && !/index/i.test(row(id))), row(1));
+    check('a file the index refused says so', /not indexed/i.test(row(4)), row(4));
+    const mark = [...el.querySelectorAll('li [title]')].find((n) => /not indexed/i.test(n.textContent));
+    check('…and says what that costs and where to try again', /Settings/.test(mark?.getAttribute('title') ?? ''), mark?.outerHTML);
+    check('a file still waiting for a model carries no mark: it is indexed by itself later', ![5, 6].some((id) => /index/i.test(row(id))), row(5) + row(6));
+    check('formulas read back cleanly are not announced', row(7) && !/math/i.test(row(7)), row(7));
+    check('formulas read by OCR are: a vision model would do better', /math recovered/i.test(row(8)) && /OCR/.test(row(8)), row(8));
+    check('a recovery that stopped early is said', /partial/i.test(row(9)), row(9));
+    check('a recovery that failed is said', /recovery failed/i.test(row(10)), row(10));
+    check('a file that could not be read is said, with its reason', /Failed: /.test(row(11)), row(11));
+});
+
+section('files are added at once; a big batch can be taken back');
+const pick = (n, from = 1) => Array.from({ length: n }, (_, i) => new window.File(['x'], `New ${from + i}.md`));
+async function choose(el, files) {
+    const input = el.querySelector('input[type="file"]');
+    Object.defineProperty(input, 'files', { configurable: true, value: files });
+    await act(async () => { input.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    await flush(); await flush();
+}
+/** A server that keeps what it is given. */
+function vaultServer({ refuses = () => false, holds = () => false } = {}) {
+    const kept = [file(900)];
+    let next = 100;
+    return {
+        kept, removed: [],
+        api: {
+            getDocuments: async () => [...kept],
+            uploadDocumentFiles: async (batch) => ({ documents: batch.map((f) => {
+                if (refuses(f.name)) return { ok: false, id: 0, title: f.name, status: 'failed', error: 'Not text' };
+                const d = { ...file(next++), title: f.name, original_filename: f.name };
+                kept.push(d);
+                return { ok: true, id: d.id, title: d.title, status: 'ready' };
+            }) }),
+            deleteDocument: async (id) => {
+                if (holds(id)) throw new Error('disk full');
+                kept.splice(kept.findIndex((d) => d.id === id), 1);
+            },
+        },
+    };
+}
+{
+    const server = vaultServer();
+    world({ api: server.api });
+    await mounted('VaultPanel, 12 files', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(12));
+        check('12 files go in without a question', asked.length === 0 && server.kept.length === 13, `${asked.length} asked, ${server.kept.length} kept`);
+        const undo = toasts.filter((x) => x.action);
+        check('one notice says what landed, with one Undo', toasts.length === 1 && undo.length === 1 && /12/.test(undo[0]?.message ?? '') && undo[0]?.action.label === 'Undo', said());
+        await act(async () => { await undo[0]?.action.run(); });
+        await flush();
+        check('Undo takes out those 12 and leaves the file that was there', server.kept.length === 1 && server.kept[0].id === 900, `${server.kept.length} kept`);
+        check('…and the list shows it', el.querySelectorAll('li').length === 1, `${el.querySelectorAll('li').length} rows`);
+    });
+}
+{
+    const server = vaultServer({ holds: (id) => id === 103 });
+    world({ api: server.api });
+    await mounted('VaultPanel, an Undo that half works', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(12));
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        await flush();
+        check('a file Undo could not take out is said and stays on the list', bad().length === 1 && el.querySelectorAll('li').length === 2 && /New 4\.md/.test(el.textContent), `${said()} ${el.querySelectorAll('li').length} rows`);
+    });
+}
+{
+    const server = vaultServer({ refuses: (n) => n === 'New 2.md' });
+    world({ api: server.api });
+    await mounted('VaultPanel, 3 files', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(3));
+        check('a few files make no success notice: they are on the list', good().length === 0 && toasts.every((x) => x.type === 'error'), said());
+        check('…a screen reader still hears how many landed', /Added 2 files/.test(announced(el)), announced(el));
+        check('the one that could not be read is said, by name', bad().length === 1 && /New 2\.md/.test(bad()[0].message), said());
+        check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/New \d+\.md/)?.[0]).join() === 'New 1.md,New 3.md',
+            [...el.querySelectorAll('li[data-just-added]')].length + ' marked');
+    });
+}
+{
+    let staged = [];
+    world();
+    await mounted('VaultPanel, staging', h(bundled.VaultPanel, { stagedFiles: [], onStagedFilesChange: (f) => { staged = f; } }), async (el) => {
+        await choose(el, pick(12));
+        check('files waiting for a new course are taken without a question', asked.length === 0 && staged.length === 12 && toasts.length === 0, `${asked.length} asked, ${staged.length} staged`);
+    });
+}
+
+// ---------------------------------------------------------------------------
+section('a search link goes at once and Undo brings it back as it was');
+const own = {
+    id: 'pubchem', kind: 'search_provider', label: 'Find on PubChem', name: 'PubChem', icon: 'microscope',
+    description: 'Compounds.', urlTemplate: 'https://pubchem.ncbi.nlm.nih.gov/#query={query}', surfaces: ['topic'], enabled: false, builtin: false,
+};
+const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', builtin: true, enabled: true };
+{
+    const calls = [];
+    world({
+        api: {
+            addSearchProvider: async (m) => { calls.push(['add', m]); return { ...m, enabled: true, builtin: false }; },
+            setSearchProviderEnabled: async (id, on) => { calls.push(['enabled', id, on]); },
+        },
+        state: {
+            searchProviders: [theirs, own],
+            removeSearchProvider: async (id) => { calls.push(['remove', id]); globalThis.__setState({ searchProviders: globalThis.__st.state.searchProviders.filter((p) => p.id !== id) }); },
+            addSearchProvider: async () => { calls.push(['store add']); return true; },
+        },
+    });
+    await mounted('SearchProvidersPanel', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        check('Remove removes, with no question first', asked.length === 0 && calls[0]?.join() === 'remove,pubchem', JSON.stringify(calls[0]));
+        const undo = toasts.find((x) => x.action);
+        check('the notice names the link and offers Undo', toasts.length === 1 && /PubChem/.test(undo?.message ?? '') && undo?.action.label === 'Undo', said());
+        await act(async () => { await undo?.action.run(); });
+        const back = calls.find((c) => c[0] === 'add')?.[1];
+        check('Undo sends back everything that was typed', ['id', 'kind', 'label', 'name', 'icon', 'description', 'urlTemplate'].every((key) => back?.[key] === own[key]) && back?.surfaces.join() === 'topic', JSON.stringify(back));
+        check('…and it comes back switched off, as it was', calls.some((c) => c.join() === 'enabled,pubchem,false'), JSON.stringify(calls.map((c) => c[0])));
+        check('…with no second notice about it', toasts.length === 1, said());
+    });
+}
+{
+    world({
+        api: { addSearchProvider: refuse },
+        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); } },
+    });
+    await mounted('SearchProvidersPanel, Undo refused', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        check('an Undo that fails is said', bad().length === 1, said());
+    });
+    world({ state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__st.state.addToast('error', 'Could not remove that search provider', 'disk full'); } } });
+    await mounted('SearchProvidersPanel, removal refused', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        check('a link that is still there offers no Undo', toasts.length === 1 && !toasts[0].action, said());
+    });
+}
+
+// ---------------------------------------------------------------------------
+section('a setting that was saved is silent, a setting that was not is said');
+const snapshot = (values) => ({ ok: true, values });
+/** Press one control on a page twice over: a server that saves, one that refuses. */
+async function pressBoth(label, name, element, api, find) {
+    for (const [answer, set] of [['saved', async () => ({})], ['refused', refuse]]) {
+        world({ api: { ...api, setSetting: set } });
+        await mounted(`${label} (${answer})`, element(), async (el) => {
+            await find(el);
+            await flush();
+            if (answer === 'saved') check(`${name}: saved, nothing pops up`, toasts.length === 0, said());
+            else check(`${name}: refused, and it is said`, bad().length === 1 && good().length === 0, said());
+        });
+    }
+}
+const emb = { embStatus: null, embModelInput: '', setEmbModelInput() { }, loadEmbStatus: async () => { } };
+const jobs = (values = {}, more = {}) => () => h(bundled.ModelJobsSection, { active: true, snapshot: snapshot(values), currentModel: 'm', models: [], emb, visionModels: [], ...more });
+const openRow = async (el, title) => {
+    const head = buttons(el).find((b) => b.textContent.includes(title) && b.getAttribute('aria-expanded') === 'false');
+    if (head) await press(head);
+};
+await pressBoth('Model jobs', 'link collection', jobs(), {}, async (el) => {
+    await openRow(el, 'Resource hunting');
+    await press(el.querySelector('[role="switch"]'));
+});
+await pressBoth('Web answers', 'answers from the web', () => h(bundled.WebAnswersSection, { active: true, snapshot: snapshot({ ai_web_search: 'off' }) }), {}, async (el) => {
+    await press(byName(el, 'Let answers use the web') ?? el.querySelector('[role="switch"]'));
+});
+await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), {}, async (el) => {
+    const radio = [...el.querySelectorAll('input[type="radio"],[role="radio"]')].at(-1);
+    await press(radio);
+});
+await pressBoth('Learning', 'the learner profile', () => h(bundled.LearningSettings, { active: true, snapshot: snapshot({}) }), {}, async (el) => {
+    const box = el.querySelector('textarea');
+    await act(async () => box.focus());
+    await type(box, 'Nurse, rusty at maths.');
+    await act(async () => box.blur());
+});
+
+section('a job started from Settings is watched there, so no notice says it started');
+{
+    let indexed = 8;
+    const asks = [];
+    // As the server answers: a read that skips the probe says `probe: null`.
+    const status = (opts = {}) => ({
+        config: { enabled: true, vecAvailable: true, model: 'embed', provider: 'ollama' }, probe: opts.probe === false ? null : { ok: true, dim: 768 },
+        stats: { indexed, pending: 8 - indexed, unavailable: 0, error: 0, total: 8, vectors: indexed * 4 },
+    });
+    let handle;
+    function Host() {
+        handle = bundled.useEmbeddingStatus();
+        React.useEffect(() => { void handle.loadEmbStatus(); }, []);
+        return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
+    }
+    world({ api: {
+        getEmbeddingStatus: async (opts) => { asks.push(opts); if (opts?.probe === false) indexed = Math.min(8, indexed + 4); return status(opts); },
+        reindexEmbeddings: async () => { indexed = 0; return { queued: 8 }; },
+        getEmbeddingModels: async () => ({ provider: 'ollama', available: true, models: ['embed'] }),
+    } });
+    await mounted('Model jobs, re-index', h(Host), async (el) => {
+        await flush();
+        await openRow(el, 'Vault semantic search');
+        await openRow(el, 'Advanced');
+        const files = () => /(\d+)\s*\/ 8 files indexed/.exec(el.textContent)?.[1];
+        await press(byName(el, 'Re-index all'));
+        check('Re-index all starts without a notice', toasts.length === 0, said());
+        await flush(1700);
+        const start = files();
+        await flush(2100);
+        const middle = files();
+        const connected = /connected/.test(el.textContent);
+        await flush(2100);
+        check('the count on the row moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
+        check('the model stays "connected" while the count is read', connected);
+        const settled = asks.length;
+        await flush(2300);
+        check('…and then it stops asking', asks.length === settled, `${asks.length - settled} more`);
+        await act(async () => { handle.setEmbModelInput('nomic-em'); });
+        await act(async () => { await handle.loadEmbStatus({ probe: false }); });
+        check('a model name being typed is not overwritten by the count', handle.embModelInput === 'nomic-em', handle.embModelInput);
+    });
+}
+
+section('a fit answers on its own panel, once');
+const model = { params: { p_T: 0.2, p_S: 0.1 }, defaults: { p_T: 0.15, p_S: 0.1 }, attempts: 500, minAttempts: 100 };
+const fit = { accepted: false, reason: 'No gain', params: { p_T: 0.2, p_S: 0.1 }, w: null, stats: { valDefault: 0.5, valFitted: 0.6, valAttempts: 90, valReviews: 90, steps: 3, ms: 900 } };
+const srsStatus = { params: { w: [1] }, predicted: 900, minReviews: 100, log: { rows: 900, cards: 90, anki: 0 }, retention: { reviews: 900, predicted: 0.9, actual: 0.9, logLoss: 0.3, bins: [] }, meta: null, defaults: [1], staleParams: false };
+for (const [name, element, api, press1, api2] of [
+    ['topic progress', () => h(bundled.MasteryTuningPanel, { active: true }), { getMasteryModel: async () => model, optimizeMastery: async () => fit, resetMasteryParams: async () => ({}) }, 'Fit to my attempts', 'optimizeMastery'],
+    ['spaced repetition', () => h(bundled.SrsTuningPanel, { active: true }), { getSrsStatus: async () => srsStatus, optimizeSrs: async () => fit, resetSrsParams: async () => ({}) }, 'Fit to my reviews', 'optimizeSrs'],
+]) {
+    world({ api });
+    await mounted(name, element(), async (el) => {
+        await press(byName(el, press1));
+        await flush();
+        check(`${name}: the result is on the panel and in a live region, and nowhere else`, toasts.length === 0 && /No gain/.test(announced(el)), `${said()} / ${announced(el)}`);
+        await press(byName(el, 'Reset to defaults'));
+        await flush();
+        check(`${name}: a reset is heard, not popped up`, toasts.length === 0 && /default/i.test(announced(el)), `${said()} / ${announced(el)}`);
+    });
+    world({ api: { ...api, [api2]: refuse } });
+    await mounted(`${name}, refused`, element(), async (el) => {
+        await press(byName(el, press1));
+        check(`${name}: a fit that failed is said`, bad().length === 1, said());
+    });
+}
+
+section('making study material: the panel in the dialog is the answer');
+{
+    let job = null;
+    const running = { status: 'running', done: 0, total: 2, failed: 0, failures: [], current: null, etaMs: null, waiting: false };
+    world({ api: {
+        getBulkCandidates: async () => ({ max: 60, candidates: [{ nodeId: 1, title: 'Orbits', path: 'Sky', section: 'Sky', status: 'not_started', scheduledEnd: null, quizzes: 0, gateReady: false, flashcards: 0, questions: 0 }] }),
+        getBulkStatus: async () => job, startBulkGeneration: async () => (job = running), cancelBulkGeneration: async () => { job = { ...running, status: 'cancelled' }; },
+    } });
+    await mounted('BulkGenerateModal', h(bundled.BulkGenerateModal, { projectId: 1, onClose() { } }), async (el) => {
+        await press(buttons(el).find((b) => /^Generate/.test(b.textContent.trim()) && !b.disabled));
+        check('starting says so in the dialog only', toasts.length === 0 && /0\/2/.test(el.textContent), said());
+        await press(byName(el, 'Stop'));
+        check('stopping too', toasts.length === 0, said());
+    });
+}
+
+section('a pasted reply answers on its own page');
+{
+    const reply = { added: 6, topics: ['a', 'b'], unmatched: [{ title: 'Orbits', reason: 'no such topic' }], warnings: [] };
+    world({ api: { authoringPhases: async () => ({ phases: [{ id: 1, title: 'Sky', leaves: 2, withMaterial: 0 }] }), materialBrief: async () => ({ prompt: 'Write', leaves: 2 }), mergeMaterial: async () => reply } });
+    await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
+        await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
+        await press(buttons(el).find((b) => /to add it/.test(b.textContent)));
+        check('what was added, and what was not, stands in the box below and is announced', toasts.length === 0 && /Added 6 readings/.test(announced(el)) && /no such topic/.test(announced(el)), `${said()} / ${announced(el)}`);
+    });
+}
+
+// ---------------------------------------------------------------------------
+section('a deck section says how much of it is met and what is due');
+{
+    const stage = (more) => ({ nodeId: 1, title: 'Colours', parentTitle: null, description: '', cards: 40, seen: 12, mature: 3, due: 5, newCards: 28, states: { new: 28, learning: 4, young: 5, mature: 3 }, map: 'n'.repeat(40), ...more });
+    world();
+    await mounted('DeckStages', h(bundled.DeckStages, { stages: [stage(), stage({ nodeId: 2, title: 'Food', due: 0 })], currentStageId: 1, onStudy() { }, onOpen() { } }), async (el) => {
+        const [first, second] = [...el.querySelectorAll('li[data-stage-id] p')].map((p) => p.textContent.replace(/\s+/g, ' ').trim());
+        check('met and due, no more', first === '12/40 met · 5 due', first);
+        check('nothing due, nothing said about it', second === '12/40 met', second);
+        const figure = el.querySelector('li[data-stage-id] [role="img"]')?.getAttribute('aria-label') ?? '';
+        check('the bar still tells a screen reader every state its colours show', /mature/i.test(figure) && /new/i.test(figure), figure);
+    });
+}
+
+section('the busiest day is counted in the reader\'s grammar');
+{
+    const seen = [];
+    const text = {
+        t: (key, vars) => { seen.push([key, vars]); return key; },
+        num: (v) => (v ?? 0).toLocaleString('en'), date: (d) => d, shortDate: (d) => d, duration: () => '1 hr',
+    };
+    const day = (count) => ({ span: { bestDay: { date: '2026-12-15', count }, studyDays: 9, longestStreak: 4, firstDay: '2026-12-01', lastDay: '2026-12-15' }, timeline: { measure: 'count' }, time: null, work: { topics: { completed: 3 }, cards: { met: 0 } }, effort: {}, mastery: { proven: 0 } });
+    bundled.completionCaption(day(1), text);
+    bundled.completionCaption(day(1200), text);
+    const counts = seen.filter(([key]) => key.startsWith('Busiest day')).map(([, vars]) => vars);
+    // i18next picks a plural form from a NUMBER; a formatted string gets none.
+    check('one thing is the number 1, so "1 thing" can be said', counts[0]?.count === 1, JSON.stringify(counts[0]));
+    check('…and 1,200 is still written with its separator', counts[1]?.count === 1200 && counts[1]?.done === '1,200', JSON.stringify(counts[1]));
+}
+
+// ---------------------------------------------------------------------------
+section('every success notice has a reason');
+// A success notice is right when the press has no other answer on the screen,
+// ends a wait the reader may have left, or carries Undo. Anything the screen
+// already shows needs none. Counts may fall; a file above its number, or not
+// here, fails.
+const REASONS = {
+    // What happened is on another screen, on disk or on the clipboard.
+    'components/AnkiImportModal.tsx': [1, 'the dialog closes; the cards it took out were in the library'],
+    'components/PlacementModal.tsx': [1, 'the dialog closes; the head starts it took back are on the topics'],
+    'components/WordListModal.tsx': [1, 'the deck opens; says what is still being written and which lines were left out'],
+    'components/VaultProjectView.tsx': [1, 'the deck went to the downloads folder: how much of it, and nothing left out'],
+    'components/settings/RecentlyDeletedSection.tsx': [1, 'the row leaves this list and the thing is back in its course'],
+    'components/settings/SyncKeptList.tsx': [2, 'restored into a course, and what it replaced is listed now; copied to the clipboard'],
+    'components/feed/AboutYouCard.tsx': [1, 'the card leaves with the press; says from when the answer is used'],
+    // The end of a wait the reader may have left.
+    'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
+    'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
+    'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],
+    'components/VaultPanel.tsx': [1, 'a recovery of minutes is over: how many pages were read again'],
+    'hooks/useCourseFileImport.ts': [1, 'a whole library came in and one of its courses is open: how many there are'],
+    // The answer to a press that asks a question.
+    'components/settings/WebAnswersSection.tsx': [1, 'Test: the search server answers'],
+    // Not gone through yet. Each may only fall.
+    'components/AuthGate.tsx': [1, 'to go through'],
+    'components/FlashcardEditor.tsx': [2, 'to go through'],
+    'components/OtherDevices.tsx': [1, 'to go through'],
+    'components/ResourceList.tsx': [1, 'to go through'],
+    'components/StudyTools.tsx': [4, 'to go through'],
+    'components/feed/CheckpointCard.tsx': [1, 'to go through'],
+    'components/settings/LibrarySettings.tsx': [3, 'to go through'],
+    'store.ts': [16, 'to go through; a deletion with Undo is among them and stays'],
+};
+const found = {};
+const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []);
+for (const path of walk(join(root, 'src'))) {
+    const text = readFileSync(path, 'utf8');
+    if (!text.includes('addToast')) continue;
+    const { program, lineOf, textOf } = parseTsx(text, path);
+    const visit = (node) => {
+        if (isCall(node) && /(^|\.)addToast$/.test(textOf(node.callee)) && node.arguments[0] && /(['"])success\1/.test(textOf(node.arguments[0]))) {
+            const rel = relative(root, path).replace(/\\/g, '/').replace(/^src\//, '');
+            (found[rel] ??= []).push(`${lineOf(node)}: ${node.arguments[1] ? textOf(node.arguments[1]).slice(0, 70) : ''}`);
+        }
+        forEachChild(node, visit);
+    };
+    visit(program);
+}
+if (process.argv.includes('--list')) for (const [f, lines] of Object.entries(found)) console.log(`${f} (${lines.length})\n    ${lines.join('\n    ')}`);
+for (const [f, lines] of Object.entries(found)) {
+    const allowed = REASONS[f]?.[0] ?? 0;
+    check(`${f}: ${lines.length} success notice(s), ${allowed} with a reason`, lines.length <= allowed, `\n        ${lines.join('\n        ')}\n        Does the screen already show it? Then drop the notice (DESIGN.md, "When the app speaks"). If not, write why in REASONS here.`);
+}
+for (const f of Object.keys(REASONS)) if (!found[f]) check(`${f} is still a file with a success notice`, false, 'take its line out of REASONS');
+
+console.log(`\nquiet-status: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
