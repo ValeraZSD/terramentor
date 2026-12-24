@@ -446,6 +446,11 @@ const isBig = (c) => c !== '' && c !== c.toLowerCase();
 /** "2. Aorta", or a map's dot before a town: a name of its own begins. */
 const ENTRY = /^\s*(?:(?:\d{1,3}|[a-zA-Z])\s*[.):]|[●•])\s*\S/;
 
+/** An ion written with a plain dash, "HCO3-" or "SO4 2-": the dash is its charge. Only these: after "DNA" or a lettered part's "I" it is a pointer. */
+const ION = /(?<!\p{L})(?:(?:Cl|Br|OH|S?CN|(?:CH[3₃])?COO|HCO[3₃]|NO[23₂₃]|HSO[34₃₄]|H[2₂]PO[4₄]|MnO[4₄]|ClO[2-4₂-₄]?)|(?:[SC]O[3₃]|H?PO[4₄]|SO[4₄])\s?[23²³])[-‐–]$/u;
+/** "Photo-": the word goes on in the next line. */
+const isBroken = (text) => /\p{L}[-‐]$/u.test(text) && !ION.test(text);
+
 /** Two pointers at different heights: each line has its own. */
 function eachPointed(a, b, across) {
     return [0, 1].some(i => {
@@ -488,7 +493,7 @@ function goesOn(top, { a, b, see }, run, centred, alone) {
     const sure = a.sure && b.sure;
     if (sure && ENTRY.test(bt)) return false;
     if (sure && /^\(/.test(bt)) return true;
-    if (sure && (/\p{L}[-‐]$/u.test(at) || dashBetween(a, b)) && see.across < CLOSE) return true;
+    if (sure && (isBroken(at) || dashBetween(a, b)) && see.across < CLOSE) return true;
     const from = firstLetter(top.text), to = firstLetter(bt);
     if (sure && isBig(from) && isSmall(to)) return true;
     if (see.across > CLOSE || eachPointed(a, b, see.across)) return false;
@@ -548,7 +553,8 @@ export function joinLines(lines) {
 function tidyLine(text, wide = false) {
     let t = (text || '').replace(/\s+/g, ' ').trim();
     t = t.replace(/^[\s.,·•_'’`|~–—-]+(?=\p{L})/u, '');
-    t = t.replace(/[\s,·•_`|~–—-]+$/u, '');
+    t = t.replace(/[\s,·•_`|~]+$/u, '');
+    if (!ION.test(t)) t = t.replace(/[\s,·•_`|~–—-]+$/u, '');
     // A quotation mark without its other half is a mark beside the word.
     if ((t.match(/["“”„«»]/gu) || []).length === 1) t = t.replace(/^["“”„«»]\s*|\s*["“”„«»]$/gu, '');
     t = closedUp(t, wide);
@@ -589,7 +595,7 @@ export function nameOf(lines) {
         if (!t) return;
         if (!out) { out = t; }
         else if (dashBetween(lines[i - 1], line)) out += `-${t}`;
-        else if (/\p{L}[-‐]$/u.test((lines[i - 1].text || '').trim())) out += isSmall(firstLetter(t)) ? t : `-${t}`;
+        else if (isBroken((lines[i - 1].text || '').trim())) out += isSmall(firstLetter(t)) ? t : `-${t}`;
         else out += ` ${t}`;
     });
     return out;
