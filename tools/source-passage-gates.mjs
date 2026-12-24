@@ -71,7 +71,7 @@ check('...as the closest one, not as the words: another word may say something e
 check('...while short words and a sign at the end are the words', !isClose('Leave it for 10 minutes. Rest.', '10 minutes') && at('Leave it for 10 minutes. Rest.', { quote: '10 minutes' }) === 'Leave it for 10 minutes.' && !isClose('The course teaches C++. Rest.', 'The course teaches C++'));
 for (const [text, quote] of [['The plant made 1,000 units a day.', 'The plant made 1000 units a day'], ['It is a 2 \u00D7 3 factorial design.', 'a 2 x 3 factorial design'], ['Take [metformin](https://a.org/m) with a meal.', 'Take metformin with a meal'], ['It teaches **C++** well.', 'It teaches C++ well']])
     check(`the same words set another way are the words: ${text}`, locateSupport(`${text} Rest.`, { quote }) && !isClose(`${text} Rest.`, quote));
-for (const [text, quote] of [['In 2 cases the dose is 2.5 mg.', 'the dose is 2'], ['It costs 1,000 euros for 1 year.', 'costs 1'], ['The course teaches C++.', 'The course teaches C+']])
+for (const [text, quote] of [['In 2 cases the dose is 2.5 mg.', 'the dose is 2'], ['It costs 1,000 euros for 1 year.', 'costs 1'], ['Of 10 plates each held 10\u00B2 cells.', 'each held 10 cells'], ['The course teaches C++.', 'The course teaches C+']])
     check(`part of a number or a sign is not the words: ${quote}`, locateSupport(`${text} Rest.`, { quote })?.close !== undefined || locateSupport(`${text} Rest.`, { quote }) === null);
 // Each of these once opened the wrong words as the right ones.
 for (const [name, text, quote] of [
@@ -160,6 +160,7 @@ check('the right words under the wrong number name the source they stand in',
     wrong.citations[0]?.doc === label.uuid && wrong.text.endsWith('Sources: Metformin label'), JSON.stringify(wrong));
 const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]]', [itemOf(pdf)]).citations[0];
 check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
+const docText = (d) => db.prepare('SELECT content FROM documents WHERE id = ?').get(d.id).content;
 {
     const ward = addDoc('Kidneys', 'Read this first.\n\nThe tablet is unsafe in severe kidney disease. Ask first.\n\nThe end.'), item = [itemOf(ward)];
     const [near] = cite('It is safe then. [[src:1 "The tablet is safe in severe kidney disease"]]', item).citations;
@@ -173,6 +174,13 @@ check('the place kept is where the words stand in the document', PDF.slice(kept.
     const twice = 'Do not take the tablet with grapefruit juice.\n\nTake the tablet with grapefruit juice.', juice = addDoc('Juice', twice);
     const [second] = cite('Take it so. [[src:1 "Take each tablet with grapefruit juice"]]', [{ ...itemOf(juice), content: `[Page 1]\n${twice}`, from: 0, to: twice.length }]).citations;
     check('...and it is the sentence that was read, not the same words in another', second.from === twice.lastIndexOf('Take'), JSON.stringify(second));
+    const pages = Array.from({ length: 12 }, (_, i) => (i < 11 ? `Page text number ${i + 1} is here.` : twice));
+    const paged = addDoc('Pages', pages.map((t, i) => `${t}\n-- ${i + 1} of 12 --`).join('\n')), pagedText = docText(paged);
+    const [far] = cite('Take it so. [[src:1 "Take each tablet with grapefruit juice"]]', [{ ...itemOf(paged), content: pages.map((t, i) => `[Page ${i + 1}]\n${t}`).join('\n\n'), from: 0, to: pagedText.length }]).citations;
+    check('...also many pages on', far.from === pagedText.lastIndexOf('Take'), JSON.stringify(far));
+    const lines = addDoc('Lines', `${long} Rest.`), [wrap] = cite('It is given. [[src:1 "when the estimated filtration rate is very low this medicine must be given"]]', [itemOf(lines)]).citations;
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`${long.replace('must not', 'must\nnot')} Rest.`, lines.id);
+    check('...and other line breaks are no change', openPassage(wrap).status === 'part' && openPassage(wrap).start === 0, JSON.stringify(openPassage(wrap)));
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text by now.', ward.id);
     check('...and a file without it by now has changed', openPassage(near).status === 'changed');
     const [page] = citationsFor([{ n: 1, entry: 0, near: 'then', sentence: 'It is safe then.', quote: 'The tablet is safe in severe kidney disease' }], [{ url: 'https://a.org/p', content: 'The tablet is unsafe in severe kidney disease. Ask first.' }]);

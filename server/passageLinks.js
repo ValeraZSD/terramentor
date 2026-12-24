@@ -70,6 +70,21 @@ function beginsAs(read, now) {
     return here.includes(own) || findQuote(now.slice(0, BEGINS * 4), own, null, { whole: true }) ? here : own;
 }
 
+/**
+ * Where `words`, read at `at` in `read`, stand in `now`: the same copy of them,
+ * counted, because page lines the two write differently shift every place after them.
+ */
+function sameCopy(read, at, words, now) {
+    const next = (text, from) => { const p = findQuote(text.slice(from), words, null, { whole: true }); return p && { start: from + p.start, end: from + p.end }; };
+    let found = next(now, 0);
+    for (let p = next(read, 0); found && p && p.start < at; p = next(read, p.end)) {
+        const after = next(now, found.end);
+        if (!after) break;
+        found = after;
+    }
+    return found;
+}
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
     const kept = placeIn(mark, item);
@@ -98,7 +113,7 @@ function placeIn(mark, item) {
     if (support.close) out.close = true;
     const at = from + support.start;
     if (content.startsWith(words, at)) return { ...out, from: at, to: at + words.length, text: words };
-    const found = findQuote(content.slice(from, to), words, support.start, { whole: true });
+    const found = sameCopy(read, support.start, words, content.slice(from, to));
     // Kept as they were read, so opening them says the document has changed.
     if (!found) return { ...out, text: words };
     // The words as they were handed over and no more: what the document says
@@ -206,6 +221,12 @@ function nearestStart(content, begins, from) {
     return after === -1 || (before !== -1 && from - before < after - from) ? before : after;
 }
 
+/** Where a part that begins so stands now: also laid out with other line breaks, or -1. */
+function partStart(content, begins, from) {
+    const at = nearestStart(content, begins, from);
+    return at !== -1 ? at : standing(content, { from, text: begins })?.start ?? -1;
+}
+
 /**
  * The document a kept citation points at, open at its words.
  *
@@ -220,7 +241,7 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
     const content = String(doc.content ?? '');
     const place = text ? standing(content, { from, text }) : null;
     // A part that moved opens where it stands now; one that is gone is not guessed at.
-    const part = text || !begins ? from : nearestStart(content, begins, from);
+    const part = text || !begins ? from : partStart(content, begins, from);
     const status = place ? 'found' : text || part === -1 ? 'changed' : 'part';
     const start = place?.start ?? Math.min(Math.max(0, part === -1 ? from : part), content.length);
     const spans = pageSpans(content);

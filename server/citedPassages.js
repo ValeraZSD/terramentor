@@ -358,8 +358,8 @@ function grown(text, span) {
 /** Does a sentence say a quote word for word that `findQuote` does not look for: one too short ("10 minutes"), or one that ends in a sign ("C++")? */
 function says(sentence, quote) {
     if (findQuote(sentence, quote, null, { whole: true })) return true;
-    // The same words however they are set: a link, bold, a raised footnote number, curly quotes, 1,000 for 1000, \u00D7 for x.
-    const flat = (s) => s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*|[\u00B9\u00B2\u00B3\u2070-\u2079]+/g, '').normalize('NFKC')
+    // The same words however they are set: a link, bold, curly quotes, 1,000 for 1000, \u00D7 for x.
+    const flat = (s) => s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*/g, '').normalize('NFKC')
         .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u00D7/g, 'x').replace(/(?<=\d)[, ](?=\d{3}(?!\d))/g, '')
         .replace(/\s+/g, ' ').trim().toLowerCase();
     const there = flat(sentence), wanted = flat(quote);
