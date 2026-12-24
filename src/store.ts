@@ -1337,7 +1337,6 @@ interface AppState {
      */
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
     /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
-    /** A card of the topic on the page answered Again (`missed`), or that answer taken back: the page's end offers these once more. */
     dropRequeuedFeedCards: (key: string) => void;
     /** The card `key` was rated, under that name: the header counts it before the server does. */
     feedCardRated: (key: string, name: string, rating: ReviewRating) => void;

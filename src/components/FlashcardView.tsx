@@ -32,9 +32,11 @@ interface Props {
     /** `seen`: the cards this run rated, took back or edited, as it leaves them. */
     onClose: (seen: Record<number, Flashcard>) => void;
     onDelete: (id: number) => void;
+    /** The same as `seen`, as it changes: for a caller that can close the run itself. */
+    onSeen?: (seen: Record<number, Flashcard>) => void;
 }
 
-export default function FlashcardView({ flashcards: given, onClose: close, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose: close, onDelete, onSeen }: Props) {
     // The run's cards, fixed as it opens: the queue counts by position, and the
     // caller takes a deleted card out of its own list, which would move every
     // card after it up one and skip the next.
@@ -81,6 +83,8 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     const [listing, setListing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
     const onClose = () => close(edits);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- told of the cards, not of a new callback
+    useEffect(() => { onSeen?.(edits); }, [edits]);
     const stored = flashcards[queue.index];
     // A card edited in this session is shown as edited without a reload —
     // `flashcards` is owned by the caller and only refetched when the session
