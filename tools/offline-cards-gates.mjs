@@ -15,9 +15,12 @@
  * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
 import {
-    finish, check, json, gone, diskOf, page, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD,
+    finish, check, json, gone, diskOf, page, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD,
     CONSUME, STATS, feedCard
 } from './lib/answerPage.mjs';
+
+/** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
+export const SOURCES = ['src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/offline/answerSender.ts'];
 
 // Our own words for the states.
 const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. they're sent once your computer is on and this page is open/i;
