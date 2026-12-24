@@ -26,7 +26,7 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 
 const require = createRequire(import.meta.url);
@@ -62,8 +62,13 @@ const stubs = {
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });
         export const initReactI18next = { type: '3rdParty', init() { } };`,
     // noteAnswerSaved as the real store has it: bump the topic's count, tell
-    // every subscriber (the card re-reads on the bump).
+    // every subscriber (the card re-reads on the bump), and its call for a
+    // drill the server has.
     'store': `import { useSyncExternalStore } from 'react';
+        import { onAnswerSettled } from './src/offline/answerSender';
+        onAnswerSettled(({ answer, outcome }) => {
+            if (outcome === 'recorded' && answer.kind === 'drill') useStore.getState().noteAnswerSaved(Number(answer.path.split('/')[2]));
+        });
         const g = globalThis;
         g.__st = { state: { feedSavedByNode: {}, masteryGate: { isOpen: false, nodeId: null }, addToast() { }, setEndCardFilled() { }, openMasteryGate() { }, skipNode: async () => true,
             noteAnswerSaved(id) {
@@ -315,7 +320,8 @@ if (CheckpointCard && DrillModal) {
         practiceRight: 4, practiceTotal: 4, practiceLifted: true, eligible: false, borrowedEstimate: false, borrowedFrom: null, gateMode: 'enforced' };
     globalThis.__api = {
         getCheckpointFacts: (id) => { asked.push(id); return Promise.resolve(afterDrill); },
-        recordDrillResult: () => new Promise(r => { saveDrill = r; }),
+        // The server's word that it has the round comes with its reply.
+        sendAnswer: (_answer, _name, said) => new Promise(r => { saveDrill = (reply) => { said('recorded'); r(reply); }; }),
     };
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -330,6 +336,8 @@ if (CheckpointCard && DrillModal) {
     await act(async () => { saveDrill?.({ mastery_score: 0.99 }); });
     await settle();
     ok('…once written, the card asks for its facts again', asked.includes(64), `${asked.length} request(s)`);
+    const onSettled = readFileSync(join(root, 'src', 'store.ts'), 'utf8').match(/onAnswerSettled\(([\s\S]*?)\n\}\);/)?.[1] ?? '';
+    ok('…which the store asks for when the server has the drill', /outcome === 'recorded'[\s\S]*?answer\.kind === 'drill'\) \{\s*useStore\.getState\(\)\.noteAnswerSaved\(/.test(onSettled), onSettled.slice(0, 200));
     ok('…and says what the practice says', said(host) === 'Your cards and drills are going well: pass the mastery check to prove you know this topic.', host.textContent.slice(0, 200));
     await act(() => r.unmount());
     host.remove();

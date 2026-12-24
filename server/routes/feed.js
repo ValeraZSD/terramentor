@@ -72,7 +72,7 @@ app.get('/api/feed', (req, res) => {
         // `lessonWrites`; the next part of a course whose lessons ran out as
         // `courseNext`. ?updates=1 asks for new teaching only (composeFeed's
         // `updates`).
-        const { items, exhausted, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity } = composeFeed({
+        const { items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext, capacity } = composeFeed({
             limit, excludeKeys, gate, nodeId: scopedNode, projectId: scopedProject,
             lessonWrite: scopedNode ? feedGen.lessonWriteState(scopedNode) : null,
             lessonWriteOf: scopedNode ? null : feedGen.streamLessonWriter(),
@@ -84,7 +84,7 @@ app.get('/api/feed', (req, res) => {
         });
         const header = buildFeedHeader({ capacity });
         res.json({
-            date: header.date, header, items, exhausted, transfers, placements, lessonWrite, lessonWrites, courseNext,
+            date: header.date, header, items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext,
             nodeId: scopedNode, projectId: scopedProject,
         });
         // Tops up the teaching buffer without blocking the response; a course
