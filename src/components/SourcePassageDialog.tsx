@@ -32,7 +32,7 @@ const Runs = ({ runs, filled = false }: { runs: PassageRun[]; filled?: boolean }
         : <span key={i}>{r.text}</span>))}</>
 );
 
-/** A table of the source. `lined`: the rows of the part an answer was given have the line beside them, not a mark. */
+/** A table of the source. `lined`: the rows of the part an answer was given have the line beside them and a light tint, not a mark. */
 function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; head: boolean; width: number; lined: boolean }) {
     const inPartAt = lined ? rows.findIndex(cells => cells.some(runs => runs.some(r => r.marked))) : -1;
     // Opened at its headings where they are near the part: a value means little without them.
@@ -45,7 +45,7 @@ function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; he
         const said = cells.filter(runs => runs.length);
         const whole = !lined && said.length > 0 && said.every(runs => runs.every(r => r.marked));
         return (
-            <tr key={i} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
+            <tr key={i} className={inPart ? 'bg-accent/10' : undefined} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
                 {cells.map((runs, k) => (
                     <Cell key={k} colSpan={k === cells.length - 1 && cells.length < width ? width - k : undefined} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
                         'break-words px-2 py-2 text-start sm:px-3 align-top',
