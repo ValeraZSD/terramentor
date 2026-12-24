@@ -11,7 +11,7 @@ import {
 } from './globeFlight';
 import { spring } from './cameraSpring';
 import {
-    createLabeller, VISIBLE_ALPHA, labelPx, labelScale, refreshRootFontScale, labelOrder,
+    createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
     type LabelClaim, type Box,
 } from './mapLabels';
@@ -301,8 +301,9 @@ const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
  *  one at the edge of having room does not blink. */
 const NAME_ROOM_IN = 1;
-/** A name this faint is as good as gone: the other kind may start to come in. */
-const NAME_GONE = 0.08;
+/** Names this faint make way: the other kind starts to come in, so the map is
+ *  never long without a name one can read. */
+const NAME_GONE = 0.25;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
@@ -489,7 +490,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const nameFrame = useRef(0);
     /** The camera the last frame was drawn from, and when it last changed. */
     const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN, at: 0 });
-    useEffect(() => () => window.clearTimeout(settleTimer.current), []);
+    useEffect(() => () => { window.clearTimeout(settleTimer.current); clearStamps(); }, []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
     /** Topics whose name stands under its circle, because above had no room. */
@@ -1613,6 +1614,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         cityNamesInRef.current = cityNamesIn;
         // One kind goes before the other comes: nothing of theirs overlaps.
         const countriesStillNamed = [...countryNamesRef.current.values()].some(n => n.at > NAME_GONE && n.frame === nameFrame.current);
+        // A rebuilt atlas numbers its countries afresh: the old numbers go.
+        for (const id of arrivingRef.current.keys()) if (!byRegion.has(id)) arrivingRef.current.delete(id);
+        let citiesStillNamed = false;
         for (const { region: { id }, roomAngle } of all) {
             if (tracedIn && !tracedIn.has(id)) { arrivingRef.current.delete(id); continue; }
             // A country without cities still opens: its circles and names say
@@ -1635,6 +1639,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const circles = arrive(was?.circles.at, was?.circles.on ?? false, o.circles, step);
             const names = arrive(was?.names.at, was?.names.on ?? false, cityNamesIn && !countriesStillNamed ? o.names : 0, step);
             arrivingRef.current.set(id, { circles, names });
+            if (names.at > NAME_GONE) citiesStillNamed = true;
             if (circles.at !== +circles.on || names.at !== +names.on) arriving = true;
             const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at, names: names.at };
             if (open.borders <= 0.01 && open.circles <= 0.01) continue;
@@ -2165,7 +2170,6 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the cities carry names of their own the countries' are gone, all of
         // them at one zoom, whatever part of the map is in view.
         let waiting = false, nameSoon = false, nameFading = cityNamesIn && countriesStillNamed;
-        const citiesStillNamed = [...arrivingRef.current.values()].some(c => c.names.at > NAME_GONE);
         const settled = settledRef.current;
         settledRef.current = false;
         nameFrame.current++;
@@ -2187,6 +2191,15 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const firstNames = !countryNames.size && !namesHeldRef.current;
         if (holding) { namesHeldRef.current ||= now; nameSoon = true; }
         const comingIn: Box[] = [];
+        // What was searched for, and where the picked course went: a country's name
+        // over one of those would hide the very thing being looked for.
+        const lookedFor: { x: number; y: number }[] = [];
+        const walked = tracing ? new Set(tracing.journey) : null;
+        if (matched || walked) for (const { p } of visible) for (const t of p.topics) {
+            if (!matched?.has(t.topic.id) && !walked?.has(t.topic.id)) continue;
+            const v = turn(t.u);
+            if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
+        }
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
@@ -2231,12 +2244,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const box = labeller.nameBox(name.spot.layout, x, y, size);
             const more = name.on ? 0 : NAME_ROOM_IN;
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
-            const fits = !cityNamesIn && !citiesStillNamed && facing > NAME_LIMB[name.on ? 0 : 1]
+            const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free(roomy)
+                && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
                 && (name.on || !comingIn.some(b => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0));
             name.room = fits ? name.room || now : 0;
-            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || now - name.room >= NAME_WAIT * 1000) ? 1 : 0, step);
+            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
             if (name.at !== +name.on) nameFading = true;
             if (fits && !name.on) nameSoon = true;

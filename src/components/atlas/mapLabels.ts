@@ -219,6 +219,8 @@ const layoutsOf = new Map<string, readonly NameLayout[]>();
  * picture goes exactly where it is put.
  */
 const stamps = new Map<string, { canvas: OffscreenCanvas; w: number; h: number }>();
+/** With the map gone its pictures are only memory. */
+export const clearStamps = () => stamps.clear();
 const STAMPS_MAX = 256;
 /** Room round the letters for their halo, px. */
 const STAMP_EDGE = 4;

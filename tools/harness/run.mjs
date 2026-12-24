@@ -708,6 +708,7 @@ console.log('\n--- search lights up the map ---');
     // pointing at it has to answer with the topic, not the country round it.
     const found = searched.arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
     const said = found.map(a => { pointer('pointermove', a.x, a.y); flush(2); return card(); });
+    check('…and none of them is under a country\'s name', new Set(found.map(a => `${a.x | 0} ${a.y | 0}`)).size >= matchIds.size, `${found.length} for ${matchIds.size} found circles are seen`);
     check('zoomed out, a topic the search found answers a hover itself', said.length > 0 && said.every(k => k === 'topic'),
         `${said.length} found circles say ${said.join(', ')}`);
     pointer('pointermove', 3, 3);
@@ -717,7 +718,7 @@ console.log('\n--- search lights up the map ---');
     renderWith({ matches: null });
     const calm = sizes(home());
     const shrunk = [...sizes(searched)].filter(([name, size]) => calm.has(name) && calm.get(name) !== size);
-    check('…and the names of the countries it found nothing in keep their size', calm.size > 2 && shrunk.length === 0,
+    check('…and the names of the countries it found nothing in keep their size', calm.size > 3 && shrunk.length === 0,
         `${shrunk.length} of ${calm.size}: ${shrunk.slice(0, 4).map(([n, s]) => `${n} ${calm.get(n)} to ${s}`).join(', ')}`);
 }
 
@@ -829,7 +830,19 @@ console.log('\n--- a fresh copy of the atlas leaves the camera where the reader 
     }
     performance.now = clock;
     check('…nor takes a country\'s name off the map or moves it', stood.size > 2 && !gone.length, `${stood.size} names; ${gone.slice(0, 4).join(', ')}`);
-    const after = sheet.ref.current.camera();
+    // A rebuild numbers the regions afresh, on a map that is close in at the time.
+    const kept3 = sheet.ref.current.camera();
+    const near = (by) => { const e = new window.Event('wheel', { bubbles: true, cancelable: true }); Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 }); globalThis.__act(() => c3.dispatchEvent(e)); };
+    const rest3 = async () => { for (let i = 0; i < 4; i++) { flush(60); await new Promise(r => setTimeout(r, 260)); } flush(60); reset(); press('pointermove', 5 + Math.random(), 5); flush(1); return snapshot(); };
+    near(6);
+    const closeIn = (await rest3()).texts.filter(isTopicName).length;
+    const renumbered = atlas.regions.map(r => ({ ...r, id: r.id + 5000, topics: r.topics.map(t => ({ ...t, ...('regionId' in t ? { regionId: r.id + 5000 } : {}) })) }));
+    globalThis.__act(() => sheet.root.render(globalThis.__element({ ...sheetProps, ref: sheet.ref, regions: renumbered })));
+    flush(10);
+    near(1 / 6);
+    const farOut = (await rest3()).texts.filter(t => t.weight >= 700).length;
+    check('a rebuild that numbers the regions afresh keeps the countries\' names', closeIn > 0 && farOut > 2, `${closeIn} topics named close in, ${farOut} countries far out`);
+    const after = kept3;
     check('a new copy of the same atlas does not send a dragged camera home',
         Math.abs(after.yaw - dragged.yaw) < 1e-6 && Math.abs(after.pitch - dragged.pitch) < 1e-6,
         `yaw ${dragged.yaw.toFixed(3)} → ${after.yaw.toFixed(3)}, pitch ${dragged.pitch.toFixed(3)} → ${after.pitch.toFixed(3)}`);
@@ -880,7 +893,7 @@ const endsOnDots = (snap) => {
         .filter(s => !s.pts.slice(1).some(p => p.move))
         .flatMap(s => [s.pts[0], s.pts.at(-1)])
         .filter(p => inFrame(p));
-    return { seen: ends.length, bare: ends.filter(p => !onDot(p) && !underName(snap, p)).length };
+    return { seen: ends.length, bare: ends.filter(p => !onDot(p)).length };
 };
 const frameCourse = () => {
     globalThis.__act(() => handle.ref.current.frameOnCourse(trace));
@@ -902,13 +915,13 @@ check('framing the course puts every step of the route on screen',
 {
     const { seen, bare } = endsOnDots(framed);
     check('every leg runs from one marked topic to the next', seen > 0 && bare === 0,
-        `${bare} of ${seen} leg ends on screen with neither a dot nor a name over them`);
+        `${bare} of ${seen} leg ends on screen are away from a dot`);
     // A picked course's countries are open from any distance, so each stop is
     // the topic's own circle, and one the walk has been to is a full one.
     const stops = inkOf(framed).flatMap(s => [s.pts[0], s.pts.at(-1)]);
     const full = stops.filter(p => fullAt(framed, p)), unmarked = stops.filter(p => !fullAt(framed, p) && !underName(framed, p));
     check('…and each stop on it is a full circle, however far out the course is framed',
-        full.length >= stops.length / 2 && unmarked.length === 0,
+        full.length === stops.length && unmarked.length === 0,
         `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
 }
 {
@@ -1867,6 +1880,8 @@ console.log('\n--- the planet draws what shows ---');
     };
     const homes = [];
     for (const to of [4, 5, 6, 7]) homes.push(...crossed(await rested(k0 * to)));
+    // A third, not a quarter: with the country's name gone, the topics it used to
+    // keep silent are named too, long ones in small places among them.
     const over = homes.filter(t => t.cuts);
     check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length <= homes.length / 3,
         `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
@@ -2093,7 +2108,7 @@ for (const flat of [false, true]) {
             // The map's own timers run on the real clock.
             if (!rafQueue.length) await new Promise(r => setTimeout(r, 70));
             reset(); flush(1);
-            const a = bold().filter(t => t.a > 0.08).length, b = light().filter(t => t.a > 0.08).length;
+            const a = bold().filter(t => t.a > 0.35).length, b = light().filter(t => t.a > 0.35).length;
             if (a && b) swaps.push(`${by > 1 ? 'in' : 'out'} ${f}: ${a} and ${b}`);
             if (a || b) ends[by > 1 ? 0 : 1] = { bold: a, light: b, least: Math.min(...[...bold(), ...light()].map(t => t.a)) };
         }
