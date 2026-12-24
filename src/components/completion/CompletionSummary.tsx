@@ -265,7 +265,7 @@ export default function CompletionSummary() {
                     <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(max-width:499px)]:mt-10 [@media(max-height:480px)_and_(min-width:500px)]:mt-0">
                         {eyebrow}
                     </p>
-                    <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white">
+                    <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white [@media(max-height:480px)_and_(min-width:500px)]:px-20">
                         {project.name}
                     </h2>
                     {finishedOn && (
@@ -326,7 +326,7 @@ export default function CompletionSummary() {
                         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{story}</p>
                     )}
                     {footnote && (
-                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(min-width:500px)]:order-1">{footnote}</p>
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{footnote}</p>
                     )}
                     </div>
                 </ScrollShade>
