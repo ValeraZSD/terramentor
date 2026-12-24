@@ -35,11 +35,13 @@ export function ownShapes(card, covers) {
 }
 
 /**
- * Put one drawing on every card of the set. The order and what is no card's own
+ * Put one drawing on every card of the set, without the parts whose cards were
+ * deleted. The order and what is no card's own
  * (the mode, a cover that never had a card) are the lowest number's among the
  * cards not in `last`. Worked out from the cards' contents alone, so two devices
  * with the same cards write the same drawing and have nothing more to tell each
- * other. Returns how many cards changed.
+ * other. Returns how many cards changed, or null when the parts are together more
+ * than a picture can have: each card then keeps the drawing it has, whole.
  */
 export function settleCoverSet(set, projectId, { last = [] } = {}) {
     const cards = [];
@@ -48,7 +50,7 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
         if (covers) cards.push({ card, covers, late: last.includes(card.id) });
     }
     cards.sort((a, b) => a.late - b.late || a.covers.ask - b.covers.ask || (a.card.uuid < b.card.uuid ? -1 : 1));
-    if (cards.length < 2 || cards[0].late) return 0;
+    if (!cards.length || cards[0].late) return 0;
     const own = new Map();
     for (const { card, covers } of cards) if (!own.has(covers.ask)) own.set(covers.ask, ownShapes(card, covers));
     const known = new Set(numbersOf(set, projectId));
@@ -61,7 +63,7 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
     for (const n of own.keys()) place(n);
     const kept = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
     // Past the limit the last ones would be cut off, and with them what a card asks.
-    if (kept.length > MAX_COVERS) return 0;
+    if (kept.length > MAX_COVERS) return null;
     let changed = 0;
     db.transaction(() => {
         for (const { card, covers } of cards) {
@@ -72,13 +74,15 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
     return changed;
 }
 
-/** Every picture whose cards hold drawings that differ: in one course, or in the library after a sync brought rows. */
+/** Every picture whose cards hold drawings that differ, or may still hold a deleted part: in one course, or in the library after a sync brought rows. */
 export function settleCoverSets(projectId = null) {
     let changed = 0;
     for (const r of stmt(`SELECT f.cover_set AS cover_set, n.project_id AS project_id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE f.cover_set IS NOT NULL AND (? IS NULL OR n.project_id = ?)
-        GROUP BY f.cover_set, n.project_id HAVING COUNT(DISTINCT CASE WHEN json_valid(f.covers) THEN json_remove(f.covers, '$.ask') END) > 1`).all(projectId, projectId)) {
-        changed += settleCoverSet(r.cover_set, r.project_id);
+        GROUP BY f.cover_set, n.project_id HAVING COUNT(DISTINCT CASE WHEN json_valid(f.covers) THEN json_remove(f.covers, '$.ask') END) > 1
+            OR EXISTS (SELECT 1 FROM flashcards d /* with deleted */ JOIN nodes m /* with deleted */ ON m.id = d.node_id
+                WHERE d.cover_set = f.cover_set AND m.project_id = n.project_id AND d.deleted_at IS NOT NULL)`).all(projectId, projectId)) {
+        changed += settleCoverSet(r.cover_set, r.project_id) ?? 0;
     }
     return changed;
 }

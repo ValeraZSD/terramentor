@@ -66,6 +66,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [queue, setQueue] = useState<FoundPicture[]>([]);
     const [at, setAt] = useState(0);
     const [openError, setOpenError] = useState<unknown>(null);
+    /** Counts "Try again" on a found picture that did not open. */
+    const [tries, setTries] = useState(0);
     const [shapes, setShapes] = useState<Cover[]>([]);
     const [chosen, setChosen] = useState<number | null>(null);
     const [heading, setHeading] = useState('');
@@ -102,19 +104,16 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     const found = queue[at];
     const more = at + 1 < queue.length;
-    const open = useCallback(async (which: FoundPicture, still: () => boolean) => {
-        setOpenError(null);
-        try {
-            const ready = await openFound(which);
-            if (still()) setPicture(ready); else URL.revokeObjectURL(ready.src);
-        } catch (e) { if (still()) setOpenError(e); }
-    }, []);
     useEffect(() => {
         if (!found) return;
         let here = true;
-        void open(found, () => here);
+        setOpenError(null);
+        void openFound(found).then(
+            ready => { if (here) setPicture(ready); else URL.revokeObjectURL(ready.src); },
+            e => { if (here) setOpenError(e); },
+        );
         return () => { here = false; };
-    }, [found, open]);
+    }, [found, tries]);
 
     const parts = useMemo(() => coverParts(shapes), [shapes]);
     const change = useMemo(() => cardChange(shapes, set), [set, shapes]);
@@ -208,10 +207,11 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     };
     const stretched = (i: number) => {
         const joined = shapes[i] && takeIn(shapes, shapes[i].at, i, saved);
-        if (!joined) return;
+        if (!joined) return null;
         remembered(joined.shapes[joined.place].n);
         setShapes(joined.shapes);
         setChosen(joined.place);
+        return joined.place;
     };
     const removePart = (n: number) => {
         remember();
@@ -266,10 +266,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
             const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, { ...data, attempt: attempt.current });
             const ids = new Set(now.cards.map(c => c.id));
-            // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
-            const cards = await api.getFlashcards(now.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);
             const gone = set ? set.cards.filter(c => !ids.has(c.id)).map(c => c.id) : [];
-            onSaved(cards);
+            onSaved(now.rows);
             if (gone.length) onDeleted?.(gone);
             addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
             if (found) setSearch(was => ({ ...was, pictures: was.pictures.map(p => (p.id === found.id ? { ...p, used: true } : p)) }));
@@ -373,7 +371,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                         ) : !shown && found ? (
                             openError ? (
                                 <>
-                                    <div className="min-h-0 flex-1 p-6"><LoadFailed compact title={t("Couldn't load this picture")} waiting={t("Waiting for this picture")} error={openError} onRetry={() => void open(found, () => true)} /></div>
+                                    <div className="min-h-0 flex-1 p-6"><LoadFailed compact title={t("Couldn't load this picture")} waiting={t("Waiting for this picture")} error={openError} onRetry={() => setTries(n => n + 1)} /></div>
                                     {more && <DialogFooter inset="px-6" className="max-sm:!px-4"><Button onClick={() => void skip()}>{t("Skip")}</Button></DialogFooter>}
                                 </>
                             ) : <p role="status" className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body text-secondary"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />{t("Opening the picture…")}</p>

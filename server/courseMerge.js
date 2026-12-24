@@ -185,6 +185,11 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         }
     }
 
+    // A covered card asks with its picture. A plain JSON file brings none, so a card
+    // that has no picture here yet waits, base and all, for a file that brings it.
+    const noPicture = (u, l) => u.kind === 'card' && !!u.fields.covers && u.fields.media === undefined
+        && !l?.fields.covers && !l?.fields.media?.front?.some(m => m.kind === 'image');
+
     const ops = [];
     const conflicts = [];
     const newBase = [];
@@ -210,6 +215,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     for (const u of ups) {
         const l = matched.get(u.ref);
         if (!l) continue;
+        if (noPicture(u, l)) { finalParent.set(l, l.parentUuid ?? null); continue; }
         const b = baseEntities.get(key(u.kind, l.uuid));
         const take = {};
         const baseFields = {};
@@ -279,6 +285,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         // Anything whose topic could not be matched has nowhere to go, and that
         // holds down the whole branch: inserting it at the top would be a guess.
         if (u.parentRef != null && parent === undefined) { ambiguous.add(u.ref); continue; }
+        if (noPicture(u)) continue;
         if (b) {
             // The learner deleted it. Unchanged in the file: it stays deleted.
             const changed = deletedChanged(u, b);

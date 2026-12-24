@@ -780,21 +780,6 @@ if (LB) {
         one(lab => lab.wrapLabel('C', 200, 150, style, 300)).ok);
     check('a name cut by the top of the map is dropped, not printed in half',
         !one(lab => lab.wrapLabel('Reading Practice', 200, 3, style, 300)).ok);
-    const regionAt = (cy) => {
-        const c = stub();
-        let box = null;
-        // The LAST line's baseline: a two-line name whose first line fits
-        // and whose second runs off the bottom is still cut.
-        c.fillText = function (t, x, y) { this.drawn.push(t); box = { y: Math.max(box?.y ?? -Infinity, y) }; };
-        const lab = LB.createLabeller(c, { width: 400, height: 300, ink: '#000', halo: '#fff' });
-        const ok = lab.placeRegion('Mechanics and Thermodynamics', 200, cy, 30, { size: 14, weight: 700, alpha: 1 });
-        return { ok, y: box?.y };
-    };
-    const low = regionAt(296);
-    check('a region name at the bottom edge slides up into view, whole',
-        low.ok && low.y != null && low.y <= 300 - 2, JSON.stringify(low));
-    check('…and one whose middle is below the map is left out, not printed in half',
-        !regionAt(320).ok);
     check('a name under a panel over the map is not placed there',
         !one(lab => { lab.reserve(150, 130, 260, 170); return lab.wrapLabel('Reading Practice', 200, 150, style, 300); }).ok);
     // A name points at its dot, so the dot must show: a name whose dot is

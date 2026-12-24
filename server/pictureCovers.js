@@ -178,9 +178,16 @@ export const coverNumbers = (shapes) => [...new Set(shapes.map(s => s.n))].sort(
 /** What the part under cover `n` is called: the first name among its shapes. */
 export const nameOfCover = (shapes, n) => shapes.find(s => s.n === n && s.name)?.name ?? '';
 
-/** A number for a cover drawn on the page, until it is saved. `used`: numbers of removed covers whose cards still exist. */
+/**
+ * A number for a cover drawn on the page, until it is saved. `used`: numbers of
+ * removed covers whose cards still exist. Past the highest number kept, the
+ * highest free one: a low one may be a deleted card's.
+ */
 export function nextCoverNumber(shapes, used = []) {
-    return Math.max(0, ...shapes.map(s => s.n), ...used) + 1;
+    const taken = new Set([...shapes.map(s => s.n), ...used]);
+    let n = Math.max(0, ...taken) + 1;
+    if (n > MAX_COVER_NUMBER) for (n = MAX_COVER_NUMBER; taken.has(n);) n--;
+    return n;
 }
 
 /**

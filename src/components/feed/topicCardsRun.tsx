@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
-import type { Flashcard, TopicCards } from '../../types';
+import { scopeKey, type Flashcard, type TopicCards } from '../../types';
 import { cardsAsRated, owed } from '../../offline/ratings';
 import { isReportedCard } from '../../utils/srs';
 import { lostWithServer } from '../../utils/serverReach';
@@ -27,11 +27,16 @@ export function useTopicCardsRun(cards: TopicCards | null): { offer: TopicCardsR
     const [run, setRun] = useState<Flashcard[] | null>(null);
     const [busy, setBusy] = useState(false);
     const start = async (nodeIds: number[], pick: (all: Flashcard[]) => Flashcard[]) => {
+        /** The page they were asked on: cards that come once the learner has gone on to another are not opened over that. */
+        const page = () => scopeKey(useStore.getState().feedScope);
+        const asked = page();
         setBusy(true);
         try {
-            const all = (await cardsAsRated(async () => (await Promise.all(nodeIds.map(api.getFlashcards))).flat())).filter(c => !isReportedCard(c));
+            const all = (await cardsAsRated(async () => (await Promise.all(nodeIds.map(api.getFlashcards))).flat()))
+                // As the offer counts them (`topicCardsLeft`, server/feed.js): a topic photo's card is asked with its photo.
+                .filter(c => !isReportedCard(c) && !c.photo_uuid);
             const list = pick(all);
-            if (list.length) setRun(list);
+            if (list.length && page() === asked) setRun(list);
         } catch (e: any) {
             if (!(await lostWithServer(e))) addToast('error', t("Couldn't load these cards"), e?.message);
         } finally {

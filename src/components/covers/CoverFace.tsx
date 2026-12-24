@@ -139,8 +139,10 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const low = useMediaQuery('(max-height: 30rem) and (min-width: 40rem)') && !review && !inList && !failed;
     const steady = useSteadyPicture(face, img, noteRef, review && !failed, covers.w && covers.h ? covers.w / covers.h : 4 / 3, `${picture.hash}:${covers.ask}`);
     const beside = steady || low;
-    /** Both sides' words are laid out from the start, so turning the card moves nothing. */
+    /** Everything under the picture is laid out from the start too, where it moves the picture or the plate. */
     const held = review || low;
+    /** Both sides' words are, wherever the card turns: a name of more lines than the question would push the picture down. */
+    const heldWords = !inList;
     // The next card, and the same card asked again, start with every cover on.
     useEffect(() => { setLifted(new Set()); setFailed(false); }, [picture.hash, covers.ask, flipped]);
 
@@ -169,10 +171,10 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
             )}
             {/* The question and the answer lie in one place, as high as the higher of the two. */}
             <div className={cx('grid items-center [&>*]:[grid-area:1/1]', inList ? 'order-1' : 'justify-items-center', beside && 'row-start-3')}>
-                {(!flipped || held) && (
+                {(!flipped || heldWords) && (
                     <p lang={i18n.language} className={cx(line, 'text-strong', flipped && 'invisible')} aria-hidden={flipped || undefined} data-read-skip={flipped || undefined}>{question}</p>
                 )}
-                {(flipped || held) && (name.trim()
+                {(flipped || heldWords) && (name.trim()
                     ? <p dir={contentDirection(name)} className={cx(line, answer, !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
                     : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("The answer is on the picture")}</p>)}
             </div>
