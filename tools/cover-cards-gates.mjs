@@ -55,7 +55,7 @@ const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(`${B}database.js`);
 db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false'), ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 const { createApp } = await import(`${B}app.js`);
-const { ankiNumber, coversColumn, cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
+const { MAX_COVER_NUMBER, ankiNumber, coversColumn, cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
 
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -123,6 +123,7 @@ section('the shapes');
     ok('the fullest picture there can be still fits one synced text (200,000)', full.length === 200 && held.length < 200_000, held.length);
     same('…and read back it is the same picture', cleanCovers(full), full);
     ok('a new cover takes a number past every one used', nextCoverNumber([{ n: 1 }, { n: 4 }], [6]) === 7);
+    same('…and past the highest number kept, the highest free one', [nextCoverNumber([{ n: MAX_COVER_NUMBER }]), nextCoverNumber([{ n: 1 }, { n: MAX_COVER_NUMBER }], [MAX_COVER_NUMBER - 1])], [MAX_COVER_NUMBER - 1, MAX_COVER_NUMBER - 2]);
 }
 
 // ---------------------------------------------------------------------------
@@ -245,7 +246,6 @@ section('editing keeps the reviews');
     ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort((x, y) => x - y).join() === `1,2,3,${added}`; }), back);
 
     // Deleted, the heading changed meanwhile, and brought back.
-    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/ai/flashcards/${b.id}`);
     const renamed = (await call('GET', `/api/covered-pictures/${a.id}`)).body;
     await call('PUT', `/api/covered-pictures/${a.id}`, { ...renamed, heading: 'Heart, from the front' });
@@ -266,13 +266,15 @@ section('editing keeps the reviews');
     const again = await call('PUT', `/api/covered-pictures/${c.id}`, { ...without, shapes: [...without.shapes, { ...box(without.highest + 1, 0.16, 'ascending Aorta') }] });
     same('covered again by hand under its old name, it is the old card with its review, not a second one', [again.status, again.body?.added, again.body?.removed, live().filter(r => /aorta/i.test(r.back)).map(r => [r.id, r.review_count])], [200, 1, 0, [[a.id, 1]]]);
     ok('…and Recently deleted holds it no more', !(await call('GET', '/api/deleted')).body.items.some(i => i.table === 'flashcards' && i.id === a.id));
+    const nameless = await now();
+    await save(nameless, nameless.shapes.filter(s => s.n !== 1));
+    const bare = await call('PUT', `/api/covered-pictures/${c.id}`, { heading: nameless.heading, note: nameless.note, hide: nameless.hide, shapes: [...nameless.shapes.filter(s => s.n !== 1), { ...box(nameless.highest + 1, 0), at: nameless.shapes.find(s => s.n === 1).at }] });
+    same('…and covered again without a name it keeps the answer its card has', [bare.body?.added, live().find(r => r.id === a.id)?.back, bare.body?.shapes.find(s => s.n === 1)?.name], [1, 'ascending Aorta', 'ascending Aorta']);
     const swapped = await save(await now(), renumbered(await now(), s => ({ ...s, name: 'The aorta' })));
     same('a cover taken off and put back on the same place in one save keeps its card, whatever its name is now', [swapped.body?.added, swapped.body?.removed, live().find(r => r.id === a.id)?.back], [0, 0, 'The aorta']);
     const elsewhere = await save(await now(), renumbered(await now(), s => ({ ...s, at: [0.7, 0.8, 0.8, 0.9] })));
     same('…but one with that name on another part of the picture is a new card', [elsewhere.body?.added, elsewhere.body?.removed, live().some(r => r.id === a.id)], [1, 1, false]);
     const twin = live().find(r => r.back === 'The aorta').id;
-    // What is deleted at one moment comes back as one: this is a delete of its own.
-    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/ai/flashcards/${twin}`);
     await call('POST', `/api/deleted/flashcards/${a.id}/restore`);
 
@@ -326,9 +328,18 @@ section('two pages on one picture');
     const fresh = { attempt: 'c0'.repeat(16), hide: 'all', shapes: [box(1, 0.1, 'Bronchiole')] };
     const made = await send(other, fresh), again = await send(other, { ...fresh, shapes: [box(1, 0.1, 'Bronchiole'), box(2, 0.4, 'Alveolus')] });
     same('a new picture sent again is the same picture, as drawn now', [again.status, again.body?.set, again.body?.cards.map(c => c.name), again.body?.cards[0].id], [200, made.body.set, ['Bronchiole', 'Alveolus'], made.body.cards[0].id]);
+    const twice = await send(other, { ...fresh, shapes: [box(1, 0.1, 'Bronchiole'), box(2, 0.4, 'Alveolus'), box(3, 0.7, 'Pleura')] });
+    same('…each time it is', [twice.status, twice.body?.added, twice.body?.cards.map(c => c.name)], [200, 1, ['Bronchiole', 'Alveolus', 'Pleura']]);
+    // Another window edits it before the page asks once more.
+    const elsewhereNow = await open(made.body.cards[0].id);
+    await call('PUT', `/api/covered-pictures/${made.body.cards[0].id}`, { ...elsewhereNow, shapes: elsewhereNow.shapes.map(s => (s.n === 1 ? { ...s, name: 'Terminal bronchiole' } : s)) });
+    const stale = await send(other, { ...fresh, shapes: [box(1, 0.1, 'Bronchiole')] });
+    same('…but not over what another window changed since', [stale.status, typeof stale.body?.error, (await open(made.body.cards[0].id)).cards.map(c => c.name)], [409, 'string', ['Terminal bronchiole', 'Alveolus', 'Pleura']]);
+    const asItIs = await send(other, { ...fresh, shapes: (await open(made.body.cards[0].id)).shapes });
+    same('…while the drawing it has now is no clash', [asItIs.status, asItIs.body?.added], [200, 0]);
     await call('DELETE', `/api/covered-pictures/${made.body.cards[0].id}`);
     ok('…and once its cards are deleted, a set of its own', (await send(other, fresh)).body?.set !== made.body.set);
-    db.prepare("DELETE FROM flashcards WHERE back IN ('Bronchiole', 'Alveolus')").run();
+    db.prepare("DELETE FROM flashcards WHERE back IN ('Bronchiole', 'Terminal bronchiole', 'Alveolus', 'Pleura')").run();
 
     // Names and notes written on the cards and not on the drawing: an imported deck, a connected app, a version put back.
     const long = `The main airway ${'x'.repeat(150)}`;
@@ -456,6 +467,48 @@ section('a course file');
     applyCourseUpdate(freshId, plan(move));
     ok('covers the author moved move here, the picture stays', cardsOf(freshId).every(c => parseCovers(c.covers).shapes.filter(s => s.n === 1).every(s => s.at[0] === 0.01) && JSON.parse(c.media).front.length === 1), shape(cardsOf(freshId)));
 
+    // The author covers a card that had none, and uncovers one: the set goes with the drawing.
+    {
+        const again = await upload('/api/import/bundle', 'bundle', bundle, 'anatomy.zip');
+        const at = again.body?.projectId ?? again.body?.project?.id ?? again.body?.id;
+        const had = (await call('GET', `/api/export/${at}`)).body;
+        const [card, , loose] = cardsOf(at);
+        const known = one('SELECT hash, mime, kind, size, filename FROM media_files WHERE project_id = ?', at);
+        const pictures = new Map([[JSON.parse(card.media).front[0].name, known]]);
+        const run = (change, { withMedia, mediaByName = null }) => {
+            const e = structuredClone(had), cards = cardsIn(e.nodes);
+            change(uuid => cards.find(c => c.uuid === uuid), e);
+            const nodes = tree(e).nodes;
+            const p = planCourseUpdate({ upstream: readFileCourse(installed.project.fields, nodes, { withMedia }), local: readInstalledCourse(at), base: readBase(at) });
+            applyCourseUpdate(at, p, { mediaByName });
+            return p.summary;
+        };
+        const row = (id) => one('SELECT front, back, media, covers, cover_set FROM live_flashcards WHERE id = ?', id);
+        const plainId = one("SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE n.project_id = ? AND f.covers IS NULL", at).id;
+        const plainUuid = one('SELECT uuid FROM flashcards WHERE id = ?', plainId).uuid;
+        const covered = { set: card.cover_set, ...parseCovers(card.covers), ask: 1 };
+        const cover = (of) => { const c = of(plainUuid); Object.assign(c, { front: 'The heart', back: 'Covered now', covers: covered, media: { front: [{ name: [...pictures.keys()][0], kind: 'image' }], back: [] } }); };
+        const extra = (e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { uuid: '0d9f3a34-2f43-4d1c-8f0e-6a3f6b7a1c22', front: 'The heart', back: 'New part', covers: covered }]; };
+        const before = row(plainId);
+        same('a plain file that covers a card with no picture here leaves it as it is, and counts nothing done', [run((of, e) => { cover(of); extra(e); }, { withMedia: false }), row(plainId)].map(v => (v?.front === undefined ? [v.changed, v.added, v.nothing] : v)), [[0, 0, true], before]);
+        run(cover, { withMedia: true, mediaByName: new Map() });
+        same('…as does a full file whose picture is missing', row(plainId), before);
+        run(cover, { withMedia: true, mediaByName: pictures });
+        const after = row(plainId);
+        same('…and the full file covers it then: its picture as the question, its drawing and the picture\'s set', [after.back, JSON.parse(after.media ?? 'null')?.front?.map(m => [m.hash, m.prompt]), parseCovers(after.covers)?.ask, after.cover_set], ['Covered now', [[known.hash, true]], 1, card.cover_set]);
+        ok('…so the editor opens it', (await call('GET', `/api/covered-pictures/${plainId}`)).status === 200);
+        const { undoLastUpdate } = await import(`${B}courseUpdate.js`);
+        same('undone, the set goes with the covers', [undoLastUpdate(at).ok, row(plainId)], [true, before]);
+        // A file that names a new picture for a covered card and does not bring it.
+        const kept = row(card.id);
+        run((of) => { of(card.uuid).media = { front: [{ name: 'other.png', kind: 'image' }], back: [] }; }, { withMedia: true, mediaByName: new Map() });
+        same('a covered card never loses its picture to a file that does not bring the new one', row(card.id), kept);
+        run((of) => { of(card.uuid).media = null; }, { withMedia: true, mediaByName: new Map() });
+        same('…nor to one that names none', row(card.id), kept);
+        run((of) => { const c = of(loose.uuid); delete c.covers; c.front = 'Written now'; c.back = 'As text'; }, { withMedia: false });
+        same('a card the author uncovers leaves the picture\'s set', [row(loose.id).front, row(loose.id).covers, row(loose.id).cover_set], ['Written now', null, null]);
+    }
+
     // A part of the learner's and a part of the author's, each added since the last edition.
     const third = await upload('/api/import/bundle', 'bundle', bundle, 'anatomy.zip');
     const mine = third.body?.projectId ?? third.body?.project?.id ?? third.body?.id;
@@ -536,6 +589,37 @@ section('sync');
     const ends = [0, 1].map(turn => { apart(turn); const n = settleCoverSets(); return { n, rows: rows(), left: settleCoverSets() }; });
     ok('…and put together again when they part: each card covers every part', ends.every(e => e.n > 0 && e.rows.every(r => parseCovers(r.covers).shapes.length === tidy.length)), ends.map(e => e.n));
     ok('…with nothing left to change after it', ends.every(e => e.left === 0), ends.map(e => e.left));
+    // A card deleted elsewhere: the drawings still agree, and still cover its part.
+    const [gone, ...stay] = tidy;
+    const { softDelete, restore } = await import(`${B}softDelete.js`);
+    softDelete('flashcards', gone.id);
+    const partOfGone = parseCovers(gone.covers).ask;
+    ok('a part whose card was deleted goes from the drawings that still agree on it', settleCoverSets() === stay.length && rows().every(r => !parseCovers(r.covers).shapes.some(s => s.n === partOfGone)) && settleCoverSets() === 0, rows().map(r => parseCovers(r.covers).shapes.map(s => s.n)));
+    restore('flashcards', gone.id);
+    settleCoverSets();
+    const lone = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Kept'), box(2, 0.3, 'Dropped')] }, picture(820, 600))).body;
+    softDelete('flashcards', lone.cards[1].id);
+    settleCoverSets();
+    same('…also from the one card left of a picture', parseCovers(one('SELECT covers FROM flashcards WHERE id = ?', lone.cards[0].id).covers).shapes.map(s => s.name), ['Kept']);
+
+    // One removed on another computer while it was edited here, with no word on it.
+    const { restoreKept, restoreState } = await import(`${B}syncRestore.js`);
+    const { ensureKept } = await import(`${B}syncProtocol.js`);
+    const wordless = (await send(other, { hide: 'all', shapes: [box(1, 0.1)] }, picture(830, 600))).body.cards[0];
+    const line = encodeByKey(wireContext(db), 'flashcards', one('SELECT uuid FROM flashcards WHERE id = ?', wordless.id).uuid);
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(wordless.id);
+    const entry = { id: 1, tbl: 'flashcards', row_key: line.k, reason: 'gone', data: line.v };
+    same('a covered card without a word can be put back from sync\'s list', [restoreState(db, entry), restoreState(db, { ...entry, data: { ...line.v, covers: { ask: 4, shapes: [] } } })], ['ready', 'no_text']);
+    (await import(`${B}syncChanges.js`)).enableSync(db);
+    ensureKept(db);
+    const keptAt = new Date().toISOString();
+    const cols = db.prepare("SELECT name FROM pragma_table_info('sync_kept')").pluck().all();
+    const rowOfList = { tbl: 'flashcards', row_key: line.k, grp: 'row', reason: 'gone', kept_at: keptAt, data: JSON.stringify(line.v) };
+    const use = Object.keys(rowOfList).filter(c => cols.includes(c));
+    const listed = Number(db.prepare(`INSERT INTO sync_kept (${use.join(', ')}) VALUES (${use.map(() => '?').join(', ')})`).run(...use.map(c => rowOfList[c])).lastInsertRowid);
+    const put = restoreKept(db, listed, keptAt);
+    same('…and is the same card again, with its picture', [put.ok, count('SELECT cover_set FROM live_flashcards WHERE uuid = ?', line.k)], [true, line.v.cover_set]);
+
     ok('covers that are no drawing are refused at the door', readRow(ctx, { ...sent, v: { ...sent.v, covers: '[1]' } }).ok === false);
 }
 
@@ -573,10 +657,23 @@ section('deleting the whole picture');
     ok('parts removed together come back together, onto the drawing as it is now', pair.every(id => joined.cards.some(c => c.id === id))
         && drawings.every(d => JSON.stringify(d) === JSON.stringify(drawings[0]) && moved.every(m => d.some(s => s.n === m.n && s.at[3] === m.at[3]))), { pair, drawings });
 
+    // Deleted one after the other, faster than the clock can tell.
+    const { softDelete, restore } = await import(`${B}softDelete.js`);
+    const many = (await send(other, { hide: 'all', shapes: Array.from({ length: 40 }, (_, i) => box(i + 1, 0.02 + i * 0.02, `Part ${i}`)) }, picture(840, 600))).body;
+    for (const c of many.cards) softDelete('flashcards', c.id);
+    ok('cards deleted one by one are entries of their own, however fast', count('SELECT COUNT(DISTINCT deleted_at) FROM flashcards WHERE cover_set = ?', many.set) === 40 && restore('flashcards', many.cards[7].id).restored === 1);
+    // As many parts as a picture can have, drawn while one was deleted.
+    const crowd = Array.from({ length: 200 }, (_, i) => ({ n: 1000 + i, kind: 'box', at: [0.01 + (i % 20) * 0.04, 0.3 + Math.floor(i / 20) * 0.05, 0.03 + (i % 20) * 0.04, 0.33 + Math.floor(i / 20) * 0.05] }));
+    const packed = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Stays'), box(2, 0.3, 'Deleted')] }, picture(850, 600))).body;
+    await call('DELETE', `/api/ai/flashcards/${packed.cards[1].id}`);
+    const filled = await call('PUT', `/api/covered-pictures/${packed.cards[0].id}`, { hide: 'all', heading: '', note: '', shapes: [box(1, 0.1, 'Stays'), ...crowd.slice(1)] });
+    const drawingNow = one('SELECT covers FROM flashcards WHERE id = ?', packed.cards[0].id).covers;
+    const tooMany = await call('POST', `/api/deleted/flashcards/${packed.cards[1].id}/restore`);
+    same('a part the picture has no room for stays in Recently deleted, and a sentence says why', [filled.status, filled.body?.cards?.length, tooMany.status, /at most 200/.test(tooMany.body?.error), !!one('SELECT deleted_at FROM flashcards WHERE id = ?', packed.cards[1].id).deleted_at, one('SELECT covers FROM flashcards WHERE id = ?', packed.cards[0].id).covers === drawingNow], [200, 200, 409, true, true, true]);
+    db.prepare('DELETE FROM flashcards WHERE cover_set IN (?, ?)').run(many.set, packed.set);
+
     await edit([...moved, extra[0]]);
     same('a part removed alone goes by its own name', (await call('GET', '/api/deleted')).body.items.find(i => i.id === pair[1])?.title, 'Extra two');
-    // Parts deleted at one moment are one entry: a clock that has not moved since would make these one.
-    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/covered-pictures/${ids[0]}`);
     ok('removed for good as one', (await call('DELETE', `/api/deleted/flashcards/${ids[0]}`)).status === 200
         && !one(`SELECT 1 AS x FROM flashcards WHERE id IN (${ids.join(',')})`) && !!one('SELECT 1 AS x FROM flashcards WHERE id = ?', pair[1]));
@@ -645,7 +742,7 @@ section('the page: moving, stretching, listing');
 section('a picture found in the archive');
 {
     const { setPhotoFetchForTest } = await import(`${B}topicPhotos.js`);
-    const { closestFirst, forgetFound, nameSearches, searchWords } = await import(`${B}pictureSources.js`);
+    const { closestFirst, forgetFound, foundFile, nameSearches, searchWords } = await import(`${B}pictureSources.js`);
     const page = (index, title, licence = 'CC BY-SA 4.0', artist = 'A. Author') => ({
         index, title: `File:${title}`,
         imageinfo: [{
@@ -678,6 +775,11 @@ section('a picture found in the archive');
     ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
     await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
     ok('…and is fetched from the archive once', asked.length === 1, asked);
+    const minutes = (n) => ({ now: Date.now() + n * 60_000 });
+    const [second] = (await find('heart')).body.pictures;
+    ok('a picture asked for again stays longer', !!(await foundFile(second.id, minutes(50))) && !!(await foundFile(second.id, minutes(100))));
+    same('…and one whose hour was over is not brought back by asking', [await foundFile(second.id, minutes(161)), await foundFile(second.id, minutes(100))], [null, null]);
+    asked.length = 0;
 
     const drawing = { shapes: [box(1, 0.1, 'Aorta'), box(2, 0.4, 'Atrium')], heading: 'Heart' };
     const made = await send(topic, { ...drawing, credit: first?.credit });
