@@ -20,10 +20,10 @@ export const POUR = { enter: .82, leave: .85 };
 /** What falls out of the button ahead of the rest. Each goes its own way at its own speed, faster and faster: the one that leads at first is overtaken. */
 function tongues(i: number, b: Vessel, wide: boolean): Frame['J'] {
     // when it starts, how long it takes to the lower edge, how it gathers speed, how far it goes aside, how thick it grows
-    const all = wide ? [[0, .72, 1.5, -.03, .1], [.1, .56, 1.8, .2, .16], [.16, .6, 1.7, -.34, .2]] : [[0, .74, 1.45, -.03, .07], [.12, .52, 1.8, .07, .09], [.17, .62, 1.7, -.2, .1]];
+    const all = wide ? [[0, .72, 1.5, -.03, .1], [.1, .56, 1.8, .2, .16], [.16, .6, 1.7, -.34, .2]] : [[0, .72, 1.4, -.07, .06], [.09, .53, 1.8, .09, .07], [.15, .6, 1.7, -.22, .08]];
     return all.map(([from, takes, bend, aside, thick]) => {
         const s = max(0, i - from) / takes, r = .012 + thick * min(s, 1.4);
-        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.9, .6, ease(0, .5, s)) * ease(0, .12, s) + .001];
+        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.8, 1.1, ease(.1, .5, s)) * ease(0, .12, s) + .001];
     });
 }
 
@@ -38,7 +38,7 @@ export function pourIn(t: number, b: Vessel, asp: number): Frame {
     const thin = mix(.62, 1, ease(.1, .75, i));
     const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4;
     f.E[0] *= thin; f.E[1] *= thin; f.E[3] *= thin * mix(.5, 1, ease(.25, .7, i));
-    f.B = [b.x, b.y]; f.stand = -1; f.size = mean * 1.55 * min(run, 1.4) * mix(.55, 1, ease(.15, .75, i)) + .03 * ease(0, .1, t);
+    f.B = [b.x, b.y]; f.stand = -1; f.size = mean * 1.55 * min(run, 1.4) * mix(wide ? .55 : .42, 1, ease(.15, .75, i)) + .03 * ease(0, .1, t);
     // once the page is covered there is nothing left of them to draw
     if (i < 1.2) f.J = tongues(i, b, wide);
     f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
