@@ -4,10 +4,10 @@
  */
 import type { CompletionScene, ProjectCompletion } from '../../../types';
 import { uiLocale } from '../../../utils/locale';
-import { completionEyebrow, completionFootnote, completionStats, type SummaryStat, type SummaryText } from '../summary';
+import { completionEyebrow, completionFootnote, completionStats, completionStory, type SummaryStat, type SummaryText } from '../summary';
 import type { Built } from './build';
 import { ringOf, type Ring } from './ring';
-import { explain, shortStory } from './words';
+import { explain } from './words';
 
 export interface Tale {
     eyebrow: string;
@@ -55,7 +55,7 @@ export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, 
         finishedOn: data.span ? text.date(data.span.lastDay) : '',
         undatedRing: ring.bars.length < 2 || ring.unit !== 'day',
         stats: completionStats(data, text),
-        story: shortStory(data, text),
+        story: completionStory(data, text),
         footnote: completionFootnote(data, text),
         lines: explain(plan, walk, ring, text, clockTime),
         ring, from: end(ring.from, years), to: end(ring.to, years), kept: [end(ring.from, true), end(ring.to, true)],

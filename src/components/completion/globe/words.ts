@@ -4,8 +4,7 @@
  * explain the finished picture.
  */
 import { k } from '../../../i18n';
-import type { ProjectCompletion } from '../../../types';
-import type { SummaryText } from '../summary';
+import { glued, type SummaryText } from '../summary';
 import type { Plan } from './plan';
 import type { Ring } from './ring';
 import { clamp, sum } from './sphere';
@@ -322,9 +321,6 @@ export function countText(plan: Plan, walk: Walk, text: SummaryText, done: numbe
         : text.t('{{done}} of {{total}} topics', values);
 }
 
-/** A number stays on the line of the word it counts. */
-export const glued = (says: string) => says.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
-
 /** What the coloured land and the line are; one topic's land needs no telling. */
 function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
     const { t, num } = text;
@@ -392,24 +388,4 @@ export function explain(plan: Plan, walk: Walk, ring: Ring, text: SummaryText, c
             missing > 0 && text.t('{{topics}} topics have no place on the map yet.', { count: missing, topics: text.num(missing) }),
         ].filter(Boolean).join(' ')),
     ].filter(Boolean);
-}
-
-/** How long it took and how that sat against the plan, short enough to stand under the globe. */
-export function shortStory({ span, schedule }: Pick<ProjectCompletion, 'span' | 'schedule'>, text: SummaryText): string {
-    const { t, num } = text;
-    const out: string[] = [];
-    if (span) {
-        const { calendarDays, studyDays } = span;
-        const values = { count: calendarDays, days: num(calendarDays), studyDays: num(studyDays) };
-        out.push(calendarDays < 2 ? t('Started and finished in one day.')
-            : studyDays >= calendarDays ? t('Studied on every one of {{days}} days.', values)
-                : t('Studied on {{studyDays}} of {{days}} days.', values));
-    }
-    const early = schedule?.daysEarly ?? null;
-    if (early !== null) {
-        out.push(early > 0 ? t('Finished {{days}} days early.', { count: early, days: num(early) })
-            : early < 0 ? t('That is {{days}} days past the date you set.', { count: -early, days: num(-early) })
-                : t('Exactly on the date you set.'));
-    }
-    return glued(out.join(' '));
 }

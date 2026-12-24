@@ -69,7 +69,7 @@ export function completionStats(data: ProjectCompletion, text: SummaryText): Sum
     // No tile says again what stands beside it: every topic proven is the first
     // tile, and the days studied are in the sentence, so is a run of all of them.
     add('proven', data.mastery.proven > 0 && data.mastery.proven !== topics.completed, num(data.mastery.proven), t('topics proven', { count: data.mastery.proven }));
-    add('streak', aRun(data.span), num(data.span?.longestStreak ?? 0), t('days in a row', { count: data.span?.longestStreak ?? 0 }));
+    add('streak', aRun(data.span), num(data.span?.longestStreak ?? 0), t('most days in a row'));
     return out;
 }
 
@@ -79,48 +79,43 @@ const aRun = (span: ProjectCompletion['span']): boolean => !!span && span.longes
 function sinceLabel({ time, span }: ProjectCompletion, { t, shortDate }: SummaryText): string {
     if (!time?.partial || !time.since) return t('studied');
     const sameYear = time.since.slice(0, 4) === span?.lastDay.slice(0, 4);
-    return t('studied since {{date}}', { date: shortDate(time.since, !sameYear) });
+    return t('timed since {{date}}', { date: shortDate(time.since, !sameYear) });
 }
 
 /**
- * The sentence under the tiles: how long it took, and how that sat against the
- * plan. Two sentences at most, and the second only when there was a deadline to
- * be early or late for.
+ * The sentence under the tiles: how much of the time was study, and how that sat
+ * against the plan. It names no date: the ends of the chart, or of the ring, do.
  */
-export function completionStory(data: ProjectCompletion, text: SummaryText): string {
-    const { t, num, date } = text;
-    const span = data.span;
-    const parts: string[] = [];
-
+export function completionStory({ span, schedule }: Pick<ProjectCompletion, 'span' | 'schedule'>, text: SummaryText): string {
+    const { t, num } = text;
+    const out: string[] = [];
     if (span) {
-        if (span.calendarDays <= 1) {
-            parts.push(t('All of it in a single day, {{date}}.', { date: date(span.lastDay) }));
-        } else if (span.studyDays >= span.calendarDays) {
-            parts.push(t('{{days}} days from {{first}} to {{last}} — and you studied on every one of them.', { count: span.calendarDays,
-                days: num(span.calendarDays), first: date(span.firstDay), last: date(span.lastDay),
-            }));
-        } else {
-            parts.push(t('{{days}} days from {{first}} to {{last}}, and you studied on {{studyDays}} of them.', { count: span.calendarDays,
-                days: num(span.calendarDays), first: date(span.firstDay), last: date(span.lastDay),
-                studyDays: num(span.studyDays),
-            }));
-        }
+        const { calendarDays, studyDays } = span;
+        const values = { days: num(calendarDays), studyDays: num(studyDays) };
+        out.push(calendarDays < 2 ? t('Started and finished in one day.')
+            : studyDays >= calendarDays ? t('Studied on every one of {{days}} days.', values)
+                : t('Studied on {{studyDays}} of {{days}} days.', values));
     }
-
-    const schedule = data.schedule;
-    if (schedule) {
-        // Late is stated, never scolded: the date was a plan, and a plan that
-        // slipped is the ordinary way a course gets finished at all.
-        if (schedule.daysEarly > 0) {
-            parts.push(t('You finished {{days}} days before the date you set.', { count: schedule.daysEarly, days: num(schedule.daysEarly) }));
-        } else if (schedule.daysEarly < 0) {
-            parts.push(t('That is {{days}} days past the date you set.', { count: -schedule.daysEarly, days: num(-schedule.daysEarly) }));
-        } else {
-            parts.push(t('Exactly on the date you set.'));
-        }
+    // Late is stated, never scolded: the date was a plan, and a plan that
+    // slipped is the ordinary way a course gets finished at all.
+    const early = schedule?.daysEarly ?? null;
+    if (early !== null) {
+        out.push(early > 0 ? t('Finished {{days}} days early.', { count: early, days: num(early) })
+            : early < 0 ? t('That is {{days}} days past the date you set.', { count: -early, days: num(-early) })
+                : t('Exactly on the date you set.'));
     }
+    return glued(out.join(' '));
+}
 
-    return parts.join(' ');
+/** A number stays on the line of the word it counts. */
+export const glued = (says: string) => says.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
+
+/** What one bar of the chart is. */
+export function chartLine({ days, measure }: NonNullable<ProjectCompletion['timeline']>, { t, num }: SummaryText): string {
+    if (measure === 'time') {
+        return days > 1 ? t('Each bar is {{days}} days, longer for more study.', { count: days, days: num(days) }) : t('Each bar is a day, longer for more study.');
+    }
+    return days > 1 ? t('Each bar is {{days}} days, longer when you did more.', { count: days, days: num(days) }) : t('Each bar is a day, longer when you did more.');
 }
 
 /** The line under the chart: the busiest day, the longest run, or both. */

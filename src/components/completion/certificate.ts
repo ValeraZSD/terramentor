@@ -45,7 +45,7 @@ export interface CertificateContent {
     /** "Course complete" — the small line above the name. */
     eyebrow: string;
     title: string;
-    /** The date it was finished. */
+    /** The date it was finished; empty when the chart ends on it. */
     subtitle: string;
     stats: CertificateStat[];
     /** One or two sentences: the span, and how it sat against the plan. */
@@ -208,9 +208,9 @@ export function layoutCertificate(content: CertificateContent, measure: Measure)
     const titleLine = Math.round(titleSize * 1.16);
     y += titleLines.length * titleLine;
 
-    y += 20;
+    y += content.subtitle ? 20 : 0;
     const subtitleY = y;
-    y += SUBTITLE_SIZE;
+    y += content.subtitle ? SUBTITLE_SIZE : 0;
 
     const rules: number[] = [];
     y += RULE_GAP;

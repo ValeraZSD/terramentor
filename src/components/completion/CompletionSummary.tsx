@@ -20,7 +20,7 @@ import { renderCertificate } from './certificate';
 import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
-    completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote,
+    chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote,
     type SummaryText,
 } from './summary';
 
@@ -112,6 +112,9 @@ export default function CompletionSummary() {
     const footnote = completionFootnote(data, text);
     const eyebrow = completionEyebrow(data, text);
     const finishedOn = span ? text.date(span.lastDay) : '';
+    // The chart ends on the day it was finished: then no other line says it.
+    const charted = !!timeline && !!span;
+    const years = !!span && span.firstDay.slice(0, 4) !== span.lastDay.slice(0, 4);
     const alreadyFiled = project.status !== 'active';
 
     const savePicture = async (paint: () => Promise<Blob>) => {
@@ -142,15 +145,15 @@ export default function CompletionSummary() {
             emoji: iconName(project.icon) ? '' : project.icon,
             eyebrow,
             title: project.name,
-            subtitle: finishedOn,
+            subtitle: charted ? '' : finishedOn,
             stats: stats.map(s => ({ value: s.value, label: s.label })),
             story: [story, footnote].filter(Boolean).join(' '),
             caption,
             chart: timeline
                 ? {
                     buckets: timeline.buckets.map(b => b.count),
-                    startLabel: text.shortDate(timeline.buckets[0].start),
-                    endLabel: span ? text.shortDate(span.lastDay) : '',
+                    startLabel: text.shortDate(timeline.buckets[0].start, true),
+                    endLabel: span ? text.shortDate(span.lastDay, true) : '',
                 }
                 : null,
         }, {
@@ -256,7 +259,7 @@ export default function CompletionSummary() {
                         {project.name}
                     </h2>
                     {finishedOn && (
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{finishedOn}</p>
+                        <p className={charted ? 'sr-only' : 'mt-1 text-sm text-slate-500 dark:text-slate-400'}>{finishedOn}</p>
                     )}
 
                     {stats.length > 0 && (
@@ -296,17 +299,18 @@ export default function CompletionSummary() {
                             <div
                                 className="mx-auto mt-1.5 flex max-w-full justify-between gap-2 text-2xs text-slate-500 dark:text-slate-400"
                                 style={timeline.buckets.length < NARROW_BELOW
-                                    ? { width: timeline.buckets.length * NARROW_BAR_PX + (timeline.buckets.length - 1) * 3, minWidth: '7.5rem' }
+                                    ? { width: timeline.buckets.length * NARROW_BAR_PX + (timeline.buckets.length - 1) * 3, minWidth: years ? '11rem' : '7.5rem' }
                                     : undefined}
                             >
-                                <span>{text.shortDate(span.firstDay)}</span>
-                                <span>{text.shortDate(span.lastDay)}</span>
+                                <span>{text.shortDate(span.firstDay, years)}</span>
+                                <span>{text.shortDate(span.lastDay, years)}</span>
                             </div>
                         </div>
                     )}
 
+                    {timeline && <p className="mt-2.5 text-xs text-muted">{chartLine(timeline, text)}</p>}
                     {caption && (
-                        <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">{caption}</p>
+                        <p className={`text-balance text-xs text-muted ${timeline ? 'mt-0.5' : 'mt-2.5'}`}>{caption}</p>
                     )}
                     {story && (
                         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{story}</p>

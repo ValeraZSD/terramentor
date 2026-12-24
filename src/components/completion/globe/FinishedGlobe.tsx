@@ -320,7 +320,7 @@ export default function FinishedGlobe({
     const wide = stage?.wide ?? false;
     const low = !!stage && !wide && stage.h < 760;
     const short = isShort(stage);
-    /** The film has explained the land; on a phone on its side there is no room to say it again. */
+    /** The film has explained the land: under the figures it is said again only to a screen reader. */
     const filmed = explains(plan) && !still && !(atEnd && showing === 0);
     const s = short ? 0.66 : stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
     // Sizes follow the interface scale, and beside the globe the window too.
@@ -429,8 +429,8 @@ export default function FinishedGlobe({
                         )}
                         <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, short ? 0.9375 : 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
                         {tale.footnote && <p className="mt-1 text-balance leading-snug text-normal" style={size(0.875, 0.875)}>{tale.footnote}</p>}
-                        {(short && filmed ? tale.lines.slice(1) : tale.lines).map((says, i) => (
-                            <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
+                        {tale.lines.map((says, i) => (
+                            <p key={i} className={filmed && !i ? 'sr-only' : 'text-balance leading-snug text-muted'} style={{ ...size(0.8125, 0.875), ...gap(i && !filmed ? 0.3 : 0.5, i && !filmed ? 0.35 : 0.75) }}>{says}</p>
                         ))}
                     </ScrollShade>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>

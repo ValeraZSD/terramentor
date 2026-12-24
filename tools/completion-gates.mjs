@@ -567,8 +567,13 @@ const text = {
     check('a course whose topics were all skipped is still a course', /Course/.test(called({ total: 4, completed: 0, skipped: 4 }, 9)));
 
     const story = summary.completionStory(rich, text);
-    check('the sentence names both ends of the span', story.includes('2026-06-01') && story.includes('2026-06-10'), story);
-    check('…and how it sat against the plan', /before the date you set/.test(story), story);
+    check('the sentence says how many of the days were study, and no date: the ends of the chart are the dates',
+        new RegExp(`${rich.span.studyDays} of ${rich.span.calendarDays}\\D`).test(story.replaceAll('\u00a0', ' ')) && !/\d{4}-/.test(story), story);
+    check('…and how it sat against the plan', /days early/.test(story), story);
+    for (const [timeline, says] of [
+        [{ days: 1, measure: 'time' }, /is a day, longer for more study/], [{ days: 7, measure: 'time' }, /is 7 days, longer for more study/],
+        [{ days: 1, measure: 'count' }, /is a day, longer when you did more/], [{ days: 7, measure: 'count' }, /is 7 days, longer when you did more/],
+    ]) check(`a bar of the chart is explained: ${timeline.days} by ${timeline.measure}`, says.test(summary.chartLine(timeline, text)), summary.chartLine(timeline, text));
 
     const skippedOne = projectCompletion(
         db.prepare('SELECT id FROM projects WHERE name = ?').get('one skipped, one proven').id,
@@ -591,6 +596,9 @@ const text = {
     check('a run of every day is in the sentence, not in a tile or the caption too',
         !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text)));
     check('…a shorter run is news', keysOf({ span: { ...everyDay, longestStreak: 12 } }).includes('streak'));
+    const labelOf = (key, patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, { ...text, duration: () => '3 hr' }).find(s => s.key === key)?.label;
+    eq('the run is the longest there was, not one still going', labelOf('streak', { span: { ...everyDay, longestStreak: 12 } }), 'most days in a row');
+    eq('time the clock saw only a part of is "timed since", not "studied since"', labelOf('time', { time: { totalMs: 9e6, partial: true, since: '2026-06-03' } }), 'timed since 2026-06-03');
     const provenOf = (proven) => keysOf({ work: { ...rich.work, topics: { total: 5, completed: 5, skipped: 0 } }, mastery: { ...rich.mastery, proven } }).includes('proven');
     check('topics proven has a tile only when it is another number than topics finished', provenOf(3) && !provenOf(5));
 
@@ -603,6 +611,8 @@ const text = {
     summary.completionStats({ ...full, work: { ...full.work, topics: { total: 9, completed: 0, skipped: 2 }, cards: { total: 0, met: 0 } }, effort: { ...full.effort, reviews: 0, answers: 0, accuracy: null } }, spy);
     summary.completionStats({ ...full, time: { totalMs: 9e6, partial: true, since: '2026-06-03' } }, { ...spy, duration: () => '3 hr' });
     summary.completionFootnote(full, spy);
+    for (const measure of ['time', 'count']) for (const days of [1, 7]) summary.chartLine({ days, measure }, spy);
+    for (const [studyDays, calendarDays] of [[1, 1], [9, 9], [4, 9]]) for (const daysEarly of [3, 0, -3]) summary.completionStory({ span: { studyDays, calendarDays }, schedule: { daysEarly } }, spy);
     summary.filingNote(full, spy);
     summary.filingNote({ ...full, work: { ...full.work, cards: { total: 0, met: 0 } } }, spy);
     const missing = [];
@@ -870,18 +880,38 @@ section('the film of any course');
             postMessage(job) { this.job = job; setTimeout(() => this.onmessage?.({ data: { built: { walk: job.walk } } }), 0); }
             terminate() { this.stopped = true; }
         };
-        const topics = { total: 3, completed: 3, skipped: 0 };
+        const topics = { total: 5, completed: 5, skipped: 0 };
         const about = (work) => ({ project: { id: 1 }, work: { topics, cards: { total: 0, met: 0 }, ...work } });
         const ended = (promise) => Promise.race([promise.then(() => 'drawn', () => 'given up'), new Promise(r => setTimeout(r, 300, 'still waiting'))]);
         let maps = 0;
         const ask = (scene, atlas = async () => { maps++; return { available: false }; }) => { globalThis.__ask = { scene, atlas }; };
         try {
-            ask(async () => course(3));
+            ask(async () => course(5));
             eq('a course and its map: the globe', await ended(globe.globeData(about({}), false, new AbortController().signal)), 'drawn');
             eq('…with the map asked for once', maps, 1);
             ask(async () => deck([4]));
             eq('a deck gets its globe', await ended(globe.globeData(about({ topics: { total: 0, completed: 0, skipped: 0 }, cards: { total: 4, met: 4 } }), false, new AbortController().signal)), 'drawn');
             eq('…and the library is not mapped for it', maps, 1);
+            ask(async () => course(3));
+            eq('a course too small for the map gets its globe', await ended(globe.globeData(about({ topics: { total: 3, completed: 3, skipped: 0 } }), false, new AbortController().signal)), 'drawn');
+            eq('…and the library is not mapped for that either', maps, 1);
+
+            // The library's map stands for the course or nothing does: a slow
+            // computer must not show another planet than a fast one.
+            const slowly = async (atlas) => {
+                const went = globalThis.setTimeout;
+                globalThis.setTimeout = (f, ms, ...a) => went(f, ms > 1000 && ms < 60_000 ? 5 : ms, ...a);
+                try {
+                    ask(async () => course(5), atlas);
+                    const gone = new AbortController();
+                    const promise = globe.globeData(about({}), false, gone.signal);
+                    const how = await Promise.race([promise.then(() => 'drawn', () => 'given up'), new Promise(r => went(r, 100, 'still waiting'))]);
+                    gone.abort();
+                    return how;
+                } finally { globalThis.setTimeout = went; }
+            };
+            eq('a map that is late is waited for, no other planet is drawn', await slowly(never), 'still waiting');
+            eq('a map that cannot be had: no globe', await slowly(async () => { throw new Error('500'); }), 'given up');
 
             ask(never, never);
             const broken = globe.globeData(about({}), false, new AbortController().signal);
@@ -891,7 +921,7 @@ section('the film of any course');
             const left = globe.globeData(about({}), false, gone.signal);
             gone.abort();
             eq('so does leaving the screen', await ended(left), 'given up');
-            check('and no worker is left running', made.length === 4 && made.every(w => w.stopped));
+            check('and no worker is left running', made.length === 7 && made.every(w => w.stopped));
         } finally {
             delete globalThis.Worker;
             delete globalThis.__ask;
@@ -1085,6 +1115,12 @@ section('the screen');
         check('the activity chart is named by the period it covers',
             !!data.span && name !== '' && !/^\d+( days?)?$/.test(name.trim()) && /\d{4}/.test(name), name || 'no chart');
 
+        const lastDay = new Date(`${data.span.lastDay}T00:00:00Z`).toLocaleDateString('en', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+        const seen = [...doc.querySelectorAll('[role="dialog"] p, [role="dialog"] span')].filter(e => !e.className.includes('sr-only') && !e.children.length).map(e => e.textContent).join(' | ');
+        const says = seen.split(lastDay.split(' ')[0]).length - 1;
+        check('the card says the day it was finished once, at the end of its chart', says >= 1 && seen.split(' | ').filter(s => s.includes(String(Number(data.span.lastDay.slice(8)))) && s.includes(lastDay.split(' ')[0])).length === 1, `${lastDay} in ${seen}`);
+        check('…and what a bar is', /Each bar is/.test(seen), seen);
+
         section('the globe, and what stands in when there is none');
         const press = async (key) => { await view.act(async () => { (doc.activeElement ?? doc.body).dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); await settle(); };
         const buttonNamed = (label) => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
@@ -1143,6 +1179,10 @@ section('the screen');
             await open({ data: () => new Promise(() => { }) });
             await view.act(async () => { await new Promise(r => later(r, 30)); });
             check('a globe that never comes is not waited for', card());
+            g.setTimeout = (f, ms, ...a) => later(f, ms > 1000 && ms < 5000 ? 5 : ms, ...a);
+            await open({ data: () => new Promise(() => { }) });
+            await view.act(async () => { await new Promise(r => later(r, 30)); });
+            check('a globe that takes long says what it is waiting for, with a way past it', /Drawing your atlas/.test(doc.querySelector('[role="status"]')?.textContent ?? '') && !!buttonNamed('Skip') && !card());
             g.setTimeout = later;
 
             await open({ data: ready }, { complete: false });
