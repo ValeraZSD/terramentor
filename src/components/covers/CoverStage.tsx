@@ -285,7 +285,7 @@ export default function CoverStage({ src, w, h, shapes, chosen, canUndo, onChoos
                                     className={cx('absolute flex cursor-move items-center justify-center rounded', FOCUS_RING)}
                                     style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), transform: s.angle ? `rotate(${s.angle}deg)` : undefined }}
                                 >
-                                    {i !== chosen && ph >= 7 && (
+                                    {i !== chosen && ph >= 5 && (
                                         <span className="flex shrink-0 items-center justify-center text-center text-xs font-semibold leading-[14px] text-[rgb(var(--photo-mark-dark))]"
                                             style={{ width: pw, transform: `scale(${1 / view.s})` }}>
                                             {number}

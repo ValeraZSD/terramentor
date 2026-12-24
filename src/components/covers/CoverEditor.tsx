@@ -19,7 +19,7 @@ import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { cardChange, COVER_NAME_MAX, coverParts, nextCoverNumber, stepBack, takeIn, type Box, type Cover, type CoverStep, type NewPicture } from '../../utils/covers';
+import { cardChange, COVER_NAME_MAX, coverParts, nameThere, nextCoverNumber, stepBack, takeIn, type Box, type Cover, type CoverStep, type NewPicture } from '../../utils/covers';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
@@ -176,6 +176,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
     const remember = () => setPast(p => [...p.slice(-99), { shapes }]);
     const remembered = (joined: number) => setPast(p => p.map((step, i) => (i === p.length - 1 ? { ...step, joined } : step)));
+    /** The drawings before this one, the latest first: a part covered again takes its name from them. */
+    const earlier = () => [...past.map(step => step.shapes).reverse(), set?.shapes ?? []];
     const undo = () => {
         const back = stepBack(past, shapes);
         setPast(back.past);
@@ -195,9 +197,10 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             return;
         }
         const n = nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
-        setShapes([...shapes, { n, kind: 'box', at }]);
+        const name = drawn ? nameThere(at, shapes, earlier()) : '';
+        setShapes([...shapes, { n, kind: 'box', at, ...(name ? { name } : {}) }]);
         setChosen(shapes.length);
-        if (typing) setTypeIn(n);
+        if (typing && !name) setTypeIn(n);
     };
     const stretched = (i: number) => {
         const joined = shapes[i] && takeIn(shapes, shapes[i].at, i, saved);
