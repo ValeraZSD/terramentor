@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { useStore } from '../store';
+import { api } from '../api';
 import { SearchProvider, providerName, providerDescription, providerHost } from '../utils/searchProviders';
 import { useTranslation } from 'react-i18next';
 import { providerIdFor } from '../../server/providerId.js';
@@ -62,7 +63,7 @@ export default function SearchProvidersPanel() {
     const setSearchProviderEnabled = useStore(s => s.setSearchProviderEnabled);
     const addSearchProvider = useStore(s => s.addSearchProvider);
     const removeSearchProvider = useStore(s => s.removeSearchProvider);
-    const showConfirm = useStore(s => s.showConfirm);
+    const addToast = useStore(s => s.addToast);
 
     const [showAdd, setShowAdd] = useState(false);
     const [advanced, setAdvanced] = useState(false);
@@ -124,14 +125,25 @@ export default function SearchProvidersPanel() {
         if (ok) closeAdd();
     };
 
+    // Removed at once: Undo puts back everything that was typed, and the switch
+    // as it stood.
     const handleRemove = async (provider: SearchProvider) => {
-        const confirmed = await showConfirm({
-            title: t("Remove search provider"),
-            message: t("Remove \"{{label}}\"? You can add it again later.", { label: providerName(provider) }),
-            confirmLabel: t("Remove"),
-            variant: 'danger',
+        await removeSearchProvider(provider.id);
+        // Still there: the store has said why.
+        if (useStore.getState().searchProviders.some(p => p.id === provider.id)) return;
+        const { enabled, builtin: _, ...manifest } = provider;
+        addToast('info', t("Removed \"{{name}}\"", { name: providerName(provider) }), undefined, {
+            label: t("Undo"),
+            run: async () => {
+                try {
+                    await api.addSearchProvider(manifest);
+                    if (!enabled) await api.setSearchProviderEnabled(provider.id, false);
+                } catch (e: any) {
+                    addToast('error', t("Couldn't undo that"), e?.message);
+                }
+                await useStore.getState().loadSearchProviders();
+            },
         });
-        if (confirmed) await removeSearchProvider(provider.id);
     };
 
     // "built in" only tells the reader something once one of these is NOT built
