@@ -637,12 +637,13 @@ export async function sayInTalk(text: string): Promise<boolean> {
     const r = run;
     if (!r?.id || !text.trim()) return false;
     silence(r);
+    const typed = get().draft;
     try { await api.talkSay(r.id, text); }
     catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
     r.lastWords = Date.now();
     r.lastLoud = 0;
-    // What was typed meanwhile stays.
-    if (run === r) set(s => ({ problem: null, draft: s.draft?.trim() === text.trim() ? null : s.draft }));
+    // Anything changed in the field meanwhile stays, down to a space.
+    if (run === r) set(s => ({ problem: null, draft: s.draft === typed && typed?.trim() === text.trim() ? null : s.draft }));
     return true;
 }
 

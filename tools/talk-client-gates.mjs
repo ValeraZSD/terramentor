@@ -255,8 +255,13 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     const sent = talk.sayInTalk('What is a leaf?'); await settle();
     waiting('say')[1].res({ ok: true }); await sent;
     ok('...and leaves it once it is said', now().draft === null && now().problem === null, now().draft);
+    talk.typeInTalk('Why is it green?');
+    const edited = talk.sayInTalk('Why is it green?'); await settle();
+    talk.typeInTalk('Why is it green?\n');
+    waiting('say')[2].res({ ok: true }); await edited;
+    ok('a change made while it was on its way stays, down to a line break', now().draft === 'Why is it green?\n', JSON.stringify(now().draft));
     const old = talk.askInTalk('Too late'); await settle();
-    const slow = waiting('say')[2];
+    const slow = waiting('say')[3];
     talk.typeInTalk('Half a thought');
     await finish();
     ok('what was not sent is handed back at the end, once', talk.takeTalkDraft() === 'Half a thought' && talk.takeTalkDraft() === '');

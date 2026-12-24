@@ -1799,6 +1799,21 @@ section('a talk and the conversation on screen');
     p.close();
 }
 {
+    // The last read after a talk is still on its way when the next question is sent.
+    const p = page();
+    const { useTalk } = p.w.__gate;
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Leaves')]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'Why green?')]));
+    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text });
+    await p.act(async () => { useTalk.setState({ conversationId: 7, over: { why: 'learner', liveMs: 60_000, usd: 0.1 }, turns: [turn(1, 41, 'user', 'Why green?'), turn(2, 42, 'assistant', 'Chlorophyll reflects it.')] }); await settle(); });
+    await p.type('And in autumn?');
+    const text = p.text(), at = (words) => text.indexOf(words);
+    check('a saved word of a talk, not read back yet, stays above the next question', at('Chlorophyll reflects it.') > at('Why green?') && at('And in autumn?') > at('Chlorophyll reflects it.'), text.slice(-300));
+    check('...and each is there once', text.split('Why green?').length === 2 && text.split('Chlorophyll reflects it.').length === 2, text.slice(-300));
+    p.close();
+}
+{
     // A turn started elsewhere, followed once its history is read; a talk begins before that.
     const p = page({ tasks: [{ id: 't9', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
     const { useTalk } = p.w.__gate;

@@ -1797,6 +1797,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const wasUnread = unreadRef.current;
         unreadRef.current = false;
         pickRef.current++;
+        // Words of a talk that are saved and not read back yet (that read
+        // failed, or is on its way) stay above the question: their own log
+        // goes with the talk's line, and the next history replaces them.
+        const talk = useTalk.getState();
+        if (talk.over && talk.conversationId === conversationIdRef.current) {
+            const held = new Set(messagesRef.current.map(m => m.id));
+            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
+            if (said.length) {
+                messagesRef.current = [...messagesRef.current, ...said];
+                setMessages(messagesRef.current);
+            }
+        }
         clearTalkNotice();
 
         // A spliced bubble saying exactly what is being sent now IS that send's
