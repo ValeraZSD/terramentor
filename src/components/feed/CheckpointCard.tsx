@@ -15,6 +15,7 @@ import { fromDevice } from '../../offline/fromDevice';
 import { sendWaiting } from '../../offline/answerSender';
 import { begunCheck, begunDay } from '../../offline/begunChecks';
 import { computerSaid, isClosed, passedOnItsWay, withTheComputersWord } from '../../offline/topicEnds';
+import { useResultToCome } from '../../utils/keptAnswers';
 import { useReloadOnReturn } from '../LoadFailed';
 import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
 
@@ -215,6 +216,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     });
 
     const down = useServerDown();
+    const resultToCome = useResultToCome(card.nodeId);
     const away = (action: TopicEndAction) => down && (action !== 'check' || !keptHere(card.projectId));
     const waits = end.main !== null && away(end.main);
     const tone = waits ? 'plain' : end.tone;
@@ -344,6 +346,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
             {begunAt !== null && end.main === 'check' && (
                 <p className="text-caption text-normal">{t("Your answers from {{date}}, not submitted yet", { date: begunDay(begunAt) })}</p>
             )}
+            {resultToCome && !gateOnHere && <p className="text-caption text-normal">{t("You get the result once your computer has the check.")}</p>}
 
             {buttons.length > 0 && (
                 <div className={`flex gap-2 ${stack ? 'flex-col' : 'flex-wrap items-center justify-end'}`}>{buttons}</div>

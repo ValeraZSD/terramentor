@@ -425,9 +425,17 @@ for (const status of [503, 429]) {
     let there = says(NOT_HERE);
     const c = await judgedHere(null, () => there());
     check('a check this device cannot judge: kept, with no result, and it is said when that comes', KEPT.test(c.text()) && /You get the result once your computer has the check/.test(c.text()) && !/Mastery check passed|Not Yet Mastered/.test(c.text()), c.text().slice(-400));
+    // Behind the dialog, the end of its topic offers a check: closed, it says that one has been handed in.
+    const TO_COME = /You get the result once your computer has the check/;
+    const ends = [ENDCARD, { ...ENDCARD, key: 'checkpoint-4', nodeId: 4 }].map(card => c.p.mount(c.p.h(c.p.g.M.CheckpointCard, { card, done: false, onDone() { } })).host);
+    const coming = () => ends.map(e => TO_COME.test(e.textContent)).join();
+    const gate = (isOpen) => c.p.g.act(async () => { c.p.g.useStore.setState(s => ({ masteryGate: { ...s.masteryGate, isOpen, nodeId: 3 } })); });
+    const covered = coming();
+    await gate(false);
+    check('...and once it is closed the end of its topic says so too, that of another topic does not', covered === 'false,false' && coming() === 'true,false', `${covered} then ${coming()} :: ${ends[0].textContent}`);
     there = () => json({ error: 'That topic no longer exists.' }, 404);
     await c.p.comeBack(700);
-    check('...refused: the dialog says so and why, and the answers can be handed in again', /Your answers were not saved \(That topic no longer exists\.\)/.test(c.text()) && !c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled && c.said().length === 0, `${c.said().join(' | ')} :: ${c.text().slice(-400)}`);
+    check('...refused: the dialog says so and why, and the answers can be handed in again', coming() === 'false,false' && /Your answers were not saved \(That topic no longer exists\.\)/.test(c.text()) && !c.p.buttons(c.body, 'Submit mastery check')[0]?.disabled && c.said().length === 0, `${c.said().join(' | ')} :: ${c.text().slice(-400)}`);
     there = says(HERE);
     const [first] = c.p.sent(CHECK);
     await c.submit();

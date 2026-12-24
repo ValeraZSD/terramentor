@@ -64,6 +64,15 @@ export function asAnsweredHere(cards: FeedCard[], answers: readonly WaitingAnswe
     return { cards: shown, done };
 }
 
-export const passedHere = ({ kind, body, shown }: WaitingAnswer, nodeId: number) => kind === 'check' && body.nodeId === nodeId && !!(shown as { passed?: boolean } | undefined)?.passed;
+const toldOfCheck = ({ kind, body, shown }: WaitingAnswer, nodeId: number) => (kind === 'check' && body.nodeId === nodeId ? (shown ?? {}) as { passed?: boolean } : null);
+
+export const passedHere = (answer: WaitingAnswer, nodeId: number) => !!toldOfCheck(answer, nodeId)?.passed;
+
+/** Is a check of this topic on its way whose result only the computer can say? Live. */
+export const useResultToCome = (nodeId: number): boolean =>
+    useWaiting(waiting => waiting.some((a) => {
+        const told = a.refused === undefined ? toldOfCheck(a, nodeId) : null;
+        return told !== null && told.passed === undefined;
+    }));
 
 export const preQuestionsSubject = (nodeId: number) => `pre-questions:${nodeId}`;

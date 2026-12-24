@@ -60,6 +60,8 @@ import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
 
+/** The server has not said whether this page is signed in: loadAuth got no answer, and let the app open. */
+let authUnknown = false;
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
 /** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
@@ -2031,6 +2033,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            authUnknown = false;
             closeCourses(enabled && !authenticated);
             // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
@@ -2044,6 +2047,7 @@ export const useStore = create<AppState>((set, get) => ({
         } catch {
             // If even the status probe fails, don't hard-lock the user out of a
             // local session — assume open and let real requests surface errors.
+            authUnknown = true;
             set({ authChecked: true });
         }
     },
@@ -2066,6 +2070,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            authUnknown = false;
             closeCourses(enabled && !authenticated);
             // As in loadAuth: a client extension may take a signed-out page elsewhere.
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
@@ -2108,7 +2113,8 @@ export const useStore = create<AppState>((set, get) => ({
         try { await api.logout(); } catch { /* best effort */ }
         closeCourses(true);
         void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
-        set({ authenticated: false });
+        // As lockApp: with no password set the page read as open. The lock screen asks which way in there is.
+        set({ authenticated: false, authEnabled: true });
     },
 
     // Called when a protected request returns 401 mid-session (session expired or
@@ -4216,6 +4222,9 @@ onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store yo
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
 onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They're saved on this device and sent when the app is open and your computer can save them.")));
 onAnswersSent(count => useStore.getState().addToast('success', i18n.t("{{value}} answers sent to your computer.", { count, value: num(count) })));
+
+// Asked again when the computer is back: a library with a password read as open until a reload.
+onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getState().recheckAuth(); });
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from
