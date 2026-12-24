@@ -44,6 +44,8 @@ const bundle = (await esbuild.build({
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
             import { useStore, setFeedReaderFront } from './src/store';
+            import { api } from './src/api';
+            import { EXPLAIN_HELP_EVENT } from './src/utils/lessonSelection';
             import QuestionCard from './src/components/feed/QuestionCard';
             import LessonCard from './src/components/feed/LessonCard';
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
@@ -69,7 +71,7 @@ const bundle = (await esbuild.build({
             ${has('offline/checks.ts') ? "import * as checks from './src/offline/checks';" : 'const checks = { };'}
             import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, onAnswerSettled, setDeviceReplies, reach, checks, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, api, EXPLAIN_HELP_EVENT, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, onAnswerSettled, setDeviceReplies, reach, checks, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
@@ -104,11 +106,61 @@ export function diskOf(answers, ms, writes = 0) {
 }
 
 /**
+ * An IndexedDB in memory, with what src/offline/disk.ts asks of one. Handed to
+ * a second page it is the same browser after a reload. `rows` is what a store
+ * holds, `put` writes a row as an earlier page would have, and with `broken`
+ * nothing can be written.
+ */
+export function memoryDisk() {
+    const names = new Map();
+    const copy = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    const held = (name, store) => names.get(name)?.get(store);
+    const disk = {
+        broken: false,
+        rows: (name, store) => [...(held(name, store)?.rows.values() ?? [])],
+        put: (name, store, key, row) => {
+            if (!names.has(name)) names.set(name, new Map());
+            if (!held(name, store)) names.get(name).set(store, { key, rows: new Map() });
+            held(name, store).rows.set(row[key], copy(row));
+        },
+        open(name) {
+            const asked = {};
+            setTimeout(() => {
+                const isNew = !names.has(name);
+                if (isNew) names.set(name, new Map());
+                asked.result = {
+                    close() { },
+                    createObjectStore: (store, { keyPath }) => { names.get(name).set(store, { key: keyPath, rows: new Map() }); },
+                    transaction: (_, mode) => {
+                        const tx = { error: null, objectStore: (store) => {
+                            const { key, rows } = held(name, store);
+                            const found = (v) => ({ result: copy(v) });
+                            return {
+                                get: (k) => found(rows.get(k)), getKey: (k) => found(rows.has(k) ? k : undefined), count: () => found(rows.size),
+                                getAll: () => found([...rows.values()]), getAllKeys: () => found([...rows.keys()]),
+                                put: (row) => { if (!disk.broken) rows.set(row[key], copy(row)); return found(row[key]); },
+                                delete: (k) => { rows.delete(k); return found(undefined); },
+                            };
+                        } };
+                        setTimeout(() => (disk.broken && mode === 'readwrite' ? tx.onabort?.() : tx.oncomplete?.()), 0);
+                        return tx;
+                    },
+                };
+                if (isNew) asked.onupgradeneeded?.();
+                asked.onsuccess?.();
+            }, 0);
+            return asked;
+        },
+    };
+    return disk;
+}
+
+/**
  * A fresh page. `net.mode`: 'up' (the server answers: `net.routes[path]`, else
  * {}) or 'gone' (every request rejects as Chrome does). `net.log` holds every
  * request with its method and parsed body. `storage` seeds localStorage, as a
  * reload of the same browser would find it, and `disk` the IndexedDB of
- * `diskOf`, which jsdom does not have.
+ * `diskOf` or `memoryDisk`, which jsdom does not have.
  */
 export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
     const d = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });

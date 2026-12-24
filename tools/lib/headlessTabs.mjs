@@ -89,9 +89,11 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
             }
             throw new Error(`${to} did not load`);
         };
+        /** Give the page a window of this size, in CSS pixels. */
+        const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
         const close = () => send('Target.closeTarget', { targetId }).catch(() => { });
         await go(url);
-        return { run, go, close, errors };
+        return { run, go, close, size, errors };
     }
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */

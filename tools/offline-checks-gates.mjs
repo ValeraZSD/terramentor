@@ -10,12 +10,14 @@
  *   by an earlier page has the open course read again;
  * - one this device has judged itself takes the computer's word when that
  *   comes, on the dialog or, once closed, in a toast and on the topic's card;
- *   a reply that was lost, or went to another tab, is asked for again.
+ *   a reply that was lost, or went to another tab, is asked for again;
+ * - one begun and not handed in when the computer went is kept, and opened
+ *   again it is as it was left.
  *
  * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
 import {
-    finish, has, check, json, KEPT, SAVED, MCQ, COMMON, QCARD, LCARD, page, keptFeed
+    finish, has, check, json, KEPT, SAVED, MCQ, COMMON, QCARD, LCARD, page, keptFeed, memoryDisk
 } from './lib/answerPage.mjs';
 
 // ---------------------------------------------------------------------------
@@ -566,6 +568,160 @@ for (const [what, verdict, theirs, left] of [
     await p.wait(500);
     check('...and is the computer\'s once that has it', p.kept().length === 0 && cards() === '[["fi-12",false],["revisit-3",false]]', `${p.kept().length} kept :: ${cards()}`);
     p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- a check begun, and not handed in when the computer went ---');
+{
+    const MAY_CLOSE = 'Your answers are kept on this device, so you can close this check and submit it later.';
+    const OPEN_OR_LOST = 'Keep this check open, or your answers are lost.';
+    const FROM_BEFORE = /Your answers from [^,]+, not submitted yet/;
+    const PASSED = { passed: true, pass_threshold: 0.8, completed: true };
+    const routes = (more = {}) => ({ [DRAW]: () => json(drawn(FIVE)), [CHECK]: () => json(PASSED), ...more });
+    const begun = (disk) => disk.rows('terramentor-checks', 'checks');
+    const waiting = (disk) => disk.rows('terramentor-answers', 'answers');
+    /** The check opened, nothing pressed. */
+    const reopen = async (p, props = {}) => openCheck(p, { questions: [], ...props });
+    let shut = 0;
+    /** Three of five answered with the computer there, the second one wrong, the fourth once it has gone; then the page is closed. */
+    const leave = async (disk) => {
+        const p = page({ disk, routes: routes() });
+        shut = 0;
+        const c = await openCheck(p, { questions: FIVE.slice(0, 3), pick: (i) => (i === 1 ? '3' : '4'), onClose() { shut++; } });
+        const online = begun(disk).length;
+        await p.goAway();
+        const atOnce = c.text();
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        return { p, c, online, atOnce };
+    };
+    {
+        const disk = memoryDisk();
+        const { p, c, online, atOnce } = await leave(disk);
+        check('with the computer there nothing of a begun check is kept', online === 0, online);
+        check('the computer goes: the dialog says that the answers are kept and that it may be closed', atOnce.includes(MAY_CLOSE) && !atOnce.includes(OPEN_OR_LOST), atOnce.slice(-300));
+        const [row] = begun(disk);
+        check('...and they are, the one given since too', begun(disk).length === 1 && JSON.stringify(row.answers) === '{"0":"4","1":"3","2":"4","3":"4"}' && row.questions.length === 5, JSON.stringify(row)?.slice(0, 300));
+        // Escape closes the dialog only while nothing typed would go with it.
+        await p.g.act(async () => { p.w.document.activeElement.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+        check('...so Escape closes it too', shut === 1, shut);
+        c.m.done();
+        p.close();
+
+        const q = page({ disk, routes: routes({ [DRAW]: () => json(drawn([5, 6, 7, 8].map(MCQ))) }) });
+        const again = await reopen(q);
+        check('opened again on another day: the same check, at the question not answered yet, and it says from when the answers are', FROM_BEFORE.test(again.text()) && /Question 5 of 5/.test(again.text()) && /4\/5 answered/.test(again.text()), again.text().slice(0, 300));
+        await q.click(q.buttons(again.body, '4')[0]);
+        await again.submit();
+        const [sent] = q.sent(CHECK);
+        check('...handed in with every answer as it was given', q.sent(CHECK).length === 1 && sent.body.score === 4 && sent.body.total === 5 && sent.body.review.map(r => r.answer).join() === '4,3,4,4,4', JSON.stringify(sent?.body)?.slice(0, 300));
+        check('...each with the time it took then, not none', sent?.body.review.slice(0, 4).every(r => r.timing.shownMs > 0) === true, JSON.stringify(sent?.body.review.map(r => r.timing)));
+        check('...and it is kept no longer', begun(disk).length === 0, JSON.stringify(begun(disk)).slice(0, 300));
+        again.m.done();
+        const fresh = await reopen(q);
+        check('...so the next one is a new draw', /Question 1 of 4/.test(fresh.text()) && !FROM_BEFORE.test(fresh.text()), fresh.text().slice(0, 300));
+        fresh.m.done();
+        q.close();
+    }
+    {
+        const disk = memoryDisk();
+        disk.broken = true;
+        const { p, c, atOnce } = await leave(disk);
+        check('a device that cannot keep them: the dialog says to keep the check open, not that they are kept', c.text().includes(OPEN_OR_LOST) && !c.text().includes(MAY_CLOSE) && !atOnce.includes(MAY_CLOSE), c.text().slice(-300));
+        p.close();
+    }
+    {
+        // Killed between the send and its reply: the computer may have it.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        p.net.routes[CHECK] = () => new Promise(() => { });
+        await p.comeBack(100);
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await c.submit();
+        const [first] = p.sent(CHECK);
+        const [row] = begun(disk);
+        check('fixture: handed in, and the page is closed before the computer has said that it has it', !!first && waiting(disk).some(a => a.kind === 'check') && row?.sent?.id === first.body.attemptId, JSON.stringify([first?.body.attemptId, row?.sent?.id, waiting(disk).map(a => a.kind)]));
+        p.close();
+
+        // Its answer went, and only the begun check is left.
+        const left = memoryDisk();
+        left.put('terramentor-checks', 'checks', 'node', row);
+        const r = page({ disk: left, routes: routes() });
+        const same = await reopen(r);
+        await same.submit();
+        check('...handed in again unchanged it is the same sitting, which the computer counts once', r.sent(CHECK).length === 1 && r.sent(CHECK)[0].body.attemptId === first.body.attemptId && JSON.stringify(r.sent(CHECK)[0].body.review) === JSON.stringify(first.body.review), JSON.stringify(r.sent(CHECK).map(s => s.body.attemptId)));
+        r.close();
+
+        const q = page({ disk, routes: routes({ [DRAW]: () => json(drawn([5, 6, 7, 8].map(MCQ))) }), mode: 'gone' });
+        q.g.setDeviceReplies((url, init, network) => (q.net.mode === 'gone' && new URL(url, 'http://localhost/').pathname === DRAW
+            ? Promise.resolve(new Response(JSON.stringify(drawn([5, 6, 7, 8].map(MCQ))), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } }))
+            : network()));
+        await q.goAway();
+        const next = await reopen(q);
+        check('...and while it waits to be sent, the next check is a new draw', /Question 1 of 4/.test(next.text()) && !FROM_BEFORE.test(next.text()) && !begun(disk).some(b => b.sent || Object.keys(b.answers).length), next.text().slice(0, 300));
+        q.close();
+    }
+    {
+        // An older copy of the library put back hands numbers out again.
+        const disk = memoryDisk();
+        const { p } = await leave(disk);
+        p.close();
+        const [row] = begun(disk);
+        for (const [uuid, says] of [['another', false], ['its-own', true]]) {
+            const there = memoryDisk();
+            there.put('terramentor-checks', 'checks', 'node', { ...row, uuid: 'its-own' });
+            const q = page({ disk: there, routes: routes({ '/api/projects/1/nodes': () => json([{ id: 3, uuid, project_id: 1, parent_id: null, title: 'Word order', status: 'in_progress' }]) }) });
+            await q.g.act(async () => { await q.g.api.getNodes(1); });
+            const c = await reopen(q);
+            check(says ? '...and to the topic they were given in they are' : 'the answers of another topic, which had this number, are not shown', FROM_BEFORE.test(c.text()) === says, c.text().slice(0, 300));
+            q.close();
+        }
+    }
+    {
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        c.m.done();
+        p.net.mode = 'up';
+        let skipped = 0;
+        const again = await reopen(p, { onSkip: () => { skipped++; } });
+        await p.click(p.buttons(again.body, 'Skip topic')[0]);
+        await p.wait();
+        check('a topic skipped from the check opened again: nothing of it is kept', skipped === 1 && begun(disk).length === 0, JSON.stringify([skipped, begun(disk).length]));
+        p.close();
+    }
+    {
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        c.m.done();
+        p.net.routes[CHECK] = () => { throw new TypeError('Failed to fetch'); };
+        await p.comeBack(100);
+        const again = await reopen(p);
+        await p.click(p.buttons(again.body, '4')[0]);
+        const before = FROM_BEFORE.test(again.text());
+        await again.submit();
+        check('handed in and not judged yet, it does not say any more that its answers are not submitted', before && KEPT.test(again.text()) && !FROM_BEFORE.test(again.text()), again.text().slice(0, 200) + again.text().slice(-300));
+        p.close();
+    }
+    {
+        // Explain on two of five leaves too few for a check, and only a new one helps.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        const explain = async (i) => {
+            const at = c.body.querySelector('[data-explain-item]');
+            await p.g.act(async () => { at.dispatchEvent(new p.w.CustomEvent(p.g.EXPLAIN_HELP_EVENT, { bubbles: true })); });
+            return Number(at.getAttribute('data-explain-item')) === i;
+        };
+        const one = await explain(3);
+        await p.wait();
+        check('Explain pressed on a question is kept with it', one && JSON.stringify(begun(disk)[0]?.helped) === '[3]', JSON.stringify(begun(disk)[0]?.helped));
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        const two = await explain(4);
+        await p.wait();
+        check('...and a check that cannot be made any more is not', two && begun(disk).length === 0, JSON.stringify(begun(disk)).slice(0, 200));
+        p.close();
+    }
 }
 
 finish();
