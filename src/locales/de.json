@@ -1634,7 +1634,7 @@
   "Download here anyway": "Trotzdem herunterladen",
   "Download progress": "Download-Fortschritt",
   "Download removed": "Download entfernt",
-  "Download stopped. “{{name}}” won't be downloaded automatically.": "Download gestoppt. „{{name}}“ wird nicht automatisch heruntergeladen.",
+  "Download stopped. “{{name}}” won't be downloaded automatically.": "Download gestoppt. „{{name}}“ wird nicht automatisch geladen.",
   "Download the full log": "Gesamtes Protokoll herunterladen",
   "Download update": "Update herunterladen",
   "Download: at most {{size}} MB, usually a few MB, because only what changed is fetched.": "Download: höchstens {{size}} MB, meist nur wenige MB, weil nur die Änderungen geladen werden.",
