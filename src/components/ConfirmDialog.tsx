@@ -78,7 +78,7 @@ export default function ConfirmDialog() {
                         </div>
                     </div>
                 </div>
-                <div className="px-6 py-4 bg-slate-50 dark:bg-slate-700/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3">
+                <div className="px-6 py-4 bg-slate-50 dark:bg-slate-700/50 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-end gap-3">
                     {dialog.advise === 'cancel' ? (
                         <>
                             <Button variant="quiet" onClick={() => hideConfirm(true)}>{dialog.confirmLabel}</Button>
