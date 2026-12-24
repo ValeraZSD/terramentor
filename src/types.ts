@@ -2264,6 +2264,8 @@ export interface Flashcard {
     /** The same card in every copy of the library; `id` is this database's own. */
     uuid?: string;
     node_id: number;
+    /** Its course, on a card from a session over several courses. */
+    project_id?: number;
     front: string;
     back: string;
     difficulty: number;
