@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "Đã thêm {{count}} thẻ",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} thẻ vẫn đang học và sẽ quay lại {{readyIn}}.",
   "{{count}} cards from a picture_other": "{{count}} thẻ từ hình ảnh",
+  "{{count}} cards left_other": "Còn {{count}} thẻ",
   "{{count}} cards met_other": "Đã học {{count}} thẻ",
   "{{count}} cards of “{{topic}}” wait for another day_other": "{{count}} thẻ của “{{topic}}” chờ ngày khác",
   "{{count}} cards of this topic wait for another day_other": "{{count}} thẻ của chủ đề này chờ ngày khác",

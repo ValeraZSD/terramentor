@@ -63,6 +63,8 @@ export interface ReviewQueue {
     isComplete: boolean;
     /** How many cards are on a (re)learning ladder and will come round again. */
     pendingCount: number;
+    /** Every card was answered at least once: `place` stands at the end, and `pendingCount` is what is left. */
+    allMet: boolean;
     /**
      * Epoch ms at which the next card becomes servable, when every card has been
      * dealt with and the only ones left are further out than `LEARN_AHEAD_MS`.
@@ -360,6 +362,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         // one relearning card left is not complete however many have graduated.
         isComplete: total > 0 && reviewed.size >= total && pending.size === 0,
         pendingCount: pending.size,
+        allMet: unseen === 0,
         waitingUntil,
         serveNow,
         advance,

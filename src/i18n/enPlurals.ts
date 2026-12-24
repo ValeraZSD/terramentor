@@ -54,6 +54,8 @@ const enPlurals: Record<string, string> = {
     "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} cards are still being learned and come back {{readyIn}}.",
     "{{count}} cards from a picture_one": "{{count}} card from a picture",
     "{{count}} cards from a picture_other": "{{count}} cards from a picture",
+    "{{count}} cards left_one": "{{count}} card left",
+    "{{count}} cards left_other": "{{count}} cards left",
     "{{count}} cards met_one": "{{count}} card met",
     "{{count}} cards met_other": "{{count}} cards met",
     "{{count}} cards of “{{topic}}” wait for another day_one": "{{count}} card of “{{topic}}” waits for another day",

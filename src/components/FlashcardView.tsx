@@ -20,7 +20,7 @@ import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
-import ComingBack from './flashcards/ComingBack';
+import { RunPlace } from './flashcards/ComingBack';
 import SessionAnswers from './flashcards/SessionAnswers';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
@@ -352,10 +352,14 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                             {t("Undo")}
                         </Button>
                     )}
-                    <ComingBack count={queue.pendingCount} />
-                    <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("{{min}} of {{length}}", { min: Math.max(1, queue.place - removed.length), length: total })}
-                    </span>
+                    {/* The place stands at the edge, so it stays put as the words beside it come and go. */}
+                    <div className="flex flex-row-reverse items-center gap-3">
+                        <RunPlace queue={queue}>
+                            <span className="text-sm text-muted">
+                                {t("{{min}} of {{length}}", { min: Math.max(1, queue.place - removed.length), length: total })}
+                            </span>
+                        </RunPlace>
+                    </div>
                 </div>
             </div>
 

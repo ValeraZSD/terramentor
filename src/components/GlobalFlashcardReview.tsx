@@ -40,7 +40,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
 import SessionAnswers from './flashcards/SessionAnswers';
-import ComingBack from './flashcards/ComingBack';
+import { RunPlace } from './flashcards/ComingBack';
 import FlashcardView from './FlashcardView';
 import PictureRun from './covers/PictureRun';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
@@ -815,15 +815,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                     <h2 className="font-semibold text-slate-900 dark:text-white hidden sm:inline shrink-0 truncate">
                         {title ?? t("Flashcard Review")}
                     </h2>
-                    <p className="text-sm text-muted tabular-nums truncate">
-                        <span dir="ltr" className="sm:hidden">{queue.place} / {cards.length}</span>
-                        <span className="hidden sm:inline">
-                            {t("{{min}} of {{length}} cards", { count: cards.length, min: queue.place, length: cards.length })}
-                            {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { skipped })}</>}
-                            {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
-                        </span>
-                    </p>
-                    <ComingBack count={queue.pendingCount} short />
+                    <RunPlace queue={queue} short>
+                        <p className="text-sm text-muted tabular-nums truncate">
+                            <span dir="ltr" className="sm:hidden">{queue.place} / {cards.length}</span>
+                            <span className="hidden sm:inline">
+                                {t("{{min}} of {{length}} cards", { count: cards.length, min: queue.place, length: cards.length })}
+                                {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { skipped })}</>}
+                                {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
+                            </span>
+                        </p>
+                    </RunPlace>
                 </div>
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                     <div className={`text-xs text-muted ${hasKeyboard ? 'block' : 'hidden'}`}>

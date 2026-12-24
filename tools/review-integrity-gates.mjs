@@ -233,6 +233,12 @@ console.log('\n--- FlashcardView: a refused rating stays on the card ---');
     // A new card rated Good comes round again too, so the number is no count of mistakes.
     const again = [...doc.querySelectorAll('span[title]')].find(e => /will come round again/.test(e.title));
     check('the card that comes round again is said in words, in no rating\'s colour', /1 coming back/.test(again?.textContent ?? '') && !/red|danger/.test(again.className), again?.outerHTML ?? 'nothing');
+    // With every card met, "3 of 3" would stand still for all the answers still to give.
+    for (let i = 0; i < 2; i++) { await key(' '); await key('3'); }
+    check('every card met: it says how many are left, and no place that stands still', text(doc.body).includes('3 cards left') && !/\d of 3|coming back/.test(text(doc.body)), text(doc.body).slice(0, 120));
+    await key(' ');
+    await key('4');
+    check('…one fewer once a card is done with', text(doc.body).includes('2 cards left'), text(doc.body).slice(0, 120));
     m.unmount();
 }
 
