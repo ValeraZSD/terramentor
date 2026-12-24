@@ -1371,8 +1371,8 @@ export default function MasteryGateModal({
                                             ? t("Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.")
                                             : t("Answers can't be checked while your computer can't be reached.")
                                         : onDisk
-                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: onlyThere })
-                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
+                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score for good, or submit later: your answers are kept on this device.", { count: onlyThere })
+                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score for good, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
                                 </p>
                             )
                             : !down && unreached ? <UncheckedNote why={unreached} many className="mb-2" />

@@ -1417,7 +1417,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     p.g.close();
     const asked = await answerAll(p);
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
-    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or submit later: your answers are kept on this device.'), await dialogText(p));
+    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score for good, or submit later: your answers are kept on this device.'), await dialogText(p));
     await footFits(c, p, 'Submit mastery check', 'Save for later');
     // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
     await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
