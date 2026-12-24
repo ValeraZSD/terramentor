@@ -779,6 +779,10 @@ export default function MasteryGateModal({
     const onlyThere = questions.filter((q, i) => !isReported(i) && needsComputer(q)).length;
     const markedHere = questions.filter((q, i) => !isReported(i) && !needsComputer(q) && !helped.has(i)).length;
     const canHandIn = !down || (keptHere(projectId) && (onlyThere === 0 || markedHere >= minQ));
+    // All answered, and the computer would mark more of it than this device can:
+    // the answers are kept, so "later" is a choice with a button of its own.
+    const canWait = down && onDisk && allAnswered && (!canHandIn || onlyThere > 0);
+    const nowOrLater = canWait && canHandIn && !locked && currentQ === questions.length - 1;
     const currentReport = (() => {
         const ref = questions[currentQ] ? questionRef(questions[currentQ]) : null;
         return ref ? reports[ref] ?? null : null;
@@ -1374,7 +1378,13 @@ export default function MasteryGateModal({
                                     {t("Mark done without the check")}
                                 </Button>
                             )}
-                            <div className="ms-auto flex gap-2">
+                            {/* Three buttons do not fit a phone's row: two rows, each edge to edge. */}
+                            {nowOrLater && (
+                                <Button wrap className="max-sm:w-full" onClick={onClose} disabled={submitting}>
+                                    {t("Save for later")}
+                                </Button>
+                            )}
+                            <div className={`ms-auto flex gap-2 ${nowOrLater ? 'max-sm:w-full' : ''}`}>
                                 <Button onClick={() => goTo(Math.max(0, currentQ - 1))} disabled={currentQ === 0 || submitting}>
                                     {t("Previous")}
                                 </Button>
@@ -1382,12 +1392,12 @@ export default function MasteryGateModal({
                                     <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
-                                ) : nothingLeft || locked || (down && !canHandIn && onDisk && allAnswered) ? (
-                                    <Button variant="primary" onClick={onClose}>
-                                        {t("Close")}
+                                ) : nothingLeft || locked || (canWait && !canHandIn) ? (
+                                    <Button variant="primary" wrap onClick={onClose}>
+                                        {nothingLeft || locked ? t("Close") : t("Save for later")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" wrap onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
+                                    <Button variant="primary" wrap className={nowOrLater ? 'max-sm:flex-1' : ''} onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

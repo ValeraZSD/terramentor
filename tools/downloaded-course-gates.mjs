@@ -2333,6 +2333,9 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     const asked = await answerAll(p);
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or submit later: your answers are kept on this device.'), await dialogText(p));
+    const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
+    c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
+    c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Saved on this device'), await dialogText(p));
     const said = await dialogText(p);
@@ -2376,8 +2379,8 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
         await p.tab.size(...size);
         await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
         await sleep(200);
-        const there = [await inReach(p, null), await inReach(p, 'Close')];
-        c.check(`${name}, text at ${text}: the check's heading and the button that closes it are in reach`, same(there, [true, true]), there);
+        const there = [await inReach(p, null), await inReach(p, 'Save for later')];
+        c.check(`${name}, text at ${text}: the check's heading and the button that saves it for later are in reach`, same(there, [true, true]), there);
         const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
         c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
