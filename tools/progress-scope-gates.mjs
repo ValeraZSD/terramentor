@@ -122,6 +122,7 @@ try {
     const textKeys = list.filter((n) => 'description' in n || 'notes' in n).map((n) => n.title);
     check('no row of the outline carries a topic\'s text', list.length > 0 && textKeys.length === 0, textKeys.join(', '));
     const byId = new Map(list.map((n) => [n.id, n]));
+    check('every row says which topic it is, by the name that outlives its number', list.every((n) => n.uuid === db.prepare('SELECT uuid FROM nodes WHERE id = ?').pluck().get(n.id)), JSON.stringify(list[0]));
     check('has_text says which topics have text: an Overview, or notes', byId.get(taught)?.has_text === true && byId.get(carded)?.has_text === true
         && list.filter((n) => n.has_text).length === 2, JSON.stringify(list.map((n) => [n.title, n.has_text])));
     check('the card counts are the course\'s own', byId.get(carded)?.cards === 12 && byId.get(carded)?.seen === 5,

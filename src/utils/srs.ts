@@ -467,9 +467,9 @@ export function computeSrsUpdate(
  * Review surfaces call this rather than comparing intervals: whether a card comes
  * back is the scheduler's `state`.
  */
-export function requeueAt(update: SrsUpdate): number | null {
-    if (!isInLearning(update.state)) return null;
-    const due = Date.parse(update.next_review);
+export function requeueAt(rated: { state?: number | null; next_review?: string | null }): number | null {
+    if (!isInLearning(rated.state)) return null;
+    const due = Date.parse(rated.next_review ?? '');
     return Number.isFinite(due) ? due : null;
 }
 
@@ -610,37 +610,6 @@ export function srsSnapshot(card: Record<string, unknown>, reviewedAt?: string):
     // of restoring over the newer review.
     if (reviewedAt) out.undo_of = reviewedAt;
     return out;
-}
-
-/** A rating whose write failed, kept so a retry can send exactly it again. */
-export interface UnsentRating {
-    cardId: number;
-    rating: ReviewRating;
-    update: SrsUpdate;
-    snapshot: Record<string, unknown>;
-}
-
-/**
- * The write for a rating press: the one that failed on this card with this
- * rating, again, or a new one. A write can fail AFTER the server stored it (the
- * answer lost on the way back); resent unchanged it carries the same
- * `last_reviewed` stamp, which the endpoint recognises as already applied —
- * recomputed, it would carry a new stamp and count as a second review.
- * The snapshot names the review by that stamp, so its undo can never take back
- * a newer rating made elsewhere.
- */
-export function retryOrNew(
-    unsent: { current: UnsentRating | null },
-    card: CardSrsState & { id: number },
-    rating: ReviewRating,
-    retention: number = REQUEST_RETENTION,
-): UnsentRating {
-    const last = unsent.current;
-    if (last && last.cardId === card.id && last.rating === rating) return last;
-    const update = computeSrsUpdate(card, rating, new Date(), retention);
-    const snapshot = srsSnapshot(card as unknown as Record<string, unknown>, update.last_reviewed);
-    unsent.current = { cardId: card.id, rating, update, snapshot };
-    return unsent.current;
 }
 
 /** The server no longer has the card: it was deleted in another window or on another device. */
