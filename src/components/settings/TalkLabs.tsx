@@ -110,12 +110,18 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 )}
             >
                 <div className="space-y-3 text-normal">
+                    {/* First: a phone shows only the top of this text above the button. */}
+                    <div>
+                        <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
+                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                        <p>{t("The last answer can go a little over it.")}</p>
+                    </div>
                     <div>
                         <h3 className="font-semibold text-strong">{t("What goes to Google")}</h3>
                         <p>{t("While a talk runs, this goes live to Google through your Gemini key, even when your other AI runs on this computer:")}</p>
                         <ul className="my-1 list-disc space-y-0.5 ps-5">
                             <li>{t("What you say and type, and what people near you say")}</li>
-                            <li>{t("The topic with its lesson, your notes, its place in the course and the course's goal")}</li>
+                            <li>{t("The topic with its lesson, your private notes on it, its place in the course and the course's goal")}</li>
                             <li>{t("The parts of this course's files that fit, and your About you text")}</li>
                             <li>{t("The last 20 messages, when you start from a conversation")}</li>
                         </ul>
@@ -124,10 +130,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                     <div>
                         <h3 className="font-semibold text-strong">{t("Microphone")}</h3>
                         <p>{t("The microphone is on only from the moment you start a talk until you pause or end it. Terramentor keeps the text of the talk as a conversation in the assistant, never the sound.")}</p>
-                    </div>
-                    <div>
-                        <h3 className="font-semibold text-strong">{t("What it costs")}</h3>
-                        <p>{t("Google charges your Gemini key until you pause or end the talk, also while nobody speaks: about USD {{low}} to {{high}} an hour. A talk pauses at {{limit}}, and you can change that amount here.", { low: fmt(TALK_HOUR_USD.low), high: fmt(TALK_HOUR_USD.high), limit: usd(Number(limit)) })}</p>
+                        <p>{t("A talk goes on while the assistant is closed. It pauses after 3 minutes without speech.")}</p>
                     </div>
                 </div>
             </Modal>

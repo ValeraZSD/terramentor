@@ -157,6 +157,7 @@ export default function TalkBar() {
                 )}
             </div>
             {phase === 'live' && <TypeRow />}
+            {why === 'limit' && phase === 'paused' && spent - limitUsd >= 0.005 && <p className="text-help text-secondary">{t("The last answer went a little over your limit.")}</p>}
             <div className="flex flex-wrap gap-2">
                 {phase === 'live' && (
                     <Button {...ACTION} variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>
