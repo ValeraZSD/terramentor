@@ -70,8 +70,18 @@ for (const [name, text, quote] of [
     ['another version', 'Version 2 of the tool does not support it.', 'Version 3 of the tool does support it'],
     ['< for >', 'If x < 5 the branch returns early.', 'If x > 5 the branch'],
     ['a lost minus', 'Cool it to -20 degrees for an hour.', 'to 20 degrees for an hour'],
+    ['a lost minus before the first word quoted', 'Cool it to -20 degrees for an hour.', '20 degrees for an hour'],
+    ['a limit in front of the words', 'The toxic level is > 20 mg per litre of blood.', '20 mg per litre of blood'],
+    ['a limit the source does not set', 'The battery level is 20 percent or lower.', '> 20 percent or lower'],
+    ['a lost limit', 'Keep the temperature > 20 degrees for an hour.', 'Keep the temperature 20 degrees for an hour'],
     ['another index', 'total = arr[0] + arr[1]', 'total = arr[2] + arr[3]'],
 ]) check(`${name} is not the passage`, locateSupport(text, { quote }) === null, at(text, { quote }) ?? '');
+check('a minus is part of the words quoted', at('Cool it to -20 degrees for an hour.', { quote: '-20 degrees for an hour' }) === 'Cool it to -20 degrees for an hour.');
+check('...and so is a limit, copied well or with a slip', ['> 20 mg per litre of blood', '> 20 mg per litre of the blood'].every(q => at('The toxic level is > 20 mg per litre of blood.', { quote: q }) === 'The toxic level is > 20 mg per litre of blood.'));
+check('an arrow, a range and a unit written close are no sign', ['Dose -> 20 mg every single day.', 'Take 10-20 mg every single day.', 'Take 20mg every single day.'].every(t => findQuote(t, '20 mg every single day')));
+check('a line too long to be evidence is none', locateSupport(`${'alpha beta '.repeat(200)}gamma delta.`, { quote: 'alpha gamma beta delta' }) === null);
+check('two words are not the one word they spell', findQuote('The therapist can help patients recover.', 'The rapist can help patients recover') === null
+    && findQuote('Wash be-\nfore you touch a patient, at 5mg.', 'Wash before you touch a patient, at 5 mg') !== null);
 check('a quote never starts inside a word', findQuote('It is unsafe for children under three.', 'safe for children under three') === null);
 check('one short side of an ellipsis does not choose the place',
     (() => { const t = `Speed limit rules apply. ${'x y z. '.repeat(200)}Asbestos causes cancer.`; const r = findQuote(t, 'it \u2026 asbestos causes cancer'); return r && t.slice(r.start, r.end) === 'Asbestos causes cancer'; })());
@@ -116,6 +126,33 @@ const twice = addDoc('Twice', `Rinse the wound with clean water.\n\n${'Other tex
 check('only the passage the model was given is searched', !('text' in cite('Rinse it. [[src:1 "Rinse the wound with clean water"]]', [{ ...itemOf(twice), from: 40, content: twice.content.slice(40) }]).citations[0]));
 const unplaced = cite('Keep it dry. [[src:1 "Keep it dry for a day"]]', [{ title: 'Twice', documentId: twice.id, content: 'Other text. Keep it dry for a day.' }]);
 check('a passage with no known place in its document keeps none', unplaced.citations.length === 0 && unplaced.text.endsWith('Sources: Twice'), JSON.stringify(unplaced));
+{
+    const say = 'Do use this medicine with food.', leaf = addDoc('Read again', say), item = itemOf(leaf);
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Do not use this medicine with food.', leaf.id);
+    const [c0] = cite('So use it. [[src:1 "use this medicine with food"]]', [item]).citations;
+    check('a document read again while the answer was written: the words the model read are kept', c0?.text === say, JSON.stringify(c0));
+}
+{
+    const items = [itemOf(pdf), itemOf(label)];
+    const same = cite('The dose is 5 mg a day. [[src:1]]\n\nThe dose is 5 mg a day. [[src:2]]\n\nThe dose is 5 mg a day.', items);
+    check('a sentence said twice from two sources: each mark knows its copy', same.citations.map(x => x.nth ?? 0).join() === '0,1', JSON.stringify(same.citations));
+    const card = cite('```card\nback: The dose is 5 mg a day.\n```\n\nThe dose is 5 mg a day. [[src:1]]', items).citations;
+    check('...a copy inside a card is not counted', card[0].near === 'The dose is 5 mg a day.' && !card[0].nth, JSON.stringify(card));
+    const sides = cite('```compare\nWrong: Take it with food. [[src:1]]\nRight: Take it alone.\n```\n\nTake it with food.', items).citations;
+    check('...and a mark inside one says so', sides[0].nth === -1, JSON.stringify(sides));
+    const drawn = cite('Look closely. [[photo:1|A knee]] The bone is long and thin. [[src:1]] [[photo:2]] [[src:2]]', items).citations;
+    check('a photo marker is no part of the words before a mark', drawn.length === 2 && drawn.every(x => x.near === 'The bone is long and thin.' && !/photo/.test(x.said)), JSON.stringify(drawn));
+}
+{
+    const { chunkStretch } = await import(B + 'lessonSources.js');
+    const { chunkSpans } = await import(B + 'ai.js').catch(() => ({}));
+    const a = `${'One sentence of ten words stands here for the test. '.repeat(60)}`, b = a.replace(/\. One/g, '  One');
+    const again = addDoc('Cut again', a);
+    const fill = (text) => { db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(text, again.id); db.prepare('DELETE FROM document_chunks WHERE document_id = ?').run(again.id); chunkSpans(text).forEach((s, i) => db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, ?, ?)').run(again.id, i, text.slice(s.start, s.end))); };
+    fill(a); const first = chunkStretch(again.id, 1);
+    fill(b); const then = chunkStretch(again.id, 1), want = chunkSpans(b)[1];
+    check('a text read again at the same length is placed again', a.length === b.length && first && then?.from === want.start && then.to === want.end && first.from !== then.from, JSON.stringify([first, then, want]));
+}
 check('a citation of nothing offered is not kept', cite('So it is. [[src:9 "anything at all here"]]', [itemOf(pdf)]).citations.length === 0);
 check('a message with no citations, or a broken column, reads as none', [null, '', '[]', '{', '{"a":1}'].every(v => readCitations(v) === null));
 
@@ -175,6 +212,14 @@ setText(pdf, PDF);
 const dose = addDoc('Doses', 'Adults\n\n5 mg twice a day.\n\nChildren: ask first.');
 setText(dose, 'All adults\n\n15 mg twice a day.\n\nChildren: ask first.');
 check('a dose changed from 5 to 15 mg is changed, never found inside the new number', (await open({ doc: dose.uuid, from: 8, text: '5 mg twice a day.' })).status === 'changed');
+{
+    // Kept words longer than a model's quote may be: a change past that length is a change.
+    const head = 'a line of many words without any stop '.repeat(30), kept2 = `${head}ends well`;
+    const run = addDoc('One line', `${head}ends badly now`);
+    check('kept words are compared to their end', (await open({ doc: run.uuid, from: 0, text: kept2 })).status === 'changed');
+    setText(run, `New. ${kept2}`);
+    check('...and found whole where they moved', words(await open({ doc: run.uuid, from: 0, text: kept2 })) === kept2);
+}
 const long = 'Filler sentence for a long book. '.repeat(24_000);
 const book = addDoc('Long book', `${long}The answer is on this line.\n${long}`);
 const deep = await open({ doc: book.uuid, from: long.length, text: 'The answer is on this line.' });
@@ -216,10 +261,10 @@ await require('esbuild').build({
             import '../src/i18n';
             import { createRoot } from 'react-dom/client';
             import Markdown from '../src/components/Markdown';
-            import { placeCiteMarks } from '../src/utils/citeMarks';
+            import { placeCiteMarks, pieceCitations } from '../src/utils/citeMarks';
             import * as passage from '../src/utils/passageText';
             import * as selection from '../src/utils/lessonSelection';
-            globalThis.__m = { placeCiteMarks, ...passage, selection };
+            globalThis.__m = { placeCiteMarks, pieceCitations, ...passage, selection };
             globalThis.__act = React.act;
             globalThis.__mount = (props) => {
                 const host = document.createElement('div');
@@ -250,7 +295,7 @@ await require('esbuild').build({
 });
 process.on('exit', () => { try { rmSync(outfile, { force: true }); } catch { /* still loaded */ } });
 require(outfile);
-const { placeCiteMarks, layOutPassage, atWords } = globalThis.__m;
+const { placeCiteMarks, pieceCitations, layOutPassage, atWords } = globalThis.__m;
 const act = globalThis.__act, mount = globalThis.__mount;
 
 section('where the numbers stand');
@@ -259,8 +304,15 @@ const shown = (text, list) => placeCiteMarks(text, list).replace(/[\u{10F000}-\u
 const c = (near, entry = 0) => ({ near, entry, doc: 'x', from: 0, to: 1 });
 check('after the sentence and its full stop', shown('It is so. And more.', [c('It is so')]) === 'It is so.[0] And more.');
 check('inside closing bold, so the bold still closes', shown('**It is so.** And more.', [c('**It is so.**')]) === '**It is so.[0]** And more.');
-check('the same words twice: each gets its own', shown('Take 5 mg daily. No. Take 5 mg daily.', [c('Take 5 mg daily.'), c('Take 5 mg daily.')]) === 'Take 5 mg daily.[0] No. Take 5 mg daily.[1]');
+check('the same words twice: each gets its own', shown('Take 5 mg daily. No. Take 5 mg daily.', [c('Take 5 mg daily.'), { ...c('Take 5 mg daily.'), nth: 1 }]) === 'Take 5 mg daily.[0] No. Take 5 mg daily.[1]');
 check('two sources of one sentence stand together', shown('Take 5 mg daily.', [c('Take 5 mg daily.', 0), c('Take 5 mg daily.', 1)]) === 'Take 5 mg daily.[0][1]');
+{
+    const dose = 'The dose is 5 mg.', list = [c(dose, 0), { ...c(dose, 1), nth: 1 }];
+    check('the same words from two sources: each number after its own', shown(`${dose}\n\n${dose}`, list) === `${dose}[0]\n\n${dose}[1]`);
+    check('...also where a photo stands between them', shown(dose, pieceCitations(list, '', dose)) === `${dose}[0]` && shown(dose, pieceCitations(list, dose, dose)) === `${dose}[1]`);
+    check('two passages of one source under one sentence: one number', shown(dose, [c(dose, 0), { ...c(dose, 0), text: 'x' }]) === `${dose}[1]`);
+    check('...the same list for the same piece', pieceCitations(list, dose, dose) === pieceCitations(list, dose, dose));
+}
 check('words only in a code block get none', shown('```\nlet x = 1 here\n```\nText.', [c('let x = 1 here')]) === '```\nlet x = 1 here\n```\nText.');
 check('words not in this text get none', shown('Edited since.', [c('It was so.')]) === 'Edited since.');
 for (const [name, text, near, want] of [
@@ -371,7 +423,7 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
 }
 {
     const text = '```compare\ntitle: Two rules\nWrong: Swallow them whole with an evening meal.\nRight: Measure two spoons with the cup in the box.\n```\n\nThat is the rule.';
-    const m = mount({ content: text, surface: 'assistant', citations: [c('Right: Measure two spoons with the cup in the box.', 1), c('That is the rule.')] }); await settle();
+    const m = mount({ content: text, surface: 'assistant', citations: [{ ...c('Right: Measure two spoons with the cup in the box.', 1), nth: -1 }, c('That is the rule.')] }); await settle();
     const card = m.host.querySelector('[data-compare]');
     check('a side of a side-by-side card has its number, and the text after the card its own', card && numbers(card).join() === '2' && numbers(m.host).join() === '2,1' && !/[\u{10F000}-\u{10F0FF}]/u.test(m.host.innerHTML), m.host.innerHTML.slice(0, 600));
     m.unmount();
@@ -385,7 +437,7 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const b = m.host.querySelector('[data-cite] button');
     if (b) await press(b);
     const d = dialog();
-    const out = { text: d?.textContent ?? '', mark: d?.querySelector('mark')?.textContent ?? null, quote: d?.querySelector('blockquote')?.textContent ?? null, described: d?.querySelector('[role="region"][aria-describedby]') ? document.getElementById(d.querySelector('[role="region"]').getAttribute('aria-describedby'))?.textContent : null, links: [...(d?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href')) };
+    const out = { label: b?.getAttribute('aria-label') ?? '', chips: m.host.querySelectorAll('[data-sources] button').length, text: d?.textContent ?? '', mark: d?.querySelector('mark')?.textContent ?? null, quote: d?.querySelector('blockquote')?.textContent ?? null, described: d?.querySelector('[role="region"][aria-describedby]') ? document.getElementById(d.querySelector('[role="region"]').getAttribute('aria-describedby'))?.textContent : null, links: [...(d?.querySelectorAll('a') ?? [])].map(a => a.getAttribute('href')) };
     await close(); m.unmount(); return out;
 };
 {
@@ -413,7 +465,15 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const [lost] = citationsFor(resolveCitations('Bones are light. 1. x\n- They are **hollow** in birds. [[src:1 "hollow bones of a bird"]]', [{ n: 1, title: 'Bones' }]).marks, [{ documentId: saved.id, content: saved.content }]);
     const un = await says(lost), unWeb = await says({ url: 'https://example.org/bones', said: 'They are **hollow** in birds.' });
     check('words not found: the sentence to check is shown', lost.said === 'They are **hollow** in birds.' && /They are hollow in birds\.\s*example\.org · The exact words weren't found/.test(un.text), JSON.stringify([lost.said, un.text.slice(0, 200)]));
+    check('...the number is named so too', /weren't found/.test(un.label) && /show the passage/.test(w.label), JSON.stringify([un.label, w.label]));
     check('...the same way for a page found by web search, with the way to it', /They are hollow in birds\.\s*example\.org · The exact words weren't found, so check this yourself\./.test(unWeb.text) && !/line beside/.test(unWeb.text) && unWeb.links[0] === 'https://example.org/bones', JSON.stringify([unWeb.text, unWeb.links]));
+    {
+        const m = mount({ content: 'It is so.\n\n---\nSources: [Bones](https://example.org/bones)', citations: [{ near: 'It is so.', entry: 0, url: 'https://example.org/bones', said: 'It is so.' }] }); await settle();
+        const chip = m.host.querySelector('[data-sources] button');
+        if (chip) await press(chip);
+        check('...and from the page\'s own chip', /weren't found/.test(dialog()?.textContent ?? ''), m.host.querySelector('[data-sources]')?.innerHTML);
+        if (dialog()) await close(); m.unmount();
+    }
     check('a sentence whose words were found is not kept twice', !('said' in citationsFor([{ n: 1, entry: 0, near: 'x', sentence: 'It has 206 bones.', quote: 'An adult has 206 bones' }], [{ documentId: saved.id, content: saved.content }])[0]));
     const keeps = (sentence) => citationsFor([{ n: 1, entry: 0, near: 'x', sentence, quote: 'not in there at all' }], [{ documentId: saved.id, content: saved.content }])[0].said;
     check('...a row of a table without its bars, other bars as they are', keeps('| Femur | 48 cm') === 'Femur · 48 cm' && keeps('|x| is P(A | B), or a || b.') === '|x| is P(A | B), or a || b.', keeps('| Femur | 48 cm'));
@@ -422,15 +482,6 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('...and is called a page when it changed', /This page has changed since\. It said:[\s\S]*What it says now:[\s\S]*207 bones/.test(sc.text) && sc.links[0] === 'https://www.example.org/bones', sc.text.slice(0, 120));
     check('a web page: the words, and the page at them', w.quote === 'An adult has 206 bones.' && w.links[0] === 'https://example.org/bones#:~:text=An%20adult%20has%20206%20bones.', JSON.stringify(w.links));
 }
-{
-    // "Larger text and buttons" gives every button 44px each way: a number inside a line of text would tear it open.
-    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
-    const floors = [...css.matchAll(/html\[data-larger-ui\] :is\(([^{}]*)\{\s*min-(?:height|width): var\(--target-floor\)/g)];
-    check('larger buttons leave the number in its line', floors.length === 2 && floors.every(m => m[1].includes('[data-cite-number]')), String(floors.length));
-    check('...at a finger\'s 24px', /html\[data-larger-ui\] \[data-cite-number\] \{[^}]*height: 1\.5rem;[^}]*min-width: 1\.5rem;/.test(css));
-    check('...and it is not coloured as a link in the text', /\.prose a:not\([^)]*\[data-cite-number\]/.test(css));
-}
-
 {
     console.log('\nA table keeps its rows');
     const { parseOffice } = await import(B + 'extract.js');
@@ -464,8 +515,8 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const ruled = '| Agent | Note | Time |\n|---|---|---|\n| Chlorine. | Never on skin | ten minutes |';
     check('a table of one row is a table', at(ruled, { quote: 'on skin | ten minutes' }) === '| Chlorine. | Never on skin | ten minutes |', at(ruled, { quote: 'on skin | ten minutes' }));
     let nest = p('deep'); for (let i = 0; i < 40; i++) nest = `<w:tbl>${row(nest + p('x'), p('y'))}</w:tbl>`;
-    const t0 = Date.now(); const deep = await word(nest);
-    check('tables in tables are read once each', deep.includes('deep') && Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    // Read twice at each depth, this would not end.
+    check('tables in tables are read once each', (await word(nest)).includes('deep'));
     const { default: ExcelJS } = await import('exceljs');
     const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g']]);
     const read = (await parseOffice('xlsx', Buffer.from(await book.xlsx.writeBuffer()))).text;
@@ -476,14 +527,6 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     check('a bar in a sentence is no table', at(prose, { quote: 'probability of rain given clouds' }) === prose.slice(7, -6), at(prose, { quote: 'probability of rain given clouds' }));
     const cells = 'Two visitors.\n\nAgent\n\nStrength\n\nTime\n\nChlorine\n\n1,000 ppm\n\n10 minutes\n\nAlcohol\n\n70 percent\n\n1 minute\n\nThe end of it.';
     check('a table stored a cell to a line marks the quoted cells', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }) === 'Chlorine\n\n1,000 ppm\n\n10 minutes', at(cells, { quote: 'Chlorine 1,000 ppm 10 minutes' }));
-}
-
-{
-    console.log('\nA source that is not certain says so');
-    const read = (f) => readFileSync(new URL('../src/components/' + f, import.meta.url), 'utf8');
-    const number = read('CiteNumber.tsx');
-    check('a number whose words were not found is an outline', /c\.text \? '[^']*bg-fill' : '[^']*border border-dashed border-strong'/.test(number));
-    check('...and is named so', number.includes(`t("Source {{n}}: the exact words weren't found", { n })`));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

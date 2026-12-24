@@ -52,19 +52,28 @@ function saidIn(mark) {
     return said ? { said } : {};
 }
 
+/** Where a mark's number goes, and which source it is. */
+const placeOf = (mark) => ({ near: mark.near, ...(mark.nth ? { nth: mark.nth } : {}), entry: mark.entry });
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
     if (!doc?.uuid) return null;
     const content = String(doc.content ?? '');
     // Only what the model was given is searched: the same words elsewhere in
-    // the document are not what it read.
+    // the document are not what it read, and neither are the document's words
+    // now, when it was read again while the answer was written.
     const given = stretchOf(content, item);
     if (!given) return null;
     const { from, to } = given;
-    const out = { near: mark.near, entry: mark.entry, doc: doc.uuid, from, to };
-    const found = locateSupport(content.slice(from, to), mark);
-    if (!found) return { ...out, ...saidIn(mark), begins: content.slice(from, Math.min(to, from + BEGINS)) };
+    const out = { ...placeOf(mark), doc: doc.uuid, from, to };
+    const read = String(item.content ?? '') || content.slice(from, to);
+    const support = locateSupport(read, mark);
+    if (!support) return { ...out, ...saidIn(mark), begins: content.slice(from, Math.min(to, from + BEGINS)) };
+    const words = read.slice(support.start, support.end);
+    const found = findQuote(content.slice(from, to), words, null, { whole: true });
+    // Kept as they were read, so opening them says the document has changed.
+    if (!found) return { ...out, text: words };
     const left = Math.max(0, from - AROUND);
     const whole = wholeSentence(content.slice(left, to + AROUND), { start: from - left + found.start, end: from - left + found.end });
     const start = left + whole.start, end = left + whole.end;
@@ -74,10 +83,10 @@ function inDocument(mark, item) {
 /**
  * What to keep about the marked sentences of a stored text.
  *
- * @param {{n: number, entry: number, near: string, sentence: string, quote: string}[]} marks citations.js `resolveCitations`
+ * @param {{n: number, entry: number, near: string, nth?: number, sentence: string, quote: string}[]} marks citations.js `resolveCitations`
  * @param {object[]} items the sources as they were numbered: item 0 is source 1
- * @returns {{near: string, entry: number, doc?: string, from?: number, to?: number, begins?: string, said?: string, url?: string, text?: string}[]}
- *   `near`: the words before the mark. `entry`: which of the Sources line's
+ * @returns {{near: string, nth?: number, entry: number, doc?: string, from?: number, to?: number, begins?: string, said?: string, url?: string, text?: string}[]}
+ *   `near`: the words before the mark, `nth`: which copy of them. `entry`: which of the Sources line's
  *   entries it is. `text`: the words that support it, absent when they were not
  *   found; `from`/`to` is then the whole passage the model was given, and
  *   `begins` how it starts, `said` the marked sentence.
@@ -92,7 +101,7 @@ export function citationsFor(marks = [], items = []) {
                 if (kept) out.push(kept);
             } else if (item?.url) {
                 const found = locateSupport(item.content, mark);
-                out.push({ near: mark.near, entry: mark.entry, url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : saidIn(mark)) });
+                out.push({ ...placeOf(mark), url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : saidIn(mark)) });
             }
         } catch (err) {
             // The answer is stored either way; this sentence keeps its Sources entry.
@@ -156,8 +165,8 @@ function standing(content, { from, text }) {
     if (content.slice(from, from + text.length) === text) return { start: from, end: from + text.length };
     const left = Math.max(0, from - NEARBY);
     // The same words may stand twice: the copy nearest the place they had.
-    const near = findQuote(content.slice(left, from + text.length + NEARBY), text, from - left);
-    const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text, from);
+    const near = findQuote(content.slice(left, from + text.length + NEARBY), text, from - left, { whole: true });
+    const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text, from, { whole: true });
     if (!at) return null;
     // `findQuote` reads letters alone, so a dose is never found inside a longer
     // number; the full stop after them is the sentence's too.

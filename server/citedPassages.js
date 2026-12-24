@@ -27,6 +27,8 @@ const PART_MIN_UNSPACED = 4;
 const QUOTE_FLOOR = 0.7;
 /** A marked stretch grown to whole sentences stays under this. */
 const SPAN_MAX = 420;
+/** The longest stretch kept as an answer's evidence: a longer one, a line without a full stop, points at nothing. */
+export const SUPPORT_MAX = 2000;
 /** A table's cells reach the text as lines this short, each a paragraph of its own; this many in a row are a table. */
 const CELL_MAX = 40;
 const CELLS_LEAST = 4;
@@ -68,15 +70,26 @@ function lettersOf(text) {
 const SIGNS = /\[\d{1,3}\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)/gu;
 const signsOf = (text) => (String(text).match(SIGNS) ?? []).map(x => ({ '<=': '\u2264', '>=': '\u2265', '\u2212': '-' }[x] ?? x));
 
-/** The numbers of a text written with a minus. */
-const belowZero = (text) => [...String(text).matchAll(/(?<!\p{N} ?)(?<!\p{L})[-\u2212](\d+(?:[.,]\d+)*)/gu)].map(m => m[1].replace(',', '.'));
+/** A number as it is compared: "1,000" is 1000 and "1,5" is 1.5. */
+const plainNumber = (raw) => raw.replace(/,(?=\d{3}(?:\D|$))/g, '').replace(',', '.');
+
+/** A minus, or a sign that sets a limit, in front of a number. An arrow or a quotation's `>` is neither. */
+const BOUND = '(?:<=|>=|[<\\u2264\\u2265\\u2260\\u00B1]|(?<![-=]|(?:^|\\n)[ \\t]*)>)[ \\t]?|(?<!\\p{N} ?)(?<!\\p{L})[-\\u2212]';
+const BOUND_NUMBER = new RegExp(`(${BOUND})(\\d+(?:[.,]\\d+)*)`, 'gu');
+const BOUND_BEFORE = new RegExp(`(?:${BOUND})$`, 'u');
+/** `text` from `start` to `end`, a `>` it opens with still a sign where words stand before it on its line. */
+const inPlace = (text, start, end) => (/\S[ \t]*$/.test(text.slice(Math.max(0, start - 40), start)) ? '.' : '') + text.slice(start, end);
+/** A quote that opens `> 20` was copied from a limit, not from a quotation. */
+const quoted = (quote) => String(quote).replace(/^\s*(?=>=?\s?\d)/, '.');
+/** The numbers of a text that carry such a sign, each with it. */
+const boundNumbers = (text) => [...String(text).matchAll(BOUND_NUMBER)].map(m => ({ n: plainNumber(m[2]), says: signsOf(`${m[1].trim()}1`).join('') + plainNumber(m[2]) }));
 
 /**
  * Does `text` have, in `start`-`end`, every sign the quote has, and no other?
  * A `[2]` only the source has is a footnote the quote left out.
  */
-function sameSigns(text, start, end, quoted) {
-    const wanted = signsOf(quoted), there = signsOf(text.slice(start, end) + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
+function sameSigns(text, start, end, said) {
+    const wanted = signsOf(quoted(said)), there = signsOf(inPlace(text, start, end) + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
     const plain = (list) => list.filter(x => x[0] !== '[').join('');
     let from = 0;
     return plain(wanted) === plain(there)
@@ -92,32 +105,45 @@ function splits(before, after, beyondBefore, beyondAfter) {
     return !UNSPACED.test(before) && !UNSPACED.test(after) && !(/\p{Ll}/u.test(before) && /\p{Lu}/u.test(after));
 }
 
+/** Where the quote has a space, as places in its letters: "the rapist" is not "therapist". */
+function spacesOf({ said, letters, at }) {
+    const out = [];
+    for (let i = 1; i < letters.length; i++) if (/\p{L}/u.test(letters[i - 1]) && /\p{L}/u.test(letters[i]) && /\s/.test(said.slice(at[i - 1], at[i]))) out.push(i);
+    return out;
+}
+
 /**
  * The stretch of `text` a quote was copied from, or null when it is not there.
  * An ellipsis is a cut: each side is looked for, in order, and the stretch runs
  * from the first to the last when they stand close together, else is the longer
  * side. Never part of a word or a number, and never with another sign in it: `x > 5`
  * is not `x < 5`. Words that stand there more than once are taken where they
- * come first, or closest to `near`.
+ * come first, or closest to `near`. `whole`: the quote is a text's own words,
+ * kept, so all of it must stand there and an ellipsis in it is no cut.
  */
-export function findQuote(text, quote, near = null) {
+export function findQuote(text, quote, near = null, { whole = false } = {}) {
     const raw = String(text ?? '');
-    const wanted = String(quote ?? '').slice(0, QUOTE_MAX);
+    const wanted = whole ? String(quote ?? '') : String(quote ?? '').slice(0, QUOTE_MAX);
     const unspaced = UNSPACED.test(wanted);
-    const parts = wanted.split(/\s*(?:\u2026|\.{3,}|\[\u2026\]|\[\.\.\.\])\s*/)
-        .map(p => ({ said: p, letters: lettersOf(p).letters }));
+    const parts = (whole ? [wanted] : wanted.split(/\s*(?:\u2026|\.{3,}|\[\u2026\]|\[\.\.\.\])\s*/))
+        .map(p => ({ said: p, ...lettersOf(p) }))
+        .map(p => ({ ...p, spaces: spacesOf(p) }));
     const told = parts.length > 1 ? parts.filter(p => p.letters.length >= (unspaced ? PART_MIN_UNSPACED : PART_MIN)) : parts;
-    if (told.reduce((n, p) => n + p.letters.length, 0) < (unspaced ? QUOTE_MIN_UNSPACED : QUOTE_MIN)) return null;
+    if (told.reduce((n, p) => n + p.letters.length, 0) < (whole ? 1 : unspaced ? QUOTE_MIN_UNSPACED : QUOTE_MIN)) return null;
     const source = lettersOf(raw);
     const read = (from) => {
         const spans = [];
         let first = -1;
-        for (const { said, letters } of told) {
+        for (const { said, letters, spaces } of told) {
             let span = null;
             for (let i = source.letters.indexOf(letters, from); i !== -1 && !span; i = source.letters.indexOf(letters, i + 1)) {
-                const start = source.at[i], last = source.at[i + letters.length - 1];
+                let start = source.at[i];
+                const last = source.at[i + letters.length - 1];
                 const end = last + String.fromCodePoint(raw.codePointAt(last)).length;
                 if (splits(raw[start - 1], raw[start], raw[start - 2]) || splits(raw[end - 1], raw[end], null, raw[end + 1])) continue;
+                if (spaces.some(k => source.at[i + k] - source.at[i + k - 1] === 1 && splits(raw[source.at[i + k - 1]], raw[source.at[i + k]]))) continue;
+                // "20 degrees" is not what "-20 degrees" says: the sign in front of the first number is part of the words.
+                if (/\d/.test(raw[start])) start -= BOUND_BEFORE.exec(raw.slice(Math.max(0, start - 40), start))?.[0].length ?? 0;
                 if (!sameSigns(raw, start, end, said)) continue;
                 span = { start, end };
                 if (first < 0) first = i;
@@ -126,10 +152,10 @@ export function findQuote(text, quote, near = null) {
             if (!span) return null;
             spans.push(span);
         }
-        const whole = { start: spans[0].start, end: spans[spans.length - 1].end };
+        const all = { start: spans[0].start, end: spans[spans.length - 1].end };
         return {
             first,
-            at: whole.end - whole.start <= SPAN_MAX * 2 ? whole
+            at: whole || all.end - all.start <= SPAN_MAX * 2 ? all
                 : spans.reduce((a, b) => (b.end - b.start > a.end - a.start ? b : a)),
         };
     };
@@ -197,7 +223,7 @@ function withTables(text, units) {
 function termsOf(text) {
     const out = new Set();
     for (const [raw] of String(text ?? '').normalize('NFKC').toLowerCase().matchAll(/\d+(?:[.,]\d+)*|[\p{L}\p{M}]+/gu)) {
-        if (/^\d/.test(raw)) { out.add(raw.replace(/,(?=\d{3}(?:\D|$))/g, '').replace(',', '.')); continue; }
+        if (/^\d/.test(raw)) { out.add(plainNumber(raw)); continue; }
         if (UNSPACED.test(raw)) {
             if (raw.length === 1) out.add(raw);
             for (let i = 0; i + 2 <= raw.length; i++) out.add(raw.slice(i, i + 2));
@@ -218,7 +244,10 @@ export function matchSentence(text, quote) {
     const wanted = termsOf(quote);
     if (wanted.size < 2) return null;
     const numbers = [...wanted].filter(t => /^\d/.test(t));
-    const signs = signsOf(quote);
+    const signs = signsOf(quoted(quote));
+    // Of the numbers the quote names, each has the sign it has there, or none: "> 20" is not "20".
+    const bounds = (list) => [...new Set(list.filter(b => numbers.includes(b.n)).map(b => b.says))].sort().join();
+    const bound = bounds(boundNumbers(quoted(quote)));
     const units = withTables(text, sentencesOf(text)).map(u => ({ ...u, terms: termsOf(text.slice(u.start, u.end)) }));
     if (!units.length) return null;
     const weight = new Map();
@@ -234,10 +263,10 @@ export function matchSentence(text, quote) {
     const consider = (list) => {
         const terms = new Set(list.flatMap(u => [...u.terms]));
         if (!numbers.every(t => terms.has(t))) return;
-        const says = text.slice(list[0].start, list[list.length - 1].end);
-        const there = signsOf(says), below = belowZero(says);
+        const says = inPlace(text, list[0].start, list[list.length - 1].end);
+        const there = signsOf(says);
         if (!signs.every(x => there.includes(x))) return;
-        if (belowZero(quote).join() !== below.filter(n => numbers.includes(n)).join()) return;
+        if (bound !== bounds(boundNumbers(says))) return;
         let held = 0, words = 0;
         for (const [t, w] of weight) if (terms.has(t)) { held += w; words++; }
         if (words < 2) return;
@@ -294,5 +323,5 @@ export function wholeSentence(text, span) {
 export function locateSupport(text, { quote = '' } = {}) {
     const source = String(text ?? '');
     const place = quote ? findQuote(source, quote) ?? matchSentence(source, quote) : null;
-    return place ? wholeSentence(source, place) : null;
+    return place && place.end - place.start <= SUPPORT_MAX ? wholeSentence(source, place) : null;
 }

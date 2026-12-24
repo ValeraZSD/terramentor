@@ -9,6 +9,7 @@ import { api, newAttemptId } from '../../api';
 import Markdown from '../Markdown';
 import { TopicPhotoFigure, TopicPhotoGrid } from '../TopicPhoto';
 import { photoSegments } from '../../utils/photoMarkers';
+import { pieceCitations } from '../../utils/citeMarks';
 import { FlashcardDrillLauncher } from '../drills/DrillLauncher';
 import { Explain } from '../ui/Disclosure';
 import { Button } from '../ui/Button';
@@ -356,7 +357,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
             {/* A topic learned by sight: the text is cut where it places a
                 photo, and the photo is drawn there from the card's own list
                 (a marker naming a photo the card does not carry draws nothing). */}
-            {photoSegments(body).map((seg, i) => 'photo' in seg ? (
+            {photoSegments(body).map((seg, i, all) => 'photo' in seg ? (
                 placed.get(seg.photo) && (
                     <div key={`p${i}`} className="my-5">
                         <TopicPhotoFigure photo={placed.get(seg.photo)!} />
@@ -375,7 +376,7 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
                     // missed its pre-build shows a "Build widget" button instead.
                     autoBuild={false}
                     surface="feed-lesson"
-                    citations={card.citations}
+                    citations={pieceCitations(card.citations, all.slice(0, i).map(s => ('text' in s ? s.text : '')).join('\n'), seg.text)}
                     onRepaired={(original, repaired) => repairFeedVisual(card.key, original, repaired)}
                 />
             ))}
