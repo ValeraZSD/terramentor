@@ -871,6 +871,12 @@ scenario('opened without the computer, which has a password', async (c) => {
         await c.back(g, tab, (r) => (r.path === '/api/auth/status' ? { status: 200, body: JSON.stringify({ enabled: true, authenticated: inside }) } : inside ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' }));
         const after = { authChecked: true, authEnabled: true, authenticated: inside, open: inside };
         c.check(`the computer is back: ${inside ? 'the page knows of the password, and that it is signed in' : 'signed out meanwhile, it is locked'}`, await until(async () => same(await said(), after), 10_000), await said());
+        if (!inside) continue;
+        let asked = 0;
+        g.rule = (r) => (r.path === '/api/auth/status' ? { status: 200, body: asked++ ? JSON.stringify({ enabled: true, authenticated: true }) : '{"enab' } : 'pass');
+        await tab.go(`${g.url}/?store`);
+        await tab.run(() => t.useStore.getState().loadAuth());
+        c.check('there all along, and only the reply to that came apart: it is asked again', await until(async () => same(await said(), after), 10_000) && !await tab.run(inPage.down), [await said(), asked]);
     }
 });
 
