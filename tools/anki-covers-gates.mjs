@@ -24,6 +24,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import * as zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
@@ -443,10 +444,26 @@ section('mask files are data, and may be hostile');
     let opened = 0;
     await finishCovers({ ...deck, skipped: [], deckCounts: new Map(), files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => { opened++; return heavy; } });
     ok('a deck of files with a million points each way stops being read', opened > 10 && opened < 30, opened);
+    // Drawings of 200 long outlines, each asked by 500 numbers: more than one deck may hold, from the first picture on.
+    const outline = Array.from({ length: 400 }, (_, i) => [0.5 + 0.3 * Math.cos(i / 63.7), 0.5 + 0.3 * Math.sin(i / 63.7)].map(v => v.toFixed(4)).join()).join(' ');
+    const entries = readCoverEntries(Array.from({ length: 200 }, () => `{{c1::image-occlusion:polygon:points=${outline}}}`).join(' '));
+    const huge = { cards: [], pictures: [], skipped: [], deckCounts: new Map() };
+    for (let i = 0; i < 200; i++) {
+        for (let ask = 1; ask <= 500; ask++) huge.cards.push({ noteId: i, deck: 'd', picture: i, ask });
+        huge.pictures.push({ noteId: i, image: { file: 'p.png' }, hide: 'all', comments: 0, otherMedia: 0, masks: [], entries });
+    }
+    let turns = 0, drawing = true;
+    const tick = () => { if (drawing) { turns++; setImmediate(tick); } };
+    setImmediate(tick);
+    const spent = process.cpuUsage();
+    await finishCovers({ ...huge, files: new Map([['p.png', { mime: 'image/png', width: 900, height: 700 }]]), mode: 'stored', read: async () => null });
+    drawing = false;
+    const seconds = process.cpuUsage(spent).user / 1e6;
+    ok('a deck of drawings too large to hold leaves the server its turns, and stops being drawn', huge.cards.length === 0 && huge.skipped.length === 100_000 && turns >= 15 && turns <= 60, { turns, seconds, left: huge.cards.length, skipped: huge.skipped.length });
     const long = readCoverEntries(`{{c1::image-occlusion:polygon:points=${Array.from({ length: 6000 }, (_, i) => `${(i % 100) / 100},${(i % 97) / 97}`).join(' ')}}}`);
     ok('an outline of thousands of points in a note is thinned as it is read', JSON.stringify(long.shapes).match(/\[[\d.]+,[\d.]+\]/g)?.length === 2000, JSON.stringify(long).slice(0, 200));
     refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
-    for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
+    for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['transforms of nothing but letters', svg(`<g transform="${'a'.repeat(1000)}"/>`.repeat(4900))], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
         const t0 = Date.now(); try { readMasks(text); } catch { /* refusing is fine */ }
         // Read in one pass this is under a second anywhere; tried from every letter it takes many minutes.
         ok(`${label}: over in one pass`, Date.now() - t0 < 30_000, `${Date.now() - t0} ms`);
@@ -506,10 +523,56 @@ section('the preview, and the picture refused');
     ok('three covered cards among forty others: one of them is a sample', view.samples.length === 3 && view.samples.some(s => s.covers) && view.samples.some(s => !s.covers), view.samples.map(s => !!s.covers));
     same('the counts say how many ask about a picture', [view.stats.cards, view.stats.coverCards], [43, 3]);
     const bare = commitImport(mixed, { projectName: 'No media', includeMedia: false });
+    same('…and what each deck holds with the pictures and without', [view.stats.decks, view.stats.decksWithoutPictures].map(d => d.reduce((n, x) => n + x.count, 0)), [43, bare.imported]);
+    same('…which is nothing new for a deck without such cards', buildPreview(await parseApkg(pkg('native'), { importMedia: false })).stats.decksWithoutPictures, undefined);
     same('without the pictures the covered cards stay out, and are counted', [bare.imported, bare.skipped], [40, 3]);
     ok('with the reason', Object.keys(bare.skipReasons).some(r => /picture/.test(r)), bare.skipReasons);
     ok('and none is in the library without its picture', cardsOf(bare.projectId).every(c => !c.covers && !c.cover_set));
     ok('the course’s own text counts what came', /^40 cards/.test(db.prepare('SELECT description FROM projects WHERE id = ?').pluck().get(bare.projectId)));
+    {
+        // The importer's own screen: it promises what its button imports.
+        const require = createRequire(import.meta.url), { JSDOM } = require('jsdom');
+        const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+        for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'localStorage', 'MutationObserver', 'DOMParser', 'NodeFilter', 'SVGElement']) {
+            Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
+        }
+        globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+        globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+        window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+        const outfile = join(scratch, 'importer.cjs');
+        await require('esbuild').build({
+            stdin: {
+                contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import AnkiImportModal from '../src/components/AnkiImportModal';
+                    globalThis.__act = React.act;
+                    globalThis.__importer = () => { const root = createRoot(document.body.appendChild(document.createElement('div'))); root.render(<AnkiImportModal open onClose={() => { }} />); return () => root.unmount(); };`,
+                resolveDir: fileURLToPath(new URL('.', import.meta.url)), loader: 'tsx',
+            },
+            bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic', outfile, logLevel: 'silent',
+            define: { 'process.env.NODE_ENV': '"development"' },
+            loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
+            plugins: [{ name: 'stubs', setup(b) {
+                b.onResolve({ filter: /\/(store|api)$/ }, x => ({ path: x.path.split('/').pop(), namespace: 'stub' }));
+                b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: "const s = { addToast() {}, consumeAnkiImportFile: () => ({ name: 'deck.apkg' }), loadProjects: async () => {}, openProject() {}, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });" }));
+                b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: 'export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => "0123456789abcdef";' }));
+            } }],
+        });
+        globalThis.__api = { inspectAnkiDeck: async () => ({ ...view, stagingId: 'x' }) };
+        require(outfile);
+        const settle = () => globalThis.__act(async () => { await new Promise(r => setTimeout(r, 5)); });
+        const close = globalThis.__importer();
+        await settle(); await settle();
+        const dialog = () => window.document.querySelector('[role="dialog"]');
+        const said = () => ({
+            top: Number(/(\d+) cards/.exec(dialog().textContent)?.[1]),
+            decks: [...dialog().querySelectorAll('details li span:last-child')].reduce((n, x) => n + Number.parseInt(x.textContent, 10), 0),
+            button: Number(/Import (\d+) cards/.exec(dialog().textContent)?.[1]),
+        });
+        const withThem = said();
+        const box = [...dialog().querySelectorAll('input[type="checkbox"]')].find(x => /pictures and audio/.test(x.closest('label')?.textContent ?? ''));
+        await globalThis.__act(async () => { box.click(); });
+        same('the top line, the deck rows and the button say one number, with the pictures and without', [withThem, said()], [43, 40].map(n => ({ top: n, decks: n, button: n })));
+        await globalThis.__act(async () => { close(); });
+    }
     const noMedia = await parseApkg(pkg('handmade'), { importMedia: false });
     ok('a deck read without media makes no covered card', noMedia.cards.length === 0 && noMedia.stats.skipped === 3, noMedia.stats);
     const staged = stageImport(await parseApkg(pkg('handmade')));
@@ -518,7 +581,8 @@ section('the preview, and the picture refused');
 
 // ---------------------------------------------------------------------------
 section('export, and back');
-const day = studyDay();
+// Before the first due day of any card here: one due before its collection's first day has no day of its own in Anki.
+const day = studyDay({ now: Date.UTC(2020, 0, 1) });
 const out = (id, options) => exportProjectApkg({ db, mediaStorage, day }, id, options);
 const openExport = async (buffer) => {
     const zip = await JSZip.loadAsync(buffer);
@@ -572,13 +636,10 @@ const openExport = async (buffer) => {
     const second = cardsOf(commitImport(back, { projectName: 'Back' }).projectId);
     const key = (r) => `${r.cover_set}:${parseCovers(r.covers).ask}`;
     // A learning step leaves as a review card, like every other card's.
-    // An overdue card leaves as due on the day of the export (`schedulingForCard`):
-    // Anki has no due day before its collection's first.
-    const today = localDate(Date.now());
-    const dueDay = (r) => { const d = localDate(Date.parse(r.next_review)); return d < today ? today : d; };
+    const dueDay = (r) => localDate(Date.parse(r.next_review));
     const sched = (r) => [r.next_review && dueDay(r), r.next_review ? r.last_interval : 0, r.review_count, r.lapses];
     const wrong = first.filter(r => r.last_interval > 0 && r.next_review && JSON.stringify(sched(r)) !== JSON.stringify(sched(second.find(x => key(x) === key(r)))));
-    ok(`the same day, interval, reviews and lapses (${first.filter(r => r.next_review).length} studied cards)`, wrong.length === 0, wrong.map(r => [sched(r), sched(second.find(x => key(x) === key(r)))]));
+    ok(`the same day, interval, reviews and lapses (${first.filter(r => r.next_review).length} studied cards)`, wrong.length === 0 && first.every(r => !r.next_review || localDate(Date.parse(r.next_review)) > localDate(day.startMs)), wrong.map(r => [sched(r), sched(second.find(x => key(x) === key(r)))]));
 }
 {
     // What the app itself makes: names, a turned box, words that would mean something to Anki.
@@ -738,6 +799,11 @@ const openExport = async (buffer) => {
     same('and no card row twice', t.prepare('SELECT COUNT(*) FROM (SELECT DISTINCT nid, ord FROM cards)').pluck().get(), 4);
     t.close();
     same('all of them come back', (await parseApkg(twice.buffer)).cards.map(x => x.covers.ask).sort(), [2, 2, 4, 4]);
+    // A part the first topic has no more is not filled in from the copy.
+    db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), made.cards[1].id);
+    const { c: apart } = await openExport((await out(project)).buffer);
+    same('…and each note holds the cards of one topic', apart.prepare('SELECT COUNT(*) AS cards, COUNT(DISTINCT did) AS decks FROM cards GROUP BY nid ORDER BY cards').all(), [{ cards: 1, decks: 1 }, { cards: 2, decks: 1 }]);
+    apart.close();
 }
 
 // ---------------------------------------------------------------------------
