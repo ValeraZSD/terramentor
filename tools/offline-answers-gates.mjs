@@ -8,8 +8,8 @@
  * A phone keeps its page after the computer behind it went to sleep. The line
  * under the header (connection-line-gates.mjs) says why every request fails;
  * this suite is about the answers given meanwhile, as the screens show them.
- * How they are kept and sent is waiting-answers-gates.mjs. Cards have
- * offline-cards-gates.mjs.
+ * How they are kept and sent is waiting-answers-gates.mjs. Rating a card has
+ * offline-cards-gates.mjs; how a feed that loads shows rated cards is here.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by

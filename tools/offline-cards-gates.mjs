@@ -7,7 +7,10 @@
  *
  * - cards are rated all the same, in the feed and in the full-screen review,
  *   and a rating is taken back all the same; the screen says it is not saved
- *   yet. The full-screen review says why itself, since it covers the header.
+ *   yet. The full-screen review says why itself, since it covers the header;
+ * - with little or no room to store them, the note under a card or a question
+ *   says whether the page may be closed, and a new build of the app loads only
+ *   when it may.
  *
  * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
