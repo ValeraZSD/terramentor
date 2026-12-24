@@ -13,7 +13,8 @@ import { cardCode } from './feed/feedCards';
 
 /**
  * What the app frame opens over a page: the assistant, the mastery check,
- * placement, the Anki import, Explain on selected text, the day's activity.
+ * placement, the Anki import, Explain on selected text, the day's activity, a
+ * run through a topic's cards.
  *
  * Each draws course text, so each brings Markdown and KaTeX, and none is on
  * the first screen of a visit. Their code is fetched in the first idle moment
@@ -58,6 +59,7 @@ type Placement = typeof import('./PlacementModal')['default'];
 type Anki = typeof import('./AnkiImportModal')['default'];
 type Explain = typeof import('./SelectionExplain')['default'];
 type Activity = typeof import('./feed/TodayActivityModal')['default'];
+type CardsRun = typeof import('./feed/CardsOverPage')['default'];
 
 /** The panel once KaTeX's faces are here too, so a formula in it does not change
  *  width a moment after it is drawn (`feed/feedCards.tsx` does the same). */
@@ -73,6 +75,7 @@ const placement = onDemand<Placement>(() => withFonts(import('./PlacementModal')
 const anki = onDemand<Anki>(() => withFonts(import('./AnkiImportModal')));
 const explain = onDemand<Explain>(() => withFonts(import('./SelectionExplain')));
 const activity = onDemand<Activity>(() => withFonts(import('./feed/TodayActivityModal')));
+const cardsRun = onDemand<CardsRun>(() => withFonts(import('./feed/CardsOverPage')));
 
 /**
  * The assistant's panel while its code is on the way: the same surface in the
@@ -134,6 +137,7 @@ export const MasteryGateModal = overlay<ComponentProps<Mastery>>(mastery, p => (
 export const PlacementModal = overlay<ComponentProps<Placement>>(placement, p => ({ open: p.isOpen, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const AnkiImportModal = overlay<ComponentProps<Anki>>(anki, p => ({ open: p.open, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 export const TodayActivityModal = overlay<ComponentProps<Activity>>(activity, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
+export const CardsOverPage = overlay<ComponentProps<CardsRun>>(cardsRun, p => ({ open: true, close: p.onClose }), p => <DialogOnItsWay onClose={p.onClose} />);
 
 /** Waits for a selection, not a press: nobody is kept waiting, so nothing is
  *  said when it is late. A first selection made before its code asks for it. */
@@ -159,5 +163,5 @@ export function SelectionExplain() {
  */
 export async function preloadOverlays(): Promise<void> {
     await cardCode.preload();
-    await Promise.all([assistant, explain, mastery, placement, activity, anki].map(o => o.preload()));
+    await Promise.all([assistant, explain, mastery, placement, activity, cardsRun, anki].map(o => o.preload()));
 }
