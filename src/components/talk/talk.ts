@@ -52,6 +52,8 @@ interface Talk {
     /** What the tutor is looking up in the files right now. */
     looking: string | null;
     turns: TalkTurn[];
+    /** Turns that ended talks could not save: kept through a new start, until the learner puts them away. */
+    lost: (TalkTurn & { talk: string | null })[];
     /** The words of the turn being spoken. */
     heard: string;
     said: string;
@@ -69,7 +71,7 @@ const RUNNING = { speaking: false, thinking: false, half: false, looking: null, 
 
 export const useTalk = create<Talk>(() => ({
     status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
-    mic: true, turns: [], begun: 0, kept: 0, problem: null, over: null, ...RUNNING,
+    mic: true, turns: [], lost: [], begun: 0, kept: 0, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
@@ -385,8 +387,8 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     // The answer can overtake the stream, which is let go of below: what it says of the last words is settled first.
     if (sum?.unsaved === 0) set(s => ({ turns: s.turns.filter(turn => turn.id !== null) }));
     else if (sum?.unsaved && get().turns.filter(turn => turn.id === null).length < sum.unsaved) {
-        const { heard, said } = get();
-        const lost = [{ role: 'user' as const, text: heard.trim() }, { role: 'assistant' as const, text: said.trim() }].filter(turn => turn.text);
+        const { heard, said, next } = get();
+        const lost = [{ role: 'user' as const, text: heard.trim() }, { role: 'assistant' as const, text: said.trim() }, { role: 'user' as const, text: next.trim() }].filter(turn => turn.text);
         set(s => ({ turns: [...s.turns, ...lost.map(turn => ({ ...turn, key: `talk-${++turnKey}`, n: -turnKey, id: null }))] }));
     }
     silence(r);
@@ -398,6 +400,7 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     void r.ctx.close().catch(() => { });
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
+        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id }))],
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
@@ -553,7 +556,11 @@ export async function endTalk(): Promise<void> {
  *  no page follows, the engine is still billed. */
 async function endOnServer(id: string): Promise<void> {
     for (let tries = 0; tries < 5; tries++) {
-        try { await api.talkControl(id, 'end'); return; }
+        try {
+            const s = await api.talkControl(id, 'end');
+            if (!s.unsaved) forget(turn => turn.talk === id);
+            return;
+        }
         catch (err) {
             if ((err as { status?: number } | null)?.status === 404) return;
             await new Promise(res => setTimeout(res, 3000));
@@ -593,3 +600,18 @@ export async function sayInTalk(text: string): Promise<boolean> {
 }
 
 export const clearTalkNotice = () => set({ problem: null, over: null });
+
+/** These lost turns are put away, or were saved after all: they leave the log too, where they would pass for kept. */
+function forget(which: (turn: Talk['lost'][number]) => boolean): void {
+    const gone = new Set(get().lost.filter(which).map(turn => turn.key));
+    if (gone.size) set(s => ({ lost: s.lost.filter(turn => !gone.has(turn.key)), turns: s.turns.filter(turn => !gone.has(turn.key)), kept: s.kept + 1 }));
+}
+
+export const clearLostWords = () => forget(() => true);
+
+// Only this page holds lost words: a reload by itself would take them away.
+let letReload: (() => void) | null = null;
+useTalk.subscribe(({ lost }) => {
+    if (lost.length) letReload ??= holdReload('lost words');
+    else { letReload?.(); letReload = null; }
+});

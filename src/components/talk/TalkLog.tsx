@@ -46,7 +46,8 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
     const next = useTalk(s => s.next);
     const looking = useTalk(s => s.looking);
     const running = useTalk(s => s.phase !== 'idle');
-    const unsaved = turns.some(turn => turn.id === null);
+    // Once it is over, LostWords says what became of them.
+    const unsaved = running && turns.some(turn => turn.id === null);
     const waiting = turns.filter(turn => turn.id === null || !held.has(turn.id));
 
     useLayoutEffect(onGrow, [onGrow, waiting.length, unsaved, heard, said, next, looking]);
@@ -58,7 +59,7 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
             {unsaved && (
                 <p role="status" className="flex items-center gap-2 text-help text-normal">
                     <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
-                    <span className="min-w-0 break-words">{running ? t("The last words are not saved yet. Trying again…") : t("The last words could not be saved. Copy them if you need them.")}</span>
+                    <span className="min-w-0 break-words">{t("The last words are not saved yet. Trying again…")}</span>
                 </p>
             )}
             {heard.trim() && <Mine open text={onePause(heard)} />}

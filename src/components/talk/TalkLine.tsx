@@ -1,11 +1,12 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Mic, MicOff, Pause } from 'lucide-react';
+import { Loader2, MessageSquare, Mic, MicOff, Pause } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
 import { endTalk, pauseTalk, resumeTalk, useTalk } from './talk';
+import LostWords from './LostWords';
 import { useUsd } from '../live/PastSessions';
 import { useTalkWords } from './useTalkWords';
 
@@ -56,16 +57,26 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     const spent = useTalk(s => s.usd);
     const heard = useTalk(s => s.phase === 'live' && s.mic && s.linkUp);
     const mic = useTalk(s => s.mic);
+    const lost = useTalk(s => s.lost.length > 0);
     const [busy, setBusy] = useState(false);
 
-    if (phase === 'idle' || (panelOpen && canOpen) || examFocus) return null;
+    if ((phase === 'idle' && !lost) || (panelOpen && canOpen) || examFocus) return null;
+    const open = canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />;
+    // Ended from here, with the assistant closed: what was lost is said here too, until it is put away.
+    if (phase === 'idle') {
+        return (
+            <div data-talk-line="lost" className="shrink-0 border-b border-line bg-inset safe-px-3 py-2">
+                <LostWords>{open}</LostWords>
+            </div>
+        );
+    }
     const live = phase === 'live';
     return (
         <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset [container-type:inline-size]">
             <div className="flex flex-wrap items-center gap-2 safe-px-3 py-2 text-help text-normal [@container_(min-width:40rem)]:gap-3 [@container_(min-width:40rem)]:safe-px-4">
                 {/* The microphone as the talk's own bar draws it: filled while it hears you. */}
                 <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${heard ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
-                    {!live ? <Pause className="h-4 w-4" /> : mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+                    {phase === 'starting' ? <Loader2 className="h-4 w-4 motion-on:animate-spin" /> : !live ? <Pause className="h-4 w-4" /> : mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
                 </span>
                 <div className="min-w-0 flex-1 basis-24">
                     {/* Why it paused is read in full; a running talk keeps one height. */}
@@ -84,7 +95,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                             <span className="[@container_not_(min-width:40rem)]:sr-only">{t("End the talk")}</span>
                         </>}
                     </Button>
-                    {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
+                    {open}
                 </div>
             </div>
         </div>

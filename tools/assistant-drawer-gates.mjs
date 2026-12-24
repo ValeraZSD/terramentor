@@ -22,6 +22,8 @@
 //      learner was writing;
 //   9. one the learner asked in search is sent once, by itself, and never late, twice, or
 //      together with something they were still writing.
+//  10. what a talk could not save is said once it is over, in the panel or, with the panel
+//      closed, under the page's header, with a press that copies those words.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
@@ -59,6 +61,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
+            import { useTalk } from './src/components/talk/talk'; import TalkLine from './src/components/talk/TalkLine';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -73,7 +76,12 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, act, drawer };`,
+            const mountTalk = (el) => {
+                const root = createRoot(el);
+                act(() => root.render(createElement(MemoryRouter, null, createElement(TalkLine))));
+                return root;
+            };
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, useTalk, act, drawer };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1704,6 +1712,50 @@ if (!BASE) {
     await arrive();
     check('its code arrives: it hears of the selection already made', heard === 1, `${heard} times`);
     o.close(); p.close();
+}
+
+section('the words a talk could not save');
+{
+    // The real panel, and the line under the page's header beside it.
+    const p = page();
+    const { useTalk, mountTalk } = p.w.__gate;
+    const copied = [];
+    Object.defineProperty(p.w.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
+    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text });
+    const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    const line = () => header.querySelector('[data-talk-line="lost"]');
+    const panel = () => p.w.document.querySelector('#root [data-lost-words]');
+    const notice = () => p.w.document.querySelector('#root [data-talk-notice]');
+    const tick = () => notice()?.querySelector('.lucide-circle-check, .lucide-circle-check-big');
+    const over = { why: '', liveMs: 90_000, usd: 0.1 };
+    await p.mount();
+    let root = null;
+    await p.act(async () => { root = mountTalk(header); await settle(); });
+    await open(true);
+
+    await set({ over, lost: [] });
+    check('a talk that kept everything ends with its tick and no warning', !!tick() && !panel() && !line());
+    const lost = [turn(2, null, 'user', 'Why green?'), turn(3, null, 'assistant', 'Chlorophyll.')];
+    await set({ lost, turns: lost });
+    const said = p.text().split('The last words could not be saved').length - 1;
+    check('words lost: the open panel says so, once, and no tick stands beside it', said === 1 && !!panel() && !line() && !!notice() && !tick(), p.text());
+    await p.fire(notice().querySelector('[aria-label="Dismiss"]'), 'click');
+    check('putting the cost away leaves the warning', !notice() && !!panel());
+    await open(false);
+    check('with the panel closed, the line under the header says it', !!line());
+    await p.fire(line().querySelector('[aria-label="Copy"]'), 'click');
+    check('its press copies the words that were lost', copied[0] === 'You said: Why green?\n\nAssistant said: Chlorophyll.', JSON.stringify(copied));
+    await set({ phase: 'live' });
+    check('a talk that runs has its own line', !line() && !!header.querySelector('[data-talk-line="live"]'));
+    await set({ phase: 'idle', problem: { kind: 'server', text: '', reason: 'key' } });
+    await p.fire(line().querySelector('[aria-label="Dismiss"]'), 'click');
+    await open(true);
+    check('its Dismiss puts away the words and not the reason the talk ended', !line() && !panel() && notice()?.dataset.talkNotice === 'key', p.text());
+    await set({ problem: null, over });
+    check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
+    await p.act(async () => { root.unmount(); }); p.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

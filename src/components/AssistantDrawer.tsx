@@ -78,6 +78,7 @@ import TalkBar from './talk/TalkBar';
 import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
+import LostWords from './talk/LostWords';
 import { clearTalkNotice, sayInTalk, useTalk } from './talk/talk';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
@@ -3008,6 +3009,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             </div>
 
             <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 p-3 space-y-2 select-none">
+                <LostWords className="rounded-lg bg-warning-soft px-3 py-2" />
                 <TalkNotice onLeave={() => { if (!docked) onClose(); }} />
                 {talking && (
                     <div ref={talkBarRef} tabIndex={-1} className="space-y-3 outline-none">

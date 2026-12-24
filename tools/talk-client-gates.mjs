@@ -30,6 +30,7 @@ const calls = [];
 /** Every call waits until the test answers it. */
 const asks = (name) => (...args) => new Promise((res, rej) => { calls.push({ name, args, res, rej }); });
 let events = null;
+const holds = globalThis.__holds = [];
 globalThis.__api = {
     talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what) => asks(what)(id), talkEndRunning: asks('endRunning'),
     talkSay: asks('say'), talkStop: asks('stop'), talkAudio: async () => ({ status: 204 }),
@@ -51,7 +52,7 @@ globalThis.window = { addEventListener() { }, removeEventListener() { } };
 
 const stubs = {
     api: 'export const api = globalThis.__api;',
-    freshness: 'export const holdReload = () => () => {};',
+    freshness: 'export const holdReload = (why) => { globalThis.__holds.push(why); return () => { globalThis.__holds.splice(globalThis.__holds.indexOf(why), 1); }; };',
     platform: 'export const hasPhysicalKeyboard = () => true;',
     frameActivity: 'export const reportFrameActivity = () => {};',
     screenAwake: 'export const keepScreenOn = () => () => {};',
@@ -147,15 +148,37 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
     const saved = await last(0);
     ok('words saved by the End itself are not called unsaved', saved.length === 0, saved);
+    talk.clearLostWords();
     t = await begin();
     await t.push({ type: 'heard', text: 'It needs ATP.' });
     await t.push({ type: 'said', text: 'Exactly.' });
-    const lost = await last(2);
-    ok('words the End could not save stay on the screen', JSON.stringify(lost) === JSON.stringify([[null, 'It needs ATP.'], [null, 'Exactly.']]), lost);
+    await t.push({ type: 'heard', text: 'And NADPH?', next: true });
+    const lost = await last(3);
+    ok('words the End could not save stay on the screen', JSON.stringify(lost) === JSON.stringify([[null, 'It needs ATP.'], [null, 'Exactly.'], [null, 'And NADPH?']]), lost);
+    const words = () => now().lost.map(x => x.text).join(' ');
+    talk.clearTalkNotice();
+    ok('...and putting the notice away does not lose them', words() === 'It needs ATP. Exactly. And NADPH?', words());
     t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
+    ok('...nor does a new talk', words() === 'It needs ATP. Exactly. And NADPH?', words());
     const once = await last(1);
     ok('...once', once.length === 1, once);
+    ok('a second talk adds what it lost', words() === 'It needs ATP. Exactly. And NADPH? Hi.', words());
+    ok('no reload takes them away meanwhile', holds.includes('lost words') && !holds.includes('talk'), holds);
+    talk.clearLostWords();
+    ok('put away, they leave the screen too, and the page may reload', now().lost.length === 0 && now().turns.length === 0 && holds.length === 0, [now().lost, now().turns, holds]);
+
+    for (const [unsaved, left] of [[0, 0], [1, 1]]) {
+        t = await begin();
+        await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
+        const over = talk.endTalk(); await settle();
+        waiting('end')[0].rej(new Error('offline')); await over; await settle();
+        const before = now().lost.length;
+        waiting('end')[1].res(state({ state: 'ended', unsaved })); await settle();
+        ok(unsaved ? 'an End that got there late and could not save them leaves the warning' : 'an End that got there late and saved them takes the warning back',
+            before === 1 && now().lost.length === left && now().turns.length === left, [before, now().lost, now().turns]);
+    }
+    talk.clearLostWords();
 }
 {
     await begin();

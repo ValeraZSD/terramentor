@@ -24,6 +24,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     const problem = useTalk(s => s.problem);
     const over = useTalk(s => s.over);
     const phase = useTalk(s => s.phase);
+    const lost = useTalk(s => s.lost.length > 0);
     const [busy, setBusy] = useState(false);
 
     // A talk ended before it was heard has no length and no cost worth a line.
@@ -73,7 +74,8 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     if (!why && !sum) return null;
     return (
         <div role="status" data-talk-notice="over" className="flex items-center gap-2 rounded-lg bg-inset px-3 py-2">
-            <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />
+            {/* No tick beside words that were lost. */}
+            {!lost && <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
             <p className="min-w-0 flex-1 text-help text-secondary">{[why, sum].filter(Boolean).join(' ')}</p>
             <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
         </div>
