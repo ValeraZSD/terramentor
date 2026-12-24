@@ -2,7 +2,7 @@
 // and the two tiles every picture is made of (waves, noise).
 
 const ENTER = 1.0,
-    LEAVE = 1.5,
+    LEAVE = 0.85,
     SAY = 0.17,
     TH = 0.74,
     F0 = 1500 / 844;

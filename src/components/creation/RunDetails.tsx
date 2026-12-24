@@ -8,7 +8,7 @@
  * outline three rows tall; a third tab for the stages alone was one more place
  * to look for what the log already told. The head (`RunStatus`) never scrolls.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import Modal from '../Modal';
@@ -18,7 +18,7 @@ import SegmentedControl from '../ui/SegmentedControl';
 import { Explain } from '../ui/Disclosure';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
-import { openingLeaf } from './liveTree';
+import { containsKey, openingLeaf } from './liveTree';
 import { COURSE_DIALOG_SIZE, type CreationRun, isRunLive } from './creationRuns';
 
 type View = 'outline' | 'log';
@@ -26,7 +26,7 @@ type View = 'outline' | 'log';
 /** Keys that move a scroller: pressed inside it, the reader is reading. */
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
-export default function RunDetails({ run, onClose }: { run: CreationRun; onClose: () => void }) {
+export default function RunDetails({ run, at = null, onClose }: { run: CreationRun; /** Opens at this phase and stays there; otherwise it follows the topic in hand. */ at?: number | null; onClose: () => void }) {
     const { t } = useTranslation();
     const live = isRunLive(run);
     // The topic in hand — or, once a run has failed or been stopped, the one it
@@ -43,13 +43,17 @@ export default function RunDetails({ run, onClose }: { run: CreationRun; onClose
     // while there is no outline yet (the model is planning, and its notes are
     // what there is to read), the Outline once there is one.
     const [picked, setPicked] = useState<View | null>(null);
-    useEffect(() => { setPicked(null); }, [run.key]);
     const hasOutline = (run.tree.length) > 0;
     const view: View = picked ?? (hasOutline ? 'outline' : 'log');
 
     // The outline follows the topic being written until the reader scrolls it.
-    const [follow, setFollow] = useState(true);
-    useEffect(() => { setFollow(true); }, [run.key]);
+    // Opened from an island, it stands at that phase instead, unless the topic
+    // in hand is in it.
+    const [from] = useState(() => {
+        const phase = at === null ? undefined : run.tree[at];
+        return phase?.depth === 0 && !(activeNodeKey && containsKey(phase, activeNodeKey)) ? phase.key : null;
+    });
+    const [follow, setFollow] = useState(from === null);
     // Only reading the OUTLINE stops it: scrolling the log, then switching back,
     // found the outline at its top and no longer following.
     const stopFollowing = () => { if (follow && view === 'outline') setFollow(false); };
@@ -141,7 +145,7 @@ export default function RunDetails({ run, onClose }: { run: CreationRun; onClose
                 {view === 'outline' && (
                     <div className="space-y-4">
                         {summary && <p className="text-body text-secondary">{summary}</p>}
-                        <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} live={live} />
+                        <LiveStructureTree tree={run.tree} activeNodeKey={activeNodeKey} follow={follow} from={from} live={live} />
                     </div>
                 )}
                 {view === 'log' && (

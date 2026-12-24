@@ -40,13 +40,13 @@ export interface IslandsEnv {
     /** Gives this course's sea its own light, land and roofs; the same for every scene of one run. */
     seed: string;
     words: IslandWords;
-    /** Where the page keeps the course, once it is there; `beside`: a name, never covered. */
-    home: () => (Box & { beside: boolean }) | null;
 }
 
 export interface Islands {
     draw(state: Omit<SceneMoment, 'open'> & { open: SceneMoment['open'] | 'mid'; t: number; leave: number }): void;
     landed(): number;
+    /** The phase whose island or name stands at this place of the canvas. */
+    at(x: number, y: number): string | null;
     dispose(): void;
 }
 

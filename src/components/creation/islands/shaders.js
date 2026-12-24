@@ -391,12 +391,12 @@ void main(){if(mode<.5){vec4 c=texture2D(A,u,-.7);gl_FragColor=vec4(c.rgb*v.y,c.
  else if(mode<2.5)gl_FragColor=texture2D(A,u)*v.x;
  else if(mode>3.5){float W=floor(v.y/2048.),K=v.y-W*2048.;vec2 f=vec2(min(62.,W),K*.92);float a=1.-ss(0.,1.,length(max(abs(u)-vec2(W,K)+f,0.)/f));a*=v.x;gl_FragColor=vec4(tone(mix(calmc,calmb,ss(.30,.72,v.z)))*a,a);} // the patch of calm water a name lies on: it has the colour the sea has at that height of the picture and no edge; u in px from its middle, v.y holds half width and half height
  else if(mode>2.6&&v.y>9.){float W=floor(v.y/2048.),K=(v.y-W*2048.)*.1;vec2 q=abs(u)-vec2(W*.1,K)+K;float d=length(max(q,0.))+min(max(q.x,q.y),0.)-K,a=ss(.6,-.6,d)*v.x,k=exp(-max(d,0.)*max(d,0.)*.03)*.35*v.x*(1.-a)*glow;gl_FragColor=vec4(tone(sign)*(a+k),a+k*.5);} // the plate under the count of the phase in work
- else{float r=length(u*2.-1.),a=ss(1.,.45,r)*v.x;gl_FragColor=vec4(tone(mix(mix(calmc*.075,foam*.80,dk),lamp,v.y))*a,a);}}`;
+ else{float r=length(u*2.-1.),a=ss(1.,.45,r)*v.x;gl_FragColor=vec4(tone(mix(mix(calmc*calmc*.45,foam*.80,dk),lamp,v.y))*a,a);}}`;
 
 // the tide it comes in on: one front, the whole width, with the button as its first water
 const IN =
     HEAD +
-    `uniform sampler2D T,W,N;uniform vec4 O;uniform vec2 Gv;uniform float t,Rd,dk;uniform vec3 Bc,c0,c1,c2,c3,foam,glit,acc;
+    `uniform sampler2D T,W,N;uniform vec4 O;uniform vec2 Gv;uniform float t,Rd,dk,Lp;uniform vec3 Bc,c0,c1,c2,c3,foam,glit,acc;
 void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy,b=O.zw+Gv;float rad=min(min(b.x,b.y),Rd);vec2 q=abs(v)-b+rad;float db=length(max(q,0.))+min(max(q.x,q.y),0.)-rad; // the button itself, growing evenly: one edge from the first frame to the last
  float n=texture2D(N,vec2(s.x*.00062+.1,t*.10+s.y*.0003)).b-.5,n2=texture2D(N,vec2(s.x*.0021+.4,s.y*.0006-t*.16)).r-.5,n3=texture2D(N,vec2(s.x*.0085,s.y*.004+t*.1)).r-.5;
  float up=ss(.12,.42,t),d=db+(n*26.+n2*13.+n3*3.)*up,e=-d; // e: how far behind the edge, px
@@ -408,7 +408,7 @@ void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy,b=O.zw+Gv
   vec3 c=lin(texture2D(T,clamp((s+off)/(R*px),0.,1.)*vec2(1.,-1.)+vec2(0.,1.)).rgb);
   vec3 body=mix(c2,c3,.35+.3*w.b);c=mix(body,c,max(home,min(1.,ss(.08,.45,t)*ss(20.,300.,e)+.12)));
   c*=1.+(g.y*1.5+g.x*.5)*run*.7;                                // the backs of the small waves that run up behind it
-  float face=ss(70.,6.,e)*up;c=mix(c,mix(c1,c0,.35)*mix(.92,.80,dk),face*.72);  // the thin lip lets the light through
+  float face=ss(Lp,6.,e)*up;c=mix(c,mix(c1,c0,.35)*mix(.92,.80,dk),face*.72);  // the thin lip lets the light through
   c=mix(c,acc*(1.+.35*ss(.0,.09,t)*ss(-1.,1.,-v.y/O.w)+g.y*1.2*ss(.0,.1,t)),ss(.24,.05,t)); // the button's own colour is the first water
   float la=max(texture2D(N,vec2(s.x*.0050,s.y*.0068+t*.22)).a,texture2D(N,vec2(s.x*.0117,s.y*.0150+t*.40)).a*.92);
   float f=ss(.62,1.05,la*.55+.60*exp(-e/5.))*up;
@@ -418,43 +418,6 @@ void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy,b=O.zw+Gv
   float a=ss(-.8,.8,e);vec4 k=vec4(tone(c)*a,a);o=k+o*(1.-k.a);}
  gl_FragColor=vec4(clamp(o.rgb+dith()*.006*o.a,0.,1.),o.a);}`;
 
-// the end: the whole sea, with its islands on it, draws together into one round piece of water and runs into the place where the app keeps the course. It is one body from the first frame to the last: a round of water about the islands and a small one at its goal, and all the water between them. What it has left, it never covers again; the page stands finished behind its edge
-const CUT = `uniform sampler2D T,K,N;
-vec4 isle(vec2 q){float d=clamp((texture2D(K,q).a-.2)/.8,0.,1.),a=ss(.84,.40,d+(texture2D(N,q*vec2(3.1,5.3)).b-.5)*.16);return vec4(texture2D(T,q).rgb*a,a);}
-`;
-const COPY = HEAD + CUT + `void main(){gl_FragColor=isle(gl_FragCoord.xy/R);}`;
-// the sea of the last picture without its islands, and that once more in 256 grains: the colour open water has at each place, for the water beyond the edge of the picture
-const BARE = HEAD + CUT + `void main(){vec2 q=gl_FragCoord.xy/R;float a=1.-isle(q).a;gl_FragColor=vec4(texture2D(T,q).rgb*a,a);}`,
-    GRAIN =
-        HEAD +
-        `uniform sampler2D M;void main(){vec2 q=gl_FragCoord.xy/R;vec4 s=vec4(0.);for(int i=-3;i<=3;i++)for(int j=-1;j<=1;j++)s+=texture2D(M,clamp(q+vec2(float(i),float(j))/R*1.1,.03,.97))*exp(-1.1*float(i*i)-3.*float(j*j));gl_FragColor=s/s.a;}`;
-const OUT =
-    HEAD +
-    CUT +
-    `uniform sampler2D M,W,Q;uniform vec4 Gr,Dr,Pl;uniform vec3 Pg;uniform vec2 Gc,Pr,Sd;uniform float Qy;uniform vec3 Pc,c2,c3,sky,foam,glit,lamp;uniform float dk,t;
-// Gc: the middle of the islands in the sea; Gr: where that is now, how large, how much of the first picture is still in the open water; Dr: the radius of the water there, the radius at the goal, how flat the round is, how ragged its shore; Pg: how far it has become the light of its place, how much of it is left, the light itself
-// Pl, Pr, Pc: the place that takes it in (middle, half size; corner; colour)
-float rb(vec2 p,vec2 b,float r){vec2 q=abs(p)-b+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
-float body(vec2 s){vec2 k=vec2(1.,Dr.z),a=(s-Gr.xy)*k;return length(a)-max(Dr.x,Dr.y);}
-void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,V=R*px,c=Gc+(s-Gr.xy)/Gr.z,e=c/V,q=clamp(e,.001,.999);q.y=1.-q.y;
- float d=body(s),n=(texture2D(N,c*.00105+vec2(t*.010,0.)).b-.5)+(texture2D(N,c*.0031-vec2(0.,t*.013)).r-.5)*.45;d+=n*Dr.w;d=mix(d,rb(s-Pl.xy,vec2(mix(Dr.y,Pl.z,Pg.x),mix(Dr.y/Dr.z,Pl.w,ss(0.,.5,Pg.x))),mix(min(Dr.y,Dr.y/Dr.z),Pr.x,ss(0.,.5,Pg.x))),ss(0.,.25,Pg.x));float in1=-d;
- vec4 o=vec4(0.);float rnd=max(Dr.x,8.);if(d>-1.)o=vec4(0.,0.,0.,mix(.20,.46,dk)*exp(-max(d,0.)/(5.+.045*rnd))*Pg.y*(1.-Pg.x));
- if(in1>-1.){
-  // open water, the same sea without an end
-  vec4 w1=texture2D(W,vec2(c.x*.0026+c.y*.0005,c.y*.0092)+vec2(.1,t*.006)),w2=texture2D(W,c*vec2(.0056,.0085)+vec2(-t*.0075,.3)),w3=texture2D(W,c*vec2(.0135,.0200)+vec2(.4,t*.010));
-  vec2 g=(w1.rg-.5)*.24+(w2.rg-.5)*.32+(w3.rg-.5)*.40;float sl=dot(g,vec2(-.22,-.95));vec4 lo=texture2D(Q,vec2(clamp(e.x,.05,.95),1.-clamp(e.y,.05,mix(.97,(Qy-90.)/V.y,ss(.02,.16,1.-Gr.z)))));vec3 col=lo.rgb/max(lo.a,.05)*(1.+sl*mix(.36,.95,dk));
-  col+=tone(glit)*ss(.56,.80,w2.g*.5+w3.g*.42+(w1.b-.5)*.4)*mix(.05,.035,dk);
-  float ed=min(min(c.x,V.x-c.x),min(c.y,V.y-c.y));float inr=ss(0.,.17*V.x,min(c.x,V.x-c.x)+n*50.)*ss(0.,80.,c.y+n*40.)*ss(Qy+30.,Qy-70.,c.y+n*60.);if(Gr.w>0.)col=mix(col,texture2D(T,q).rgb,Gr.w*max(inr,ss(.10,.0,1.-Gr.z)*step(0.,ed)));
-  vec4 i=mix(texture2D(M,q,-.5),isle(q),ss(.50,.85,Gr.z))*max(ss(0.,9.,ed),ss(.02,.0,1.-Gr.z));i.rgb*=mix(1.30,1.,ss(.08,.45,Gr.z));col=i.rgb+col*(1.-i.a);
-  // its edge: thicker water, dark on the side away from the light, a lit lip on the side towards it, torn foam
-  vec2 nn=normalize((s-Gr.xy)*vec2(1.,Dr.z*Dr.z)+.001);float li=.5+.5*dot(nn,Sd),wd=5.+.07*rnd;
-  col*=1.-mix(mix(.30,.42,dk),.05,li)*ss(wd,0.,in1);col+=tone(mix(c2,glit,.35))*ss(wd*.9,0.,in1)*li*li*mix(.16,.26,dk);
-  float la=max(texture2D(N,c*.0052).a,texture2D(N,c*.0118+.3).a*.92),f=ss(.60,1.02,la*.52+.60*exp(-in1/(2.+4.*ss(20.,200.,rnd))))*ss(18.,90.,rnd);col=mix(col,tone(foam)*mix(.95,.74,dk)*(.62+.38*li),f*.75);
-  col+=tone(mix(foam,glit,.5))*ss(1.7,.0,abs(in1-1.5))*mix(.10,.62,li*li);
-  col=mix(col,Pc,Pg.x*.75);float a=ss(-.8,.8,in1)*Pg.y;o=vec4(col*a,a)+o*(1.-a);}
- float pa=Pg.z*ss(.8,-.8,rb(s-Pl.xy,Pl.zw,Pr.x))*(1.-o.a);o+=vec4(Pc*pa,pa);
- gl_FragColor=vec4(clamp(o.rgb+dith()*.006*o.a,0.,1.),o.a);}`;
-
 export {
-    VS, BAKE, BASE, WATER, JOIN, ATLAS, BOAT, QV, QF, IN, COPY, BARE, GRAIN, OUT,
+    VS, BAKE, BASE, WATER, JOIN, ATLAS, BOAT, QV, QF, IN,
 };

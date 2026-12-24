@@ -92,7 +92,7 @@ export interface SceneFrame {
     covers: boolean;
 }
 
-export default function CreationScene({ memory, openedAt, look, envKey, width, height, late, resumed, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
+export default function CreationScene({ memory, openedAt, look, envKey, width, height, late, resumed, leaving, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
     memory: RefObject<SceneMemory | null>;
     /** `performance.now()` at the scene's second 0; moved to its first frame. */
     openedAt: RefObject<number>;
@@ -108,6 +108,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     /** The plain list stood here before: the picture takes up where the run is. */
     resumed: boolean;
     leaving: boolean;
+    /** An island was pressed: a way in for the pointer, the Outline button is the one for everyone. */
+    onPhase: (id: string) => void;
     /** A picture for the page as it is now stands there. */
     onDrawn: () => void;
     onFrame: (frame: SceneFrame) => void;
@@ -117,8 +119,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     onNoRoom: () => void;
 }) {
     const host = useRef<HTMLDivElement>(null);
-    const live = useRef({ look, late, onDrawn, onFrame, onLeft, onNone, onNoRoom });
-    live.current = { look, late, onDrawn, onFrame, onLeft, onNone, onNoRoom };
+    const live = useRef({ look, late, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom });
+    live.current = { look, late, onPhase, onDrawn, onFrame, onLeft, onNone, onNoRoom };
     const leaveAt = useRef<number | null>(null);
     const made = useRef(resumed ? 1 : 0);
     const lost = useRef(0);
@@ -167,6 +169,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             canvas.height = Math.round(env.h * dpr);
             canvas.className = 'absolute inset-0 h-full w-full object-cover';
             canvas.addEventListener('webglcontextlost', onLost);
+            canvas.addEventListener('click', onPress);
+            canvas.addEventListener('pointermove', onMove);
             try {
                 scene = createIslands(canvas, { ...env, gl: got.gl, dpr });
             } catch (e) {
@@ -225,6 +229,13 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             scene = null;
             canvas = null;
         };
+        const under = (e: MouseEvent) => {
+            if (!scene || !canvas) return null;
+            const r = canvas.getBoundingClientRect();
+            return scene.at(e.clientX - r.left, e.clientY - r.top);
+        };
+        const onPress = (e: MouseEvent) => { const id = under(e); if (id) live.current.onPhase(id); };
+        const onMove = (e: PointerEvent) => { if (canvas && e.pointerType === 'mouse') canvas.style.cursor = under(e) ? 'pointer' : ''; };
         const onLost = (e: Event) => {
             e.preventDefault();
             stop();

@@ -16,7 +16,7 @@ import {
     water, fbm, lace,
 } from './kit.js';
 import {
-    VS, BAKE, BASE, WATER, JOIN, ATLAS, BOAT, QV, QF, IN, COPY, BARE, GRAIN, OUT,
+    VS, BAKE, BASE, WATER, JOIN, ATLAS, BOAT, QV, QF, IN,
 } from './shaders.js';
 import {
     columns, harbour, wayOf, letters, pieces, spiral, parts, turnTo,
@@ -35,10 +35,6 @@ const PROGRAMS = {
     quad: [QV, QF],
     boat: [VS, BOAT],
     in: [VS, IN],
-    copy: [VS, COPY],
-    bare: [VS, BARE],
-    grain: [VS, GRAIN],
-    out: [VS, OUT],
 };
 for (let k = 0; k < 9; k++) PROGRAMS['m' + k] = [VS, `#define KD ${k}\n` + ATLAS];
 
@@ -614,18 +610,6 @@ export function createIslands(canvas, env) {
         const a = env.accent.map((v) => v ** 2.2);
         u('acc', ...a);
     }
-    prog('copy');
-    prog('bare');
-    prog('grain');
-    prog('out');
-    u('Pc', ...(dark ? mix3(env.accent, [1, 1, 1], 0.18) : env.accent));
-    // the picture once more, small and in steps of a half, so that it stays quiet while it shrinks
-    const p2 = (v) => Math.min(2048, 2 ** Math.ceil(Math.log2(v * 0.8))),
-        cardT = target(7, p2(w), p2(h));
-    bind(7, cardT.T);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    const grainT = target(0, 16, 16);
     // ---- the objects, each drawn once
     // eight landmarks (one for each phase, in this course's own order), the houses in five colours of roof, trees, and the five stages of a house being built
     const AW = 2048,
@@ -2106,19 +2090,6 @@ export function createIslands(canvas, env) {
         }
         return o;
     }
-    // ---- where the picture of the sea goes at the end: the place the page keeps the course in (env.home(), measured on the real page as the end begins). It lands beside the name, where nothing is written, so that it never lies on letters
-    let home = null;
-    const homeNow = () => {
-        const o = env.home?.() ?? { x: w / 2 - 20, y: h / 2 - 20, w: 40, h: 40, beside: false },
-            x = !o.beside ? o.x + o.w / 2 : rtl ? o.x - 34 : o.x + o.w + 34;
-        return {
-            s: (env.phone ? 30 : 54) / w,
-            y0: Math.max(0, field.y - 26),
-            y1: floor + 18,
-            px: clamp(x, 16, w - 16),
-            py: o.y + o.h / 2,
-        };
-    };
     // ---- the boat's way: one long line round the coasts and the names, and how far along it the boat has come. The length is a sum of soft moves, so nothing jumps, however fast they follow each other
     const ways = new Map(),
         BS = tall ? 0.335 : 0.46;
@@ -2764,8 +2735,6 @@ export function createIslands(canvas, env) {
             TW = still ? 40 : hold > 0 ? T : wt + 20,
             jump = Math.abs(now - (draw.last ?? -9)) > 0.05;
         draw.last = now;
-        if (!going) home = null;
-        else home ??= homeNow();
         const back = inn && st.open === 'return',
             over = !!st.end && st.end !== 'complete',
             n0 = back ? Math.floor(now / 0.017) : 99,
@@ -3020,6 +2989,7 @@ export function createIslands(canvas, env) {
         }
         const lines2 = cnt.map((c, i) => says(c, i === inWork, over));
         draw.landed = cnt.reduce((a, c) => a + c.n, 0);
+        draw.places = () => ph.map((f, i) => ({ id: f.id, edge: coast(f, env.phone ? 8 : 10), name: names.list.find((o) => o.i === i) }));
         const words = (m) => {
             const L = names.list.map((o) => [o, here2(o) * m]).filter((v) => v[1] > 0),
                 g = (v) => Math.round(v * dpr) / dpr;
@@ -3100,82 +3070,6 @@ export function createIslands(canvas, env) {
             flush(2, 7);
         };
         if (!inn) words(going ? 1 - ss(0, 0.12, lv) : 1);
-        if (going) {
-            // the end: the whole sea, with its islands on it, draws together into one round of water and runs to the place where the app keeps the course
-            bind(1, stillT.T);
-            bind(6, sceneT.T);
-            bind(7, null);
-            bind(0, null);
-            to(cardT);
-            use('bare');
-            u('R', cardT.w, cardT.h);
-            screen();
-            bind(7, cardT.T);
-            gl.generateMipmap(gl.TEXTURE_2D);
-            to(grainT);
-            use('grain');
-            u('R', 16, 16);
-            screen();
-            bind(0, grainT.T);
-            bind(7, null);
-            to(cardT);
-            use('copy');
-            u('R', cardT.w, cardT.h);
-            screen();
-            bind(7, cardT.T);
-            gl.generateMipmap(gl.TEXTURE_2D);
-            const mid = [field.x + field.w / 2, field.y + field.h / 2],
-                P = ph.length ? ph.flatMap((f) => coast(f, env.phone ? 8 : 10)) : [-60, 60].map((d) => mid.map((v) => v + d)), // a sea without an island closes round its middle
-                xs = P.map((v) => v[0]),
-                ys = P.map((v) => v[1]),
-                gx0 = Math.min(...xs),
-                gx1 = Math.max(...xs),
-                gy0 = Math.min(...ys) - 24,
-                gy1 = Math.max(...ys),
-                gx = (gx0 + gx1) / 2,
-                gy = (gy0 + gy1) / 2,
-                flat0 = clamp((gx1 - gx0) / (gy1 - gy0), 0.66, 1.7),
-                ease5 = (x) => x * x * x * (x * (x * 6 - 15) + 10),
-                k = ease5(clamp((lv - 0.02) / 1.06)),
-                flat = Math.pow(flat0, 1 - ss(0.02, 0.72, k)); // it begins as broad or as tall as the sea with its islands is, and rounds itself while it gets smaller
-            const rr =
-                    Math.max(...P.map((v) => hyp(v[0] - gx, (Math.min(v[1], v[1] < gy ? v[1] - 24 : v[1]) - gy) * flat))) +
-                    (env.phone ? 14 : 24),
-                cover =
-                    Math.max(
-                        ...[
-                            [0, 0],
-                            [w, 0],
-                            [0, h],
-                            [w, h],
-                        ].map((v) => hyp(v[0] - gx, (v[1] - gy) * flat)),
-                    ) + 30,
-                r1 = env.phone ? 21 : 19;
-            // the size moves evenly for the eye. First it gets smaller where it lies, towards its own middle; the way follows the size a little later
-            const s1 = r1 / rr,
-                s = mix(Math.pow(s1, k), 1 - (1 - s1) * k, 0.5),
-                p0 = (1 - s) / (1 - s1),
-                p = p0 * mix(p0, 1, 0.25),
-                draw2 = ss(0, 0.5, lv),
-                spread = ss(1.04, 1.24, lv);
-            to(null);
-            use('out');
-            u('R', cw, ch);
-            u('px', w / cw);
-            u('t', TW);
-            u('Gc', gx, gy);
-            u('Gr', mix(gx, home.px, p), mix(gy, home.py, p), s, ss(0.2, 0.6, s));
-            u('Dr', s * rr + (cover - rr) * (1 - draw2), r1, flat, 15 * Math.pow(s, 0.75));
-            u('Sd', ...((v) => v.map((x) => x / hyp(...v)))([SUN[0], SUN[2] * 0.674]));
-            {
-                const z = r1 * mix(1, 0.55, ss(1.1, 1.4, lv));
-                u('Pl', home.px, home.py, z, z);
-                u('Pr', z, 0);
-            }
-            u('Qy', floor);
-            u('Pg', spread, 1 - ss(1.18, 1.4, lv), ss(1.1, 1.24, lv) * (1 - ss(1.26, 1.48, lv)) * (dark ? 0.24 : 0.18));
-            screen();
-        }
         if (still) {
             const a = (st.open === 'mid' ? 1 : ss(0, 0.4, now)) * (lv >= 0 ? 1 - ss(0, 0.4, lv) : 1);
             if (a < 1) {
@@ -3198,6 +3092,23 @@ export function createIslands(canvas, env) {
                 nq = 0;
             }
         }
+        if (going) {
+            // the tide goes out: the same edge as the one it came in with, over the whole width, runs down off the page that stands ready behind it
+            const x = clamp(lv / LEAVE),
+                far = 60 + 0.05 * h;
+            bind(6, sceneT.T);
+            to(null);
+            use('in');
+            u('R', cw, ch);
+            u('px', w / cw);
+            u('O', w / 2, 2 * h, 1, 1);
+            u('t', mix(0.97, 0.43, x)); // its clock runs back, so the water runs back too
+            u('Bc', -999, -999, 1);
+            u('Gv', 2 * w, 2 * h + far - (h + 2 * far) * (0.35 * x + 0.65 * x * x));
+            u('Rd', 0);
+            u('Lp', mix(70, 26, DK)); // by night a wide lit lip is a pale ribbon across the page
+            screen();
+        }
         if (inn) {
             bind(6, sceneT.T);
             to(null);
@@ -3210,6 +3121,7 @@ export function createIslands(canvas, env) {
             u('px', w / cw);
             u('O', o.x, o.y, o.w / 2, o.h / 2);
             u('t', now);
+            u('Lp', 70);
             u('Bc', boatS[0], boatS[1] - 0.3 * ls * boatS[2], 0.55 * ls * boatS[2]);
             {
                 const gy = (Math.max(o.y, h - o.y) + 90) * f + 4 * ss(0, 0.08, now),
@@ -3254,6 +3166,25 @@ export function createIslands(canvas, env) {
         draw,
         /** How many topics the islands show as written: what the page's line says too. */
         landed: () => draw.landed ?? 0,
+        /** The phase whose island or name is at this place, or null over open water. */
+        at(x, y) {
+            let best = null,
+                least = Infinity;
+            for (const { id, edge, name: o } of draw.places?.() ?? []) {
+                const xs = edge.map((v) => v[0]),
+                    ys = edge.map((v) => v[1]),
+                    cx = (Math.min(...xs) + Math.max(...xs)) / 2,
+                    cy = (Math.min(...ys) + Math.max(...ys)) / 2,
+                    d = hyp((x - cx) / (cx - Math.min(...xs) + 10), (y - cy) / (cy - Math.min(...ys) + 10)),
+                    named = o?.lines.length && Math.abs(x - o.x) < o.bw / 2 + 6 && y > o.y - 6 && y < o.y + o.bh + 22;
+                if (named) return id;
+                if (d < 1 && d < least) {
+                    best = id;
+                    least = d;
+                }
+            }
+            return best;
+        },
         /** Gives the graphics memory back at once instead of when the page is swept. */
         dispose() {
             gl.getExtension('WEBGL_lose_context')?.loseContext();

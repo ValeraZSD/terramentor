@@ -20,9 +20,9 @@
  * The picture says nothing to a screen reader: the phases stand beside it as a
  * list, which is also what everyone sees where no picture can be drawn.
  *
- * Leaving for the course, the page is opened first and the sea then runs into
- * the place that page keeps the course in: its name, or on a phone the Courses
- * tab. Every other way out is a short fade.
+ * Leaving for the course, the words go at the press, the course's page is made
+ * ready behind the sea, and the tide then runs out over it. Every other way out
+ * is a short fade.
  */
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -55,12 +55,15 @@ import {
     footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
 } from './creationRuns';
 
-/** `open` while it is a dialog; then the page under it is already the one the reader goes to. */
-type Going = 'open' | 'waiting' | 'sailing' | 'fading';
+/** `pressed`: the words have begun to go and the page under it is still the old
+ *  one. From `waiting` on it is no dialog any more: the next page is opened. */
+type Going = 'open' | 'pressed' | 'waiting' | 'ebbing' | 'fading';
 
 const FADE_MS = 220;
-/** How long the course's page may take to show the course's name. */
-const HOME_MS = 1200;
+/** How long the sea is held for the next page. */
+const READY_MS = 1800;
+/** The words are seen to go before the next page is made: making it can hold the browser up. */
+const PRESS_MS = 110;
 /** A picture that takes longer to come is not waited for: the words come first, on plain water. */
 const LATE_MS = 400;
 /** Less open water than this holds no islands with their names: the list is shown. */
@@ -76,21 +79,6 @@ const RESIZE_MS = 150;
 const NAME = '\uFFFC';
 
 const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
-
-/** Where the page keeps the course, measured on the page as it stands now. */
-function homeOnPage(phone: boolean): (ReturnType<typeof box> & { beside: boolean }) | null {
-    if (phone) {
-        const tab = document.querySelector('[data-phone-nav] [data-place="projects"]')?.getBoundingClientRect();
-        if (tab && tab.width > 0) return { ...box(tab), beside: false };
-    }
-    for (const name of document.querySelectorAll('[data-course-name]')) {
-        const text = document.createRange();
-        text.selectNodeContents(name);
-        const r = text.getBoundingClientRect();
-        if (r.width > 0) return { ...box(r), beside: true };
-    }
-    return null;
-}
 
 /** Follows a value once it has rested for a moment. */
 function useSettled(value: string, ms: number): string {
@@ -205,46 +193,55 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     // ---- leaving
     const [going, setGoing] = useState<Going>('open');
-    const [details, setDetails] = useState(false);
+    /** The Outline over the sea: open, or open at one phase. */
+    const [details, setDetails] = useState<boolean | string>(false);
     const open = going === 'open';
+    const held = open || going === 'pressed';
+    const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
     const titleId = useId();
     const leave = useCallback((how: Going) => { setDetails(false); setGoing(how); }, []);
     const close = useCallback(() => leave('fading'), [leave]);
-    useDialogFocus(open, root, { onEscape: close, onBack: close });
+    useDialogFocus(held, root, { onEscape: close, onBack: close });
     // Watching a course being written is not studying it.
-    useStudyClock(null, { enabled: open, layer: 'dialog' });
+    useStudyClock(null, { enabled: held, layer: 'dialog' });
     useEffect(() => {
-        if (going === 'fading' || (going === 'sailing' && !pictured)) {
+        if (going === 'fading' || (going === 'ebbing' && !pictured)) {
             const id = window.setTimeout(closeCreationView, FADE_MS);
             return () => window.clearTimeout(id);
         }
-        if (going !== 'waiting') return;
+        if (going !== 'pressed' && going !== 'waiting') return;
+        // The next page is let through when it stands there with its content,
+        // not with its spinner.
         const from = performance.now();
         let id = requestAnimationFrame(function look() {
-            if (homeOnPage(phone) || performance.now() - from > HOME_MS) setGoing('sailing');
+            if (going === 'pressed' && performance.now() - from >= PRESS_MS) {
+                setGoing('waiting');
+                ahead.current?.go();
+            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing('ebbing');
             else id = requestAnimationFrame(look);
         });
         return () => cancelAnimationFrame(id);
-    }, [going, pictured, phone]);
+    }, [going, pictured]);
 
-    const goToProject = (id: number) => {
-        leave(pictured ? 'waiting' : 'fading');
-        void openProject(id);
+    const goInto = (id: number, go: () => void, comes: (s: ReturnType<typeof useStore.getState>) => boolean) => {
+        ahead.current = {
+            go,
+            ready: () => { const s = useStore.getState(); return s.currentProjectId === id && !s.loading && !comes(s); },
+        };
+        leave('pressed');
     };
-    // Closing never stops a live run: the course is studied while it is written.
-    const startStudying = (id: number) => {
-        close();
-        studyProject(id);
-    };
+    const goToProject = (id: number) => goInto(id, () => void openProject(id), s => s.dashboardLoading);
+    // Leaving never stops a live run: the course is studied while it is written.
+    const startStudying = (id: number) => goInto(id, () => studyProject(id), s => s.feedLoading || s.feedScope?.id !== id);
     const setUpAI = () => { closeCreationView(); navigate('/settings#ai'); };
     const stop = async () => {
         const ok = await showConfirm({
             title: t("Stop creating this course?"),
-            message: t("What is written so far stays as a course you can open. The rest is not written."),
+            message: run.projectId == null ? t("Nothing is written yet, so there is nothing to save.") : t("What is written so far is saved as a course. You can continue creating it later."),
             // Short: the title says what stops, and two words each wrapped in
             // a dialog this narrow.
             confirmLabel: t("Stop"),
-            cancelLabel: t("Continue"),
+            cancelLabel: t("Keep going"),
             variant: 'warning',
         });
         if (ok) cancelCreationRun(run.key);
@@ -299,7 +296,6 @@ function RunScreen({ run }: { run: CreationRun }) {
             origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10 },
             seed: run.seed,
             words: phrases(),
-            home: () => homeOnPage(phone),
         };
     };
     const phrases = (): IslandWords => ({
@@ -327,11 +323,13 @@ function RunScreen({ run }: { run: CreationRun }) {
     let now: ReactNode;
     let meta: string | null = null;
     let bar: number | null = null;
+    /** At work with no bar to show for it yet: a turning mark says it is alive. */
+    let busy = false;
     /** Ended before the course was whole: what happened, in sentences. */
     let ended: string[] | null = null;
     if (run.status === 'complete') {
         now = short ? t("Short course ready") : t("Course fully created!");
-        meta = [landed > 0 ? written : null, progress.activeMs > 0 ? t("Took {{time}}", { time: progress.span(progress.activeMs) }) : null].filter(Boolean).join(' · ');
+        meta = [landed > 0 ? written : null, progress.took].filter(Boolean).join(' · ');
     } else if (live) {
         const building = m.tree.length > 0 && current === 'build';
         now = !building ? (current === 'queued' ? t("Waiting for another course to be written") : label(current, false))
@@ -342,6 +340,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             // The reason for more time stands in the count's place for a while.
             : [why ?? (building ? count() : null), timeLeft ?? (short ? null : t("Estimating time left…"))].filter(Boolean).join(' · ');
         bar = building ? progress.track?.share ?? null : null;
+        busy = bar === null && current !== 'queued';
     } else {
         // A failure in words, from the server's record of it (CreationProgress
         // says why an error made here must not pass for the model's own). The
@@ -374,18 +373,21 @@ function RunScreen({ run }: { run: CreationRun }) {
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
     const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
 
+    const press = open && 'pointer-events-auto';
+
     return createPortal((
         <div
             ref={root}
             tabIndex={-1}
             role="dialog"
-            aria-modal={open || undefined}
+            aria-modal={held || undefined}
             aria-labelledby={titleId}
             data-creation-screen={going}
             className={cx(
                 'fixed inset-0 z-50 overflow-hidden outline-none transition-opacity duration-200',
-                !open && 'pointer-events-none',
-                (going === 'fading' || (going === 'sailing' && !pictured)) && 'opacity-0',
+                // Until the next page is ready, a second press lands on the sea.
+                (going === 'fading' || going === 'ebbing') && 'pointer-events-none',
+                (going === 'fading' || (going === 'ebbing' && !pictured)) && 'opacity-0',
                 !pictured && 'bg-canvas',
             )}
             style={accent}
@@ -401,7 +403,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                     height={height}
                     late={late}
                     resumed={listed.current}
-                    leaving={going === 'sailing'}
+                    leaving={going === 'ebbing'}
+                    onPhase={id => { if (open && covered) setDetails(id); }}
                     onDrawn={() => setDrawnInk(next)}
                     onFrame={setFrame}
                     onLeft={closeCreationView}
@@ -411,16 +414,18 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
 
             <div
-                className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', (!open || !covered) && 'opacity-0')}
+                className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', (!open || !covered) && 'opacity-0',
+                    // A press between the words is one on the picture.
+                    (pictured || !open) && 'pointer-events-none')}
                 style={pictured ? { color: sea.ink } : undefined}
             >
                 <div className="flex shrink-0 items-start justify-between gap-2">
-                    <div ref={starts} className="flex">
+                    <div ref={starts} className={cx('flex', press)}>
                         {narrow
                             ? <IconButton {...chip} label={t("Outline")} icon={<ListTree className="h-5 w-5" />} onClick={() => setDetails(true)} />
                             : <Button {...chip} icon={<ListTree className="h-5 w-5" aria-hidden="true" />} onClick={() => setDetails(true)}>{t("Outline")}</Button>}
                     </div>
-                    <div ref={ends} className="flex gap-2">
+                    <div ref={ends} className={cx('flex gap-2', press)}>
                         {live && !landing && (
                             <Button {...chip} aria-label={t("Stop creating")} onClick={stop}>{phone ? t("Stop") : t("Stop creating")}</Button>
                         )}
@@ -432,7 +437,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                     <Phases stands={stands} words={phrases} shown={!pictured} />
 
                     <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : 'mt-auto')}>
-                        <div ref={words} className={cx('flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
+                        <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
                                 <div role="status" className="mt-1 flex w-full flex-1 flex-col">
@@ -445,7 +450,14 @@ function RunScreen({ run }: { run: CreationRun }) {
                             ) : (
                                 <>
                                     <div className="mt-1 flex min-h-[2.5rem] w-full flex-col items-center justify-between">
-                                        <div className={cx('w-full text-body', run.status === 'complete' && !landing && 'font-semibold')}>{now}</div>
+                                        <div className={cx('w-full text-body', run.status === 'complete' && !landing && 'font-semibold')}>
+                                            {busy ? (
+                                                <div className="flex items-center justify-center gap-2">
+                                                    <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                                                    <div className="min-w-0">{now}</div>
+                                                </div>
+                                            ) : now}
+                                        </div>
                                         {bar != null && <ProgressBar value={Math.round(bar * 100)} minVisible={2} label={t("Topics written")} size="sm" className="w-60 max-w-full" />}
                                     </div>
                                     <p className={cx('min-h-6 text-body font-semibold tabular-nums', tight ? 'mt-1.5' : 'mt-2')}>{meta}</p>
@@ -498,7 +510,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                 </div>
             </div>
 
-            {details && <RunDetails run={run} onClose={() => setDetails(false)} />}
+            {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
         </div>
     ), document.body);
 }
