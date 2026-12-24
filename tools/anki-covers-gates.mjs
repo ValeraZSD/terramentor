@@ -512,7 +512,7 @@ section('the preview, and the picture refused');
 // ---------------------------------------------------------------------------
 section('export, and back');
 const day = studyDay();
-const out = (id) => exportProjectApkg({ db, mediaStorage, day }, id);
+const out = (id, options) => exportProjectApkg({ db, mediaStorage, day }, id, options);
 const openExport = async (buffer) => {
     const zip = await JSZip.loadAsync(buffer);
     return { c: new Database(await zip.file('collection.anki2').async('nodebuffer')), media: JSON.parse(await zip.file('media').async('string')) };
@@ -537,6 +537,12 @@ const openExport = async (buffer) => {
     const again = JSON.parse((await openExport((await out(nativeProject.projectId)).buffer)).c.prepare('SELECT models FROM col').get().models);
     ok('the note type has the same id every time', Object.keys(again).includes(String(notes[0].mid)));
     c.close();
+
+    const forOthers = await openExport((await out(nativeProject.projectId, { progress: false })).buffer);
+    const states = (x) => x.prepare('SELECT DISTINCT type, queue, ivl, reps, lapses FROM cards').all();
+    same('without the learner’s schedule every card leaves as a new one', states(forOthers.c), [{ type: 0, queue: 0, ivl: 0, reps: 0, lapses: 0 }]);
+    same('…with the same notes', forOthers.c.prepare('SELECT flds FROM notes ORDER BY id').pluck().all(), notes.map(n => n.flds));
+    forOthers.c.close();
 
     const back = await parseApkg(buffer);
     same('every card comes back', [back.cards.length, back.stats.skipped], [native.cards.length, 0]);
@@ -699,6 +705,22 @@ const openExport = async (buffer) => {
     same('and no card row twice', t.prepare('SELECT COUNT(*) FROM (SELECT DISTINCT nid, ord FROM cards)').pluck().get(), 4);
     t.close();
     same('all of them come back', (await parseApkg(twice.buffer)).cards.map(x => x.covers.ask).sort(), [2, 2, 4, 4]);
+}
+
+// ---------------------------------------------------------------------------
+section('a deck that arrives studied');
+{
+    const { arrivedFinished, projectCompletion } = await import(`${B}completion.js`);
+    const done = await parseApkg(await variant('handmade', { edit: c => c.exec('UPDATE cards SET type = 2, queue = 2, ivl = 10, factor = 2500, reps = 3, due = 1') }));
+    const state = (id) => { const x = projectCompletion(id); return [x.complete, x.celebrated]; };
+    const arrive = (parsed, options) => { const { projectId: id } = commitImport(parsed, options); arrivedFinished(id); return id; };
+    const projectId = arrive(done, { projectName: 'Studied' });
+    same('is finished, and its finished screen does not come up for the import', state(projectId), [true, true]);
+    same('one that comes as new is not finished', state(arrive(done, { projectName: 'New here', keepSchedule: false })), [false, false]);
+    db.prepare('INSERT INTO flashcards (node_id, front, back) SELECT node_id, ?, ? FROM flashcards WHERE id = ?').run('One more', 'x', cardsOf(projectId)[0].id);
+    const open = state(projectId);
+    db.prepare("UPDATE flashcards SET review_count = 1, last_reviewed = '2026-12-01T10:00:00.000Z' WHERE front = 'One more'").run();
+    same('a card added here and learned here finishes it for real', [open, state(projectId)], [[false, false], [true, false]]);
 }
 
 // ---------------------------------------------------------------------------

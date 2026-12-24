@@ -299,6 +299,11 @@ function isFinished(leaves, cards) {
     return cards.total > 0 && cards.met >= cards.total;
 }
 
+/** A project that came into the library already finished: its screen is for the day that happens here, so it counts as shown. */
+export function arrivedFinished(projectId) {
+    if (projectCompletion(projectId)?.complete) markCelebrated(projectId);
+}
+
 /**
  * Everything the finished-project screen draws, for one project.
  *
