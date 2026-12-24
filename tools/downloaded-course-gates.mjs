@@ -899,6 +899,8 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.stop, one.id);
     c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
 
+    // The page's own look at what is here must not be left waiting for it: the next would wait behind that.
+    rest.open();
     rest = later();
     g.log.length = 0;
     g.rule = halfOf(two, rest);
@@ -981,7 +983,8 @@ scenario('a download, as the cards show it', async (c) => {
     // Stopped with all of it here, as it is being written down.
     const four = bigCourse(), five = bigCourse();
     for (const d of [four, five]) await watch(d);
-    const asked = () => g.log.filter(isCopy).length;
+    // The page asks about the others too, five seconds after it started.
+    const ofFive = (r) => r.path === `/api/projects/${five.id}/offline`, asked = () => g.log.filter(ofFive).length;
     await tab.run((id) => {
         ends.length = 0;
         globalThis.seen = [];
@@ -1001,7 +1004,7 @@ scenario('a download, as the cards show it', async (c) => {
     const wait = later();
     c.atEnd(() => wait.open());
     g.log.length = 0;
-    g.rule = (r) => (isCopy(r) && asked() ? { hold: wait } : 'pass');
+    g.rule = (r) => (ofFive(r) && asked() ? { hold: wait } : 'pass');
     await tab.run(() => { ends.length = 0; });
     await press(five);
     await until(() => asked() === 2, 10_000);
@@ -1622,7 +1625,7 @@ scenario('a course is downloaded from its card', async (c) => {
     const again = later();
     c.atEnd(() => again.open());
     let copies = 0;
-    g.rule = (r) => (isCopy(r) && copies++ ? { hold: again } : 'pass');
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) && copies++ ? { hold: again } : 'pass');
     await menu(three);
     await p.press('Download', MENU);
     await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), 30_000);
