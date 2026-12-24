@@ -14,6 +14,8 @@ export interface Ring {
     bars: number[];
     /** Up to a dozen bars are arcs, thicker for more; past that they are spokes, longer for more. */
     arcs: boolean;
+    /** The bars are time by the study clock, not things done. */
+    timed: boolean;
     /** The two ends: days (`2026-03-01`) or wall-clock times (`19:12`, `24:00`). */
     from: string;
     to: string;
@@ -22,17 +24,21 @@ export interface Ring {
 const MOST_BARS = 180;
 const MOST_ARCS = 12;
 
+/** The least a bar with anything in it shows: it reads as a bar beside the grey dots and the empty arcs. */
+const LEAST = { spoke: 0.2, arc: 0.32 };
+
 const share = (values: number[]) => { const top = Math.max(1, ...values); return values.map(v => v / top); };
 
-export function ringOf({ days, clock }: Pick<CompletionScene, 'days' | 'clock'>): Ring {
+export function ringOf({ days, clock, measure }: Pick<CompletionScene, 'days' | 'clock' | 'measure'>): Ring {
+    const timed = measure === 'time';
     if (clock) {
         const bars = share(clock.values);
-        return { unit: clock.unit, per: clock.per, bars, arcs: bars.length <= MOST_ARCS, from: clock.start, to: clock.end };
+        return { unit: clock.unit, per: clock.per, bars, arcs: bars.length <= MOST_ARCS, timed, from: clock.start, to: clock.end };
     }
     const per = Math.max(1, Math.ceil(days.length / MOST_BARS));
     const bars = share(Array.from({ length: Math.ceil(days.length / per) },
         (_, i) => sum(days.slice(i * per, (i + 1) * per).map(d => d.value))));
-    return { unit: 'day', per, bars, arcs: bars.length <= MOST_ARCS, from: days[0]?.day ?? '', to: days[days.length - 1]?.day ?? '' };
+    return { unit: 'day', per, bars, arcs: bars.length <= MOST_ARCS, timed, from: days[0]?.day ?? '', to: days[days.length - 1]?.day ?? '' };
 }
 
 /** The gap at the bottom, where the badge and the two dates stand. */
@@ -89,7 +95,7 @@ export function drawRing(
     x.beginPath();
     for (const { value, angle, g } of at) {
         if (!value) continue;
-        const outer = inner + long * (0.08 + 0.92 * value) * g;
+        const outer = inner + long * mix(arcs ? LEAST.arc : LEAST.spoke, 1, value) * g;
         if (arcs) { band(angle, inner, mix(inner, outer, 0.7), g); continue; }
         x.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
         x.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
