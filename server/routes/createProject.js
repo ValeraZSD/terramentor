@@ -343,9 +343,9 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             messageKey: data.messageKey,
             params: data.params,
             phase: typeof data.phase === 'string' ? data.phase : undefined,
-            // The run's own estimate, so the dock shows the same "~x left" as
-            // the creation view; null withdraws a stale one.
-            ...(track ? { etaMs: track.etaMs } : {}),
+            // The number the creation screen shows, so the dock says the same;
+            // null withdraws a stale one.
+            ...(track ? { etaMs: track.left?.shownMs ?? null } : {}),
         });
         if (res.writableEnded) return false;
         // The dock's task rides beside the run: a run carried on or sent again

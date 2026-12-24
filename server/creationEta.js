@@ -14,11 +14,14 @@
  *
  * `snapshot().etaMs` is null until the shape is known (phase count, one phase's
  * sections, one section's topics) and every kind still to run has an average. The
- * client says 'estimating' for a null.
+ * client says 'estimating' for a null. It jumps from call to call, so what a
+ * person is shown is `snapshot().left`, which follows it (timeLeft.js).
  *
  * Vocabulary: a PHASE is a top-level section, a SECTION is a node with children,
  * a TOPIC is a leaf. Server names: category / element / sub-element.
  */
+
+import { aboutTopics, follow } from './timeLeft.js';
 
 /** Every kind of timed call, in pipeline order. */
 export const CREATION_OPS = ['thinking', 'summary', 'phases', 'sections', 'topics_batch', 'topics', 'links'];
@@ -84,6 +87,29 @@ export function callAnnouncedBy(frame) {
 }
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+/** The newest calls of a kind that say how long the next will take. */
+const RECENT_CALLS = 20;
+/**
+ * Without a remembered time, this many calls of a kind are timed before a number
+ * is shown that multiplies them: one quick topic promised 11 minutes of 17.
+ */
+const ENOUGH_CALLS = 3;
+/** ...unless hardly any are left to multiply. */
+const FEW_LEFT = 5;
+/** A call this many times the middle one hung; it does not say the rest will. */
+const HUNG = 3;
+/**
+ * How long a call of one kind takes: the mean of the newest ones, a call that
+ * hung counted as `HUNG` times the middle one. The mean is multiplied by every
+ * call still to make, so one topic of five minutes would add an hour.
+ */
+export function typicalMs(durations) {
+    const recent = durations.slice(-RECENT_CALLS);
+    if (recent.length < 3) return mean(recent);
+    const most = HUNG * [...recent].sort((a, b) => a - b)[recent.length >> 1];
+    return mean(recent.map(ms => Math.min(ms, most)));
+}
 
 /**
  * The calls still to make, per kind, and the topics still to write.
@@ -164,11 +190,14 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
     let topicsDone = 0;
     let activeMs = 0;              // time spent working (not waiting for a slot)
     let activeSince = null;
+    let left = null;               // what the screen shows (timeLeft.js)
+    let about = null;
+    let share = 0;                 // of the topics, written; never goes back
 
     const averages = () => {
         const out = {};
         for (const kind of CREATION_OPS) {
-            const mine = mean(durations[kind].slice(-8));
+            const mine = typicalMs(durations[kind]);
             out[kind] = mine ?? (seeds[kind] > 0 ? seeds[kind] : null);
         }
         return out;
@@ -212,6 +241,7 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
             for (const key of Object.keys(stageTimes)) if (key !== 'queued') delete stageTimes[key];
             stage = null;
             current = null;
+            left = null;
         },
         phasesPlanned(n) {
             shape.phases = Array.from({ length: Math.max(0, n) }, () => ({ sections: null, batchTried: false }));
@@ -254,10 +284,12 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
                 }
             }
             const active = activeMs + (activeSince != null ? at - activeSince : 0);
-            // Time-weighted progress: how much of the whole (spent + left) is
-            // spent. A count of calls would give a one-second call the same
-            // weight as a ten-minute link hunt.
-            const fraction = etaMs != null && active > 0 ? Math.min(0.99, active / (active + etaMs)) : null;
+            const topicsTotal = topicsLeft == null ? null : topicsDone + topicsLeft;
+            const topicsExact = !!shape.phases && shape.phases.every(p => p.sections && p.sections.every(s => s.topics != null));
+            const settled = left != null || CREATION_OPS.every(k => (ops[k] || 0) <= FEW_LEFT || seeds[k] > 0 || durations[k].length >= ENOUGH_CALLS);
+            left = follow(left, { at, etaMs: settled ? etaMs : null, floorMs: etaFloorMs, topics: topicsTotal });
+            about = aboutTopics(about, { total: topicsTotal, exact: topicsExact, done: topicsDone });
+            if (about) share = Math.max(share, Math.min(1, topicsDone / Math.max(1, about.n)));
             return {
                 stage,
                 stageTimes: JSON.parse(JSON.stringify(stageTimes)),
@@ -266,14 +298,19 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
                 topicsDone,
                 topicsKnown,
                 // Written + still to write; an estimate while any part is unplanned.
-                topicsTotal: topicsLeft == null ? null : topicsDone + topicsLeft,
-                topicsExact: !!shape.phases && shape.phases.every(p => p.sections && p.sections.every(s => s.topics != null)),
+                topicsTotal,
+                topicsExact,
+                // The number of topics to say: rounded and calm until it is exact.
+                topicsAbout: about,
                 linksOn: !!curate,
                 etaMs,
                 etaFloorMs,
+                // What a person is shown: `leftAt(left, now)` and its reason.
+                left,
                 // Whether every average behind the estimate is this run's own.
                 etaMeasured: etaMs != null && CREATION_OPS.every(k => (ops[k] || 0) === 0 || durations[k].length > 0),
-                fraction,
+                // How far the bar is. More topics than expected hold it; it never goes back.
+                share: about ? share : null,
                 activeMs: Math.round(active),
                 at,
             };

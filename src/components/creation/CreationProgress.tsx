@@ -13,10 +13,10 @@
  *    else (minutes to an hour) — so a stage's WEIGHT is its time, stated beside
  *    it, never an equal share of a bar.
  *
- * Time left is the run's own measurement (server/creationEta.js), counted down
- * between frames and never below what is left after the call in flight. Until
- * the run has measured enough, it says it is estimating — never a made-up
- * number, and never a prediction before the run starts.
+ * Time left follows the run's own measurement (server/creationEta.js) under the
+ * rules of server/timeLeft.js: it runs down between frames and never rises
+ * without the reason beside it. Until the run has measured enough, it says it
+ * is estimating — never a made-up number, never a prediction before the start.
  */
 import { useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Circle, Loader2 } from 'lucide-react';
@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { durationParts } from '../../utils/taskPlace';
 import type { CreationTrack } from '../../api';
+import { lateAt, leftAt, LOW_MS, noteAt } from '../../../server/timeLeft.js';
 import { plainCause } from '../../utils/failureCause';
 import { storedError } from '../../utils/serverText';
 import ProgressBar from '../ui/ProgressBar';
@@ -42,17 +43,6 @@ function useNow(on: boolean): number {
         return () => clearInterval(id);
     }, [on]);
     return on ? now : Date.now();
-}
-
-/**
- * The milliseconds left to SHOW: the server's figure counted down from when it
- * arrived, never under the floor (what is left after the call in flight), so an
- * overrunning call holds the number rather than running it to zero.
- */
-export function shownEta(track: CreationTrack | null, trackAt: number, now: number): number | null {
-    if (!track || track.etaMs == null) return null;
-    const counted = track.etaMs - Math.max(0, now - trackAt);
-    return Math.max(track.etaFloorMs ?? 0, counted, 0);
 }
 
 /** Everything both pieces read off one run, on one clock. */
@@ -95,8 +85,7 @@ function useRunProgress(run: CreationRun) {
 
     /**
      * "Finding links for topic 3": links are looked for one topic at a time.
-     * Null while sections and topics are written, many in one call. No total:
-     * until the last phase is planned it is a projection that keeps moving.
+     * Null while sections and topics are written, many in one call.
      */
     const topicInHand = (): string | null => {
         if (!track || track.linksOn === false) return null;
@@ -107,28 +96,35 @@ function useRunProgress(run: CreationRun) {
         return n > 0 ? t("Finding links for topic {{n}}", { n: fmt(n) }) : null;
     };
 
-    /** Where the run is, in phases and topics; `phaseOnly` when the headline counts the topics as their links come in. */
-    const buildCount = (phaseOnly: boolean): string | null => {
+    /** How far the run is: topics written out of how many, or the phase until that can be said. */
+    const buildCount = (): string | null => {
         if (!track) return null;
-        const parts: string[] = [];
-        if (track.phases && track.phaseIndex != null) {
-            parts.push(t("Phase {{n}} of {{total}}", { n: fmt(track.phaseIndex + 1), total: fmt(track.phases) }));
+        const about = track.topicsAbout;
+        if (about) {
+            const count = { n: fmt(track.topicsDone), total: fmt(about.n) };
+            return about.exact ? t("Topics: {{n}} of {{total}}", count) : t("Topics: {{n}} of about {{total}}", count);
         }
-        if (!phaseOnly && track.topicsDone > 0) {
-            parts.push(t("{{n}} topics written", { count: track.topicsDone, n: fmt(track.topicsDone) }));
-        }
-        return parts.length ? parts.join(' · ') : null;
+        return track.phases && track.phaseIndex != null
+            ? t("Phase {{n}} of {{total}}", { n: fmt(track.phaseIndex + 1), total: fmt(track.phases) }) : null;
     };
 
     const activeMs = track ? track.activeMs + (live && current !== 'queued' ? Math.max(0, now - run.trackAt) : 0) : 0;
-    const eta = live && current !== 'queued' ? shownEta(track, run.trackAt, now) : null;
-    // Server clock → now, for a stage still running.
+    // Server clock → now: for a stage still running, and for the time left.
     const serverNow = track ? track.at + Math.max(0, now - run.trackAt) : now;
+    const timed = live && current !== 'queued' ? track?.left ?? null : null;
+    const eta = leftAt(timed, serverNow);
+    const timeLeft = eta == null ? null
+        : lateAt(timed, serverNow) ? t("Nearly done")
+            : eta <= LOW_MS ? t("Under a minute left")
+                : t("~{{duration}} left", { duration: span(Math.max(60_000, eta)) });
+    // Why the time went up, for the few seconds after it did.
+    const note = noteAt(timed, serverNow);
+    const why = note === 'slower' ? t("The AI is slower now") : note === 'longer' ? t("More topics than planned") : null;
 
     // What the run made of the input, said once it has judged it.
     const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
-    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, eta, serverNow, short, shapeLine };
+    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, timeLeft, why, serverNow, short, shapeLine };
 }
 
 /**
@@ -139,7 +135,7 @@ function useRunProgress(run: CreationRun) {
  * a line less of the list.
  */
 export function RunStatus({ run }: { run: CreationRun }) {
-    const { t, fmt, track, span, current, label, topicInHand, buildCount, activeMs, eta, short, shapeLine } = useRunProgress(run);
+    const { t, fmt, track, span, current, label, topicInHand, buildCount, activeMs, timeLeft, why, short, shapeLine } = useRunProgress(run);
 
     const building = isRunLive(run) && current === 'build' && !short;
     let headline: string;
@@ -186,10 +182,11 @@ export function RunStatus({ run }: { run: CreationRun }) {
         const linking = building ? topicInHand() : null;
         headline = linking ?? (building ? t("Writing sections and topics") : label(current, false));
         // A short course is one call: no estimate to wait for.
-        right = eta != null ? t("~{{duration}} left", { duration: span(eta) }) : short ? null : t("Estimating time left…");
-        // The same line through both headlines, so nothing below it moves when they change.
-        detail = building ? buildCount(track?.linksOn !== false) : shapeLine;
-        bar = current === 'build' && track?.topicsTotal ? Math.min(1, track.topicsDone / track.topicsTotal) : null;
+        right = timeLeft ?? (short ? null : t("Estimating time left…"));
+        // The same line through both headlines, so nothing below it moves when
+        // they change; the reason for more time stands in its place for a while.
+        detail = why ?? (building ? buildCount() : shapeLine);
+        bar = current === 'build' ? track?.share ?? null : null;
     }
 
     const headTone = run.status === 'complete' ? 'text-emerald-700 dark:text-emerald-300'
