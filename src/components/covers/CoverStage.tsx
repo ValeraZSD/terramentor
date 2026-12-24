@@ -185,6 +185,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
             if (!p.moved) { p.moved = true; onStart(); }
             onShape(p.i, moveCover(p.was, x - p.from[0], y - p.from[1]));
         } else {
+            if (!p.moved && Math.hypot(e.clientX - p.px[0], e.clientY - p.px[1]) < 4) return;
             const [a, b, c, d] = p.was.at;
             if ((p.corner % 2 ? x < a : x > c) || (p.corner > 1 ? y < b : y > d)) {
                 if (p.moved) onShape(p.i, p.was);
@@ -206,14 +207,16 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
         if (!p || p.id !== e.pointerId) return;
         press.current = null;
         if (p.does === 'size' && p.moved && e.type !== 'pointercancel') onShaped(p.i);
-        if (p.does !== 'draw') return;
+        // A corner's reach goes past the corner: a press there that drags nothing may be for the label under it.
+        const onCorner = p.does === 'size' && !p.moved;
+        if (p.does !== 'draw' && !onCorner) return;
         setDrawing(null);
         if (e.type === 'pointercancel') return;
         const [x, y] = at(e);
-        const box = drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s);
+        const box = onCorner ? null : drawnBox([p.from[0], p.from[1], x, y], fw * view.s, fh * view.s);
         if (box) return onAdd(box, p.mouse, true);
         const label = labelNear(labels, x, y, [REACH_PX / (fw * view.s), REACH_PX / (fh * view.s)]);
-        if (label) onLabel(label, p.mouse); else onChoose(null);
+        if (label) onLabel(label, p.mouse); else if (!onCorner) onChoose(null);
     };
 
     /** The button's box, about a word's size. A mouse goes on to its name; a key stays with the box, to move it. */

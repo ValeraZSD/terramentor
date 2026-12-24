@@ -767,6 +767,32 @@ section('the editor and the keyboard');
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
     await act(async () => { close(); });
+
+    // A finger. The cover of the first part ends at 0.2 by 0.2; a label stands right under that corner.
+    window.HTMLElement.prototype.setPointerCapture = () => { };
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 });
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    await act(async () => { found([{ at: [0.2, 0.21, 0.3, 0.25], name: 'Left atrium', sure: true }]); });
+    const pointer = (type, el, x, y) => act(async () => { el.dispatchEvent(Object.assign(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }), { pointerId: 1, pointerType: 'touch' })); });
+    /** Pressed on the chosen cover's last corner at the first place, let go at the last. */
+    const drag = async (...way) => {
+        const stage = doc.querySelector('[data-cover-stage]');
+        await pointer('pointerdown', doc.querySelector('[data-corner="3"]'), ...way[0]);
+        for (const p of way.slice(1)) await pointer('pointermove', stage, ...p);
+        await pointer('pointerup', stage, ...way.at(-1));
+    };
+    const size = () => cover(0).style.cssText;
+    const names = () => [...doc.querySelectorAll('[data-cover-part] textarea')].map(f => f.value);
+    const first = size();
+    await drag([150, 112], [152, 113]);
+    same('a finger that touches a corner without dragging it leaves the cover as it is', [size() === first, names()], [true, ['Aorta', 'Septum']]);
+    await drag([168, 130], [169, 131]);
+    same('…and covers the label it is on, within the corner\'s reach', [size() === first, names()], [true, ['Aorta', 'Septum', 'Left atrium']]);
+    await act(async () => { cover(0).focus(); });
+    await drag([160, 120], [176, 132]);
+    ok('…while a drag still stretches the cover', size() !== first && names().length === 3, size());
+    await act(async () => { close(); });
 }
 
 server.close();
