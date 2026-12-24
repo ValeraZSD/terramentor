@@ -52,7 +52,7 @@ function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElem
     const Icon = going.is === 'running' ? Loader2 : Download;
     return (
         <Row name={course.name} page={page} button={
-            <Button aria-label={t("Stop: {{name}}", { name: course.name })} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
+            <Button aria-label={`${t("Stop")}: ${course.name}`} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
         }>
             <p className="flex items-center gap-1.5 text-sm tabular-nums text-muted">
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${going.is === 'running' ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -115,7 +115,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                                 name={r.name}
                                 page={section}
                                 more={limitsOf(r.here).join(' ')}
-                                button={<Button aria-label={t("Remove {{name}}", { name: r.name })} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />} onClick={() => void remove(r.here!)}>{t("Remove")}</Button>}
+                                button={<Button aria-label={`${t("Remove")}: ${r.name}`} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />} onClick={() => void remove(r.here!)}>{t("Remove")}</Button>}
                             >
                                 <p className="text-sm tabular-nums text-muted">{sizeOf([r.here])}</p>
                             </Row>

@@ -1927,7 +1927,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     asked.open();
-    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons on this device: 0 of 1. The rest need a connection.') && same(row(x, z).buttons, [`Remove ${z.name}`]), 30_000), await page());
+    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons on this device: 0 of 1. The rest need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
     c.check('…its Stop had the focus, which is still on the page', (await page()).focus, await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200)));
     c.check('…and with one there is no sum', !(await page()).text.includes('1 course'), await page());
     c.check('…and over it, what a download is good for', (await page()).text.startsWith('Downloaded courses open on this device without a connection.'), await page());

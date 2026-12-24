@@ -113,7 +113,7 @@ function StopButton({ course, menuRef }: Ends) {
             ref={ref}
             size="sm"
             className="-my-1.5 touch:my-0"
-            aria-label={t("Stop: {{name}}", { name: course.name })}
+            aria-label={`${t("Stop")}: ${course.name}`}
             icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />}
             onClick={e => { e.stopPropagation(); stopDownload(course.id); }}
         >
