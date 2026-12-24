@@ -533,7 +533,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (stamped?.uuid) writeBase('question', `${uuidOfNode(nodeId)}/${stamped.uuid}`, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
 
-        /** Covered cards whose picture did not come: as they were, base and all, so a file that brings it still can. */
+        /** Covered cards whose picture did not come: as they were but for their topic, base and all, so a file that brings it still can. */
         const waiting = new Set();
         for (const o of byKind('update', 'card')) {
             const sets = [];
@@ -544,7 +544,13 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             let picture = null;
             if (covered && ('media' in o.fields || ('covers' in o.fields && !row?.cover_set))) {
                 picture = coveredPicture('media' in o.fields ? resolveMedia(o.fields.media) : row?.media ?? null, covered);
-                if (!picture) { waiting.add(o.uuid); continue; }
+                if (!picture) {
+                    waiting.add(o.uuid);
+                    // It still goes where the file has it: the plan may take the topic it was in away.
+                    const to = 'parent' in o.fields ? resolveNode(o.fields.parent) : null;
+                    if (to != null) prep('UPDATE flashcards SET node_id = ? WHERE id = ?').run(to, o.id);
+                    continue;
+                }
                 sets.push('media = ?'); vals.push(JSON.stringify(picture));
             }
             for (const [f, v] of Object.entries(o.fields)) {
@@ -638,11 +644,12 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (o.op === 'delete' || o.op === 'keepRemoved') prep('DELETE FROM course_base WHERE project_id = ? AND kind = ? AND uuid = ?').run(projectId, o.kind, o.uuid);
         }
         for (const b of plan.newBase) {
-            if (b.kind === 'card' && waiting.has(b.uuid)) continue;
             // A parent this update inserted has its uuid only now.
-            writeBase(b.kind, b.uuid, b.newParent
+            const fields = b.newParent
                 ? { ...b.fields, parent: { ...b.fields.parent, hash: fieldHash(insertedUuid.get(b.newParent) ?? null) } }
-                : b.fields);
+                : b.fields;
+            const waits = b.kind === 'card' && waiting.has(b.uuid);
+            writeBase(b.kind, b.uuid, !waits ? fields : fields.parent ? { parent: fields.parent } : {});
         }
         putUpstreamStmt().run(projectId, plan.exportedAt, pf.version ?? prep('SELECT version FROM live_projects projects WHERE id = ?').get(projectId).version);
         undo.after = courseFingerprint(projectId);
