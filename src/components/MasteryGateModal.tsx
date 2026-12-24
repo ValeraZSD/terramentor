@@ -19,11 +19,12 @@ import { focusIsLost } from '../utils/a11y';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
-import { DialogFooter } from './ui/Dialog';
+import { DIALOG_SHELL, DialogFooter } from './ui/Dialog';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './AnswerNotes';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
+import { begunCheck, dropBegun, keepBegun, type BegunCheck, type SentCheck } from '../offline/begunChecks';
 import { giveCheck, useCheckRefused, useCheckSaid, useCheckWaits, type CheckGiven, type CheckOutcome } from '../offline/checks';
 import { keptHere } from '../offline/courses';
 import { fromDevice } from '../offline/fromDevice';
@@ -32,6 +33,7 @@ import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 import { explainRegion } from '../utils/lessonSelection';
+import { dayLabel } from '../utils/locale';
 import { questionTopic } from '../utils/questionTopic';
 import { useExplainHelp } from '../hooks/useExplainHelp';
 import { useAnswerClocks } from '../hooks/useAnswerClock';
@@ -42,7 +44,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked.
  *  `unmarked: 'computer'`: handed in without the computer, which alone can mark it. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+export type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -70,8 +72,8 @@ export default function MasteryGateModal({
     projectId,
     onPassed,
     advisory = true,
-    onMarkAnyway,
-    onSkip,
+    onMarkAnyway: markAnyway,
+    onSkip: skip,
 }: MasteryGateModalProps) {
     const { t } = useTranslation();
     const num = useNumberFormat();
@@ -126,6 +128,18 @@ export default function MasteryGateModal({
     // back with a new build would wipe them.
     const answering = isOpen && !submitted && Object.keys(answers).length > 0;
     useEffect(() => (answering ? holdReload('mastery-check') : undefined), [answering]);
+    // While the computer is gone they are written down on this device too
+    // (`offline/begunChecks.ts`), and the check is opened again as it was left:
+    // `begun`. `onDisk`: this device's word on the last write, null before it.
+    const [begun, setBegun] = useState<BegunCheck | null>(null);
+    const [onDisk, setOnDisk] = useState<boolean | null>(null);
+    /** Is a row of this check on the disk, or on its way there? Null while there is none on screen. */
+    const rowRef = useRef<boolean | null>(null);
+    const answeredAt = useRef(0);
+    const drop = () => { if (rowRef.current) dropBegun(nodeId); };
+    // Passed by, it is not taken up again.
+    const onMarkAnyway = markAnyway && (() => { drop(); markAnyway(); });
+    const onSkip = skip && (() => { drop(); skip(); });
     const [generating, setGenerating] = useState<boolean | 'timeout'>(false);
     // Live count of characters the model has emitted while generating the quiz —
     // streamed over SSE so the loading state feels alive (as the Tutor chat does).
@@ -195,7 +209,7 @@ export default function MasteryGateModal({
     // The last send of the check on screen: the draw it answers, its answers
     // and reports, how they were graded, its attempt id, and all of it as it
     // was `given`.
-    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[]; given?: CheckGiven } | null>(null);
+    const sentRef = useRef<SentCheck & { questions: DrawnQuestion[]; given?: CheckGiven } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -215,6 +229,10 @@ export default function MasteryGateModal({
         setCurrentQ(0);
         setTypeOn(false);
         setAnswers({});
+        setHelped(new Set());
+        setBegun(null);
+        setOnDisk(null);
+        rowRef.current = null;
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
@@ -261,7 +279,32 @@ export default function MasteryGateModal({
                 // never-asked first, then least recently asked, ghosts (other
                 // topics' review questions) never. Empty means no bank yet,
                 // unless the draw held questions back for want of a verdict.
-                const drawn = await api.drawMasteryCheck(nodeId);
+                const draw = api.drawMasteryCheck(nodeId);
+                draw.catch(() => { /* heard below */ });
+                const left = await begunCheck(nodeId, projectId);
+                if (cancelled) return;
+                if (left) {
+                    // Of the draw it takes what may have changed since, if the computer can say.
+                    const now = await draw.catch(async (err) => { if (await gotNoAnswer(err)) return null; throw err; });
+                    if (cancelled) return;
+                    const open = left.questions.findIndex((q, i) => left.answers[i] === undefined && defaultAnswer(q) === '');
+                    sentRef.current = left.sent ? { ...left.sent, questions: left.questions } : null;
+                    rowRef.current = true;
+                    answeredAt.current = left.at;
+                    setBegun(left);
+                    setOnDisk(true);
+                    setBankSize(0);
+                    setMinQ(now?.minQuestions ?? left.minQ);
+                    setRetake(now ? now.status === 'completed' : left.retake);
+                    setQuestions(left.questions);
+                    setAnswers(left.answers);
+                    setHelped(new Set(left.helped));
+                    setCurrentQ(open < 0 ? left.questions.length - 1 : open);
+                    setLoading(false);
+                    setGenerating(false);
+                    return;
+                }
+                const drawn = await draw;
                 if (cancelled) return;
 
                 let allQuestions: DrawnQuestion[] = drawn.questions;
@@ -484,6 +527,7 @@ export default function MasteryGateModal({
                 const drawnList = fromDraw
                     ? allQuestions
                     : [...allQuestions].sort(() => Math.random() - 0.5).slice(0, 10);
+                rowRef.current = false;
                 setQuestions(drawnList);
                 setLoading(false);
                 setGenerating(false);
@@ -510,10 +554,11 @@ export default function MasteryGateModal({
 
     // Each question's time on screen and to answer, over every visit to it
     // (`utils/answerClock.ts`); a new draw starts new clocks.
-    const clocks = useAnswerClocks<number>(isOpen && questions.length ? currentQ : null, questions);
+    const clocks = useAnswerClocks<number>(isOpen && questions.length ? currentQ : null, questions, begun?.timings.map((t, i) => [i, t] as const));
 
     const handleAnswer = useCallback((questionIndex: number, answer: string) => {
         clocks.input();
+        answeredAt.current = Date.now();
         setAnswers(prev => ({ ...prev, [questionIndex]: answer }));
     }, [clocks]);
 
@@ -560,6 +605,16 @@ export default function MasteryGateModal({
         // which re-reads the tree and the dashboard, tells the card that
         // opened the check and looks for a finished project.
         setSubmitted(true);
+    };
+
+    /** The check on screen, to be taken up again as it is. */
+    const asLeft = (): BegunCheck => {
+        const { questions: of, answers: key, results, correct, id, timings } = sentRef.current ?? {};
+        return {
+            node: nodeId, projectId, at: answeredAt.current, questions, answers, helped: [...helped], minQ, retake,
+            timings: questions.map((_, i) => clocks.read(i)),
+            ...(of === questions ? { sent: { answers: key!, results: results!, correct: correct!, id: id!, timings: timings! } } : {}),
+        };
     };
 
     const handleSubmit = useCallback(async () => {
@@ -663,7 +718,13 @@ export default function MasteryGateModal({
             const given: CheckGiven = [projectId, nodeId, correct, total, kept, asked, attemptId, review, unscored];
             sentRef.current!.given = given;
             setCheckId(attemptId);
+            // Its attempt id is on the disk before it is sent: a page killed
+            // from here on hands it in again as the same check.
+            if (rowRef.current && onDisk !== false) await keepBegun(asLeft());
             const { saved, outcome } = await giveCheck(given, nodeTitle);
+            drop();
+            rowRef.current = false;
+            setOnDisk(null);
             setHandedIn(saved && outcome ? null : attemptId);
             if (outcome) showOutcome(outcome, !saved);
         } catch (err: unknown) {
@@ -679,7 +740,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks]);
+    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks, onDisk, retake]);
 
     useEffect(() => {
         if (computerSaid && !submitting) showOutcome(computerSaid, false);
@@ -741,6 +802,17 @@ export default function MasteryGateModal({
     // and there's nothing to hold still.
     const questionPhase = !loading && !error && !submitted && questions.length > 0;
 
+    // One too few of whose questions still count is no check any more, and is not kept.
+    const worthKeeping = questions.filter((_, i) => !isReported(i) && !helped.has(i)).length >= minQ;
+    useEffect(() => {
+        if (!isOpen || !questionPhase || submitting || locked || rowRef.current === null || (!down && !rowRef.current)) return;
+        if (!worthKeeping) { drop(); setOnDisk(false); return; }
+        rowRef.current = true;
+        let last = true;
+        void keepBegun(asLeft()).then(there => { if (last) setOnDisk(there); });
+        return () => { last = false; };
+    }, [isOpen, questionPhase, submitting, locked, down, worthKeeping, answers, helped]);
+
     // Every way out of a pass is the same: Continue, the X and Escape all go
     // through onPassed. A learner who closed a pass with the X found the topic
     // still offered as next (tools/check-pass-close-gates.mjs). The
@@ -752,10 +824,10 @@ export default function MasteryGateModal({
     const leave = submitted && !retake && !checkRefused && (shownResult?.passed || (completedHere && result?.passed)) ? () => onPassed(completedHere, !!shownResult?.passed) : onClose;
 
     // The shared dialog contract. Escape closes it only while nothing typed
-    // would go with it: half-answered, the X is the deliberate way out.
+    // would go with it: half-answered and not kept, the X is the deliberate way out.
     const dialogRef = useRef<HTMLDivElement>(null);
     useDialogFocus(isOpen, dialogRef, {
-        onEscape: () => { if (locked || (!submitting && (submitted || answeredCount === 0))) leave(); },
+        onEscape: () => { if (locked || (!submitting && (submitted || answeredCount === 0 || onDisk))) leave(); },
     });
 
     // The check, and reading its results back, is time on this topic. Waiting
@@ -776,7 +848,6 @@ export default function MasteryGateModal({
     // Moved on by Enter to a question with nothing to type in (a choice): its
     // first option takes the focus the answer box held, as in a drill.
     const answerArea = useRef<HTMLDivElement>(null);
-    useEffect(() => { setHelped(new Set()); }, [questions]);
     // Not once it is handed in either: it stays as it was given, and help
     // given now came after it.
     useExplainHelp(answerArea, item => {
@@ -809,7 +880,7 @@ export default function MasteryGateModal({
                 aria-modal="true"
                 aria-labelledby="mastery-check-title"
                 tabIndex={-1}
-                className={`bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl flex flex-col overflow-hidden border border-slate-200 dark:border-slate-700 outline-none ${questionPhase ? 'modal-frame-stable' : 'modal-shell'}`}
+                className={`${DIALOG_SHELL} bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl border border-slate-200 dark:border-slate-700 outline-none ${questionPhase ? 'modal-frame-stable' : ''}`}
             >
                 <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
                     <div className="flex items-center gap-3">
@@ -826,6 +897,11 @@ export default function MasteryGateModal({
                             {questionPhase && bankSize > questions.length && (
                                 <p className="text-xs text-slate-500 dark:text-slate-400">
                                     {t("{{n}} of the topic's {{bank}} questions, the ones you have not been asked first", { count: bankSize, n: questions.length, bank: num(bankSize) })}
+                                </p>
+                            )}
+                            {questionPhase && begun && !locked && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                    {t("Your answers from {{date}}, not submitted yet", { date: dayLabel(new Date(begun.at).toISOString()) })}
                                 </p>
                             )}
                         </div>
@@ -864,8 +940,10 @@ export default function MasteryGateModal({
                 )}
 
                 {/* inert while grading: the answers sent are the ones on screen,
-                    and the input and the report flag cannot change them. */}
-                <div inert={submitting} className="flex-1 min-h-0 overflow-auto px-6 py-4">
+                    and the input and the report flag cannot change them. Lower
+                    than DIALOG_BODY before the frame scrolls instead: a phone
+                    on its side leaves it less room than that. */}
+                <div inert={submitting} className="flex-1 min-h-16 overflow-auto px-6 py-4">
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
                             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
@@ -1223,7 +1301,7 @@ export default function MasteryGateModal({
                 )}
 
                 {questionPhase && (
-                    <div className="flex-shrink-0 px-6 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
+                    <footer className="flex-shrink-0 px-6 py-3 border-t border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50">
                         {/* Navigation lives in the fixed footer rather than at the
                             end of the scrolling question, so Previous / Next are
                             always in the same spot and always reachable — on a
@@ -1238,11 +1316,13 @@ export default function MasteryGateModal({
                                 {handedInWaits === 'waits' && <p className="ps-[1.375rem] text-sm text-pretty text-secondary">{t("You get the result once your computer has the check.")}</p>}
                             </div>
                         )
-                            : down && !canHandIn ? <UncheckedNote why="down" many className="mb-2" />
+                            : down && !canHandIn ? <UncheckedNote why="down" many kept={onDisk} className="mb-2" />
                             : down && onlyThere > 0 ? (
                                 <p role="status" className="mb-2 flex items-start gap-1.5 text-sm text-pretty text-secondary">
                                     <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                                    <span className="min-w-0">{t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
+                                    <span className="min-w-0">{onDisk
+                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: onlyThere })
+                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
                                 </p>
                             )
                             : !down && unreached ? <UncheckedNote why={unreached} many className="mb-2" />
@@ -1285,7 +1365,7 @@ export default function MasteryGateModal({
                                 )}
                             </div>
                         </div>
-                    </div>
+                    </footer>
                 )}
             </div>
         </div>

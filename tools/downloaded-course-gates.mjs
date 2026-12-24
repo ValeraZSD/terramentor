@@ -2332,7 +2332,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     p.g.close();
     const asked = await answerAll(p);
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
-    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or keep this check open until your computer can be reached.'), await dialogText(p));
+    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or submit later: your answers are kept on this device.'), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Saved on this device'), await dialogText(p));
     const said = await dialogText(p);
@@ -2344,6 +2344,56 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     given++; heldOnce += held.evidence === 1 && held.attempts === 1;
     const verdicts = db.prepare("SELECT verdict, COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'mastery_check' GROUP BY verdict ORDER BY verdict").all(mine.topic);
     c.check('…once, scored on six, with the two others noted as not marked', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }) && db.prepare('SELECT total FROM mastery_evidence WHERE node_id = ? AND evidence_type = ?').get(mine.topic, 'mastery_check').total === 6 && verdicts.length === 2 && verdicts.some((v) => v.n === 2), [held, verdicts]);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+/** In the check: its heading (null), or its button with these words, is on the screen, or the learner can scroll to it. A box with `overflow: hidden` moves for a script alone. */
+const inReach = (p, words) => p.tab.run((words) => {
+    const box = document.querySelector('[role="dialog"]');
+    const it = words === null ? box.querySelector('h2') : [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === words);
+    const seen = () => { const a = it.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.top >= Math.max(0, b.top) - 1 && a.bottom <= Math.min(innerHeight, b.bottom) + 1; };
+    if (seen()) return true;
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) return false;
+    it.scrollIntoView({ block: 'nearest' });
+    return seen();
+}, words);
+scenario('a mastery check begun at the computer, left without it, and handed in on another day', async (c) => {
+    const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
+    const p = await realPhone(c, 'begun');
+    await p.keep(mine.id);
+    await p.tab.size(390, 844);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await until(async () => (await answersWaiting(p)).length === 0);
+    await p.press('Take the mastery check');
+    c.check('all nine questions are asked', await saysThere(p, 'Question 1 of 9'), await dialogText(p));
+    p.g.close();
+    const asked = await answerAll(p);
+    c.check('the computer goes, and too few are left that this phone can mark: the answers are kept, and it says so', asked === 9 && await saysThere(p, 'Answers can\'t be checked while your computer can\'t be reached. Your answers are kept on this device, so you can close this check and submit it later.'), [asked, await dialogText(p)]);
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+        await p.tab.size(...size);
+        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await sleep(200);
+        const there = [await inReach(p, null), await inReach(p, 'Submit mastery check')];
+        c.check(`${name}, text at ${text}: the check's heading and its Submit are in reach`, same(there, [true, true]), there);
+    }
+
+    // The browser is killed with the check on the screen: nothing more is written.
+    p.g.log.length = 0;
+    await p.g.back();
+    p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    c.check('started again with the computer on, the topic still ends on its check', await p.press('Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+ \w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('handed in, all nine are marked', await saysThere(p, 'You scored 9/9'), await dialogText(p));
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('…and the server holds the check once, with its nine answers', same(held, { evidence: 1, attempts: 1, answers: 9, status: 'completed' }), held);
+    const left = () => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-checks'); r.onsuccess = () => { const all = r.result.transaction('checks').objectStore('checks').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.length); }; }; }));
+    c.check('…and the phone keeps it no longer', await until(async () => await left() === 0, 5_000), await left());
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
