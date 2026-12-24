@@ -15,12 +15,14 @@
  *   text measurer, so a title in Russian, a title that is one unbreakable
  *   80-character word and a title of one letter can all be laid out here and
  *   asserted to be inside the frame — the failure a screenshot finds late.
+ *   The globe's film is arithmetic too: every kind of course is walked here
+ *   second by second.
  *
  * No model, no network, a throwaway database.
  *
  *   node tools/completion-gates.mjs
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -494,7 +496,7 @@ clockSince(clockWas);
 section('the tiles and the sentence');
 
 const stub = join(scratch, 'stub.js');
-writeFileSync(stub, 'export const api = {};\nexport const k = (s) => s;\nexport default {};\n');
+writeFileSync(stub, 'export const api = {};\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
 async function bundleClient(entry) {
     const outfile = join(scratch, entry.replace(/[\\/]/g, '_').replace(/\.tsx?$/, '.mjs'));
     await esbuild.build({
@@ -660,6 +662,124 @@ for (const [name, patch] of Object.entries(POSTER_CASES)) {
     }
 }
 
+/* ── the walk over the globe ─────────────────────────────────────────────── */
+section('the film of any course');
+{
+    const from = (name) => `export * from './src/components/completion/globe/${name}';`;
+    const outfile = join(scratch, 'globe.mjs');
+    await esbuild.build({
+        stdin: { contents: ['build', 'data', 'camera', 'film', 'words', 'tale', 'poster', 'ring'].map(from).join('\n'), resolveDir: repoRoot, loader: 'ts' },
+        bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', packages: 'external',
+        plugins: [{ name: 'stub-runtime', setup(b) { b.onResolve({ filter: /(^|\/)(api|i18n)$/ }, () => ({ path: stub })); } }],
+    });
+    const linked = join(repoRoot, 'node_modules', '.cache');
+    mkdirSync(linked, { recursive: true });
+    const inside = join(linked, `completion-globe-${process.pid}.mjs`); // beside react, which the icons need
+    copyFileSync(outfile, inside);
+    let globe;
+    try { globe = await import(pathToFileURL(inside).href); } finally { rmSync(inside, { force: true }); }
+
+    const day = (i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10);
+    /** `n` topics in sections of eight, a topic every other day. */
+    const course = (n, { skip = 0, undated = false } = {}) => ({
+        topics: Array.from({ length: n }, (_, i) => ({
+            id: i + 1, title: `Topic ${i + 1}`, section: `Section ${i >> 3}`, sectionId: 5000 + (i >> 3), order: i,
+            day: undated ? null : day(i * 2), ms: 60_000, skipped: i >= n - skip,
+        })),
+        headings: [], cards: null, measure: 'time', clock: null,
+        days: undated ? [] : Array.from({ length: 2 * n - 1 }, (_, i) => ({ day: day(i), value: i % 2 ? 0 : 60_000 })),
+    });
+    const deck = (cards) => ({ ...course(0), cards: cards.map((n, i) => ({ day: i ? day(i) : null, n })), days: cards.map((n, i) => ({ day: day(i), value: n })) });
+    /** A library of 30 countries of 12 topics; the course's topics are ids 1 to `mine`, side by side. */
+    const map = (mine) => {
+        const at = (z, a) => { const w = Math.sqrt(1 - z * z); return [w * Math.cos(a), w * Math.sin(a), z]; };
+        return Array.from({ length: 30 }, (_, r) => {
+            const [z, a] = [1 - (2 * r + 1) / 30, r * 2.39996];
+            return {
+                id: 9000 + r, u: at(z, a), cap: 0.22, ground: { light: '#ccc', dark: '#333' }, others: r * 12 + 12 > mine,
+                topics: Array.from({ length: 12 }, (_, i) => ({
+                    id: r * 12 + i < mine ? r * 12 + i + 1 : 1000 + r * 12 + i,
+                    u: at(Math.max(-0.999, Math.min(0.999, z + 0.1 * Math.sin(i * 2.4) * Math.sqrt((i + 1) / 12))), a + 0.12 * Math.cos(i * 2.4) * Math.sqrt((i + 1) / 12) / Math.sqrt(1 - z * z + 0.05)),
+                })),
+            };
+        });
+    };
+    const said = { t: (key, vars = {}) => key.replace(/\{\{(\w+)\}\}/g, (_, v) => vars[v]), num: String, date: String, shortDate: String, duration: () => '1 hr' };
+    const COURSES = {
+        'one topic': [course(1)], 'two topics': [course(2)], 'three topics': [course(3)], 'ten topics': [course(10)],
+        'forty topics, some skipped': [course(40, { skip: 5 })], 'three hundred topics': [course(300)],
+        'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
+        'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
+        'finished again': [course(30), null, true],
+    };
+    const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
+    const near = (a, b, by) => Math.abs(a - b) <= by;
+    for (const [name, [scene, regions = null, brief = false]] of Object.entries(COURSES)) {
+        const walk = globe.walkOf(scene);
+        const built = globe.buildGlobe(JSON.parse(JSON.stringify({ ...walk, regions, brief })));
+        const { plan } = built;
+        const lit = [...plan.lighting.values()].map(l => l.t);
+        check(`${name}: every finished topic has its land, but one the map does not know`,
+            built.walk.steps.filter(s => !s.at).length === (/no place/.test(name) && !plan.own ? 1 : 0), String(built.walk.steps.filter(s => !s.at).length));
+        check(`${name}: nothing lights before the line sets out, and all is lit when it is home`,
+            lit.every(t => t >= plan.start - 1e-6 && t <= plan.end + 0.45), `${Math.min(...lit)} to ${Math.max(...lit)} in ${plan.start} to ${plan.end}`);
+        eq(`${name}: the count ends at the whole course`, globe.countAt(plan, plan.secs), plan.whole);
+        check(`${name}: it takes ${brief ? 'seven' : 'twelve'} seconds at most`, plan.secs <= (brief ? 7 : 12), String(plan.secs));
+
+        const wrong = [];
+        for (const [stageName, [w, h]] of Object.entries(STAGES)) {
+            const wide = w > h * 1.1 && w >= 560;
+            const stage = { w, h, wide };
+            const home = wide ? { x: w * 0.3, y: h * 0.485, r: h * 0.33 } : { x: w / 2, y: h * 0.26, r: Math.min(w * 0.39, h * 0.2) };
+            const text = wide ? { left: w * 0.61, top: h * 0.2, right: w * 0.96 } : { left: 16, top: home.y + home.r * 1.225, right: w - 16 };
+            const film = globe.filmOf(plan, globe.direct(plan, stage, home, { x: w / 2, y: h / 2 }), stage, home, text);
+            const say = (what, t) => wrong.push(`${stageName} ${t.toFixed(2)} s: ${what}`);
+            let before = null;
+            for (let t = 0; t <= plan.secs; t += 1 / 20) {
+                const m = film.at(t);
+                if (![m.x, m.y, m.r, m.ring, m.words, m.look.head, m.look.f, ...m.look.C, ...m.look.headAt].every(Number.isFinite)) { say('not a number', t); break; }
+                if (m.words > 0.35 && !(wide ? m.x + m.r < text.left + 24 : m.y + m.r < text.top + 24)) say('the words stand on the globe', t);
+                if (before && Math.hypot(m.x - before.x, m.y - before.y) > Math.max(w, h) * 0.12) say('the globe jumps', t);
+                before = m;
+            }
+            const end = film.at(plan.secs);
+            if (!near(end.x, home.x, 2) || !near(end.y, home.y, 2) || !near(end.r, home.r, 2)) say(`it rests at ${[end.x, end.y, end.r].map(Math.round)}, not ${[home.x, home.y, home.r].map(Math.round)}`, plan.secs);
+            if (end.words < 0.999 || end.ring < 0.999) say('the summary is not all there', plan.secs);
+            const skipped = film.at(2, globe.SKIPPING);
+            if (!near(skipped.x, home.x, 1) || !near(skipped.r, home.r, 1) || skipped.words < 0.999 || skipped.look.done < 0.999) say('a skip does not end on the finished picture', 2);
+        }
+        eq(`${name}: on every screen the globe comes to rest clear of the words`, wrong.slice(0, 4).join('; '), '');
+
+        const sky = globe.skyWords(plan, built.walk, said, 'en', Math.max(1, scene.days.length));
+        const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
+        check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
+    }
+
+    // Every word of the saved picture, in the frame and clear of the globe.
+    const base = { eyebrow: 'Course complete', name: 'A short name', finishedOn: '14 September 2026', undatedRing: false, story: 'Studied on 30 of 48 days.', footnote: '',
+        stats: [{ key: 'a', value: '48', label: 'topics finished' }], lines: ['Each coloured field is a topic, and the line is your route, from the circle to the tick.'], from: '1 Jun', to: '14 Sep', ring: {} };
+    for (const [name, patch] of Object.entries({
+        'the usual': {}, 'a name of two hundred characters': { name: 'Advanced '.repeat(22) }, 'one unbreakable word': { name: 'x'.repeat(80) },
+        'no numbers, no dates': { stats: [], finishedOn: '', from: '', to: '', story: '', lines: [] },
+        'six long numbers and every line': {
+            stats: Array.from({ length: 6 }, (_, i) => ({ key: String(i), value: '1 hr, 2 min', label: 'a fairly long label here' })),
+            footnote: 'Only part of the time was counted. '.repeat(3), lines: ['A line about the land that says a little more than usual. '.repeat(2), 'A line about the ring. '.repeat(4)],
+        },
+    })) {
+        for (const rtl of [false, true]) {
+            const widthOf = (text, weight, px) => { probe.font = `${weight} ${px}px sans-serif`; return probe.measureText(text).width; };
+            const { words, home, rules } = globe.layPoster({ ...base, ...patch }, widthOf, 'en', rtl);
+            const out = words.filter(word => {
+                const w = widthOf(word.text, word.weight, word.px);
+                const left = word.x - (word.align === 'center' ? w / 2 : word.align === 'right' ? w : 0);
+                return left < 20 || left + w > 1060 || word.y > 1340 || word.y < 40;
+            });
+            check(`the saved picture, ${name}${rtl ? ', right to left' : ''}: every word is on it and the globe is not a dot`,
+                !out.length && home.r > 120 && rules.every(y => y > home.y + home.r), `${out.map(w => w.text.slice(0, 20)).join('|')} r ${Math.round(home.r)}`);
+        }
+    }
+}
+
 /* ── the screen's own wiring ─────────────────────────────────────────────── */
 section('the screen');
 
@@ -677,9 +797,15 @@ section('the screen');
         setup(b) {
             b.onResolve({ filter: /^(\.\.\/)+(store|api|i18n)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onResolve({ filter: /^stub:store$/ }, () => ({ path: 'store', namespace: 'stub' }));
+            // jsdom has no graphics card: the globe is a stand-in that `globalThis.__globe` steers.
+            b.onResolve({ filter: /globe\/(canPaint|FinishedGlobe)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({
                 resolveDir: repoRoot, loader: 'js',
-                contents: a.path === 'store'
+                contents: a.path === 'canPaint' ? 'export const canPaint = () => !!globalThis.__globe;'
+                    : a.path === 'FinishedGlobe' ? `import { createElement } from 'react';
+                        export const globeData = (...a) => globalThis.__globe.data(...a);
+                        export default (p) => { globalThis.__globe.props = p; return createElement('div', { id: 'globe' }, p.actions); };`
+                    : a.path === 'store'
                     ? `import { create } from 'zustand';
                        export const themeKeyOf = () => 'light';
                        export const isDarkTheme = (t) => t === 'dark';
@@ -757,7 +883,7 @@ section('the screen');
     const { window } = dom;
     const g = globalThis;
     const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver', 'KeyboardEvent', 'MouseEvent',
-        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator', 'localStorage', '__offer'];
+        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator', 'localStorage', '__offer', '__globe'];
     const saved = Object.fromEntries(GLOBALS.map(k => [k, Object.getOwnPropertyDescriptor(g, k)]));
     window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     class RO { observe() { } unobserve() { } disconnect() { } }
@@ -808,6 +934,63 @@ section('the screen');
         const name = chart?.getAttribute('aria-label') ?? '';
         check('the activity chart is named by the period it covers',
             !!data.span && name !== '' && !/^\d+( days?)?$/.test(name.trim()) && /\d{4}/.test(name), name || 'no chart');
+
+        section('the globe, and what stands in when there is none');
+        const press = async (key) => { await view.act(async () => { (doc.activeElement ?? doc.body).dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); await settle(); };
+        const buttonNamed = (label) => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
+        const open = async (globe, more = {}) => {
+            await view.act(async () => { view.useStore.setState({ completion: null }); });
+            g.__globe = globe;
+            closed = 0;
+            await view.act(async () => { view.useStore.setState({ completionKept: false, completion: { ...data, project: { ...data.project, status: 'active' }, ...more } }); });
+            await settle();
+        };
+        const card = () => !!doc.querySelector('[role="group"]') && !!fileButton();
+        const later = g.setTimeout;
+        try {
+            const ready = async () => ({});
+            await open({ data: ready });
+            const globe = g.__globe;
+            check('a finished course opens on the globe, with a way past it', !!doc.getElementById('globe') && !card() && doc.activeElement === buttonNamed('Skip'), doc.activeElement?.outerHTML.slice(0, 80));
+            await view.act(async () => globe.props.onBegin()); await settle();
+            await press('Escape');
+            check('Escape in the film skips it and closes nothing', globe.props.skipped === true && closed === 0);
+            await view.act(async () => globe.props.onEnd()); await settle();
+            check('at the end the first action has the focus, and Skip is gone', doc.activeElement === fileButton() && !buttonNamed('Skip'));
+            await view.act(async () => { buttonNamed('Watch again').click(); }); await settle();
+            check('it can be watched again', globe.props.showing === 1 && !globe.props.skipped && !!buttonNamed('Skip'));
+            await view.act(async () => globe.props.onEnd()); await settle();
+            await press('Escape');
+            eq('Escape at the end closes', closed, 1);
+
+            await open({ data: ready });
+            await view.act(async () => g.__globe.props.onFail()); await settle();
+            check('a graphics card that gives up leaves the summary', card() && closed === 0);
+
+            await open({ data: ready });
+            await press('Escape');
+            check('Escape before the globe has drawn: the summary, not a closed screen', card() && closed === 0);
+
+            await open({ data: async () => { throw new Error('no such chunk'); } });
+            check('a globe that cannot be had: the summary, at once', card());
+
+            g.setTimeout = (f, ms, ...a) => later(f, ms > 1000 ? 5 : ms, ...a);
+            await open({ data: () => new Promise(() => { }) });
+            await view.act(async () => { await new Promise(r => later(r, 30)); });
+            check('a globe that never comes is not waited for', card());
+            g.setTimeout = later;
+
+            await open({ data: ready }, { complete: false });
+            check('a course still under way gets no globe', card() && !doc.getElementById('globe'));
+
+            doc.documentElement.setAttribute('data-motion', 'reduce');
+            await open({ data: ready });
+            check('reduced motion: the finished picture, no film to skip or to watch again', g.__globe.props.still === true && !buttonNamed('Skip') && !buttonNamed('Watch again'));
+        } finally {
+            g.setTimeout = later;
+            doc.documentElement.removeAttribute('data-motion');
+            await view.act(async () => { view.useStore.setState({ completion: null }); });
+        }
         unmount();
 
         section('every finished project gets its screen');
