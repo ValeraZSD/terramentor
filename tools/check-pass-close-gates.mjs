@@ -405,7 +405,7 @@ const asked = (host) => [...host.textContent.matchAll(/Question (\d)\?/g)].map(m
         return { corners, text };
     };
     const [seven, eight] = [await pieces({ size: 7, answer: ['4', '4', '4', '4', '4', '3', '3'] }), await pieces({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '3', '3'] })];
-    const judged = await pieces({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '3', '3'], reply: { proven_score: 5, proven_total: 7, counted: [0, 1, 2, 3, 4, 5, 7] } });
+    const judged = await pieces({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '4', '3'], reply: { proven_score: 5, proven_total: 7, counted: [0, 1, 2, 3, 4, 5, 7] } });
     window.HTMLCanvasElement.prototype.getContext = getContext;
     check('...the ring has a piece only for a question the server counted', seven.corners > 0 && seven.corners !== eight.corners && judged.corners === seven.corners, `${judged.corners}, 7: ${seven.corners}, 8: ${eight.corners}`);
     check('...and the score under it is out of the same questions', /You scored 5\/7/.test(judged.text) && /1 more/.test(judged.text), judged.text.slice(0, 300));
