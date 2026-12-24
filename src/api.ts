@@ -200,7 +200,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
  * answer given beside it shows without reopening the topic. A placement
  * probe's finish applies its seeds and a DELETE of the placement withdraws them.
  */
-const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
+const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|covered-pictures\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
 
 /** After a successful write: tell the evidence readers if it was evidence. */

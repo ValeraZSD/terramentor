@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useStore } from '../store';
-import { api } from '../api';
+import { api, EVIDENCE_CHANGED } from '../api';
 import { Quiz, Flashcard } from '../types';
 import FlashcardView from './FlashcardView';
 import FlashcardEditor from './FlashcardEditor';
@@ -187,7 +187,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const writes = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
     /** Each list's failure, for its reason; null while the list is good. */
     const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
-    const readList = async (kind: ListKind) => {
+    /** A list that was read once: a later read that is `quiet` leaves it as it is when it fails. */
+    const listed = useRef<Record<ListKind, boolean>>({ questions: false, cards: false });
+    const readList = async (kind: ListKind, { quiet = false } = {}) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
             const revision = writes.current[kind];
@@ -197,10 +199,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
+                listed.current[kind] = true;
                 setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
-                if (latestRead.current[kind] !== read) return;
+                if (latestRead.current[kind] !== read || (quiet && listed.current[kind])) return;
                 console.error(`Failed to load the topic's ${kind}:`, error);
                 setFailed(prev => ({ ...prev, [kind]: error ?? new Error('') }));
                 return;
@@ -208,7 +211,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
         // Every attempt was voided by a write made while it was out: the list
         // on screen may be stale, so offer the retry rather than leave it.
-        setFailed(prev => ({ ...prev, [kind]: new Error('') }));
+        if (!quiet || !listed.current[kind]) setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
     // The dashboard can stand beside this panel, with its own count of the course's cards.
     const recountCourse = () => {
@@ -223,7 +226,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     // The first read shows a spinner; a refresh keeps the lists on screen.
     const loadData = async (only?: ListKind) => {
         const kinds: ListKind[] = only ? [only] : ['questions', 'cards'];
-        await Promise.all(kinds.map(readList));
+        await Promise.all(kinds.map(kind => readList(kind)));
     };
     // A list the computer never answered for comes back by itself with it.
     useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
@@ -232,6 +235,21 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await loadData();
         setLoading(false);
     };
+    // The cards are rated and edited in other places while this panel stays open: a session over it,
+    // the feed beside it, a phone. A run or an edit from the old list would undo that. Not during a
+    // run of its own, which reads the list as it closes. Once per burst; a failed read keeps the list.
+    const running = useRef(false);
+    running.current = !!practising;
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const changed = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { if (!running.current) void readList('cards', { quiet: true }); }, 250);
+        };
+        window.addEventListener(EVIDENCE_CHANGED, changed);
+        window.addEventListener('focus', changed);
+        return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); window.removeEventListener('focus', changed); };
+    }, [nodeId]);
 
     /** Writes a set, or with `join` follows the one already being written for this topic. */
     const generateQuestions = async (join = false) => {
