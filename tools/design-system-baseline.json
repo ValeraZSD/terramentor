@@ -126,8 +126,8 @@
   "dark": 7
  },
  "src/components/FlashcardView.tsx": {
-  "raw": 14,
-  "dark": 8
+  "raw": 12,
+  "dark": 7
  },
  "src/components/GlobalFlashcardReview.tsx": {
   "raw": 55,

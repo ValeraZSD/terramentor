@@ -124,6 +124,8 @@
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} Karten werden noch gelernt und kommen {{readyIn}} zurück.",
   "{{count}} cards from a picture_one": "{{count}} Karte aus einem Bild",
   "{{count}} cards from a picture_other": "{{count}} Karten aus einem Bild",
+  "{{count}} cards left_one": "Noch {{count}} Karte",
+  "{{count}} cards left_other": "Noch {{count}} Karten",
   "{{count}} cards met_one": "{{count}} Karte geübt",
   "{{count}} cards met_other": "{{count}} Karten geübt",
   "{{count}} cards of “{{topic}}” wait for another day_one": "{{count}} Karte von „{{topic}}“ ist an einem anderen Tag dran",

@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "已添加 {{count}} 张卡片",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} 张卡片仍在学习中，将在{{readyIn}}再次出现。",
   "{{count}} cards from a picture_other": "{{count}} 张图片卡片",
+  "{{count}} cards left_other": "还剩 {{count}} 张",
   "{{count}} cards met_other": "已学 {{count}} 张卡片",
   "{{count}} cards of “{{topic}}” wait for another day_other": "“{{topic}}”有 {{count}} 张卡片留待改天",
   "{{count}} cards of this topic wait for another day_other": "本主题有 {{count}} 张卡片留待改天",

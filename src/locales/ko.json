@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "카드 {{count}}장을 추가했어요",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "카드 {{count}}장은 아직 학습 중이며 {{readyIn}}에 다시 나와요.",
   "{{count}} cards from a picture_other": "이미지로 만든 카드 {{count}}장",
+  "{{count}} cards left_other": "{{count}}장 남음",
   "{{count}} cards met_other": "카드 {{count}}장 학습함",
   "{{count}} cards of “{{topic}}” wait for another day_other": "“{{topic}}” 카드 {{count}}장은 다른 날에 나와요",
   "{{count}} cards of this topic wait for another day_other": "이 주제의 카드 {{count}}장은 다른 날에 나와요",

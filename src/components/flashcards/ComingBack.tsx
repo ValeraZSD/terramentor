@@ -1,6 +1,18 @@
 import { RotateCcw } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cx } from '../ui/vocabulary';
+
+/**
+ * Where a run of cards stands: the place in it (`children`) and how many come
+ * round again. Once every card was met the place stops at the last one ("15 of
+ * 15" for as many answers more), so then it says how many are left instead.
+ */
+export function RunPlace({ queue, short, children }: { queue: { allMet: boolean; pendingCount: number }; short?: boolean; children: ReactNode }) {
+    const { t } = useTranslation();
+    if (queue.allMet && queue.pendingCount > 0) return <span className="whitespace-nowrap text-sm tabular-nums text-muted">{t("{{count}} cards left", { count: queue.pendingCount })}</span>;
+    return <>{children}<ComingBack count={queue.pendingCount} short={short} /></>;
+}
 
 /**
  * How many answered cards come round again before the run is over. The count
@@ -8,7 +20,7 @@ import { cx } from '../ui/vocabulary';
  * to do nothing. In no rating's colour: a new card rated Good is one of them, and
  * in red it was read as a count of mistakes. `short`: on a phone the number alone.
  */
-export default function ComingBack({ count, short = false }: { count: number; short?: boolean }) {
+function ComingBack({ count, short = false }: { count: number; short?: boolean }) {
     const { t } = useTranslation();
     if (count < 1) return null;
     return (

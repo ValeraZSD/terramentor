@@ -124,6 +124,8 @@
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} कार्ड अभी सीखे जा रहे हैं और {{readyIn}} वापस आएँगे।",
   "{{count}} cards from a picture_one": "तस्वीर से बना {{count}} कार्ड",
   "{{count}} cards from a picture_other": "तस्वीर से बने {{count}} कार्ड",
+  "{{count}} cards left_one": "{{count}} कार्ड बाकी",
+  "{{count}} cards left_other": "{{count}} कार्ड बाकी",
   "{{count}} cards met_one": "{{count}} कार्ड देखा गया",
   "{{count}} cards met_other": "{{count}} कार्ड देखे गए",
   "{{count}} cards of “{{topic}}” wait for another day_one": "“{{topic}}” का {{count}} कार्ड किसी और दिन आएगा",

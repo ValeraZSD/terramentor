@@ -124,6 +124,8 @@
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} کارت هنوز در حال یادگیری هستند و {{readyIn}} برمی‌گردند.",
   "{{count}} cards from a picture_one": "{{count}} کارت از یک تصویر",
   "{{count}} cards from a picture_other": "{{count}} کارت از یک تصویر",
+  "{{count}} cards left_one": "{{count}} کارت مانده",
+  "{{count}} cards left_other": "{{count}} کارت مانده",
   "{{count}} cards met_one": "{{count}} کارت مرورشده",
   "{{count}} cards met_other": "{{count}} کارت مرورشده",
   "{{count}} cards of “{{topic}}” wait for another day_one": "{{count}} کارت از «{{topic}}» منتظر روز دیگری است",

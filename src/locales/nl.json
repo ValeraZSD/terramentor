@@ -124,6 +124,8 @@
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} kaarten worden nog geleerd en komen {{readyIn}} terug.",
   "{{count}} cards from a picture_one": "{{count}} kaart van een afbeelding",
   "{{count}} cards from a picture_other": "{{count}} kaarten van een afbeelding",
+  "{{count}} cards left_one": "Nog {{count}} kaart",
+  "{{count}} cards left_other": "Nog {{count}} kaarten",
   "{{count}} cards met_one": "{{count}} kaart geoefend",
   "{{count}} cards met_other": "{{count}} kaarten geoefend",
   "{{count}} cards of “{{topic}}” wait for another day_one": "{{count}} kaart van ‘{{topic}}’ komt op een andere dag",

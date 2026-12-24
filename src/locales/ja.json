@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "{{count}} 枚のカードを追加しました",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} 枚のカードがまだ学習中で、{{readyIn}}に戻ってきます。",
   "{{count}} cards from a picture_other": "画像から作ったカード {{count}} 枚",
+  "{{count}} cards left_other": "残り {{count}} 枚",
   "{{count}} cards met_other": "学習済みカード {{count}} 枚",
   "{{count}} cards of “{{topic}}” wait for another day_other": "「{{topic}}」の {{count}} 枚のカードは別の日に出ます",
   "{{count}} cards of this topic wait for another day_other": "このトピックの {{count}} 枚のカードは別の日に出ます",
