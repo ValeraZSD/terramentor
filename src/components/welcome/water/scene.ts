@@ -6,14 +6,15 @@
  * This only draws. A frame is a function of the times it is given and of
  * nothing else; when what happens is decided in `entryWater.ts`, and the water
  * at rest in the button is kept going by `LivingWater.tsx`. One scene does
- * both: at the end its canvas moves into the button.
+ * both: at the end its canvas moves into the button. The way into the button
+ * is in `landing.ts`.
  */
 import { FRAGMENT } from './shader';
 import { clamp, ease } from './ease';
+import { DRAIN, PULL, still, type Vessel } from './landing';
 import { TILE, WORDS_H, WORDS_W, mark, palette, tiles, toLinear, words, type Rgb } from './textures';
 
 const { cos, exp, max, min, pow, sin } = Math;
-const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
 /** Seconds: over the page; until the line may come; to read it; into the button; off the page without one. */
 export const TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave: 1.6 };
@@ -41,21 +42,6 @@ export interface Moment {
     /** The button it runs into; without one it runs off over the lower edge. */
     home: Box | null;
 }
-
-type Four = [number, number, number, number];
-/** A box in page heights, y up, x from the middle. */
-interface Vessel { x: number; y: number; w: number; h: number; r: number }
-
-/** What a frame tells the shader; the names are shader.ts's, the values here are the sea at rest over the page. */
-const still = () => ({
-    B: [0, 0], E: [1, 1, 1, 1] as Four, D: [0, 0], S: [0, 0, 0], P: [0, 1, 0], R: [0, 0], Z: [0, 0, 0, 0] as Four, V: 0,
-    size: -1, neck: .06, film: 0, stand: 0, squeeze: 1, deep: 0, dim: 0, kept: 0, pu: 0, re: 0, gs: 1,
-    fa: 0, ff: 0, fw: .056, li: .34, dp: 0, dw: 1, sink: 0, far: 1,
-});
-
-/** How high the falling sea stands, `i` of the way through the gathering, and when it has come down to a height. */
-const level = (i: number) => 1.24 - 1.74 * pow(i, 1.55);
-const downAt = (y: number) => pow((1.24 - y) / 1.74, 1 / 1.55);
 
 export class Water {
     private at: Record<string, WebGLUniformLocation | null> = {};
@@ -122,7 +108,7 @@ export class Water {
         const { water, lace } = tiles();
         this.picture('W', 0, water, TILE, TILE); this.picture('L', 1, lace, TILE, TILE);
         if (line) {
-            const set = words(line.text, { ...line, page: page.w, size: page.w < 700 ? 25 : 32 });
+            const set = words(line.text, { ...line, page: page.w, size: page.w < 340 ? 23 : page.w < 700 ? 25 : 32 });
             this.words = { w: set.room / 2 / page.h, h: set.room / 2 / page.h * WORDS_H / WORDS_W, below: set.below / page.h };
             this.markSize = min(.1, this.asp * .2);
             this.picture('M', 2, mark(512, line.detailedMark), 512, 512); this.picture('T', 3, set.picture, WORDS_W, WORDS_H);
@@ -164,25 +150,18 @@ export class Water {
         return { x: (x + w / 2 - page.w / 2) / page.h, y: 1 - (y + h / 2) / page.h, w: w / 2 / page.h, h: h / 2 / page.h, r: r / page.h };
     }
 
-    private get wide() { return this.look.page.w / this.look.page.h > .8; }
-
-    /** The two moments of a button in the falling sea, as parts of the gathering: its water begins to show; it is on its own. */
-    private marks(b: Vessel): [number, number] {
-        const foot = b.y - b.h;
-        if (this.wide) return [downAt(b.y + b.h), downAt(foot) + .06];
-        const first = downAt(foot - .6 * b.h);
-        return [first, first + .15 + .21 * max(0, foot)];
-    }
+    /** How the water comes to the button: two ways, by the shape of the page (landing.ts). */
+    private get landing() { return this.asp > .8 ? DRAIN : PULL; }
 
     /** Seconds from letting go until the button has its water, which is when its label may show. */
-    landsAfter(home: Box): number { return this.marks(this.vessel(home))[1] * TIMES.gather; }
+    landsAfter(home: Box): number { return this.landing.marks(this.vessel(home)).label * TIMES.gather; }
 
     /** It wells up in the button first, then runs, and is still running when it passes the corners. */
     private arrive(t: number, b: Vessel, plain: boolean) {
         const f = still(), { asp } = this;
         // how far it has to go from here; it runs on past an edge that is near
         const reach = [b.x + asp / 2, asp / 2 - b.x, b.y, 1 - b.y], big = max(...reach);
-        f.E = reach.map((v) => max(v, big * .72)) as Four;
+        f.E = reach.map((v) => max(v, big * .72)) as typeof f.E;
         const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4, i = t / TIMES.enter, run = i * i * 1.22 / (i + .22);
         f.B = [b.x, b.y]; f.size = 1.5 * mean * min(run, 1.4); f.deep = 1.6 * ease(.75, 1.7, i); f.stand = .012 * ease(0, .1, t);
         // a button that is not in the accent does not turn into water: it wells up from under the finger
@@ -193,34 +172,16 @@ export class Water {
         return f;
     }
 
-    /** The pull: slow, then faster. On a tall page the whole sea draws together into the button. On a wide one it drains
-     *  off below, and the button keeps what stood in it. What the button has kept rocks, and comes to rest. */
+    /** Slow, then faster, into the button. What the button has kept rocks, and comes to rest. */
     private gather(x: number, b: Vessel) {
-        const f = still(), { asp, wide } = this, j = x / TIMES.gather, i = min(1, j), top = b.y + b.h, foot = b.y - b.h;
-        const [first, own] = this.marks(b), y = x - (wide ? own - .05 : own) * TIMES.gather, side = b.x > .2 ? -1 : 1;
+        const f = still(), { landing } = this, j = x / TIMES.gather, i = min(1, j), own = landing.marks(b).own, y = x - (own - landing.early) * TIMES.gather;
         f.B = [b.x, b.y - .3]; f.R = [.16 * ease(0, .25, i) * (1 - .4 * i), .1 * ease(0, .3, i) * (1 - ease(.5, .9, i))];
         f.fa = ease(.05, .3, i) * (1 - ease(.92, 1.02, j)); f.ff = f.fa * (1 - .35 * ease(.6, .95, i));
         f.neck = .004 + .04 * ease(0, .3, i) * (1 - ease(own - .01, own + .03, i));
-        if (wide) {
-            f.P = [level(j), 1, 1]; f.kept = 1 - ease(own - .06, own + .08, j); f.re = ease(first - .1, first, j);
-            f.stand = .004 * ease(0, .5, i) * (1 - ease(own, own + .25, j));
-            f.film = .11 * ease(.12, .4, i) * (1 - ease(.8, .95, j));
-            f.squeeze = 1 + 1.1 * ease(first - .1, .92, j); f.gs = 1 - .35 * f.kept;
-        } else {
-            const start = first - .14, span = own - start, k = max(0, (j - start) / span), k1 = min(1, k), past = min(.4, k - k1), smooth = k1 * k1 * (3 - 2 * k1);
-            const high = level(start), speed = -1.74 * 1.55 * pow(start, .55) * span;
-            const upper = k > 0 ? mix(high, top + .006, smooth) + speed * k1 * (1 - k1) * (1 - k1) - past : level(j), lower = mix(-.14, foot - .006, pow(k1, 1.25)) + past;
-            f.P = [upper, 3, 1]; f.R = [f.R[0] * (1 - .94 * ease(.5, 1, k1)), f.R[1] * (1 - ease(.5, .95, k1))];
-            f.Z = [lower, .16 * side * ease(0, .5, k1) * (1 - ease(.6, 1, k1)), .22 * ease(0, .3, k1) * (1 - .95 * ease(.55, 1, k1)),
-                b.w * 1.02 + (asp * .5 + .5) * (1 - pow(max(0, (k1 - .35) / .65), 1.7))];
-            f.pu = .95 * ease(.15, .75, k1); f.re = ease(own - .085, own + .005, j);
-            f.stand = -.07 * (1 - ease(own - .07, own, j)) + .008 * ease(own - .03, own, j) * (1 - ease(own, own + .25, j));
-            f.film = .11 * ease(.12, .4, i) * (1 - ease(own - .1, own + .1, j)) * (1 - ease(0, .04, y));
-            f.squeeze = 1 + 1.1 * ease(.02, .95, i); f.gs = f.squeeze / 2.1;
-        }
         f.deep = 1.6 * (1 - ease(.15, .92, i)); f.dim = .32 * ease(.1, .4, i) * (1 - ease(.72, .95, i));
-        f.li = .34 + .1 * f.re - .24 * ease(0, .4, i) * (1 - f.re); f.dp = ease(.05, .5, i); f.dw = ease(.02, .45, i);
-        f.D = [0, .42 * ease(.1, .9, i) + (wide ? .82 * (f.squeeze - 1) : 0)];
+        f.dp = ease(.05, .5, i); f.dw = ease(.02, .45, i); f.D = [0, .42 * ease(.1, .9, i)];
+        landing.shape(f, b, j, y, this.asp);
+        f.li = .34 + .1 * f.re - .24 * ease(0, .4, i) * (1 - f.re);
         const rock = ease(-.2, .06, y) * exp(-max(0, y) * 3.4);
         f.S = [b.h * .62 * rock * sin(y * 11.5 + .5), b.h * .22 * rock * sin(y * 19 + 1), b.h * .3 * ease(-.22, 0, y) * exp(-max(0, y) * 7)];
         // the mark and the words go down with it, but not as fast

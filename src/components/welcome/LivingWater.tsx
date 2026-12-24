@@ -2,17 +2,17 @@ import { useEffect, useRef } from 'react';
 import { api } from '../../api';
 import { canStartCourse } from '../../utils/aiStatus';
 import { motionReduced } from '../../utils/accessibility';
-import { boxOf, entryHome, pageAccent, pageDark, type Arrived } from './entryWater';
+import { FRAME_MS, boxOf, entryHome, pageAccent, pageDark, type Arrived } from './entryWater';
 import type { Water } from './water/scene';
 
 /** The water may stand over the button's edge by this much, css px. */
 const MARGIN = 6;
 /** Thirty frames a second are enough for water at rest. */
-const FRAME_MS = 32;
+const EVERY_MS = 32;
 
 /**
  * Water in the button that starts the first course, behind its label: it is
- * there while a course can be started and none has been, whether the learner
+ * there while a course can be started and the library has none, whether the learner
  * has just come through the welcome or opens the empty library again. It is
  * the button's child, and the button is `relative isolate`.
  *
@@ -33,18 +33,22 @@ export default function LivingWater({ paused }: { paused: boolean }) {
         // Where the water's own clock stands; it does not run while nothing is drawn.
         let t = 20, gone = 60, from = boxOf(button);
 
+        const over = () => {
+            const { x, y, w, h } = boxOf(button);
+            return { x: x - MARGIN, y: y - MARGIN, w: w + 2 * MARGIN, h: h + 2 * MARGIN };
+        };
         const draw = () => {
             if (!water?.ready()) return;
             const box = boxOf(button), look = `${pageDark()}|${pageAccent()}`;
             if (look !== painted) { painted = look; water.colours(pageAccent(), pageDark()); }
-            water.place({ x: box.x - MARGIN, y: box.y - MARGIN, w: box.w + 2 * MARGIN, h: box.h + 2 * MARGIN }, scale);
+            water.place(over(), scale);
             water.draw({ t, gone, said: -1, from, home: box });
         };
         const runs = () => live && !!water && seen && !held.current && document.visibilityState === 'visible';
         const tick = (now: number) => {
             frame = 0;
             if (!runs() || motionReduced()) return;
-            if (now - last >= FRAME_MS) {
+            if (now - last >= EVERY_MS) {
                 const step = Math.min(.1, (now - last) / 1000);
                 t += step; gone += step; last = now;
                 draw();
@@ -82,7 +86,12 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             let tries = 0;
             const look = () => {
                 if (!live || water) made.dispose();
-                else if (made.ready()) put(made);
+                else if (made.ready()) {
+                    // too slow a graphics card: a plain button
+                    made.place(over(), scale);
+                    if (made.cost({ t, gone, said: -1, from, home: boxOf(button) }) > FRAME_MS) made.dispose();
+                    else put(made);
+                }
                 else if (++tries < 100) setTimeout(look, 100);
                 else made.dispose();
             };
@@ -100,7 +109,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
 
         const back = () => { if (document.visibilityState === 'visible') { go(); void ask(); } };
         document.addEventListener('visibilitychange', back);
-        const sight = new IntersectionObserver(([e]) => { seen = e.isIntersecting; go(); });
+        const sight = new IntersectionObserver((all) => { seen = all[all.length - 1].isIntersecting; go(); });
         sight.observe(button);
         const size = new ResizeObserver(go);
         size.observe(button);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -166,7 +167,8 @@ export default function WelcomeFlow() {
         }
         const status = await statusAsk.current;
         if (finished.current) return;
-        setWaiting(false);
+        // At once: the water starts from the button as it reads, not as it waits.
+        flushSync(() => setWaiting(false));
         if (status?.modelFixed) createCourse(button);
         else setStep(MODEL_STEP);
     };

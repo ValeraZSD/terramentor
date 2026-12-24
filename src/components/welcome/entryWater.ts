@@ -32,8 +32,10 @@ import type { Box, Moment, Water } from './water/scene';
  *  up to a few seconds; the welcome allows its own question of it the same 3 s.
  *  Longer, and a page someone asked for is being kept from them. */
 export const WAIT_S = 3;
+/** How long the page may take to show its New course button before it counts as having none. */
+const NO_BUTTON_S = .8;
 /** The slowest a frame may be drawn (60 a second leave 16 ms for everything). */
-const FRAME_MS = 10;
+export const FRAME_MS = 10;
 const MOST_PIXELS = 1.6e6, MOST_SCALE = 1.5;
 
 type Scene = typeof import('./water/scene');
@@ -55,7 +57,7 @@ export function boxOf(el: Element): Box {
 
 // --- made ready before the press ----------------------------------------------
 
-interface Made { water: Water; scene: Scene; scale: number; able: boolean; key: string }
+interface Made { water: Water; scene: Scene; scale: number; able: boolean; key: string; page: { w: number; h: number } }
 let made: Made | null = null;
 let making = 0;
 
@@ -75,7 +77,7 @@ export async function prepareEntryWater(load: () => Promise<Scene> = () => impor
     const canvas = document.createElement('canvas');
     const water = scene.Water.in(canvas, { page, dark: pageDark(), accent: pageAccent(), line: { text, font, lang, rtl: isRtl(), detailedMark } });
     if (!water) return;
-    const next: Made = { water, scene, scale: 1, able: false, key };
+    const next: Made = { water, scene, scale: 1, able: false, key, page };
     made = next;
     const later = (then: () => void) => (window.requestIdleCallback ? window.requestIdleCallback(then, { timeout: 500 }) : setTimeout(then, 100));
     const look = () => {
@@ -127,12 +129,14 @@ export function entryHome(home: Home): { coming: boolean; gone: () => void } {
 export function enterThroughWater(button: HTMLElement | null, open: () => void): void {
     focusNext = true;
     const ready = made;
-    if (film || !button || !ready?.able || !ready.water.ready() || motionReduced() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
+    // Made for a window of another width: the line was set for that one.
+    if (film || !button || !ready?.able || ready.page.w !== window.innerWidth || !ready.water.ready() || motionReduced() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
         putEntryWaterAway();
         open();
         return;
     }
     made = null;
+    if (ready.page.h !== window.innerHeight) ready.water.resize(window.innerHeight);
     play(ready.water, ready.scene, ready.scale, button, open);
 }
 
@@ -168,6 +172,8 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
 
     let home: Home | null = null, label: HTMLElement | null = null;
     let opened = false, answer: boolean | null = null, saidAt = -1, goneAt = -1, landed = Infinity, ended = false;
+    // The button can be seen again: a key and a press are the page's.
+    let free = false;
     api.getAIStatus().then((s) => { answer = canStartCourse(s); }, () => { answer = false; });
     const began = performance.now();
     const now = () => (performance.now() - began) / 1000;
@@ -205,7 +211,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
     const key = (e: KeyboardEvent) => {
         // the key that pressed the button, still down; or one half of a shortcut
         if (e.repeat || ['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) return;
-        if (!e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); }
+        if (!free && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopPropagation(); }
         end();
     };
     const resized = () => {
@@ -223,6 +229,8 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
             label?.remove();
             label = null;
             if (!next) return;
+            // the water is leaving without going there: it uncovers a plain button
+            if (goneAt >= 0 && saidAt < 0) return;
             next.button.style.opacity = '0';
             // pressed through a screen reader, or once the page can be seen again
             next.button.addEventListener('click', end, true);
@@ -234,10 +242,12 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         if (!water.ready()) { end(); return; }
         if (t >= TIMES.enter + .02) show();
         if (goneAt < 0 && t >= TIMES.enter + TIMES.rise) {
-            const whole = home !== null && readsOpenSince(0) === 0, late = t >= TIMES.enter + WAIT_S;
-            if (saidAt < 0 && answer === true && home && (whole || late)) saidAt = t;
-            else if (saidAt < 0 && ((answer === false && whole) || late)) goneAt = t;
-            if (saidAt >= 0 && t >= saidAt + TIMES.read) goneAt = t;
+            const read = readsOpenSince(0) === 0, late = t >= TIMES.enter + WAIT_S;
+            // a page that stays without the button has courses already
+            const whole = read && (home !== null || t >= TIMES.enter + NO_BUTTON_S);
+            if (saidAt >= 0) { if (t >= saidAt + TIMES.read) goneAt = t; }
+            else if (answer === true && home && (read || late)) saidAt = t;
+            else if (late || (answer !== null && whole)) { goneAt = t; if (home) home.button.style.opacity = ''; }
         }
         const gone = goneAt < 0 ? -1 : t - goneAt, into = saidAt >= 0 && home ? boxOf(home.button) : null;
         if (gone >= (into ? landed + .9 : TIMES.leave)) { end(); return; }
@@ -248,7 +258,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
             const seen = ease(.03, .27, gone - landed);
             lay(label, into, seen);
             // the page is there again: a press goes to the page
-            if (seen >= 1) over.style.pointerEvents = 'none';
+            if (seen >= 1) { free = true; over.style.pointerEvents = 'none'; }
         }
         water.draw({ t, gone, said: saidAt < 0 ? -1 : t - saidAt, from, plain, home: into });
         frame = requestAnimationFrame(draw);
