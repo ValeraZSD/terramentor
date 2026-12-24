@@ -10,13 +10,16 @@ import { addDays, daysBetween, isScheduleDate } from './studyWeek.js';
 export const DAYS_OFF_SETTING = 'days_off';
 export const CATCH_UP_SETTING = 'catch_up';
 
-/** The longest single stretch of days off, and how many are kept. */
+/** The longest single stretch of days off, and how many may be running or to come. */
 export const MAX_DAYS_OFF = 366;
 export const MAX_STRETCHES = 40;
+/** How long past ones are kept, and the most there can be with them: each past day a stretch of its own. */
+export const KEEP_DAYS = 366;
+export const MAX_STORED = KEEP_DAYS + MAX_STRETCHES;
 
 /** Is this the list `days_off` holds? */
 export function isDaysOffList(list) {
-    return Array.isArray(list) && list.length <= MAX_STRETCHES && new Set(list.map(b => b?.id)).size === list.length
+    return Array.isArray(list) && list.length <= MAX_STORED && new Set(list.map(b => b?.id)).size === list.length
         && list.every(b => b && typeof b === 'object' && Number.isSafeInteger(b.id) && b.id > 0
             && isScheduleDate(b.first) && isScheduleDate(b.last) && b.first <= b.last && daysBetween(b.first, b.last) < MAX_DAYS_OFF
             && (b.study_day === undefined || (isScheduleDate(b.study_day) && b.study_day >= b.first && b.study_day <= b.last))

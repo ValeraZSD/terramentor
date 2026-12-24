@@ -466,7 +466,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: '44e796b1b8f52b061ab1771b723e43d57d05ccc8140fffed0360511c6aa2dc9d',
+    1: 'a1d37b8d82d62dc76103d66296ab091d2f6b843f0edee50aca209639bc7b2222',
 });
 
 /**
@@ -1090,7 +1090,7 @@ export const SERVER_SETTING_CHECKS = Object.freeze({
     fsrs_params: jsonCheck(4_096, isNumbers),
     bkt_params_meta: jsonCheck(16_384, isPlainObject),
     fsrs_params_meta: jsonCheck(16_384, isPlainObject),
-    days_off: jsonCheck(8_192, isDaysOffList),
+    days_off: jsonCheck(49_152, isDaysOffList),
     catch_up: jsonCheck(1_024, isCatchUpPlan),
     onboarding_dismissed: yesOrNo,
     first_lesson_read_at: (v) => { if (!readableTime(v)) throw new Error('not a time'); return v; },

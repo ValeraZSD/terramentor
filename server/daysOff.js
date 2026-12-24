@@ -11,10 +11,8 @@
 import { randomInt } from 'node:crypto';
 import { KeyedError, k } from './clientError.js';
 import { getSetting, setSettingValue } from './settingsStore.js';
-import { DAYS_OFF_SETTING, isDaysOffList, MAX_DAYS_OFF, MAX_STRETCHES, offRanges } from './daysOffModel.js';
+import { DAYS_OFF_SETTING, isDaysOffList, KEEP_DAYS, MAX_DAYS_OFF, MAX_STORED, MAX_STRETCHES, offRanges } from './daysOffModel.js';
 import { addDays, daysBetween, isScheduleDate } from './studyWeek.js';
-
-const KEEP_DAYS = 366;
 
 let kept = { raw: null, list: [], ranges: [] };
 function read() {
@@ -36,11 +34,14 @@ export const daysOffRanges = () => read().ranges;
 /** The stretch `day` is in, unless the learner is studying that day anyway. */
 export const daysOffOn = (day) => storedDaysOff().find(b => b.first <= day && day <= b.last && b.study_day !== day) ?? null;
 
-/** Room is made by the days longest gone: `checkDaysOff` keeps those to come within the limit. */
+/**
+ * Every stretch of the last year is kept, and `checkDaysOff` limits those to
+ * come: together never over `MAX_STORED`, past which the list would be no list.
+ */
 const save = (list, today) => {
     const from = addDays(today, -KEEP_DAYS);
     const byEnd = list.filter(b => b.last >= from).sort((a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0));
-    setSettingValue(DAYS_OFF_SETTING, JSON.stringify(byEnd.slice(-MAX_STRETCHES)));
+    setSettingValue(DAYS_OFF_SETTING, JSON.stringify(byEnd.slice(-MAX_STORED)));
 };
 
 /** The two dates of new days off, checked beside the ones in `list`; throws words for the learner. */

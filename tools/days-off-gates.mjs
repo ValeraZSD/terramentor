@@ -178,13 +178,21 @@ section('the days off a learner stores');
     check('a refused exchange leaves the days it would have taken out', !!swapped && off.storedDaysOff().map(b => b.id).join() === String(second), off.storedDaysOff());
     off.addDaysOff(plus(TODAY, 21), plus(TODAY, 24), TODAY, { without: [second] });
     check('an exchange may use the days it takes out', off.storedDaysOff().map(b => b.first).join() === plus(TODAY, 21), off.storedDaysOff());
-    // As many as are kept, and some long gone.
-    const past = [1, 2, 3].map(i => ({ id: 900 + i, first: plus(TODAY, -40 * i), last: plus(TODAY, -40 * i) }));
-    setSettingValue('days_off', JSON.stringify([...past, ...Array.from({ length: M.MAX_STRETCHES - 3 }, (_, i) => ({ id: i + 1, first: plus(TODAY, 3 * i), last: plus(TODAY, 3 * i) }))]));
-    for (const n of [200, 203, 206]) off.addDaysOff(plus(TODAY, n), plus(TODAY, n), TODAY);
-    const full = off.storedDaysOff();
-    check('a full list lets go of days long gone, never of days to come', full.length === M.MAX_STRETCHES && full.every(b => b.last >= TODAY), full.length);
-    check('…and with nothing gone to drop it refuses, everything kept', !!refused(() => off.addDaysOff(plus(TODAY, 209), plus(TODAY, 209), TODAY)) && off.storedDaysOff().length === M.MAX_STRETCHES);
+    // As many to come as there may be, beside a year of single days gone by.
+    const single = (id, n) => ({ id, first: plus(TODAY, n), last: plus(TODAY, n) });
+    const gone = Array.from({ length: M.KEEP_DAYS }, (_, i) => single(1000 + i, -i - 1));
+    setSettingValue('days_off', JSON.stringify([...gone, single(5000, -M.KEEP_DAYS - 1), { ...single(1, 0), last: plus(TODAY, 1) }, ...Array.from({ length: M.MAX_STRETCHES - 2 }, (_, i) => single(i + 2, 3 * i + 3))]));
+    off.addDaysOff(plus(TODAY, 200), plus(TODAY, 200), TODAY);
+    const ids = off.storedDaysOff().map(b => b.id);
+    check('a full plan keeps every day off of the last year, and lets go of older ones', ids.length === M.MAX_STORED && gone.every(b => ids.includes(b.id)) && !ids.includes(5000), ids.length);
+    check('…and one more to come is refused, everything kept', !!refused(() => off.addDaysOff(plus(TODAY, 209), plus(TODAY, 209), TODAY)) && off.storedDaysOff().length === M.MAX_STORED);
+    // Studied on both days of the running one: the second day splits it.
+    off.studyOnDayOff(1, TODAY);
+    off.studyOnDayOff(1, plus(TODAY, 1));
+    const split = off.storedDaysOff();
+    check('split on a full plan: the day that passed stays, with every one to come', split.some(b => b.id === 1 && b.last === TODAY) && split.filter(b => b.last > TODAY).length === M.MAX_STRETCHES && split.some(b => b.id === 1000), split.length);
+    const longest = JSON.stringify(split.map(b => ({ ...b, id: 2 ** 47 - 1, study_day: b.first })));
+    check('the longest such list still fits what another computer accepts', longest.length < 49_152, longest.length);
     setSettingValue('days_off', '{broken');
     check('a broken setting is no days off, not a crash', off.daysOffRanges().length === 0);
     setSettingValue('days_off', '[]');
