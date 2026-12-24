@@ -21,8 +21,13 @@ export const SIDE_BY_SIDE = 'min-w-[48%] max-w-full flex-auto';
 
 /** A map that is not there by then is given up. Nobody is held by it: the summary stands meanwhile. */
 const GLOBE_DEADLINE_MS = 30_000;
-/** A globe that takes longer than this is waited for on the summary, with its buttons at hand. */
-const CARD_AFTER_MS = 2000;
+/**
+ * A globe that takes longer than this is waited for on the summary, with its
+ * buttons at hand. Every finished topic makes the server draw the map anew, one
+ * to four seconds for a large library: a shorter wait would keep the film from
+ * most of the people it is for.
+ */
+const CARD_AFTER_MS = 5000;
 /** The summary's way out, as long as `animate-fade-in`. */
 const LEAVING_MS = 200;
 
@@ -184,6 +189,12 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
                     )}
                     <path d="M-8 0-2.7 5.2 8-6" />
                 </svg>
+            )}
+            {/* What the wait is for; a globe that comes at once never shows it. */}
+            {phase === 'opening' && (
+                <p role="status" className="animate-fade-in absolute inset-x-4 top-1/2 mt-10 text-center text-sm text-secondary" style={{ animationDelay: '1.2s', animationFillMode: 'both' }}>
+                    {t('Drawing your atlas…')}
+                </p>
             )}
             {/* What was finished, from the first moment; the dialog's own name says it to a screen reader. */}
             <p

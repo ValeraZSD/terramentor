@@ -1175,11 +1175,14 @@ section('the screen');
             await pause(200);
             check('a slow globe is waited for on the summary, which says so', card() && says() && !toGlobe());
             check('…and a press meant for Skip files nothing', doc.activeElement === doc.querySelector('[role="dialog"]') && closed === 0);
+            await press('Escape');
+            check('…and an Escape meant for it does not close the summary', card() && closed === 0);
             { const before = writes; await view.act(async () => { fileButton().click(); }); await settle(); check('…nor does a tap where Skip stood', writes === before && !fileButton().disabled); }
             await view.act(async () => come()); await pause(300);
             check('the summary someone is using stays when the globe is there, and offers it', card() && !doc.getElementById('globe') && !says() && !!toGlobe());
             await view.act(async () => { toGlobe().click(); });
             check('…covered while it leaves', !!doc.querySelector('[role="dialog"]').nextElementSibling);
+            { const before = writes; await view.act(async () => { fileButton().click(); }); check('…and no press under the cover files the course', writes === before); }
             for (let i = 0; i < 40 && !doc.getElementById('globe'); i++) await pause(50);
             check('…and its button opens it', !!doc.getElementById('globe') && !doc.querySelector('[role="group"]') && closed === 0);
             await view.act(async () => g.__globe.props.onFail()); await settle();
@@ -1198,6 +1201,12 @@ section('the screen');
             check('the globe is not opened over a course being filed', card() && toGlobe()?.disabled === true);
             await view.act(async () => filed(true)); await settle();
             eq('…and filing closes the screen', closed, 1);
+            await open(slow); await pause(700);
+            await view.act(async () => { fileButton().click(); });
+            await open(slow, { project: { ...data.project, id: data.project.id + 1, status: 'active' } }); await pause(30);
+            check('the next course is not busy with the one before', card() && !fileButton().disabled);
+            await view.act(async () => filed(true)); await settle();
+            check('…and is not closed when that one is filed', card() && closed === 0);
 
             quick(5, 100);
             await open(slow); await pause(200);
@@ -1217,6 +1226,8 @@ section('the screen');
 
             await open({ data: ready }, { complete: false });
             check('a course still under way gets no globe', card() && !doc.getElementById('globe'));
+            await view.act(async () => { buttonNamed('Keep it in Active').click(); }); await settle();
+            check('…and a press already on its way when the screen came does nothing', card() && closed === 0);
 
             doc.documentElement.setAttribute('data-motion', 'reduce');
             await open({ data: ready });

@@ -67,15 +67,15 @@ export default function CompletionSummary() {
     const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
 
     const [saving, setSaving] = useState(false);
-    const [filing, setFiling] = useState(false);
+    const [filingId, setFilingId] = useState<number | null>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
 
     // `Modal`'s contract: the counted scroll lock, Tab kept inside, Escape only
     // while this is the topmost dialog, focus back to where it was. Focus lands
     // on the action rather than on the dialog: this screen has exactly one
     // thing to decide, and a keyboard reader should not have to walk the
-    // statistics to reach it. A card that took the globe's place by itself has
-    // it on the dialog: an Enter meant for "Skip" must not file the course.
+    // statistics to reach it. A card in the globe's place has it on the
+    // dialog: an Enter meant for "Skip" must not file the course.
     const dialogRef = useRef<HTMLDivElement>(null);
     const brief = useMemo(() => !!data && (data.again || performance.now() - closedAt < RIGHT_AFTER_MS), [data]);
     useEffect(() => {
@@ -85,9 +85,9 @@ export default function CompletionSummary() {
     const { stage, loaded, open, toPlain } = useGlobe(able ? data : null, brief && !kept);
     const globe = able && (stage === 'opening' || stage === 'globe');
     const line = able && stage !== 'plain';
-    const settled = useSettled(globe ? 'globe' : stage === 'leaving' ? stage : 'card');
+    const settled = useSettled(`${data?.project.id} ${globe ? 'globe' : stage === 'leaving' ? stage : 'card'}`);
     const backdrop = useTapGuard(() => settled(closeCompletion), true);
-    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: able ? dialogRef : primaryRef, onEscape: () => closeCompletion() });
+    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: able ? dialogRef : primaryRef, onEscape: () => settled(closeCompletion) });
 
     const text: SummaryText = useMemo(() => ({
         t: (key, vars) => String(t(key, vars as never)),
@@ -113,6 +113,7 @@ export default function CompletionSummary() {
     if (!data) return null;
 
     const { project, timeline, span } = data;
+    const filing = filingId === project.id;
     const stats = completionStats(data, text);
     const story = completionStory(data, text);
     const caption = completionCaption(data, text);
@@ -180,9 +181,9 @@ export default function CompletionSummary() {
     };
 
     const fileAsCompleted = async () => {
-        setFiling(true);
+        setFilingId(project.id);
         const filed = await updateProject(project.id, { status: 'completed' });
-        setFiling(false);
+        setFilingId(null);
         // A failed write already toasted. Closing would mark this screen seen and
         // leave the project Active, and a screen that is shown once never offers
         // itself again: stay open so the press can be repeated.
@@ -261,7 +262,7 @@ export default function CompletionSummary() {
                     <div className="flex min-h-full flex-col justify-center">
                     <div className="[@media(max-height:480px)]:hidden"><Crest icon={project.icon} /></div>
 
-                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400">
+                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(max-width:499px)]:mt-10">
                         {eyebrow}
                     </p>
                     <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white">
@@ -332,7 +333,7 @@ export default function CompletionSummary() {
 
                 <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
                     {/* On a phone on its side the line stands beside the note, the buttons share a row and the crest is left out: the numbers need the height. */}
-                    <div className="[@media(max-height:480px)]:flex [@media(max-height:480px)]:items-center [@media(max-height:480px)]:justify-center [@media(max-height:480px)]:gap-3">
+                    <div className="[@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:items-center [@media(max-height:480px)_and_(min-width:500px)]:justify-center [@media(max-height:480px)_and_(min-width:500px)]:gap-3">
                     {/* As high as the button it turns into, also when no globe comes: nothing moves under a finger. */}
                     {line && (
                         <div id={LINE_ID} role="status" className="mb-1.5 flex min-h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-secondary touch:min-h-11">
@@ -347,7 +348,7 @@ export default function CompletionSummary() {
                         big one reads as an afterthought. */}
                     <div className="flex flex-wrap gap-2.5">
                     {actions.map(({ label, run, busy }, i) => (
-                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)]:min-w-0 [@media(max-height:480px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
+                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)_and_(min-width:500px)]:min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
                             {label}
                         </Button>
                     ))}
