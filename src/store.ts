@@ -2048,6 +2048,8 @@ export const useStore = create<AppState>((set, get) => ({
             // local session — assume open and let real requests surface errors.
             authUnknown = true;
             set({ authChecked: true });
+            // Only that one was lost: nothing else asks again, for the computer never went.
+            void confirmUnreachable().then((gone) => { if (!gone && authUnknown) void get().recheckAuth(); });
         }
     },
 
