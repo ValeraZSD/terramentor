@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { JSDOM } from 'jsdom';
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { buildReloadWater } from './lib/reloadWater.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,7 +96,10 @@ const LINES = { still: 'Still updating', long: 'Taking longer.', again: 'Try aga
 const T0 = Date.UTC(2026, 0, 5, 9);
 /** A page with the film's script run in it. `kept`: what the page before left in this tab. */
 function page({ kept = null, at = T0, globals = {} } = {}) {
-    const dom = new JSDOM('<!doctype html><html style="font-family: Page Font"><head></head><body><div id="root"><button id="reload">Reload</button><input id="field"></div></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    const loads = [], quiet = new VirtualConsole();
+    // jsdom loads no page: that it was asked to is what it reports
+    quiet.on('jsdomError', (e) => { if (/navigation/.test(e.message)) loads.push(e.message); });
+    const dom = new JSDOM('<!doctype html><html style="font-family: Page Font"><head></head><body><div id="root"><button id="reload">Reload</button><input id="field"></div></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: quiet });
     const w = dom.window, clock = handClock(at);
     Object.assign(w, { __drawn: [], setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: clock.setInterval, clearInterval: clock.clearTimeout, requestAnimationFrame: (f) => clock.setTimeout(() => f(clock.now() - at), 1000 / 60), cancelAnimationFrame: clock.clearTimeout }, globals);
     w.Date.now = clock.now;
@@ -108,7 +111,7 @@ function page({ kept = null, at = T0, globals = {} } = {}) {
     const doc = w.document, film = w.terramentorReload, over = () => doc.querySelector('[data-reload-water]');
     const shown = (el) => !!el && !el.hidden && el.style.opacity === '1';
     return {
-        w, doc, film, over, clock,
+        w, doc, film, over, clock, loads,
         /** Seconds from this page's start. */
         to: (s, done) => clock.to(at + s * 1000, done),
         line: () => { const o = over(), words = o?.querySelector('[role=status]'); return [shown(words) ? words.textContent : '', shown(o?.querySelector('button:not([aria-hidden])')) ? 'button' : ''].filter(Boolean).join(' + '); },
@@ -198,12 +201,39 @@ const loadedAfter = async (seconds, load = .15) => {
     p.close();
 }
 {
+    // the page came, and its app does not: the server went away again
+    const { after: p } = await loadedAfter(1.1);
+    const asked = [];
+    let there = false;
+    p.w.fetch = async (path) => { asked.push(path); if (!there) throw new TypeError('Failed to fetch'); return { status: 200 }; };
+    await p.to(12);
+    check('on the page after, a long wait has the same words and button', p.line(), `${LINES.long} + button`);
+    p.again().click();
+    await p.to(16);
+    check('Try again there asks the server first, and loads nothing from one that is gone', [asked, p.loads.length, p.film.active], [['/api/build'], 0, true]);
+    there = true;
+    await p.to(23.5);
+    p.again().click();
+    await p.to(24);
+    check('...and does once it is back', [asked.length, p.loads.length], [2, 1]);
+    p.close();
+}
+{
     // the server came back while the line was on its way in
     const { after: p, kept, at } = await loadedAfter(.86 + 3.1);
     ok('no page is changed in the middle of words coming', at - kept.shown >= 350, String(at - kept.shown));
     void p.film.leave();
     await p.to(.5);
     check('...and a line that came just before stays its second', p.line(), LINES.still);
+    p.close();
+}
+{
+    const p = page();
+    p.film.ready(true, true);
+    await p.to(.2);
+    void p.film.start({ button: p.doc.getElementById('reload'), lines: LINES, again() { }, stop() { } });
+    p.w.dispatchEvent(new p.w.Event('pagehide'));
+    ok('a page left before a drop was drawn leaves no record', p.record() === null);
     p.close();
 }
 {
@@ -242,7 +272,7 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
 {
     const outfile = join(scratch, 'decide.mjs');
     await build({
-        entryPoints: [join(root, 'src/utils/reloadWater.ts')], outfile, bundle: true, format: 'esm', target: 'es2022', logLevel: 'silent',
+        stdin: { contents: `export * from './reloadWater'; export { afterUpdateMoment } from './updateMoment';`, resolveDir: join(root, 'src/utils'), loader: 'ts' }, outfile, bundle: true, format: 'esm', target: 'es2022', logLevel: 'silent',
         define: { 'import.meta.env.DEV': 'false' },
         plugins: [{
             name: 'stubs', setup(b) {
@@ -277,10 +307,12 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
         };
         globalThis.setTimeout = clock.setTimeout; Date.now = clock.now;
         try {
-            const { loadReloadWater, reloadThroughWater } = await import(`${pathToFileURL(outfile).href}?run=${++n}`);
+            const { loadReloadWater, reloadThroughWater, afterUpdateMoment } = await import(`${pathToFileURL(outfile).href}?run=${++n}`);
             await loadReloadWater(true);
             seen.film.length = 0;
             reloadThroughWater({});
+            // the new version is seen meanwhile, which outside the water loads the page by itself
+            afterUpdateMoment(() => { seen.heard = true; });
             // a page that is being replaced hears nothing more
             for (const [s, what] of Object.entries(during)) { await clock.to(T0 + s * 1000, () => loaded); if (!loaded) press[what](); }
             await clock.to(T0 + 90_000, () => loaded || seen.film.includes('leave'));
@@ -303,6 +335,9 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
     check('one that goes while the files are fetched is not loaded from either', [between.loads, between.at[0] >= 6], [1, true]);
     const again = await reload({ server: (_, s) => s > 41, during: { 20: 'again' } });
     check('Try again gives it the whole time anew', [again.loads, again.film.includes('leave')], [1, false]);
+    ok('...and no page loads itself afterwards, because of what was heard under water', !away.heard && !broken.heard);
+    const late = await reload({ server: (_, s) => s > 28.6, answers: false });
+    check('a page asked for in the last moment gets its time to come', [late.loads, late.end - late.at[0] >= 10], [1, true]);
     const given = await reload({ server: () => false, during: { 4: 'stop' } });
     check('Escape ends the wait at once', [given.loads, given.film, given.end < 4.1], [0, ['start', 'leave', 'made'], true]);
     const hang = await reload({ answers: false });

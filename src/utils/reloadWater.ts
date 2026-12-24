@@ -19,13 +19,15 @@ import i18n from '../i18n';
 import type { ReloadFilm } from '../reloadWater/film';
 import { motionReduced } from './accessibility';
 import { installNewBuild } from './installUpdate';
-import { ask, fetchNewVersion, pause, runWaiting } from './updateMoment';
+import { ask, dropWaiting, fetchNewVersion, pause, runWaiting } from './updateMoment';
 
 const SCRIPT = '/reload-water.js';
 /** Between two questions to a server that is away. */
 const ASK_MS = 700;
 /** How long after the last press nobody is kept under water any longer. */
 export const GIVE_UP_MS = 30_000;
+/** What a page that was asked for gets at least, however late it was asked for. */
+const LOAD_MS = 10_000;
 
 let loading: Promise<ReloadFilm | null> | null = null;
 /** What the water is to be made with; null once the card has gone. */
@@ -97,14 +99,16 @@ async function behindWater(film: ReloadFilm, button: HTMLElement): Promise<void>
             // The page ends here. A server that takes the request and never
             // answers it leaves this one up: the next press is heard, and the
             // wait has the same end as any other.
-            await Promise.race([again, pause(asked + GIVE_UP_MS - Date.now())]);
+            await Promise.race([again, pause(Math.max(LOAD_MS, asked + GIVE_UP_MS - Date.now()))]);
             window.stop();
         } else await Promise.race([again, pause(ASK_MS)]);
     }
     await film.leave();
-    // the card is still up, and can be pressed again
+    // The card is still up, and can be pressed again. That there is a new
+    // version, which came in meanwhile, is what it says; heard now, it would
+    // load the page by itself, of a server that may be gone.
+    dropWaiting();
     if (wanted) film.ready(true, wanted.detailedMark);
-    runWaiting();
 }
 
 /** Whether this page came up behind the water of a reload. */

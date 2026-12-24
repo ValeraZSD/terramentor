@@ -110,9 +110,12 @@ function over(): void {
 /** What came in meanwhile, now. */
 export function runWaiting(): void {
     const all = [...waiting];
-    waiting.clear();
+    dropWaiting();
     all.forEach((then) => then());
 }
+
+/** What came in meanwhile is not wanted any more. */
+export const dropWaiting = (): void => waiting.clear();
 
 type Answer = 'away' | 'locked' | { version: string };
 

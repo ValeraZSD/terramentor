@@ -111,7 +111,8 @@ function film(): ReloadFilm {
 
     const forget = () => { try { sessionStorage.removeItem(KEY); } catch { /* nothing kept */ } };
     const save = () => {
-        if (!kept || leaving) return;
+        // left before a drop was drawn: the next page has nothing to go on with
+        if (!kept || leaving || !(kept.zero || kept.loads)) return;
         kept.time = Date.now();
         try { sessionStorage.setItem(KEY, JSON.stringify(kept)); } catch { /* the water ends with this page */ }
     };
@@ -130,8 +131,14 @@ function film(): ReloadFilm {
         c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
         return c;
     }
+    let threads: boolean | null = null;
     function threaded(): boolean {
-        try { return typeof Worker === 'function' && !!HTMLCanvasElement.prototype.transferControlToOffscreen && !!new OffscreenCanvas(1, 1).getContext('webgl'); } catch { return false; }
+        const probe = () => {
+            const gl = new OffscreenCanvas(1, 1).getContext('webgl');
+            gl?.getExtension('WEBGL_lose_context')?.loseContext();
+            return !!gl;
+        };
+        try { return threads ??= typeof Worker === 'function' && !!HTMLCanvasElement.prototype.transferControlToOffscreen && probe(); } catch { return threads = false; }
     }
     /** Drawn by a worker where the browser has that, else here. */
     function sheet(setup: Setup, thread = threaded()): Sheet & { reel?: Reel } {
@@ -460,8 +467,20 @@ function film(): ReloadFilm {
     /** The page after: the water is up before anything else is. */
     function resume(from: Kept) {
         kept = from;
+        // the page before drew nothing and stood plain
+        kept.zero ||= clock() - COVERED * 1000;
         api.active = true;
-        again = () => { anew(); void api.carry().then(() => { if (kept && !leaving) window.location.reload(); }); };
+        // Only from a server that is there, or the page would end on the browser's error page.
+        let press = 0;
+        again = () => {
+            const mine = ++press;
+            anew();
+            void fetch('/api/build', { cache: 'no-store', credentials: 'include' }).then(async (res) => {
+                if (res.status >= 500 || mine !== press) return;
+                await api.carry();
+                if (kept && !leaving && mine === press) window.location.reload();
+            }).catch(() => { /* not there: the button comes again */ });
+        };
         stop = () => { void api.leave(); };
         lay();
         box!.style.background = sea();
