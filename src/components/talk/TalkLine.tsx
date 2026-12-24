@@ -61,8 +61,8 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     if (phase === 'idle' || (panelOpen && canOpen) || examFocus) return null;
     const live = phase === 'live';
     return (
-        <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset safe-px-3 py-2 sm:safe-px-4">
-            <div className="flex flex-wrap items-center gap-2 text-help text-normal sm:gap-3">
+        <div data-talk-line={phase} className="shrink-0 border-b border-line bg-inset [container-type:inline-size]">
+            <div className="flex flex-wrap items-center gap-2 safe-px-3 py-2 text-help text-normal [@container_(min-width:40rem)]:gap-3 [@container_(min-width:40rem)]:safe-px-4">
                 {/* The microphone as the talk's own bar draws it: filled while it hears you. */}
                 <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${heard ? 'bg-accent text-on-accent' : 'bg-fill text-secondary'}`} aria-hidden="true">
                     {!live ? <Pause className="h-4 w-4" /> : mic ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
@@ -78,10 +78,12 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                     {phase === 'paused' && why !== 'limit' && (
                         <Button size="sm" variant="neutral" busy={busy} onClick={async () => { setBusy(true); await resumeTalk(); setBusy(false); }}>{t("Resume")}</Button>
                     )}
-                    {phase !== 'starting' && <Button size="sm" variant="neutral" onClick={() => void endTalk()}>
-                        <span className="sm:hidden" aria-hidden="true">{t("End")}</span>
-                        <span className="max-sm:sr-only">{t("End the talk")}</span>
-                    </Button>}
+                    <Button size="sm" variant="neutral" onClick={() => void endTalk()}>
+                        {phase === 'starting' ? t("Cancel") : <>
+                            <span className="[@container_(min-width:40rem)]:hidden" aria-hidden="true">{t("End")}</span>
+                            <span className="[@container_not_(min-width:40rem)]:sr-only">{t("End the talk")}</span>
+                        </>}
+                    </Button>
                     {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
                 </div>
             </div>

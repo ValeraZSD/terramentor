@@ -42,6 +42,8 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
     const saveLimit = useRef(valueSaver<string>()).current;
     /** Writes go one after another, so the last press is what the server keeps. */
     const writes = useRef<Promise<unknown>>(Promise.resolve());
+    /** An earlier press that fails after a later one was made does not report the later one as unsaved. */
+    const pressed = useRef({ switch: 0, limit: 0 });
     const hintId = useId();
     const paidId = useId();
 
@@ -54,16 +56,18 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
     const put = (key: 'labs_talk' | 'labs_talk_limit', value: string) => () =>
         (writes.current = writes.current.catch(() => { }).then(() => api.setSetting(key, value)));
     const writeOn = async (next: boolean) => {
+        const mine = ++pressed.current.switch;
         setFailed(null);
         try { await saveOn(next, setOn, put('labs_talk', next ? 'on' : 'off')); }
-        catch { setFailed('switch'); }
+        catch { if (pressed.current.switch === mine) setFailed('switch'); }
         // The talk buttons on every screen follow the switch.
         void refreshTalk();
     };
     const writeLimit = async (next: string) => {
+        const mine = ++pressed.current.limit;
         setFailed(null);
         try { await saveLimit(next, limit, setLimit, put('labs_talk_limit', next)); }
-        catch { setFailed('limit'); }
+        catch { if (pressed.current.limit === mine) setFailed('limit'); }
         void refreshTalk();
     };
     const close = () => { setAsking(false); setPaid(false); };

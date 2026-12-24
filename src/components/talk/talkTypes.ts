@@ -18,6 +18,8 @@ export interface TalkSessionState {
     limitUsd: number;
     /** What going on past the limit allows, in USD. */
     moreUsd: number;
+    /** Turns the library has not taken yet; the server keeps trying. */
+    unsaved: number;
 }
 
 export interface TalkShown extends TalkSessionState { nodeId: number; title: string; conversationId: number | null }
@@ -40,8 +42,8 @@ export type TalkEvent =
     | { type: 'said'; text: string }
     /** `next`: said over the tutor, so it opens the next turn. `half`: it stops in the middle of a sentence, so the tutor waits. */
     | { type: 'heard'; text: string; next?: boolean; half?: boolean }
-    /** A finished turn, as it was stored (no id when it could not be). */
-    | { type: 'kept'; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string }
+    /** A finished turn, as it was stored. `unsaved`: it could not be yet, and comes again under the same `n` once it is. */
+    | { type: 'kept'; n: number; unsaved?: boolean; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string }
     /** The learner's words still waiting for their turn to end, after one ended. */
     | { type: 'open'; heard: string }
     | { type: 'turn' } | { type: 'interrupted' }

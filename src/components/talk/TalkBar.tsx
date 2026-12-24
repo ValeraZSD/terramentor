@@ -90,8 +90,8 @@ function TypeRow() {
         const words = text.trim();
         if (!words || sending) return;
         setSending(true);
-        // Kept in the field when it did not get there.
-        if (await sayInTalk(words)) setText('');
+        // Kept in the field when it did not get there, and so is what was typed meanwhile.
+        if (await sayInTalk(words)) setText(now => (now === text ? '' : now));
         setSending(false);
     };
     return (

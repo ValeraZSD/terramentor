@@ -19,11 +19,12 @@ import { keepScreenOn } from '../../utils/screenAwake';
 import type { TalkEvent, TalkSessionState, TalkStatus } from './talkTypes';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
-export interface TalkTurn { key: string; id: number | null; role: 'user' | 'assistant'; text: string }
+export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string }
 
 export type TalkProblem =
     | { kind: 'mic-blocked' | 'mic-missing' | 'mic-address' }
-    | { kind: 'server'; text: string; reason?: string };
+    /** `talk`: the one that runs elsewhere, when that is the reason. */
+    | { kind: 'server'; text: string; reason?: string; talk?: number | null };
 
 interface Talk {
     status: TalkStatus | null;
@@ -104,8 +105,10 @@ interface Run {
     lastState: { id: string; seq: number } | null;
     /** Pause or End was pressed and the learner has not gone on: nothing is sent or played, whatever the server says. */
     held: 'no' | 'pause' | 'end';
-    /** A pause is on its way to the server. */
-    pausing: boolean;
+    /** A pause on its way to the server: Resume waits for its answer, or it could get there first. */
+    pausing: Promise<void> | null;
+    /** Resume was pressed; the talk stays held until the pause has settled. */
+    goingOn: boolean;
     lastLoud: number;
     lastWords: number;
     beat: ReturnType<typeof setInterval>;
@@ -121,9 +124,18 @@ let turnKey = 0;
 /** How loud the learner is right now, 0 to 1: read on every frame by the microphone button, so not state. */
 export const micLevel = () => level;
 
+let statusAsked = 0;
+let statusShown = 0;
 /** Whether talking is offered: asked once, and again after its switch was changed. */
 export async function refreshTalk(): Promise<void> {
-    try { set({ status: await api.talkStatus() }); } catch { /* asked again the next time a screen offers it */ }
+    const mine = ++statusAsked;
+    try {
+        const status = await api.talkStatus();
+        // An answer that a later question's overtook would show the switch as it was.
+        if (mine < statusShown) return;
+        statusShown = mine;
+        set({ status });
+    } catch { /* asked again the next time a screen offers it */ }
 }
 let asked = false;
 export function askTalkOnce(): void {
@@ -264,6 +276,8 @@ function takeState(r: Run, s: TalkSessionState): boolean {
     r.lastState = { id: s.id, seq: s.seq };
     r.epoch = s.epoch;
     set({ usd: s.usd, limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
+    // Saved while this page heard nothing: the conversation holds them, under numbers it was not told.
+    if (!s.unsaved && get().turns.some(turn => turn.id === null)) set(p => ({ turns: p.turns.filter(turn => turn.id !== null), kept: p.kept + 1 }));
     if (s.state === 'paused') {
         silence(r);
         closeMic(r);
@@ -273,7 +287,7 @@ function takeState(r: Run, s: TalkSessionState): boolean {
         screenOn(r, true);
         set({ phase: 'live' });
         if (get().mic && !r.mic) void listen(r);
-    } else if (s.state === 'live' && r.held === 'pause') {
+    } else if (s.state === 'live' && r.held === 'pause' && !r.goingOn) {
         // The pause never got there, and the talk is still billed.
         void sendPause(r);
     }
@@ -299,8 +313,16 @@ function onEvent(r: Run, e: TalkEvent): void {
             set(s => (e.next ? { next: s.next + e.text } : { heard: s.heard + e.text, half: !!e.half }));
             return;
         case 'kept':
+            // Shown already, and saved only now.
+            if (get().turns.some(turn => turn.n === e.n)) {
+                set(s => ({
+                    turns: s.turns.map(turn => (turn.n === e.n ? { ...turn, id: e.id ?? null } : turn)),
+                    conversationId: e.conversationId ?? s.conversationId, kept: s.kept + 1,
+                }));
+                return;
+            }
             set(s => ({
-                turns: [...s.turns, { key: `talk-${++turnKey}`, id: e.id ?? null, role: e.role, text: `${e.text}${e.cut ? ' …' : ''}` }],
+                turns: [...s.turns, { key: `talk-${++turnKey}`, n: e.n, id: e.id ?? null, role: e.role, text: `${e.text}${e.cut ? ' …' : ''}` }],
                 ...(e.role === 'user' ? { heard: '' } : { said: '' }),
                 conversationId: e.conversationId ?? s.conversationId,
                 kept: s.kept + 1,
@@ -315,9 +337,9 @@ function onEvent(r: Run, e: TalkEvent): void {
             finish(r, e.summary);
             // What the learner can put right is said as it is when a start is refused.
             if (r.failed !== 'key' && r.failed !== 'quota') return;
-    // Trying again goes on in the conversation this talk was kept in.
-    if (lastStart) lastStart.conversationId = get().conversationId;
-    set({ problem: { kind: 'server', text: '', reason: r.failed } });
+            // Trying again goes on in the conversation this talk was kept in.
+            if (lastStart) lastStart.conversationId = get().conversationId;
+            set({ problem: { kind: 'server', text: '', reason: r.failed } });
             return;
     }
 }
@@ -327,18 +349,27 @@ async function follow(r: Run): Promise<void> {
     const id = r.id!;
     let alive = Date.now();
     while (run === r) {
+        // One try at the stream, given up when the limit comes, also while it waits for an answer.
+        const attempt = new AbortController();
+        const stop = () => attempt.abort();
+        r.events.signal.addEventListener('abort', stop);
+        const limit = setTimeout(stop, Math.max(0, GIVE_UP_MS - (Date.now() - alive)) + 1);
         try {
-            for await (const e of api.talkEvents(id, r.events.signal, { onBytes: () => { alive = Date.now(); } })) {
+            // Past the first bytes the stream's own silence limit ends a try that stalls.
+            for await (const e of api.talkEvents(id, attempt.signal, { onBytes: () => { alive = Date.now(); clearTimeout(limit); } })) {
                 if (run !== r) return;
                 onEvent(r, e);
             }
         } catch (err) {
             if (run !== r) return;
             if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
+        } finally {
+            clearTimeout(limit);
+            r.events.signal.removeEventListener('abort', stop);
         }
         if (run !== r) return;
         if (Date.now() - alive > GIVE_UP_MS) {
-            void api.talkControl(id, 'end').catch(() => { });
+            void endOnServer(id);
             return finish(r, { why: 'page-gone' });
         }
         set({ linkUp: false });
@@ -349,8 +380,15 @@ async function follow(r: Run): Promise<void> {
 }
 
 /** The talk is over: everything it held is let go, once. */
-function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number } | null): void {
+function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsaved?: number } | null): void {
     if (run !== r) return;
+    // The answer can overtake the stream, which is let go of below: what it says of the last words is settled first.
+    if (sum?.unsaved === 0) set(s => ({ turns: s.turns.filter(turn => turn.id !== null) }));
+    else if (sum?.unsaved && get().turns.filter(turn => turn.id === null).length < sum.unsaved) {
+        const { heard, said } = get();
+        const lost = [{ role: 'user' as const, text: heard.trim() }, { role: 'assistant' as const, text: said.trim() }].filter(turn => turn.text);
+        set(s => ({ turns: [...s.turns, ...lost.map(turn => ({ ...turn, key: `talk-${++turnKey}`, n: -turnKey, id: null }))] }));
+    }
     silence(r);
     closeMic(r);
     run = null;
@@ -391,7 +429,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
         id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: new Set(), playhead: 0, quiet: null, queue: [], sending: false,
-        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: false, lastLoud: 0, lastWords: 0,
+        events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
         beat: setInterval(() => beat(r), 200), letGo: [],
     };
     run = r;
@@ -427,8 +465,8 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     } catch (err) {
         if (run !== r) return;
         finish(r, null);
-        const reason = (err as { data?: { reason?: string } } | null)?.data?.reason;
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '', reason } });
+        const data = (err as { data?: { reason?: string; talk?: number | null } } | null)?.data;
+        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '', reason: data?.reason, talk: data?.talk } });
     }
 }
 
@@ -440,7 +478,9 @@ export function retryTalk(): void {
 
 /** Ends the talk another tab or device runs, and starts the one asked for here. */
 export async function takeOverTalk(): Promise<void> {
-    if (lastStart) await startTalk(lastStart.about, lastStart.conversationId, () => api.talkEndRunning().catch(() => { }));
+    const { problem } = get();
+    const which = problem?.kind === 'server' ? problem.talk ?? null : null;
+    if (lastStart) await startTalk(lastStart.about, lastStart.conversationId, () => api.talkEndRunning(which).catch(() => { }));
     else set({ problem: null });
 }
 
@@ -457,27 +497,34 @@ export async function pauseTalk(): Promise<void> {
 }
 
 /** Tells the server of the pause, three times if need be; again whenever it still calls the talk live (`takeState`). */
-async function sendPause(r: Run): Promise<void> {
-    if (r.pausing) return;
-    r.pausing = true;
-    for (let tries = 0; tries < 3 && run === r && r.held === 'pause'; tries++) {
-        try { const s = await api.talkControl(r.id!, 'pause'); r.pausing = false; if (r.held === 'pause') takeState(r, s); return; }
+function sendPause(r: Run): Promise<void> {
+    r.pausing ??= tryPause(r).finally(() => { r.pausing = null; });
+    return r.pausing;
+}
+
+async function tryPause(r: Run): Promise<void> {
+    for (let tries = 0; tries < 3 && run === r && r.held === 'pause' && !r.goingOn; tries++) {
+        try { const s = await api.talkControl(r.id!, 'pause'); if (r.held === 'pause') takeState(r, s); return; }
         catch (err) {
             if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
-            await new Promise(res => setTimeout(res, 2000));
+            if (!r.goingOn) await new Promise(res => setTimeout(res, 2000));
         }
     }
-    r.pausing = false;
 }
 
 export async function resumeTalk(): Promise<void> {
     const r = run;
-    if (!r?.id || get().phase !== 'paused') return;
-    r.held = 'no';
-    r.lastWords = 0;
+    if (!r?.id || get().phase !== 'paused' || r.goingOn) return;
+    r.goingOn = true;
     set({ problem: null });
     // A phone stops the sound of a page that was put away; the press may start it again.
     void r.ctx.resume().catch(() => { });
+    await r.pausing;
+    r.goingOn = false;
+    // Ended meanwhile.
+    if (run !== r || r.held === 'end') return;
+    r.held = 'no';
+    r.lastWords = 0;
     try { takeState(r, await api.talkControl(r.id, 'resume')); }
     catch (err) {
         if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
@@ -495,8 +542,23 @@ export async function endTalk(): Promise<void> {
     if (!r.id) return finish(r, null);
     try {
         const s = await api.talkControl(r.id, 'end');
-        finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd });
-    } catch { finish(r, { why: 'learner' }); }
+        finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd, unsaved: s.unsaved });
+    } catch (err) {
+        finish(r, { why: 'learner' });
+        if ((err as { status?: number } | null)?.status !== 404) void endOnServer(r.id);
+    }
+}
+
+/** Ends the talk on the server when the press did not get there: until it does, or the server notices that
+ *  no page follows, the engine is still billed. */
+async function endOnServer(id: string): Promise<void> {
+    for (let tries = 0; tries < 5; tries++) {
+        try { await api.talkControl(id, 'end'); return; }
+        catch (err) {
+            if ((err as { status?: number } | null)?.status === 404) return;
+            await new Promise(res => setTimeout(res, 3000));
+        }
+    }
 }
 
 /** The tutor falls silent; the talk goes on. */

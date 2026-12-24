@@ -1652,8 +1652,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // one: the panel switches to it (the switcher is locked while a turn
     // streams, so this is only ever a turn started elsewhere or before a
     // reload, and it is in the newest conversation anyway).
+    //
+    // A talk holds the panel on its own conversation: a turn started elsewhere
+    // is followed once the talk is over.
+    const talkRuns = useTalk(s => s.phase !== 'idle');
     useEffect(() => {
-        if (!open || streaming) return;
+        if (!open || streaming || talkRuns) return;
         const active = useStore.getState().aiTasks.find(t => t.kind === 'today_chat'
             && (t.status === 'running' || t.status === 'queued'));
         if (!active || attachedRef.current.has(active.id)) return;
@@ -1682,7 +1686,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             });
         // The conversation is in the list for a turn left above: coming back
         // to it is what follows it then.
-    }, [open, streaming, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
+    }, [open, streaming, talkRuns, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
 
     // And a global turn that already FAILED while nobody was watching. The
     // question comes off the screen with the failure (the server drops an
@@ -2130,7 +2134,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         setAsking(null);
         if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
         // Asked while a talk goes on: the tutor in it answers, or a paused one says that it is paused.
-        else if (mine && talking) void sayInTalk(asking).then(said => { if (said) setInput(''); });
+        else if (mine && talking) void sayInTalk(asking).then(said => { if (said) setInput(now => (now === asking ? '' : now)); });
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talkPhase, talking, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
@@ -2982,7 +2986,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </p>
                     </>
                 )}
-                {talking && !streaming && <TalkLog held={heldIds} onGrow={keepTalkInSight} />}
+                {/* A talk's first words make its conversation: until the panel is on it, they stand in the new chat. */}
+                {(talkOnScreen || (talking && conversationId === null)) && !streaming && <TalkLog held={heldIds} onGrow={keepTalkInSight} />}
                 </div>)}
             </div>
             {!showList && moreBelow && (

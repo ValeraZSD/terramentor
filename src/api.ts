@@ -1109,8 +1109,8 @@ export const api = {
     /** `keepalive`: the end sent as the page goes away outlives the page. */
     talkControl: (id: string, action: 'pause' | 'resume' | 'end', keepalive = false) =>
         request<TalkShown>(`/talk/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: '{}', keepalive }),
-    /** Ends the talk another page or device runs. */
-    talkEndRunning: () => request<{ ok: true }>('/talk/end', { method: 'POST', body: '{}' }),
+    /** Ends the talk another page or device runs: the one the `busy` answer named, not one begun since. */
+    talkEndRunning: (talk: number | null) => request<{ ok: true }>('/talk/end', { method: 'POST', body: JSON.stringify({ talk }) }),
     talkStop: (id: string) => apiFetch(`${BASE}/talk/${encodeURIComponent(id)}/stop`, { method: 'POST' }),
     /** A turn typed instead of said. */
     talkSay: (id: string, text: string) => request<{ ok: true }>(`/talk/${encodeURIComponent(id)}/say`, { method: 'POST', body: JSON.stringify({ text }) }),

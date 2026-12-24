@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Search } from 'lucide-react';
+import { AlertTriangle, Search } from 'lucide-react';
 import { useTalk } from './talk';
 
 /** A sentence that is whole as it stands: an ellipsis after its full stop would read as a slip. */
@@ -33,8 +33,8 @@ function Tutors({ text }: { text: string }) {
 }
 
 /**
- * The end of the conversation while a talk runs: turns already stored but not
- * yet read back (`held` names the rows the log above draws), then the words
+ * The end of the conversation while a talk runs, and after it until its line is
+ * put away: turns already stored but not yet read back (`held` names the rows the log above draws), then the words
  * being spoken right now. `onGrow` runs after each change, before the paint,
  * so the log can keep the newest line in sight.
  */
@@ -45,14 +45,22 @@ export default function TalkLog({ held, onGrow }: { held: ReadonlySet<number>; o
     const said = useTalk(s => s.said);
     const next = useTalk(s => s.next);
     const looking = useTalk(s => s.looking);
+    const running = useTalk(s => s.phase !== 'idle');
+    const unsaved = turns.some(turn => turn.id === null);
     const waiting = turns.filter(turn => turn.id === null || !held.has(turn.id));
 
-    useLayoutEffect(onGrow, [onGrow, waiting.length, heard, said, next, looking]);
+    useLayoutEffect(onGrow, [onGrow, waiting.length, unsaved, heard, said, next, looking]);
 
     if (!waiting.length && !heard && !said && !next && looking === null) return null;
     return (
         <div data-talk-log="" className="space-y-4">
             {waiting.map(turn => (turn.role === 'user' ? <Mine key={turn.key} text={turn.text} /> : <Tutors key={turn.key} text={turn.text} />))}
+            {unsaved && (
+                <p role="status" className="flex items-center gap-2 text-help text-normal">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                    <span className="min-w-0 break-words">{running ? t("The last words are not saved yet. Trying again…") : t("The last words could not be saved. Copy them if you need them.")}</span>
+                </p>
+            )}
             {heard.trim() && <Mine open text={onePause(heard)} />}
             {looking !== null && (
                 <p className="flex items-center gap-2 text-sm text-secondary">
