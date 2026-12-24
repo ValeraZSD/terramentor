@@ -221,6 +221,48 @@ section('a reattached short course whose tree read fails asks for it again');
     globalThis.__saved = null;
 }
 
+section('a run met after a reload keeps what is written, while the model thinks and after it ends');
+{
+    // Two phases of two sections of two topics; the build stands at the second
+    // section of the first phase, its first topic being written.
+    let id = 0;
+    const rows = [];
+    const add = (parent_id, title) => { rows.push({ id: ++id, parent_id, title, is_note: 0 }); return id; };
+    for (const p of ['A', 'B']) {
+        const phase = add(null, p);
+        for (const s of ['1', '2']) {
+            const section = add(phase, p + s);
+            if (p === 'A') for (const x of ['a', 'b']) add(section, p + s + x);
+        }
+    }
+    globalThis.__nodes = async () => rows;
+    const front = { currentCategoryIndex: 0, currentElementIndex: 1, currentSubElementIndex: 0 };
+    const read = async (tag, over) => {
+        globalThis.__saved = { [tag]: { savedAt: PINNED, log: [] } };
+        globalThis.__status = async () => ({ generations: [{ runId: tag, name: 'Tides', projectId: 9, shape: 'phased', startedAt: PINNED, thinkingVersion: 0, ...front, ...over }] });
+        const c = await freshClient(tag);
+        await c.reattachCreationRuns();
+        const run = () => c.useCreationRuns.getState().runs[tag];
+        for (let i = 0; i < 400 && !run()?.tree.length; i++) await new Promise(r => setTimeout(r, 5));
+        const m = c.foldScene(null, run(), 0, 'return');
+        return { run: run(), done: m.done, states: c.phaseStands(m).map(p => p.state), at: c.stoppedLeaf(run().tree)?.title ?? null };
+    };
+    const live = await read('mid', { outcome: 'running', phase: 'finding_resources' });
+    const thinks = await read('thinks', { outcome: 'running', phase: 'thinking' });
+    check('a model that thinks between two topics un-writes none of them', live.done === 2 && thinks.done === 2, JSON.stringify([live.done, thinks.done]));
+    // The front topic is in the database: what is saved counts as written.
+    for (const outcome of ['error', 'cancelled']) {
+        const ended = await read(`ended-${outcome}`, { outcome, phase: outcome, error: outcome === 'error' ? 'It broke' : undefined });
+        check(`${outcome}: the topics in the database stay written`, ended.done === 4 && ended.run.status === outcome, JSON.stringify([ended.done, ended.run.status]));
+        const planning = await read(`plan-${outcome}`, { outcome, phase: outcome, currentCategoryIndex: 1, currentElementIndex: 1, currentSubElementIndex: null });
+        check(`${outcome}: the place it stopped in carries the mark`, planning.at === 'B2' && planning.states.join() === 'done,stopped', JSON.stringify([planning.at, planning.states]));
+    }
+    const resumes = await read('resumes', { outcome: 'running', phase: 'resuming', currentCategoryIndex: null, currentElementIndex: null, currentSubElementIndex: null });
+    check('a continued run that has not begun to write shows what it carries on from', resumes.done === 4, String(resumes.done));
+    globalThis.__nodes = null;
+    globalThis.__saved = null;
+}
+
 section("Start Studying is offered once the course's first lesson is written");
 {
     // The foot the screen draws for a run, given whether the topic the course's
@@ -380,6 +422,8 @@ if (!HEAD) {
     Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 });
     // The words stand at the bottom: whatever is measured starts at `top`.
     window.Element.prototype.getBoundingClientRect = () => ({ left: 0, top: globalThis.__top, right: 0, bottom: 0, width: 0, height: 0 });
+    /** How tall the block of words is. */
+    Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => globalThis.__block ?? 0 });
     window.Element.prototype.scrollIntoView = () => { };
     window.Element.prototype.animate = () => ({ finished: Promise.resolve() });
     window.HTMLCanvasElement.prototype.getContext = () => {
@@ -398,7 +442,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw() { g.__scene.draws++; }, landed: () => g.__scene.landed, dispose() { env.gl.getExtension().loseContext(); } }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw(moment) { g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -481,6 +525,18 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
 
+    globalThis.__slow = true;
+    await show({ status: 'complete', tree: course(4) });
+    await elapse(600);
+    check('a finished course whose picture is still being made reads as finished', has('4 topics written') && !!button('Go to Course'), dialog().textContent);
+    await show({ tree: course(2) });
+    await elapse(3000);
+    await patchRun({ tree: course(3) });
+    globalThis.__slow = false;
+    await elapse(40);
+    const stamps = scene.moment.tree[0].sections[0].topics.map(x => x.doneAt).filter(x => x !== null);
+    check('...and a topic written meanwhile is in the first picture, not seconds ahead of it', stamps.length === 3 && stamps.every(x => x <= scene.moment.t), JSON.stringify([stamps, scene.moment.t]));
+
     section('where no picture can be drawn, the phases stand as a list');
     await show({ tree: course(3) }, { webgl: false });
     check('no WebGL: the list, and the count of the run itself', !rows()?.classList.contains('sr-only') && !dialog().querySelector('canvas') && has('Topics: 3 of about 6'), dialog().textContent);
@@ -501,6 +557,9 @@ if (!HEAD) {
     check('graphics taken away once: drawn again', scene.made === 2 && !!dialog().querySelector('canvas'), `${scene.made} scene(s)`);
     await loseIt(); await elapse(40);
     check('...twice: the list', !dialog().querySelector('canvas') && !rows()?.classList.contains('sr-only'));
+    await show({ tree: course(3) }, { landed: 3 });
+    for (let i = 0; i < 3; i++) { await elapse(11_000); await loseIt(); await elapse(40); }
+    check('...but a picture that stood for a while is drawn again each time', scene.made === 4 && !!dialog().querySelector('canvas'), `${scene.made} scene(s)`);
 
     await show({ tree: course(3) }, { landed: 3 });
     const pictures = () => dialog().querySelectorAll('canvas').length;
@@ -513,12 +572,20 @@ if (!HEAD) {
     await elapse(100);
     check('...and has only the new one after', pictures() === 1 && scene.made === 2, `${pictures()} picture(s), ${scene.made} scene(s)`);
 
+    for (const tall of [80, 0, 80, 0]) {
+        globalThis.__block = tall;
+        await patchRun({ totalResources: tall });
+        await elapse(500);
+    }
+    check('a line that wraps now and then has the picture made again once, not each time', scene.made === 3, `${scene.made} scene(s)`);
+    globalThis.__block = 0;
+
     await patchRun({ name: 'Music theory' });
     const { seed } = scene;
     globalThis.__width = 1000;
     await act(async () => window.dispatchEvent(new window.Event('resize')));
     await elapse(500);
-    check('a course named meanwhile keeps its sea when the picture is made again', scene.made === 3 && scene.seed === seed, `${scene.made} scene(s), ${scene.seed}`);
+    check('a course named meanwhile keeps its sea when the picture is made again', scene.made === 4 && scene.seed === seed, `${scene.made} scene(s), ${scene.seed}`);
 
     globalThis.__slow = true;
     await show({ tree: course(3) }, { width: 900 });
@@ -536,8 +603,11 @@ if (!HEAD) {
     check('...and the scene that comes in over it is made once', scene.made === 1, `${scene.made} scene(s)`);
     await elapse(700);
     check('...and is let go once', covered === 1, String(covered));
-    doc.documentElement.setAttribute('data-motion', 'reduce');
     await show({ tree: course(3) }, { landed: 2 });
+    doc.documentElement.setAttribute('data-motion', 'reduce');
+    await patchRun({ summary: 'A course' });
+    await elapse(500);
+    check('motion turned off while the screen is open: the picture is made again, still', scene.made === 2, `${scene.made} scene(s)`);
     await elapse(4000);
     let before = scene.draws;
     await elapse(200);

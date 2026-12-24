@@ -141,8 +141,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     const openedAt = useRef(performance.now());
     const memory = useRef<SceneMemory | null>(null);
     const folded = useRef<CreationRun | null>(null);
+    const [frame, setFrame] = useState<SceneFrame>({ landed: 0, said: false, begun: false, covers: false });
     if (folded.current !== run) {
-        const seconds = Math.max(0, (performance.now() - openedAt.current) / 1000);
+        // Second 0 is the first picture: what comes while it is being made is there with it.
+        const seconds = frame.begun ? Math.max(0, (performance.now() - openedAt.current) / 1000) : 0;
         memory.current = foldScene(memory.current, run, seconds, memory.current?.open ?? openingOf(run, Date.now()));
         folded.current = run;
     }
@@ -158,13 +160,13 @@ function RunScreen({ run }: { run: CreationRun }) {
     const tight = height > 0 && height < 700;
     // A long failure needs more room than the block keeps: the sea gives it in
     // steps, so a word more or less changes nothing.
-    const [extra, setExtra] = useState(0);
+    const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
-    const envKey = [sized, phone, tight, beside, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], em, i18n.language].join('|');
+    const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
+    const envKey = [shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = drawable && !narrow && noRoom !== envKey;
-    const [frame, setFrame] = useState<SceneFrame>({ landed: 0, said: false, begun: false, covers: false });
     const listed = useRef(false);
     useEffect(() => {
         if (pictured) return;
@@ -172,8 +174,10 @@ function RunScreen({ run }: { run: CreationRun }) {
         listed.current = true;
         setFrame({ landed: m.done, said: m.end === 'complete', begun: true, covers: true });
     }, [pictured, m.done, m.end]);
-    const landed = pictured ? frame.landed : m.done;
-    const said = pictured ? frame.said : m.end === 'complete';
+    // Until the first picture is drawn the words say what the run says.
+    const drawn = pictured && frame.begun;
+    const landed = drawn ? frame.landed : m.done;
+    const said = drawn ? frame.said : m.end === 'complete';
     /** Written to the end, and the last topics still on their way to their places. */
     const landing = run.status === 'complete' && !said;
 
@@ -254,7 +258,11 @@ function RunScreen({ run }: { run: CreationRun }) {
         const el = words.current;
         if (!el) return;
         const keeps = parseFloat(getComputedStyle(el).minHeight) || 0;
-        setExtra(Math.max(0, Math.ceil((el.offsetHeight - keeps - 16) / 48)));
+        const needs = Math.max(0, Math.ceil((el.offsetHeight - keeps - 16) / 48));
+        // Room once given stays while the run stands where it does: a line that
+        // wraps now and then would have the sea made again each time.
+        const now = [shape, run.status].join('|');
+        setExtra(was => was.for !== now || needs > was.extra ? { extra: needs, for: now } : was);
     });
 
     const accentRgb = useMemo(() => {
@@ -420,10 +428,10 @@ function RunScreen({ run }: { run: CreationRun }) {
                     </div>
                 </div>
 
-                <div className={cx('flex min-h-0 flex-1', beside ? 'items-center gap-4' : 'flex-col')}>
+                <div className={cx('flex min-h-0 flex-1', beside ? 'gap-4' : 'flex-col', (beside || !pictured) && 'overflow-y-auto')}>
                     <Phases stands={stands} words={phrases} shown={!pictured} />
 
-                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'ms-auto w-[44%]' : 'mt-auto')}>
+                    <div className={cx('flex shrink-0 justify-center px-1', beside ? 'my-auto ms-auto w-[44%]' : 'mt-auto')}>
                         <div ref={words} className={cx('flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
@@ -550,7 +558,7 @@ function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => I
         <ol
             aria-label={t("Phases")}
             className={shown
-                ? 'list-scroll mx-auto mb-3 mt-2 min-h-0 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
+                ? 'list-scroll mx-auto mb-3 mt-2 min-h-24 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
                 : 'sr-only'}
         >
             {stands.map(p => (

@@ -6,8 +6,9 @@
  * The scene is made for one size, one theme and one text size. When any of them
  * changes it is made again where it stands, without arriving a second time, and
  * comes in through the picture it replaces. A
- * browser that takes the graphics away gets one new try; after that, and where
- * there is no WebGL, `onNone` asks the screen for its plain list.
+ * browser that takes the graphics away gets one new try, and another each time a
+ * picture has stood for a while (a phone takes them from every app it puts
+ * aside); after that, and where there is no WebGL, `onNone` asks the screen for its plain list.
  */
 import { type RefObject, useEffect, useRef, useState } from 'react';
 import { cx } from '../ui/vocabulary';
@@ -24,6 +25,8 @@ const MISFIT = 0.15;
 const WAIT_MS = 6000;
 /** After this long without a change a still picture is not drawn again. */
 const REST_MS = 1500;
+/** A picture that stood this long before the browser took it earns a new try. */
+const STOOD_MS = 10_000;
 
 type Ready = { canvas: HTMLCanvasElement; gl: WebGLRenderingContext };
 interface Drawn { canvas: HTMLCanvasElement; scene: Islands }
@@ -182,8 +185,10 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             let told = '';
             /** Everything the run reported is in the picture. */
             let settled = false;
+            const from = performance.now();
             const draw = (now: number) => {
                 frame = requestAnimationFrame(draw);
+                if (lost.current && now - from > STOOD_MS) lost.current = 0;
                 const m = memory.current;
                 if (!m || !scene) return;
                 if (m !== shown) { shown = m; changedAt = now; settled = false; }
