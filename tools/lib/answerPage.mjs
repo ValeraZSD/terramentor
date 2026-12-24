@@ -64,11 +64,11 @@ const bundle = (await esbuild.build({
             import FlashcardEditor from './src/components/FlashcardEditor';
             import ResourceList from './src/components/ResourceList';
             ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
-            ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
+            ${has('offline/answerSender.ts') ? "import { giveAnswer, onAnswerSettled } from './src/offline/answerSender';" : 'const giveAnswer = async () => { }, onAnswerSettled = () => { };'}
             ${has('offline/checks.ts') ? "import * as checks from './src/offline/checks';" : 'const checks = { };'}
             import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, checks, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, onAnswerSettled, setDeviceReplies, reach, checks, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',

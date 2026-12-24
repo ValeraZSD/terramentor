@@ -93,16 +93,26 @@ export function onCoursesChange(fn: () => void): () => void {
     return () => { watchers.delete(fn); };
 }
 
+const written = () => { try { return window.localStorage.getItem(LIST); } catch { return null; } };
+/** It holds until localStorage says another. */
+function take(next: readonly HeldCourse[]): void {
+    listText = written();
+    list = next;
+    mirrorNames();
+    for (const w of watchers) w();
+}
+/** Read the list, to the other tabs: localStorage has no room for it, and so no word of it for them. */
+const tabs = typeof window !== 'undefined' && 'BroadcastChannel' in window ? new BroadcastChannel('terramentor-courses') : null;
+
 /** The list as the disk has it, for every tab to see. A page with no room to write it down still knows it. */
 function mirror(next: readonly HeldCourse[]): void {
+    const before = written();
     try {
         if (next.length) window.localStorage.setItem(LIST, JSON.stringify(next));
         else window.localStorage.removeItem(LIST);
     } catch { /* the next page asks the disk */ }
-    try { listText = window.localStorage.getItem(LIST); } catch { /* nor can it be read */ }
-    list = next;
-    mirrorNames();
-    for (const w of watchers) w();
+    take(next);
+    if (listText === before) tabs?.postMessage('');
 }
 
 /** The library as the computer last told this page, and when: another tab may have heard of it since. */
@@ -166,15 +176,25 @@ function coursesNamed(s: Stores): IDBRequest<HeldCourse[]> {
     return held;
 }
 
-/** Change what is kept: texts and list in one write, all of it or nothing. */
-async function change(act: (s: Stores) => void): Promise<void> {
-    if (!disk) return;
+/**
+ * One tab at a time writes what is kept, and its mirror with it. Held for the
+ * write alone: a course can be taken off while another is on its way, which may
+ * be long about its turn (`alone`). Nothing in here asks for that turn.
+ */
+const writing = <T>(work: () => Promise<T>): Promise<T> =>
+    (navigator.locks ? navigator.locks.request('terramentor-courses-write', work) as Promise<T> : work());
+
+/** Change what is kept: texts and list in one write, all of it or nothing. With `kept`, only while that course still is: false when it is not. */
+const change = (act: (s: Stores) => void, kept?: string): Promise<boolean> => writing(async () => {
+    if (!disk) return false;
+    if (kept !== undefined && await disk('readonly', ['courses'], s => s('courses').getKey(kept)) === undefined) return false;
     mirror(await disk('readwrite', ['copies', 'courses', 'state'], (s) => {
         act(s);
         writeWord(s);
         return coursesNamed(s);
     }));
-}
+    return true;
+});
 
 /** A device that keeps no course opens no database. */
 const anyHere = async () => heldCourses().length > 0 || ('caches' in window && await caches.has(FILES));
@@ -184,28 +204,30 @@ let mended = false;
 async function mend(): Promise<void> {
     if (mended) return;
     if (disk && await anyHere()) {
-        let row: IDBRequest<unknown> | undefined, all: IDBRequest<unknown> | undefined;
-        const found = await disk('readonly', ['courses', 'state'], (s) => {
-            row = s('state').get(SHUT_ROW);
-            all = s('state').get(NAMES_ROW);
-            return s('courses').getAll() as IDBRequest<HeldCourse[]>;
+        await writing(async () => {
+            let row: IDBRequest<unknown> | undefined, all: IDBRequest<unknown> | undefined;
+            const found = await disk('readonly', ['courses', 'state'], (s) => {
+                row = s('state').get(SHUT_ROW);
+                all = s('state').get(NAMES_ROW);
+                return s('courses').getAll() as IDBRequest<HeldCourse[]>;
+            });
+            const kept = row?.result as Word | undefined;
+            if (kept && kept.n > word().n) say(kept.is, kept.n);
+            const { is } = word();
+            // The computer has said since who is signed in.
+            const now = leaving ? 'gone' : is === 'gone' ? is : told ?? is;
+            if (now !== is) say(now);
+            library ??= (all?.result as Library | undefined) ?? null;
+            mirror(found);
         });
-        const kept = row?.result as Word | undefined;
-        if (kept && kept.n > word().n) say(kept.is, kept.n);
-        const { is } = word();
-        // The computer has said since who is signed in.
-        const now = leaving ? 'gone' : is === 'gone' ? is : told ?? is;
-        if (now !== is) say(now);
-        library ??= (all?.result as Library | undefined) ?? null;
-        mirror(found);
         // A first download that was cut short: what is there of its files says that a course is here (src/sw-template.js).
-        if (!found.length) await caches.delete(FILES);
+        await clearFiles();
     }
     mended = true;
     if (word().is === 'gone') await empty();
 }
 
-/** One tab at a time changes what is kept, where the browser can arrange that. `signal`: no longer wait for the turn. */
+/** One tab at a time asks the computer for courses, where the browser can arrange that, and only then do their files go. `signal`: no longer wait for the turn. */
 function alone<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     const mine = async () => { await mend(); return work(); };
     return navigator.locks ? navigator.locks.request('terramentor-courses', signal ? { signal } : {}, mine) as Promise<T> : mine();
@@ -247,6 +269,11 @@ export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().
 
 // ---- the app and the engine's files -----------------------------------------------
 
+/** The files are for the courses that are here. In one's turn, or they would go from under a download. */
+async function clearFiles(): Promise<void> {
+    if (!heldCourses().length) await caches.delete(FILES);
+}
+
 /** How a screen follows a download: called once it is this one's turn, and then with how much is here, 0 to 1. */
 export interface Following { signal?: AbortSignal; onShare?: (share: number) => void }
 
@@ -255,6 +282,18 @@ const FILES_SHARE = 0.5;
 
 /** Can this browser keep a course at all? Over plain http it has no service worker, so the app itself would not open. */
 export const canKeep = (): boolean => !!disk && !!engineFiles() && 'caches' in window && 'serviceWorker' in navigator && window.isSecureContext;
+
+/** How long the computer may be silent about one of them, which would hold up every tab. */
+const FILE_MS = 120_000;
+/** Ends with `signal`, or after `ms`. (`AbortSignal.any` is younger than some phones.) */
+function within(ms: number, signal?: AbortSignal): AbortSignal {
+    const ends = new AbortController();
+    for (const s of [AbortSignal.timeout(ms), signal]) {
+        if (s?.aborted) ends.abort(s.reason);
+        s?.addEventListener('abort', () => ends.abort(s.reason), { once: true });
+    }
+    return ends.signal;
+}
 
 /** Returns the share of the download that this was: none when they were here. */
 async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
@@ -265,7 +304,7 @@ async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
     for (const url of files) if (!await cache.match(url, { ignoreVary: true })) missing.push(url);
     let here = 0;
     for (const url of missing) {
-        const res = await fetch(url, { signal });
+        const res = await fetch(url, { signal: within(FILE_MS, signal) });
         if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${url} is not there`);
         await cache.put(url, res);
         onShare?.(FILES_SHARE * ++here / (missing.length + 1));
@@ -284,7 +323,10 @@ const unwritten = new Map<string, Entry>();
 let stampRead: string | null | undefined;
 
 function stamp(): void {
-    try { window.localStorage.setItem(STAMP, `${Date.now()}.${Math.random()}`); } catch { /* the other tabs read it when they start */ }
+    try { window.localStorage.setItem(STAMP, `${Date.now()}.${Math.random()}`); } catch {
+        // No room to say so. Without a mark each tab reads it every time.
+        try { window.localStorage.removeItem(STAMP); } catch { /* nor is there one to read */ }
+    }
     // Another tab may have written just before, and its mark is the one that is gone now.
     stampRead = undefined;
 }
@@ -293,7 +335,7 @@ async function readJournal(): Promise<void> {
     if (!disk) return;
     let now: string | null | undefined;
     try { now = window.localStorage.getItem(STAMP); } catch { /* read it each time */ }
-    if (now !== undefined && now === stampRead) return;
+    if (now && now === stampRead) return;
     const found = await disk('readonly', ['journal'], s => s('journal').getAll() as IDBRequest<Entry[]>);
     journal.clear();
     for (const e of [...found, ...unwritten.values()]) journal.set(e.id, e);
@@ -324,9 +366,11 @@ async function remember(answer: WaitingAnswer): Promise<void> {
     stamp();
 }
 
-/** The copy of this course has these answers in it. */
-async function hasThem(uuid: string, ids: readonly string[]): Promise<void> {
-    const changed = ids.flatMap(id => journal.get(id) ?? []).filter(e => e.lacking.includes(uuid)).map(e => ({ ...e, lacking: e.lacking.filter(u => u !== uuid) }));
+/** The copy of this course has these answers in it. Without `ids`: there is no copy of it any more. */
+const hasThem = (uuid: string, ids?: readonly string[]): Promise<void> => writing(async () => {
+    // As another course's copy, or another tab, has left them.
+    await readJournal();
+    const changed = (ids ?? [...journal.keys()]).flatMap(id => journal.get(id) ?? []).filter(e => e.lacking.includes(uuid)).map(e => ({ ...e, lacking: e.lacking.filter(u => u !== uuid) }));
     if (!changed.length || !disk) return;
     await disk('readwrite', ['journal'], (s) => {
         let last: IDBRequest = s('journal').count();
@@ -335,7 +379,7 @@ async function hasThem(uuid: string, ids: readonly string[]): Promise<void> {
     });
     for (const e of changed) if (e.lacking.length) journal.set(e.id, e); else journal.delete(e.id);
     stamp();
-}
+});
 
 // ---- fetching ---------------------------------------------------------------------
 
@@ -359,14 +403,16 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
         if (had && had.uuid !== course.uuid) throw new Gone();
         text = got.text;
     }
-    await change((s) => {
+    if (!await change((s) => {
         for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) { s('copies').delete(uuid); s('courses').delete(uuid); }
         if (text !== null) s('copies').put({ uuid: course.uuid, text } satisfies Copy);
         s('courses').put(course);
-    });
+    }, had?.uuid)) throw new TakenOff();
     await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
     return course;
 }
+/** While the computer was asked about it, this course was taken off the device. */
+class TakenOff extends Error { }
 class Gone extends Error { }
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
@@ -388,7 +434,7 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             try {
                 course = await fetchCourse(id, course);
             } catch {
-                await change(s => s('courses').put({ ...course, at: 0 }));
+                if (!await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
             }
             // Stopped while the last of it was being written down.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
@@ -397,21 +443,27 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             void navigator.storage?.persist?.().catch(() => false);
             return course;
         } catch (e) {
-            if (!heldCourses().length) await caches.delete(FILES).catch(() => false);
+            await clearFiles().catch(() => { /* the next page does it */ });
             throw full(e) ? new NotKeptError('room') : e;
         }
     }, signal);
 }
 
-async function drop(uuids: readonly string[]): Promise<void> {
+async function takeOff(uuids: readonly string[]): Promise<void> {
     await change((s) => { for (const uuid of uuids) { s('copies').delete(uuid); s('courses').delete(uuid); } });
-    await readJournal();
-    for (const uuid of uuids) await hasThem(uuid, [...journal.keys()]);
-    if (!heldCourses().length) await caches.delete(FILES);
+    for (const uuid of uuids) await hasThem(uuid);
+}
+async function drop(uuids: readonly string[]): Promise<void> {
+    await takeOff(uuids);
+    await clearFiles();
 }
 
-/** Take a course off this device. The answers that wait to be sent are not part of it. */
-export const removeCourse = (uuid: string): Promise<void> => alone(() => drop([uuid]));
+/** Take a course off this device, at once: whoever has the turn may be long about it. The answers that wait to be sent are not part of it. */
+export async function removeCourse(uuid: string): Promise<void> {
+    await listKnown();
+    await takeOff([uuid]);
+    if (!heldCourses().length) void alone(clearFiles).catch((e) => { console.error('[courses] the files of the last one are still here:', e); });
+}
 
 /** The courses go, and the word is again what the computer says. */
 async function empty(): Promise<void> {
@@ -437,6 +489,7 @@ export function refreshCourses(): Promise<void> {
         if (coursesOpen() && !serverDown()) await keepFiles().catch((e) => { console.error('[courses] not all their files are here:', e); });
         for (const course of heldCourses()) {
             if (serverDown() || !coursesOpen()) return;
+            if (!heldCourses().some(c => c.uuid === course.uuid)) continue;
             try {
                 await fetchCourse(course.id, course);
             } catch (e) {
@@ -464,6 +517,9 @@ async function dropLost(): Promise<void> {
 
 if (typeof window !== 'undefined') {
     window.addEventListener('storage', (e) => { if (e.key === LIST || e.key === null) for (const w of watchers) w(); });
+    // In `writing`: what another tab writes meanwhile comes after this, or is in it.
+    if (tabs) tabs.onmessage = () => void writing(async () => { if (disk) take(await disk('readonly', ['courses'], s => s('courses').getAll() as IDBRequest<HeldCourse[]>)); })
+        .catch((e) => { console.error('[courses] the list of another tab could not be read:', e); });
     setJournal(answer => (heldCourses().length || !mended ? remember(answer) : null));
     setSignedOutHandler(() => closeCourses(true));
     const lookSoon = () => { if (heldCourses().length && !serverDown()) void sendWaiting().then(refreshCourses); };

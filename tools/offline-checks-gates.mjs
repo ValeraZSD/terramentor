@@ -255,11 +255,51 @@ for (const [what, here, there, shows, hides] of [
     c.p.net.mode = 'gone';
     await c.submit();
     check('fixture: ...under the same name, and judged here now', c.p.kept().some(k => k.id === name && k.refused === undefined) && /Mastery check passed/.test(c.text()), `${JSON.stringify(c.p.kept().map(k => [k.id === name, k.refused]))} :: ${c.text().slice(0, 200)}`);
+    c.p.g.setDeviceReplies((url, init, network) => (/\/api\/feed\?/.test(url) && c.p.net.mode === 'gone' ? Promise.resolve(new Response(JSON.stringify({ items: [ENDCARD], header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} }), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } })) : network()));
+    await c.p.goAway();
+    await c.p.g.act(async () => { await c.p.g.useStore.getState().loadFeed({ kind: 'node', id: 3 }); });
+    await c.p.wait();
+    check('...a feed opened now has the topic\'s card done', c.p.g.useStore.getState().feedCards.some(x => x.key === 'checkpoint-3') && c.done(), JSON.stringify([c.p.g.useStore.getState().feedCards.map(x => x.key), c.p.g.useStore.getState().feedDone]));
     await c.p.comeBack(700);
     check('a check refused once and taken later: the computer\'s word is shown', /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
 const TO_PROVE = 'The mastery check is optional: a short test that shows if you know this topic.';
+{
+    // The computer says that it is not passed, and is gone again before the course here is a newer one.
+    const c = await judgedHere(HERE, says(THERE_NOT));
+    c.p.g.setDeviceReplies((url, init, network) => {
+        if (c.p.net.mode !== 'gone' || new URL(url, 'http://localhost/').pathname !== FACTS) return network();
+        return Promise.resolve(new Response(JSON.stringify({ nodeStatus: 'completed', eligible: true }), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } }));
+    });
+    await c.p.click(c.p.buttons(c.body, 'Continue')[0]);
+    // Each look at the clock finds it a little later.
+    let now = Date.now();
+    c.p.w.Date.now = () => ++now;
+    await c.p.comeBack(700);
+    check('fixture: sent, and not passed there', c.p.kept().length === 0 && c.said().some(m => /is not passed after all/.test(m)) && !c.done(), c.said().join(' | '));
+    await c.p.goAway();
+    const card = c.p.mount(c.p.h(function End() {
+        return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
+    }));
+    await c.p.wait(300);
+    const line = card.host.querySelector('[data-topic-end]')?.textContent;
+    check('...and gone again: the card goes by what the computer said, not by this device', line === 'You can finish this topic once your computer can be reached.', line);
+    c.p.close();
+}
+{
+    // Its first send is never answered, and the second is at once.
+    let calls = 0;
+    const settled = [];
+    const p = page({ routes: { [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))), [CHECK]: () => (++calls === 1 ? new Promise(() => { }) : json(HERE)) } });
+    p.g.onAnswerSettled(({ answer, outcome }) => settled.push([answer.kind, outcome]));
+    const c = await openCheck(p);
+    await c.submit();
+    for (let i = 0; i < 20 && !/Mastery check passed/.test(c.text()); i++) await p.wait(300);
+    check('the first send hangs and the second is answered: its result is shown', calls === 2 && /Mastery check passed/.test(c.text()), `${calls} calls :: ${c.text().slice(0, 200)}`);
+    check('...and nothing of it waits here any more', p.kept().length === 0 && JSON.stringify(settled) === '[["check","recorded"]]', `${p.kept().length} kept, ${JSON.stringify(settled)}`);
+    p.close();
+}
 for (const [what, there, says_, done, facts, ends] of [
     ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
     ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
