@@ -1466,6 +1466,34 @@ scenario('another tab sends an answer that is on its first way from this one, an
 
 for (const [title, query, how] of [
     ['its own send fails', '', { status: 500 }],
+    ['its own send is slow, and the screen has gone on', 'hurry', 'pass'],
+]) scenario(`another tab saves an answer that is on its first way from this one: ${title}`, async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g, query), await c.open(g)];
+    const a = feed();
+    c.expect(a);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === a.id).map((s) => s.outcome);
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === a.id && !tries++ ? (how === 'pass' ? { hold: ended } : { ...how, after: ended }) : 'pass');
+    const given = mine.run(async (answer) => {
+        const { saved } = await t.giveAnswer(answer);
+        return { saved, told: t.settled.length };
+    }, a.answer);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab has it saved', a.held() === 1 && same(await told(other), ['recorded']), [a.held(), await told(other)]);
+    if (how !== 'pass') end();
+    c.check('the screen first gets its reply: the answer waits', same(await given, { saved: false, told: 0 }), await given);
+    c.check('…and then hears that it is saved', await until(async () => (await told(mine)).length === 1, 5_000) && same(await told(mine), ['recorded']), await told(mine));
+    end();
+    await mine.run(() => t.sendWaiting());
+    c.check('…once, and nothing waits', same(await told(mine), ['recorded']) && (await mine.run(inPage.all)).length === 0, [await told(mine), await mine.run(inPage.all)]);
+});
+
+for (const [title, query, how] of [
+    ['its own send fails', '', { status: 500 }],
     ['its own send is lost, and the screen has gone on', 'hurry', { status: 502, type: 'text/html', body: '<h1>Bad gateway</h1>' }],
     ['its own send of what waited fails', 'locks=none', { status: 500 }],
     ['its own send of what waited meets a server that wants none now', 'locks=none', { status: 429 }],

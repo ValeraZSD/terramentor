@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, heardSaved, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -127,7 +127,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (!isHeld(answer.id) && !isFirstSend(answer.id)) return;
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     // Before it is off the disk: a tab that no longer finds it there has to know why.
-    else if (!watched) { noteSaved(answer.id); ping(answer.id); }
+    else if (!watched) { noteSaved(answer); ping(answer.id); }
     if (sent.outcome === 'recorded' || watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedKey: keyOf(sent.error), refusedAt: Date.now() });
     tell({ answer, watched, ...sent });
@@ -149,6 +149,15 @@ function hearMeanwhile(id: string): boolean {
     askedAgain.add(id);
     tell({ answer, outcome: 'refused', watched: false, error: Object.assign(new Error(answer.refused), { data: { messageKey: answer.refusedKey } }) });
     return true;
+}
+
+/** The same for one that another tab has brought to the server. */
+function hearSaved(id: string): void {
+    const answer = heardSaved(id);
+    if (!answer) return;
+    noteSaved(answer);
+    void forgetAnswer(id);
+    tell({ answer, outcome: 'recorded', watched: false });
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
@@ -206,7 +215,8 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     if (sent?.outcome === 'refused') throw sent.error;
     onFirstSend(answer.id, false);
     const waiting = await waits();
-    // Once the screen has this, or it would hear of a refusal before it knows that the answer waits.
+    // Once the screen has this, or it would hear what became of the answer before it knows that it waits.
+    setTimeout(() => hearSaved(answer.id));
     void whole.then(() => setTimeout(() => hearMeanwhile(answer.id)));
     return waiting;
 }

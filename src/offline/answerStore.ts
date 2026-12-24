@@ -89,12 +89,11 @@ export function noteGiven({ kind, subject }: WaitingAnswer): void {
 }
 /**
  * The server has it, and a screen may have said that it waits. To be said
- * before it is forgotten: that is when the screens look. One taken back while
- * it was on its way was never saved, as far as the learner knows.
+ * before it is forgotten: that is when the screens look. Not of one taken back
+ * while it was on its way: that was never saved, as far as the learner knows.
  */
-export function noteSaved(id: string): void {
-    const answer = held.get(id);
-    if (!answer || (answer.kind !== 'feed' && answer.kind !== 'rating')) return;
+export function noteSaved(answer: WaitingAnswer): void {
+    if (answer.kind !== 'feed' && answer.kind !== 'rating') return;
     savedLate.set(answer.subject, { ...answer, latest: true });
     late = [...savedLate.values()];
 }
@@ -223,6 +222,7 @@ function drop(id: string): void {
     loose.delete(id);
     onlyHere.delete(id);
     fresh.delete(id);
+    savedMeanwhile.delete(id);
     if (held.delete(id)) publish();
 }
 
@@ -246,6 +246,11 @@ async function putLeft(ids: string[]): Promise<void> {
         onStorage(id);
     }
 }
+
+/** Saved by another tab while on their first send from here, which may bring a word of its own. */
+const savedMeanwhile = new Map<string, WaitingAnswer>();
+/** Such a one, once its first send is over; not one taken back since. */
+export const heardSaved = (id: string): WaitingAnswer | undefined => savedMeanwhile.get(id);
 
 const saves = new Set<(answer: WaitingAnswer) => void>();
 /** Told of an answer that waited on this page too and that another tab has brought to the server. */
@@ -508,8 +513,9 @@ if (typeof window !== 'undefined') {
         if (e.key === null) { mendCleared(); writeAllDown(); }
         else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
         const saved = held.get(e.key === PING ? e.newValue?.split(' ')[1] ?? '' : '');
-        if (saved && !fresh.has(saved.id)) {
-            noteSaved(saved.id);
+        if (saved && fresh.has(saved.id)) savedMeanwhile.set(saved.id, saved);
+        else if (saved) {
+            noteSaved(saved);
             // That tab takes it out of the storages.
             drop(saved.id);
             for (const l of saves) l(saved);
