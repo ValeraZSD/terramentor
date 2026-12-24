@@ -16,6 +16,7 @@ import { createRequire } from 'node:module';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -84,6 +85,8 @@ const bundle = (await esbuild.build({
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
+/** Compiled once for all of them: that takes ten times as long as running it. */
+const app = new Script(bundle, { filename: 'app.js' });
 
 export const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 export const gone = () => { throw new TypeError('Failed to fetch'); };
@@ -146,7 +149,7 @@ export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {
         if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
-    w.eval(bundle);
+    app.runInContext(d.getInternalVMContext());
     const g = w.__gate;
     const h = g.React.createElement;
     const wait = (ms = 120) => g.act(() => new Promise(r => w.setTimeout(r, ms)));
