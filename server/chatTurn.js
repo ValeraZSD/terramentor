@@ -637,8 +637,9 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         // The stored text and its lookup rows, measured in that same text.
         const stored = (placedText) => {
-            const resolved = resolveCitations(placedText.text, ragSources, ragItems.map(i => i.content));
-            const content = stripSendStamp(resolved.text);
+            // The stamp goes first: a mark is placed by the stored words before it.
+            const resolved = resolveCitations(stripSendStamp(placedText.text), ragSources, ragItems.map(i => i.content));
+            const content = resolved.text;
             const citations = citationsFor(resolved.marks, ragItems);
             const calls = placedText.placed.length || placedText.text !== fullResponse
                 ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))

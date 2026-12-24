@@ -52,6 +52,41 @@ function placeOf(text: string, end: number): { at: number; own?: boolean } {
     return { at };
 }
 
+/** Where each copy of `near` outside a block ends in `text`, counted as the server counts them (`countCopies`). */
+function copiesOf(text: string, near: string, blocks = spansOf(text)): number[] {
+    const out: number[] = [];
+    for (let at = text.indexOf(near); at >= 0; at = text.indexOf(near, at + 1)) {
+        const end = at + near.length;
+        if (!blocks.some(([from, to]) => end > from && end < to)) out.push(end);
+    }
+    return out;
+}
+
+const pieces = new WeakMap<Citation[], Map<string, Citation[]>>();
+
+/**
+ * The citations for `piece` of a text that is drawn in pieces, `before` being
+ * the pieces above it: each keeps its place in the list, one whose sentence
+ * stands above has no words to be found by, and one that counts copies counts
+ * them from here. The same list for the same piece, so nothing is drawn twice.
+ */
+export function pieceCitations(citations: Citation[] | null | undefined, before: string, piece: string): Citation[] | null | undefined {
+    if (!citations?.length || !before) return citations;
+    let known = pieces.get(citations);
+    if (!known) pieces.set(citations, known = new Map());
+    const key = `${before.length}:${piece.length}`;
+    let list = known.get(key);
+    if (!list) {
+        list = citations.map(c => {
+            if (!c.near || c.nth === -1) return c;
+            const nth = (c.nth ?? 0) - copiesOf(before, c.near).length;
+            return nth < 0 ? { ...c, near: '' } : nth === (c.nth ?? 0) ? c : { ...c, nth };
+        });
+        known.set(key, list);
+    }
+    return list;
+}
+
 /**
  * `text` with one private character after each cited sentence it holds. A
  * citation whose words are not in this text (a turn is drawn in pieces, a
@@ -61,30 +96,17 @@ function placeOf(text: string, end: number): { at: number; own?: boolean } {
 export function placeCiteMarks(text: string, citations: readonly Citation[] | null | undefined): string {
     const clean = text.replace(MARK, '');
     if (!citations?.length) return clean;
-    const skip = spansOf(clean);
-    const skipped = (at: number) => skip.some(([from, to]) => at > from && at < to);
-    const find = (near: string, from: number) => {
-        for (let at = clean.indexOf(near, Math.max(0, from)); at >= 0; at = clean.indexOf(near, at + 1)) {
-            if (!skipped(at + near.length)) return at + near.length;
-        }
-        return -1;
-    };
+    const blocks = spansOf(clean);
     const placed: { at: number; own?: boolean; i: number }[] = [];
-    let last = 0;
-    let before: { near: string; entries: Set<number> } | null = null;
     citations.slice(0, MOST).forEach((c, i) => {
         if (!c.near) return;
-        // Two sources of one sentence have the same words before them; the
-        // same words and the same source again are the next such sentence.
-        const same = before?.near === c.near;
-        const again = same && before!.entries.has(c.entry);
-        let end = find(c.near, again ? last - c.near.length + 1 : last - c.near.length);
-        if (end < 0 && !again) end = find(c.near, 0);
-        if (end < 0) return;
-        if (same && !again) before!.entries.add(c.entry);
-        else before = { near: c.near, entries: new Set([c.entry]) };
-        last = end;
-        placed.push({ ...placeOf(clean, end), i });
+        const end = copiesOf(clean, c.near, blocks)[c.nth ?? 0];
+        if (end === undefined) return;
+        const spot = placeOf(clean, end);
+        // Two passages of one source under one sentence are one number, opening words that were found.
+        const twin = placed.find(p => p.at === spot.at && citations[p.i].entry === c.entry);
+        if (!twin) placed.push({ ...spot, i });
+        else if (c.text && !citations[twin.i].text) twin.i = i;
     });
     placed.sort((a, b) => a.at - b.at || a.i - b.i);
     let out = '';
@@ -106,7 +128,7 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
  * line ("Wrong: ..."), so a side is also looked through without it.
  */
 export function sideCitations(side: string, citations: readonly Citation[]): Citation[] {
-    return citations.map(c => (side.includes(c.near) ? c : { ...c, near: c.near.replace(/^[^:\n]{1,40}:\s+/, '') }));
+    return citations.map(c => (c.nth !== -1 ? { ...c, near: '' } : { ...c, nth: 0, near: side.includes(c.near) ? c.near : c.near.replace(/^[^:\n]{1,40}:\s+/, '') }));
 }
 
 interface HastNode {

@@ -121,6 +121,15 @@ export default function SourceList({ sources, citations, onOpenCite }: {
                     }
                     // The site after the label, unless the label already names it (planLink's rule).
                     const host = plan.shows.replace(/^www\./, '');
+                    // Words that were not found: the sentence to check first, as its number shows it.
+                    if (cite?.c.url && !cite.c.text && onOpenCite) {
+                        return (
+                            <Chip key={i} shrink icon={icon} title={plan.href} className="max-w-full" onClick={() => onOpenCite(cite.at)}>
+                                <span className="truncate">{s.label}</span>
+                                {host && <span className={QUIET}>{host}</span>}
+                            </Chip>
+                        );
+                    }
                     return (
                         <ChipLink key={i} shrink href={cite?.c.text && cite.c.url ? atWords(plan.href, cite.c.text) : plan.href} target="_blank" rel="noopener noreferrer"
                             icon={icon} title={plan.href} className="max-w-full">

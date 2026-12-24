@@ -40,14 +40,17 @@ import { findQuote } from './citedPassages.js';
  * quotation mark is a marker too, where there are sources and it is not in code
  * (`isCodeNotMarker`: `m = [[1 "a"]]` is data); a bare `[[1]]` is left alone.
  */
-export const CITATION_MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /(?<!\s)\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
 const QUOTE_OPENS = /["“„«「]/;
 /** Is there anything marker-shaped in the text at all? */
 const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))/i;
 
-/** Fenced blocks and inline code of a text, as [from, to]. */
+/**
+ * Fenced blocks (in a quotation too), inline code and indented blocks of a text,
+ * as [from, to]. Indented text under a list item is the item's, not code.
+ */
 function codeSpans(text) {
-    return [...text.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g)]
+    return [...text.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|(?:^|\n)[ \t]*>[ \t>]*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\3)[ \t]*>[^\n]*)*(?:\n[ \t>]*\3)?|(?= {4}|\t)(?<=^|(?:^|\n)(?![-*+][ \t]|\d+[.)][ \t])\S[^\n]*\n(?:[ \t]*\n)+)(?: {4}|\t)[^\n]*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[^\n]*)*/g)]
         .map(m => [m.index, m.index + m[0].length]);
 }
 
@@ -115,7 +118,11 @@ function quoteIn(body) {
 const NEAR_CHARS = 60;
 const NEAR_LEAST = 12;
 function nearOf(before) {
-    const tail = before.trimEnd().slice(-NEAR_CHARS);
+    // A photo's marker is written anew when it is placed, so the words stop at it.
+    let words = before.trimEnd();
+    for (let at; words.endsWith(']]') && (at = words.lastIndexOf('[[')) >= 0 && words.startsWith('[[photo:', at);) words = words.slice(0, at).trimEnd();
+    const photo = words.lastIndexOf('[[photo:'), shut = photo < 0 ? -1 : words.indexOf(']]', photo);
+    const tail = (shut < 0 ? words : words.slice(shut + 2).trimStart()).slice(-NEAR_CHARS);
     const own = tail.slice(tail.lastIndexOf('\n') + 1);
     return own.length >= NEAR_LEAST ? own : tail;
 }
@@ -125,7 +132,33 @@ function sentenceBefore(before) {
     const line = before.trimEnd().split('\n').pop() ?? '';
     const ends = [...line.slice(0, -1).matchAll(/[.!?\u061F](?=\s)|[\u3002\uFF01\uFF1F]/g)];
     const from = ends.length ? ends[ends.length - 1].index + 1 : 0;
-    return line.slice(from).trim().slice(-600);
+    return line.slice(from).replace(/\[\[photo:[^\]]*\]\]/g, '').trim().slice(-600);
+}
+
+/** Marks whose place among equal words is counted: more than are ever kept (passageLinks.js). */
+const COUNTED_MARKS = 100;
+
+/** Fences and blocks of formulas, as src/utils/citeMarks.ts reads them (`spansOf`). */
+const BLOCKS = [/(^|\n)(```|~~~)[\s\S]*?(?:\n\2|$)/g, /\$\$[\s\S]*?(?:\$\$|$)/g];
+
+/**
+ * Which copy of its `near` each mark follows, as `nth` from 0, absent for the
+ * first: "The dose is 5 mg." may be said twice and rest on two sources. Copies
+ * in a block are not counted, since a card may be drawn elsewhere, and a mark
+ * in one is -1. `ends[i]` is where mark i stood in `text`.
+ */
+function countCopies(marks, ends, text) {
+    const blocks = BLOCKS.flatMap(re => [...text.matchAll(re)].map(m => [m.index, m.index + m[0].length]));
+    marks.slice(0, COUNTED_MARKS).forEach((m, i) => {
+        let n = -1, inBlock = false;
+        for (let at = text.indexOf(m.near); at !== -1 && at + m.near.length <= ends[i]; at = text.indexOf(m.near, at + 1)) {
+            const end = at + m.near.length;
+            inBlock = blocks.some(([from, to]) => end > from && end < to);
+            if (!inBlock) n++;
+        }
+        if (inBlock) m.nth = -1;
+        else if (n > 0) m.nth = n;
+    });
 }
 
 /** The line the resolved citations are written as. English on purpose: server-written text is. */
@@ -269,7 +302,7 @@ function isOwnSourcesTail(text, sources) {
  * @param {string} text the model's answer, markers included
  * @param {{n: number, title: string, url?: string}[]} sources what this turn retrieved
  * @param {string[]} [contents] the text of each source, in number order: a quote then corrects a wrong number
- * @returns {{text: string, cited: string[], marks: {n: number, entry: number, near: string, sentence: string, quote: string}[]}}
+ * @returns {{text: string, cited: string[], marks: {n: number, entry: number, near: string, nth?: number, sentence: string, quote: string}[]}}
  *   the answer as the learner reads it, the entries of its Sources line, and
  *   every sentence that was marked: with which source, and which entry
  */
@@ -296,25 +329,33 @@ export function resolveCitations(text, sources = [], contents = null) {
     // since taking a marker out can join a rule to a line.
     const marked = withoutRuledSources(body);
     // The text so far with its markers out, kept as it grows: each piece is read once.
-    let before = '', last = 0;
+    let before = '', last = 0, length = 0;
+    const ends = [];
     const isCode = isCodeNotMarker(marked, sources);
-    const stripped = withoutRuledSources(marked.replace(CITATION_MARKER, (m, markerBody, at) => {
+    const unmarked = marked.replace(CITATION_MARKER, (m, markerBody, at) => {
         if (isCode(m, at)) return m;
+        length += at - last;
         before = (before + marked.slice(last, at)).slice(-2000);
         last = at + m.length;
         const cites = meantBy(markerBody, sources, contents);
         // Words the sentence was built on stay in it (`keptWords`).
         const kept = keptWords(before, m, marked.slice(last, last + 8), quoteIn(markerBody), cites, contents);
         before += kept;
+        length += kept.length;
         for (const source of cites) {
             const rendered = sourceEntry(source);
             if (!rendered) continue;
             if (!cited.includes(rendered)) cited.push(rendered);
             const near = nearOf(before);
-            if (near) marks.push({ n: source.n, entry: cited.indexOf(rendered), near, sentence: sentenceBefore(before), quote: quoteIn(markerBody) });
+            if (near) {
+                marks.push({ n: source.n, entry: cited.indexOf(rendered), near, sentence: sentenceBefore(before), quote: quoteIn(markerBody) });
+                ends.push(length);
+            }
         }
         return kept;
-    }));
+    });
+    countCopies(marks, ends, unmarked);
+    const stripped = withoutRuledSources(unmarked);
 
     if (!cited.length) return { text: stripped.trimEnd(), cited: [], marks: [] };
     // An answer stopped mid-fence (the learner pressed Stop while a ```card was
@@ -341,6 +382,8 @@ const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017C
 function speaksThrough(before, gap, after, quote) {
     const line = gap.includes('\n') ? '' : before.split('\n').pop();
     if (line.includes('|')) return false;
+    // Letters without case tell a sentence going on only where its line begins with the marker.
+    if (!line.trim() && /^,? ?\p{Lo}/u.test(after)) return true;
     if (!line.trim() || /[.!?\u061F\u3002\uFF01\uFF1F]["'\u201D\u00BB)*_]*$/.test(line)) return /^,? ?\p{Ll}/u.test(after);
     const words = (t) => t.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
     const said = words(sentenceBefore(before)), quoted = words(quote);
@@ -388,15 +431,14 @@ export function liftQuotes(text, sources = [], contents = null) {
         before = (before + body.slice(last, at)).slice(-2000);
         last = at + m.length;
         const quote = quoteIn(markerBody);
-        if (!quote) return m;
         const cited = meantBy(markerBody, sources, contents);
+        // A mark without words holds its place, or the next sentence that ends alike loses its own.
+        const file = () => { for (const s of cited) { const key = quoteKey(s.n, nearOf(before)); quotes.set(key, [...(quotes.get(key) ?? []), quote]); } };
+        if (!quote) { file(); return m; }
         const gap = /^\s*/.exec(m)[0];
         const kept = keptWords(before, m, body.slice(last, last + 8), quote, cited, contents);
         before += kept;
-        for (const s of cited) {
-            const key = quoteKey(s.n, nearOf(before));
-            quotes.set(key, [...(quotes.get(key) ?? []), quote]);
-        }
+        file();
         return `${kept || gap}[[src:${cited.map(s => s.n).join(',')}]]`;
     });
     return { text: plain, quotes };

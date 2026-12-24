@@ -30,6 +30,7 @@ import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
 import { photoSegments } from '../utils/photoMarkers';
+import { pieceCitations } from '../utils/citeMarks';
 import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
@@ -2582,6 +2583,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // then, and only the first, so the rest are lists and no
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
+                    // The text of the pieces drawn so far: a repeated sentence is counted from the top.
+                    let drawnText = '';
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length
@@ -2658,6 +2661,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     }
                                                     const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     const shown = settings.length ? plainSettingWords(drawn) : drawn;
+                                                    const cited = pieceCitations(m.citations, drawnText, seg.text);
+                                                    drawnText += `${seg.text}\n`;
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
@@ -2672,7 +2677,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             surface="assistant"
-                                                            citations={m.citations}
+                                                            citations={cited}
                                                             messageId={savedMessageId(m.id)}
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />

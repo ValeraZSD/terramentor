@@ -147,12 +147,15 @@ export function sourceRangesOf(nodeId) {
 // written part by part, so the last few documents' placements are kept.
 const placementCache = new Map();
 const docContentStmt = lazyStatement('SELECT content FROM live_documents documents WHERE id = ?');
+const chunkSetStmt = lazyStatement("SELECT COUNT(*) || ':' || MIN(id) || ':' || MAX(id) AS ids FROM document_chunks WHERE document_id = ?");
 const chunkIdsStmt = lazyStatement('SELECT id FROM document_chunks WHERE document_id = ? ORDER BY chunk_index');
 function placedChunks(documentId) {
     const doc = docContentStmt().get(documentId);
     if (!doc) return null;
-    const key = `${documentId}:${doc.content.length}`;
-    if (placementCache.has(key)) return placementCache.get(key);
+    // A text read again may keep its length, and a text kept may be cut again.
+    const { ids } = chunkSetStmt().get(documentId);
+    const held = placementCache.get(documentId);
+    if (held && held.ids === ids && held.content === doc.content) return held.placed;
     const rows = chunkIdsStmt().all(documentId);
     const spans = chunkSpans(doc.content);
     let placed = null;
@@ -166,7 +169,7 @@ function placedChunks(documentId) {
             pageTo: pages.length ? pageAt(pages, Math.max(spans[i].start, spans[i].end - 1)) : null,
         }));
     }
-    placementCache.set(key, placed);
+    placementCache.set(documentId, { ids, content: doc.content, placed });
     if (placementCache.size > 8) placementCache.delete(placementCache.keys().next().value);
     return placed;
 }

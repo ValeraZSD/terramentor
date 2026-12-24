@@ -29,11 +29,11 @@
  * a spelling the server resolves flashes on screen until the terminal frame;
  * tools/citation-gates.mjs runs one table of spellings through both.
  */
-const MARKER = /\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))(?:[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\])|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\]))\]\]?/gi;
-/** Fenced blocks and inline code. */
-const CODE = /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)/g;
-/** A marker still arriving at the very end of the streamed text, in any of those spellings. */
-const PARTIAL = /\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*(?:["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600})?\]?)?|s(?:r(?:c(?![a-z])[^[\]\n"“„«「]*(?:["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600})?\]?)?)?)?$/i;
+const MARKER = /(?<!\s)\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))(?:[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\])|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\]))\]\]?/gi;
+/** Fenced, inline and indented code, as the server reads it (`codeSpans`). */
+const CODE = /(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|(?:^|\n)[ \t]*>[ \t>]*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\3)[ \t]*>[^\n]*)*(?:\n[ \t>]*\3)?|(?= {4}|\t)(?<=^|(?:^|\n)(?![-*+][ \t]|\d+[.)][ \t])\S[^\n]*\n(?:[ \t]*\n)+)(?: {4}|\t)[^\n]*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[^\n]*)*/g;
+/** A marker still arriving at the very end of the streamed text, in any of those spellings. A finished `[[1]]` is the text's own. */
+const PARTIAL = /(?<!\s)\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}\]?|\]\s*)?|s(?:r(?:c(?![a-z])[^[\]\n"“„«「]*(?:["“„«「](?:(?!["”“»」]\s*\]\]|\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600})?\]?)?)?)?$/i;
 
 /**
  * The tail the server appends once the markers are resolved (SOURCES_TAIL in
@@ -103,7 +103,9 @@ export function stripCitationMarkers(text: string): string {
     // `[[1 "a"]]` in code is data, as the server reads it (`isCodeNotMarker`).
     const code = [...text.matchAll(CODE)].map(m => [m.index, m.index + m[0].length]);
     return text.replace(MARKER, (m, at: number) => {
-        const from = at + m.search(/\S/);
-        return !/^\s*\[\[\s*src/i.test(m) && code.some(([a, b]) => from >= a && from < b) ? m : '';
+        const from = at + m.search(/\S/), named = /^\s*\[\[\s*src/i.test(m);
+        // `[[1] "at mo` is one still arriving: PARTIAL takes it whole.
+        if (!named && !/["“„«「]/.test(m)) return m;
+        return !named && code.some(([a, b]) => from >= a && from < b) ? m : '';
     }).replace(PARTIAL, '');
 }
