@@ -147,6 +147,14 @@ Chrome → ⋮ → *Install app* / *Add to Home screen*.
 You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
+
+The installed app downloads every active course by itself and keeps each one up
+to date, so you can study them when the phone cannot reach the computer. What
+you answer then is sent once it can. Settings → Library & about → *Downloads*
+lists the courses on the phone and has the switch, *Automatic downloads*. A
+course you remove there stays away until you choose *Download* in its menu on
+the Courses page, which is also how a browser tab gets one.
+
 When the phone cannot reach the computer (it is asleep, off, or the app is
 closed), a line under the header says so and anything that needs the computer
 waits for it. An answer the model checks (a short written answer or code) stays

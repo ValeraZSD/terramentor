@@ -9,6 +9,7 @@ import i18n from '../../i18n';
 import { useStore } from '../../store';
 import { removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
+import { automatic, leaveOut, letIn } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
@@ -50,6 +51,7 @@ export function limitsOf({ holds }: HeldCourse): string[] {
 
 async function download(course: Course): Promise<void> {
     const { addToast } = useStore.getState();
+    letIn(course.id);
     const end = await startDownload(course.id);
     if (!end) return;
     // Its card says how it ended, where there is one on the screen.
@@ -68,7 +70,7 @@ async function download(course: Course): Promise<void> {
 async function ask(course: Course): Promise<void> {
     if (iosBrowserTab() && !await useStore.getState().showConfirm({
         title: i18n.t("First, add it to the Home Screen"),
-        message: i18n.t("Safari deletes a tab's downloads after a week without a visit, and they do not move to the app on the Home Screen. Tap Share (the square with an arrow). If you don't see it, first open the menu next to the address. Then tap Add to Home Screen, open the new Terramentor icon and download there."),
+        message: i18n.t("Safari deletes a tab's downloads after a week without a visit, and they do not move to the app on the Home Screen. Tap Share (the square with an arrow). If you don't see it, first open the menu next to the address. Then tap Add to Home Screen and open the new Terramentor icon. Your active courses download there automatically."),
         confirmLabel: i18n.t("Download here anyway"),
         cancelLabel: i18n.t("Got it"),
         advise: 'cancel',
@@ -76,14 +78,21 @@ async function ask(course: Course): Promise<void> {
     await download(course);
 }
 
+/** By hand: it does not start again by itself. */
+export function stop(id: number): void {
+    leaveOut(id);
+    stopDownload(id);
+}
+
 /** Asked first, everywhere it can be pressed. True: it is gone. */
-export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | 'name'>): Promise<boolean> {
+export async function removeDownload({ id, uuid, name }: HeldCourse): Promise<boolean> {
     const { showConfirm, addToast } = useStore.getState();
     const waiting = countAnswers(waitingAnswers());
     const yes = await showConfirm({
         title: i18n.t("Remove this download?"),
         message: [
             i18n.t("“{{name}}” stays on your computer. Without a connection it no longer opens on this device.", { name: isolate(name) }),
+            ![null, 'off'].includes(automatic()) && i18n.t("It won't be downloaded again automatically."),
             serverDown() && i18n.t("You can't download it again until your computer can be reached."),
             waiting > 0 && i18n.t("{{value}} answers still to be sent are kept.", { count: waiting, value: num(waiting) }),
         ].filter(Boolean).join(' '),
@@ -92,6 +101,7 @@ export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | '
     });
     if (!yes) return false;
     try {
+        leaveOut(id);
         await removeCourse(uuid);
         addToast('success', i18n.t("Download removed"));
         return true;
@@ -115,7 +125,7 @@ function StopButton({ course, menuRef }: Ends) {
             className="-my-1.5 touch:my-0"
             aria-label={`${t("Stop")}: ${course.name}`}
             icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />}
-            onClick={e => { e.stopPropagation(); stopDownload(course.id); }}
+            onClick={e => { e.stopPropagation(); stop(course.id); }}
         >
             {t("Stop")}
         </Button>

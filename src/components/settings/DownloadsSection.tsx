@@ -6,15 +6,18 @@ import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
 import { canKeep, type HeldCourse } from '../../offline/courses';
-import { stopDownload, useDownload, useHeld, useUnderway } from '../../offline/downloads';
+import { useDownload, useHeld, useUnderway } from '../../offline/downloads';
+import { setAutomatic, tryAgain, useAutomatic } from '../../offline/keepAll';
 import { uiLocale } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
 import { isThisComputer, REMOTE_ACCESS_GUIDE } from '../../utils/thisComputer';
-import { limitsOf, removeDownload, sizeOf, wayOut, WHY } from '../projects/download';
+import { limitsOf, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
-import { SettingNote } from '../ui/SettingRow';
+import { ListSection } from '../ui/List';
+import { SettingNote, SettingRow } from '../ui/SettingRow';
+import Switch from '../ui/Switch';
 
 type Named = { id: number; name: string };
 
@@ -52,7 +55,7 @@ function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElem
     const Icon = going.is === 'running' ? Loader2 : Download;
     return (
         <Row name={course.name} page={page} button={
-            <Button aria-label={`${t("Stop")}: ${course.name}`} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
+            <Button aria-label={`${t("Stop")}: ${course.name}`} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stop(course.id)}>{t("Stop")}</Button>
         }>
             <p className="flex items-center gap-1.5 text-sm tabular-nums text-muted">
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${going.is === 'running' ? 'animate-spin' : ''}`} aria-hidden="true" />
@@ -65,8 +68,10 @@ function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElem
 /**
  * Settings → Library & about → Downloads: the courses this device has with it,
  * how large each is, what of it still needs the computer, and the way to
- * remove one. A course is downloaded from its card (projects/download.tsx);
- * one on its way stands here too, and has its place in the list already.
+ * remove one. A course is downloaded from its card (projects/download.tsx), or
+ * by itself in the app on the Home Screen (offline/keepAll.ts), which has the
+ * switch for that here; one on its way stands here too, and has its place in
+ * the list already.
  */
 export default function DownloadsSection({ active }: { active: boolean }) {
     const { t } = useTranslation();
@@ -74,6 +79,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
     const projects = useStore(s => s.projects);
     const held = useHeld();
     const underway = useUnderway();
+    const automatic = useAutomatic();
     const section = useRef<HTMLElement>(null);
 
     // Drawn only while it is looked at: a download that a screen follows says
@@ -94,13 +100,29 @@ export default function DownloadsSection({ active }: { active: boolean }) {
     } : !window.isSecureContext ? {
         text: t("A browser keeps courses only from a secure address, one that starts with https. This device opens Terramentor over http. Tailscale gives your computer a secure address."),
         action: <ButtonLink href={REMOTE_ACCESS_GUIDE} target="_blank" rel="noopener noreferrer">{t("How to set it up")}</ButtonLink>,
-    } : !canKeep() ? { text: WHY.unsupported() } : {
+    } : !canKeep() ? { text: WHY.unsupported() } : automatic && automatic !== 'off' ? { text: t("Nothing downloaded yet.") } : {
         text: t("Nothing downloaded yet. Open a course's menu on the Courses page and choose Download."),
         action: <Button onClick={() => navigate('/projects')}>{t("Go to Courses")}</Button>,
     };
 
     return (
         <section ref={section} id={settingTargetId('downloads')} tabIndex={-1} className="focus:outline-none">
+            {automatic && (
+                <ListSection>
+                    <SettingRow
+                        id={settingTargetId('automatic-downloads')}
+                        label={t("Automatic downloads")}
+                        hint={automatic === 'data' ? t("Paused while Data Saver is on.") : t("Keeps every active course on this device.")}
+                        control={<Switch checked={automatic !== 'off'} onChange={on => { setAutomatic(on); }} label={t("Automatic downloads")} />}
+                    />
+                    {automatic === 'room' && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
+                            <p className={`${ACTION_LINE_TEXT} text-sm text-warning`}>{WHY.room()}</p>
+                            <ActionLine><Button icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={tryAgain}>{t("Try again")}</Button></ActionLine>
+                        </div>
+                    )}
+                </ListSection>
+            )}
             {rows.length > 0 && (
                 <div className="mb-2 px-1">
                     <SettingNote>{t("Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>

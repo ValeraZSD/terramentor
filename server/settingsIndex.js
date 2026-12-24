@@ -244,6 +244,8 @@ export const SETTINGS_INDEX = [
         words: k("trash, bin, undelete, restore deleted"), },
     { id: 'downloads', page: 'library', sub: 'downloads', group: k("Downloads"), label: k("Downloads"),
         words: k("offline, without internet, no connection, on this phone, storage, free up space, remove a download") },
+    { id: 'automatic-downloads', page: 'library', sub: 'downloads', group: k("Downloads"), label: k("Automatic downloads"), within: 'downloads',
+        help: k("Keeps every active course on this device."), words: k("download by itself, all courses, mobile data, offline") },
     { id: 'your-data', page: 'library', group: k("This computer"), label: k("Your data"), only: 'desktop',
         help: k("Back this folder up and you have backed up everything."),
         words: k("library folder, data location, where my files are, path") },
