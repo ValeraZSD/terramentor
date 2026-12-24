@@ -207,8 +207,10 @@ export function completionScene(projectId) {
     const measure = timed ? 'time' : 'count';
     const rows = activityRows(id);
     const course = work.topics.total > 0 ? finishedTopics(s, id, timed) : { topics: [], headings: [] };
-    // No topic was finished: what was finished is the cards.
-    const deck = work.cards.met > 0 && course.topics.every(t => t.skipped);
+    // Every topic was skipped, or one topic holds the whole deck and was closed
+    // by its cards: what was finished is the cards.
+    const deck = work.cards.met > 0 && (course.topics.every(t => t.skipped)
+        || (course.topics.length === 1 && !work.topics.completed));
     const { topics, headings } = deck ? { topics: [], headings: [] } : course;
 
     return {

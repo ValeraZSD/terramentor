@@ -48,7 +48,7 @@ export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, 
     const years = ring.from.slice(0, 4) !== ring.to.slice(0, 4);
     const end = (v: string) => (ring.bars.length < 2 || !v ? '' : ring.unit === 'day' ? ringDay(v, years) : clockTime(v));
     return {
-        eyebrow: completionEyebrow(data, text),
+        eyebrow: walk.deck && data.work.topics.total < 2 ? text.t('Deck complete') : completionEyebrow(data, text),
         name: data.project.name,
         finishedOn: data.span ? text.date(data.span.lastDay) : '',
         undatedRing: ring.bars.length < 2 || ring.unit !== 'day',
