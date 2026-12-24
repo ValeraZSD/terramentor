@@ -181,7 +181,7 @@ function phone() {
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
     // minute (REST_MS in src/offline/answerDisk.ts), which here is a second, but where the scenario is about that rest.
-    // A write planted here to take 3 s stays within what a disk is allowed (4 s), on a busy machine too.
+    // A disk with slow writes is allowed 30 s instead of 4: the 3 s that a write takes there never run it out.
     const later = window.setTimeout;
     window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms === 4_000 && disk === 'slow-writes' ? 30_000 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
@@ -496,18 +496,16 @@ scenario('a server that is slow', async (c) => {
     c.expect(a);
     // Written down as it happens, by the page's own clock: a look from here comes late on a busy machine.
     await tab.run(() => { window.seen = []; t.onAnswersChange(() => window.seen.push({ at: performance.now(), held: t.allAnswers().length, waits: t.waitingAnswers().length })); });
-    const began = Date.now();
     const giving = c.give(tab, a);
     await sleep(700);
     // What waits is sent now, and this one is on its way.
     await tab.run(() => { dispatchEvent(new Event('online')); void t.sendWaiting(); });
     const got = await giving;
-    const took = Date.now() - began;
+    const seen = await tab.run(() => window.seen);
+    const took = seen.find((s) => s.waits)?.at - seen[0]?.at;
     c.check('the screen goes on after two or three seconds', got.saved === false && got.stored === true && took > 2_000 && took < 8_000, { got, took });
     c.check('…and now it says so', same(await tab.run(inPage.waiting), [a.id]));
-    const seen = await tab.run(() => window.seen);
-    const waited = seen.find((s) => s.waits);
-    c.check('…in the first moments nothing did', seen[0]?.held === 1 && !seen[0].waits && waited?.at - seen[0].at > 2_000, seen);
+    c.check('…in the first moments nothing did', seen[0]?.held === 1 && !seen[0].waits, seen);
     release();
     c.check('the reply comes after all, and it is gone', await until(async () => (await tab.run(inPage.all)).length === 0, 10_000));
     c.check('it was sent once', g.sendsOf(a.id).length === 1, g.log);
@@ -1267,11 +1265,8 @@ scenario('the site\'s data is cleared, on the disk only after the page has writt
         document.dispatchEvent(new Event('visibilitychange'));
         await t.readAnswers();
         await new Promise((ok) => setTimeout(ok, 500));
-        return new Promise((ok, bad) => {
-            const r = indexedDB.deleteDatabase('terramentor-answers');
-            r.onerror = () => bad(r.error);
-            r.onsuccess = () => ok(Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).map((k) => JSON.parse(localStorage.getItem(k)).id));
-        });
+        await new Promise((ok, bad) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = ok; r.onerror = () => bad(r.error); });
+        return Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).map((k) => JSON.parse(localStorage.getItem(k)).id);
     });
     c.check('its first copy is all there is', same(first, [a.id]), first);
     c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, 20_000), await tab.run(inPage.stored));
