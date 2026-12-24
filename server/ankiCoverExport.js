@@ -8,8 +8,8 @@
 // makes no missing row on import, and calls a number without one an error, so
 // the cover of a card that was deleted here stays here.
 
-import { ANKI_MAX_NUMBER, coverEntries, partWords, quietBraces } from './ankiCovers.js';
-import { nameOfCover, parseCovers, pictureCredit } from './pictureCovers.js';
+import { coverEntries, partWords, quietBraces } from './ankiCovers.js';
+import { ANKI_MAX_NUMBER, ankiNumber, nameOfCover, parseCovers, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 
 /** The same note type on every export, so Anki does not collect one per file. */
@@ -88,26 +88,33 @@ function creditWords(picture, words) {
  * Each card's number in Anki, which stops at 500 where a part added to a
  * picture here has a number in the millions. It has to be the same on every
  * export, or Anki would put one part's reviews on another: a high number says
- * its own place, and where two say the same one the older card has it.
+ * its own (`ankiNumber`), and a new part is given none whose number there is
+ * taken (`addedNumber`, coverCards.js). Two devices apart can still give two
+ * that meet: the lower one keeps its own, on both of them.
  */
 function ankiNumbers(cards) {
-    const FROM = 101, PLACES = ANKI_MAX_NUMBER - FROM + 1;
-    const out = new Map(cards.filter(c => c.n <= ANKI_MAX_NUMBER).map(c => [c.n, c.n]));
-    const taken = new Set(out.keys());
-    for (const { n } of cards.filter(c => c.n > ANKI_MAX_NUMBER).sort((a, b) => a.card.id - b.card.id)) {
-        let at = n % PLACES;
-        while (taken.has(FROM + at)) at = (at + 1) % PLACES;
-        taken.add(FROM + at);
-        out.set(n, FROM + at);
+    const out = new Map(), taken = new Set();
+    for (const { n } of [...cards].sort((a, b) => a.n - b.n)) {
+        let as = ankiNumber(n);
+        while (taken.has(as)) as = as % ANKI_MAX_NUMBER + 1;
+        taken.add(as);
+        out.set(n, as);
     }
     return out;
 }
 
+/** The text most of the cards have, the first of them where two are as many. */
+function mostSaid(texts) {
+    const said = new Map();
+    for (const text of texts) said.set(text, (said.get(text) ?? 0) + 1);
+    return [...said].reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+}
+
 /**
  * The covered cards of a list as notes: `{ guid, cards, fields }`, each at the
- * place of its first card. One picture of one set is a note. Where the course
- * holds a number twice (a copied topic) or a heading of its own on one card,
- * the rest is another note: a note says these things once.
+ * place of its first card. One picture of one set is a note, so that every card
+ * covers the parts the others ask. Where the course holds a number twice (a
+ * copied topic), the rest is another note.
  *
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
@@ -119,7 +126,7 @@ export function coverNotes(cards, { html, nameFor }) {
         const own = coveredCard(card);
         if (!own) continue;
         const { covers, picture } = own;
-        const key = JSON.stringify([card.cover_set, picture.hash, covers.hide, card.front ?? '']);
+        const key = JSON.stringify([card.cover_set, picture.hash, covers.hide]);
         if (!groups.has(key)) groups.set(key, []);
         let group = groups.get(key).find(g => !g.cards.some(c => c.n === covers.ask));
         if (!group) {
@@ -141,16 +148,19 @@ export function coverNotes(cards, { html, nameFor }) {
         // A note shared by the whole picture goes where Anki shows it for every
         // card; when the cards differ, each keeps its own beside its name.
         const shared = own.every(c => (c.card.extra ?? '') === (own[0].card.extra ?? ''));
+        // One heading a note, too: a card with another one says it there.
+        const heading = mostSaid(own.map(c => c.card.front ?? ''));
+        const ownWords = (card) => [(card.front ?? '') === heading ? '' : card.front ?? '', shared ? '' : card.extra ?? ''].filter(Boolean).join('\n');
         notes.set(group.first, {
             guid,
             cards: own,
             fields: [
                 coverEntries(own.flatMap(c => c.shapes), group.covers),
                 `<img src="${nameFor(group.picture).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`,
-                words(group.first.front),
+                words(heading),
                 shared ? words(own[0].card.extra) : '',
                 partWords(own.map(({ card, n, shapes }) => ({
-                    n, name: words(card.back || nameOfCover(shapes, n)), note: shared ? '' : words(card.extra),
+                    n, name: words(card.back || nameOfCover(shapes, n)), note: words(ownWords(card)),
                 }))),
                 creditWords(group.picture, words),
             ],
