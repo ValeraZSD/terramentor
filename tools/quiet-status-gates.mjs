@@ -194,6 +194,10 @@ await mounted('VaultPanel rows', h(bundled.VaultPanel, { projectId: 1 }), async 
     check('a file the index refused says so', /not indexed/i.test(row(4)), row(4));
     const mark = [...el.querySelectorAll('li [title]')].find((n) => /not indexed/i.test(n.textContent));
     check('…and says what that costs and where to try again', /Settings/.test(mark?.getAttribute('title') ?? ''), mark?.outerHTML);
+    const help = el.querySelectorAll('button[aria-label^="Help:"]');
+    check('…on a phone too, which has no hover: one (?) for the list, on the first such file', help.length === 1 && help[0].closest('li').textContent.includes('File 4.md'), `${help.length} marks`);
+    await act(async () => { help[0]?.click(); });
+    check('…whose press says it', /Settings/.test(doc.querySelector('[role="dialog"]')?.textContent ?? ''), doc.querySelector('[role="dialog"]')?.textContent);
     check('a file still waiting for a model carries no mark: it is indexed by itself later', ![5, 6].some((id) => /index/i.test(row(id))), row(5) + row(6));
     check('formulas read back cleanly are not announced', row(7) && !/math/i.test(row(7)), row(7));
     check('formulas read by OCR are: a vision model would do better', /math recovered/i.test(row(8)) && /OCR/.test(row(8)), row(8));
@@ -301,6 +305,23 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
     go();
     await flush(20);
     check('an upload that ends after its page was left says so', good().length === 1 && /Added 2 files/.test(good()[0].message), said());
+    const far = vaultServer();
+    world({ api: far.api });
+    await mounted('VaultPanel, new rows the page cannot show together', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        // Sixty pixels a row, so the second new one is below the page.
+        const real = window.Element.prototype.getBoundingClientRect;
+        window.Element.prototype.getBoundingClientRect = function () {
+            const at = this.tagName === 'LI' ? (/New 2/.test(this.textContent) ? window.innerHeight + 60 : 60) : 0;
+            return { top: at, bottom: at + 60, left: 0, right: 300, width: 300, height: 60, x: 0, y: at };
+        };
+        try {
+            await choose(el, pick(2));
+            check('a new row below the page: the count is said, once', toasts.length === 1 && good().length === 1 && /Added 2 files/.test(good()[0].message), said());
+            toasts = [];
+            await choose(el, [new window.File(['x'], 'Near.md')]);
+            check('…and not when every new row is in view', toasts.length === 0, said());
+        } finally { window.Element.prototype.getBoundingClientRect = real; }
+    });
     let reads = 0;
     const deaf = vaultServer();
     world({ api: { ...deaf.api, getDocuments: async () => { if (reads++) throw new Error('offline'); return deaf.api.getDocuments(); } } });
@@ -553,7 +574,7 @@ const REASONS = {
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
     'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],
-    'components/VaultPanel.tsx': [2, 'a recovery of minutes is over: how many pages were read again; an upload ended after its page was left'],
+    'components/VaultPanel.tsx': [3, 'a recovery of minutes is over: how many pages were read again; an upload ended after its page was left; new rows the page cannot show together'],
     'hooks/useCourseFileImport.ts': [1, 'a whole library came in and one of its courses is open: how many there are'],
     // The answer to a press that asks a question.
     'components/settings/WebAnswersSection.tsx': [1, 'Test: the search server answers'],

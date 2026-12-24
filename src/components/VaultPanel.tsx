@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { announce } from '../utils/a11y';
+import HelpMark from './ui/HelpMark';
 import { api } from '../api';
 import { Document, UploadedDocument } from '../types';
 import {
@@ -154,17 +155,34 @@ export default function VaultPanel({
     const [justAdded, setJustAdded] = useState<number[]>([]);
     const [marked, setMarked] = useState(false);
     const listRef = useRef<HTMLUListElement>(null);
+    // How many landed, until the list has answered it.
+    const unsaid = useRef('');
     useEffect(() => {
         if (!justAdded.length) return;
-        const row = listRef.current?.querySelector<HTMLElement>('[data-just-added]');
+        const added = [...listRef.current?.querySelectorAll<HTMLElement>('[data-just-added]') ?? []];
+        const row = added[0];
         const box = row?.getBoundingClientRect();
-        if (row && box && (box.top < 0 || box.bottom > window.innerHeight)
-            && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
+        const end = added[added.length - 1]?.getBoundingClientRect().bottom ?? 0;
+        const away = !!box && (box.top < 0 || box.bottom > window.innerHeight);
+        if (row && away && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
             scrollPageTo(row, { block: 'center' });
+        }
+        // Rows the page cannot show together leave the reader wondering about
+        // the ones further down: then the count is said, else only heard. A row
+        // brought into view stands in the middle, with half a page under it.
+        const seen = !!box && (away ? end - box.top < window.innerHeight / 2 : end <= window.innerHeight);
+        if (unsaid.current) {
+            if (seen) announce(unsaid.current);
+            else addToast('success', unsaid.current);
+            unsaid.current = '';
         }
         const timer = setTimeout(() => setMarked(false), 2000);
         return () => clearTimeout(timer);
     }, [justAdded]);
+
+    // What a file the index refused costs, and where to try again.
+    const refusedHelp = tr("The search by meaning could not read this file, so the AI finds it by its exact words only. Try again with “Re-index all” in Settings → AI & Models → Model jobs.");
+    const firstRefused = docs.find(d => d.status !== 'failed' && d.embedding_status === 'error')?.id;
 
     // "View extracted text": the doc whose text the dialog shows (it fetches the
     // text itself; the docs list doesn't carry it).
@@ -303,16 +321,17 @@ export default function VaultPanel({
         }
         const read = await refresh(true);
         setUploading(false);
+        const landed = tr("Added {{count}} files to the vault", { count: added.length });
+        if (added.length && rows.length <= BULK_UNDO_THRESHOLD && onScreen.current && read) unsaid.current = landed;
         setMarked(true);
         setJustAdded(added);
         if (!onScreen.current) openVaults.forEach(again => again());
-        const landed = tr("Added {{count}} files to the vault", { count: added.length });
         if (rows.length > BULK_UNDO_THRESHOLD) {
             addToast('info', landed, undefined, { label: tr("Undo"), run: () => takeBack(rows) });
         } else if (added.length && !(onScreen.current && read)) {
             // The list cannot show it: its page was left, or it was not read again.
             addToast('success', landed);
-        } else if (added.length) announce(landed);
+        }
     };
 
     /** Undo of a big batch. A file that will not go is said and stays listed. */
@@ -458,7 +477,7 @@ export default function VaultPanel({
                                                         like every other, and one that waits for a model
                                                         is indexed by itself when the model is back. */}
                                                     {doc.embedding_status === 'error'
-                                                        ? <span className="text-warning" title={tr("The search by meaning could not read this file, so the AI finds it by its exact words only. Try again with “Re-index all” in Settings → AI & Models → Model jobs.")}> {tr("· not indexed")}</span>
+                                                        ? <span className="text-warning" title={refusedHelp}> {tr("· not indexed")}</span>
                                                         : ''}
                                                     {doc.recovery_status === 'running'
                                                         ? <span className="text-amber-500" title={tr("Re-reading dropped formulas from the rendered pages")}> · <Loader2 className="inline w-3 h-3 animate-spin -mt-0.5" /> {tr("recovering math")}</span>
@@ -480,6 +499,8 @@ export default function VaultPanel({
                                                 </>}
                                         </div>
                                     </div>
+                                    {/* Once, on the first: a (?) on every row is one to skip. */}
+                                    {doc.id === firstRefused && <HelpMark topic={doc.title}>{refusedHelp}</HelpMark>}
                                     {doc.status !== 'failed' && (
                                         <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
                                     )}
