@@ -493,16 +493,20 @@ scenario('a server that is slow', async (c) => {
     g.rule = onAnswers({ hold: new Promise((ok) => { release = ok; }) });
     const a = feed();
     c.expect(a);
+    // Written down as it happens, by the page's own clock: a look from here comes late on a busy machine.
+    await tab.run(() => { window.seen = []; t.onAnswersChange(() => window.seen.push({ at: performance.now(), held: t.allAnswers().length, waits: t.waitingAnswers().length })); });
     const began = Date.now();
     const giving = c.give(tab, a);
     await sleep(700);
-    c.check('in the first moments nothing says that it waits', same(await tab.run(inPage.waiting), []) && same(await tab.run(inPage.all), [a.id]));
     // What waits is sent now, and this one is on its way.
     await tab.run(() => { dispatchEvent(new Event('online')); void t.sendWaiting(); });
     const got = await giving;
     const took = Date.now() - began;
     c.check('the screen goes on after two or three seconds', got.saved === false && got.stored === true && took > 2_000 && took < 8_000, { got, took });
     c.check('…and now it says so', same(await tab.run(inPage.waiting), [a.id]));
+    const seen = await tab.run(() => window.seen);
+    const waited = seen.find((s) => s.waits);
+    c.check('…in the first moments nothing did', seen[0]?.held === 1 && !seen[0].waits && waited?.at - seen[0].at > 2_000, seen);
     release();
     c.check('the reply comes after all, and it is gone', await until(async () => (await tab.run(inPage.all)).length === 0, 10_000));
     c.check('it was sent once', g.sendsOf(a.id).length === 1, g.log);
