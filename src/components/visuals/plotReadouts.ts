@@ -340,7 +340,7 @@ export function onTurn(data: Datum[], x: number, span: number, evaluate: PlotEva
 }
 
 /** The evaluations an area may spend before it is called unbounded (a pole in the interval). */
-const AREA_BUDGET = 40_000;
+const AREA_BUDGET = 100_000;
 
 /**
  * The signed area between the curve and the x axis from a to b (∫ₐᵇ f dx):
@@ -356,12 +356,19 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
 
 interface Sum { value: number; /** How far off it may be: what the last halving still changed. */ noise: number; /** Samples well inside it lie on both sides of the axis. */ mixed: boolean }
 
+/** Where a stretch is asked once more before its five even samples are believed: off every even grid (1 − 1/φ), and the quartic through the five there. */
+const OFF_GRID = 0.3819660112501051;
+const OFF_GRID_WEIGHTS = [0, 1, 2, 3, 4].map(i => [0, 1, 2, 3, 4].reduce((w, j) => (j === i ? w : w * (OFF_GRID * 4 - j) / (i - j)), 1));
+/** No fewer samples than this over the whole of an area. */
+const AREA_SAMPLES = 512;
+
 /**
  * `areaBetween`, with what its sum is worth. `open`: the ends the curve jumps
  * at, approached from inside whatever value stands on them. `budget`: what
- * the pieces of one area may still spend together.
+ * the pieces of one area may still spend together. `apart`: the widest gap
+ * between two samples.
  */
-function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, open: [boolean, boolean] = [false, false], budget = { left: AREA_BUDGET }): Sum | null {
+function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, open: [boolean, boolean] = [false, false], budget = { left: AREA_BUDGET }, apart = Math.abs(b - a) / AREA_SAMPLES): Sum | null {
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     if (a === b) return { value: 0, noise: 0, mixed: false };
     const sign = a < b ? 1 : -1;
@@ -416,13 +423,21 @@ function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, 
     lo = L[0];
     hi = H[0];
     const simpson = (x0: number, x2: number, f0: number, f1: number, f2: number) => (x2 - x0) / 6 * (f0 + 4 * f1 + f2);
-    let noise = 0;
+    let noise = 0, scale = 0;
     const step = (x0: number, x2: number, f0: number, f1: number, f2: number, whole: number, tol: number, depth: number): number => {
         const x1 = (x0 + x2) / 2;
         const fa = f((x0 + x1) / 2), fb = f((x1 + x2) / 2);
         const left = simpson(x0, x1, f0, fa, f1), right = simpson(x1, x2, f1, fb, f2);
         const diff = left + right - whole;
-        if (depth <= 0 || Math.abs(diff) <= 15 * tol) {
+        // Samples in step with a wave see a constant, and with a staircase a
+        // line: sin 31x + 2 from 0 to 10 was 3% off. The curve must also be
+        // where they say it is between them.
+        const settled = () => {
+            if (Math.abs(diff) > 15 * tol || (x2 - x0) / 4 > apart) return false;
+            const w = OFF_GRID_WEIGHTS, miss = Math.abs(f(x0 + OFF_GRID * (x2 - x0)) - (w[0] * f0 + w[1] * fa + w[2] * f1 + w[3] * fb + w[4] * f2));
+            return miss <= 1e-6 * scale || miss * (x2 - x0) <= 1e3 * tol;
+        };
+        if (depth <= 0 || settled()) {
             noise += Math.abs(diff);
             return left + right + diff / 15;
         }
@@ -433,9 +448,15 @@ function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, 
         // inner edges are set off the even grid, each by its own fraction, so
         // a wave whose period divides the grid (cos 128πx from 0 to 1) is not
         // sampled at the same phase everywhere and taken for a constant.
-        const PANELS = 16;
-        let total = 0, scale = 0, above = 0, below = 0;
-        const xs = Array.from({ length: PANELS + 1 }, (_, i) => (i === 0 ? lo : i === PANELS ? hi : lo + (hi - lo) * (i + 0.3 * Math.sin(2.39996 * i)) / PANELS));
+        let total = 0, above = 0, below = 0;
+        const even = 16, inner = Array.from({ length: even - 1 }, (_, i) => lo + (hi - lo) * (i + 1 + 0.3 * Math.sin(2.39996 * (i + 1))) / even);
+        // Zoomed far out, what a curve does it does near small numbers: the
+        // bell e^(−x²) lies between two samples of a window 60 000 wide.
+        if (hi - lo > 100) {
+            for (let p = 1; p < Math.max(-lo, hi); p *= 10) inner.push(p, -p);
+            inner.push(0);
+        }
+        const xs = [lo, ...[...new Set(inner)].filter(x => x > lo && x < hi).sort((p, q) => p - q), hi], PANELS = xs.length - 1;
         const ys = xs.map((x, i) => (i === 0 ? L[1] : i === PANELS ? H[1] : f(x)));
         for (const y of ys) scale = Math.max(scale, Math.abs(y));
         const tol = 1e-10 * Math.max(1, scale) * (hi - lo);
@@ -510,14 +531,18 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
         // Cut where it crosses zero, where it lies along it and where it jumps, so no piece holds both signs.
         const zeros = zerosIn(g, [from, to]);
         const crossed = [...zeros.xs, ...zeros.stretches.flat()];
+        const jumps = jumpsIn(g, from, to, crossed);
+        // floor(x) from 0 to 1 is 0 all the way: the 1 it has at 1 is past the jump.
+        const atFrom = jumps.find(([l]) => l <= from), atTo = jumps.find(([, r]) => r >= to);
+        const last = atTo ? atTo[0] : to;
         const cuts: { l: number; r: number; jump: boolean }[] = [
             ...crossed.map(x => ({ l: x, r: x, jump: false })),
-            ...jumpsIn(g, from, to, crossed).map(([l, r]) => ({ l, r, jump: true })),
+            ...jumps.map(([l, r]) => ({ l, r, jump: true })),
         ].filter(c => c.l > from && c.r < to).sort((p, q) => p.l - q.l);
-        let start = from, jumped = open[0];
-        for (const c of [...cuts, { l: to, r: to, jump: open[1] }]) {
+        let start = atFrom ? atFrom[1] : from, jumped = open[0] || !!atFrom;
+        for (const c of [...cuts, { l: last, r: last, jump: open[1] || !!atTo }]) {
             if (c.l > start) {
-                const piece = integrate(datum, start, c.l, evaluate, [jumped, c.jump], budget);
+                const piece = integrate(datum, start, c.l, evaluate, [jumped, c.jump], budget, (hi - lo) / AREA_SAMPLES);
                 if (piece === null) return false;
                 // Crossings closer together than the search looks: the piece is
                 // searched again by itself, or there is no number, never a wrong one.

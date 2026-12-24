@@ -542,6 +542,15 @@ section('plot — a typed number is answered on every curve');
     // Too many crossings to find: no number, never an area that lost some of them, and no long wait for it.
     const began = performance.now(), dense = [['sin(x)', 2000], ['sin(1000*x)', 10], ['sin(x^2)', 100]].map(([fn, w]) => areaUnder({ fn }, -w, w, evaluate)), waited = performance.now() - began;
     check('a wave too dense to follow has no area rather than a wrong one, told within the shared budget', dense.every(r => r === null) && waited < 5000, `${JSON.stringify(dense)} ${waited.toFixed(0)} ms`);
+    // Samples in step with a wave or a staircase saw a constant or a line, and far out they missed the bell.
+    const above = (w, c, a, b) => [`sin(${w}*x)+${c}`, a, b, c * (b - a) + (Math.cos(w * a) - Math.cos(w * b)) / w];
+    const unseen = [above(31, 2, -5, 5), above(31, 2, 0, 10), above(47.589, 1.0001, -0.685, 5.767), above(18.125, 1.4242, -6.929, 7.539), ['exp(-x^2)', -30000, 30000, Math.sqrt(Math.PI)], ['1/(1+x^2)', -1e6, 1e6, 2 * Math.atan(1e6)], ['1/sqrt(abs(x))', -1, 2, 2 + 2 * Math.SQRT2]]
+        .map(([fn, a, b, want]) => [fn, areaUnder({ fn }, a, b, evaluate)?.integral ?? null, want]);
+    check('a wave above the axis, and a bell in a very wide window, have their own area', unseen.every(([, got, want]) => near(got, want, 1e-5)), JSON.stringify(unseen));
+    const stairs = [[-171, 171, 29241], [-166, 166, 27556]].map(([a, b, area]) => [areaUnder({ fn: 'floor(x)+0.5' }, a, b, evaluate), area]);
+    check('...and a long staircase', stairs.every(([got, area]) => got && near(got.area, area, 1e-6) && Math.abs(got.integral) < 1e-3), JSON.stringify(stairs));
+    const edge = [[0, 1, 0], [0.5, 1, 0], [0, 3, 3], [1, 2, 1], [1, 0, 0]].map(([a, b, want]) => [areaUnder({ fn: 'floor(x)' }, a, b, evaluate), want]);
+    check('floor(x) from 0 to 1 is 0: a jump on the end itself is outside', edge.every(([got, want]) => got && (want ? near(got.area, want, 1e-6) : got.area === 0 && got.integral === 0)), JSON.stringify(edge));
     check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
     // An end the curve has no value at: a finite area only where the climb is
     // slow enough. The amounts are the antiderivatives'.
