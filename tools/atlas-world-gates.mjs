@@ -1224,8 +1224,8 @@ console.log('\n--- the hand on the map');
     // The page owns the selection and carries it across a rebuild by signature,
     // so the map must not drop it by an id that may now name another region.
     const view = read('src/components/AtlasView.tsx') ?? '';
-    check('the page carries its selection across a rebuild by region signature, and drops it once the region is gone',
-        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?was\.find\(r => r\.id === id\)\?\.signature;[\s\S]{0,120}?now\.find\(r => r\.signature === signature\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
+    check('the page carries its selection across a rebuild by region signature (or the topic a link opened it on), and drops it once the region is gone',
+        /useLayoutEffect\(\(\) => \{[\s\S]{0,400}?setSelectedId\(id => \{[\s\S]{0,300}?const old = was\.find\(r => r\.id === id\);[\s\S]{0,200}?now\.find\(r => r\.signature === old\?\.signature\) \?\? \(holds\(old\) \? now\.find\(holds\) : undefined\)\)\?\.id \?\? null;[\s\S]{0,40}?\}\);[\s\S]{0,20}?\}, \[data\?\.regions\]\)/.test(view));
     check('…and the map no longer drops the selection by region id',
         !/placed\.some\(p => p\.region\.id === sel\)/.test(globe));
 }
