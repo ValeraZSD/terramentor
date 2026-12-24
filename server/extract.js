@@ -276,7 +276,8 @@ async function extractXlsx(buffer) {
         sheet.eachRow((row) => {
             const values = Array.isArray(row.values) ? row.values.slice(1) : [];
             // A line break inside a cell would cut the row in two, its other values under the wrong headings.
-            const cells = values.map(v => cellToString(v).replace(/\s*[\r\n]+\s*/g, ' '));
+            const cells = values.map(cellToString)
+                .map(s => (/[\r\n]/.test(s) ? s.split(/[\r\n]+/).map(x => x.trim()).filter(Boolean).join(' ') : s));
             if (cells.some((c) => c.trim() !== '')) parts.push(cells.join(' | '));
         });
         parts.push('');
@@ -293,8 +294,8 @@ const DOCX_COLUMNS_MAX = 63;
 /** A table, a row to a line. A merged cell is said in every place it covers, so a value keeps its headings. */
 function docxTable(table) {
     const held = [];    // by column: what a cell above still says here, and for how many rows
-    return (table.children || []).map(row => {
-        if (row.type !== 'tableRow') return docxText(row);
+    const rows = (table.children || []).map(row => {
+        if (row.type !== 'tableRow') return { text: docxText(row) };
         const cells = (row.children || []).filter(c => c.type === 'tableCell').map(c => {
             const text = docxText(c), said = text.trim().replace(/\s+/g, ' ');
             return { c, text, said, long: said.length > DOCX_CELL_MAX || (c.children || []).some(x => x.type === 'table') };
@@ -315,9 +316,11 @@ function docxTable(table) {
         above();
         const own = cells.filter(x => x.said).length;
         const alone = own + carried < 2 && line[0];
-        if (!own || alone || cells.some(x => x.long)) return cells.map(x => x.text).join('');
-        return `${line.join(' | ')}\n\n`;
-    }).join('');
+        if (!own || alone || cells.some(x => x.long)) return { text: cells.map(x => x.text).join(''), names: alone && cells.length === 1 && line.length > 1 ? line[0] : '' };
+        return { text: `${line.join(' | ')}\n\n`, width: line.length };
+    });
+    // A row across the whole table names the rows under it: on the line over them, it is told from a paragraph between two tables.
+    return rows.map((r, i) => (r.names && r.names.length <= 60 && rows[i - 1]?.width && rows[i - 1].width === rows[i + 1]?.width ? `${r.names}\n` : r.text)).join('');
 }
 
 /** A Word document's text: a paragraph to a block, and a table row on one line, `a | b | c`, as a spreadsheet's. */

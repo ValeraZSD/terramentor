@@ -165,9 +165,9 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         if (!passage || !scroller) return;
         const at = scroller.querySelector<HTMLElement>('[data-passage]');
         scrollIntoViewWithin(at, { boundary: scroller, block: passage.status === 'part' ? 'start' : 'center', padding: 16 });
-        // In a table wider than the window the words may stand in a column out of sight.
+        // In a table wider than the window the words may stand in a column out of sight. A whole row starts at its first.
         const table = at?.closest<HTMLElement>('[data-table]');
-        if (at && table && at !== table) {
+        if (at && table && at !== table && at.tagName !== 'TR') {
             const word = at.getBoundingClientRect(), box = table.getBoundingClientRect();
             if (word.right > box.right || word.left < box.left) table.scrollBy({ left: (word.left + word.right - box.left - box.right) / 2 });
         }
