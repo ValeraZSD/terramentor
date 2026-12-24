@@ -201,10 +201,8 @@ export default function ScheduleModal() {
         if (!projectId || !canSave) return;
         const s = session.current;
         setBusy('save');
-        // Refused days are found out before any others are taken out.
-        if (offAdded && offRemoved.length && !await daysOff.write(api.previewDaysOff(offAdded.first, offAdded.last, offGone).then(() => api.getBreaks()))) { setBusy(null); return; }
-        for (const b of offRemoved) if (!await daysOff.write(api.removeDaysOff(b.id))) { setBusy(null); return; }
-        if (offAdded && !await daysOff.write(api.addDaysOff(offAdded.first, offAdded.last))) { setBusy(null); return; }
+        // Some out and others in is one write: refused, all of them stay as they were.
+        if (offEdited && !await daysOff.write(api.addDaysOff(offAdded?.first, offAdded?.last, offRemoved.map(b => b.id)))) { setBusy(null); return; }
         if (offEdited && session.current === s) { setOffGone([]); setOffFresh(null); }
         if (!courseEdited) {
             setBusy(null);

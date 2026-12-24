@@ -38,8 +38,10 @@ export interface CatchUp {
     total: number;
     /** Studied since coming back: not the first look any more. */
     begun: boolean;
-    /** The choice in force, in days; 1 is all of them today. */
-    days: number;
+    /** The choice in force, in days; 1 is all of them today. Null: days off keep it open for longer than a year. */
+    days: number | null;
+    /** The plan as the server keeps it: what Undo gives back, never read here. */
+    stored: string;
     options: CatchUpChoice[];
     /** Of today's share, not reviewed yet. */
     todayLeft: number;

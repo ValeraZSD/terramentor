@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, Coffee, Layers } from 'lucide-react';
 import { api } from '../../api';
@@ -48,14 +48,26 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
     const id = useId();
     // The press shows at once, and the keyboard's focus goes with it: the plan answers a moment later.
     const [picked, setPicked] = useState<number | null>(null);
-    const spread = async (days: number) => { setPicked(days); await onSpread(days); setPicked(p => (p === days ? null : p)); };
-    const chosen = plan.options.find(o => o.days === (picked ?? plan.days)) ?? plan.options[0];
+    // One write at a time, the last press last: arrow keys pass over the speeds in between.
+    const next = useRef<number | null>(null);
+    const sending = useRef(false);
+    const spread = async (days: number) => {
+        setPicked(days);
+        next.current = days;
+        if (sending.current) return;
+        sending.current = true;
+        for (let d; (d = next.current) != null;) { next.current = null; await onSpread(d); }
+        sending.current = false;
+        setPicked(null);
+    };
+    // None: days off keep the speed in force from ending within a year.
+    const chosen = plan.options.find(o => o.days === (picked ?? plan.days));
     if (plan.todayLeft === 0) {
         return (
             <Card id={id} framed state="catch-up" icon={<Check />} title={t("Today's reviews are done")}>
                 <p className={`mt-2 ${TEXT}`}>
                     <span className="block">{t("{{count}} cards are still waiting.", { count: plan.total })}</span>
-                    <span className="block">{t("Caught up by {{day}}", { day: longDay(chosen.until) })}</span>
+                    {chosen && <span className="block">{t("Caught up by {{day}}", { day: longDay(chosen.until) })}</span>}
                 </p>
                 <Button className="mt-5" busy={busy} onClick={onMore}>{t("Do more today")}</Button>
             </Card>
@@ -71,7 +83,7 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
                 <SegmentedControl
                     block
                     label={t("How fast to catch up")}
-                    value={chosen.days}
+                    value={chosen?.days ?? 0}
                     onChange={days => { void spread(days); }}
                     options={plan.options.map(o => ({
                         value: o.days,
@@ -82,12 +94,16 @@ export function CatchUpCard({ plan, onSpread, onMore, onReview, busy }: {
             </div>
             {/* The height of the longest answer: the button under it stays where it is. */}
             <div className="mt-4 flex min-h-[4.75rem] flex-col gap-1" aria-live="polite">
-                <p className="text-body font-medium text-strong text-balance">{chosen.days === 1 ? t("Caught up by tonight") : t("Caught up by {{day}}", { day: longDay(chosen.until) })}</p>
-                <p className="text-sm text-muted text-balance">
-                    {chosen.coming > 0 && <span className="block">{t("With about {{count}} more cards that come up on the way.", { count: chosen.coming })}</span>}
-                    {chosen.studyDays < chosen.days && <span className="block">{t("Your days off are not counted.")}</span>}
-                    <span className="block">{chosen.days === 1 ? t("New cards wait until then.") : t("New cards wait. If you miss a day, the date moves.")}</span>
-                </p>
+                {chosen && (
+                    <>
+                        <p className="text-body font-medium text-strong text-balance">{chosen.days === 1 ? t("Caught up by tonight") : t("Caught up by {{day}}", { day: longDay(chosen.until) })}</p>
+                        <p className="text-sm text-muted text-balance">
+                            {chosen.coming > 0 && <span className="block">{t("With about {{count}} more cards that come up on the way.", { count: chosen.coming })}</span>}
+                            {chosen.studyDays < chosen.days && <span className="block">{t("Your days off are not counted.")}</span>}
+                            <span className="block">{chosen.days === 1 ? t("New cards wait until then.") : t("New cards wait. If you miss a day, the date moves.")}</span>
+                        </p>
+                    </>
+                )}
             </div>
             <Button variant="primary" size="lg" onClick={onReview} className="mt-4 w-full">{t("Start with {{count}} cards", { count: plan.todayLeft })}</Button>
         </Card>

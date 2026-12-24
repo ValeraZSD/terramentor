@@ -7,10 +7,12 @@ import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import { todayStr } from '../../utils/tree';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
+import { cx } from '../ui/vocabulary';
 import { AddRow } from '../ui/List';
 import BreakSummary from './BreakSummary';
-import { dayCount, dayRange, type DaysOff, type DaysOffDraft, type DaysOffPreview } from './breakData';
+import { dayCount, dayRange, type DaysOff, type DaysOffDraft } from './breakData';
 import { useBreaks } from './useBreaks';
+import { useDaysOffPreview } from './useDaysOffPreview';
 
 /**
  * The learner's days off in a course's plan: a holiday set before it starts.
@@ -22,7 +24,7 @@ export default function DaysOffSection({ saved, removed, fresh, today, onRemove,
     /** The stored ones, without those taken out in this edit (`removed`, their ids). */
     saved: DaysOff[]; removed: number[]; fresh: DaysOffDraft | null; today: string; disabled?: boolean;
     onRemove: (id: number) => void; onFresh: (next: DaysOffDraft | null) => void;
-    /** The new row's dates cannot be saved, and it says why. */
+    /** The new row's dates cannot be saved: it says why, or what they do is not on screen yet. */
     onRefused: (refused: boolean) => void;
 }) {
     const { t } = useTranslation();
@@ -103,25 +105,12 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
     const { t } = useTranslation();
     const id = useId();
     const { first, last } = draft;
-    const [seen, setSeen] = useState<DaysOffPreview | null>(null);
-    const [refusal, setRefusal] = useState<string | null>(null);
     const valid = isDaysOff(draft, today);
+    // A stretch taken out beside this row can be the one these dates ran into.
+    const { seen, refusal, ready } = useDaysOffPreview(draft, valid, without);
     const { missing, wrong } = wrongDates(draft, today);
     const refused = refusal ?? (wrong ? t(wrong) : null);
-    const blocked = refusal != null || (!valid && !!(first || last));
-    const others = without.join();
-    // A stretch taken out beside this row can be the one these dates ran into.
-    const stored = useBreaks(false).data?.breaks.map(b => b.id).join();
-    useEffect(() => {
-        setRefusal(null);
-        if (!valid) { setSeen(null); return; }
-        let live = true;
-        api.previewDaysOff(first, last, others ? others.split(',').map(Number) : []).then(
-            e => { if (live) setSeen(e); },
-            (err: Error) => { if (live) { setSeen(null); setRefusal(err.message); } },
-        );
-        return () => { live = false; };
-    }, [first, last, valid, others, stored]);
+    const blocked = valid ? !ready : !!(first || last);
     useEffect(() => {
         onRefused?.(blocked);
         return () => onRefused?.(false);
@@ -130,7 +119,7 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
     const row = useRef<HTMLDivElement>(null);
     // The button that opened this row is gone: the first date takes its focus.
     useEffect(() => { row.current?.querySelector('input')?.focus(); }, []);
-    const answered = seen != null || refusal != null;
+    const answered = (valid && seen != null) || refusal != null;
     useEffect(() => { if (answered) scrollIntoViewWithin(row.current, { boundary: document.body }); }, [answered]);
     return (
         <div ref={row} className="space-y-3 scroll-mb-6">
@@ -153,9 +142,9 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
             <div aria-live="polite" className="!mt-0">
                 {refused ? <p className="pt-3 text-sm text-danger">{refused}</p>
                     : missing ? <p className="pt-3 text-sm text-muted">{t(missing)}</p>
-                        : seen && <div className="pt-3"><BreakSummary preview={seen} today={today} /></div>}
+                        : valid && seen && <div className={cx('pt-3 transition-opacity', !ready && 'opacity-50')}><BreakSummary preview={seen} today={today} /></div>}
             </div>
-            {onSave && <div className="flex justify-end"><Button variant="primary" className="max-sm:w-full" disabled={!valid || blocked || disabled} onClick={onSave}>{t("Save")}</Button></div>}
+            {onSave && <div className="flex justify-end"><Button variant="primary" className="max-sm:w-full" disabled={!ready || disabled} onClick={onSave}>{t("Save")}</Button></div>}
         </div>
     );
 }

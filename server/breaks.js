@@ -2,7 +2,7 @@
 // the one answer every screen about days off and catching up reads.
 import db from './database.js';
 import { catchUpView, waitingAfter } from './catchUp.js';
-import { checkDaysOff, daysOffOn, daysOffRanges, storedDaysOff } from './daysOff.js';
+import { checkDaysOff, daysOffOn, daysOffRanges, storedDaysOff, takeOut } from './daysOff.js';
 import { offRanges } from './daysOffModel.js';
 import { libraryPace, projectVerdict } from './pace.js';
 import { getValidStudyDates } from './scheduling.js';
@@ -27,11 +27,11 @@ export function breaksView({ now = new Date() } = {}) {
  * What `first` to `last` off would do, on top of the days off already set: each
  * active course whose date is still ahead when they begin, and the cards that
  * will be waiting after. `without`: ids the learner is taking out in the same
- * edit. Writes nothing.
+ * edit. Stores nothing of it.
  */
 export function previewDaysOff(first, last, { now = new Date(), without = [] } = {}) {
     const today = studyToday({ now: now.getTime() });
-    const kept = storedDaysOff().filter(b => !without.includes(b.id));
+    const kept = takeOut(storedDaysOff(), without, today);
     checkDaysOff(first, last, today, kept);
     const before = offRanges(kept);
     const after = offRanges([...kept, { id: 0, first, last }]);
@@ -56,5 +56,7 @@ export function previewDaysOff(first, last, { now = new Date(), without = [] } =
             ...(inside && left > 0 ? { lastDay: getValidStudyDates(today, c.deadline, studyDays, after).at(-1) } : {}),
         });
     }
-    return { effects, waiting: waitingAfter(first, last, { now }) };
+    // Beside other days off, the learner is back after all of them.
+    const run = after.find(r => r.first <= first && last <= r.last);
+    return { effects, waiting: waitingAfter(run.first, run.last, { now, ranges: after }) };
 }

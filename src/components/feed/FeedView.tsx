@@ -576,7 +576,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
 
     // No cards at all with a healthy header = nothing to study and no projects
     // (composeFeed emits an all-clear notice whenever projects exist).
-    if (feedCards.length === 0 && feedHeader) {
+    // A day off is the page below, with cards or without: its card is how the
+    // learner ends it.
+    if (feedCards.length === 0 && feedHeader && !resting) {
         return (
             // The first run is THIS screen. A new library is empty (no seeded
             // tutorial project, which could only ever be English whatever

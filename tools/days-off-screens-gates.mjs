@@ -43,10 +43,16 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import { DaysOffSettings } from './src/components/breaks/DaysOffSection';
             import { BreakProposals } from './src/components/breaks/BreakProposals';
+            import FeedScreen from './src/components/feed/FeedScreen';
+            import { api } from './src/api';
             import { rateCard } from './src/offline/ratings';
             import { sendNow } from './src/offline/answerSender';
             const TodayCard = () => createElement(BreakCard, { breaks: useBreaks(true) });
-            const parts = { TodayCard, ScheduleModal, CatchUpCard, DayOffCard, DaysOffSettings, BreakProposals };
+            const Early = ({ first, last }) => {
+                const { asked, write } = useBreaks(true);
+                return createElement('button', { onClick: () => { void write(api.addDaysOff(first, last)); } }, 'Add', asked ? ' answered' : ' waiting');
+            };
+            const parts = { TodayCard, ScheduleModal, CatchUpCard, DayOffCard, DaysOffSettings, BreakProposals, FeedScreen, Early };
             window.__gate = { act, useStore, rateCard, sendNow, mount: (el, name, props) => {
                 const r = createRoot(el);
                 act(() => r.render(createElement(MemoryRouter, null, createElement(parts[name], props))));
@@ -58,9 +64,12 @@ const bundle = (await esbuild.build({
     loader: { '.css': 'empty', '.svg': 'dataurl' },
 })).outputFiles[0].text;
 
-const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+// The page's clock stands still, and every date here is counted from it.
+const NOW = Date.parse('2026-06-10T12:00:00.000Z');
+const day = (n) => new Date(NOW + n * 864e5).toISOString().slice(0, 10);
+const header = { date: day(0), stats: { itemsDoneToday: 0, lessonsReadToday: 0, questionsAnsweredToday: 0, accuracyToday: null, cardsReviewedToday: 0, newCardsIntroducedToday: 0 }, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null };
 const plan = (over = {}) => ({
-    total: 142, begun: false, days: 8, todayLeft: 23,
+    total: 142, begun: false, days: 8, stored: 'pace 8', todayLeft: 23,
     options: [
         { days: 1, studyDays: 1, perDay: 142, until: day(0), coming: 0 },
         { days: 4, studyDays: 4, perDay: 40, until: day(3), coming: 15 },
@@ -75,6 +84,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
     const w = dom.window;
     w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
     w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    w.IntersectionObserver = w.ResizeObserver;
     w.Element.prototype.scrollTo = function () { };
     w.Element.prototype.scrollIntoView = function () { };
     w.IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,6 +95,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         const [path, method] = [String(url).replace(/^.*\/api/, ''), init.method ?? 'GET'];
         const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
         calls.push(`${method} ${path}`);
+        if (state.hold && path.startsWith(state.hold)) await new Promise(r => { state.release = r; });
         if (path === '/build') return answer({ buildId: 'x', answerTimes: 2 });
         if (method === 'PUT' && path.startsWith('/ai/flashcards/')) {
             if (state.away) throw new TypeError('Failed to fetch');
@@ -96,11 +107,22 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         if (path.startsWith('/breaks/preview')) return refuse && (refuse !== 'taken' || state.breaks.length) ? answer({ error: refuse }, 400) : answer(preview ?? { effects: [], waiting: { back: day(12), cards: 195, days: 10 } });
         if (path.startsWith('/breaks/spread')) {
             if (method === 'GET') return answer({ days: Number(/days=(\d+)/.exec(path)[1]), studyDays: 10, perDay: 19, until: day(9), coming: 40 });
-            state.catchUp.days = JSON.parse(init.body).days;
-        } else if (method === 'POST' && path === '/breaks') state.breaks.push({ id: 7, ...JSON.parse(init.body) });
+            const body = JSON.parse(init.body);
+            if (path.endsWith('/undo') && body.from !== state.catchUp.stored) return answer({ error: 'changed' }, 409);
+            state.catchUp.stored = path.endsWith('/undo') ? body.to : `pace ${body.days}`;
+            state.catchUp.days = Number(state.catchUp.stored.slice(5));
+        } else if (method === 'POST' && path === '/breaks') {
+            const { without = [], ...dates } = JSON.parse(init.body);
+            if (state.refuseWrite) return answer({ error: state.refuseWrite }, 400);
+            state.breaks = state.breaks.filter(b => !without.includes(b.id));
+            if (dates.first) state.breaks.push({ id: 7, ...dates });
+        }
         else if (method === 'DELETE') state.breaks = state.breaks.filter(b => b.id !== parseInt(path.split('/').at(-1)));
+        if (path === '/feed/header') return answer(header);
+        if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header, items: state.feed ?? [], exhausted: true });
         return answer(path.startsWith('/breaks') ? state : []);
     };
+    w.eval(`{ const Real = Date; window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(${NOW}); } static now() { return ${NOW}; } }; }`);
     w.eval(bundle);
     const { act, mount, useStore, rateCard, sendNow } = w.__gate;
     if (store) act(() => useStore.setState(store));
@@ -115,7 +137,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         await settle();
     };
     return {
-        el, state, writes, reads, calls, named, act, rateCard, sendNow, body: w.document.body,
+        el, state, writes, reads, calls, named, act, settle, useStore, rateCard, sendNow, body: w.document.body,
         text: () => el.textContent.replace(/\s+/g, ' '),
         press: async (words) => { const b = named(words); if (!b) throw new Error(`no "${words}" in ${el.textContent}`); act(() => b.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }))); await settle(); },
         fill,
@@ -148,12 +170,21 @@ section('1. Today, after days away');
     await slow.act(async () => { answered(); await new Promise(r => setImmediate(r)); });
     check('…and the plan has the last word', now()[0][0] === '8 days', now());
     slow.close();
-    const today = await page('TodayCard', {}, { data: { breaks: [], current: null, catchUp: plan() }, store: { feedScope: null, feedHeader: { date: day(0), stats: {} } } });
+    const sent = [], answers = [];
+    const quick = await page('CatchUpCard', { ...props, onSpread: d => { sent.push(d); return new Promise(r => answers.push(r)); } });
+    await quick.press('4 days'); await quick.press('8 days'); await quick.press('Today');
+    const alone = [...sent];
+    await quick.act(async () => { answers[0](); await new Promise(r => setImmediate(r)); });
+    check('speeds pressed quickly: one write at a time, and the last one pressed is the last sent', String(alone) === '4' && String(sent) === '4,1', sent);
+    quick.close();
+    const card = { key: 'card:9', kind: 'flashcard', isNew: false, card: { id: 9, node_id: 1, front: 'a', back: 'b' } };
+    const today = await page('TodayCard', {}, { data: { breaks: [], current: null, catchUp: plan() }, store: { feedScope: null, feedHeader: header, feedCards: [card] } });
     await today.press('Start with');
     const before = today.reads.filter(r => r.startsWith('/feed')).length;
     const leave = [...today.body.querySelectorAll('button')].find(b => /^(Close|Done|Back|Exit|End)/.test((b.getAttribute('aria-label') ?? b.textContent).trim()));
     await today.act(async () => { leave?.click(); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); });
-    check('after the session Today is read again: a card reviewed there is not asked twice', !!leave && today.reads.filter(r => r.startsWith('/feed')).length > before, [leave?.textContent, today.reads, today.body.textContent.slice(0, 300)]);
+    check('after the session Today is read again: a card reviewed there is not asked twice', !!leave && today.reads.filter(r => r.startsWith('/feed')).length > before
+        && today.useStore.getState().feedCards.length === 0 && today.useStore.getState().feedLoadError == null, [today.useStore.getState().feedCards.length, String(today.useStore.getState().feedLoadError), leave?.textContent, today.reads, today.body.textContent.slice(0, 300)]);
     today.close();
     const kept = await page('TodayCard', {}, { data: { breaks: [], current: null, catchUp: plan({ begun: true }), away: true } });
     await kept.act(async () => { for (const id of [1, 2]) await kept.rateCard({ id, node_id: 1, review_count: 0 }, 'good', 0.9); });
@@ -172,6 +203,16 @@ section('1. Today, after days away');
     done.close();
 }
 
+{
+    const picked = [], data = plan({ days: null });
+    const p = await page('CatchUpCard', { plan: data, busy: false, onSpread: d => picked.push(d), onMore: () => { }, onReview: () => { } });
+    const speeds = [...p.el.querySelectorAll('[role=radio]')], w = p.el.ownerDocument.defaultView;
+    check('a pace none of the choices is: the first one can be reached by Tab', speeds.length > 2 && speeds.map(s => s.tabIndex).join() === speeds.map((_, i) => i ? -1 : 0).join(), speeds.map(s => s.tabIndex));
+    for (const key of ['ArrowLeft', 'ArrowRight']) { p.act(() => { speeds[0].dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true })); }); await p.settle(); }
+    check('…and the arrows start at the ends', JSON.stringify(picked) === JSON.stringify([data.options.at(-1).days, data.options[0].days]), picked);
+    p.close();
+}
+
 section('2. A day off');
 {
     const seen = [];
@@ -180,6 +221,14 @@ section('2. A day off');
     await p.press('Study just today'); await p.press('End my days off');
     check('study only today, or end them', JSON.stringify(seen) === '["today","end"]', seen);
     p.close();
+    const store = { feedScope: null, feedHeader: header, feedCards: [], projects: [], projectsLoaded: true, feedLoading: false };
+    const current = { id: 1, first: day(-1), last: day(3), back: day(4) };
+    const empty = await page('FeedScreen', {}, { data: { breaks: [current], current, catchUp: null }, store });
+    check('with no course yet it is there too, with its way out', !!empty.named('End my days off') && !empty.text().includes('first course'), empty.text());
+    empty.close();
+    const first = await page('FeedScreen', {}, { store });
+    check('…and without a day off that screen is the first step', !first.named('End my days off') && first.text().length > 20, first.text());
+    first.close();
 }
 
 section('3. Settings');
@@ -194,6 +243,13 @@ section('3. Settings');
     check('the last before the first: it says so', p.text().includes('The last day is before the first day') && p.named('Save').disabled, p.text());
     await p.fill(0, day(2)); await p.fill(1, day(11));
     check('what the dates do is said before Save, and nothing is written', p.text().includes('195') && p.text().includes('10 days off') && !p.writes.length, [p.text(), p.writes]);
+    p.state.hold = '/breaks/preview';
+    await p.fill(1, day(12));
+    const early = p.named('Save').disabled;
+    p.state.hold = null;
+    await p.act(async () => { p.state.release(); }); await p.settle();
+    check('other dates: Save waits until what they do is on screen', early && !p.named('Save').disabled, p.text());
+    await p.fill(1, day(11));
     await p.press('Save');
     check('Save sends both dates, once', JSON.stringify(p.writes) === JSON.stringify([`POST /breaks ${JSON.stringify({ first: day(2), last: day(11) })}`]), p.writes);
     check('the row is in the list and the form is gone', !p.el.querySelector('input') && !!p.named('Remove days off'));
@@ -207,6 +263,12 @@ section('3. Settings');
     await taken.press('Remove days off');
     check('the days in the way taken out: Save is free again', stuck && !taken.named('Save').disabled, taken.text());
     taken.close();
+    const soon = await page('Early', { first: day(2), last: day(4) }, { data: { breaks: [], current: null, catchUp: null, hold: '/breaks' } });
+    const before = soon.text();
+    soon.state.hold = null;
+    await soon.press('Add');
+    check('a write answered before the first look is the first look', before.endsWith('waiting') && soon.text().endsWith('answered'), [before, soon.text()]);
+    soon.close();
     await no.press('Cancel');
     check('Cancel leaves without a write', !no.el.querySelector('input') && !no.writes.length, no.writes);
     no.close();
@@ -215,21 +277,29 @@ section('3. Settings');
 section('4. In a course’s plan');
 {
     const trip = { id: 1, first: day(2), last: day(4) };
-    const p = await page('ScheduleModal', {}, {
+    const open = () => page('ScheduleModal', {}, {
         data: { breaks: [trip], current: null, catchUp: null },
         store: { showScheduleModal: true, scheduleModalProjectId: 5, projects: [{ id: 5, name: 'Dutch', start_date: day(-10), deadline: day(60), study_days: '[1,2,3,4,5]', status: 'active' }] },
     });
+    const p = await open();
     p.state.breaks.push({ id: 2, first: day(20), last: day(22) }); // another computer's
     await p.press('Remove days off');
     await p.press('Add days off'); await p.fillOff(0, day(3));
     check('half a row stops Save', p.named('Save').disabled, p.text().slice(-300));
     await p.fillOff(1, day(6));
     check('new days are looked at without the ones taken out', p.reads.at(-1).includes('without=1') && !p.named('Save').disabled, p.reads.at(-1));
-    const asked = p.calls.length;
+    p.state.refuseWrite = 'No room';
     await p.press('Save');
-    check('Save asks about the new days before it takes any out', /^GET \/breaks\/preview.*without=1/.test(p.calls[asked]), p.calls.slice(asked));
-    check('Save takes out the one removed and adds the new one, nothing else', JSON.stringify(p.writes) === JSON.stringify(['DELETE /breaks/1', `POST /breaks ${JSON.stringify({ first: day(3), last: day(6) })}`]), p.writes);
+    check('refused: the days it would have taken out are still there', p.state.breaks.map(b => b.id).join() === '1,2' && !p.named('Save').disabled, p.state.breaks);
+    p.state.refuseWrite = null;
+    p.writes.length = 0;
+    await p.press('Save');
+    check('Save takes out the one removed and adds the new one in one write, nothing else', JSON.stringify(p.writes) === JSON.stringify([`POST /breaks ${JSON.stringify({ first: day(3), last: day(6), without: [1] })}`]), p.writes);
     p.close();
+    const gone = await open();
+    await gone.press('Remove days off'); await gone.press('Save');
+    check('one taken out and none added: that alone is sent', String(gone.writes) === 'POST /breaks {"without":[1]}', gone.writes);
+    gone.close();
 }
 
 section('5. What the assistant proposes');
@@ -242,11 +312,33 @@ section('5. What the assistant proposes');
     await p.press('Undo');
     check('Undo removes those days off', p.writes[1] === 'DELETE /breaks/7?whole=1' && !!p.named('Add days off'), p.writes);
     p.close();
+    // As in a browser, where each state is drawn by itself: `act` would draw them as one.
+    for (const [words, done, props, data] of [
+        ['Add days off', 'Added', { breaks, catchUps: [] }, undefined],
+        ['Set this pace', 'Pace set', { breaks: [], catchUps: [10] }, { breaks: [], current: null, catchUp: plan() }],
+    ]) {
+        const real = await page('BreakProposals', props, data && { data });
+        const w = real.el.ownerDocument.defaultView;
+        w.IS_REACT_ACT_ENVIRONMENT = false;
+        const button = real.named(words), shown = [];
+        new w.MutationObserver(() => shown.push(real.text())).observe(real.el, { childList: true, subtree: true, characterData: true });
+        button.focus();
+        button.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 0 }));
+        for (let i = 0; i < 100 && !real.text().includes(done); i++) await new Promise(r => setTimeout(r, 10));
+        check(`"${words}": the button pressed keeps the focus, and nothing says it was like this already`,
+            real.text().includes(done) && real.focused() === button && button.isConnected && !shown.some(s => s.includes('Already like this')), [real.focused()?.tagName, shown.at(-1)]);
+        real.close();
+    }
     const running = { first: day(-9), last: day(9) };
     const long = await page('BreakProposals', { breaks: [running], catchUps: [] }, { data: { breaks: [{ id: 3, ...running }], current: null, catchUp: null } });
-    await long.press('Undo');
-    check('Undo of days off added long ago leaves the days that passed', long.writes[0] === 'DELETE /breaks/3', long.writes);
+    check('days off that no press here added: nothing to press, so no Undo of what was set elsewhere', !long.el.querySelector('button') && long.text().includes('Already like this'), long.text());
     long.close();
+    const wait = await page('BreakProposals', { breaks, catchUps: [] }, { data: { breaks: [], current: null, catchUp: null, hold: '/breaks/preview' } });
+    const early = wait.named('Add days off').disabled;
+    wait.state.hold = null;
+    await wait.act(async () => { wait.state.release(); }); await wait.settle();
+    check('the press waits until what the days do is on screen', early && !wait.named('Add days off').disabled && wait.text().includes('195'), wait.text());
+    wait.close();
     const clash = await page('BreakProposals', { breaks, catchUps: [] }, { refuse: 'Some of these days are already days off.' });
     check('days that are days off already: it says so and offers no press', !clash.el.querySelector('button') && clash.text().includes('already days off'), clash.text());
     clash.close();
@@ -258,7 +350,13 @@ section('5. What the assistant proposes');
     await pace.press('Set this pace');
     check('a pace is set on the press', pace.writes[0] === 'POST /breaks/spread {"days":10}' && pace.text().includes('Pace set'), pace.writes);
     await pace.press('Undo');
-    check('Undo sets the pace from before', pace.writes[1] === 'POST /breaks/spread {"days":8}', pace.writes);
+    check('Undo gives back the very plan from before', pace.writes[1] === 'POST /breaks/spread/undo {"from":"pace 10","to":"pace 8"}' && !!pace.named('Set this pace'), pace.writes);
+    await pace.press('Set this pace');
+    Object.assign(pace.state.catchUp, { days: 4, stored: 'pace 4', total: 100 }); // another window's
+    const looks = pace.reads.filter(r => r.startsWith('/breaks/spread')).length;
+    await pace.press('Undo');
+    check('a pace chosen elsewhere since is not overwritten, and the box offers its press again', pace.state.catchUp.stored === 'pace 4' && !!pace.named('Set this pace') && !pace.text().includes('Pace set'), pace.text());
+    check('…and what the pace asks is read again', pace.reads.filter(r => r.startsWith('/breaks/spread')).length > looks);
     pace.close();
     const same = await page('BreakProposals', { breaks: [], catchUps: [10] }, { data: { breaks: [], current: null, catchUp: plan({ days: 10 }) } });
     check('a pace already in force offers no press', !same.el.querySelector('button') && same.text().includes('Already like this'), same.text());

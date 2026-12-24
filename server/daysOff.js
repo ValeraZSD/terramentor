@@ -8,6 +8,7 @@
 //
 // What reads them: the topic dates and study-day counts (server/scheduling.js),
 // the pace verdict (server/pace.js) and the reviews asked for (server/catchUp.js).
+import { randomInt } from 'node:crypto';
 import { KeyedError, k } from './clientError.js';
 import { getSetting, setSettingValue } from './settingsStore.js';
 import { DAYS_OFF_SETTING, isDaysOffList, MAX_DAYS_OFF, MAX_STRETCHES, offRanges } from './daysOffModel.js';
@@ -35,9 +36,11 @@ export const daysOffRanges = () => read().ranges;
 /** The stretch `day` is in, unless the learner is studying that day anyway. */
 export const daysOffOn = (day) => storedDaysOff().find(b => b.first <= day && day <= b.last && b.study_day !== day) ?? null;
 
+/** Room is made by the days longest gone: `checkDaysOff` keeps those to come within the limit. */
 const save = (list, today) => {
     const from = addDays(today, -KEEP_DAYS);
-    setSettingValue(DAYS_OFF_SETTING, JSON.stringify(list.filter(b => b.last >= from).slice(-MAX_STRETCHES)));
+    const byEnd = list.filter(b => b.last >= from).sort((a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0));
+    setSettingValue(DAYS_OFF_SETTING, JSON.stringify(byEnd.slice(-MAX_STRETCHES)));
 };
 
 /** The two dates of new days off, checked beside the ones in `list`; throws words for the learner. */
@@ -47,47 +50,64 @@ export function checkDaysOff(first, last, today, list = storedDaysOff()) {
     if (last < today) throw new KeyedError(k('These days have already passed.'));
     if (daysBetween(first, last) >= MAX_DAYS_OFF) throw new KeyedError(k('Days off can be at most a year long.'));
     if (list.some(b => b.first <= last && first <= b.last && b.last >= today)) throw new KeyedError(k('Some of these days are already days off.'));
+    if (list.filter(b => b.last >= today).length >= MAX_STRETCHES) throw new KeyedError(k('Your plan has no room for more days off. Remove some first.'));
 }
 
-const nextId = () => Math.max(0, ...storedDaysOff().map(b => b.id)) + 1;
+/** Drawn, not counted: a screen still showing a stretch that was removed must not reach the one added since. */
+const newId = () => randomInt(1, 2 ** 47);
 
-export function addDaysOff(first, last, today) {
-    checkDaysOff(first, last, today);
-    const id = nextId();
-    save([...storedDaysOff(), { id, first, last }], today);
+/**
+ * `list` without the stretches in `ids`. Of one that has begun, the days that
+ * passed stay: they were days off. `whole` takes those out too.
+ */
+export function takeOut(list, ids, today, { whole = false } = {}) {
+    return list.flatMap(b => {
+        if (!ids.includes(b.id)) return [b];
+        if (whole || b.first >= today || b.last < today) return [];
+        const ended = { ...b, last: addDays(today, -1) };
+        if (ended.study_day > ended.last) delete ended.study_day;
+        return [ended];
+    });
+}
+
+/** New days off. `without`: ids taken out in the same edit; both are stored, or neither. */
+export function addDaysOff(first, last, today, { without = [] } = {}) {
+    const list = takeOut(storedDaysOff(), without, today);
+    checkDaysOff(first, last, today, list);
+    const id = newId();
+    save([...list, { id, first, last }], today);
     return id;
 }
 
 /**
- * Take a stretch out of the plan. Of one that has begun, the days that passed
- * stay: they were days off. `whole` takes those out too, for Undo of a stretch
- * just added. False when there is none with this id.
+ * Take a stretch out of the plan (`takeOut`), `whole` for Undo of one just
+ * added. False when there is none with this id.
  */
 export function removeDaysOff(id, today, { whole = false } = {}) {
     const list = storedDaysOff();
-    const b = list.find(x => x.id === id);
-    if (!b) return false;
-    if (!whole && b.first < today && b.last >= today) return endDaysOff(id, today);
-    save(list.filter(b => b.id !== id), today);
+    if (!list.some(b => b.id === id)) return false;
+    save(takeOut(list, [id], today, { whole }), today);
     return true;
 }
+
+/** The same for several, in one write. One that is gone already is what was asked for. */
+export const removeEach = (ids, today) => save(takeOut(storedDaysOff(), ids, today), today);
 
 /** Back early: the days off end yesterday, or never were when they began today. */
 export function endDaysOff(id, today) {
     const b = storedDaysOff().find(x => x.id === id);
     if (!b || b.first > today || b.last < today) return false;
-    if (b.first === today) return removeDaysOff(id, today);
-    const ended = { ...b, last: addDays(today, -1) };
-    if (ended.study_day > ended.last) delete ended.study_day;
-    save(storedDaysOff().map(x => (x.id === id ? ended : x)), today);
-    return true;
+    return removeDaysOff(id, today);
 }
 
-/** The same from Today's card, which counts days off set right after these as one: they end too. */
+/** The same from Today's card, which counts days off set right after these as one: they end too, in one write. */
 export function backToday(id, today) {
-    let last = storedDaysOff().find(x => x.id === id)?.last;
-    if (!endDaysOff(id, today)) return false;
-    for (let next; (next = storedDaysOff().find(b => b.first === addDays(last, 1))); last = next.last) removeDaysOff(next.id, today);
+    const list = storedDaysOff();
+    const b = list.find(x => x.id === id);
+    if (!b || b.first > today || b.last < today) return false;
+    const run = [b];
+    for (let next; (next = list.find(x => x.first === addDays(run.at(-1).last, 1)));) run.push(next);
+    save(takeOut(list, run.map(x => x.id), today), today);
     return true;
 }
 
@@ -101,6 +121,6 @@ export function studyOnDayOff(id, today) {
         return true;
     }
     const until = { ...b, last: addDays(today, -1) };
-    save([...storedDaysOff().map(x => (x.id === id ? until : x)), { id: nextId(), first: today, last: b.last, study_day: today }], today);
+    save([...storedDaysOff().map(x => (x.id === id ? until : x)), { id: newId(), first: today, last: b.last, study_day: today }], today);
     return true;
 }

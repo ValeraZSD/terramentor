@@ -87,21 +87,23 @@ export const isPile = (cards, usual) => cards > Math.max(SMALL_PILE, usual * PIL
 export const suggestedDays = (cards, usual) => Math.min(LONGEST_SUGGESTED, Math.max(2, Math.ceil(cards / (2 * Math.max(LEAST_USUAL, usual)))));
 
 /**
- * The day (0 is today) the pile is gone at `perDay` cards a day.
+ * The day (0 is today) the pile is gone at `perDay` cards a day, or null when it
+ * is not within `HORIZON` days.
  * @param {number} perDay
  * @param {number} owed      cards owed today, the ones already reviewed today among them
  * @param {number[]} coming  cards coming due on day 1, 2, ...; index 0 is not read
  * @param {(k: number) => boolean} [off] is day k a day off?
+ * @param {number} [today]   cards today takes: more than a share once more were done or asked for
  */
-export function lastDay(perDay, owed, coming, off = () => false) {
+export function lastDay(perDay, owed, coming, off = () => false, today = perDay) {
     let left = owed;
     for (let k = 0; k < HORIZON; k++) {
         if (k > 0) left += coming[k] ?? 0;
         if (off(k)) continue;
-        left -= perDay;
+        left -= k === 0 ? today : perDay;
         if (left <= 0) return k;
     }
-    return HORIZON;
+    return null;
 }
 
 /** The days from today that hold `studyDays` days of study: longer than that when days off are in between. */
@@ -121,9 +123,10 @@ export function studyDaysIn(days, off = () => false) {
 /**
  * The fewest cards a day that clear the pile within `days` days from today, days
  * off among them. The exact fewest: asking again for the length a choice really
- * takes gives that same choice back.
+ * takes gives that same choice back. `done`: how many of `owed` were reviewed
+ * today already; beyond a share, they leave less for the days after.
  */
-export function perDayFor(days, owed, coming, off = () => false) {
+export function perDayFor(days, owed, coming, off = () => false, done = 0) {
     let total = owed;
     let study = 0;
     let least = Infinity;
@@ -131,7 +134,8 @@ export function perDayFor(days, owed, coming, off = () => false) {
         if (k > 0) total += coming[k] ?? 0;
         if (off(k)) continue;
         study++;
-        least = Math.min(least, Math.ceil(total / study));
+        const even = Math.ceil(total / study);
+        least = Math.min(least, even >= done ? even : Math.ceil((total - done) / (study - 1)));
     }
     return Math.max(1, Number.isFinite(least) ? least : total);
 }
@@ -140,17 +144,22 @@ export function perDayFor(days, owed, coming, off = () => false) {
  * What the learner chooses between: all today, and three speeds around the
  * suggested one. `days` is how long each really takes, days off in between
  * included, so no two say the same and the calendar agrees.
- * `current` (cards a day) is always among them.
+ * `current` (cards a day) is among them, unless days off keep it from ending
+ * within `HORIZON`: then `current` is null in the answer.
+ * `done`: reviewed today already. `shares`: how many days' worth today asks for.
  */
-export function speeds({ owed, coming, usual, current = null, off = () => false }) {
+export function speeds({ owed, coming, usual, current = null, off = () => false, done = 0, shares = 1 }) {
     const suggest = suggestedDays(owed, usual);
     const all = { days: 1, perDay: owed, last: 0 };
-    const at = (perDay) => { const last = lastDay(perDay, owed, coming, off); return { days: last + 1, perDay, last }; };
-    const mine = current == null ? null : at(current);
+    const at = (perDay, n = 1) => {
+        const last = lastDay(perDay, owed, coming, off, Math.max(perDay * n, done));
+        return last == null ? null : { days: last + 1, perDay, last };
+    };
+    const mine = current == null ? all : at(current, shares);
     const out = new Map([[1, all]]);
     for (const days of [Math.ceil(suggest / 2), suggest, Math.min(LONGEST_CATCH_UP, suggest * 2)]) {
-        const o = at(perDayFor(spanOf(days, off), owed, coming, off));
-        if (o.days > 1 && !out.has(o.days)) out.set(o.days, o);
+        const o = at(perDayFor(spanOf(days, off), owed, coming, off, done));
+        if (o && o.days > 1 && !out.has(o.days)) out.set(o.days, o);
     }
     if (mine && mine.days > 1) {
         // Four at most: the one nearest the learner's own makes room for it.
@@ -160,5 +169,5 @@ export function speeds({ owed, coming, usual, current = null, off = () => false 
         }
         out.set(mine.days, mine);
     }
-    return { options: [...out.values()].sort((a, b) => a.days - b.days), suggest, current: mine ? mine.days : 1 };
+    return { options: [...out.values()].sort((a, b) => a.days - b.days), suggest, current: mine?.days ?? null };
 }

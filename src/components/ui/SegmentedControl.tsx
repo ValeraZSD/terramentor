@@ -183,7 +183,9 @@ export function SegmentedControl<T extends string | number>({
         const usable = options.filter(o => !o.disabled);
         if (!usable.length) return;
         const at = usable.findIndex(o => o.value === value);
-        select(usable[(at + delta + usable.length) % usable.length].value);
+        // Nothing chosen: forwards begins at the first, backwards at the last.
+        const from = at < 0 && delta < 0 ? 0 : at;
+        select(usable[(from + delta + usable.length) % usable.length].value);
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
@@ -266,7 +268,7 @@ export function SegmentedControl<T extends string | number>({
                 className,
             )}
         >
-            {options.map(o => {
+            {options.map((o, i) => {
                 const selected = o.value === value;
                 return (
                     <button
@@ -276,7 +278,8 @@ export function SegmentedControl<T extends string | number>({
                         aria-checked={selected}
                         data-segment
                         data-selected={selected}
-                        tabIndex={selected ? 0 : -1}
+                        // Nothing chosen: the first is the way in.
+                        tabIndex={selected || (i === 0 && options.every(x => x.value !== value)) ? 0 : -1}
                         disabled={o.disabled}
                         title={o.title}
                         aria-keyshortcuts={o.keyshortcuts}

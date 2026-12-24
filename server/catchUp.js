@@ -127,15 +127,21 @@ function startPlan(plan, nowIso, day) {
     if (plan && last >= plan.from && daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
     if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
     if (daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
-    const owed = waitingNow(nowIso, day) + reviewedOn(day);
+    const done = reviewedOn(day);
+    const owed = waitingNow(nowIso, day) + done;
     const usual = usualReviews(last, day.timeZone);
     if (!isPile(owed, usual)) return plan && !plan.done ? { ...plan, done: true } : plan;
     const off = offFrom(today);
-    return { gap: last, from: today, perDay: perDayFor(spanOf(suggestedDays(owed, usual), off), owed, comingDue(nowIso, day, off), off) };
+    return { gap: last, from: today, perDay: suggestedShare(owed, usual, comingDue(nowIso, day, off), off, done) };
 }
+/** The cards a day a pile starts with. */
+const suggestedShare = (owed, usual, coming, off, done = 0) => perDayFor(spanOf(suggestedDays(owed, usual), off), owed, coming, off, done);
 const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last > last && b.last < today);
 /** Is the day `k` days after `today` a day off? */
-export const offFrom = (today) => { const ranges = daysOffRanges(); return (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges); };
+export const offFrom = (today, ranges = daysOffRanges()) => (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges);
+
+/** How many days' worth of cards `today` asks for: one, and each "Do more today". */
+const sharesToday = (plan, today) => 1 + (plan.more?.day === today ? plan.more.shares : 0);
 
 let startedFor = null;
 let kept = null;
@@ -171,8 +177,7 @@ export function reviewGate({ now = new Date() } = {}) {
         gate.done = reviewedOn(day);
         gate.left = gate.waiting;
         if (active.perDay != null) {
-            const shares = 1 + (active.more?.day === day.date ? active.more.shares : 0);
-            const room = Math.max(0, active.perDay * shares - gate.done);
+            const room = Math.max(0, active.perDay * sharesToday(active, day.date) - gate.done);
             if (room < gate.waiting) {
                 gate.left = room;
                 gate.cut = room === 0 ? { at: '', id: 0 } : stmt(`
@@ -228,22 +233,23 @@ export function passesGate(card, gate) {
 
 /**
  * The day (0 is today) each card owed or coming due is asked for, over the next
- * `days` days, or null when nothing holds a card back in them. For a forecast.
+ * `days` days (`days` itself: later), or null when nothing holds a card back in
+ * them. For a forecast. `ranges`: days off to count with that are not stored.
  */
-export function askedOn(days, { now = new Date() } = {}) {
+export function askedOn(days, { now = new Date(), ranges = daysOffRanges() } = {}) {
     const gate = reviewGate({ now });
-    const off = offFrom(gate.day.date);
+    const off = offFrom(gate.day.date, ranges);
     const anyOff = Array.from({ length: days }, (_, k) => k).some(off);
-    if (!gate.plan && !anyOff) return null;
+    if (!gate.plan && !gate.off && !anyOff) return null;
     const end = dayBounds(addDays(gate.day.date, days - 1), gate.day.timeZone).end;
     const rows = stmt(`
         SELECT f.id, f.next_review AS at, ${doneToday()} AS again FROM ${ACTIVE_CARDS}
         WHERE f.next_review IS NOT NULL AND f.next_review < ? AND f.review_count > 0 ORDER BY f.next_review, f.id
     `).all(gate.day.start, gate.day.end, end);
-    const usual = usualReviews(gate.plan?.gap ?? gate.day.date, gate.day.timeZone);
     const out = new Map();
     const queue = [];
-    let next = 0, cap = gate.plan?.perDay ?? Infinity;
+    // A stored day off that `ranges` takes out makes today the first day back.
+    let next = 0, cap = gate.off ? 0 : gate.plan?.perDay ?? Infinity;
     for (let k = 0; k < days; k++) {
         const until = dayBounds(addDays(gate.day.date, k), gate.day.timeZone).end;
         while (next < rows.length && rows[next].at < until) {
@@ -251,10 +257,14 @@ export function askedOn(days, { now = new Date() } = {}) {
             if (k === 0 && r.again && !off(0)) out.set(r.id, 0);
             else queue.push(r.id);
         }
-        if (off(k)) { if (cap === Infinity) cap = 0; continue; }
-        // The first day back: the pile is shared out as it will be then.
-        if (cap === 0) cap = isPile(queue.length, usual) ? Math.ceil(queue.length / suggestedDays(queue.length, usual)) + Math.ceil(usual / 2) : Infinity;
-        const room = k === 0 && gate.plan?.perDay != null ? gate.left : cap;
+        if (off(k)) { cap = 0; continue; }
+        // The first day back: what waits is shared out anew, as `startPlan` will then.
+        if (cap === 0) {
+            const usual = usualReviews(gate.day.date, gate.day.timeZone);
+            const later = comingDue(now.toISOString(), gate.day, off).slice(k);
+            cap = isPile(queue.length, usual) ? suggestedShare(queue.length, usual, later, (n) => off(k + n)) : Infinity;
+        }
+        const room = k === 0 && !gate.off && gate.plan?.perDay != null ? gate.left : cap;
         for (const id of queue.splice(0, room)) out.set(id, k);
         if (queue.length === 0) cap = Infinity;
     }
@@ -273,11 +283,13 @@ export function catchUpView({ now = new Date() } = {}) {
     const coming = comingDue(now.toISOString(), gate.day, off);
     const { options, current } = speeds({
         owed, coming, usual: usualReviews(gate.plan.gap, gate.day.timeZone), current: gate.plan.perDay, off,
+        done: gate.done, shares: sharesToday(gate.plan, today),
     });
     return {
         total: gate.waiting + again,
         begun: (lastStudied(gate.day) ?? '') > gate.plan.gap,
         days: current,
+        stored: getSetting(CATCH_UP_SETTING, ''),
         options: options.map(o => ({
             days: o.days, studyDays: studyDaysIn(o.days, off), perDay: o.perDay, until: addDays(today, o.last),
             coming: coming.slice(1, o.last + 1).reduce((a, b) => a + b, 0),
@@ -295,8 +307,8 @@ export function spreadPreview(days, { now = new Date() } = {}) {
     if (days <= 1) return { days: 1, studyDays: 1, perDay: gate.waiting, until: today, coming: 0 };
     const off = offFrom(today);
     const coming = comingDue(now.toISOString(), gate.day, off);
-    const perDay = perDayFor(days, owed, coming, off);
-    const last = lastDay(perDay, owed, coming, off);
+    const perDay = perDayFor(days, owed, coming, off, gate.done);
+    const last = lastDay(perDay, owed, coming, off, Math.max(perDay, gate.done));
     return { days: last + 1, studyDays: studyDaysIn(last + 1, off), perDay, until: addDays(today, last), coming: coming.slice(1, last + 1).reduce((a, b) => a + b, 0) };
 }
 
@@ -308,8 +320,23 @@ export function spreadReviews(days, { now = new Date() } = {}) {
     const off = offFrom(gate.day.date);
     savePlan({
         gap: gate.plan.gap, from: gate.day.date, chosen: true,
-        perDay: n === 1 ? null : perDayFor(n, gate.waiting + gate.done, comingDue(now.toISOString(), gate.day, off), off),
+        perDay: n === 1 ? null : perDayFor(n, gate.waiting + gate.done, comingDue(now.toISOString(), gate.day, off), off, gate.done),
     });
+    return true;
+}
+
+/**
+ * Undo of a chosen pace: the plan as it was stored before (`to`), extra shares
+ * included. Only while the stored one is still what that press made (`from`),
+ * so a later choice, here or on another computer, is never overwritten.
+ */
+export function restorePlan(from, to, { now = new Date() } = {}) {
+    const gate = reviewGate({ now });
+    if (!gate.plan || gate.off || typeof to !== 'string' || from !== getSetting(CATCH_UP_SETTING, '')) return false;
+    let plan = null;
+    try { plan = JSON.parse(to); } catch { /* not a plan */ }
+    if (!isCatchUpPlan(plan) || plan.gap !== gate.plan.gap) return false;
+    savePlan(plan);
     return true;
 }
 
@@ -318,39 +345,34 @@ export function moreToday({ now = new Date() } = {}) {
     const gate = reviewGate({ now });
     if (!gate.plan || gate.off || gate.plan.perDay == null) return false;
     const today = gate.day.date;
-    const shares = (gate.plan.more?.day === today ? gate.plan.more.shares : 0) + 1;
-    savePlan({ ...gate.plan, more: { day: today, shares } });
+    savePlan({ ...gate.plan, more: { day: today, shares: sharesToday(gate.plan, today) } });
     return true;
 }
 
-/** Of a pile being caught up, what is still waiting when `first` comes: a slow plan is not done by then. */
-function leftOver(first, now) {
-    const gate = reviewGate({ now });
-    if (gate.plan?.perDay == null || gate.off) return 0;
-    const today = gate.day.date;
-    const off = offFrom(today);
-    const coming = comingDue(now.toISOString(), gate.day, off);
-    let left = gate.waiting - gate.left;
-    for (let k = 1; k < daysBetween(today, first); k++) {
-        left += coming[k] ?? 0;
-        if (!off(k)) left = Math.max(0, left - gate.plan.perDay);
-    }
-    return left;
+/** The cards still waiting for their turn when `first` comes: a slow plan is not done by then. */
+function leftOver(first, today, now, ranges) {
+    const days = daysBetween(today, first);
+    return [...askedOn(days, { now, ranges }) ?? []].filter(([, k]) => k === days).map(([id]) => id);
 }
 
-/** The cards that will be waiting on the first day back from these days off. About: some of them are reviewed again before. */
-export function waitingAfter(first, last, { now = new Date() } = {}) {
+/**
+ * The cards that will be waiting on the first day back from these days off.
+ * About: some of them are reviewed again before. `ranges`: the days off to count
+ * with, for a preview of an edit that is not stored.
+ */
+export function waitingAfter(first, last, { now = new Date(), ranges = daysOffRanges() } = {}) {
     const day = studyDay({ now: now.getTime() });
     const from = first > day.date ? dayBounds(first, day.timeZone).start : null;
     const back = dayBounds(addDays(last, 1), day.timeZone);
     const inside = stmt(`SELECT COUNT(*) AS c FROM ${ACTIVE_CARDS} WHERE f.next_review < ? AND f.next_review >= ?`).get(back.end, from ?? '').c;
+    const left = from == null ? [] : leftOver(first, day.date, now, ranges);
     // Reviewed before the days off begin, and coming round again inside them: the
     // share of its next interval, about twice the last one, that they cover.
     const again = from == null ? 0 : stmt(`
         SELECT COALESCE(SUM(MIN(1.0, ? / MAX(1.0, 2.0 * COALESCE(f.last_interval, 0)))), 0) AS c FROM ${ACTIVE_CARDS}
-        WHERE f.next_review < ? AND f.review_count > 0
-    `).get(daysBetween(first, last) + 2, from).c;
-    const cards = Math.round(inside + again + (from == null ? 0 : leftOver(first, now)));
+        WHERE f.next_review < ? AND f.review_count > 0 AND f.id NOT IN (SELECT value FROM json_each(?))
+    `).get(daysBetween(first, last) + 2, from, JSON.stringify(left)).c;
+    const cards = Math.round(inside + again + left.length);
     if (!cards) return null;
     const usual = usualReviews(day.date, day.timeZone);
     return { back: back.date, cards, days: isPile(cards, usual) ? suggestedDays(cards, usual) : 1 };
