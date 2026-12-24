@@ -349,6 +349,147 @@ check('a decade still buckets', bucketSizeFor(3650) >= 180);
 }
 check('no activity at all has no span', activitySpan([]) === null);
 
+/* ── the record the globe draws ──────────────────────────────────────────── */
+section('the walk through a finished course');
+
+const { completionScene } = await import(S + 'completionScene.js');
+const mkTime = (nodeId, hour, minutes) => db.prepare(
+    `INSERT INTO study_time (node_id, hour, activity, active_ms) VALUES (?, ?, 'reading', ?)`,
+).run(nodeId, hour, minutes * 60_000);
+// The day the clock started. A new library's is today, so work dated before
+// today would be work the clock never saw.
+const clockSince = (day) => db.prepare(`INSERT INTO settings (key, value) VALUES ('study_time_since', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(day);
+const clockWas = db.prepare(`SELECT value FROM settings WHERE key = 'study_time_since'`).get().value;
+clockSince('2019-01-01');
+
+{
+    // Finished out of outline order, with a day off, a skip, a note and a deck slice.
+    const course = mkProject('a walk');
+    const late = mkNode(course, 'Section B', { position: 1 });
+    const early = mkNode(course, 'Section A', { position: 0 });
+    const b1 = mkNode(course, 'B one', { parent: late, status: 'completed', completedAt: '2026-05-01T18:00:00Z' });
+    const a1 = mkNode(course, 'A one', { parent: early, position: 0, status: 'completed', completedAt: '2026-05-04T18:00:00Z' });
+    const a2 = mkNode(course, 'A two', { parent: early, position: 1, status: 'skipped', completedAt: '2026-05-04T18:05:00Z' });
+    mkNode(course, 'a note', { parent: a1, note: true, status: 'completed', completedAt: '2026-05-02T18:00:00Z' });
+    mkTime(b1, '2026-05-01T18', 30);
+    mkTime(a1, '2026-05-02T18', 10);
+    mkTime(a1, '2026-05-04T18', 15);
+    const s = completionScene(course);
+    eq('topics come in the order they were finished', s.topics.map(t => t.id).join(','), [b1, a1, a2].join(','));
+    eq('each names its section', s.topics.map(t => t.section).join(','), 'Section B,Section A,Section A');
+    eq('and its place in the outline', s.topics.map(t => t.order).join(','), '2,0,1');
+    eq('a skipped topic says so', s.topics.map(t => t.skipped).join(','), 'false,false,true');
+    eq('the time is that topic’s own', s.topics.map(t => t.ms).join(','), `${30 * 60_000},${25 * 60_000},0`);
+    eq('the day it was finished', s.topics[0].day, '2026-05-01');
+    eq('every calendar day has a bar, the day off too', s.days.map(d => `${d.day}:${d.value}`).join(' '),
+        `2026-05-01:${30 * 60_000} 2026-05-02:${10 * 60_000} 2026-05-03:0 2026-05-04:${15 * 60_000}`);
+    eq('the bars are time', s.measure, 'time');
+    eq('a course of several days has no clock', s.clock, null);
+    eq('and a course of topics no cards', s.cards, null);
+    eq('the section headings are named, they are not topics', s.headings.join(','), [early, late].join(','));
+    eq('an unknown course has no record', completionScene(999_999), null);
+}
+{
+    // Part of the work is older than the clock: its minutes are not the whole.
+    const course = mkProject('older than the clock');
+    const one = mkNode(course, 'one', { status: 'completed', completedAt: '2020-01-01T09:00:00Z' });
+    const two = mkNode(course, 'two', { status: 'completed', completedAt: '2020-01-03T09:00:00Z' });
+    mkTime(two, '2020-01-03T09', 20);
+    clockSince('2020-01-02');
+    const s = completionScene(course);
+    check('the clock missed some of it', projectCompletion(course).time?.partial === true);
+    eq('so the bars count things done, on every day alike', s.measure, 'count');
+    eq('one a day and none on the day off', s.days.map(d => d.value).join(','), '1,0,1');
+    eq('the topic nobody timed has no time, not zero', s.topics.find(t => t.id === one).ms, null);
+    clockSince('2019-01-01');
+}
+{
+    // One evening: hours, and an hour off between them.
+    const course = mkProject('one evening');
+    const ids = ['one', 'two', 'three'].map((name, i) =>
+        mkNode(course, name, { position: i, status: 'completed', completedAt: `2026-06-10T${18 + i * 2}:30:00Z` }));
+    ids.forEach((id, i) => mkTime(id, `2026-06-10T${18 + i * 2}`, 20 + i));
+    const s = completionScene(course);
+    eq('one day is told in hours', s.clock?.unit, 'hour');
+    eq('from the first to the last', `${s.clock?.start} to ${s.clock?.end}`, '18:00 to 23:00');
+    eq('with the hours off between them', s.clock?.values.map(v => v > 0).join(','), 'true,false,true,false,true');
+}
+{
+    // Within an hour: minutes, from the moments something was done.
+    const course = mkProject('a quarter of an hour');
+    const id = mkNode(course, 'one', { status: 'completed', completedAt: '2026-06-11T19:28:00Z' });
+    for (const minute of [12, 15, 20, 24]) mkEvidence(id, `2026-06-11T19:${minute}:00Z`);
+    mkTime(id, '2026-06-11T19', 16);
+    const s = completionScene(course);
+    eq('a short sitting is told in minutes', s.clock?.unit, 'minute');
+    eq('from the first answer to the last', `${s.clock?.start} to ${s.clock?.end}`, '19:12 to 19:30');
+    eq('a bar for every two', s.clock?.per, 2);
+    eq('and none of the work is lost', s.clock?.values.reduce((a, b) => a + b, 0), 5);
+}
+{
+    const course = mkProject('one moment');
+    const id = mkNode(course, 'one', { status: 'completed', completedAt: '2026-06-12T19:28:00Z' });
+    mkTime(id, '2026-06-12T19', 40);
+    const s = completionScene(course);
+    eq('one recorded moment cannot be drawn in minutes', s.clock?.unit, 'hour');
+    eq('it is the hour it was', `${s.clock?.start} to ${s.clock?.end} ${s.clock?.values.length}`, '19:00 to 20:00 1');
+}
+{
+    // A deck: its cards in the order they were met.
+    const deck = mkProject('a walk of cards');
+    const stage = mkNode(deck, 'Stage 1', { role: 'pagination' });
+    for (let i = 0; i < 5; i++) {
+        const card = mkCard(stage, true);
+        mkReview(card, `2026-07-0${i < 3 ? 1 : 2}T10:0${i}:00Z`);
+        mkReview(card, '2026-07-04T10:00:00Z');
+    }
+    const known = mkCard(stage, true);
+    mkReview(known, '2025-01-01T10:00:00Z', 'anki');
+    mkCard(stage, true);
+    const s = completionScene(deck);
+    eq('a deck has no topics to walk', s.topics.length, 0);
+    eq('its cards stand by the day they were first met here; one met elsewhere has no day',
+        s.cards.map(c => `${c.day}:${c.n}`).join(' '), 'null:2 2026-07-01:3 2026-07-02:2');
+    eq('and every met card is there', s.cards.reduce((a, c) => a + c.n, 0), projectCompletion(deck).work.cards.met);
+}
+{
+    // A topic finished by meeting its cards has no closing date of its own.
+    const course = mkProject('closed and carded');
+    const closed = mkNode(course, 'closed', { status: 'completed', completedAt: '2026-07-09T10:00:00Z' });
+    const carded = mkNode(course, 'carded', { position: 1 });
+    mkReview(mkCard(carded, true), '2026-07-08T10:00:00Z');
+    const undated = mkNode(course, 'no date', { position: 2, status: 'completed' });
+    const s = completionScene(course);
+    eq('it takes the day of its last new card, and one with no date at all ends the line undated',
+        s.topics.map(t => `${t.id}:${t.day}`).join(' '), `${carded}:2026-07-08 ${closed}:2026-07-09 ${undated}:null`);
+}
+{
+    // The day is the learner's, not UTC's.
+    const course = mkProject('late in Auckland');
+    mkNode(course, 'one', { status: 'completed', completedAt: '2026-08-01T13:30:00Z' });
+    const server = createServer(createApp());
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const get = (id, zone) => fetch(`http://127.0.0.1:${server.address().port}/api/projects/${id}/completion/scene`,
+        { headers: zone ? { 'X-Time-Zone': zone } : {} });
+    const there = await (await get(course, 'Pacific/Auckland')).json();
+    eq('the page asks over the network and gets its own day', there.topics?.[0]?.day, '2026-08-02');
+    eq('an unknown course is a 404', (await get(999_999)).status, 404);
+    server.close();
+}
+{
+    const course = mkProject('finished twice');
+    const id = mkNode(course, 'one', { status: 'completed', completedAt: '2026-08-05T10:00:00Z' });
+    eq('the first ending is the first', projectCompletion(course).again, false);
+    markCelebrated(course);
+    eq('looking at it again is not finishing it again', projectCompletion(course).again, false);
+    db.prepare(`UPDATE nodes SET status = 'in_progress', completed_at = NULL WHERE id = ?`).run(id);
+    projectCompletion(course);
+    db.prepare(`UPDATE nodes SET status = 'completed', completed_at = '2026-08-06T10:00:00Z' WHERE id = ?`).run(id);
+    eq('opened up and finished again, it says so', projectCompletion(course).again, true);
+}
+clockSince(clockWas);
+
 /* ── what the screen says ────────────────────────────────────────────────── */
 section('the tiles and the sentence');
 
