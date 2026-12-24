@@ -11,7 +11,7 @@
 // again after the next sign-in.
 import type { DrawnQuestion } from '../types';
 import type { AnswerTiming } from '../utils/answerClock';
-import { allAnswers, answersKnown } from './answerStore';
+import { allAnswers, answersKnown, hasFirstCopy, isStored } from './answerStore';
 import { diskOf } from './disk';
 import { topicName } from './topicNames';
 
@@ -38,19 +38,26 @@ const disk = diskOf('terramentor-checks', { [STORE]: 'id' }, 2_000);
 
 /** Those this page has found or put there. One that is gone since was handed in or passed by in another tab, and is not put back. */
 const known = new Set<string>();
+/** Those that are to go. One whose removal failed is not offered again by this page. */
+const gone = new Set<string>();
 /** What each row is to be, null for none. Written one after the other, and of several for one check only the last. */
 const wanted = new Map<string, BegunCheck | null>();
 let writing: Promise<boolean> | null = null;
 
 async function put(check: BegunCheck): Promise<boolean> {
     const again = known.has(check.id);
-    const found = await disk!('readwrite', [STORE], (s) => {
-        const asked = s(STORE).getKey(check.id);
-        asked.onsuccess = () => { if (asked.result !== undefined || !again) s(STORE).put(check); };
+    const row = await disk!('readwrite', [STORE], (s) => {
+        const asked = s(STORE).get(check.id) as IDBRequest<BegunCheck | undefined>;
+        asked.onsuccess = () => {
+            const there = asked.result;
+            // What was answered only in another tab stays: that tab has said it is kept.
+            if (there) s(STORE).put({ ...check, answers: { ...there.answers, ...check.answers }, helped: [...new Set([...there.helped, ...check.helped])] });
+            else if (!again) s(STORE).put(check);
+        };
         return asked;
     });
     known.add(check.id);
-    return found !== undefined || !again;
+    return !!row || !again;
 }
 
 async function write(): Promise<boolean> {
@@ -71,8 +78,10 @@ function want(id: string, check: BegunCheck | null): Promise<boolean> {
 
 /** Resolves once it is on the disk: false when it is not. */
 export const keepBegun = (check: BegunCheck): Promise<boolean> => want(check.id, { ...check, uuid: topicName(check.node)?.[1] });
-/** Handed in, passed by, or no check can be made of it. */
-export const dropBegun = (id: string): void => { known.add(id); void want(id, null); };
+/** The computer has it, it was passed by, or no check can be made of it. */
+export const dropBegun = (id: string): void => { known.add(id); gone.add(id); void want(id, null); };
+/** It waits to be sent. It goes once that answer is on the disk: with localStorage alone a killed browser has lost it. */
+export const begunWaits = (id: string): void => { if (isStored(id) && !hasFirstCopy(id)) dropBegun(id); };
 
 /** The check of this topic that was begun last and not handed in. Rejects when the disk does not say. */
 export async function begunCheck(node: number, projectId: number): Promise<BegunCheck | null> {
@@ -83,9 +92,9 @@ export async function begunCheck(node: number, projectId: number): Promise<Begun
     const mine = rows.filter(c => (uuid && c.uuid ? c.uuid === uuid : c.node === node && c.projectId === projectId)).sort((a, b) => b.at - a.at);
     for (const check of mine) {
         known.add(check.id);
-        // Handed in after all: only its row here had not gone yet.
-        if (!allAnswers().some(a => a.id === check.id && a.refused === undefined)) return check;
-        dropBegun(check.id);
+        if (gone.has(check.id)) dropBegun(check.id);
+        else if (allAnswers().some(a => a.id === check.id && a.refused === undefined)) begunWaits(check.id);
+        else return check;
     }
     return null;
 }

@@ -575,7 +575,8 @@ console.log('--- a check begun, and not handed in when the computer went ---');
 {
     const MAY_CLOSE = 'Your answers are kept on this device, so you can close this check and submit it later.';
     const OPEN_OR_LOST = 'Keep this check open, or your answers are lost.';
-    const FROM_BEFORE = /Your answers from [^,]+, not submitted yet/;
+    /** The day in one piece: a line never ends inside it. */
+    const FROM_BEFORE = /Your answers from [^,\s]+\u00a0[^,\s]+, not submitted yet/;
     const PASSED = { passed: true, pass_threshold: 0.8, completed: true };
     const routes = (more = {}) => ({ [DRAW]: () => json(drawn(FIVE)), [CHECK]: () => json(PASSED), ...more });
     const begun = (disk) => disk.rows('terramentor-checks', 'checks');
@@ -732,11 +733,16 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await q.goAway();
         await q.wait();
         check('the disk cannot be read when the check is opened: nothing is written over the answers it may hold', /Question 1 of 4/.test(c.text()) && begun(disk).some(b => b.id === row.id && JSON.stringify(b.answers) === JSON.stringify(row.answers)), JSON.stringify(begun(disk)).slice(0, 300));
-        check('...and what is answered now is not said to be kept unless it is', c.text().includes(MAY_CLOSE) === (begun(disk).length === 2) && (c.text().includes(MAY_CLOSE) || c.text().includes(OPEN_OR_LOST)), c.text().slice(-300));
+        check('...and what is answered now is kept beside them', begun(disk).length === 2 && c.text().includes(MAY_CLOSE), JSON.stringify(begun(disk).map(b => b.answers)) + c.text().slice(-300));
         q.close();
-        const r = page({ disk: Object.assign(memoryDisk(), { open: disk.open }), routes: routes() });
+        const r = page({ disk, routes: routes() });
+        const last = await reopen(r, { onSkip() { } });
+        const first = last.text();
+        await r.click(r.buttons(last.body, 'Skip topic')[0]);
+        last.m.done();
+        await r.wait();
         const again = await reopen(r);
-        check('...and the next time they are there', FROM_BEFORE.test(again.text()), again.text().slice(0, 300));
+        check('...and the next time both are there, the later one first', /1\/4 answered/.test(first) && /4\/5 answered/.test(again.text()), first.slice(0, 200) + again.text().slice(0, 200));
         r.close();
     }
     {
@@ -753,6 +759,31 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         check('...and Escape does not take it away', shut === 0, shut);
         await p.wait(4_000);
         check('...and once the disk has not taken it, that the check is to be kept open', c.text().includes(OPEN_OR_LOST), c.text().slice(-300));
+        p.close();
+    }
+    {
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        disk.silent = true;
+        for (const pick of ['3', '4', '5', '3', '4']) { await p.click(p.buttons(c.body, pick)[0]); await p.wait(400); }
+        check('...not either while the learner goes on answering', !c.text().includes(MAY_CLOSE), c.text().slice(-300));
+        p.close();
+    }
+    {
+        // Two tabs on one check, each answering a question of its own.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        const q = page({ disk, routes: routes() });
+        const other = await reopen(q);
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        const said = c.text().includes(MAY_CLOSE);
+        await q.click(q.buttons(other.body, 'Previous')[0]);
+        await q.click(q.buttons(other.body, '3')[0]);
+        await q.wait();
+        check('a check open in two tabs: what the one was told is kept is not written over by the other', said && begun(disk).length === 1 && JSON.stringify(begun(disk)[0].answers) === '{"0":"4","1":"3","2":"4","3":"3","4":"4"}', JSON.stringify([said, begun(disk).map(b => b.answers)]));
+        q.close();
         p.close();
     }
     {
@@ -815,6 +846,62 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await c.submit();
         await p.wait();
         check('handed in on a device that has no room for the answer: the begun check stays, the only copy there is', waiting(disk).length === 0 && begun(disk).length === 1, JSON.stringify([waiting(disk).length, begun(disk).length]));
+        c.m.done();
+        const next = await reopen(p);
+        check('...also when the topic is opened again, which shows a new draw', begun(disk).length === 1 && !FROM_BEFORE.test(next.text()), JSON.stringify(begun(disk).length) + next.text().slice(0, 200));
+        p.close();
+    }
+    {
+        // The browser puts localStorage on the disk up to a minute late.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        p.deviceSays(PASSED);
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        disk.broken = 'terramentor-answers';
+        await p.comeBack(50);
+        p.net.routes[CHECK] = () => { throw new TypeError('Failed to fetch'); };
+        await c.submit();
+        await p.wait();
+        check('handed in while the disk will not take the answer: the begun check stays as long as only localStorage has it', p.kept().some(a => a.kind === 'check') && begun(disk).length === 1, JSON.stringify([p.kept().map(a => a.kind), begun(disk).length]));
+        disk.broken = false;
+        p.net.routes[CHECK] = () => json(PASSED);
+        p.net.mode = 'gone';
+        await p.comeBack(1_500);
+        check('...and goes when the computer has it', p.sent(CHECK).length > 1 && begun(disk).length === 0, JSON.stringify([p.sent(CHECK).length, begun(disk).length]));
+        p.close();
+    }
+    {
+        // Its row could not be taken away when it was handed in.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        await p.click(p.buttons(c.body, '4')[0]);
+        await p.wait();
+        disk.broken = 'terramentor-checks';
+        await p.comeBack(100);
+        await c.submit();
+        await p.wait();
+        const left = begun(disk).length;
+        disk.broken = false;
+        c.m.done();
+        p.net.routes[DRAW] = () => json(drawn([5, 6, 7, 8].map(MCQ)));
+        const next = await reopen(p);
+        check('a check handed in whose row could not be removed is not offered again, and the row goes then', left === 1 && /Question 1 of 4/.test(next.text()) && !FROM_BEFORE.test(next.text()) && begun(disk).length === 0, JSON.stringify([left, begun(disk).length]) + next.text().slice(0, 200));
+        p.close();
+    }
+    {
+        // Two of five reported leave too few for a check; one of them is taken back.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        const reported = (...items) => p.g.act(async () => { p.g.useItemReports.setState({ byRef: Object.fromEntries(items.map(i => [`q:${MCQ(i).uuid}`, { id: i + 1, ref: `q:${MCQ(i).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null }])) }); });
+        await reported(0, 1);
+        await p.wait();
+        const none = begun(disk).length;
+        await reported(0);
+        await p.wait();
+        check('a check that became too short, and is long enough again: it is kept again, and it says so', none === 0 && begun(disk).length === 1 && Object.keys(begun(disk)[0].answers).length === 4 && c.text().includes(MAY_CLOSE), JSON.stringify([none, begun(disk).map(b => b.answers)]) + c.text().slice(-250));
         p.close();
     }
     {

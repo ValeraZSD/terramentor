@@ -1470,7 +1470,7 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
     await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check('started again with the computer on, the topic still ends on its check', await p.press('Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
-    c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+ \w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
+    c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, all nine are marked', await saysThere(p, 'You scored 9/9'), await dialogText(p));
     const held = checksOf(mine.topic);
