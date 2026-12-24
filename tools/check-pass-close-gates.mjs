@@ -153,7 +153,7 @@ const stubs = {
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
     'api': `${CHECK_SENDER}
         export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
-        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
+        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq); export const EVIDENCE_CHANGED = 'evidence';`,
 };
 const stubPlugin = {
     name: 'stubs',
