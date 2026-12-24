@@ -1475,7 +1475,8 @@ const onCard = {
         const button = card.querySelector('[aria-haspopup="menu"]');
         button.focus();
         button.click();
-        for (let i = 0; i < 50 && !document.querySelector('[role="menu"]'); i++) await new Promise((ok) => setTimeout(ok, 20));
+        // It is there before it has its place, and hidden until then.
+        for (let i = 0; i < 250 && !document.querySelector('[role="menu"] [role="menuitem"]')?.innerText.trim(); i++) await new Promise((ok) => setTimeout(ok, 20));
         return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].filter((e) => (e.getAttribute('aria-disabled') === 'true') === greyed).map((e) => e.innerText.trim());
     },
     /** Let an open menu go. */
@@ -1534,7 +1535,9 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…the bar and its number stay the course\'s own', Number(half.percent) > 55 && same(half.learned, before.learned), [before, half]);
     c.check('…with one button, that has a word and an edge', same(half.buttons, [`Stop: ${one.name}`]) && same(half.words, ['Stop']) && half.edged, half);
     c.check('…in the colour of the counts: nothing is wrong', half.colour === before.colour, [before.colour, half.colour]);
-    c.check('…and with a mouse the card is as high as before', half.high === before.high, [before.high, half.high]);
+    // A Linux runner has no mouse, and nothing can give it one: the button is as high there as a finger needs.
+    const mouse = await p.tab.run(() => matchMedia('(hover: hover)').matches);
+    c.check(mouse ? '…and with a mouse the card is as high as before' : '…and for a finger it grows by what the button needs', half.high === before.high + (mouse ? 0 : 44 - before.line), [before.high, half.high, before.line]);
     const meanwhile = await menu(one);
     await p.tab.run(onCard.shut);
     c.check('its menu offers neither meanwhile', !meanwhile.some((x) => /ownload/.test(x)), meanwhile);
@@ -1768,7 +1771,7 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('fixture: a finished one is kept here too', await p.keep(ended.id) === ended.id);
     // On a small phone, where the views and a button beside them are more than a line.
     await p.tab.size(320, 640);
-    await until(async () => (await rows()).buttons.every(([, from, to]) => to - from > 100));
+    await until(async () => { const now = await rows(); return now.line && now.buttons.every(([, from, to]) => to - from > 100); }, 10_000);
     const there = await rows();
     c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
