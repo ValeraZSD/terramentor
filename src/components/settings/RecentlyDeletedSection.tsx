@@ -86,7 +86,6 @@ export default function RecentlyDeletedSection({ active }: { active: boolean }) 
         try {
             // The list is newest first: nothing deleted after what was shown goes.
             await api.emptyDeleted(items[0].deletedAt);
-            addToast('success', tr("Recently deleted is empty"));
             await load();
         } catch (e: any) {
             addToast('error', tr("Could not empty Recently deleted"), e?.message);

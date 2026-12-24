@@ -103,6 +103,15 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         return () => { live = false; };
     }, [active, namingSaved]);
     const { embStatus, embModelInput, setEmbModelInput, loadEmbStatus } = emb;
+    // While files wait for the index, the count below is read again, so it moves
+    // by itself. Off, the waiting ones wait on purpose, and nothing is asked.
+    const embWaiting = active && !!embStatus?.config.enabled && embStatus.stats?.pending > 0;
+    useEffect(() => {
+        if (!embWaiting) return;
+        const timer = setInterval(() => { void loadEmbStatus({ probe: false }); }, 2000);
+        return () => clearInterval(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `loadEmbStatus` is a new function every render
+    }, [embWaiting]);
     // A refused embedding setting is said. The switch and the provider are
     // drawn from the status, so they never moved; the model field is put back.
     const embSaveFailed = (e: any) => { addToast('error', tr("Failed to save"), e?.message); };
@@ -150,9 +159,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     const saveFindResources = async (enabled: boolean) => {
         try {
             await findResourcesSaver(enabled, setFindResources, () => api.setSetting('creation_find_resources', enabled ? 'true' : 'false'));
-            addToast('success', tr("Saved"), enabled
-                ? tr("New courses will collect links for every topic.")
-                : tr("New courses will skip link collection — fetch links per topic instead."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -162,7 +168,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     const saveReadLinks = async (enabled: boolean) => {
         try {
             await readLinksSaver(enabled, setReadLinks, () => api.setSetting('lesson_reads_links', enabled ? 'true' : 'false'));
-            addToast('success', tr("Saved"));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -172,7 +177,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
     const saveFindPhotos = async (enabled: boolean) => {
         try {
             await findPhotosSaver(enabled, setFindPhotos, () => api.setSetting('creation_find_photos', enabled ? 'true' : 'false'));
-            addToast('success', tr("Saved"));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e.message);
         }
@@ -199,7 +203,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         }
         const refused = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
         if (refused) addToast('error', tr("Failed to save"), refused.reason?.message);
-        else addToast('success', tr("Saved"), tr("PDF math recovery updated."));
     };
 
     const recoveryModelSaver = useRef(valueSaver<string>()).current;
@@ -207,7 +210,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
         try {
             await recoveryModelSaver(model, recoveryVisionModel, setRecoveryVisionModel,
                 () => api.setSetting('pdf_recovery_vision_model', model));
-            addToast('success', tr("Saved"), model ? tr("Recovery will use {{model}} for vision.", { model }) : tr("Recovery vision uses the chat model."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e?.message);
         }
@@ -219,9 +221,6 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
             await namingModelSaver(model, atlasNamingModel, setAtlasNamingModel,
                 () => api.setSetting('atlas_naming_model', model));
             setNamingSaved(n => n + 1);
-            addToast('success', tr("Saved"), model
-                ? tr("Regions will be named by {{model}}.", { model })
-                : tr("Regions will be named by the chat model."));
         } catch (e: any) {
             addToast('error', tr("Failed to save"), e?.message);
         }
@@ -638,8 +637,7 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                 onClick={async () => {
                                                     setEmbReindexing(true);
                                                     try {
-                                                        const r = await api.reindexEmbeddings();
-                                                        addToast('success', tr("Re-indexing started"), tr("{{queued}} file(s) queued for embedding.", { queued: r.queued }));
+                                                        await api.reindexEmbeddings();
                                                     } catch (e: any) {
                                                         addToast('error', tr("Re-index failed"), e?.message);
                                                     } finally {

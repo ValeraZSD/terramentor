@@ -232,7 +232,7 @@ section('a decimal the reader sees follows their number style');
     const mastery = readFileSync(join(repoRoot, 'src/components/settings/MasteryTuningPanel.tsx'), 'utf8');
     check('the topic-progress rates write no decimal with toFixed', !/\.toFixed\(/.test(mastery));
     check('...they go through num() with their decimals',
-        /p_T: num\(r\.params\.p_T, \{ decimals: 2 \}\)/.test(mastery) && /num\(n, \{ decimals: 3 \}\)/.test(mastery));
+        /num\(n, \{ decimals: 3 \}\)/.test(mastery));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

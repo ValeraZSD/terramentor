@@ -533,7 +533,6 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
 
         try {
             await api.deleteModel(modelName);
-            addToast('success', tr("Model \"{{modelName}}\" deleted", { modelName }));
             // The saved name of a model that is gone is kept by the reconcile
             // effect (it never invents a model), so the one in use is cleared
             // here: the field then asks for a model, and no call goes out
