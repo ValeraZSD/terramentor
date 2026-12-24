@@ -400,7 +400,7 @@ function useFocusBackOnClose(active: boolean, anchorRef: RefObject<HTMLElement |
 /** Focus the n-th item of a menu, wrapping at both ends. */
 function focusItem(menu: HTMLElement | null, which: 'first' | 'last' | 'next' | 'prev') {
     if (!menu) return;
-    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])')];
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     if (!items.length) return;
     const at = items.indexOf(document.activeElement as HTMLElement);
     const i = which === 'first' ? 0
@@ -609,7 +609,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     roving?: boolean;
     /** The page you are on, in a menu of places: accent text and a tick at the end. */
     current?: boolean;
-    /** It cannot be done now, and the page says why. Skipped by the arrow keys. */
+    /** It cannot be done now, and the page says why. The arrow keys still reach it: a screen reader says it, and that it is greyed. */
     disabled?: boolean;
 }) {
     const cls = cx(
@@ -635,7 +635,7 @@ export function MenuItem({ icon, children, href, onSelect, tone = 'default', rov
     const ariaCurrent = current ? 'page' as const : undefined;
     return href
         ? <a role={role} tabIndex={tabIndex} aria-current={ariaCurrent} href={href} target="_blank" rel="noopener noreferrer" onClick={onSelect} className={cls}>{body}</a>
-        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} aria-disabled={disabled || undefined} disabled={disabled} type="button" onClick={onSelect} className={cls}>{body}</button>;
+        : <button role={role} tabIndex={tabIndex} aria-current={ariaCurrent} aria-disabled={disabled || undefined} type="button" onClick={disabled ? undefined : onSelect} className={cls}>{body}</button>;
 }
 
 /** The panel of a menu: `MenuPopover` draws it, and anything hand-placed that
