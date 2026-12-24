@@ -8,7 +8,7 @@ import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
-import { textDirection } from '../utils/direction';
+import { ownDirection, textDirection } from '../utils/direction';
 import { planLink } from '../utils/sameOrigin';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 
@@ -38,7 +38,8 @@ function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; he
     // Opened at its headings where they are near the part: a value means little without them.
     const fromTop = inPartAt >= 0 && inPartAt < 4;
     // The table's own direction, whatever the app's: its columns are read in the order they were written.
-    const dir = textDirection(rows.flat(2).map(r => r.text).join(' ')) ?? 'ltr';
+    const words = rows.flat().map(runs => runs.map(r => r.text).join('')).join(' ');
+    const dir = ownDirection(words) ?? textDirection(words) ?? 'ltr';
     const line = (cells: PassageRun[][], i: number) => {
         const Cell = head && i === 0 ? 'th' : 'td';
         const inPart = lined && cells.some(runs => runs.some(r => r.marked));

@@ -538,7 +538,7 @@ const kinds = (bs) => bs.map(b => b.kind).join();
     check('a table that lists commands is a table', cellsIn(tableOf('| Task | Command |\n|---|---|\n| list | ls -a |\n| disk | df -h |', 'list')[0]) === 'Task;Command/*list*;ls -a/disk;df -h' && tableOf('Room | Use | Floor\nB12 | wc for visitors | 1\nB13 | store | 2', 'store')[0].rows.length === 3);
     for (const rule of ['--|--', '-- | --']) for (const names of ['Name | City', 'Q1 | Q2']) check(`${names} over ${rule} are headings`, tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].head === true && tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].rows.length === 2);
     check('a sentence between two tables too', kinds(tableOf('A | 1 | 2\n\nB | 3 | 4\n\nMeasured again a week later.\n\nA | 5 | 6\n\nB | 7 | 8', 'week')) === 'table,text,table');
-    for (const [name, text] of [['commands', 'ps this | grep node\ncat log | wc -l'], ['a grammar', 'this ::= term | expr\nterm ::= factor | term']])
+    for (const [name, text] of [['commands', 'ps this | grep node\ncat log | wc -l'], ['a grammar', 'this ::= term | expr\nterm ::= factor | term'], ['a drawing of pipes', ' |  |\n this  v\n |  |'], ['a file of blocks', 'this: |\n  npm ci\ntest: |\n  npm test']])
         check(`${name} without a fence are no table`, !kinds(tableOf(text, 'this')).includes('table'));
     const t0 = performance.now(); tableOf(`this\n${' '.repeat(100000)}y`, 'this');
     check('a long run of spaces is read at once', performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
@@ -581,9 +581,16 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
         await press(m.host.querySelector('[data-cite] button'));
         const table = dialog()?.querySelector('table'), rows = [...(table?.querySelectorAll('tr') ?? [])];
         if (status === 'found') check('a cited row is a marked row of a table, its headings above it', table?.querySelectorAll('thead th[scope="col"]').length === 3 && rows.map(r => r.querySelectorAll('.bg-marked:not(mark)').length).join() === '0,3,0' && [...table.querySelectorAll('mark')].map(x => x.textContent).join() === 'Chlorine,10 minutes' && !table.textContent.includes('|'), table?.outerHTML);
-        else check('...words not found: a line beside the rows of the part and a tint across them, nothing marked', rows.map(r => [...r.children].map(c => +/before:border-accent/.test(c.className)).join('')).join() === '000,100,000' && rows.map(r => +r.classList.contains('bg-accent/10')).join() === '0,1,0' && !table.querySelector('[class~="border-s-4"]') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
+        else check('...words not found: a line beside the rows of the part and a tint across them, nothing marked', rows.map(r => [...r.children].map(c => +/before:border-accent/.test(c.className)).join('')).join() === '000,100,000' && rows.map(r => +r.classList.contains('bg-accent/10')).join() === '0,1,0' && table.parentElement.dir === 'ltr' && !table.querySelector('[class~="border-s-4"]') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
         await close(); m.unmount();
     }
+    // A table's columns run the way most of its words do, not its first one.
+    const arabic = 'ID | اسم الدواء | الجرعة\n\n1 | مورفين | 10\n\n2 | إيبوبروفين | 400';
+    globalThis.__api.openPassage = async () => ({ ...whole, content: arabic, start: arabic.indexOf('1 |'), end: arabic.indexOf('\n\n2') });
+    const m = mount({ content: two.text, citations: two.citations }); await settle();
+    await press(m.host.querySelector('[data-cite] button'));
+    check('an Arabic table that opens with a Latin word runs from the right', dialog()?.querySelector('[data-table]')?.dir === 'rtl', dialog()?.querySelector('[data-table]')?.outerHTML);
+    await close(); m.unmount();
     globalThis.__api.openPassage = was;
 }
 {

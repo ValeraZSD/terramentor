@@ -100,7 +100,9 @@ function tablesOf(text: string): Row[][] {
         // Bars at both ends are a table's only with the line under its headings: `|x| + |y|` has them too.
         const ruled = rows.some(r => r.rule), closed = rows.some(r => r.closed);
         const said = rows.filter(r => !r.rule);
-        if ((ruled || !closed) && said.length > 1) {
+        // A column of bars with nothing beside them is a drawing, or a file's own marks.
+        const paired = said.some(r => r.cells.filter(c => c.text).length > 1);
+        if ((ruled || !closed) && said.length > 1 && paired) {
             // Markdown with a bar at one side only (`| a | b`): no row has a word outside it.
             if (ruled && !closed) {
                 if (said.every(r => !r.cells[0].text)) said.forEach(r => r.cells.shift());
