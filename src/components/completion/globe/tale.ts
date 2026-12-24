@@ -24,6 +24,8 @@ export interface Tale {
     /** The ring's two ends; empty when it is one closed bar. */
     from: string;
     to: string;
+    /** The same two, with the year: a picture is looked at years later. */
+    kept: [string, string];
 }
 
 /** Scripts whose marks above and below the letters need a taller line. */
@@ -46,7 +48,7 @@ function ringDay(day: string, years: boolean): string {
 export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, plan }: Built, text: SummaryText): Tale {
     const ring = ringOf(scene);
     const years = ring.from.slice(0, 4) !== ring.to.slice(0, 4);
-    const end = (v: string) => (ring.bars.length < 2 || !v ? '' : ring.unit === 'day' ? ringDay(v, years) : clockTime(v));
+    const end = (v: string, year: boolean) => (ring.bars.length < 2 || !v ? '' : ring.unit === 'day' ? ringDay(v, year) : clockTime(v));
     return {
         eyebrow: completionEyebrow(data, text),
         name: data.project.name,
@@ -56,6 +58,6 @@ export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, 
         story: shortStory(data, text),
         footnote: completionFootnote(data, text),
         lines: explain(plan, walk, ring, text, clockTime),
-        ring, from: end(ring.from), to: end(ring.to),
+        ring, from: end(ring.from, years), to: end(ring.to, years), kept: [end(ring.from, true), end(ring.to, true)],
     };
 }

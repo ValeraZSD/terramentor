@@ -1,7 +1,8 @@
 /**
  * The finished globe as a picture to keep: 1080 by 1350, painted for a camera
- * roll and not copied from the page. It is laid out from its foot upward, and
- * the globe takes all the room the words leave.
+ * roll and not copied from the page. It says what was done and when; how to read
+ * the ring is for the screen. It is laid out from its foot upward, and the globe
+ * takes all the room the words leave.
  */
 import { markOnlySvg } from '../../../../server/iconArt.js';
 import type { ProjectCompletion } from '../../../types';
@@ -22,7 +23,7 @@ export const POSTER = { w: 1080, h: 1350 };
 const MARGIN = 72;
 const INNER = POSTER.w - 2 * MARGIN;
 const MIDDLE = POSTER.w / 2;
-const LINE = { story: 41, small: 37, label: 31 };
+const LINE = { story: 41, label: 31 };
 
 /** A text's width at a weight and a size in pixels. */
 export type Measured = (text: string, weight: number, px: number) => number;
@@ -87,7 +88,6 @@ export function layPoster(tale: Tale, measure: Measured, locale: string, rtl: bo
 
     const said = (text: string, size: number) => balanced(text, 960, s => measure(s, 400, size), locale);
     const story = [tale.story, tale.footnote].filter(Boolean).flatMap(s => said(s, 30));
-    const small = tale.lines.flatMap(s => said(s, 27));
 
     const stats = tale.stats.map(({ value, label }) => {
         const words = label.split(' ');
@@ -108,8 +108,7 @@ export function layPoster(tale: Tale, measure: Measured, locale: string, rtl: bo
         words.push({ text, x, y, weight, px: size, ink, align });
 
     const foot = POSTER.h - 56;
-    const smallTop = foot - 80 - (small.length - 1) * LINE.small;
-    const storyTop = (small.length ? smallTop - 47 : foot - 90) - (story.length - 1) * LINE.story;
+    const storyTop = foot - 90 - (story.length - 1) * LINE.story;
     const band = stats.length ? 26 + 46 + Math.max(...stats.map(s => s.label.length)) * LINE.label + 20 : 0;
     const bandTop = storyTop - 30 - 26 - band;
     const tall = tallScript(tale.name);
@@ -119,8 +118,7 @@ export function layPoster(tale: Tale, measure: Measured, locale: string, rtl: bo
 
     names.forEach((l, i) => put(l, MIDDLE, nameTop + i * leading, 680, px, 'strong'));
     story.forEach((l, i) => put(l, MIDDLE, storyTop + i * LINE.story, 400, 30, 'normal'));
-    small.forEach((l, i) => put(l, MIDDLE, smallTop + i * LINE.small, 400, 27, 'muted'));
-    if (tale.finishedOn) {
+    if (tale.finishedOn && tale.undatedRing) {
         const [a, b] = [measure(tale.eyebrow, 600, 30), measure(tale.finishedOn, 400, 30)];
         const left = MIDDLE - (a + b + 44) / 2;
         put(tale.eyebrow, rtl ? left + b + 44 : left, above, 600, 30, 'accent', 'left');
@@ -140,9 +138,10 @@ export function layPoster(tale: Tale, measure: Measured, locale: string, rtl: bo
     const r = Math.min(350, (above - 30 - 34 - 20) / 2.445);
     const home = { x: MIDDLE, y: 20 + r * 1.225, r };
     const badge = badgeAt(r);
-    if (tale.from) {
-        put(tale.from, MIDDLE - badge.r - 34, home.y + badge.textY + 10, 400, 28, 'muted', 'right');
-        put(tale.to, MIDDLE + badge.r + 34, home.y + badge.textY + 10, 400, 28, 'muted', 'left');
+    const [first, last] = tale.kept;
+    if (first) {
+        put(first, MIDDLE - badge.r - 34, home.y + badge.textY + 10, 400, 28, 'muted', 'right');
+        put(last, MIDDLE + badge.r + 34, home.y + badge.textY + 10, 400, 28, 'muted', 'left');
     }
     return { words, rules: band ? [bandTop, bandTop + band] : [], home, foot };
 }
