@@ -32,7 +32,7 @@ export interface SummaryText {
     /** A date, long form, in the reader's language. */
     date: (day: string) => string;
     /** A date, short form, for a chart axis. */
-    shortDate: (day: string) => string;
+    shortDate: (day: string, year?: boolean) => string;
     /** Milliseconds said as "5 hr, 20 min" (`formatStudyTime`); `compact` for a tile. */
     duration: (ms: number, compact?: boolean) => string;
 }
@@ -76,10 +76,10 @@ export function completionStats(data: ProjectCompletion, text: SummaryText): Sum
 /** Days in a row, when that says more than "on every one of them". */
 const aRun = (span: ProjectCompletion['span']): boolean => !!span && span.longestStreak > 1 && span.longestStreak < span.calendarDays;
 
-function sinceLabel({ time, span }: ProjectCompletion, { t, date, shortDate }: SummaryText): string {
+function sinceLabel({ time, span }: ProjectCompletion, { t, shortDate }: SummaryText): string {
     if (!time?.partial || !time.since) return t('studied');
     const sameYear = time.since.slice(0, 4) === span?.lastDay.slice(0, 4);
-    return t('studied since {{date}}', { date: (sameYear ? shortDate : date)(time.since) });
+    return t('studied since {{date}}', { date: shortDate(time.since, !sameYear) });
 }
 
 /**
