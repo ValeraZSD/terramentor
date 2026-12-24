@@ -582,6 +582,7 @@ section('the screen');
                         const h = () => globalThis.__offer;
                         export const newAttemptId = () => 'x';
                         export const setAuthRequiredHandler = () => {};
+                        export const setSignedOutHandler = () => {};
                         export const goToSiteSignIn = () => {};
                         export const EVIDENCE_CHANGED = 'evidence-changed';
                         export const api = new Proxy({
