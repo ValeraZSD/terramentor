@@ -79,22 +79,23 @@ const withMissed = <C extends TopicCards | null>(cards: C, { id, node_id }: Miss
     const others = cards.missed.filter(x => x !== id);
     return { ...cards, missed: missed ? [...others, id] : others };
 };
-/** What was last changed on that list here, by card, and when in the order of such changes. */
-const missedHere = new Map<number, { card: MissedCard; missed: boolean; seq: number }>();
+/** What was last changed on that list here, by card: when in the order of such changes, and by which rating (given, or taken back). */
+const missedHere = new Map<number, { card: MissedCard; missed: boolean; seq: number; name: string }>();
 let missedSeq = 0;
-const noteMissed = (card: MissedCard, missed: boolean) => {
-    missedHere.set(card.id, { card, missed, seq: ++missedSeq });
+const noteMissed = (card: MissedCard, missed: boolean, name: string) => {
+    missedHere.set(card.id, { card, missed, seq: ++missedSeq, name });
     useStore.setState(s => ({ feedTopicCards: withMissed(s.feedTopicCards, card, missed) }));
 };
 /**
  * The list as a page of the stream has it, with what changed here since that page was asked for
- * (`since`: `missedSeq` then) and what a rating or an undo of `before` changed: held then (`heldNow`),
- * it may not have been there yet.
+ * (`since`: `missedSeq` then) and what a rating or an undo of `before` changed:
+ * held then (`heldNow`), it may not have been there yet.
  */
 const missedSince = (cards: TopicCards | null | undefined, since: number, before: readonly WaitingAnswer[]): TopicCards | null => {
-    const held = new Set(before.filter(a => a.refused === undefined).map(a => `${a.kind}:${a.path}`));
-    // Put on the list by a rating, taken off it by an undo: another answer that waits says nothing of an older change.
-    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held.has(`${m.missed ? 'rating' : 'undo'}:/ai/flashcards/${m.card.id}`) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
+    const waits = before.filter(a => a.refused === undefined);
+    // That very rating or its undo: another answer about the card says nothing of an older change.
+    const held = (m: { missed: boolean; name: string }) => waits.some(a => (m.missed ? a.id === m.name : a.kind === 'undo' && a.body.undo_answer === m.name));
+    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held(m) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
 };
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
 const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
@@ -3162,7 +3163,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Not where the card was on the list before: Undo must not take an earlier Again off it.
         const listed = !!again && !get().feedTopicCards?.missed.includes(again.id);
         const rated = { key, isNew, day: get().feedHeader?.date, again, listed };
-        if (again && listed) noteMissed(again, true);
+        if (again && listed) noteMissed(again, true, name);
         ratedInFeed.set(name, rated);
         countFeedRating(1, rated);
     },
@@ -3175,8 +3176,9 @@ export const useStore = create<AppState>((set, get) => ({
         countFeedRating(-1, rated);
         if (rated.again && rated.listed) {
             // Another Again of the card that day keeps it there, and takes it off when it goes too.
-            const other = [...ratedInFeed.values()].find(r => r.again?.id === rated.again!.id && r.day === rated.day);
-            if (other) other.listed = true; else noteMissed(rated.again, false);
+            const other = [...ratedInFeed].find(([, r]) => r.again?.id === rated.again!.id && r.day === rated.day);
+            if (other) other[1].listed = true;
+            noteMissed(rated.again, !!other, other?.[0] ?? name);
         }
         get().unmarkFeedCardDone(rated.key);
     },
