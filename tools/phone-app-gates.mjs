@@ -434,9 +434,16 @@ section('signed out');
     const out = await gate({ account: { state: 'out' } });
     check('signed out, the start screen turns dark and light with the phone, and the app is told', [await turns(out, DARK), out.named('look').map(([, o]) => o.dark), out.fetched.length],
         [[[true, 'standard'], [false, 'standard']], [false, true, false], 0]);
-    const locked = page({ look: { theme: { theme: 'light', themeChoice: 'system' }, a11y: { contrast: 'more' } } });
+    const locked = page({ look: { theme: { theme: 'light', themeChoice: 'system', accentRgb: '22 101 52' }, a11y: { contrast: 'more' } } });
     await locked.g.mount(locked.g.createElement(locked.g.PhoneGate, null, 'THE LOCK SCREEN'));
     check('  and so does a lock screen in a browser, in the contrast chosen before', await turns(locked, DARK), [[true, 'more'], [false, 'more']]);
+    const accent = (p) => [p.w.document.documentElement.style.getPropertyValue('--accent-rgb'), JSON.parse(p.w.localStorage.getItem('terramentor-theme')).accentRgb];
+    check('  with the accent it had, and nothing is sent', [accent(locked), locked.fetched.filter(([, method]) => method !== 'GET').length], [['22 101 52', '22 101 52'], 0]);
+    const chosen = page({ look: { theme: { theme: 'light', themeChoice: 'system', accentColor: '#facc15', accentRgb: '1 2 3' } } });
+    check('  the accent as chosen, not as it was painted', chosen.g.useStore.getState().accentColor, '#facc15');
+    const first = page();
+    await first.g.mount(first.g.createElement(first.g.PhoneGate, null, 'THE LOCK SCREEN'));
+    check('  and one that was never here before', (await turns(first, DARK)).map(([dark]) => dark), [true, false]);
     await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('tm:review')); });
     const place = () => p.w.document.getElementById('path').textContent;
     const review = place(), listed = () => p.g.useStore.getState().todayTopicsOpen;

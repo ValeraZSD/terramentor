@@ -206,6 +206,8 @@ interface ThemeCache {
      *  the same reason. */
     themeSurface?: string;
     uiScale?: number;
+    /** The accent as chosen: before the settings load, a repaint works from it. */
+    accentColor?: string;
     accentRgb?: string;
     accentFgRgb?: string;
     /** The chosen icon as a data: URL, replayed by the boot script so the tab
@@ -271,7 +273,13 @@ const initialTheme = (): Theme => {
 const initialThemeChoice = (): ThemeChoice => {
     const cached = readThemeCache().themeChoice;
     if (cached && THEME_CHOICES.includes(cached)) return cached;
-    return phoneApp() && !readThemeCache().theme ? 'system' : initialTheme();
+    return readThemeCache().theme ? initialTheme() : 'system';
+};
+
+/** A cache from before `accentColor` has only the painted accent. */
+const initialAccent = (): string => {
+    const { accentColor, accentRgb } = readThemeCache();
+    return parseCssColor(accentColor) ?? parseCssColor(`rgb(${accentRgb})`) ?? DEFAULT_ACCENT_COLOR;
 };
 
 /** More contrast, resolved; set with the accessibility preferences and read by
@@ -543,7 +551,7 @@ const applyAccentVars = (hex: string, theme: Theme, tint: string) => {
     const otherAccentFgRgb = accentFgTriplet(hex, !isDark, accentTextSurface(isDark ? 'light' : 'dark', tint));
     root.style.setProperty('--accent-rgb', accentRgb);
     root.style.setProperty('--accent-fg-rgb', accentFgRgb);
-    patchThemeCache({ accentRgb, accentFgRgb, otherAccentFgRgb });
+    patchThemeCache({ accentColor: hex, accentRgb, accentFgRgb, otherAccentFgRgb });
 };
 
 /**
@@ -674,14 +682,15 @@ const holdTransitions = () => {
  * would not paint — at worst it falls back to the untinted page.
  *
  * Sent once per distinct value per session, and seeded from the settings load,
- * so opening the app writes nothing and changing the theme writes one row.
+ * so opening the app writes nothing and changing the theme writes one row. Until
+ * then (null: a lock or start screen) nothing is sent.
  */
-let paintedSurfaces = '';
+let paintedSurfaces: string | null = null;
 export const seedPaintedSurfaces = (row: string | null | undefined) => { paintedSurfaces = row || ''; };
 const rememberPaintedSurfaces = (theme: Theme, tint: string, header: string) => {
     const page = themeRamp(theme, tint)[theme === 'dark' ? '900' : '100'];
     const row = JSON.stringify({ mode: theme, tint, background: page, theme: header });
-    if (row === paintedSurfaces) return;
+    if (paintedSurfaces === null || row === paintedSurfaces) return;
     paintedSurfaces = row;
     // A locked app, a server that has gone away: the splash keeps the colour it
     // had, which is the failure this whole path is already tolerant of.
@@ -1703,7 +1712,7 @@ export const useStore = create<AppState>((set, get) => ({
     a11y: cachedA11yPrefs(),
     themeTint: initialThemeTint(),
     pageTint: initialThemeTint(),
-    accentColor: DEFAULT_ACCENT_COLOR,
+    accentColor: initialAccent(),
     appIcon: DEFAULT_APP_ICON,
     pagePattern: pagePatternPref.id,
     patternStrength: pagePatternPref.strength,
