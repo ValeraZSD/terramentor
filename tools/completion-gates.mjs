@@ -2,11 +2,13 @@
 /**
  * Deterministic gates for the finished-project screen.
  *
- * Three things are checked here and they fail in three different ways:
+ * Four things are checked here and they fail in four different ways:
  *
  *   **Is it finished?** The rule has to agree with `server/progress.js` exactly
  *   — including in the one case where the ring says 100% and the answer is no,
  *   because a 5,000-card deck one card short rounds up.
+ *   **Does it get its screen?** Every finished project is offered one, also
+ *   behind an older one that was shown before.
  *   **What did it take?** Counts that must never include an imported Anki
  *   revlog, never count a card rating twice, and never estimate.
  *   **Does it fit on the page?** The poster's layout is pure arithmetic over a
@@ -21,6 +23,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -41,6 +44,9 @@ const {
     projectCompletion, markCelebrated, celebratedProjects,
     bucketActivity, bucketSizeFor, activitySpan, MAX_BUCKETS, MIN_BUCKETS,
 } = await import(S + 'completion.js');
+
+const { createApp } = await import(S + 'app.js');
+const { loadProjectSummaries } = await import(S + 'projectSummary.js');
 
 let pass = 0, fail = 0;
 const check = (label, cond, extra = '') => {
@@ -253,6 +259,45 @@ section('seen once, and offered again if it is finished again');
     const second = projectCompletion(again);
     check('finishing it again is a fresh ending', second.complete === true && second.celebrated === false);
     check('the first topic is still counted', second.work.topics.completed === 2, String(a));
+
+    // The app lists its courses all the time and reads the summary of an
+    // unfinished one never, so the list has to notice it too.
+    markCelebrated(again);
+    loadProjectSummaries();
+    check('listing a finished course keeps it as shown', celebratedProjects().has(again));
+    const more = mkNode(again, 'one more chapter');
+    loadProjectSummaries();
+    check('listing it with new work in it forgets that', !celebratedProjects().has(again));
+    db.prepare("UPDATE nodes SET status = 'completed', completed_at = '2026-08-01T09:00:00Z' WHERE id = ?").run(more);
+    check('…so the next ending is shown', projectCompletion(again).complete === true && projectCompletion(again).celebrated === false);
+
+    // Added and done with no list read in between.
+    markCelebrated(again);
+    const server = createServer(createApp());
+    server.listen(0, '127.0.0.1');
+    await new Promise((ok) => server.once('listening', ok));
+    const post = (path, body) => fetch(`http://127.0.0.1:${server.address().port}/api/nodes${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }).then(r => r.status);
+    const add = (body) => post('', { project_id: again, ...body });
+    eq('a note is added', await add({ title: 'a note', is_note: 1 }), 200);
+    check('a note is no new work', celebratedProjects().has(again));
+    eq('a topic is added', await add({ title: 'the last one' }), 200);
+    check('a new topic is', !celebratedProjects().has(again));
+    markCelebrated(again);
+    eq('a topic is put in a phase', await post(`/${a}/wrap`, { title: 'a phase' }), 200);
+    check('which is no new work', celebratedProjects().has(again));
+    eq('a topic is added under a studied one', await post(`/${a}/wrap`, { title: 'a section', add: 'deeper' }), 200);
+    check('which is', !celebratedProjects().has(again));
+    markCelebrated(again);
+    db.exec("CREATE TEMP TRIGGER refuse_deeper BEFORE INSERT ON nodes WHEN NEW.title = 'refused' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    const quiet = console.error; console.error = () => {};
+    eq('adding one that cannot be saved fails', await post(`/${a}/wrap`, { title: 'a section', add: 'refused' }), 500);
+    console.error = quiet;
+    db.exec('DROP TRIGGER refuse_deeper');
+    check('and leaves the ending as shown', celebratedProjects().has(again));
+    server.closeAllConnections();
+    server.close();
 }
 
 /* ── the chart's arithmetic ──────────────────────────────────────────────── */
@@ -523,13 +568,55 @@ section('the screen');
         bundle: true, format: 'cjs', platform: 'node', outfile,
         jsx: 'automatic', packages: 'external', logLevel: 'silent',
     });
+    // The offer runs on the REAL store and the real hook; only the network is
+    // stubbed, and it answers from `globalThis.__offer`.
+    const offerFile = join(screenScratch, 'offer.cjs');
+    const offerBuilt = esbuild.build({
+        plugins: [{
+            name: 'offer-stubs',
+            setup(b) {
+                b.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api', namespace: 'offer-stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'offer-stub' }, () => ({
+                    loader: 'js',
+                    contents: `
+                        const h = () => globalThis.__offer;
+                        export const newAttemptId = () => 'x';
+                        export const setAuthRequiredHandler = () => {};
+                        export const goToSiteSignIn = () => {};
+                        export const EVIDENCE_CHANGED = 'evidence-changed';
+                        export const api = new Proxy({
+                            getProjectCompletion: async (id) => { h().asked.push(id); await new Promise(r => setTimeout(r, 5)); return h().answer(id); },
+                            markCompletionSeen: async (id) => { h().seen.add(id); },
+                        }, { get: (t, k) => t[k] ?? (async () => []) });
+                        export default api;`,
+                }));
+                b.onResolve({ filter: /\.(css|svg|png|woff2?)$/ }, () => ({ path: 'asset', namespace: 'offer-asset' }));
+                b.onLoad({ filter: /.*/, namespace: 'offer-asset' }, () => ({ contents: 'export default ""', loader: 'js' }));
+            },
+        }],
+        stdin: {
+            contents: `
+                import * as React from 'react';
+                import { createRoot } from 'react-dom/client';
+                import { useFinishedProjects } from './src/hooks/useFinishedProjects';
+                export { useStore } from './src/store';
+                export { holdReload } from './src/utils/freshness';
+                const Page = () => { useFinishedProjects(); return null; };
+                export function mount(el) { const r = createRoot(el); React.act(() => r.render(React.createElement(Page))); return () => React.act(() => r.unmount()); }
+                export const act = (fn) => React.act(fn);`,
+            resolveDir: repoRoot, loader: 'tsx',
+        },
+        bundle: true, format: 'cjs', platform: 'node', outfile: offerFile,
+        jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.BASE_URL': '"/"', 'import.meta.env': '{}' },
+    });
     // A failed build still removes its scratch folder.
-    await built.catch((e) => { rmSync(screenScratch, { recursive: true, force: true }); throw e; });
+    await Promise.all([built, offerBuilt]).catch((e) => { rmSync(screenScratch, { recursive: true, force: true }); throw e; });
     const dom = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
     const { window } = dom;
     const g = globalThis;
     const GLOBALS = ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver', 'KeyboardEvent', 'MouseEvent',
-        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator'];
+        'getComputedStyle', 'IS_REACT_ACT_ENVIRONMENT', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'navigator', 'localStorage', '__offer'];
     const saved = Object.fromEntries(GLOBALS.map(k => [k, Object.getOwnPropertyDescriptor(g, k)]));
     window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() { }, removeEventListener() { }, addListener() { }, removeListener() { } });
     class RO { observe() { } unobserve() { } disconnect() { } }
@@ -539,6 +626,7 @@ section('the screen');
             MutationObserver: window.MutationObserver, KeyboardEvent: window.KeyboardEvent, MouseEvent: window.MouseEvent,
             getComputedStyle: window.getComputedStyle.bind(window), IS_REACT_ACT_ENVIRONMENT: true, ResizeObserver: RO,
             requestAnimationFrame: (f) => setTimeout(f, 0), cancelAnimationFrame: (t) => clearTimeout(t), navigator: window.navigator,
+            localStorage: window.localStorage,
         })) Object.defineProperty(g, k, { value: v, configurable: true, writable: true });
         window.ResizeObserver = RO;
         const view = require(outfile);
@@ -580,6 +668,310 @@ section('the screen');
         check('the activity chart is named by the period it covers',
             !!data.span && name !== '' && !/^\d+( days?)?$/.test(name.trim()) && /\d{4}/.test(name), name || 'no chart');
         unmount();
+
+        section('every finished project gets its screen');
+        // A finished project left in Active answers "already shown" for good.
+        // It is asked first, and the asking used to end there: a deck whose
+        // last card was met in a review session never got its own screen.
+        const offer = require(offerFile);
+        const wait = (ms) => offer.act(async () => { await new Promise(r => setTimeout(r, ms)); });
+        // Up to 6 s for `cond`, then a beat more so a wrong extra ask shows too.
+        const until = async (cond) => { for (let i = 0; i < 300 && !cond(); i++) await wait(20); await wait(40); };
+        const project = (id, progress) => ({ id, name: `Course ${id}`, status: 'active', color: '#3B82F6', icon: 'folder', progress_fraction: progress });
+        const run = async (projects, seen, body) => {
+            const state = { asked: [], seen: new Set(seen), answer: (id) => ({ complete: true, celebrated: state.seen.has(id), project: { id, status: 'active' } }) };
+            g.__offer = state;
+            offer.useStore.setState({ projects, completion: null, completionPending: null, completionWaiting: [] });
+            const el = doc.createElement('div'); doc.body.append(el);
+            const off = offer.mount(el);
+            const shown = () => offer.useStore.getState().completion?.project.id ?? null;
+            const set = (p) => offer.act(async () => { offer.useStore.setState({ projects: p }); });
+            const close = () => offer.act(async () => { offer.useStore.getState().closeCompletion(); });
+            try { await body({ state, shown, set, close }); } finally { off(); el.remove(); }
+        };
+        await run([project(1, 1), project(2, 0.99)], [1], async ({ state, shown, set }) => {
+            await until(() => state.asked.length === 1);
+            eq('an older finished project, shown before, stays quiet', shown(), null);
+            await set([project(1, 1), project(2, 1)]);
+            await until(() => shown() === 2);
+            eq('a deck finished by its last card gets its screen beside it', shown(), 2);
+            eq('each of the two is asked about once', state.asked.join(','), '1,2');
+        });
+        await run([project(1, 1), project(2, 1), project(3, 1)], [1, 2], async ({ state, shown, close }) => {
+            await until(() => shown() === 3);
+            eq('two already shown do not hide a third waiting at start', shown(), 3);
+            await close();
+            await wait(40);
+            check('nothing opens again after it is closed', shown() === null && state.asked.join(',') === '1,2,3', state.asked.join(','));
+        });
+        await run([project(1, 1), project(2, 1)], [], async ({ state, shown, close }) => {
+            await until(() => shown() === 1);
+            eq('two new endings: the first one shows', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and the second follows when it is closed', shown(), 2);
+            eq('never both asked at once', state.asked.join(','), '1,2');
+        });
+        await run([project(1, 1)], [1], async ({ state, shown, set }) => {
+            await until(() => state.asked.length === 1);
+            await set([project(1, 0.6)]);
+            state.seen.delete(1); // the server forgets it too, once the work is open again
+            await set([project(1, 1)]);
+            await until(() => shown() === 1);
+            eq('a course opened up again and finished again is offered again', shown(), 1);
+        });
+        await run([project(1, 0.999)], [], async ({ state, shown, set }) => {
+            // 999 cards of 1000 rounds up to finished here, never on the server.
+            const finished = state.answer;
+            state.answer = (id) => ({ ...finished(id), complete: false });
+            await until(() => state.asked.length === 1);
+            eq('a large deck one card short shows nothing', shown(), null);
+            state.answer = finished;
+            await set([project(1, 1)]);
+            await until(() => shown() === 1);
+            eq('and its last card brings the screen', shown(), 1);
+        });
+        await run([project(1, 1)], [], async ({ state, shown, close }) => {
+            // A session begins and another ending takes the waiting place while
+            // the first one is asked about.
+            let end = null;
+            await offer.act(async () => {
+                end = offer.holdReload('gate');
+                offer.useStore.setState({ completionPending: 7 });
+                await new Promise(r => setTimeout(r, 40));
+            });
+            eq('asked while the session began', state.asked.join(','), '1');
+            end();
+            await until(() => shown() === 7);
+            eq('the one that waited shows', shown(), 7);
+            await close();
+            await until(() => shown() === 1);
+            eq('and the first one is asked again, not lost', shown(), 1);
+        });
+        const session = offer.holdReload('gate');
+        await run([project(1, 1), project(2, 0.5)], [], async ({ shown, close }) => {
+            // A topic closed in another course while the first one waits.
+            const { checkProjectCompletion } = offer.useStore.getState();
+            await until(() => offer.useStore.getState().completionPending === 1);
+            await offer.act(() => checkProjectCompletion(2));
+            eq('a waiting ending keeps its place', offer.useStore.getState().completionPending, 1);
+            session();
+            await offer.act(() => checkProjectCompletion(9));
+            // Which of the two comes first is the retry timer's; neither is lost.
+            await until(() => shown() != null);
+            const first = shown();
+            await close();
+            await until(() => shown() != null);
+            eq('an ending that opens beside it does not drop it', [first, shown()].sort().join(','), '1,9');
+        });
+        await run([], [], async ({ shown, close }) => {
+            let release = null;
+            await offer.act(async () => {
+                const answer = offer.useStore.getState().checkProjectCompletion(4);
+                release = offer.holdReload('gate'); // a session begins before the answer is in
+                await answer;
+            });
+            eq('an answer that arrives inside a session waits', shown(), null);
+            release();
+            await until(() => shown() === 4);
+            eq('and shows when the session is over', shown(), 4);
+            await offer.act(async () => {
+                offer.useStore.setState({ completion: null });
+                await Promise.all([offer.useStore.getState().checkProjectCompletion(5), offer.useStore.getState().checkProjectCompletion(6)]);
+            });
+            eq('two asked at the same moment: one opens', shown(), 5);
+            await close();
+            await until(() => shown() === 6);
+            eq('and the other follows it', shown(), 6);
+        });
+        await run([project(2, 1), project(1, 1)], [2], async ({ state, shown, set, close }) => {
+            // An older one gets work and is finished again behind an open screen.
+            await until(() => shown() === 1);
+            state.seen.delete(2); // the server forgets it with the new work
+            await set([project(2, 0.9995), project(1, 1)]);
+            await set([project(2, 1), project(1, 1)]);
+            await close();
+            await until(() => shown() === 2);
+            eq('a small drop and a return behind an open screen is a new ending', shown(), 2);
+        });
+        await run([project(1, 0.5)], [], async ({ state, shown }) => {
+            // The topic's own trigger asks while the server restarts, before
+            // the list says the course is finished.
+            const finished = state.answer;
+            state.answer = () => { throw new Error('offline'); };
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(1));
+            await wait(300);
+            eq('a question that got no answer is not repeated at once', state.asked.length, 1);
+            state.answer = finished;
+            await until(() => shown() === 1);
+            eq('and is asked again a little later', shown(), 1);
+        });
+        await run([project(1, 1)], [], async ({ state }) => {
+            state.answer = () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+            await until(() => state.asked.length === 1);
+            await wait(2000);
+            eq('an error the server answered with is not asked for ever', state.asked.length, 1);
+        });
+        await run([project(3, 1)], [], async ({ state, shown, close }) => {
+            // Its last topics are skipped, so the first answer is "not finished";
+            // then three courses end at the same moment.
+            const finished = state.answer;
+            state.answer = (id) => ({ ...finished(id), complete: false });
+            await until(() => state.asked.length === 1);
+            state.answer = finished;
+            await offer.act(() => Promise.all([1, 2, 3].map(id => offer.useStore.getState().checkProjectCompletion(id))));
+            const order = [];
+            for (let i = 0; i < 3; i++) { await until(() => shown() != null); order.push(shown()); await close(); }
+            eq('three that end together all get their screen, in order', order.join(','), '1,2,3');
+        });
+        await run([], [], async ({ shown, close }) => {
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(1));
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(2));
+            eq('one that ends behind an open screen does not replace it', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and follows when it is closed', shown(), 2);
+        });
+        await run([project(3, 0.5)], [], async ({ state, shown, close }) => {
+            // Two wait behind an open screen; a session begins while the first
+            // of them is being asked about.
+            const check1 = (id) => offer.act(() => offer.useStore.getState().checkProjectCompletion(id));
+            await check1(1); await check1(2); await check1(3);
+            const finished = state.answer;
+            let release = null;
+            state.answer = (id) => { release ??= offer.holdReload('gate'); return finished(id); };
+            await close();
+            await until(() => release != null);
+            await wait(40);
+            state.answer = finished;
+            release();
+            await until(() => shown() != null);
+            eq('one put off while it was being asked about keeps its place', shown(), 2);
+            await close();
+            await until(() => shown() === 3);
+            eq('and the one behind it still follows', shown(), 3);
+        });
+        await run([project(9, 0.5)], [], async ({ state, shown }) => {
+            // A skipped topic is finished while an older "not finished" answer
+            // is on its way, and a session holds the new question back.
+            const finished = state.answer;
+            const check1 = () => offer.useStore.getState().checkProjectCompletion(9);
+            for (const [name, late] of [
+                ['"not finished"', () => ({ ...finished(9), complete: false })],
+                ['error', () => { throw Object.assign(new Error('broken'), { status: 500 }); }],
+            ]) {
+                let arrive, out = false;
+                const slow = new Promise(r => { arrive = r; });
+                state.answer = () => { out = true; return slow.then(late); };
+                const older = check1();
+                await until(() => out);
+                const release = offer.holdReload('gate');
+                await offer.act(check1);
+                state.answer = finished;
+                arrive();
+                await offer.act(() => older);
+                eq(`an older ${name} answer leaves the newer question in the line`, offer.useStore.getState().completionPending, 9);
+                release();
+                await until(() => shown() === 9);
+                eq('and its ending shows after the session', shown(), 9);
+                await offer.act(() => { offer.useStore.setState({ completion: null }); });
+            }
+        });
+        await run([project(8, 0.5)], [], async ({ state }) => {
+            state.answer = () => { throw new SyntaxError('Unexpected token <'); };
+            await offer.act(() => offer.useStore.getState().checkProjectCompletion(8));
+            eq('an answer nobody can read does not hold up the line', offer.useStore.getState().completionPending, null);
+        });
+        await run([project(8, 0.5)], [], async ({ state }) => {
+            for (const [name, body] of [['an empty', null], ['a half', { complete: true, celebrated: false }]]) {
+                state.answer = () => body;
+                await offer.act(() => offer.useStore.getState().checkProjectCompletion(8));
+                eq(`${name} answer does not hold up the line`, offer.useStore.getState().completionPending, null);
+            }
+        });
+        await run([], [], async ({ state, shown, close }) => {
+            // Two wait out a session; the second is asked about again before
+            // the first has had its turn.
+            const check1 = (id) => offer.act(() => offer.useStore.getState().checkProjectCompletion(id));
+            const session2 = offer.holdReload('gate');
+            await check1(1); await check1(2);
+            session2();
+            await check1(2);
+            eq('one that waits second does not open first', shown(), null);
+            await until(() => shown() != null);
+            eq('the first in the line opens first', shown(), 1);
+            await close();
+            await until(() => shown() === 2);
+            eq('and the second follows it, asked about once', `${shown()} ${state.asked.join(',')}`, '2 1,2');
+        });
+        await run([project(9, 0.5)], [], async ({ state, shown, close }) => {
+            // Two questions about one course cross, and the older answer comes
+            // in after the screen was closed.
+            const finished = state.answer;
+            const check1 = () => offer.useStore.getState().checkProjectCompletion(9);
+            let arrive, out = false;
+            const slow = new Promise(r => { arrive = r; });
+            state.answer = () => { out = true; return slow.then(() => ({ ...finished(9), celebrated: false })); };
+            const older = check1();
+            await until(() => out);
+            state.answer = finished;
+            await offer.act(check1);
+            eq('the newer answer opens the screen', shown(), 9);
+            await close();
+            arrive();
+            await offer.act(() => older);
+            eq('and an older one does not open it again', shown(), null);
+        });
+        await run([project(9, 0.5)], [], async ({ state, shown, close }) => {
+            // The summary is opened from the course's menu while a check is out.
+            const finished = state.answer;
+            const S1 = offer.useStore.getState();
+            for (const works of [true, false]) {
+                let arrive, out = false;
+                const slow = new Promise(r => { arrive = r; });
+                state.answer = () => { out = true; return slow.then(() => ({ ...finished(9), celebrated: false })); };
+                const older = S1.checkProjectCompletion(9);
+                await until(() => out);
+                state.answer = works ? finished : () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+                await offer.act(() => S1.openCompletion(9));
+                eq(works ? 'the menu opens the summary' : 'a menu that fails opens nothing', shown(), works ? 9 : null);
+                if (works) await close();
+                arrive();
+                await offer.act(() => older);
+                eq(works ? 'closed again, an older check does not reopen it' : 'and the check still shows its ending', shown(), works ? null : 9);
+            }
+        });
+        await run([project(1, 0.5), project(2, 0.5)], [], async ({ state, shown }) => {
+            // Both endings wait for a session to end, and the summary of the
+            // first is opened by hand meanwhile. The write that says it was
+            // seen never arrives, so the server would still offer it.
+            const line = () => { const s = offer.useStore.getState(); return [s.completionPending, ...s.completionWaiting].join(','); };
+            const S1 = offer.useStore.getState();
+            const finished = state.answer;
+            const busy = offer.holdReload('gate');
+            await offer.act(async () => { await S1.checkProjectCompletion(1); await S1.checkProjectCompletion(2); });
+            eq('two endings wait for the session', line(), '1,2');
+            state.answer = () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+            await offer.act(() => S1.openCompletion(1));
+            eq('a summary that cannot open keeps its place', line(), '1,2');
+            state.answer = finished;
+            await offer.act(() => S1.openCompletion(1));
+            eq('one opened by hand leaves the line', `${shown()} ${line()}`, '1 2');
+            await offer.act(async () => { S1.closeCompletion(false); });
+            state.asked.length = 0;
+            busy();
+            await until(() => shown() != null);
+            eq('closed again, only the other one opens', `${shown()} ${state.asked.join(',')}`, '2 2');
+        });
+        const release = offer.holdReload('gate');
+        await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
+            await wait(40);
+            check('nothing is asked in the middle of a session', shown() === null && state.asked.length === 0, state.asked.join(','));
+            release();
+            await until(() => shown() === 2);
+            eq('after the session both get their turn', shown(), 2);
+            eq('in order, once each', state.asked.join(','), '1,2');
+        });
     } finally {
         for (const k of GLOBALS) {
             if (saved[k]) Object.defineProperty(g, k, saved[k]); else delete g[k];
