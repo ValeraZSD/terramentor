@@ -237,6 +237,15 @@ console.log('\nthe review screen');
         comesDue(false);
     }
 
+    // As the store says it when a rating that waited on this device has been sent (utils/dueChanged.ts).
+    comesDue(true);
+    const sent = await openScreen();
+    const old = await sent.until(() => sent.heading() === '1 to review');
+    comesDue(false);
+    for (let i = 0; i < 3; i++) sent.w.dispatchEvent(new sent.w.Event('terramentor:due-changed'));
+    check('a kept rating that reaches the server is no longer in the number', old && await sent.until(() => sent.heading() === 'Nothing to review'), sent.heading());
+    sent.close();
+
     const refused = await openScreen({ refuse: true });
     check('a refused load says so with a way to retry, never "nothing"', await refused.until(() => /Try again/.test(refused.text())) && !/Nothing/.test(refused.text()), refused.text().slice(0, 200));
     refused.close();

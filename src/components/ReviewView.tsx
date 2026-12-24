@@ -6,6 +6,7 @@ import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useServerDown } from '../hooks/useServerDown';
+import { DUE_CHANGED } from '../utils/dueChanged';
 import { momentLabel } from '../utils/locale';
 import GlobalFlashcardReview from './GlobalFlashcardReview';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
@@ -20,6 +21,8 @@ const TIMER_MAX_MS = 2 ** 31 - 1;
 const LOOK_AGAIN_MS = 15_000;
 /** Each such look waits twice as long as the one before, up to this: a clock an hour ahead is not an hour of requests. */
 const LOOK_AGAIN_MAX_MS = 10 * 60_000;
+/** Kept ratings are sent one after another: one look for all of them. */
+const SETTLES_MS = 300;
 
 /**
  * Every review due now, over all active courses (`/review`). A reminder and
@@ -70,6 +73,15 @@ export default function ReviewView() {
         const timer = wait < TIMER_MAX_MS ? window.setTimeout(look, wait > 0 ? wait + 1000 : again()) : undefined;
         return () => { document.removeEventListener('visibilitychange', look); window.clearTimeout(timer); };
     }, [inSession, next, start, error, down, load]);
+
+    // A rating that waited on this device has reached the server: it was still in the number.
+    useEffect(() => {
+        if (inSession) return;
+        let timer: number | undefined;
+        const moved = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void load(), SETTLES_MS); };
+        window.addEventListener(DUE_CHANGED, moved);
+        return () => { window.removeEventListener(DUE_CHANGED, moved); window.clearTimeout(timer); };
+    }, [inSession, load]);
 
     // The number from before the session is no longer true, so it is not shown again.
     const headingRef = useRef<HTMLHeadingElement>(null);
