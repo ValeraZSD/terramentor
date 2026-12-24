@@ -13,13 +13,15 @@ import { Button } from '../ui/Button';
 import { Field, TextArea } from '../ui/Field';
 import { LanguageRow, ThemeCards } from '../settings/AppearanceControls';
 import ConnectModel from './ConnectModel';
+import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entryWater';
 
 /**
  * The first screen of a new library, before the app itself.
  *
  * The language and theme, then About you, then a model where the library has
- * none, and on to the New course dialog, whose first page also shows that a
- * course can be imported. A server that sets the model itself (the status says
+ * none, and on to the Courses page, where the New course button waits for the
+ * first course: water carries the reader there from the last button pressed
+ * (`entryWater.ts`). A server that sets the model itself (the status says
  * `modelFixed`) has no model step. A summary of the answers just given was one
  * more press and said nothing new. About you is one optional field, asked here
  * so the first course can start at the learner's level; skipped, Today asks
@@ -91,16 +93,26 @@ export default function WelcomeFlow() {
     // drawn for as long as the save took, then replaced.
     // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
-    const finish = async (to: string, state?: { create: boolean }) => {
+    const finish = async (to: string) => {
         if (finished.current) return;
         finished.current = true;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
-        navigate(to, state ? { state } : undefined);
+        navigate(to);
         await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
     };
-    const createCourse = () => finish('/projects', { create: true });
+    // On to the Courses page, from the button that was pressed.
+    const entering = useRef(false);
+    const createCourse = (button: HTMLElement | null) => {
+        if (entering.current || finished.current) return;
+        entering.current = true;
+        enterThroughWater(button, () => void finish('/projects'));
+    };
+    // Made ready while About you is read, so the press never waits for it; and
+    // given back when the welcome is left another way.
+    useEffect(() => { if (step !== 0) void prepareEntryWater(); }, [step]);
+    useEffect(() => putEntryWaterAway, []);
 
     // About you: what is saved already comes back into the field, so a Back or
     // a reload shows it, and what is changed then replaces it.
@@ -146,7 +158,7 @@ export default function WelcomeFlow() {
         if (kept) await finish('/');
         else setStep(ABOUT_STEP);
     };
-    const leaveAbout = async () => {
+    const leaveAbout = async (button: HTMLElement) => {
         setWaiting(true);
         if (!await keepAbout()) {
             setWaiting(false);
@@ -155,13 +167,13 @@ export default function WelcomeFlow() {
         const status = await statusAsk.current;
         if (finished.current) return;
         setWaiting(false);
-        if (status?.modelFixed) await createCourse();
+        if (status?.modelFixed) createCourse(button);
         else setStep(MODEL_STEP);
     };
     // A model step the server would refuse: a late answer, or a reload on it.
     const leaving = fixed && step === MODEL_STEP;
     useEffect(() => {
-        if (leaving) void createCourse();
+        if (leaving) createCourse(null);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [leaving]);
 
@@ -280,7 +292,7 @@ export default function WelcomeFlow() {
                             </p>
                             {aboutError && <p role="alert" className="text-sm text-danger">{aboutError}</p>}
                             <StepActions onBack={() => { setAboutError(''); setStep(0); }} waiting={waiting}>
-                                <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={() => void leaveAbout()} busy={waiting}>
+                                <Button variant={about.trim() ? 'primary' : 'neutral'} onClick={(e) => void leaveAbout(e.currentTarget)} busy={waiting}>
                                     {about.trim() ? t("Continue") : t("Skip for now")}
                                 </Button>
                             </StepActions>
@@ -300,7 +312,7 @@ export default function WelcomeFlow() {
                                 offers the sample course: it needs no model. */}
                             <StepActions onBack={() => setStep(ABOUT_STEP)}>
                                 {ready
-                                    ? <Button variant="primary" onClick={() => void createCourse()}>{t("Create your first course")}</Button>
+                                    ? <Button variant="primary" onClick={(e) => createCourse(e.currentTarget)}>{t("Create your first course")}</Button>
                                     : <Button variant="neutral" onClick={() => void finish('/')}>{t("Skip for now")}</Button>}
                             </StepActions>
                         </div>

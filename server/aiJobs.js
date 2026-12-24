@@ -285,6 +285,21 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
     }
 }
 
+/**
+ * Whether a call for `job` started now would be given a model. `jobReady` asks
+ * no extension, so it stays true for one that refuses every model for now (a
+ * spent allowance); this asks it, as the call would.
+ */
+export function jobOpen(job) {
+    if (!jobReady(job)) return false;
+    try {
+        const first = firstChoice(job, { quiet: true });
+        return !first.unavailable && !first.routeGone;
+    } catch {
+        return false;
+    }
+}
+
 // Could not reach the endpoint, or it hung up. Not undici's header and body
 // timeouts: a timeout is the call's own answer and never falls over.
 const TRANSPORT = /^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT|UND_ERR_CLOSED)$/;

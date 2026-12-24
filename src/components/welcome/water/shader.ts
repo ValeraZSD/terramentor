@@ -1,0 +1,109 @@
+/**
+ * The water of the first entry (scene.ts), as the graphics card draws it.
+ *
+ * One shader over the whole page: how deep this point lies under the water's
+ * edge (`s`, in page heights), then what is seen there: the sea from below,
+ * foam near a moving edge, the app's mark and the words lying in it, and the
+ * water that stays in a button. Every length is in page heights, y up, x from
+ * the page's middle. What changes over time is worked out in scene.ts: an
+ * expression made of uniforms alone costs seconds of compiling on Windows.
+ */
+export const FRAGMENT = `precision highp float;
+// C: this canvas in the page (left, bottom, page height) in its own pixels. G: the button, centre and half size.
+// H: its corner, how high its water stands over its rim, how much the water in it is squeezed. V: how broken a falling edge is
+// B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
+// P: the sea as a level: its height, how pointed its lower side is, on or off. Z: its lower edge, that edge's lean, its waves, half its width
+// R: the waves on the level and its tilt. S: the waves in the button. D: how far what lies in the water is moved
+uniform vec3 C,H,O,S,P;uniform vec4 G,E,Q,X,Z;uniform vec2 B,R,D;uniform float V,deep,kept,pu,gs,sd,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
+uniform vec3 cDeep,cMid,cDark,cSky,cSun,cGlow,cMark,cBtn,uFade,uFadeW;uniform sampler2D W,L,M,T;
+#define A(p) texture2D(W,p)
+#define N(p) (texture2D(W,p).b-.5)
+#define F(p) texture2D(L,p).r
+float ss(float a,float b,float x){x=clamp((x-a)/(b-a),0.,1.);return x*x*(3.-2.*x);}
+vec3 ray(vec2 p){float y=(p.y-.5)*1.3;return vec3(p.x*1.3*wd,y*.81+.58,.81-y*.58);}
+// under water, looking up at the skin of the sea
+vec3 sea(vec2 p,vec2 P,float k){
+ vec3 r=ray(p),v=mix(cDeep,cMid,ss(-.15,1.05,1.12-k+.2*up)),c=v,o=ray(P);
+ if(o.y>.04){vec2 w=o.xz*(.62-.2*up)/o.y;float far=length(vec2(r.x,o.z))*(.62-.2*up)/o.y;w+=vec2(0.,-dn)*.9;
+  vec4 a=A(w*.42+t*vec2(.06,-.03)),b=A(w*mat2(.8,.7,-.7,.8)+t*vec2(.16,-.05)),e=A(w*2.7+t*vec2(.3,-.1));
+  vec2 g=(a.rg-.5)*.25+(b.rg-.5)*.3+(e.rg-.5)*.4,m=r.xz*inversesqrt(dot(r,r))*1.2,u=vec2(m.x/wd+.05,m.y-.32)*(1.-.22*up)+g*.28;m+=g*1.2;
+  float s=dot(u,u),web=ss(.05,.9,max(a.a,b.a*.8)*(.3+e.b)+e.a*.3);
+  vec3 sky=mix(cGlow*.75,cSky,ss(.1,1.1,.5+g.y*1.7+g.x))*(.28+.14*lg)*(.7+.3*lt)+mix(cGlow,cSky,exp(-s*25.))*(.5+.5*lg)*(.5+.15*lt)*exp(-s*11.)+cSun*.2*exp(-s*40.)+cSky*(.3*exp(-s*3.)*(.5+lg)+web*(.35+.35*lg)*(.85+.15*lt));
+  c=mix(v,mix(mix(cDark,cMid,clamp(.7+.6*g.x+.5*g.y,0.,1.))+cGlow*web*.5,sky,ss(1.5+.3*up,.45,dot(m,m))*ss(1.9,.6,far)),exp(-far*.45)*ss(.04,.35,o.y));}
+ // light coming down in shafts
+ P.y+=dn;float a=(p.x+.09)/(1.35-min(p.y,1.2)),q=A(P*vec2(2.3,4.5)+t*vec2(.2,-.1)+.3*N(P*.9+t*.1)).a,s;a*=1.-.2*up;
+ a+=.22*N(P*vec2(.8,.5));s=ss(.34,.95,A(vec2(a*.6+t*.05+.09,t*.1+.18)).b*.55+A(vec2(a*1.7-t*.08-.13,t*.09+.55)).b*.45)*exp(-a*a*1.3)*(1.+.5*up);
+ vec2 h=p-vec2(-.03,1.02);
+ return c*(1.+.36*N(P*.7+t*vec2(.06,0.))+.5*N(P*vec2(1.6,2.6)+.4))+cGlow*(.2*exp(-dot(h,h)*20.)+.09*exp(-dot(h,h)*2.)+s*.45*ss(.1,.9,p.y)+q*q*(.18+.45*N(P*1.4-t*.05))*ss(-.6,.9,p.y))*(.5+.6*lg)*(.75-.25*lt);}
+vec3 tone(vec3 c){c=mix(c,1.-.25*exp((.75-c)*4.),step(.75,c));return pow(max(c,0.),vec3(.4545));}
+void main(){
+ vec2 p=(gl_FragCoord.xy+C.xy)/C.z,q=p-G.xy;
+ // where we look in the water: it is squeezed towards the button together with its body
+ vec2 y=G.xy+D+q*H.z;
+ // the button as a vessel, whose water can stand over the rim and rock
+ float cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4)+S.z)*ss(1.06,.72,abs(X1));
+ vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=p-B,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
+ float box=length(max(b,0.))+min(max(b.x,b.y),0.)-cr,l=length(e)+1e-4,am=.25*(E.x+E.y+E.z+E.w),gd=mix(1.,am*length(e/ax)/l,ss(.15,.75,l*am/max(O.x,.01))),
+ wb=1.6*N(p*.55+t*vec2(.05,.09)+.3)+.7*N(p*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,
+ // the mass of the water: a round body that grows, or a sea with a level that falls
+ km=(O.x-l*am+wo*wb)/max(gd,.4),lo=0.;
+ if(P.z>0.){km=P.x+R.y*p.x+R.x*(1.3*N(vec2(p.x*.5+t*.07,.3))+.5*N(vec2(p.x*1.3-t*.13,.7)))-p.y+.012*wb;
+  // on a tall page its lower side rises too, and the two draw together into the button
+  if(Z.w>0.){float ze=Z.w*(1.+.16*wb*min(Z.z*12.,1.)),za=min(abs(q.x)/ze,1.),ta=max(P.x-Z.x,0.)*.5*(1.-sqrt(1.-pow(za,P.y)))+2.6*max(abs(q.x)-ze,0.),kl=p.y-Z.x-Z.y*q.x/(abs(q.x)+.25)+Z.z*(1.1*N(vec2(p.x*.6-t*.1,.8))+.7*N(vec2(p.x*1.6+t*.2,.15)))+.02*wb*min(Z.z*20.,1.)-ta,h,a,b,e;
+   km-=ta;lo=ss(-1.,1.,(km-kl)/(abs(km)+abs(kl)+.002));h=max(.05-abs(kl-km),0.)/.05;a=max(km,0.);b=max(kl,0.);e=min(km,kl);km=mix(e-h*h*.0125,a*b*inversesqrt(a*a+b*b+1e-9)+min(e,0.),min(pu*4.,1.));}}
+ // the two hang together by a neck
+ float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=P.z>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
+ vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(m*inversesqrt(dot(m,m)+1e-5),qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
+ if(P.z>0.)n=mix(vec2(0.,1.-1.7*lo),n,inV);
+ float s=k;vec4 o=vec4(0.);
+ // it stands on the page and throws a shade there
+ float sh=.3*sd*(1.-.8*lt)*fa*exp(min(k,0.)*75.)*ss(-.05,0.,k);
+ if(s>-.05-O.z){
+  // foam: on the edge that moves, and for a moment on what it has left behind
+  vec2 f=P.z>0.?p-vec2(0.,P.x*.8):p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
+  float fi=ff*mix(.35,1.,fast)*(1.-(Z.w>0.?.75:1.)*P.z*ss(-.02,.03,kv-km));
+  float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
+  s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
+  float S=max(s,0.)*z0,z=S/fw/(.4+.9*b0*b0),w=(S+li)/(.95+N(vec2(y.x*1.3+.3,s*.4-t*.2)))+g.x*.08*fa*exp(-S*9.),
+  st=.55+N(y*1.7+vec2(s*2.,-t*.3))*1.1+N(y*4.-t*.4+g*.2)*.7+(A(y*vec2(2.6,1.7)+g*.3).g-.5)*.6;
+  // how the skin leans at the rim: it is a rounded body, lit from above
+  float rim=exp(-max(k,0.)*z0/(.022+.02*b0)),lean=dot(n,vec2(-.25,.97));
+  vec3 c=sea(y,y+g*.1*exp(-S*7.)-n*rim*.12*fa,k*.55+deep);
+  c=mix(c,cDark,(.55-.3*lean)*mix(.3,1.,sd)*ss(.42,.2,w)*ss(-.02,.16,w));
+  c=mix(c,mix(cMid*.75,cGlow*.95,clamp(1.2*st-.3+.45*lean,0.,1.))+(c-cMid)*.35+cSky*A(y*vec2(3.,2.2)+g*.6).a*.35*st,ss(.22,.07,w)*fa);
+  float a=(.55+.7*pa)*exp(-z*z*.9)*fi,fm=a+.5*fi*ss(5.,.7,S/fw/(.4+.9*b0*b0))*b0,m0=(lace*.95+fm*.62)*ss(0.,.3,fi),fk=ss(.84,1.08,m0-.7*ss(1.25,3.,z));
+  c=mix(c,cDark*.8,.5*ss(.1,.8,fm));
+  // the mark (M) and the words (T) lie in the water, deep or near, and go where it goes
+  vec2 u=y-vec2(Q.x,.5+Q.y),v=(y-X.xy+(A(y*2.1+t*.13).rg-.5)*(.0035+.018*dw))/X.zw;u=mat2(Q.w,-Q.z,Q.z,Q.w)*u/sz;
+  float ub=max(abs(u.x),abs(u.y)),vb=max(abs(v.x),abs(v.y));
+  c=mix(c,mix(cDark*(1.-.3*lt),c,.25-.21*lt),(.62+.35*lt)*(1.-dw)*exp(-dot(v*vec2(.62,.55),v*vec2(.62,.55))*1.6)*step(.001,X.z));
+  vec4 m=texture2D(M,u*.5+.5,dp*dp*4.4-.6)*step(ub,1.);
+  c=mix(c,mix(cMid*.6,c,.2),ss(1.2,.3,length(u))*.8*(1.-dp)*ss(.8,.6,fm))*(1.-.25*m.b*(1.-dp));
+  c=mix(c,mix(c,mix(cSky,cMark*1.05,.35+.65*ss(-.9,.7,u.y))+cSun*A(y*1.1+t*.05).a*.3,uFade),m.r*ss(1.,.8,dp)*ss(.8,.6,fm));
+  c=mix(c,mix(c,cMark*1.05,uFadeW),texture2D(T,v*.5+.5,dw*4.-.5).r*step(vb,1.)*ss(1.,.7,dw));
+  float hi=dot(A(f*2.3+.1).rg-.5,vec2(-p.x*2.,1.))+(A(f*7.).r-.5)*.8+(F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16+.05))-fb)*.35;
+  c=mix(c,mix(mix(mix(c,cGlow*.75,.6),cSky*(.8+.5*N(f*1.3)),lt*.8),cSun,clamp(.14+.5*lace+.6*exp(-z*z*1.5)-.25*ss(.5,1.6,z)+hi*1.3+.25*lean,0.,1.)*(1.-lt*.4*exp(-S*60.))),fk);
+  // a round, lit edge
+  c+=cSky*rim*(1.-fk)*(.5*max(lean,0.)*max(lean,0.))*fa-c*rim*.45*max(-lean,0.)*fa*(1.-fk);
+  // at home in the button: the button's own colour, lit by its water, never so bright that the label suffers
+  float rh=re*ss(.03,.004,box)*mix(1.,ss(.05,-.004,km),P.z);
+  if(rh+pu>0.){vec2 g1=q/G.w*gs,o1=A(g1*.05+t*vec2(.008,.012)).rg-.5;g1+=o1*1.5;
+   // light on the floor of a shallow bowl, seen from above: two nets that slide over each other, bright where they meet
+   float n1=A(g1*.115+t*vec2(.014,.009)).a,n2=A(g1*mat2(.77,.64,-.64,.77)*.09-t*vec2(.011,.015)+.37).a,calm=1.-.6*ss(1.5,.35,length(vec2(q.x/G.w*.42,q.y/G.w))),web=(ss(0.,.8,n1*.6+n2*.6)*.7+ss(.05,.9,sqrt(n1*n2))*.6)*calm,
+   sw=N(g1*.09+t*vec2(.03,-.012))+.6*N(g1*.16-t*vec2(.04,.02)+.6),top=(G.w+hs-q.y)/cp-3.6-1.1*sin(q.x/G.w*1.2+t*1.3)-.7*sin(q.x/G.w*2.3-t*1.8+1.);
+   vec3 h=cBtn*(.8+.55*sw)+mix(cBtn,cGlow,.35)*web*.5;
+   // left behind by the sea: still its colour and its light
+   if(kept>0.)h=mix(h,mix(cMid,mix(cGlow,cSky,.5),clamp(.5+.9*sw+.22*q.y/G.w,0.,1.))+cSky*web*web*1.5,kept);
+   // on its way in, the sea turns into the water of the button
+   c=mix(c,mix(cBtn*(.55+1.5*dot(c,vec3(.33))),h*min(1.,.19/dot(h,vec3(.2126,.7152,.0722))),.8*pu*pu),pu*(1.-fk));
+   float ed=exp(-top*top*.45)*rh*rh*ss(-1.,1.,(G.w+max(hs,0.)-q.y)/cp-.5);h=mix(h,cBtn*mix(1.12,.62,ss(3.,9.,(G.w-q.y)/cp)),ss(.7,-.7,top)*(1.-kept));
+   float hy=dot(h,vec3(.2126,.7152,.0722));h*=min(1.,mix(.17,.6,kept)/hy);h=mix(h,cSky,ed*.3*(1.-kept));
+   c=mix(c,h,rh*(1.-fk*(1.-rh)));}
+  float al=ss(-.6*px,.6*px,s);
+  o=vec4(tone(c)*al,al);
+  // the wet page behind it
+  if(O.z>.004){float qq=clamp(-(P.z>0.&&Z.w<=0.?min(s,km):s)/(O.z*(.35+1.1*pa)),0.,1.),wet=ss(.0,.2,lace*.75+(A(f*vec2(3.6,2.7)+.3).g-.5)*.7-.42-.75*qq)*(1.-qq*qq)*step(.01,1.-qq);
+   vec3 wc=mix(mix(cGlow*.75,cSky*.8,lt),cSun,clamp(lace*1.4-.3-.4*qq,0.,1.)*(1.-.3*lt));wet*=.85*(1.-al);o+=vec4(tone(wc)*wet,wet);}
+ }
+ o.a+=sh*(1.-o.a);
+ gl_FragColor=o+(fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))-.5)*.006*vec4(o.aaa,0.);}`;

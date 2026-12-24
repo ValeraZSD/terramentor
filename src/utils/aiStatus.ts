@@ -66,6 +66,13 @@ export function offersSampleCourse(status: AIStatus | null): boolean {
     return !!status && (!isAIUsable(status) || status.coursesReady === false);
 }
 
+// A course can be started this minute: a model answers, the course job has one,
+// and nothing refuses it for now (a spent allowance). What invites the learner
+// to start one asks this; unknown is a no.
+export function canStartCourse(status: AIStatus | null): boolean {
+    return isAIUsable(status) && status?.coursesReady !== false && status?.coursesNow !== false;
+}
+
 /**
  * Four states, four colours — the vocabulary of the status dot next to a model
  * name. Deliberately distinguishes "off" from "broken": a grey dot because the

@@ -15,7 +15,7 @@ import { readCappedJson } from '../httpBody.js';
 import { hasPlanSignIn } from '../chatgptAuth.js';
 import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
-import { firstChoice, jobReady } from '../aiJobs.js';
+import { firstChoice, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
@@ -85,6 +85,8 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         // Who answers the assistant: its own list's first model, not always the main one.
         chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
+        // ...and whether one started now would be let through (a spent allowance).
+        coursesNow: jobOpen('courses'),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
     });

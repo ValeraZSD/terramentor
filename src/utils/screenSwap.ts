@@ -75,6 +75,12 @@ let swapSeq = 0;
 let holding = 0;
 export const holdingScreen = () => holding > 0;
 
+/** Something opaque is over the whole page (the water at the end of the
+ *  welcome, components/welcome/entryWater.ts): the next screen is drawn at once
+ *  behind it. A transition would hold a picture of the cover as it stood. */
+let covered = false;
+export function coverScreen(on: boolean): void { covered = on; }
+
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
  *  draws. */
@@ -196,12 +202,13 @@ type ViewTransitionStart = (update: () => Promise<void>) => {
 /**
  * Draw the next screen with `draw` (which must render it synchronously, e.g.
  * through `flushSync`), keeping the current one on view until the new one is
- * whole. `draw` always runs, exactly once, whatever the browser supports.
+ * whole. `draw` always runs, exactly once, whatever the browser supports; at
+ * once under a cover (`coverScreen`).
  */
 export function swapScreen(draw: () => void): void {
     const seq = ++swapSeq;
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
-    if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
+    if (covered || typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
     holding = seq;
     try {

@@ -1,0 +1,121 @@
+import { useEffect, useRef } from 'react';
+import { api } from '../../api';
+import { canStartCourse } from '../../utils/aiStatus';
+import { motionReduced } from '../../utils/accessibility';
+import { boxOf, entryHome, pageAccent, pageDark, type Arrived } from './entryWater';
+import type { Water } from './water/scene';
+
+/** The water may stand over the button's edge by this much, css px. */
+const MARGIN = 6;
+/** Thirty frames a second are enough for water at rest. */
+const FRAME_MS = 32;
+
+/**
+ * Water in the button that starts the first course, behind its label: it is
+ * there while a course can be started and none has been, whether the learner
+ * has just come through the welcome or opens the empty library again. It is
+ * the button's child, and the button is `relative isolate`.
+ *
+ * Out of sight, in a hidden tab or behind a dialog (`paused`) it draws nothing,
+ * and with motion switched off it stands still. Without WebGL, in forced
+ * colours, or while no course can be started, the button is a plain one.
+ */
+export default function LivingWater({ paused }: { paused: boolean }) {
+    const host = useRef<HTMLSpanElement>(null);
+    const held = useRef(paused);
+    const wake = useRef(() => { });
+    useEffect(() => { held.current = paused; wake.current(); }, [paused]);
+
+    useEffect(() => {
+        const at = host.current, button = at?.closest('button');
+        if (!at || !button) return;
+        let water: Water | null = null, live = true, seen = true, frame = 0, last = 0, scale = 1, asked = false, painted = '';
+        // Where the water's own clock stands; it does not run while nothing is drawn.
+        let t = 20, gone = 60, from = boxOf(button);
+
+        const draw = () => {
+            if (!water?.ready()) return;
+            const box = boxOf(button), look = `${pageDark()}|${pageAccent()}`;
+            if (look !== painted) { painted = look; water.colours(pageAccent(), pageDark()); }
+            water.place({ x: box.x - MARGIN, y: box.y - MARGIN, w: box.w + 2 * MARGIN, h: box.h + 2 * MARGIN }, scale);
+            water.draw({ t, gone, said: -1, from, home: box });
+        };
+        const runs = () => live && !!water && seen && !held.current && document.visibilityState === 'visible';
+        const tick = (now: number) => {
+            frame = 0;
+            if (!runs() || motionReduced()) return;
+            if (now - last >= FRAME_MS) {
+                const step = Math.min(.1, (now - last) / 1000);
+                t += step; gone += step; last = now;
+                draw();
+            }
+            frame = requestAnimationFrame(tick);
+        };
+        const go = () => {
+            if (!runs()) return;
+            draw();
+            if (!frame && !motionReduced()) { last = performance.now(); frame = requestAnimationFrame(tick); }
+        };
+        wake.current = go;
+        const drop = () => { water?.dispose(); water = null; };
+        const put = (w: Water) => {
+            water = w;
+            w.canvas.style.cssText = `position:absolute;left:-${MARGIN}px;top:-${MARGIN}px;width:calc(100% + ${2 * MARGIN}px);height:calc(100% + ${2 * MARGIN}px);max-width:none`;
+            at.append(w.canvas);
+            go();
+        };
+
+        /** Can a course be started? Asked when the page opens and when the learner comes back to it. */
+        const ask = async () => {
+            if (asked) return;
+            asked = true;
+            const able = await api.getAIStatus().then(canStartCourse, () => false);
+            asked = false;
+            if (!live) return;
+            if (!able) { drop(); return; }
+            if (water || window.matchMedia('(forced-colors: active)').matches) return;
+            const scene = await import('./water/scene').catch(() => null);
+            if (!scene || !live || water) return;
+            const made = scene.Water.in(document.createElement('canvas'), { page: { w: window.innerWidth, h: window.innerHeight }, dark: pageDark(), accent: pageAccent() });
+            if (!made) return;
+            scale = Math.min(window.devicePixelRatio || 1, 2);
+            let tries = 0;
+            const look = () => {
+                if (!live || water) made.dispose();
+                else if (made.ready()) put(made);
+                else if (++tries < 100) setTimeout(look, 100);
+                else made.dispose();
+            };
+            look();
+        };
+        const home = entryHome({
+            button,
+            take: (arrived: Arrived | null) => {
+                if (!arrived) return;
+                ({ t, gone, from, scale } = arrived);
+                put(arrived.water);
+            },
+        });
+        if (!home.coming) void ask();
+
+        const back = () => { if (document.visibilityState === 'visible') { go(); void ask(); } };
+        document.addEventListener('visibilitychange', back);
+        const sight = new IntersectionObserver(([e]) => { seen = e.isIntersecting; go(); });
+        sight.observe(button);
+        const size = new ResizeObserver(go);
+        size.observe(button);
+        // the theme, the accent, and motion switched on or off
+        const theme = new MutationObserver(go);
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-motion'] });
+        return () => {
+            live = false;
+            cancelAnimationFrame(frame);
+            document.removeEventListener('visibilitychange', back);
+            sight.disconnect(); size.disconnect(); theme.disconnect();
+            home.gone();
+            drop();
+        };
+    }, []);
+
+    return <span ref={host} data-living-water="" aria-hidden="true" className="absolute inset-0 -z-10 pointer-events-none" />;
+}
