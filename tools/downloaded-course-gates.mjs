@@ -1786,7 +1786,7 @@ scenario('the list of courses without the computer', async (c) => {
     await p.press('Cancel', DIALOG);
     const now = await order(one, far);
     c.check('…those that are here come first', now[0] === 0 && now[1] > 0 && (await cards()).every((x, i, all) => x.away || !all[i - 1]?.away), now);
-    c.check('…with the way to study', /Study$/.test((await card(one)).says) && (await card(one)).says.includes('0 lessons downloaded'), await card(one));
+    c.check('…with the way to study', /Downloaded 0% Study$/.test((await card(one)).says), await card(one));
     const again = () => p.tab.run((name) => {
         const b = [...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]').innerText === name)?.querySelector('[data-row="download"] button');
         return b ? [b.innerText.trim(), b.disabled] : null;
