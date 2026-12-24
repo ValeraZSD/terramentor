@@ -151,11 +151,12 @@ everything that needs the model, because the model call happens on the computer.
 The installed app downloads every active course by itself and keeps each one up
 to date, so you can study them when the phone cannot reach the computer. What
 you answer then is sent when the phone can reach the computer again. Settings →
-Library & about → *Downloads* lists the courses on the phone and has the switch,
-*Automatic downloads*. A course you stop or remove stays away until you choose
-*Download* in its menu on the Courses page, or turn *Automatic downloads* off
-and on again. That menu is also how a browser tab gets a course. Nothing new is
-downloaded while Android's Data Saver is on or the phone has no room.
+Library & about → *Downloads* lists every active course with what the phone has
+of it, and has the switch, *Automatic downloads*. A course you stop or remove
+stays away until you choose *Download* there or in its menu on the Courses page,
+or turn *Automatic downloads* off and on again. That menu is also how a browser
+tab gets a course. Nothing new is downloaded by itself while Android's Data Saver
+is on or the phone has no room.
 
 When the phone cannot reach the computer (it is asleep, off, or the app is
 closed), a line under the header says so and anything that needs the computer
