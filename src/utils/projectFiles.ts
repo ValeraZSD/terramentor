@@ -58,15 +58,16 @@ function jsonFileName(projectName: string): string {
     return `${slug}-${todayStr()}.json`;
 }
 
-/** What went into an Anki deck, as a notice: the file says nothing itself, and media that could not be found is named. */
-function ankiDeckNotice(stats: AnkiExportStats): ExportNotice {
+/** What went into an Anki deck, as a notice: the file says nothing itself, and media that could not be found is named.
+ *  The title says whether the reviews went along: sharing that file by mistake is what this must prevent. */
+function ankiDeckNotice(stats: AnkiExportStats, withProgress: boolean): ExportNotice {
     const t = i18n.t;
     const missing = stats.missingMedia.length
         ? ` ${t("{{count}} media files could not be found and were left out.", { count: stats.missingMedia.length })}`
         : '';
     return {
         kind: missing ? 'info' : 'success',
-        title: t("Deck exported"),
+        title: withProgress ? t("Deck exported with your review schedule") : t("Deck exported, every card new"),
         detail: `${t("{{count}} cards", { count: stats.cards })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`,
     };
 }
@@ -74,9 +75,11 @@ function ankiDeckNotice(stats: AnkiExportStats): ExportNotice {
 /** Export one project in the chosen format and hand it to the browser. */
 export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<{ filename: string; notice?: ExportNotice }> {
     if (c.format === 'apkg') {
-        const { blob, filename, stats } = await api.exportAnki(projectId, c);
+        const { blob, filename: named, stats } = await api.exportAnki(projectId, c);
+        // Two files of one course lie side by side in Downloads: the one without the reviews says so.
+        const filename = c.includeProgress ? named : named.replace(/(\.apkg)?$/i, ` (${i18n.t("new cards")}).apkg`);
         downloadBlob(blob, filename);
-        return { filename, notice: stats ? ankiDeckNotice(stats) : undefined };
+        return { filename, notice: stats ? ankiDeckNotice(stats, c.includeProgress) : undefined };
     }
     if (c.format === 'studyvault') {
         const { blob, filename } = await api.exportBundle(projectId, c);

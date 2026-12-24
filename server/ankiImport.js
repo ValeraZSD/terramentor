@@ -374,11 +374,12 @@ export function buildPreview(parsed, { samples = 3 } = {}) {
  */
 export function describeDeck(parsed) {
     const s = parsed.stats;
-    const bits = [`${s.cards.toLocaleString('en-US')} cards imported from Anki`];
+    const many = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
+    const bits = [`${many(s.cards, 'card')} imported from Anki`];
     if (s.decks?.length > 1) bits.push(`across ${s.decks.length} decks`);
     const media = [];
-    if (s.mediaImages) media.push(`${s.mediaImages.toLocaleString('en-US')} pictures`);
-    if (s.mediaSounds) media.push(`${s.mediaSounds.toLocaleString('en-US')} audio clips`);
+    if (s.mediaImages) media.push(many(s.mediaImages, 'picture'));
+    if (s.mediaSounds) media.push(many(s.mediaSounds, 'audio clip'));
     if (media.length) bits.push(`with ${media.join(' and ')}`);
     let out = `${bits.join(' ')}.`;
     if (s.skipped) out += ` ${s.skipped} note${s.skipped === 1 ? '' : 's'} could not be turned into a card.`;
