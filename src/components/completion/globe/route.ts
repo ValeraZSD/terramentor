@@ -396,10 +396,15 @@ function clearStart(line: Stop[], places: Vec3[]): Stop[] {
 
 type SectionKey = string | number | null;
 
-/** Where the line stops: topic by topic while that is calm, else once per land and stretch of the course. */
-export function stopsOf(places: Vec3[], sections: SectionKey[], most = MOST_STOPS, knot = KNOT): Stop[] {
+/** A line worth weighing, with all that is asked of it. */
+interface Draft { line: Stop[]; stretches: number; far: number; leftOut: number; knots: number }
+
+const loneOf = (n: number) => Math.floor(n * (n < 200 ? 0.01 : 0.025));
+
+/** The course cut into one to twelve stretches, each walked land by land; or the one line that stops at every topic. */
+function drafts(places: Vec3[], sections: SectionKey[]): Draft[] | Stop[] {
     const n = places.length;
-    const lone = Math.floor(n * (n < 200 ? 0.01 : 0.025));
+    const lone = loneOf(n);
     const each = places.map((p, i): Stop => ({ p, of: [i], first: i === 0, last: i === n - 1, part: i }));
     if (n <= MOST_STOPS * 1.45 && travel(each) <= FARTHEST * 1.4 && (n < 12 || knots(each) <= n * 1.6)) return each;
 
@@ -407,8 +412,7 @@ export function stopsOf(places: Vec3[], sections: SectionKey[], most = MOST_STOP
     for (let i = 1; i < n; i++) if (sections[i] !== sections[i - 1]) changes.push(i);
     const ends = changes.length && changes.length + 1 === new Set(sections).size ? changes : null;
 
-    let best: Stop[] = each;
-    let least = 1e9;
+    const all: Draft[] = [];
     for (const k of [12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]) {
         if (k * 3 > n) continue;
         const cuts = stretches(n, k, ends);
@@ -417,14 +421,28 @@ export function stopsOf(places: Vec3[], sections: SectionKey[], most = MOST_STOP
             for (let j = 0; j + 1 < cuts.length; j++) {
                 line.push(...shortest(lands(places, cuts[j], cuts[j + 1], near, lone, j), line.length ? line[line.length - 1].p : null));
             }
-            const far = travel(line);
-            const leftOut = sum(line.map(s => s.of.filter(i => dot(places[i], s.p) < 0.9).length)) / n;
-            const over = Math.max(0, line.length / most - 1) * 4 + Math.max(0, far / FARTHEST - 1) * 4;
-            const score = over * 3 + leftOut * 1.5 - Math.min(1, line.length / most) - k * 0.04
-                + Math.max(0, 4 - k) * 0.3 + knots(line) * knot;
-            if (score < least) { least = score; best = line; }
+            all.push({
+                line, stretches: k, far: travel(line), knots: knots(line),
+                leftOut: sum(line.map(s => s.of.filter(i => dot(places[i], s.p) < 0.9).length)) / n,
+            });
         }
     }
+    return all;
+}
+
+/** The draft that suits a line of at most `most` stops, worked out to the end. */
+function finished(all: Draft[], places: Vec3[], most: number, knot: number): Stop[] {
+    const n = places.length;
+    const lone = loneOf(n);
+    let best: Stop[] = [];
+    let least = 1e9;
+    for (const { line, stretches: k, far, leftOut, knots: tied } of all) {
+        const over = Math.max(0, line.length / most - 1) * 4 + Math.max(0, far / FARTHEST - 1) * 4;
+        const score = over * 3 + leftOut * 1.5 - Math.min(1, line.length / most) - k * 0.04
+            + Math.max(0, 4 - k) * 0.3 + tied * knot;
+        if (score < least) { least = score; best = line; }
+    }
+    best = best.map(s => ({ ...s }));
     best = split(best, places, most, lone);
     best = catchFar(best, places, lone);
     best = settleOrder(best, n);
@@ -482,17 +500,21 @@ function unrest(stops: Stop[], places: Vec3[]): number {
     return turned / 6.283 + crossed + Math.max(0, far - 0.16) * 40 + outOfTurn * 12;
 }
 
+const isDrafts = (v: Draft[] | Stop[]): v is Draft[] => 'line' in v[0];
+
 /** The calmest of several possible lines. */
 export function calmest(places: Vec3[], sections: SectionKey[]): Stop[] {
     const n = places.length;
-    let best = stopsOf(places, sections);
+    const all = drafts(places, sections);
+    if (!isDrafts(all)) return all;
+    let best = finished(all, places, MOST_STOPS, KNOT);
     if (best.length === n) return best;
     const tries: [number, number][] = n < 200
         ? [0.03, 0.09, 0.4].flatMap(knot => [8, 10, 12, 14, 17, 20, 24].map((most): [number, number] => [most, knot]))
         : [[12, 0.03], [20, 0.03], [24, 0.09], [8, 0.4]];
     let least = 1e9;
     for (const [most, knot] of tries) {
-        const stops = stopsOf(places, sections, most, knot);
+        const stops = finished(all, places, most, knot);
         if (stops.length < 3) continue;
         const u = unrest(stops, places);
         if (u < least - 0.05) { least = u; best = stops; }
