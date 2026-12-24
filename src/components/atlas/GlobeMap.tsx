@@ -301,9 +301,9 @@ const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
  *  one at the edge of having room does not blink. */
 const NAME_ROOM_IN = 1;
-/** Two countries' names may stand this much closer side by side than names do
- *  elsewhere, px: each is on a land of its own colour, and a large country
- *  without a name reads as a fault. */
+/** A country's name may stand this much closer to what is beside it than other
+ *  names do, px: its neighbour is on a land of its own colour, and a large
+ *  country without a name reads as a fault. */
 const NAME_CLOSER = 2;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */

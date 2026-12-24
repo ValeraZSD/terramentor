@@ -8,8 +8,9 @@
  * whose old place is another country's land by then goes at once. The camera has
  * no say, so the name rides the land under it like paint, through a turn, a drag
  * and a zoom. A name that looked for a better place as the view changed was
- * never still. What the camera decides is whether the name is there: with no
- * room, over the edge or near the horizon it fades, where it stands.
+ * never still. What the camera decides is the name's size, smaller as its land
+ * turns away, and whether it is there: with no room, over the edge or near the
+ * horizon it fades, where it stands.
  */
 import type { NameLayout } from './topicNames';
 import type { Vec3 } from './globeProjection';
