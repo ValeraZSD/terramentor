@@ -180,7 +180,7 @@ export function etaForOps(ops, averages) {
  * timed call, `*Planned` as the shape arrives, `topicDone` per leaf) and folds
  * `snapshot(now)` into every frame it sends.
  */
-export function createCreationTracker({ seeds = {}, curate = true } = {}) {
+export function createCreationTracker({ seeds = {}, curate = true, carriedOn = false } = {}) {
     const durations = Object.fromEntries(CREATION_OPS.map(k => [k, []]));
     const shape = { phases: null };
     let current = null;            // { kind, startedAt }
@@ -312,6 +312,8 @@ export function createCreationTracker({ seeds = {}, curate = true } = {}) {
                 // How far the bar is. More topics than expected hold it; it never goes back.
                 share: about ? share : null,
                 activeMs: Math.round(active),
+                // A course begun by an earlier run: `activeMs` is not what it took.
+                carriedOn,
                 at,
             };
         },

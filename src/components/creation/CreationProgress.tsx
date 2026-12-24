@@ -109,6 +109,7 @@ export function useRunProgress(run: CreationRun) {
     };
 
     const activeMs = track ? track.activeMs + (live && current !== 'queued' ? Math.max(0, now - run.trackAt) : 0) : 0;
+    const took = activeMs > 0 && !track?.carriedOn ? t("Took {{time}}", { time: span(activeMs) }) : null;
     // Server clock → now: for a stage still running, and for the time left.
     const serverNow = track ? track.at + Math.max(0, now - run.trackAt) : now;
     const timed = live && current !== 'queued' ? track?.left ?? null : null;
@@ -124,7 +125,7 @@ export function useRunProgress(run: CreationRun) {
     // What the run made of the input, said once it has judged it.
     const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
-    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, activeMs, timeLeft, why, serverNow, short, shapeLine };
+    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, took, timeLeft, why, serverNow, short, shapeLine };
 }
 
 /**
@@ -135,7 +136,7 @@ export function useRunProgress(run: CreationRun) {
  * a line less of the list.
  */
 export function RunStatus({ run }: { run: CreationRun }) {
-    const { t, fmt, track, span, current, label, topicInHand, buildCount, activeMs, timeLeft, why, short, shapeLine } = useRunProgress(run);
+    const { t, fmt, track, current, label, topicInHand, buildCount, took, timeLeft, why, short, shapeLine } = useRunProgress(run);
 
     const building = isRunLive(run) && current === 'build' && !short;
     let headline: string;
@@ -149,14 +150,14 @@ export function RunStatus({ run }: { run: CreationRun }) {
     const cause = run.status === 'error' && run.failure ? plainCause(run.failure) : null;
     if (run.status === 'complete' && short) {
         headline = t("Short course ready");
-        right = activeMs > 0 ? t("Took {{time}}", { time: span(activeMs) }) : null;
+        right = took;
         // What the write made, not the tree now: a reattached page rebuilds
         // the tree from the course, which the learner may have added to.
         const written = run.topicsWritten ?? run.tree.length;
         detail = written > 0 ? t("{{n}} topics written", { count: written, n: fmt(written) }) : null;
     } else if (run.status === 'complete') {
         headline = t("Course fully created!");
-        right = activeMs > 0 ? t("Took {{time}}", { time: span(activeMs) }) : null;
+        right = took;
         if (track && track.topicsDone > 0) {
             detail = [
                 t("{{n}} topics written", { count: track.topicsDone, n: fmt(track.topicsDone) }),

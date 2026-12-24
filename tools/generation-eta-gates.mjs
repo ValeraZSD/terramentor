@@ -244,6 +244,7 @@ const uneven = n => [9, 16, 12, 21, 8, 15, 30, 11][n % 8];
 // ---- the line ----------------------------------------------------------------
 console.log('\n--- waiting in line is not working ---');
 let q = 5_000_000;
+check('a run that carries on a stopped one says so, for its time is not the course\'s', createCreationTracker({ carriedOn: true }).snapshot(0).carriedOn === true && createCreationTracker({}).snapshot(0).carriedOn === false);
 const tq = createCreationTracker({ curate: false });
 tq.phase('queued', q);
 q += 60_000;

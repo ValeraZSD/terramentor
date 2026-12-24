@@ -625,6 +625,8 @@ export interface CreationTrack {
     /** The part of the topics written, for the bar; never goes back. */
     share: number | null;
     activeMs: number;
+    /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
+    carriedOn?: boolean;
     at: number;
 }
 

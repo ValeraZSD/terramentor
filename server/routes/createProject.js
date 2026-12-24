@@ -223,7 +223,7 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
     const pendingGenKey = `pending-${randomUUID()}`;
     // Where the run is and how long it has left (server/creationEta.js). Every
     // non-chunk frame carries its snapshot as `track`.
-    const tracker = createCreationTracker({ seeds: creationSeeds(), curate });
+    const tracker = createCreationTracker({ seeds: creationSeeds(), curate, carriedOn: knownProjectId != null });
     // Settles when the run has ended and let go of its project, so a
     // continuation pressed while a stopped run unwinds can wait for it.
     let markSettled;
