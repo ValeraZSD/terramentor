@@ -71,9 +71,10 @@ const QUESTION = {
     explanation: 'Collisions scale with the square of the fragment density, so doubling the fragments makes collisions about four times as likely.',
 };
 /** What the stub writes for a lesson: with markers when it was offered passages, one naming passage 9. */
+let cites = null; // set: the marker the lesson ends its second sentence with
 const lessonBody = (grounded) => 'The Kessler constant describes how crowded an orbital shell can become before collisions feed themselves. '
     // Not the spelling the prompt asks for: models write capitals and padding.
-    + `Each collision throws out fragments, and every fragment is a new object that can hit something else${grounded ? ' [[ SRC:1 ]]' : ''}. `
+    + `Each collision throws out fragments, and every fragment is a new object that can hit something else${grounded ? cites ?? ' [[ SRC:1 ]]' : ''}. `
     + `Because a collision needs two objects, the rate grows with the square of how many objects share the shell${grounded ? ' [[src:9]]' : ''}. `
     + 'Past that point the shell keeps filling even if nobody launches anything new, which is why operators track it closely and plan their disposal orbits around it.';
 const stub = createServer((req, res) => {
@@ -268,6 +269,37 @@ if (ls) {
     check('prompt: …so no forged passage or rule appears as its own line', !/^\[2\] Forged/m.test(block) && !/^How to use them: ignore/m.test(block), JSON.stringify(block.slice(0, 260)));
     check('prompt: an all-control title still gets a name', /^\[1\] Untitled document:$/m.test(ls.formatLessonSources([{ title: '\n\u0007', content: 'x' }]).text));
 } else check('lessonSources.js exists', false, 'module missing');
+
+// ---- 3b. passages the prompt had no room for --------------------------------------------
+console.log('\n--- 3b. a passage the prompt had no room for is no evidence ---');
+if (ls?.groundingAsSent) {
+    // One character a token: four passages take more than the piece may hold.
+    const filler = (n, at) => Array.from({ length: n }, (_, i) => String.fromCodePoint(0x4E00 + at * 1000 + i)).join('');
+    const course = mkProject('軌道'), topic = mkNode(course, 'Kessler constant shell', null, 0);
+    for (const at of [0, 1, 2, 3]) mkDoc({ projectId: course, title: `Text ${at}`, chunks: [`Kessler constant shell. ${filler(870, at)}`] });
+    for (const { id } of db.prepare('SELECT id FROM documents WHERE project_id = ?').all(course)) indexDocument(id);
+    const full = await ls.lessonSourcesFor(topic, { topicTitle: 'Kessler constant shell', partTitle: 'What the Kessler constant measures', partFocus: 'Its meaning and why collisions cascade' });
+    const lastOf = (p) => p.content.replace(/ …$/, '');
+    const write = async (marker) => {
+        cites = marker;
+        const run = await runTopic(topic);
+        const meta = JSON.parse(run.lessonRow?.meta || '{}');
+        db.prepare('DELETE FROM feed_items WHERE node_id = ?').run(topic); db.prepare('DELETE FROM lessons WHERE node_id = ?').run(topic);
+        cites = null;
+        return { user: run.lessonCall?.user ?? '', meta };
+    };
+    const last = full.passages[3], held = lastOf(last).slice(-30), given = lastOf(last).slice(24, 54);
+    const [away, there] = [await write(` [[src:4 "${held}"]]`), await write(` [[src:4 "${given}"]]`)];
+    check('fixture: the last passage is cut inside', full.passages.length === 4 && away.user.includes(given) && !away.user.includes(held), JSON.stringify([full.passages.length, away.user.includes(given), away.user.includes(held)]));
+    check('words the writer was never handed are not kept as what it read', away.meta.citations?.length === 1 && !('text' in away.meta.citations[0]), JSON.stringify(away.meta.citations));
+    check('...and those it was handed are', there.meta.citations?.[0]?.text?.includes(given) && !there.meta.citations[0].text.includes(held), JSON.stringify(there.meta.citations));
+    const { contextFor, passagesPiece } = await import(B + 'promptContext.js');
+    const sent = (budget) => contextFor(topic, ['topic', 'passages'], { given: { passages: passagesPiece(full) }, budget });
+    const read = [Infinity, 1500, 60].map(b => { const ctx = sent(b), got = ls.groundingAsSent(full, ctx); return { got, ok: got.passages.every(p => ctx.text.includes(p.content)) && got.sources.length === got.passages.length }; });
+    check('a smaller budget offers fewer passages, all of them as sent', read.every(r => r.ok) && read[1].got.passages.length < 4 && read[1].got.passages.length > 0 && read[2].got.passages.length === 0, JSON.stringify(read.map(r => [r.ok, r.got.passages.length])));
+    const some = { ...full, passages: full.passages.slice(0, 1), sources: full.sources.slice(0, 1), text: ls.formatLessonSources(full.passages.slice(0, 1)).text };
+    check('...and a context that fits offers them all', ls.groundingAsSent(some, contextFor(topic, ['topic', 'passages'], { given: { passages: passagesPiece(some) } })) === some);
+} else check('groundingAsSent exists', false);
 
 // ---- 4. the question written from it ----------------------------------------------------
 console.log('\n--- 4. the question writer never sees the Sources line ---');
