@@ -159,6 +159,7 @@ const exportsOf = [
     has('components/ConnectionLine.tsx') ? `export { ConnectionLine } from ${spec('components/ConnectionLine.tsx')};` : '',
     has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
     has('offline/answersSent.ts') ? `export { onAnswersSent } from ${spec('offline/answersSent.ts')};` : '',
+    has('offline/checks.ts') ? `export { useCheckSaid } from ${spec('offline/checks.ts')};` : '',
     has('offline/answerStore.ts') ? `export { forgetAnswer, onFirstSend, writeAnswer } from ${spec('offline/answerStore.ts')};` : '',
     has('offline/answerSender.ts') ? `export { sendNow, sendWaiting } from ${spec('offline/answerSender.ts')};` : '',
 ].join('\n');
@@ -450,6 +451,8 @@ if (!M.ConnectionLine || !M.reach) {
         const COURSE = { uuid: 'u-1', id: 1, name: 'Kept', tag: 't', size: 1000 };
         let seq = 0;
         const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: `/x/${id}`, body: {}, subject: id, ...more });
+        /** A mastery check of so many marked questions, and so many that were left out of its score. */
+        const checkOf = (id, marked, out = 0) => answer(id, 'check', { body: { review: Array(marked).fill({}), ...(out ? { unscored: Array(out).fill({}) } : {}) } });
         const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
         // They share one window and one storage: a page that is left open would go
         // on sending what a later one keeps, each once more. So it is closed, its
@@ -503,6 +506,13 @@ if (!M.ConnectionLine || !M.reach) {
                 told(p.read(), { says: 'Offline. 2 answers will be sent when your computer can be reached.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
             await act(async () => { await P.forgetAnswer('two'); });
             check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
+            const says = async (...given) => { await act(async () => { for (const a of given) await P.writeAnswer(a); }); return p.read().says; };
+            const eight = await says(checkOf('eight', 6, 2));
+            check('…a mastery check is as many as the questions answered in it, those left out of its score too', /^Offline\. 9 answers /.test(eight), eight);
+            const drill = await says(answer('round', 'drill', { body: { score: 3, total: 5 } }));
+            check('…and a drill as many as its round had', /^Offline\. 14 answers /.test(drill), drill);
+            const old = await says(answer('bare', 'check'), answer('bare-2', 'drill'), answer('none', 'drill', { body: { total: 0 } }));
+            check('…one kept without a list or a number of them is an answer still', /^Offline\. 17 answers /.test(old), old);
             const since = await readOut();
             check('…and nothing more is read out', told(since, []), JSON.stringify(since));
             // A drill, the card review and the assistant lie over the page with a line of their own.
@@ -551,16 +561,36 @@ if (!M.ConnectionLine || !M.reach) {
             {
                 const P = opened({}), counts = await sent(P);
                 await away(P);
-                await act(async () => { for (const [id, kind] of [['a', 'feed'], ['b', 'rating'], ['c', 'check'], ['t', 'study-time']]) await P.writeAnswer(answer(id, kind)); });
+                await act(async () => { for (const [id, kind] of [['a', 'feed'], ['b', 'rating'], ['t', 'study-time']]) await P.writeAnswer(answer(id, kind)); await P.writeAnswer(checkOf('c', 7, 1)); });
                 await back(P);
                 await gone(P, 'a', 'b');
                 check('two of three are sent: nothing is said yet', P.reach.serverDown() === false && told(counts, []), JSON.stringify(counts));
                 await gone(P, 'c');
-                check('…the last of them: said once, with all three', told(counts, [3]), JSON.stringify(counts));
+                check('…the last of them, a check of eight: said once, with all ten', told(counts, [10]), JSON.stringify(counts));
                 await gone(P, 't');
                 await act(async () => { await P.writeAnswer(answer('d', 'feed')); });
                 await gone(P, 'd');
-                check('…and not again for one given and sent with the computer there', told(counts, [3]), JSON.stringify(counts));
+                check('…and not again for one given and sent with the computer there', told(counts, [10]), JSON.stringify(counts));
+            }
+            {
+                // The dialog of a check says of itself that it is saved, and a message lay over its title and its way out.
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('w', 'rating')); await P.writeAnswer(checkOf('x', 8)); });
+                const Dialog = () => { P.useCheckSaid('x'); return null; };
+                const dialog = mount(h(Dialog));
+                await back(P);
+                await gone(P, 'w', 'x');
+                check('while the result of a check is on the screen, nothing is said over it', told(counts, []), JSON.stringify(counts));
+                dialog.done();
+                await away(P);
+                await back(P);
+                check('…nor later, when it is closed', told(counts, []), JSON.stringify(counts));
+                await away(P);
+                await act(async () => { await P.writeAnswer(answer('y', 'rating')); });
+                await back(P);
+                await gone(P, 'y');
+                check('…and those that wait after that are said on their own', told(counts, [1]), JSON.stringify(counts));
             }
             {
                 const P = opened({}), counts = await sent(P);
