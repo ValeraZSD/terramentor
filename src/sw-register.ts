@@ -211,23 +211,35 @@ function keptBy(worker: ServiceWorker): Promise<boolean | null> {
     });
 }
 
+/** Until a worker that is being installed has fetched the app: asked for it before, it would fetch it twice. */
+const installed = (worker: ServiceWorker | null) => new Promise<void>((resolve) => {
+    if (worker?.state !== 'installing') { resolve(); return; }
+    setTimeout(resolve, KEEP_MS);
+    worker.addEventListener('statechange', () => resolve(), { once: true });
+});
+
 /**
  * Have the app kept whole for when the network is gone, with what this page has
  * loaded of it besides the shell: the interface language above all, without
  * which the app does not paint. True once all of it is kept, by every worker
- * there is: the next start may be the waiting one's. `null` where none is
- * registered, so that the app opens from nothing. Development has none, and no
- * need of one.
+ * there is: the next start may be the waiting one's. Where there is none (this
+ * page has not registered it yet, its install failed, the boot guard dropped
+ * it), one is registered: `null` when the browser refuses that, so that the app
+ * opens from nothing. Rejects when the computer did not answer. Development has
+ * none, and no need of one.
  */
 export async function keepApp(): Promise<boolean | null> {
     if (import.meta.env.DEV) return true;
     const container = navigator.serviceWorker;
-    // The page registers it once it has loaded.
-    const reg = await container?.getRegistration() ?? await Promise.race([
-        container?.ready,
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), FIRST_WORD_MS)),
-    ]);
-    if (!reg) return null;
+    if (!container) return null;
+    let reg: ServiceWorkerRegistration;
+    try {
+        reg = await container.getRegistration() ?? await register();
+    } catch (e) {
+        if (e instanceof DOMException && (e.name === 'SecurityError' || e.name === 'NotSupportedError')) return null;
+        throw e;
+    }
+    if (!reg.active) await installed(reg.installing);
     const workers = [reg.active, reg.waiting, reg.installing].filter((w) => w !== null);
     const kept = await Promise.all(workers.map(keptBy));
     return kept.includes(true) && !kept.includes(false);
@@ -271,42 +283,66 @@ export function registerSW(): void {
     navigator.serviceWorker.addEventListener('controllerchange', () => {
         forgetHandover();                       // it happened: nothing to guard
         if (reloading) window.location.reload();
-        else if (!seen) void keepApp();
+        else if (!seen) keepIfPossible();
         seen = true;
     });
 
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').then(reg => {
-            // Nothing waiting: whatever handover was asked for last time has
-            // happened (or there never was one), so the note goes away and the
-            // next update is free to install itself again.
-            if (!reg.waiting) forgetHandover();
+    window.addEventListener('load', () => { register().catch(() => { /* a download asks again */ }); });
+    // The boot guard dropped the worker and the saved pages while this page came
+    // up, and leaves it running (public/boot-guard.js).
+    window.addEventListener('terramentor:repaired', keepIfPossible);
+}
 
-            const promote = async () => {
-                // Only an *upgrade* of an already-controlled page counts as an
-                // update to surface; a first install has no controller yet.
-                const waiting = reg.waiting;
-                if (!waiting || !navigator.serviceWorker.controller) return;
-                const own = await isOwnBuild(waiting);
-                // A newer worker arrived while this one was being asked: its own
-                // install calls promote again, so this answer is about nothing.
-                if (reg.waiting !== waiting) return;
-                if (own) {
-                    // Already showing this build: take over quietly, and the
-                    // controllerchange that follows reloads nothing.
-                    handOver(waiting, { reload: false });
-                    return;
-                }
-                waitingWorker = waiting;
-                updateCb?.();
-            };
-            promote();   // a worker may already be waiting from a previous visit
-            reg.addEventListener('updatefound', () => {
-                const installing = reg.installing;
-                installing?.addEventListener('statechange', () => {
-                    if (installing.state === 'installed') promote();
-                });
-            });
-        }).catch(() => { /* registration is best-effort */ });
+/** Where nobody waits for it: a course that is downloaded asks again, and says so when it cannot be. */
+function keepIfPossible(): void {
+    keepApp().catch(() => { /* the computer did not answer */ });
+}
+
+/** The registration this page hears about updates from. */
+let followed: ServiceWorkerRegistration | null = null;
+
+/** The browser answers with the registration there is, or makes one. */
+async function register(): Promise<ServiceWorkerRegistration> {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    if (reg !== followed) follow(reg);
+    followed = reg;
+    return reg;
+}
+
+function follow(reg: ServiceWorkerRegistration): void {
+    // Nothing waiting: whatever handover was asked for last time has
+    // happened (or there never was one), so the note goes away and the
+    // next update is free to install itself again.
+    if (!reg.waiting) forgetHandover();
+
+    // A worker gets the pages that are open as it takes over, and those asked
+    // for from then on. One that was on its way has none: it would not open
+    // its other screens without the network, though the worker has them.
+    if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'CLAIM' });
+
+    const promote = async () => {
+        // Only an *upgrade* of an already-controlled page counts as an
+        // update to surface; a first install has no controller yet.
+        const waiting = reg.waiting;
+        if (!waiting || !navigator.serviceWorker.controller) return;
+        const own = await isOwnBuild(waiting);
+        // A newer worker arrived while this one was being asked: its own
+        // install calls promote again, so this answer is about nothing.
+        if (reg.waiting !== waiting) return;
+        if (own) {
+            // Already showing this build: take over quietly, and the
+            // controllerchange that follows reloads nothing.
+            handOver(waiting, { reload: false });
+            return;
+        }
+        waitingWorker = waiting;
+        updateCb?.();
+    };
+    promote();   // a worker may already be waiting from a previous visit
+    reg.addEventListener('updatefound', () => {
+        const installing = reg.installing;
+        installing?.addEventListener('statechange', () => {
+            if (installing.state === 'installed') promote();
+        });
     });
 }
