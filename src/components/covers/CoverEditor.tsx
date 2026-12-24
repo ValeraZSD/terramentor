@@ -279,10 +279,16 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     };
     const name = (n: number, value: string) => setShapes(all => all.map(s => (s.n === n ? { ...s, name: value } : s)));
 
+    /** At once, not after the next render: the key being pressed on a cover is typed into the field. */
+    const typeName = (n: number) => {
+        const field = fields.current.get(n);
+        field?.focus();
+        field?.select();
+    };
     const chosenN = chosen != null ? shapes[chosen]?.n : undefined;
     useEffect(() => {
         if (typeIn == null) return;
-        fields.current.get(typeIn)?.focus();
+        typeName(typeIn);
         setTypeIn(null);
     }, [typeIn]);
     // A cover pressed or drawn on the picture brings its row into sight; typing in a row never moves
@@ -294,13 +300,19 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         else scrollIntoViewWithin(field.closest('li'), { boundary: dialogRef.current });
     }, [chosenN]);
 
+    const canSave = !busy && parts.length > 0 && (!set || dirty) && !saveError?.stale;
     const onKeyDown = (e: KeyboardEvent) => {
         const typing = (e.target as HTMLElement).matches('input, textarea');
         if (!typing && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            // Never a press of the focused button as well: Ctrl+Enter on Cancel would close.
+            e.preventDefault();
+            if (canSave) void save();
+        }
     };
-    /** Enter in a name goes on to the next part's. */
+    /** Enter in a name goes on to the next part's; with Ctrl or Cmd it saves. */
     const nextField = (i: number) => (e: KeyboardEvent) => {
-        if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
         e.preventDefault();
         const next = parts[i + 1];
         if (next) fields.current.get(next.n)?.focus();
@@ -384,7 +396,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                     <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0">
                             <p className="text-body font-medium text-strong">{t("Cover the other parts too")}</p>
-                            <p id={`${titleId}-hide`} className="text-help text-muted">{t("Then a card does not give away the names around it.")}</p>
+                            <p id={`${titleId}-hide`} className="text-help text-muted">{t("A card then hides all the parts you covered, not only the one it asks for.")}</p>
                         </div>
                         <Switch checked={hideOthers} onChange={setHideOthers} label={t("Cover the other parts too")} describedBy={`${titleId}-hide`} />
                     </div>
@@ -405,7 +417,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             {queue.length > 1
                 ? <Button disabled={busy} onClick={() => void skip()}>{t("Skip")}</Button>
                 : <Button variant="quiet" disabled={busy} onClick={() => void close()}>{t("Cancel")}</Button>}
-            <Button variant="primary" busy={busy} disabled={!parts.length || (!!set && !dirty) || !!saveError?.stale} onClick={() => void save()}>
+            <Button variant="primary" busy={busy} disabled={!busy && !canSave} onClick={() => void save()}>
                 {set ? t("Save") : parts.length ? t("Add {{count}} cards", { count: parts.length }) : t("Add cards")}
             </Button>
         </DialogFooter>
@@ -470,7 +482,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                         onShaped={stretched}
                                         onRemove={i => removePart(shapes[i].n)}
                                         onUndo={undo}
-                                        onName={i => setTypeIn(shapes[i].n)}
+                                        onName={i => typeName(shapes[i].n)}
                                         className={side ? 'flex-1' : 'basis-[56%] grow'}
                                     />
                                     <div className={cx('flex min-h-0 flex-col', side ? 'w-[22rem] shrink-0 border-s border-line' : 'basis-[44%] border-t border-line')}>

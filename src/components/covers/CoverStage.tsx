@@ -59,7 +59,7 @@ export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo,
     onShaped: (i: number) => void;
     onRemove: (i: number) => void;
     onUndo: () => void;
-    /** Enter on a cover: type its name. */
+    /** Enter or a letter on a cover: its name's field takes the focus now, its text selected. */
     onName: (i: number) => void;
     className?: string;
 }) {
@@ -241,6 +241,8 @@ export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo,
                 : moveCover(c, dx, dy));
         } else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); onRemove(i); }
         else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onName(i); }
+        // Not prevented: the letter (or the accent or composition it starts) goes into the name's field.
+        else if ((e.key.length === 1 || e.key === 'Dead' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) onName(i);
     };
 
     const box = drawing;
