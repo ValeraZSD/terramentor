@@ -1,8 +1,9 @@
 // /api/deleted: Recently deleted. Deleted rows stay in the library until removed for
 // good here (server/softDelete.js).
+import db from '../database.js';
 import { CONTENT_TABLES, emptyDeleted, listDeleted, purge, restore } from '../softDelete.js';
 import { logActivity } from '../activityLog.js';
-import { apiError, keyed } from '../clientError.js';
+import { apiError, keyed, sendError } from '../clientError.js';
 import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { healDocuments } from '../embeddings.js';
 import { resumeRestoredRecovery } from '../pdfRecovery.js';
@@ -33,7 +34,15 @@ app.get('/api/deleted', (_req, res) => {
 app.post('/api/deleted/:table/:id/restore', (req, res) => {
     const t = target(req);
     if (!t) return res.status(400).json(apiError('Nothing of that kind can be restored.'));
-    const out = restore(t.table, t.id);
+    let out;
+    try {
+        // A picture's cards come back onto its drawing of today, or not at all.
+        out = db.transaction(() => {
+            const back = restore(t.table, t.id);
+            if (t.table === 'flashcards' && !back.refused) rejoinCoverSet(back.ids);
+            return back;
+        })();
+    } catch (err) { return sendError(res, err); }
     if (out.refused === 'parent_deleted') {
         return res.status(409).json({ ...keyed('What it was in is deleted too. Restore that first.'), code: 'parent_deleted' });
     }
@@ -44,7 +53,6 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
         healDocuments();
         resumeRestoredRecovery();
     }
-    if (t.table === 'flashcards') rejoinCoverSet(out.ids);
     logActivity({
         area: 'project', event: 'item.restored',
         projectId: t.table === 'projects' ? t.id : undefined,

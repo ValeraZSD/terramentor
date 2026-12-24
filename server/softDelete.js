@@ -33,7 +33,18 @@ export const BY_APP = 'app';
 const TITLE = { projects: 'name', nodes: 'title', resources: 'title', flashcards: 'front', quizzes: 'title' };
 
 const isContentTable = (t) => CONTENT_TABLES.includes(t);
-export const now = () => prep(`SELECT ${NOW_ISO}`).pluck().get();
+const now = () => prep(`SELECT ${NOW_ISO}`).pluck().get();
+/**
+ * A time for deleting cards of the picture `set`. Cards of one picture with one
+ * time come back as one (`deletedTogether`), so no two deletes of it share a
+ * time, however close together they were made.
+ */
+export function deleteTime(set) {
+    let at = now();
+    const used = prep('SELECT 1 FROM flashcards /* with deleted */ WHERE cover_set = ? AND deleted_at = ?');
+    while (set && used.get(set, at)) at = new Date(Date.parse(at) + 1).toISOString();
+    return at;
+}
 const rowOf = (table, id) => prep(`SELECT * FROM ${table} WHERE id = ?`).get(id);
 const markOf = (table, row) => `${table}:${row.uuid}`;
 /** Whether the app withdrew this deleted row, itself or with the row that took it. */
@@ -86,11 +97,12 @@ const argsFor = (where, id) => Array((where.match(/\?/g) || []).length).fill(id)
  * marked, 0 when the row is missing or already deleted. `at` is one time for
  * several rows that go together.
  */
-export function softDelete(table, id, { by = null, at = now() } = {}) {
+export function softDelete(table, id, { by = null, at = null } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
     return db.transaction(() => {
         const row = rowOf(table, id);
         if (!row || row.deleted_at) return 0;
+        at ??= deleteTime(row.cover_set);
         let marked = prep(`UPDATE ${table} SET deleted_at = ?, deleted_by = ? WHERE id = ?`).run(at, by, id).changes;
         const mark = markOf(table, row);
         for (const [t, where] of TAKES[table]) {
