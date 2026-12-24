@@ -386,8 +386,10 @@ if (typeof window !== 'undefined') {
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
     onFoundMore(sendRead);
-    // The tab it was given in sends it. That one may be closed by now, and this one may never see a sign that the computer is back.
-    onGivenElsewhere(() => { if (!timer) again(pause(2)); });
+    // The tab it was given in sends it. That one may be closed by now, and this
+    // one may never see a sign that the computer is back, or be in a long pause.
+    let looks: ReturnType<typeof setTimeout> | null = null;
+    onGivenElsewhere(() => { looks ??= setTimeout(() => { looks = null; void sendWaiting(); }, pause(2)); });
     // Heard by the tab that sent it, but given here perhaps, and the learner may
     // be looking at this tab: what follows a save follows here, and the card of
     // a refused one must not look saved. A refused one that is on its way from
