@@ -30,6 +30,10 @@ const MAX_MASKS_TOTAL_POINTS = 2_000_000;
  * boxes come to 25 MB.
  */
 const MAX_DRAWN_TOTAL_BYTES = 64 * 1024 * 1024;
+/** Pictures refused for that before the rest is not drawn at all: one of the longest outlines takes a quarter of a second. */
+const MAX_REFUSED = 20;
+/** The longest this works before other requests get their turn. */
+const TURN_MS = 40;
 
 /**
  * Finish the covered cards of `cards`, in place: each gets `covers`, `cover_set`
@@ -54,20 +58,22 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         deckCounts.set(card.deck, (deckCounts.get(card.deck) ?? 1) - 1);
     };
     const sets = new Set();
-    const budget = { bytes: 0, points: 0, drawn: 0 };
+    const budget = { bytes: 0, points: 0, drawn: 0, refused: 0 };
+    let since = performance.now();
 
     for (const [i, row] of pictures.entries()) {
         const own = mine[i];
         // A large deck must not hold up every other request of this process.
-        if (i % 25 === 24) await new Promise(r => setImmediate(r));
+        if (performance.now() - since > TURN_MS) { await new Promise(r => setImmediate(r)); since = performance.now(); }
         const dropAll = (reason) => { for (const card of own) drop(card, reason); };
         if (mode === 'none') { dropAll(SKIP_REASONS.COVER_UNSEEN); continue; }
+        if (budget.refused >= MAX_REFUSED) { dropAll(SKIP_REASONS.COVER_DECK); continue; }
         const picture = await pictureOf(row, { files, read, mode });
         if (!picture) { dropAll(SKIP_REASONS.COVER_PICTURE); continue; }
         const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture);
         const drawn = drawing ? JSON.stringify(drawing.list.map(s => s.cover)).length * new Set(own.map(c => c.ask)).size : 0;
         if (!drawing) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
-        if (budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { dropAll(SKIP_REASONS.COVER_DECK); continue; }
+        if (budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { budget.refused++; dropAll(SKIP_REASONS.COVER_DECK); continue; }
         budget.drawn += drawn;
 
         const set = setOf(row, sets);
