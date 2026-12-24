@@ -15,6 +15,7 @@ import { noRoomNotice, serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
+import { scrollIntoViewWithin, scrollPageTo } from '../utils/scrollWithin';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -62,9 +63,9 @@ const RECOVERY_FAIL_REASONS: Record<string, string> = {
     'no-gain': k("Re-reading the rendered pages didn't beat the existing text layer."),
 };
 
-// Selecting more than this many files at once asks for confirmation before the
-// (potentially slow, synchronous) batch upload — a guard against fat-finger drops.
-const BULK_CONFIRM_THRESHOLD = 10;
+// More files than this added at once can be taken out again with one press: a
+// few are removed on their own rows, a whole folder dropped by mistake is not.
+const BULK_UNDO_THRESHOLD = 10;
 
 // The vault list should read like a file explorer, not upload order: natural,
 // case-insensitive, numeric-aware so "…B 2" sorts before "…B 10" (a plain
@@ -142,6 +143,23 @@ export default function VaultPanel({
     const [uploading, setUploading] = useState(false);
     const [dragOver, setDragOver] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
+    // The files that have just landed. The list is sorted by name, so in a long
+    // one they can land anywhere: the first is brought into view and their rows
+    // are ringed for a moment, which is the answer to the upload.
+    const [justAdded, setJustAdded] = useState<number[]>([]);
+    const [marked, setMarked] = useState(false);
+    const listRef = useRef<HTMLUListElement>(null);
+    useEffect(() => {
+        if (!justAdded.length) return;
+        const row = listRef.current?.querySelector<HTMLElement>('[data-just-added]');
+        const box = row?.getBoundingClientRect();
+        if (row && box && (box.top < 0 || box.bottom > window.innerHeight)
+            && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
+            scrollPageTo(row, { block: 'center' });
+        }
+        const timer = setTimeout(() => setMarked(false), 2000);
+        return () => clearTimeout(timer);
+    }, [justAdded]);
 
     // "View extracted text": the doc whose text the dialog shows (it fetches the
     // text itself; the docs list doesn't carry it).
@@ -226,18 +244,6 @@ export default function VaultPanel({
         if (inputRef.current) inputRef.current.value = '';
         if (files.length === 0) return;
 
-        // Guard bulk drops/selections. Allowed (server takes up to 100 per batch),
-        // but confirm first so an accidental "select all" doesn't silently ingest.
-        if (files.length > BULK_CONFIRM_THRESHOLD) {
-            const confirmed = await showConfirm({
-                title: tr("Add {{length}} files?", { count: files.length, length: files.length }),
-                message: tr("Add {{length}} documents to this course's vault. Each is text-extracted and indexed for AI context.", { count: files.length, length: files.length }),
-                confirmLabel: tr("Add {{length}} files", { count: files.length, length: files.length }),
-                variant: 'info',
-            });
-            if (!confirmed) return;
-        }
-
         if (staging) {
             // Dedupe against already-staged files by name + size.
             const seen = new Set((stagedFiles || []).map(f => `${f.name}:${f.size}`));
@@ -258,6 +264,7 @@ export default function VaultPanel({
         if (!sendable.length) return;
 
         setUploading(true);
+        const added: number[] = [];
         try {
             // In batches, one after another: one request carries at most one
             // largest file (server/routes/documents.js).
@@ -265,22 +272,43 @@ export default function VaultPanel({
             // does not hide what the earlier ones added.
             for (const batch of uploadBatches(sendable, f => f.size)) {
                 const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
+                added.push(...documents.filter(d => d.ok).map(d => d.id));
                 reportBatch(documents);
             }
-            await refresh();
+            await refresh(true);
         } catch (e: any) {
             addToast('error', tr("Upload failed"), e.message);
             // The batches before the failed one were added.
             await refresh(true);
         } finally {
             setUploading(false);
+            setMarked(true);
+            setJustAdded(added);
+        }
+        if (added.length > BULK_UNDO_THRESHOLD) {
+            addToast('info', tr("Added {{count}} files to the vault", { count: added.length }), undefined, {
+                label: tr("Undo"),
+                run: () => takeBack(added),
+            });
         }
     };
 
+    /** Undo of a big batch. A file that will not go is said and stays listed. */
+    const takeBack = async (ids: number[]) => {
+        const gone = new Set<number>();
+        let refused = '';
+        for (const id of ids) {
+            try { await api.deleteDocument(id); gone.add(id); }
+            catch (e: any) { refused = e?.message || tr("Something went wrong"); }
+        }
+        // Taken off the list as it now stands: the panel may show another
+        // course by the time Undo is pressed.
+        setDocs(prev => prev.filter(d => !gone.has(d.id)));
+        if (refused) addToast('error', tr("Couldn't undo that"), refused);
+    };
+
     const reportBatch = (documents: UploadedDocument[]) => {
-        const ok = documents.filter(d => d.ok).length;
         const failed = documents.filter(d => !d.ok);
-        if (ok) addToast('success', tr("Added {{count}} files to the vault", { count: ok }));
         documents.filter(d => d.ok && d.text_only).forEach(d => addToast('info', tr("Only the text of \"{{title}}\" is kept", { title: d.title }),
             tr("The file is over {{mb}} MB, so the file itself is not stored.", { mb: Math.round(KEEP_ORIGINAL_BYTES / 1024 / 1024) })));
         documents.filter(d => d.ok && d.truncated).forEach(d => addToast('info', tr("Only part of \"{{title}}\" is used", { title: d.title }),
@@ -370,6 +398,9 @@ export default function VaultPanel({
             {/* Live-mode list (stored documents) */}
             {!staging && (
                 <div className="mt-3">
+                    <p className="sr-only" role="status">
+                        {justAdded.length > 0 && justAdded.length <= BULK_UNDO_THRESHOLD && tr("Added {{count}} files to the vault", { count: justAdded.length })}
+                    </p>
                     {loading ? (
                         <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1 py-2">
                             <Loader2 className="w-4 h-4 animate-spin" /> {tr("Loading vault…")}
@@ -377,9 +408,13 @@ export default function VaultPanel({
                     ) : docs.length === 0 ? (
                         <p className="text-sm text-slate-500 dark:text-slate-400 px-1 py-2">{tr("No files yet.")}</p>
                     ) : (
-                        <ul className="space-y-1.5">
+                        <ul ref={listRef} className="space-y-1.5">
                             {docs.map(doc => (
-                                <li key={doc.id} className="flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40">
+                                <li
+                                    key={doc.id}
+                                    data-just-added={justAdded.includes(doc.id) || undefined}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
@@ -399,8 +434,11 @@ export default function VaultPanel({
                                                         ? ` · ${doc.file_type === 'pptx' ? tr("{{count}} slides", { count: doc.page_count }) : tr("{{count}} pages", { count: doc.page_count })}`
                                                         : ''}
                                                     {doc.char_count != null ? ` · ${humanChars(doc.char_count)}` : ''}
-                                                    {doc.embedding_status === 'indexed'
-                                                        ? <span className="text-emerald-500" title={tr("Indexed for semantic search")}> {tr("· indexed")}</span>
+                                                    {/* Only the file the index refused: one it has is
+                                                        like every other, and one that waits for a model
+                                                        is indexed by itself when the model is back. */}
+                                                    {doc.embedding_status === 'error'
+                                                        ? <span className="text-warning" title={tr("The search by meaning could not read this file, so the AI finds it by its exact words only. Try again with “Re-index all” in Settings → AI & Models → Model jobs.")}> {tr("· not indexed")}</span>
                                                         : ''}
                                                     {doc.recovery_status === 'running'
                                                         ? <span className="text-amber-500" title={tr("Re-reading dropped formulas from the rendered pages")}> · <Loader2 className="inline w-3 h-3 animate-spin -mt-0.5" /> {tr("recovering math")}</span>
@@ -409,6 +447,8 @@ export default function VaultPanel({
                                                         : doc.recovery_status === 'recovered'
                                                             ? (() => {
                                                                 const { method, recovered, cancelled } = recoveryDetail(doc.recovery_meta);
+                                                                // Read back in full: the text is as it should be.
+                                                                if (method === 'vision' && !cancelled) return null;
                                                                 return <span className="text-emerald-500" title={`${tr("Recovered formulas on {{count}} pages via {{method}}", { count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' })}${cancelled ? tr(" — stopped early, some pages were not re-read") : ''}`}> {tr("· math recovered")}{method === 'ocr' ? ` ${tr("(OCR)")}` : ''}{cancelled ? ` ${tr("(partial)")}` : ''}</span>;
                                                             })()
                                                         : doc.recovery_status === 'failed'
