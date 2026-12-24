@@ -301,12 +301,12 @@ const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
  *  one at the edge of having room does not blink. */
 const NAME_ROOM_IN = 1;
-/** Names this faint make way: the other kind starts to come in, so the map is
- *  never long without a name one can read. */
-const NAME_GONE = 0.25;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
+/** Names this faint make way: the other kind starts to come in, so the map is
+ *  never long without a name one can read. */
+const NAME_GONE = 0.25;
 /** How long a map just opened keeps its names back for the cities they stand
  *  among, seconds: placed before them, a name would have to be placed again. */
 const NAMES_HOLD = 1.2;
@@ -2166,9 +2166,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         }
 
         // ---- the countries' names, biggest and most relevant first. Each has one
-        // place on its land and never leaves it: with no room it fades there. Once
-        // the cities carry names of their own the countries' are gone, all of
-        // them at one zoom, whatever part of the map is in view.
+        // place on its land and is never seen to leave it: with no room it fades
+        // there. Once the cities carry names of their own the countries' are gone,
+        // all of them at one zoom, whatever part of the map is in view. The one
+        // topic named beside them is the stop a replay seen from far out is at.
         let waiting = false, nameSoon = false, nameFading = cityNamesIn && countriesStillNamed;
         const settled = settledRef.current;
         settledRef.current = false;

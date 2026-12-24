@@ -764,6 +764,29 @@ console.log('\n--- a country\'s name rides its land ---');
     const opening = countries(settle()).size;
     check('the opening view names its countries', opening >= 5, `${opening} names`);
 
+    // A name at the frame's edge is there whole or not at all.
+    const cut = [];
+    let nearEdge = 0;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        home();
+        wheelTo(1.6, 450, 300);
+        settle();
+        for (let i = 0; i < 12; i++) {
+            pointer('pointerdown', 450, 300);
+            for (let j = 1; j <= 4; j++) { pointer('pointermove', 450 + dx * j * 7, 300 + dy * j * 7); flush(1); }
+            pointer('pointerup', 450 + dx * 28, 300 + dy * 28);
+            flush(120);
+            await new Promise(r => setTimeout(r, 80));
+            for (const t of settle().texts.filter(t => t.weight >= 700 && t.a > 0.05)) {
+                // The recorder's letters are 6.2 px wide.
+                const room = Math.min(t.x - t.t.length * 3.1, 900 - t.x - t.t.length * 3.1, t.y - t.size * 0.7, 600 - t.y);
+                if (room < 0) cut.push(`${t.t} by ${(-room).toFixed(1)}`);
+                if (room < 40) nearEdge++;
+            }
+        }
+    }
+    check('no country\'s name is cut by the edge of the map', nearEdge > 10 && !cut.length, `${nearEdge} near an edge; cut: ${cut.slice(0, 4).join(', ')}`);
+
     // "When we are zoomed in and see names of cities, the names of countries
     // should not be visible": at any zoom one of the two is on the map, never both.
     const both = [], none = [];
