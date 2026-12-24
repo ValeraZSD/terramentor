@@ -342,34 +342,22 @@ export const landLine = (plan: Plan, walk: Walk, text: SummaryText): string =>
 
 /** By the study clock, or by the things done when the clock did not see the whole course. */
 const BAR: Record<string, string> = {
-    'day spoke': k('Each bar is a day, longer for more study.'),
-    'day arc': k('Each bar is a day, thicker for more study.'),
-    'hour spoke': k('Each bar is an hour, longer for more study.'),
-    'hour arc': k('Each bar is an hour, thicker for more study.'),
-    'day spoke count': k('Each bar is a day, longer when you did more.'),
-    'day arc count': k('Each bar is a day, thicker when you did more.'),
-    'hour spoke count': k('Each bar is an hour, longer when you did more.'),
-    'hour arc count': k('Each bar is an hour, thicker when you did more.'),
+    'spoke': k('Each bar is a day, longer for more study.'),
+    'arc': k('Each bar is a day, thicker for more study.'),
+    'spoke count': k('Each bar is a day, longer when you did more.'),
+    'arc count': k('Each bar is a day, thicker when you did more.'),
 };
 const REST: Record<string, string> = {
-    'day spoke': k('Grey dots are days off.'),
-    'day arc': k('Empty bars are days off.'),
-    'hour spoke': k('Grey dots are hours off.'),
-    'hour arc': k('Empty bars are hours off.'),
+    'spoke': k('Grey dots are days off.'),
+    'arc': k('Empty bars are days off.'),
 };
 
 /** What the ring's bars are, and what its empty ones are. */
-export function ringLine(ring: Ring, text: SummaryText, clock: (time: string) => string): string {
+export function ringLine(ring: Ring, text: SummaryText): string {
     const { t, num } = text;
-    const { bars, unit, per, arcs, timed } = ring;
-    if (bars.length < 2) {
-        return unit === 'hour' ? t('The ring is your hour of study, {{from}} to {{to}}.', { from: clock(ring.from), to: clock(ring.to) }) : '';
-    }
-    // A minute with nothing written down is not a minute off.
-    if (unit === 'minute') {
-        return per > 1 ? t('Each bar is {{minutes}} minutes.', { count: per, minutes: num(per) }) : t('Each bar is a minute.');
-    }
-    const shape = `${unit} ${arcs ? 'arc' : 'spoke'}`;
+    const { bars, per, arcs, timed } = ring;
+    if (bars.length < 2) return '';
+    const shape = arcs ? 'arc' : 'spoke';
     const many = per > 1;
     const bar = !many ? t(BAR[timed ? shape : `${shape} count`])
         : timed ? t('Each bar is {{days}} days, longer for more study.', { count: per, days: num(per) })
@@ -379,12 +367,12 @@ export function ringLine(ring: Ring, text: SummaryText, clock: (time: string) =>
 }
 
 /** The small lines under the numbers, each a full sentence or two. */
-export function explain(plan: Plan, walk: Walk, ring: Ring, text: SummaryText, clock: (time: string) => string): string[] {
+export function explain(plan: Plan, walk: Walk, ring: Ring, text: SummaryText): string[] {
     const missing = plan.own ? 0 : walk.steps.length - plan.steps.length;
     return [
         landLine(plan, walk, text),
         glued([
-            ringLine(ring, text, clock),
+            ringLine(ring, text),
             missing > 0 && text.t('{{topics}} topics have no place on the map yet.', { count: missing, topics: text.num(missing) }),
         ].filter(Boolean).join(' ')),
     ].filter(Boolean);

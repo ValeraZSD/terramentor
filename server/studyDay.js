@@ -60,12 +60,6 @@ export function localDate(ms, timeZone) {
     return `${p.year}-${p.month}-${p.day}`;
 }
 
-/** `HH:MM` on a wall clock in `timeZone` at the instant `ms`. */
-export function localClock(ms, timeZone) {
-    const p = wallFields(ms, timeZone);
-    return `${p.hour}:${p.minute}`;
-}
-
 /** How far `timeZone`'s wall clock is ahead of UTC at the instant `ms`. */
 function offsetAt(ms, timeZone) {
     const p = wallFields(ms, timeZone);

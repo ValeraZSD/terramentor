@@ -1,9 +1,8 @@
 // server/completionScene.js: the walk through a finished course, in the order it happened.
 //
 // What the globe on the finished-course screen draws and `projectCompletion` does
-// not carry: every topic in the order it was finished, every calendar day with how
-// much was studied, and, for a course done in one day, its hours or minutes.
-// Asked for only when the globe is about to be drawn.
+// not carry: every topic in the order it was finished, and every calendar day with
+// how much was studied. Asked for only when the globe is about to be drawn.
 //
 // The same rules as `server/completion.js`, and its numbers: nothing is estimated.
 // A topic nobody timed has `ms: null`, a topic with no date has `day: null`, and
@@ -12,17 +11,10 @@
 import db from './database.js';
 import { activityRows, projectCompletion } from './completion.js';
 import { WORK_LEAF } from './today.js';
-import { learnerTimeZone, localClock, localDate, minuteDates } from './studyDay.js';
+import { learnerTimeZone, localDate, minuteDates } from './studyDay.js';
 import { hourDate } from './studyTime.js';
 
 const DAY_MS = 86_400_000;
-const MINUTE_MS = 60_000;
-
-/** Minutes per bar for a sitting told in minutes; the first that gives at most `MAX_MINUTE_BARS` wins. */
-const MINUTE_STEPS = [1, 2, 5, 10];
-const MAX_MINUTE_BARS = 12;
-/** Fewer bars than this show nothing an hour would not. */
-const MIN_MINUTE_BARS = 3;
 
 let stmts = null;
 function statements() {
@@ -130,47 +122,6 @@ function metCards(s, id) {
         .sort((a, b) => (a.day === null ? -1 : b.day === null ? 1 : a.day < b.day ? -1 : 1));
 }
 
-const clockText = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-const minuteOfDay = (ms, timeZone) => {
-    const [h, m] = localClock(ms, timeZone).split(':').map(Number);
-    return h * 60 + m;
-};
-
-/**
- * One day of study by the clock. In minutes when the things done lie close
- * together and nearly all the time was spent between them, else in hours. `start`
- * and `end` are the learner's wall clock; `end` can be `24:00`.
- */
-function clockOf({ minutes, hours }, measure, timeZone) {
-    const done = minutes.map(r => ({ at: minuteOfDay(Date.parse(`${r.at}:00Z`), timeZone), n: r.n }));
-    const spent = hours.map(r => ({ at: minuteOfDay(Date.parse(`${r.hour}:30:00Z`), timeZone), n: r.ms }));
-
-    if (done.length) {
-        const first = Math.min(...done.map(d => d.at));
-        const length = Math.max(...done.map(d => d.at)) - first + 1;
-        const per = MINUTE_STEPS.find(step => Math.ceil(length / step) <= MAX_MINUTE_BARS);
-        const bars = per ? Math.ceil(length / per) : 0;
-        const time = spent.reduce((sum, r) => sum + r.n, 0);
-        if (bars >= MIN_MINUTE_BARS && time <= length * MINUTE_MS * 1.25) {
-            const values = Array(bars).fill(0);
-            for (const d of done) values[Math.floor((d.at - first) / per)] += d.n;
-            return { unit: 'minute', per, start: clockText(first), end: clockText(first + bars * per), values };
-        }
-    }
-
-    const used = [...done, ...spent].map(r => Math.floor(r.at / 60));
-    if (!used.length) return null;
-    const first = Math.min(...used);
-    const values = Array(Math.max(...used) - first + 1).fill(0);
-    if (measure === 'time') for (const r of spent) values[Math.floor(r.at / 60) - first] += r.n;
-    // An hour something was done in is never an hour off.
-    for (const d of done) {
-        const i = Math.floor(d.at / 60) - first;
-        values[i] = measure === 'time' ? Math.max(values[i], 1) : values[i] + d.n;
-    }
-    return { unit: 'hour', per: 1, start: clockText(first * 60), end: clockText((first + values.length) * 60), values };
-}
-
 /** Every calendar day from the first to the last, the days off with 0. */
 function everyDay({ minutes, hours }, span, measure, timeZone) {
     const dayOf = minuteDates(timeZone);
@@ -219,6 +170,5 @@ export function completionScene(projectId) {
         cards: deck ? metCards(s, id) : null,
         measure,
         days: span ? everyDay(rows, span, measure, timeZone) : [],
-        clock: span?.calendarDays === 1 ? clockOf(rows, measure, timeZone) : null,
     };
 }

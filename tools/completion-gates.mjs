@@ -387,7 +387,6 @@ clockSince('2019-01-01');
     eq('every calendar day has a bar, the day off too', s.days.map(d => `${d.day}:${d.value}`).join(' '),
         `2026-05-01:${30 * 60_000} 2026-05-02:${10 * 60_000} 2026-05-03:0 2026-05-04:${15 * 60_000}`);
     eq('the bars are time', s.measure, 'time');
-    eq('a course of several days has no clock', s.clock, null);
     eq('and a course of topics no cards', s.cards, null);
     eq('the section headings are named, they are not topics', s.headings.join(','), [early, late].join(','));
     eq('an unknown course has no record', completionScene(999_999), null);
@@ -405,37 +404,6 @@ clockSince('2019-01-01');
     eq('one a day and none on the day off', s.days.map(d => d.value).join(','), '1,0,1');
     eq('the topic nobody timed has no time, not zero', s.topics.find(t => t.id === one).ms, null);
     clockSince('2019-01-01');
-}
-{
-    // One evening: hours, and an hour off between them.
-    const course = mkProject('one evening');
-    const ids = ['one', 'two', 'three'].map((name, i) =>
-        mkNode(course, name, { position: i, status: 'completed', completedAt: `2026-06-10T${18 + i * 2}:30:00Z` }));
-    ids.forEach((id, i) => mkTime(id, `2026-06-10T${18 + i * 2}`, 20 + i));
-    const s = completionScene(course);
-    eq('one day is told in hours', s.clock?.unit, 'hour');
-    eq('from the first to the last', `${s.clock?.start} to ${s.clock?.end}`, '18:00 to 23:00');
-    eq('with the hours off between them', s.clock?.values.map(v => v > 0).join(','), 'true,false,true,false,true');
-}
-{
-    // Within an hour: minutes, from the moments something was done.
-    const course = mkProject('a quarter of an hour');
-    const id = mkNode(course, 'one', { status: 'completed', completedAt: '2026-06-11T19:28:00Z' });
-    for (const minute of [12, 15, 20, 24]) mkEvidence(id, `2026-06-11T19:${minute}:00Z`);
-    mkTime(id, '2026-06-11T19', 16);
-    const s = completionScene(course);
-    eq('a short sitting is told in minutes', s.clock?.unit, 'minute');
-    eq('from the first answer to the last', `${s.clock?.start} to ${s.clock?.end}`, '19:12 to 19:30');
-    eq('a bar for every two', s.clock?.per, 2);
-    eq('and none of the work is lost', s.clock?.values.reduce((a, b) => a + b, 0), 5);
-}
-{
-    const course = mkProject('one moment');
-    const id = mkNode(course, 'one', { status: 'completed', completedAt: '2026-06-12T19:28:00Z' });
-    mkTime(id, '2026-06-12T19', 40);
-    const s = completionScene(course);
-    eq('one recorded moment cannot be drawn in minutes', s.clock?.unit, 'hour');
-    eq('it is the hour it was', `${s.clock?.start} to ${s.clock?.end} ${s.clock?.values.length}`, '19:00 to 20:00 1');
 }
 {
     // A deck: its cards in the order they were met.
@@ -760,7 +728,7 @@ section('the film of any course');
             id: i + 1, title: `Topic ${i + 1}`, section: `Section ${i >> 3}`, sectionId: 5000 + (i >> 3), order: i,
             day: undated ? null : day(i * 2), ms: 60_000, skipped: i >= n - skip,
         })),
-        headings: [], cards: null, measure: 'time', clock: null,
+        headings: [], cards: null, measure: 'time',
         days: undated ? [] : Array.from({ length: 2 * n - 1 }, (_, i) => ({ day: day(i), value: i % 2 ? 0 : 60_000 })),
     });
     const deck = (cards) => ({ ...course(0), cards: cards.map((n, i) => ({ day: i ? day(i) : null, n })), days: cards.map((n, i) => ({ day: day(i), value: n })) });
@@ -857,13 +825,13 @@ section('the film of any course');
     // What the lines under the numbers say is what the picture shows.
     {
         const built = (scene, regions = null) => globe.buildGlobe({ ...globe.walkOf(scene), regions, brief: false });
-        const linesOf = (scene) => { const { walk, plan } = built(scene); return globe.explain(plan, walk, globe.ringOf(scene), said, String); };
+        const linesOf = (scene) => { const { walk, plan } = built(scene); return globe.explain(plan, walk, globe.ringOf(scene), said); };
         check('bars of time are said to be study', /more study/.test(linesOf(course(12)).join(' ')), linesOf(course(12)).join(' '));
         const counted = linesOf({ ...course(12), measure: 'count' }).join(' ');
         check('…bars of things done are not', !/more study/.test(counted) && /did more/.test(counted), counted);
         const long = linesOf({ ...course(200), measure: 'count' }).join(' ');
         check('…nor are bars of several days', /did more/.test(long) && !/more study/.test(long), long);
-        check('one topic on its own planet: only the ring is explained', !/land|field/.test(linesOf(course(1)).join(' ')), linesOf(course(1)).join(' '));
+        eq('one topic in one day: a planet and a closed ring that need no telling', linesOf(course(1)).join(' '), '');
         const deckLine = linesOf(deck([40, 60, 0, 95])).join(' ');
         check('a number stays on the line of its word', /\d\u00a0cards/.test(deckLine), deckLine);
 

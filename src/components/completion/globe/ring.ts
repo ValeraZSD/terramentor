@@ -1,14 +1,13 @@
 /**
- * The ring round the finished globe: every day of the course is one bar, or the
- * hours or minutes of a course done in one day.
+ * The ring round the finished globe: every day of the course is one bar, and a
+ * course done in one day has it closed.
  */
 import type { CompletionScene } from '../../../types';
 import { clamp, mix, settle, sum } from './sphere';
 import type { ScenePalette } from './palette';
 
 export interface Ring {
-    unit: 'day' | 'hour' | 'minute';
-    /** Days or minutes in one bar. */
+    /** Days in one bar. */
     per: number;
     /** 0 to 1; 0 is a bar of nothing. */
     bars: number[];
@@ -16,7 +15,7 @@ export interface Ring {
     arcs: boolean;
     /** The bars are time by the study clock, not things done. */
     timed: boolean;
-    /** The two ends: days (`2026-03-01`) or wall-clock times (`19:12`, `24:00`). */
+    /** The first day and the last, `2026-03-01`. */
     from: string;
     to: string;
 }
@@ -29,16 +28,11 @@ const LEAST = { spoke: 0.2, arc: 0.32 };
 
 const share = (values: number[]) => { const top = Math.max(1, ...values); return values.map(v => v / top); };
 
-export function ringOf({ days, clock, measure }: Pick<CompletionScene, 'days' | 'clock' | 'measure'>): Ring {
-    const timed = measure === 'time';
-    if (clock) {
-        const bars = share(clock.values);
-        return { unit: clock.unit, per: clock.per, bars, arcs: bars.length <= MOST_ARCS, timed, from: clock.start, to: clock.end };
-    }
+export function ringOf({ days, measure }: Pick<CompletionScene, 'days' | 'measure'>): Ring {
     const per = Math.max(1, Math.ceil(days.length / MOST_BARS));
     const bars = share(Array.from({ length: Math.ceil(days.length / per) },
         (_, i) => sum(days.slice(i * per, (i + 1) * per).map(d => d.value))));
-    return { unit: 'day', per, bars, arcs: bars.length <= MOST_ARCS, timed, from: days[0]?.day ?? '', to: days[days.length - 1]?.day ?? '' };
+    return { per, bars, arcs: bars.length <= MOST_ARCS, timed: measure === 'time', from: days[0]?.day ?? '', to: days[days.length - 1]?.day ?? '' };
 }
 
 /** The gap at the bottom, where the badge and the two dates stand. */

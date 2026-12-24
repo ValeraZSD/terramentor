@@ -412,8 +412,6 @@ const enPlurals: Record<string, string> = {
     "Each bar is {{days}} days, longer for more study._other": "Each bar is {{days}} days, longer for more study.",
     "Each bar is {{days}} days, longer when you did more._one": "Each bar is {{days}} day, longer when you did more.",
     "Each bar is {{days}} days, longer when you did more._other": "Each bar is {{days}} days, longer when you did more.",
-    "Each bar is {{minutes}} minutes._one": "Each bar is {{minutes}} minute.",
-    "Each bar is {{minutes}} minutes._other": "Each bar is {{minutes}} minutes.",
     "Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted._one": "Each row is a band the schedule was equally sure about, drawn once it has {{min}} review behind it. The bar is what you recalled; the notch is what it predicted.",
     "Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted._other": "Each row is a band the schedule was equally sure about, drawn once it has {{min}} reviews behind it. The bar is what you recalled; the notch is what it predicted.",
     "feed questions_one": "question in the feed",

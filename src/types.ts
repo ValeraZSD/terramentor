@@ -3168,12 +3168,10 @@ export interface CompletionScene {
     headings: number[];
     /** A deck's cards by the day they were first met, the undated first. Null for a course of topics. */
     cards: { day: string | null; n: number }[] | null;
-    /** What a day's or an hour's value counts: milliseconds studied, or things done. */
+    /** What a day's value counts: milliseconds studied, or things done. */
     measure: 'time' | 'count';
     /** Every calendar day from the first to the last, the days off with 0. */
     days: { day: string; value: number }[];
-    /** A course done in one day, by the wall clock; `end` can be `24:00`. */
-    clock: { unit: 'hour' | 'minute'; per: number; start: string; end: string; values: number[] } | null;
 }
 
 /** One row of Recently deleted (GET /api/deleted, server/softDelete.js `listDeleted`). */

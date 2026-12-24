@@ -31,13 +31,6 @@ export interface Tale {
 /** Scripts whose marks above and below the letters need a taller line. */
 export const tallScript = (text: string) => /[\u0900-\u0eff\u1000-\u109f\u1780-\u17ff]/.test(text);
 
-/** `19:12` on the reader's clock. `24:00` is the end of the day, not the start of it. */
-export function clockTime(time: string): string {
-    const [h, m] = time.split(':').map(Number);
-    return new Intl.DateTimeFormat(uiLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' })
-        .format(new Date(Date.UTC(2000, 0, 1, h % 24, m)));
-}
-
 /** A day beside the ring, with its year when that is not plain. */
 function ringDay(day: string, years: boolean): string {
     return new Intl.DateTimeFormat(uiLocale(), {
@@ -48,16 +41,16 @@ function ringDay(day: string, years: boolean): string {
 export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, plan }: Built, text: SummaryText): Tale {
     const ring = ringOf(scene);
     const years = withYears(ring.from, ring.to);
-    const end = (v: string, year: boolean) => (ring.bars.length < 2 || !v ? '' : ring.unit === 'day' ? ringDay(v, year) : clockTime(v));
+    const end = (v: string, year: boolean) => (ring.bars.length < 2 ? '' : ringDay(v, year));
     return {
         eyebrow: completionEyebrow(data, text),
         name: data.project.name,
         finishedOn: data.span ? text.date(data.span.lastDay) : '',
-        undatedRing: ring.bars.length < 2 || ring.unit !== 'day',
+        undatedRing: ring.bars.length < 2,
         stats: completionStats(data, text),
         story: completionStory(data, text),
         footnote: completionFootnote(data, text),
-        lines: explain(plan, walk, ring, text, clockTime),
+        lines: explain(plan, walk, ring, text),
         ring, from: end(ring.from, years), to: end(ring.to, years), kept: [end(ring.from, true), end(ring.to, true)],
     };
 }
