@@ -355,7 +355,8 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         const others = [...onStage(shown), ...labelled];
         // A value's coordinates stay off the axes' own numbers.
         const ground = beside.length ? ctm.d * Math.max(...chart.meta.yScale.domain().map(v => chart.meta.yScale(v))) + ctm.f - box.top : Infinity;
-        const from = beside.length ? ctm.a * chart.meta.xScale(chart.meta.xScale.domain()[0]) + ctm.e - box.left + 2 : 0;
+        // The plot's left edge, whichever end of the axis is there (`invert`).
+        const from = beside.length ? ctm.a * Math.min(...chart.meta.xScale.domain().map(v => chart.meta.xScale(v))) + ctm.e - box.left + 2 : 0;
         const fit = (left: number, top: number) => ({ left: Math.max(from, Math.min(box.width - w, left)), top });
         const candidates = [
             fit(cx - w / 2, cy - h - gap),

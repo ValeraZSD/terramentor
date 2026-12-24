@@ -178,6 +178,8 @@ export function TextStepper({ value, onChange, onStep, label, invalid, width = '
                 onKeyDown={e => {
                     onKeyDown?.(e);
                     if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+                    // An input method's own Enter and arrows pick its candidates.
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                         // Done: a phone's keyboard goes, and either way the
                         // next number typed replaces this one, never joins it.

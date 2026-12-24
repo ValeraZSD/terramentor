@@ -91,7 +91,8 @@ section('axis labels — when there is no room for all of them')
     const inside = [shown(logTicks(2, 9, 298), 26), shown(logTicks(20, 90, 298), 26), shown(logTicks(3, 9, 120), 26)];
     check('a log axis inside one power of ten writes every nth digit, never only 2 and 5', inside.map(v => v.join()).join(' | ') === '2,4,6,8 | 20,40,60,80 | 3,6,9', inside.join(' | '));
     check('a tick has the decimal mark the coordinates have', [[1.125, '1.125'], [-0.5, '-0.5'], [-1.2e-5, '-0.000012'], [3, '3']].map(([v, s]) => tickText(v, s, ',')).join(' ') === '1,125 −0,5 −1,2×10⁻⁵ 3');
-    check('two ticks that differ never read the same', new Set([1e9, 1e9 + 2, 1e9 + 4].map(v => tickText(v, String(v)))).size === 3);
+    check('two ticks that differ never read the same', [[1e9, 1e9 + 2, 1e9 + 4], [1e9 + 0.001, 1e9 + 0.002, 1e9 + 0.003]].every(ts => new Set(ts.map(v => tickText(v, String(v)))).size === 3));
+    check('...and rounding in a tick never shows: 3 × 10⁻⁵ is not 3.0000000000000004 × 10⁻⁵', tickText(3 * 1e-5, '') === '3×10⁻⁵' && tickText(0.7e-5 * 3, '') === '2.1×10⁻⁵', tickText(3 * 1e-5, ''));
     check('an even axis counts from 0, in view or not', even(-4).join() === '-3,0,3,6' && even(1).join() === '3,6,9', `${even(-4)} | ${even(1)}`);
 }
 
@@ -523,6 +524,19 @@ section('plot — a typed number is answered on every curve');
     check('y = x from −1 to 2: area 0.5 + 2 = 2.5, integral 1.5', line && near(line.area, 2.5, 1e-9) && near(line.integral, 1.5, 1e-9), JSON.stringify(line));
     const back = areaUnder({ fn: 'x^2' }, 3, 0, evaluate);
     check('an area typed right to left is still an area (9), the integral turns (−9)', back && near(back.area, 9) && near(back.integral, -9), JSON.stringify(back));
+    // A wave of many periods, against its antiderivative: samples in step with it once gave −0.7 for 0.
+    const waves = [[31, -5, 5], [31, 0, 10], [50, -10, 10], [20, -7.3, 7.3]].map(([w, a, b]) => [areaUnder({ fn: `sin(${w}*x)` }, a, b, evaluate)?.integral, (Math.cos(w * a) - Math.cos(w * b)) / w]);
+    check('a wave of dozens of periods has its true integral', waves.every(([got, want]) => got !== undefined && Math.abs(got - want) < 1e-8), waves.join(' | '));
+    const steep = areaUnder({ fn: '10^12*x+1' }, -1, 1, evaluate), bent = areaUnder({ fn: 'abs(x)*x' }, -0.1, 0.1, evaluate);
+    check('an integral small beside its area is kept (10¹²x + 1 has 2), while x|x| from −0.1 to 0.1 is 0', near(steep.integral, 2, 0.01) && bent.integral === 0, `${steep.integral} ${bent.integral}`);
+    const square = areaUnder({ fn: 'floor(x)+0.5' }, -3, 3, evaluate);
+    check('a curve that jumps across the axis is cut at the jump: area 9, integral 0', near(square.area, 9, 1e-6) && square.integral === 0, JSON.stringify(square));
+    const jumps = [['x/abs(x)', -2, 2, 4, 0], ['x/abs(x)', 3, -1, 4, -2], ['floor(x)', -13, 13, 169, -13], ['x-floor(x)-0.5', -20, 20, 10, 0], ['1/nthRoot(x,3)', -1, 8, 7.5, 4.5]].map(([fn, a, b, area, integral]) => [fn, areaUnder({ fn }, a, b, evaluate), area, integral]);
+    check('...also where the jump has no point of its own (x/|x|), stays on one side (a staircase), or runs off with a finite area (1/∛x)',
+        jumps.every(([, got, area, integral]) => got && near(got.area, area, 1e-4) && (integral ? near(got.integral, integral, 1e-4) : got.integral === 0)), JSON.stringify(jumps));
+    // Too many crossings to find: no number, never an area that lost some of them, and no long wait for it.
+    const began = performance.now(), dense = [['sin(x)', 2000], ['sin(1000*x)', 10], ['sin(x^2)', 100]].map(([fn, w]) => areaUnder({ fn }, -w, w, evaluate)), waited = performance.now() - began;
+    check('a wave too dense to follow has no area rather than a wrong one, told within the shared budget', dense.every(r => r === null) && waited < 5000, `${JSON.stringify(dense)} ${waited.toFixed(0)} ms`);
     check('…and across a pole there is neither', areaUnder({ fn: '1/x' }, -1, 1, evaluate) === null);
     // An end the curve has no value at: a finite area only where the climb is
     // slow enough. The amounts are the antiderivatives'.
@@ -552,6 +566,8 @@ section('plot — a typed number is answered on every curve');
     check('where the number style writes 1,000 for a thousand, 1,000 is one thousand; 0,125 and 3,5 keep their decimals', comma.join() === '1000,500,0.125,3.5,1,2.5' && readTyped('1,000', evaluate) === 1, comma.join());
     const point = ['1.000', '1.000/2', '0.125', '3.5', '1.0000', '2,5', 'pi', 'e/2'].map(text => readTyped(text, evaluate, '.'));
     check('...and where it writes 1.000, 1.000 is one thousand; 0.125, 3.5 and π keep their decimals', point.join() === ['1000', 500, 0.125, 3.5, 1, 2.5, Math.PI, Math.E / 2].join() && readTyped('1.000', evaluate) === 1, point.join());
+    const inside = ['max(1.234,2)', 'max(1.234,2)+1.000', 'max(1,2)'].map(text => readTyped(text, evaluate, '.'));
+    check('...but inside max(…) a point is the decimal mark in every style', inside.join() === '2,1002,2', inside.join());
     // writing the answers
     const dot = (v, d) => v.toFixed(d);
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
@@ -631,6 +647,10 @@ section('plot — the values asked about before anything is typed, and how they 
     check('√x seen mostly left of 0 still starts where it has a value', valueAt({ fn: 'sqrt(x)' }, rx, evaluate) !== null, `${rx} | ${ra}`);
     const pole = startSpan(curves('1/x'), window([-3, 3], [-5, 5]), evaluate);
     check('1/x first asks for an area that exists, not one across its pole', areaBetween({ fn: '1/x' }, pole[0], pole[1], evaluate) !== null, pole.join());
+    const level = [startY(curves('2'), window([-4, 4], [1, 3]), evaluate), startY(curves('1/3'), window([-4, 4], [0, 1]), evaluate), startY(curves('2', '9'), window([-4, 4], [5, 12]), evaluate)];
+    check('a graph of horizontal lines alone first asks for one it shows, where there is an answer', level.join() === [2, 1 / 3, 9].join(), level.join());
+    const deep = [[1e9, 1e9 + 1e-6], [-1e9 - 1e-6, -1e9]].map(w => startX(curves('x'), window(w, [-2e9, 2e9]), evaluate));
+    check('a window too narrow for round numbers starts at its edge, and ends', deep.join() === [1e9, -1e9 - 1e-6].join(), deep.join());
     const decades = startX(curves('x^2'), window([0.01, 1000], [1e-4, 1e6], true), evaluate);
     check('on a log axis the start is a 1, 2 or 5 of its decade', /^[125]0*$/.test(String(decades)), String(decades));
     check('steps are 1, 2 or 5 of a decade, without a binary tail', [0.03, 0.2, 0.7, 7, 40, 0].map(niceStep).join() === '0.02,0.2,0.5,5,20,1', [0.03, 0.2, 0.7, 7, 40, 0].map(niceStep).join());

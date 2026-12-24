@@ -11,7 +11,8 @@ import { superscript } from './plotKeyPoints';
 export function tickText(v: number, written: string, mark = '.'): string {
     const size = Math.abs(v);
     if (size !== 0 && (size >= 1e9 || size < 1e-4)) {
-        const [m, e] = v.toExponential(11).split('e');
+        // 15 digits: all a double holds whole, so ticks a thousandth apart at 10⁹ differ.
+        const [m, e] = v.toExponential(14).split('e');
         const lead = String(Number(m)).replace('-', '−').replace('.', mark), power = `10${superscript(Number(e))}`;
         return lead === '1' ? power : lead === '−1' ? `−${power}` : `${lead}×${power}`;
     }

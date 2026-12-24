@@ -104,7 +104,11 @@ function ticksFrom(window: Domain, log: boolean, share: number): number[] {
     const raw = span / 10, down = niceStep(raw);
     const step = down === raw ? down : tidy(down * (String(down).replace(/[^1-9]/g, '').startsWith('2') ? 2.5 : 2));
     const target = window[0] + span * share;
-    for (let i = Math.ceil(window[0] / step - 1e-9); i <= Math.floor(window[1] / step + 1e-9); i++) out.push(tidy(i * step));
+    const first = Math.ceil(window[0] / step - 1e-9), last = Math.floor(window[1] / step + 1e-9);
+    // A window 10⁻⁶ wide at 10⁹: past 2⁵³ a count no longer goes up by one, and
+    // this one never ended. No round value then: the window's own edge is asked.
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last)) return [];
+    for (let i = first; i <= last; i++) out.push(tidy(i * step));
     return out.sort((p, q) => Math.abs(p - target) - Math.abs(q - target) || q - p);
 }
 
@@ -135,7 +139,13 @@ export function startX(curves: ReadoutCurve[], view: PlotWindow, evaluate: PlotE
 export function startY(curves: ReadoutCurve[], view: PlotWindow, evaluate: PlotEvaluator): number {
     const asked = levelAsked(curves, view, evaluate);
     if (asked !== null) return asked;
-    const sloped = curves.filter(c => levelOf(c, view, evaluate) === null);
+    const levels = curves.map(c => levelOf(c, view, evaluate));
+    const sloped = curves.filter((_, i) => levels[i] === null);
+    // Only horizontal lines: one's own height, the one level that has an answer.
+    if (!sloped.length) {
+        const own = levels.find(l => l !== null && l >= view.y[0] && l <= view.y[1]);
+        if (own != null) return own;
+    }
     return mostAnswered(ticksFrom(view.y, view.yLog, START_SHARE), sloped.length ? sloped : curves, (c, y) => reaches(c, y, view, evaluate)) ?? view.y[0];
 }
 

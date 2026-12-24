@@ -351,8 +351,19 @@ const AREA_BUDGET = 40_000;
  * (log x at 0) is approached rather than refused.
  */
 export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEvaluator): number | null {
+    return integrate(datum, a, b, evaluate)?.value ?? null;
+}
+
+interface Sum { value: number; /** How far off it may be: what the last halving still changed. */ noise: number; /** Samples well inside it lie on both sides of the axis. */ mixed: boolean }
+
+/**
+ * `areaBetween`, with what its sum is worth. `open`: the ends the curve jumps
+ * at, approached from inside whatever value stands on them. `budget`: what
+ * the pieces of one area may still spend together.
+ */
+function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, open: [boolean, boolean] = [false, false], budget = { left: AREA_BUDGET }): Sum | null {
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
-    if (a === b) return 0;
+    if (a === b) return { value: 0, noise: 0, mixed: false };
     const sign = a < b ? 1 : -1;
     let [lo, hi] = a < b ? [a, b] : [b, a];
     const r = ownRange(datum);
@@ -360,22 +371,22 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
     let spent = 0;
     const f = (x: number): number => {
         spent++;
-        if (spent > AREA_BUDGET) throw new Error('budget');
+        if (spent > AREA_BUDGET || --budget.left < 0) throw new Error('budget');
         const y = valueAt(datum, x, evaluate);
         if (y === null) throw new Error('gap');
         return y;
     };
     // An endpoint the curve is undefined at, moved in by a hair.
     const nudge = 1e-9 * (hi - lo);
-    const endpoint = (x: number, inward: number): [number, number] | null => {
-        for (let k = 0; k < 5; k++) {
+    const endpoint = (x: number, inward: number, from: number): [number, number] | null => {
+        for (let k = from; k < 5; k++) {
             const t = k === 0 ? x : x + inward * nudge * 10 ** (k - 1);
             const y = valueAt(datum, t, evaluate);
             if (y !== null) return [t, y];
         }
         return null;
     };
-    const L = endpoint(lo, 1), H = endpoint(hi, -1);
+    const L = endpoint(lo, 1, open[0] ? 1 : 0), H = endpoint(hi, -1, open[1] ? 1 : 0);
     if (!L || !H) return null;
     // What the hair left out, by the power the curve climbs with there: like
     // 1/√x it is a finite sliver to add, like 1/x or steeper it has no end,
@@ -405,12 +416,16 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
     lo = L[0];
     hi = H[0];
     const simpson = (x0: number, x2: number, f0: number, f1: number, f2: number) => (x2 - x0) / 6 * (f0 + 4 * f1 + f2);
+    let noise = 0;
     const step = (x0: number, x2: number, f0: number, f1: number, f2: number, whole: number, tol: number, depth: number): number => {
         const x1 = (x0 + x2) / 2;
         const fa = f((x0 + x1) / 2), fb = f((x1 + x2) / 2);
         const left = simpson(x0, x1, f0, fa, f1), right = simpson(x1, x2, f1, fb, f2);
         const diff = left + right - whole;
-        if (depth <= 0 || Math.abs(diff) <= 15 * tol) return left + right + diff / 15;
+        if (depth <= 0 || Math.abs(diff) <= 15 * tol) {
+            noise += Math.abs(diff);
+            return left + right + diff / 15;
+        }
         return step(x0, x1, f0, fa, f1, left, tol / 2, depth - 1) + step(x1, x2, f1, fb, f2, right, tol / 2, depth - 1);
     };
     try {
@@ -419,21 +434,59 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
         // a wave whose period divides the grid (cos 128πx from 0 to 1) is not
         // sampled at the same phase everywhere and taken for a constant.
         const PANELS = 16;
-        let total = 0, scale = 0;
+        let total = 0, scale = 0, above = 0, below = 0;
         const xs = Array.from({ length: PANELS + 1 }, (_, i) => (i === 0 ? lo : i === PANELS ? hi : lo + (hi - lo) * (i + 0.3 * Math.sin(2.39996 * i)) / PANELS));
         const ys = xs.map((x, i) => (i === 0 ? L[1] : i === PANELS ? H[1] : f(x)));
         for (const y of ys) scale = Math.max(scale, Math.abs(y));
         const tol = 1e-10 * Math.max(1, scale) * (hi - lo);
         for (let i = 0; i < PANELS; i++) {
             const mid = (xs[i] + xs[i + 1]) / 2, fm = f(mid);
+            for (const y of i ? [ys[i], fm] : [fm]) { above = Math.max(above, y); below = Math.max(below, -y); }
             total += step(xs[i], xs[i + 1], ys[i], fm, ys[i + 1], simpson(xs[i], xs[i + 1], ys[i], fm, ys[i + 1]), tol / PANELS, 40);
         }
         total += slivers;
-        return Number.isFinite(total) ? sign * total : null;
+        return Number.isFinite(total) ? { value: sign * total, noise, mixed: Math.min(above, below) > 1e-9 * scale } : null;
     } catch {
         return null;
     }
 }
+
+/**
+ * Where the curve jumps (a square wave, floor(x), x/|x|): the two x values each
+ * jump lies between, as near as numbers go. Looked for where it changes side
+ * without a zero, and where one step of the samples climbs far more than the
+ * steps beside it; a curve that is only steep there climbs less and less as
+ * the step is halved, and is left alone.
+ */
+function jumpsIn(g: (x: number) => number, lo: number, hi: number, zeros: number[]): Domain[] {
+    const STEPS = 512, out: Domain[] = [];
+    // A sample on a missing point (x/|x| at 0) is passed over, not a gap in the search.
+    const at: Domain[] = [];
+    for (let i = 0; i <= STEPS; i++) {
+        const x = i === STEPS ? hi : lo + (hi - lo) * i / STEPS, y = g(x);
+        if (Number.isFinite(y)) at.push([x, y]);
+    }
+    const climb = (i: number) => (i > 0 && i < at.length ? Math.abs(at[i][1] - at[i - 1][1]) : 0);
+    for (let i = 1; i < at.length; i++) {
+        const [p, gp] = at[i - 1], [q, gq] = at[i];
+        const turns = gp * gq < 0 && !zeros.some(z => z >= p && z <= q);
+        if (!turns && !(climb(i) > 8 * Math.max(climb(i - 1), climb(i + 1)) && climb(i) > 1e-9 * Math.max(Math.abs(gp), Math.abs(gq)))) continue;
+        let l = p, r = q, gl = gp, gr = gq;
+        for (let k = 0; k < 80; k++) {
+            const mid = (l + r) / 2;
+            if (mid <= l || mid >= r) break;
+            const gm = g(mid);
+            // The half that keeps the change of side, or else the most of the climb.
+            const left = !Number.isFinite(gm) || (turns ? gm * gp <= 0 : Math.abs(gm - gl) >= Math.abs(gr - gm));
+            if (left) { r = mid; if (Number.isFinite(gm)) gr = gm; } else { l = mid; gl = gm; }
+        }
+        if (turns || Math.abs(gr - gl) > 0.5 * climb(i)) out.push([l, r]);
+    }
+    return out;
+}
+
+/** The evaluations all the pieces of one area may spend: it is worked out again at every step of a drag. */
+const AREA_TOTAL = 200_000;
 
 /**
  * The area between the curve and the x axis from a to b, as geometry has it:
@@ -444,23 +497,50 @@ export function areaBetween(datum: Datum, a: number, b: number, evaluate: PlotEv
  * kink in |f| is integrated across.
  */
 export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEvaluator): { area: number; integral: number } | null {
-    const integral = areaBetween(datum, a, b, evaluate);
-    if (integral === null) return null;
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     const [lo, hi] = a < b ? [a, b] : [b, a];
     if (lo === hi) return { area: 0, integral: 0 };
     const g = (x: number) => valueAt(datum, x, evaluate) ?? NaN;
-    // Cut where it crosses zero and where it lies along it, so no piece holds both signs.
-    const zeros = zerosIn(g, [lo, hi]);
-    const cuts = [...zeros.xs, ...zeros.stretches.flat()].filter(x => x > lo && x < hi).sort((p, q) => p - q);
-    const ends = [lo, ...cuts, hi];
-    let area = 0;
-    for (let i = 0; i + 1 < ends.length; i++) {
-        const piece = areaBetween(datum, ends[i], ends[i + 1], evaluate);
-        if (piece === null) return null;
-        area += Math.abs(piece);
-    }
-    // The two halves of sin x from −π to π leave 10⁻¹⁷ of rounding, not an integral.
-    return { area, integral: Math.abs(integral) <= 1e-10 * area ? 0 : integral };
+    const budget = { left: AREA_TOTAL };
+    // The integral is the same pieces with their signs: summed over the whole
+    // width at once, sin 31x from −5 to 5 came out as −0.7 (samples in step with
+    // the wave) and a longer wave as no number at all.
+    let area = 0, integral = 0, noise = 0;
+    const add = (from: number, to: number, open: [boolean, boolean], finer: number): boolean => {
+        // Cut where it crosses zero, where it lies along it and where it jumps, so no piece holds both signs.
+        const zeros = zerosIn(g, [from, to]);
+        const crossed = [...zeros.xs, ...zeros.stretches.flat()];
+        const cuts: { l: number; r: number; jump: boolean }[] = [
+            ...crossed.map(x => ({ l: x, r: x, jump: false })),
+            ...jumpsIn(g, from, to, crossed).map(([l, r]) => ({ l, r, jump: true })),
+        ].filter(c => c.l > from && c.r < to).sort((p, q) => p.l - q.l);
+        let start = from, jumped = open[0];
+        for (const c of [...cuts, { l: to, r: to, jump: open[1] }]) {
+            if (c.l > start) {
+                const piece = integrate(datum, start, c.l, evaluate, [jumped, c.jump], budget);
+                if (piece === null) return false;
+                // Crossings closer together than the search looks: the piece is
+                // searched again by itself, or there is no number, never a wrong one.
+                if (piece.mixed) {
+                    if (!finer || !add(start, c.l, [jumped, c.jump], finer - 1)) return false;
+                } else {
+                    area += Math.abs(piece.value);
+                    integral += piece.value;
+                    noise += piece.noise;
+                }
+            }
+            start = Math.max(start, c.r);
+            jumped = c.jump;
+        }
+        return true;
+    };
+    if (!add(lo, hi, [false, false], 2)) return null;
+    if (a > b) integral = -integral;
+    // The two halves of sin x from −π to π leave 10⁻¹⁷ of rounding, not an
+    // integral. What the sum may itself be off by is the measure, never a share
+    // of the area alone: 10¹²x + 1 from −1 to 1 has an integral of 2.
+    const off = Math.min(1e-10 * area, noise + 256 * Number.EPSILON * area);
+    return { area, integral: Math.abs(integral) <= off ? 0 : integral };
 }
 
 /**
@@ -555,7 +635,8 @@ function numbersRead(text: string, groupMark: string): string | null {
         // A digit inside a name (atan2) belongs to the name.
         const m = /[a-z]$/i.test(out) ? null : (parted ? /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i : /^(\d+([.,]\d+)*[.,]?|[.,]\d+)(e[-+]?\d+)?/i).exec(t.slice(i));
         if (!m) { out += c; i++; continue; }
-        const n = writtenNumber(m[0], groupMark);
+        // There a point is always the decimal mark: max(1.234,2) is 2 in every number style.
+        const n = writtenNumber(m[0], parted ? '' : groupMark);
         if (n === null) return null;
         out += String(n);
         i += m[0].length;

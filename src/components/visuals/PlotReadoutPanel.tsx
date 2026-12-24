@@ -76,8 +76,9 @@ const QUESTIONS: readonly Question[] = ['y', 'x', 'slope', 'area'];
 /** The boxes each question has. */
 const FIELDS: Record<Question, readonly ReadoutField[]> = { y: ['x'], x: ['y'], slope: ['x'], area: ['from', 'to'] };
 
-/** A box: its text, and the number behind text the panel wrote itself ("3.322" for log₂10). */
-interface Box { text: string; exact?: number }
+/** A box: its text, and the number behind text the panel wrote itself ("3.322" for log₂10).
+ *  `group`: what parted thousands when it was typed, so another number style does not turn 1234 into 1.234. */
+interface Box { text: string; exact?: number; group?: string }
 interface Asked { open: boolean; question: Question; /** Chosen or opened on this graph, so it stays this graph's. */ picked?: boolean; boxes: Partial<Record<ReadoutField, Box>> }
 const KEEP = 'plot-readouts';
 /** The box being typed in, so a redraw mid-word marks nothing wrong. */
@@ -271,7 +272,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
 
     const read = (field: ReadoutField): number | null => {
         const box = asked.boxes[field];
-        return box ? box.exact ?? readTyped(box.text, evaluate, groupMark) : null;
+        return box ? box.exact ?? readTyped(box.text, evaluate, box.group ?? groupMark) : null;
     };
     const setBox = (field: ReadoutField, box: Box) => update(prev => ({ ...prev, boxes: { ...prev.boxes, [field]: box } }));
     const setValue = (field: ReadoutField, v: number) => { setTyping(null); setBox(field, boxOf(field, v)); };
@@ -446,8 +447,9 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const dips = useMemo(() => open && question === 'area' && curves.some(c => dipsBelow(c, view, evaluate)),
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [open, question, curves, evaluate, view.x.join(','), view.y.join(',')]);
-    const below = dips || rows.some(r => r.area && r.area.area - Math.abs(r.area.integral) > 1e-9 * r.area.area);
     const backwards = askArea && (from as number) > (to as number);
+    // By sign, left to right: wholly under the axis the two are 1.5 and −1.5.
+    const below = dips || rows.some(r => r.area && r.area.area - (backwards ? -1 : 1) * r.area.integral > 1e-9 * r.area.area);
     const apart = below || backwards;
 
     /** What the question's columns hold, blank while its box holds no number. */
@@ -504,7 +506,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             // Which box: a redraw puts the typing back into the same one (plotReadoutLayer).
             data-readout={field}
             value={asked.boxes[field]?.text ?? ''}
-            onChange={text => { setTyping(field); setBox(field, { text }); }}
+            onChange={text => { setTyping(field); setBox(field, { text, group: groupMark ?? '' }); }}
             onStep={dir => step(field, dir)}
             // The whole value is chosen on arrival, so a number typed replaces it.
             onFocus={e => e.currentTarget.select()}

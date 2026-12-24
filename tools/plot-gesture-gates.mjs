@@ -101,6 +101,8 @@ try {
             // ...and the place of the way back after a zoom.
             + (readFileSync(join(SRC, 'src/index.css'), 'utf8').match(/\.vb-plot-reset\s*\{[^}]*\}/)?.[0] ?? '');
         writeFileSync(entry, `import r from ${JSON.stringify(join(SRC, 'src/components/visuals/renderPlot.ts').replace(/\\/g, '/'))};
+import { setNumberPreference } from ${JSON.stringify(join(SRC, 'src/utils/numberFormat.ts').replace(/\\/g, '/'))};
+(window as any).__numbers = setNumberPreference;
 const ctx = { isDark: false, width: 358, palette: { accent: '#2563eb', series: ['#2563eb', '#dc2626'] }, keep: new Map() };
 // #spec draws another graph (the guides and readouts below); the gestures use this one.
 const el = document.getElementById('g')!, spec = location.hash ? decodeURIComponent(location.hash.slice(1)) : ${JSON.stringify(spec)};
@@ -881,11 +883,35 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const round = [await polarAt(16), await polarAt(25.6)];
             check(`...a polar graph, which has no such numbers, stays as it is (${round.join(' | ')})`, round[0] === round[1]);
             await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
-            const blockSource = readFileSync(join(SRC, 'src/components/visuals/VisualBlock.tsx'), 'utf8');
-            check('...and a graph on the page is drawn again when the text size changes', /const textDep = kind === 'plot' \? rootPx : null/.test(blockSource) && /\[kind, activeCode, themeDep, widthDep, textDep, renderNonce\]/.test(blockSource));
-            await q(`k.querySelector('[data-readout="values"]').click();`);
-            const tableClass = await q(`return k.querySelector('table').className;`);
-            check(`the answers are as wide as the graph above them (${tableClass})`, /(^| )w-full( |$)/.test(tableClass));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1');
+            {
+                // An input method's own keys choose its candidates: they neither finish the box nor step it.
+                const pressed = (key, isComposing) => q(`const i = k.querySelector('input[data-readout="x"]'); i.focus(); i.dispatchEvent(new KeyboardEvent('keydown', { key: '${key}', isComposing: ${isComposing}, bubbles: true, cancelable: true })); return document.activeElement === i;`).then(async held => { await sleep(100); return [await box('x'), held].join(' '); });
+                const composing = [await pressed('ArrowUp', true), await pressed('Enter', true)], plainKey = await pressed('ArrowUp', false);
+                check(`keys that belong to an input method's candidates leave the box alone; ↑ after it steps (${composing.join(', ')}; ${plainKey})`, composing.every(c => c === '1 true') && plainKey !== '1 true' && plainKey.endsWith('true'));
+                // 1,234 typed as a thousand and more stays that when the number style changes.
+                await page.evaluate(`window.__numbers('1,234.5')`); await type('x', '1,234'); const wrote = await ask('y');
+                await page.evaluate(`window.__numbers('1.234,5')`); await sleep(150); const restyled = await ask('y');
+                await type('x', '1,5'); const typedAfter = await ask('y');
+                await page.evaluate(`window.__numbers('auto')`); await sleep(100);
+                check(`a value typed in one number style keeps its worth in another, and new typing is read in the new one (${[wrote, restyled, typedAfter].join('; ')})`,
+                    [wrote, restyled].every(s => s.replace(/\D/g, '').startsWith('152275')) && typedAfter === '−1,75');
+                // Wholly under the axis and past the view, the integral is still told from the area.
+                await open('#' + encodeURIComponent('{"data":[{"fn":"x"}],"xAxis":{"domain":[1,3]}}'));
+                await q(`k.querySelector('[data-readout="values"]').click();`); await tab(3); await type('from', '-2'); await type('to', '-1');
+                const under = [await ask('integral'), await ask('area')];
+                await type('from', '-1'); await type('to', '-2'); const turned = [await ask('integral'), await ask('area')];
+                await type('from', '1'); await type('to', '2'); const above = [await ask('integral'), await ask('area')];
+                check(`an interval wholly under the axis, out of view, shows its integral beside its area, whichever way round; one above it shows one number (${JSON.stringify([under, turned, above])})`,
+                    under.join() === '−1.5,1.5' && turned.join() === '1.5,1.5' && above.join() === ',1.5');
+                // An axis drawn right to left: the coordinates still stand at their own dot.
+                await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-1"}],"xAxis":{"domain":[-3,3],"invert":true}}'));
+                await page.evaluate(`document.head.insertAdjacentHTML('beforeend', '<style>#g .is-value{position:absolute;font:600 14px sans-serif;white-space:nowrap}#g .is-value .vb-keypoint-kind{display:none}</style>')`);
+                await q(`k.querySelector('[data-readout="values"]').click();`); await tab(0); await type('x', '1.5');
+                const turnedAxis = await page.evaluate(`(() => { const l = [...document.querySelectorAll('#g .is-value')].find(e => !e.hidden).getBoundingClientRect(), d = document.querySelector('#g g.vb-readouts circle').getBoundingClientRect(), s = document.getElementById('g').getBoundingClientRect(), x = (d.left + d.right) / 2;
+                    return { off: Math.round(Math.max(l.left - x, 0, x - l.right)), inside: l.left >= s.left - 1 && l.right <= s.right + 1 }; })()`);
+                check(`on an axis drawn right to left the coordinates stand at their dot, on the graph (${JSON.stringify(turnedAxis)})`, turnedAxis.off <= 14 && turnedAxis.inside);
+            }
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {
@@ -938,7 +964,8 @@ async function heldWideDrawing(browserPath) {
                export const currentLocale = () => 'en-GB';
                export default { t };`,
         'react-i18next': `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
-               export const useTranslation = () => ({ t });`,
+               const i18n = { language: 'en', dir: () => 'ltr' };
+               export const useTranslation = () => ({ t, i18n });`,
         raw: `export default '';`,
     };
     const stubPlugin = {
@@ -954,7 +981,8 @@ async function heldWideDrawing(browserPath) {
     // The app's own stylesheet, its utilities taken from the files on this stage.
     // Through Tailwind's own loader: the config imports `tailwindcss/plugin` bare, which Node's ESM refuses.
     const config = require('tailwindcss/loadConfig')(join(ROOT, 'tailwind.config.js'));
-    const content = ['src/components/visuals/VisualBlock.tsx', 'src/components/ui/PlayOverlay.tsx', 'src/components/visuals/ScrollMeter.tsx', 'src/components/visuals/renderAnimation.ts', 'src/components/ui/vocabulary.ts']
+    const content = ['src/components/visuals/VisualBlock.tsx', 'src/components/ui/PlayOverlay.tsx', 'src/components/visuals/ScrollMeter.tsx', 'src/components/visuals/renderAnimation.ts', 'src/components/ui/vocabulary.ts',
+        'src/components/visuals/PlotReadoutPanel.tsx', 'src/components/ui/Button.tsx', 'src/components/ui/SegmentedControl.tsx', 'src/components/ui/Stepper.tsx']
         .map((p) => join(ROOT, p).replace(/\\/g, '/'));
     const css = await postcss([tailwind({ ...config, content })]).process(readFileSync(join(ROOT, 'src/index.css'), 'utf8'), { from: join(ROOT, 'src/index.css') });
     const site = join(scratch, 'wide');
@@ -966,8 +994,10 @@ async function heldWideDrawing(browserPath) {
         import VisualBlock from ${JSON.stringify(join(ROOT, 'src/components/visuals/VisualBlock').replace(/\\/g, '/'))};
         import { meterShare } from ${JSON.stringify(join(ROOT, 'src/components/visuals/meterShare').replace(/\\/g, '/'))};
         (window as unknown as { __meterShare: typeof meterShare }).__meterShare = meterShare;
+        // ?plot: a function graph in the same block (its table and its redraws).
+        const plot = location.search.includes('plot');
         createRoot(document.getElementById('root')!).render(React.createElement(VisualBlock as never, {
-            kind: 'animation', language: 'animation', code: ${JSON.stringify(WIDE)},
+            ...(plot ? { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}' } : { kind: 'animation', language: 'animation', code: ${JSON.stringify(WIDE)} }),
             live: false, autoRepair: false, autoBuild: false, surface: 'feed', nodeId: 3,
         }));`);
     await esbuild.build({
@@ -1247,6 +1277,23 @@ async function heldWideDrawing(browserPath) {
         const leaveScale = await evaluate('window.__leaveScale');
         await send('Emulation.setEmulatedMedia', { features: [] });
         check(`under a resting mouse the Play mark grows to ${grown} where the browser has a hovering pointer (${canHover}: ${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === grown && leaveScale === grown);
+
+        // A function graph in the same real block, under the app's own styles.
+        const graph = async (width) => {
+            await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+            await evaluate('window.__stale = true').catch(() => {});
+            await send('Page.navigate', { url: url + '?plot' });
+            for (let i = 0; i < 150; i++) { await sleep(100); if (await evaluate(`!window.__stale && !!document.querySelector('[data-readout="values"]')`).catch(() => false)) break; }
+            await evaluate(`document.querySelector('[data-readout="values"]').click()`); await sleep(400);
+            return evaluate(`['.vb-plot-key table', 'svg.function-plot'].map(s => Math.round(document.querySelector('.visual-block-stage ' + s).getBoundingClientRect().width))`);
+        };
+        const phone = await graph(390), laptop = await graph(1280);
+        check(`the answers are as wide as the graph above them, on a phone and a laptop (table, graph: ${phone.join(', ')}; ${laptop.join(', ')})`, [phone, laptop].every(([table, svg]) => table > 200 && Math.abs(table - svg) <= 2));
+        const tickPx = `getComputedStyle(document.querySelector('.visual-block-stage svg.function-plot .axis .tick text')).fontSize`;
+        const sizes = [await evaluate(tickPx)];
+        await evaluate(`document.documentElement.style.fontSize = '25.6px'; 1`);
+        for (let i = 0; i < 50 && sizes.length < 2; i++) { await sleep(100); const px = await evaluate(tickPx).catch(() => null); if (px && px !== sizes[0]) sizes.push(px); }
+        check(`...and the graph on the page is drawn again when the text size changes (${sizes.join(' to ')})`, sizes.join() === '10px,16px');
     } catch (err) {
         check('the held wide drawing ran', false, err.message.split('\n')[0]);
     } finally {
