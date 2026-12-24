@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type Keyboard
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Loader2, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { api, type CoverSet, type FoundPicture } from '../../api';
+import { api, newAttemptId, type CoverSet, type FoundPicture } from '../../api';
 import { useStore } from '../../store';
 import type { Flashcard } from '../../types';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -20,6 +20,7 @@ import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
 import { cardChange, COVER_NAME_MAX, coverParts, nameThere, nextCoverNumber, stepBack, takeIn, type Box, type Cover, type CoverStep, type NewPicture } from '../../utils/covers';
+import { shortcutLetter } from '../../utils/escapeKey';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
@@ -73,6 +74,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [past, setPast] = useState<CoverStep[]>([]);
     const [busy, setBusy] = useState(false);
     const [saveError, setSaveError] = useState<{ text: string; stale: boolean } | null>(null);
+    /** Names this picture's cards until they are made: Save pressed again after a lost answer makes no second set. */
+    const attempt = useRef(newAttemptId());
     const fields = useRef(new Map<number, HTMLTextAreaElement>());
     /** The part whose name field takes focus once its row is drawn. */
     const [typeIn, setTypeIn] = useState<number | null>(null);
@@ -127,6 +130,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         onClose();
     };
     const clear = () => {
+        attempt.current = newAttemptId();
         setPicture(null);
         setOpenError(null);
         setSaveError(null);
@@ -240,7 +244,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const canSave = !busy && parts.length > 0 && (!set || dirty) && !saveError?.stale;
     const onKeyDown = (e: KeyboardEvent) => {
         const typing = (e.target as HTMLElement).matches('input, textarea');
-        if (!typing && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+        if (!typing && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shortcutLetter(e) === 'z') { e.preventDefault(); undo(); }
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
             // Never a press of the focused button as well: Ctrl+Enter on Cancel would close.
             e.preventDefault();
@@ -260,7 +264,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         setSaveError(null);
         try {
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
-            const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, data);
+            const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, { ...data, attempt: attempt.current });
             const ids = new Set(now.cards.map(c => c.id));
             // The cards are saved: a list that cannot be read back now is read when the screen is next opened.
             const cards = await api.getFlashcards(now.nodeId).then(all => all.filter(c => ids.has(c.id)), () => [] as Flashcard[]);

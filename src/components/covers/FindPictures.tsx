@@ -33,7 +33,13 @@ export default function FindPictures({ nodeId, search, onSearch }: {
 }) {
     const { t } = useTranslation();
     const asked = useRef<AbortController | null>(null);
-    useEffect(() => () => asked.current?.abort(), []);
+    const change = useRef(onSearch);
+    change.current = onSearch;
+    // A search left behind is stopped, and must not be found still looking on the way back.
+    useEffect(() => () => {
+        asked.current?.abort();
+        change.current(was => (was.state === 'looking' ? { ...was, state: 'idle' } : was));
+    }, []);
     const looking = search.state === 'looking';
 
     // A picture the archive does not hand over leaves the list, once every other one is there:

@@ -99,7 +99,7 @@ function failureOf(err) {
 export function createSyncDriver(deps) {
     const {
         db, stores, appBase, readSecret, writeSecret, openBrowser = null, fetch: fetchImpl = globalThis.fetch,
-        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {},
+        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {}, afterRows = () => {},
     } = deps;
 
     const s = {
@@ -249,7 +249,11 @@ export function createSyncDriver(deps) {
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
         // A replace changes this library also when the account's is empty.
-        if (rows.applied > 0 || rows.swapped) s.changes++;
+        if (rows.applied > 0 || rows.swapped) {
+            s.changes++;
+            // What rows that came one by one leave to put right here. Never what fails a round.
+            try { afterRows(); } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
+        }
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
             s.paused = rows.paused;
