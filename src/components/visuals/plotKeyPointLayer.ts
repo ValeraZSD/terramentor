@@ -82,8 +82,8 @@ export interface KeyPointLayer {
     named(): { x: number; y: number }[];
     /** Lets every pinned point go: a new question starts with a clear graph. */
     unpin(): void;
-    /** Told where a finger tapped the empty graph. */
-    onEmptyTap: (listener: ((clientX: number, clientY: number) => void) | null) => void;
+    /** Told where the empty graph was tapped or clicked; with the named point there, if any; says whether a line went there. */
+    onEmptyTap: (listener: ((clientX: number, clientY: number, on: { x: number; y: number } | null) => boolean) | null) => void;
 }
 
 /** "(3.322, 10)" in the reader's number style, at the precision the current window reads to. */
@@ -472,6 +472,9 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
 
     const onMove = (e: PointerEvent) => {
         if (e.pointerType !== 'mouse') return;
+        // A pull pans the graph, so it is no click on it, back where it began or
+        // not; a hand's shake on the button is.
+        if (press && e.buttons && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 3) press.dragged = true;
         // A drag is a pan: the dots stay, nothing is named under a moving grid.
         const next = e.buttons ? null : nearest(e.clientX, e.clientY, SNAP_MOUSE_PX);
         // Most moves change nothing: no rebuild, no layout read.
@@ -488,14 +491,15 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
     };
     // A tap is one finger, down and up again. A second finger makes it a pinch,
     // and a touch the browser took for a scroll is cancelled: neither is a tap.
-    let press: { id: number; x: number; y: number; t: number } | null = null;
+    let press: { id: number; x: number; y: number; t: number; dragged?: boolean } | null = null;
     const onDown = (e: PointerEvent) => {
         // The main button only: a right click opens the browser's menu, and
         // pins nothing on its way.
         press = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp } : null;
     };
     const onCancel = () => { press = null; };
-    let emptyTap: ((clientX: number, clientY: number) => void) | null = null;
+    let emptyTap: ((clientX: number, clientY: number, on: { x: number; y: number } | null) => boolean) | null = null;
+    const onHandle = (e: PointerEvent) => !!(e.target as Element).closest('.vb-readout-grips');
     const onUp = (e: PointerEvent) => {
         const p = press;
         press = null;
@@ -503,21 +507,25 @@ export function attachKeyPoints({ stage, chart, data, evaluate, xLog, palette, k
         if (e.pointerType === 'mouse') {
             // A click on the point the mouse names pins it; a drag was a pan.
             const at = nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true);
-            if (at) { togglePin(at); draw(); }
+            if (at) { togglePin(at); draw(); } else if (!onHandle(e) && !p.dragged) emptyTap?.(e.clientX, e.clientY, null);
             return;
         }
         if (e.timeStamp - p.t > TAP_MS) return;
         // A tap shows the points and pins the one tapped, or lets it go; on
         // the empty graph it lets them all go. A value's handle is not empty graph.
         visible = true;
-        // An asked value's dot is taken from close by only: a tap beside it moves its line.
+        // While a value is asked about, a tap is its line's, on a named point too:
+        // a name opening there would cover the answer. A pinned one is let go.
+        const asking = !!canvas.querySelector('.vb-readout-line');
         const near = nearest(e.clientX, e.clientY, SNAP_TOUCH_PX, true);
-        const at = near?.value && !isPinned(near) ? nearest(e.clientX, e.clientY, SNAP_MOUSE_PX, true) : near;
-        const empty = !at && !(e.target as Element).closest('.vb-readout-grips');
+        const at = asking && near && !isPinned(near) ? null : near;
+        const empty = !at && !onHandle(e);
         if (empty) unpin();
         active = at && togglePin(at) ? at : null;
+        // The answer's own dots show where the line went: no others beside them.
+        const on = empty ? nearest(e.clientX, e.clientY, SNAP_MOUSE_PX) : null;
+        if (empty && emptyTap?.(e.clientX, e.clientY, on?.value ? null : on)) visible = false;
         draw();
-        if (empty) emptyTap?.(e.clientX, e.clientY);
     };
     // A tap anywhere else puts the graph back as the lesson drew it.
     const onOutside = (e: PointerEvent) => {

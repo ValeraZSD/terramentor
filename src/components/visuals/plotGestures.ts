@@ -15,7 +15,9 @@
  * - one finger: scrolls the page;
  * - two fingers: pan and pinch the graph (d3-zoom reads every finger down, so
  *   the second finger's `touchstart` starts a real pinch from both);
- * - mouse drag: pans the graph, as before (d3-zoom's own default).
+ * - mouse drag: pans the graph, as before (d3-zoom's own default);
+ * - double click or tap: zooms, but not while a value is asked about, when each
+ *   tap brings the value's line to it.
  */
 export function plotZoomFilter(e: Event): boolean {
     if (e.type === 'wheel') return (e as WheelEvent).ctrlKey || (e as WheelEvent).metaKey;
@@ -27,6 +29,7 @@ export function plotZoomFilter(e: Event): boolean {
         // glass plus one finger here is still one finger to the graph.
         return ((e as TouchEvent).targetTouches?.length ?? 0) >= 2 && e.cancelable !== false;
     }
+    if (e.type === 'dblclick' && (e.target as Element | null)?.closest?.('g.canvas')?.querySelector('.vb-readout-line')) return false;
     return !(e as MouseEvent).ctrlKey && !(e as MouseEvent).button;
 }
 

@@ -683,7 +683,24 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             kept.push((await page.evaluate(pins)).length);
             check(`a tap on the empty graph lets a pinned point go, and so does asking a question (${kept})`, kept.join() === '1,0,1,0');
             // A tap on a value's handle is no tap on the empty graph; another question is one more start.
-            const heldPins = [await pinTap()];
+            // (Pinned by a mouse: while a value is asked about, a finger's tap on a point is the line's.)
+            const vertexAt = await page.evaluate(vertex), pinClick = async () => {
+                for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: vertexAt.x, y: vertexAt.y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1 });
+                await sleep(200); return (await page.evaluate(pins)).length;
+            };
+            await tab(0); await type('x', '-1');
+            const onPoint = [await pinTap(), await box('x')];
+            await type('x', '-1');
+            await fingers('touchStart', [[vertexAt.x + 12, vertexAt.y + 6]]); await sleep(40); await fingers('touchEnd', []); await sleep(200);
+            onPoint.push(await box('x'));
+            // A short pull of the mouse pans the graph and leaves the value.
+            await type('x', '-1');
+            for (const [type, dx] of [['mousePressed', 0], ['mouseMoved', 5], ['mouseReleased', 5]]) await page.send('Input.dispatchMouseEvent', { type, x: vertexAt.x - 30 + dx, y: vertexAt.y - 90, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+            await sleep(200); onPoint.push(await box('x'));
+            await page.evaluate(`document.querySelector('#g .vb-plot-reset button')?.click()`); await sleep(300);
+            check(`with a question open a finger's tap on a named point or just beside it brings the line there and opens no name over it, and a short pull moves no value (${onPoint})`, onPoint.join() === '0,1,1,-1' || onPoint.join() === '0,1,1,−1');
+            await type('x', '-1');
+            const heldPins = [await pinClick()];
             const knobAt = await page.evaluate(`(() => { const r = document.querySelector('#g .vb-readout-grips .vb-readout-knob').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
             await fingers('touchStart', [[knobAt.x, knobAt.y]]); await sleep(40); await fingers('touchEnd', []); await sleep(200);
             heldPins.push((await page.evaluate(pins)).length);
@@ -703,6 +720,37 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             await tapAt(0.34, 0.3); moves.push(await box('from'), await box('to'));
             await tapAt(0.83, 0.95); moves.push(await box('from'), await box('to'));
             check(`a tap on the graph brings the line there, the nearer of an area's two, and a tap on the scale moves nothing (${moves})`, moves[0] === '4' && moves[1] === '4' && Number(moves[2]) > 3.5 && Number(moves[2]) < 3.75 && Number(moves[3]) > 15 && Number(moves[3]) < 30 && moves.slice(4).join() === '1,3,1,4', JSON.stringify(moves));
+            // Two taps in a row are two answers, not a zoom; a mouse's click does the same as a tap.
+            const quick = async (fx, fy, touch) => {
+                const at = await page.evaluate(`(() => { const r = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(); return { x: r.left + r.width * ${fx}, y: r.top + r.height * ${fy} }; })()`);
+                for (const n of [1, 2]) {
+                    if (touch) { await fingers('touchStart', [[at.x, at.y]]); await sleep(30); await fingers('touchEnd', []); await sleep(60); }
+                    else for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n });
+                }
+                await sleep(500);
+                return `${await box('x')} ${await wayBack()}`;
+            };
+            await tab(0); await type('x', '1');
+            // A mouse left standing on the graph would bring the points up by itself.
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 }); await sleep(100);
+            // The app's stylesheet, which this page does not load, lets a finger through the line.
+            const through = (on) => page.evaluate(`document.querySelectorAll('#g .vb-readout-line').forEach(l => { l.style.pointerEvents = '${on ? 'none' : ''}'; })`);
+            await through(true);
+            const twice = [await quick(0.84, 0.95, true)];
+            twice.push(await page.evaluate(`document.querySelectorAll('#g .vb-keypoints.is-visible').length`));
+            await through(false);
+            twice.push(await quick(0.5, 0.9, false));
+            check(`two quick taps or clicks move the line and leave the zoom alone, with no other points brought up (${twice})`, twice.join() === '4 0,0,2 0', JSON.stringify(twice));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(100);
+            const closedZoom = await quick(0.5, 0.9, false);
+            check(`...while with the panel closed a double click still zooms (${closedZoom})`, closedZoom.endsWith(' 1'), closedZoom);
+            await open('#' + encodeURIComponent('{"data":[{"fn":"2^x"},{"fn":"10"}],"xAxis":{"domain":[-1,5]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
+            const faint = () => page.evaluate(`document.querySelectorAll('#g .vb-readout-guide.is-on-curve').length`);
+            await tab(1); await type('y', '10'); const onCurve = [await faint()]; await type('y', '12'); onCurve.push(await faint());
+            await open('#' + encodeURIComponent('{"data":[{"fn":"sin(3.141592653589793*x)"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(1); await type('y', '0'); onCurve.push(await faint());
+            check(`a level that is itself a curve lets the curve show (${onCurve})`, onCurve.join() === '1,0,0');
             await open('#' + encodeURIComponent('{"data":[{"fn":"(x-1)^2 - 1"}],"xAxis":{"domain":[-3,3]},"yAxis":{"domain":[-3,4]}}'));
             await q(`k.querySelector('[data-readout="values"]').click();`); await sleep(150);
             // A finger on the box it has just typed in: the next number replaces the last.

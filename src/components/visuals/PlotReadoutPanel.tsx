@@ -446,8 +446,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     /** What the question's columns hold, blank while its box holds no number. */
     const columns: { key: string; head: React.ReactNode; cell: (i: number) => React.ReactNode }[] = {
         y: [{ key: 'y', head: <span className="sr-only">y</span>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{whole(<>{lead('y', ySign(rows[i].y as number))}{yText(rows[i].y as number)}</>)}{!inView(rows[i].y as number) && outsideView}</>) }],
-        // A wave's answers go on past the window: many of them say which stretch of x they are from.
-        x: [{ key: 'x', head: rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) ? <><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</> : <span className="sr-only">x</span>, cell: (i: number) => rows[i].hits && hitsText(rows[i].hits as LevelHits, rows[i].short) }],
+        x: [{ key: 'x', head: <span className="sr-only">x</span>, cell: (i: number) => rows[i].hits && hitsText(rows[i].hits as LevelHits, rows[i].short) }],
         slope: [
             { key: 'y', head: <Var>y</Var>, cell: (i: number) => askX && (rows[i].y === null ? none : <>{whole(<>{ySign(rows[i].y as number) === '≈' && about}{yText(rows[i].y as number)}</>)}{!inView(rows[i].y as number) && outsideView}</>) },
             { key: 'slope', head: t('Slope'), cell: (i: number) => askX && (rows[i].slope === null ? none : measured(rows[i].slope as number)) },
@@ -639,6 +638,10 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
                             );
                         })}
                     </table>
+                    {/* A wave's answers go on past the window: many of them say which stretch of x they are from. */}
+                    {question === 'x' && rows.some(r => r.hits && !r.hits.outside && (r.hits.more || r.hits.xs.length > 2)) && (
+                        <p className="mt-1 text-sm text-muted" data-span><Var>x</Var>{' '}{range(xText(view.x[0]), xText(view.x[1]))}</p>
+                    )}
                     {notes.length > 0 && <p className="mt-1 max-w-xl text-sm text-muted">{notes.join(' ')}</p>}
                     <span role="status" className="sr-only">{heard}</span>
                 </>

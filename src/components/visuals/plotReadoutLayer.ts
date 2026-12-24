@@ -68,8 +68,8 @@ export interface ReadoutLayerOptions {
     namedPoints?: () => { x: number; y: number }[];
     /** Lets the points pinned on the graph go. */
     unpin?: () => void;
-    /** Takes who is told where a finger tapped the empty graph. */
-    onEmptyTap?: (listener: ((clientX: number, clientY: number) => void) | null) => void;
+    /** Takes who is told where the empty graph was tapped or clicked, and says whether a line went there. */
+    onEmptyTap?: (listener: ((clientX: number, clientY: number, on: { x: number; y: number } | null) => boolean) | null) => void;
 }
 
 export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep, onDots, namedPoints, unpin, onEmptyTap }: ReadoutLayerOptions): () => void {
@@ -129,6 +129,17 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         return true;
     };
 
+    /** The curve is flat at this level right across the window: looked at off any round step, where a wave has its zeros. */
+    const liesAt = (datum: Record<string, unknown>, level: number, x0: number, x1: number) => {
+        const ys = chart.meta.yScale;
+        for (let i = 0; i < 40; i++) {
+            let y: number;
+            try { y = Number(evaluate(datum, 'fn', { x: x0 + (x1 - x0) * (i + 0.37) / 40 })); } catch { return false; }
+            if (!(Math.abs(ys(y) - ys(level)) <= 1)) return false;
+        }
+        return true;
+    };
+
     const drawMarks = () => {
         under.replaceChildren();
         over.replaceChildren();
@@ -183,9 +194,11 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         for (const g of marks.guides) {
             const [lo, hi] = g.axis === 'x' ? [x0, x1] : [y0, y1];
             if (g.at < lo || g.at > hi) continue;
+            // A level asked about that is itself a curve (y = 10) stays that curve to see.
+            const drawn = g.axis === 'y' && curves.some(c => liesAt(c.datum, g.at, x0, x1));
             under.appendChild(node('line', g.axis === 'x'
                 ? { class: 'vb-readout-guide', x1: xs(g.at), x2: xs(g.at), y1: top, y2: bottom }
-                : { class: 'vb-readout-guide', x1: left, x2: right, y1: ys(g.at), y2: ys(g.at) }));
+                : { class: `vb-readout-guide${drawn ? ' is-on-curve' : ''}`, x1: left, x2: right, y1: ys(g.at), y2: ys(g.at) }));
         }
         for (const t of marks.tangents) {
             // The direction the curve takes on screen at the point, drawn a
@@ -347,28 +360,30 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         const scale = scaleOf(axis), d = scale.domain();
         return dragValue(px, scale, [Math.min(d[0], d[1]), Math.max(d[0], d[1])], (namedPoints?.() ?? []).filter(inView).map(p => p[axis]), isLog(scale)).value;
     };
-    // A finger cannot take the line itself, only its knob: a tap on the graph
-    // brings the line there, of an area's two the nearer one.
-    onEmptyTap?.((clientX, clientY) => {
+    // A tap or a click on the graph brings the line there, of an area's two the
+    // nearer one: a finger cannot take the line itself, only its knob.
+    onEmptyTap?.((clientX, clientY, on) => {
         const m = canvas.getScreenCTM();
         // An empty box has no line: a tap would move the other end of the area.
         const whole = marks.guides.some(g => g.field === 'from' || g.field === 'to') ? 2 : 1;
-        if (!m || held || marks.guides.length < whole) return;
+        if (!m || held || marks.guides.length < whole) return false;
         const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse());
         const span = (axis: 'x' | 'y') => scaleOf(axis).domain().map(v => scaleOf(axis)(v)).sort((a, b) => a - b);
         const within = (axis: 'x' | 'y') => { const [a, b] = span(axis); return p[axis] >= a && p[axis] <= b; };
         // The numbers beside the axes are not the graph.
-        if (!within('x') || !within('y')) return;
+        if (!within('x') || !within('y')) return false;
         const away = (g: ReadoutMarks['guides'][number]) => {
             const [a, b] = span(g.axis), at = scaleOf(g.axis)(g.at);
             // A log axis has no place for a value below zero: it waits at the edge.
             return Math.abs(Math.min(b, Math.max(a, Number.isFinite(at) ? at : a)) - p[g.axis]);
         };
         const guide = marks.guides.reduce((a, b) => (away(b) < away(a) ? b : a));
-        const value = valueAt(p[guide.axis], guide.axis);
-        if (value === guide.at) return;
-        onDragStart?.(guide.field);
-        report(guide.field, value);
+        const value = on ? on[guide.axis] : valueAt(p[guide.axis], guide.axis);
+        if (value !== guide.at) {
+            onDragStart?.(guide.field);
+            report(guide.field, value);
+        }
+        return true;
     });
     const settleDrag = () => {
         if (!held?.moved) return;

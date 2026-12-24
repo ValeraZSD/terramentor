@@ -1975,9 +1975,9 @@ body > div[id^="dvisual-mermaid-"] {
 /* The cursor's own readout is a hollow ring, so it never passes for one of
    the filled dots that mark a point worth reading: the cursor can stop
    anywhere on a curve, the dots only where something happens. */
-/* Under a finger the tap has moved the asked value's line there, with its
+/* While a value is asked about, a tap or click brings its line there, with its
    coordinates: the cursor's own would lie across them. */
-.visual-block-stage .function-plot:has(.vb-readout-grips:not(.by-mouse) .vb-readout-line) g.tip {
+.visual-block-stage .function-plot:has(.vb-readout-line) g.tip {
   visibility: hidden;
 }
 .visual-block-stage .function-plot g.tip text {
@@ -2067,6 +2067,9 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .dark .visual-block-stage .vb-readout-guide {
   stroke: rgb(var(--c-slate-100));
+}
+.visual-block-stage .vb-readout-guide.is-on-curve {
+  opacity: 0.3;
 }
 .visual-block-stage .vb-readout-knob {
   stroke-width: 2px;
