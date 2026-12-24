@@ -81,11 +81,7 @@ function CourseRow({ course, here, comes, stuck, words, page }: { course: Listed
         );
         button = { label: t("Stop"), icon: <Square className="w-4 h-4 p-0.5 fill-current" aria-hidden="true" />, onClick: () => stop(course) };
     } else if (here) {
-        const { topics = 0, lessons = 0 } = here.holds ?? {};
-        says = <>
-            <p className="text-sm tabular-nums text-muted">{sizeOf([here])}</p>
-            {isUnwritten(here) && <p className="text-sm tabular-nums text-muted">{t("{{lessons}} of {{total}} lessons written", { count: topics, lessons: num(lessons), total: num(topics) })}</p>}
-        </>;
+        says = <p className="text-sm tabular-nums text-muted">{sizeOf([here])}</p>;
         button = { label: t("Remove"), icon: icon(Trash2), onClick: () => void removeDownload(here) };
     } else {
         says = <p className="text-sm text-muted">{t("Not downloaded")}</p>;

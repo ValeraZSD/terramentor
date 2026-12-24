@@ -158,6 +158,11 @@ or turn *Automatic downloads* off and on again. That menu is also how a browser
 tab gets a course. Nothing new is downloaded by itself while Android's Data Saver
 is on or the phone has no room.
 
+The cards on the Courses page say nothing of downloads that need nothing from
+you. While the phone cannot reach the computer, a course it does not have is grey
+and says *Not downloaded*. If the phone has no room for every course, one line
+over the cards says so and leads to *Downloads*.
+
 When the phone cannot reach the computer (it is asleep, off, or the app is
 closed), a line under the header says so and anything that needs the computer
 waits for it. An answer the model checks (a short written answer or code) stays

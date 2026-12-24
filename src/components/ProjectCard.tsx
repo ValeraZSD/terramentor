@@ -271,7 +271,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     );
 
     // Over the bar: what the course holds and how much of it is done, or,
-    // while its topics are written or it is downloaded, that.
+    // while its topics are written or somebody has it downloaded, that.
     const meta = building ? (
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-accent-fg">
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}
@@ -303,7 +303,6 @@ export default function ProjectCard({ project, away = false }: { project: Projec
             <span className="flex flex-wrap -ms-4">
                 <span className="whitespace-nowrap ps-4">{isDeck ? cardsMet : t("{{done}} / {{total}} topics", { count: topics, done: num(project.completed_topic_count || 0), total: num(topics) })}</span>
                 {alsoHasCards && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{cardsMet}</span>}
-                {download.mark && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{download.mark}</span>}
             </span>
         </span>
     );

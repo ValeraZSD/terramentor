@@ -1,19 +1,17 @@
-// Taking a course along, on its card: the item in the card's menu, the row
-// that says how the download goes, and the word on a course that is here.
-// Both cards draw it from this one hook, an active course's (ProjectCard) and
-// a finished one's (RecordCard).
+// Taking a course along, on its card: the item in the card's menu, and the row
+// that says how a download goes that somebody asked for. Both cards draw it from
+// this one hook, an active course's (ProjectCard) and a finished one's (RecordCard).
 import type { ReactNode, RefObject } from 'react';
-import { CircleAlert, CircleArrowDown, CircleMinus, Download, Loader2, RotateCcw, Square } from 'lucide-react';
+import { CircleAlert, CircleMinus, Download, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useStore } from '../../store';
 import { heldCourses, removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, downloadOf, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
-import { automatic, leaveOut, letIn, useToCome } from '../../offline/keepAll';
+import { automatic, leaveOut, letIn } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
-import { announce } from '../../utils/a11y';
 import { sizeLabel } from '../../utils/attachments';
 import { isolate } from '../../utils/direction';
 import { iosBrowserTab } from '../../utils/homeScreen';
@@ -56,19 +54,19 @@ function limitsOf(course: HeldCourse): string[] {
 
 export async function download(course: Course): Promise<void> {
     const { addToast } = useStore.getState();
+    const going = downloadOf(course.id);
     letIn(course.id);
+    // On its way by itself, where nobody sees it: from here on it is one that was asked for.
+    if (going && going.is !== 'failed' && going.quiet) stopDownload(course.id);
     const end = await startDownload(course.id);
     if (!end) return;
-    // Its card says how it ended, where there is one on the screen.
-    const shown = isWatched(course.id);
     if ('why' in end) {
-        if (!shown) addToast('error', [i18n.t("“{{name}}” was not downloaded.", { name: isolate(course.name) }), end.why !== 'lost' && WHY[end.why]()].filter(Boolean).join(' '), undefined, wayOut(end.why, () => void download(course)));
+        // Its card says so, where there is one on the screen.
+        if (!isWatched(course.id)) addToast('error', [i18n.t("“{{name}}” was not downloaded.", { name: isolate(course.name) }), end.why !== 'lost' && WHY[end.why]()].filter(Boolean).join(' '), undefined, wayOut(end.why, () => void download(course)));
         return;
     }
-    // What is missing without the computer is said in full, for whoever is about to leave with it.
-    const limits = limitsOf(end.course), said = [i18n.t("“{{name}}” is downloaded.", { name: isolate(end.course.name) }), ...limits].join(' ');
-    if (shown && !limits.length) announce(said);
-    else addToast('success', said);
+    // Once, and with all that is missing without the computer: whoever asked is about to leave with it.
+    addToast('success', [i18n.t("“{{name}}” is downloaded.", { name: isolate(end.course.name) }), ...limitsOf(end.course)].join(' '));
 }
 
 /** A tab on an iPhone is the wrong place for it: Safari clears what a site keeps after a week without a visit, and the Home Screen app has its own. */
@@ -160,44 +158,37 @@ function WayOut({ course, menuRef, way }: Ends & { way: NonNullable<ReturnType<t
     );
 }
 
-/** A word on the course, after its counts. */
-const MARK = 'inline-flex items-center gap-1 whitespace-nowrap align-bottom';
-
 /**
  * `item`: for the card's menu, which `close` shuts. `row`: in place of the
- * course's counts while there is something to say; how far a download is stands
- * there, and the card's bar stays the course's own. `mark`: the course is here,
- * or so many of its lessons: "Downloaded" on one with a lesson for 4 of its 24
- * topics promised the rest. One that nobody asked for says how far it is in that
- * place too, with its Stop in the menu: a row for it moved every card below it,
- * twice for each course, under the finger of whoever was reading. It says so from
- * the start, while it waits for the others: the word may take a line of its own.
+ * course's counts, for a download somebody pressed: how far it is, with its Stop,
+ * or why it did not arrive, with the one thing to do about it. The card's bar
+ * stays the course's own.
+ *
+ * Nothing else about downloads stands on a card. "Downloaded" on each course of a
+ * phone that has them all tells one from another no better than nothing, and a
+ * download nobody asked for asks nothing of anybody. What is not as it should be
+ * is said: without the computer, by the card of a course that is not here
+ * (AwayCard); on a full device, once over the cards (NoRoomLine). The rest is in
+ * Settings (DownloadsSection).
  */
-export function useCourseDownload(course: Course, { menuRef, close }: { menuRef: RefObject<HTMLButtonElement | null>; close: () => void }): { item: ReactNode; row: ReactNode; mark: ReactNode } {
+export function useCourseDownload(course: Course, { menuRef, close }: { menuRef: RefObject<HTMLButtonElement | null>; close: () => void }): { item: ReactNode; row: ReactNode } {
     const { t } = useTranslation();
     const down = useServerDown();
-    const comes = useToCome().includes(course.id);
-    const going = useDownload(course.id) ?? (comes ? { is: 'waiting', quiet: true } as const : undefined);
+    const going = useDownload(course.id);
     const held = useHeld().find(c => c.id === course.id);
 
-    if (going?.is === 'waiting' || going?.is === 'running') {
-        const icon = going.is === 'running'
-            ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-            : <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
-        const says = going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn");
-        if (going.quiet) return {
-            item: <MenuItem icon={<Square className="w-4 h-4 p-0.5 fill-current" />} onSelect={e => { e.stopPropagation(); close(); stop(course); }}>{t("Stop download")}</MenuItem>,
-            row: null,
-            mark: <span data-downloading="" className={`${MARK} tabular-nums`}>{icon} {says}</span>,
-        };
-        const row = (
+    if (going && going.is !== 'failed' && !going.quiet) {
+        const Icon = going.is === 'running' ? Loader2 : Download;
+        return { item: null, row: (
             // Neutral, not the course's colour: on a rust-coloured course "Waiting its turn" read as an error.
             <span data-row="download" className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
-                <span className="flex items-center gap-1.5 min-w-0">{icon}<span className="min-w-0 tabular-nums">{says}</span></span>
+                <span className="flex items-center gap-1.5 min-w-0">
+                    <Icon className={`w-3.5 h-3.5 shrink-0 ${going.is === 'running' ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    <span className="min-w-0 tabular-nums">{going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn")}</span>
+                </span>
                 <StopButton course={course} menuRef={menuRef} />
             </span>
-        );
-        return { item: null, row, mark: null };
+        ) };
     }
 
     const item = held ? (
@@ -205,15 +196,10 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
     ) : canDownload() ? (
         <MenuItem disabled={down} icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{t("Download")}</MenuItem>
     ) : null;
-    const mark = held && (
-        <span data-downloaded="" className={MARK}>
-            <CircleArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {isUnwritten(held) ? t("{{count}} lessons downloaded", { count: held.holds?.lessons ?? 0 }) : t("Downloaded")}
-        </span>
-    );
-    if (going?.is !== 'failed') return { item, row: null, mark };
+    if (going?.is !== 'failed') return { item, row: null };
 
     const way = wayOut(going.why, () => void download(course));
-    const row = (
+    return { item, row: (
         // The button after a short text, under a long one.
         <span data-row="download" className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
             <span role="alert" className="flex items-start gap-1.5 min-w-0 text-warning">
@@ -221,6 +207,5 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
             </span>
             {way && <WayOut course={course} menuRef={menuRef} way={way} />}
         </span>
-    );
-    return { item, row, mark };
+    ) };
 }
