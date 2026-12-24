@@ -1073,6 +1073,25 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     p.close();
 }
 {
+    // A card reviewed, then studied again with the computer gone. The second
+    // rating is refused later: what this round has rated does not count.
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json(FC) } });
+    const m = p.mount(p.h(p.g.M.FlashcardView, { flashcards: [FC], onClose() { }, onDelete() { } }));
+    await p.wait(300);
+    const press = async () => { await p.click(p.buttons(m.host, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(m.host)[2]); await p.wait(200); };
+    await press();
+    const first = /You reviewed 1 flashcard/.test(m.host.textContent) && p.kept().length === 0;
+    await p.click(p.buttons(m.host, 'Study again')[0]);
+    await p.wait();
+    p.net.routes['/api/ai/flashcards/9'] = () => json({ error: 'This card is reported.', conflict: 'reported' }, 409);
+    await p.goAway();
+    await press();
+    check('fixture: a card reviewed, studied again, and its second rating waits', first && p.kept().length === 1 && /You reviewed 1 flashcard/.test(m.host.textContent), `${first} ${p.kept().length} kept; ${m.host.textContent.slice(-200)}`);
+    await p.comeBack(600);
+    check('...which is refused: this round has reviewed no card', p.toasts().some(t => /failed to save/i.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
+    p.close();
+}
+{
     // A topic's cards practised with the computer gone, and practised again. The
     // list cannot be read in between: it is the one this device has rated.
     const FCS = [{ ...FC, front: 'card 9' }];

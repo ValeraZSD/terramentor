@@ -245,7 +245,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); setFlashcards(given); setUncounted([]); setRatingsGiven(stillWaiting); queue.reset(); }}>
+                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); undoSteps.current = []; setFlashcards(given); setUncounted([]); setRatingsGiven(stillWaiting); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>
