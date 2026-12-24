@@ -539,7 +539,7 @@ section('a picture found in the archive');
     same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
     const searched = () => asked.map(u => new URL(u).searchParams.get('gsrsearch')?.replace(' filetype:bitmap|drawing', '') ?? `^${new URL(u).searchParams.get('gpssearch')}`);
     ok('only the archive was asked, for its light ranking', asked.every(u => new URL(u).hostname === 'commons.wikimedia.org' && new URL(u).searchParams.get('gsrqiprofile') === 'classic_noboostlinks'), asked);
-    same('…for names that say the words, then, since few fit, for pages that do', searched(), ['intitle:heart intitle:x', 'heart labels x', 'intitle:heart* intitle:x -filemime:jpeg']);
+    same('…for names that say the words, then, since few fit, for pages that do', searched(), ['intitle:heart intitle:x', 'intitle:heart* intitle:x -filemime:jpeg', 'heart labels x']);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
     asked.length = 0;
@@ -605,13 +605,13 @@ section('a picture found in the archive');
     asked.length = 0;
     answer = archive(() => pages('Hand bones.png', 'Bones of a hand.png', 'Bony hand, bones.png', 'Hand, 27 bones.png'), () => pages('Glove.png'));
     await find('The bones of the hand');
-    same('one word alone is looked for as a diagram, parts of a thing as such, a photo by its page', ['The heart', 'parts of a flower', 'heart diagram', 'heart photo', 'names'].map(w => nameSearches(w)).map(s => [s.strict, s.loose]), [
-        ['intitle:heart intitle:diagram', null], ['intitle:parts intitle:flower', 'intitle:flower intitle:diagram'], ['intitle:heart intitle:diagram', null], [null, null], [null, null]]);
+    same('one word alone is looked for as a diagram, then as any drawing, parts of a thing as such, a photo by its page', ['The heart', 'parts of a flower', 'heart diagram', 'heart photo', 'names'].map(w => nameSearches(w)).map(s => [s.strict, s.loose]), [
+        ['intitle:heart intitle:diagram', 'intitle:heart -filemime:jpeg'], ['intitle:parts intitle:flower', 'intitle:flower intitle:diagram'], ['intitle:heart intitle:diagram', 'intitle:heart -filemime:jpeg'], [null, null], [null, null]]);
     same('names that say the words are enough: the archive is asked once', searched(), ['intitle:bones intitle:hand']);
     asked.length = 0;
     answer = archive(q => (/map/.test(q) ? pages() : pages('Provinces of the Netherlands.png', 'Netherlands, provinces.svg')), () => ({ query: { pages: [about(page(8, 'Mushroom.jpg'), 'Province Drenthe, the Netherlands')] } }));
     same('a map whose name does not say "map" is found, and the photo of a mushroom there is not shown beside it', [(await find('Netherlands map with province names')).body?.pictures?.map(p => p.name), searched()],
-        [['Provinces of the Netherlands', 'Netherlands, provinces'], ['intitle:Netherlands intitle:map intitle:province', 'Netherlands map with province names', 'intitle:Netherland* intitle:province* -filemime:jpeg']]);
+        [['Provinces of the Netherlands', 'Netherlands, provinces'], ['intitle:Netherlands intitle:map intitle:province', 'intitle:Netherland* intitle:province* -filemime:jpeg', 'Netherlands map with province names']]);
     answer = archive(() => pages('Netherlands provinces.png'), () => tooBusy());
     same('what was found stays when the full search is too busy', (await find('Netherlands provinces')).body?.pictures?.map(p => p.name), ['Netherlands provinces']);
 
