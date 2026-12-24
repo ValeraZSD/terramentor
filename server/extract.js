@@ -275,7 +275,8 @@ async function extractXlsx(buffer) {
         parts.push(`## Sheet: ${sheet.name}`);
         sheet.eachRow((row) => {
             const values = Array.isArray(row.values) ? row.values.slice(1) : [];
-            const cells = values.map(cellToString);
+            // A line break inside a cell would cut the row in two, its other values under the wrong headings.
+            const cells = values.map(v => cellToString(v).replace(/\s*[\r\n]+\s*/g, ' '));
             if (cells.some((c) => c.trim() !== '')) parts.push(cells.join(' | '));
         });
         parts.push('');

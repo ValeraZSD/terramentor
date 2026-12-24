@@ -28,7 +28,7 @@ const Runs = ({ runs, filled = false }: { runs: PassageRun[]; filled?: boolean }
 );
 
 /** A table of the source. `lined`: the rows of the part an answer was given have the line beside them, not a mark. */
-function PassageTable({ rows, head, lined }: { rows: PassageRun[][][]; head: boolean; lined: boolean }) {
+function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; head: boolean; width: number; lined: boolean }) {
     const inPartAt = lined ? rows.findIndex(cells => cells.some(runs => runs.some(r => r.marked))) : -1;
     // Opened at its headings where they are near the part: a value means little without them.
     const fromTop = inPartAt >= 0 && inPartAt < 4;
@@ -42,7 +42,7 @@ function PassageTable({ rows, head, lined }: { rows: PassageRun[][][]; head: boo
         return (
             <tr key={i} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
                 {cells.map((runs, k) => (
-                    <Cell key={k} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
+                    <Cell key={k} colSpan={k === cells.length - 1 && cells.length < width ? width - k : undefined} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
                         'break-words px-2 py-2 text-start sm:px-3 align-top',
                         i < rows.length - 1 && 'border-b border-line',
                         // A number keeps its unit beside it.
@@ -59,7 +59,7 @@ function PassageTable({ rows, head, lined }: { rows: PassageRun[][][]; head: boo
         );
     };
     return (
-        <div dir={dir} {...(fromTop ? { 'data-passage': '' } : {})} className="overflow-x-auto rounded-lg border border-line">
+        <div dir={dir} data-table="" {...(fromTop ? { 'data-passage': '' } : {})} className="overflow-x-auto rounded-lg border border-line">
             <table className="w-full border-collapse text-sm">
                 {head && <thead className="bg-inset">{line(rows[0], 0)}</thead>}
                 <tbody>{rows.map((r, i) => (head && i === 0 ? null : line(r, i)))}</tbody>
@@ -99,7 +99,7 @@ function PassageBody({ passage, partTo }: { passage: OpenedDocument; partTo: num
                         </div>
                     );
                 }
-                if (b.kind === 'table') return <PassageTable key={i} rows={b.rows} head={b.head} lined={lined} />;
+                if (b.kind === 'table') return <PassageTable key={i} rows={b.rows} head={b.head} width={b.width} lined={lined} />;
                 const inPart = lined && b.runs.some(r => r.marked);
                 const words = lined ? b.runs.map(r => r.text).join('') : <Runs runs={b.runs} />;
                 // The line stands on the side the text starts from, so the block takes the text's direction.
@@ -165,6 +165,12 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         if (!passage || !scroller) return;
         const at = scroller.querySelector<HTMLElement>('[data-passage]');
         scrollIntoViewWithin(at, { boundary: scroller, block: passage.status === 'part' ? 'start' : 'center', padding: 16 });
+        // In a table wider than the window the words may stand in a column out of sight.
+        const table = at?.closest<HTMLElement>('[data-table]');
+        if (at && table && at !== table) {
+            const word = at.getBoundingClientRect(), box = table.getBoundingClientRect();
+            if (word.right > box.right || word.left < box.left) table.scrollBy({ left: (word.left + word.right - box.left - box.right) / 2 });
+        }
         scroller.focus({ preventScroll: true });
     }, [passage]);
 

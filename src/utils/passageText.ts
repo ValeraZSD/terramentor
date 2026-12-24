@@ -24,7 +24,7 @@ export type PassageBlock =
     | { kind: 'slide'; n: number }
     | { kind: 'heading'; runs: PassageRun[]; time?: string }
     | { kind: 'text'; runs: PassageRun[]; time?: string }
-    | { kind: 'table'; rows: PassageRun[][][]; head: boolean };
+    | { kind: 'table'; rows: PassageRun[][][]; head: boolean; width: number };
 
 export interface PassageLayout {
     blocks: PassageBlock[];
@@ -42,9 +42,9 @@ const LIST_ITEM = /^\s*(?:[-–—•▪◦●*·]|\d{1,3}[.)]|[a-z][.)])\s/i;
 /** A printed line this long ran on because the page ended, not the sentence. */
 const RUN_ON = 40;
 
-/** A table cell holds a value or a phrase: longer ones are prose with a bar in it. */
+/** In two columns a cell holds a value or a phrase: a longer one is prose with a bar in it. */
 const CELL_MAX = 200;
-/** A row this wide is a stray cell at a sheet's far edge, and every other row would be filled up to it. */
+/** A row this wide is a stray cell at a sheet's far edge. */
 const COLUMNS_MAX = 100;
 const FENCE = /^\s*(`{3,}|~{3,})/;
 
@@ -60,8 +60,8 @@ const isRule = (line: string) => line.includes('|') && line.trim().replace(/^\||
 
 /** A line written `a | b`, or `| a | b |`, as its cells, each with its place in the line; null for any other line. */
 function cellsOf(line: string): Cell[] | null {
-    // Code: a statement's end, or an indent.
-    if (/[;{}]\s*$/.test(line) || /^(?:\t| {2,})[^\s|]/.test(line)) return null;
+    // Code: one choice of a list to a line (`  | 'a'`), or a name given a value (`type A = B | C`).
+    if (/^(?:\t| {2,})\s*\|\s/.test(line) || /^[^|]*\s(?:=|=>|->|:=)\s/.test(line)) return null;
     const closed = isClosed(line);
     const bar = closed ? '|' : ' | ';
     // The text's own ends are trimmed, and with them the space beside an empty first or last cell.
@@ -75,9 +75,11 @@ function cellsOf(line: string): Cell[] | null {
         at += raw.length + bar.length;
         return cell;
     });
-    // `P(A | B)` in a sentence is not two cells; `1) Wash` is one.
+    if (cells.length > COLUMNS_MAX) return null;
+    if (cells.length > 2 || closed) return cells;
+    // One bar alone may be a sentence's or a command's. `P(A | B)` is not two cells; `1) Wash` is one.
     const cut = (t: string) => t.split('(').length > t.split(')').length;
-    return cells.length <= COLUMNS_MAX && cells.every(c => c.text.length <= CELL_MAX && !cut(c.text)) ? cells : null;
+    return !/^(?:\t| {2,})\S/.test(line) && cells.every(c => c.text.length <= CELL_MAX && !cut(c.text)) ? cells : null;
 }
 
 /** The tables of a text: two or more rows in a row, blank lines between them or not. */
@@ -109,7 +111,7 @@ function tablesOf(text: string): Row[][] {
             const rule = rows.length < 2 && !last?.rule && isRule(line);
             let cells = rule ? [] : cellsOf(line);
             // A sheet's row with only its first cell filled names the rows under it.
-            if (!cells && last && !last.rule && !blank && line.length <= 60 && cellsOf(lines[i + 1] ?? '')) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
+            if (!cells && last && !last.rule && !blank && line.length <= 60 && !line.includes(' | ') && cellsOf(lines[i + 1] ?? '')) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
             if (!cells || (blank && last && !last.rule && !rule && last.cells.length !== cells.length)) close();
             if (cells) rows.push({ cells, from, to, rule, closed: isClosed(line) });
@@ -218,11 +220,11 @@ export function layOutPassage(content: string, start: number, end: number, first
         for (const table of tablesOf(text)) {
             paragraphs(text.slice(from, table[0].from), from, false);
             const rows = table.filter(r => !r.rule);
-            const width = Math.max(...rows.map(r => r.cells.length));
             blocks.push({
                 kind: 'table',
                 head: hasHead(table),
-                rows: rows.map(r => Array.from({ length: width }, (_, i) => (r.cells[i] ? runsOf(r.cells[i].text, r.from + r.cells[i].at) : []))),
+                width: rows.reduce((w, r) => Math.max(w, r.cells.length), 0),
+                rows: rows.map(r => r.cells.map(c => runsOf(c.text, r.from + c.at))),
             });
             from = table[table.length - 1].to;
         }

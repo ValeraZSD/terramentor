@@ -290,7 +290,7 @@ const kinds = (bs) => bs.map(b => b.kind).join();
     const w = tableOf('Rules.\n\nAgent | Strength | Time\n\nChlorine | 1,000 ppm | 10 minutes\n\nAlcohol | 70 percent | 1 minute\n\nAfter it.', 'Chlorine | 1,000 ppm | 10 minutes');
     check('a Word table is a table, its first row the headings, the row marked cell by cell', kinds(w) === 'text,table,text' && w[1].head && cellsIn(w[1]) === 'Agent;Strength;Time/*Chlorine*;*1,000 ppm*;*10 minutes*/Alcohol;70 percent;1 minute', JSON.stringify(w));
     const s = tableOf('## Sheet: Doses\nDrug | Dose | Note\nA | 5 mg\n | 7 mg | night', '7 mg');
-    check('a sheet: short rows are filled, an empty first cell stays, only the words marked', kinds(s) === 'heading,table' && cellsIn(s[1]) === 'Drug;Dose;Note/A;5 mg;/;*7 mg*;night', JSON.stringify(s));
+    check('a sheet: a short row ends where it ends, an empty first cell stays, only the words marked', kinds(s) === 'heading,table' && cellsIn(s[1]) === 'Drug;Dose;Note/A;5 mg/;*7 mg*;night', JSON.stringify(s));
     const m = tableOf('Before.\n| a | b |\n|---|:-:|\n| one | two |\n| | four |\nAfter.', 'two');
     check('a markdown table: no bars, no rule, its headings', kinds(m) === 'text,table,text' && m[1].head && cellsIn(m[1]) === 'a;b/one;*two*/;four', JSON.stringify(m));
     check('names beside values have no headings', tableOf('Name | Ann\nWard | North\nBed | 12', 'Ann')[0].head === false);
@@ -298,14 +298,18 @@ const kinds = (bs) => bs.map(b => b.kind).join();
     for (const [name, text] of [['one line with a bar', 'Choose yes | no here.\n\nThen go on.'], ['a formula in two lines', 'So P(A | B) is high\nand P(B | A) is low.'],
         ['piped code', '```\nThis is a.txt | sort\ncat b.txt | sort\n```'], ['a transcript', '[0:01] this | that\n[0:05] here | there'],
         ['a list of types', 'type This = B | C;\ntype D = E | F;'], ['a rule with absolute values', '|this + y| <= |this| + |y|\n|x - y| >= |x| - |y|'], ['indented code', '    cat this | grep x\n    cat that | grep y'],
+        ['choices to a line', "type X =\n  | 'this'\n  | 'that'\n  | 'gone';"], ['values given', 'a = this | y\nb = x | y'],
         ['a row wider than any table', `${'this | '.repeat(300)}x\na | b`], ['code with a fence inside', '````\n```\nthis | b\nc | d\n````']])
         check(`${name} is not a table`, !kinds(tableOf(text, 'is')).includes('table'));
     check('a dash for no value is a row, not a rule', cellsIn(tableOf('A | 5\n- | -\nB | 6', 'A')[0]) === '*A*;5/-;-/B;6');
     check('numbered steps are rows', cellsIn(tableOf('Step | Time\n\n1) Wash | 20 s\n\n2) Dry | 10 s', '20 s')[0]) === 'Step;Time/1) Wash;*20 s*/2) Dry;10 s');
     check('a text cut at its ends keeps the empty first and last cell', cellsIn(tableOf('| Mon | Tue\nAnn | 5 | 6\nB | 6 |', 'Mon')[0]) === ';*Mon*;Tue/Ann;5;6/B;6;');
     const group = tableOf('# | Dose | Unit\nAdults\n1 | 5 | mg\n2 | 7 | mg', '7');
-    check('a row that names the rows under it stays in the table, a # over numbers is a heading of it', kinds(group) === 'table' && group[0].head && cellsIn(group[0]) === '#;Dose;Unit/Adults;;/1;5;mg/2;*7*;mg', JSON.stringify(group));
+    check('a row that names the rows under it stays in the table, a # over numbers is a heading of it', kinds(group) === 'table' && group[0].head && cellsIn(group[0]) === '#;Dose;Unit/Adults/1;5;mg/2;*7*;mg', JSON.stringify(group));
     check('a name and a value first, numbers under them: no headings', tableOf('Name | Ann\nBed | 12\nAge | 47', 'Ann')[0].head === false);
+    const notes = `Item | Note | Cost\n  Soap | first; | 4\nGloves | ${'long '.repeat(60)} | 5\nMask (blue | on a hook | 6`;
+    check('an indent, a semicolon, a long note or an open bracket does not end a table', kinds(tableOf(notes, '5')) === 'table' && tableOf(notes, '5')[0].rows.length === 4);
+    check('a semicolon in two columns neither', cellsIn(tableOf('Item | Note\nA | first;\nB | two', 'first;')[0]) === 'Item;Note/A;*first;*/B;two');
     check('a short rule is a rule', cellsIn(tableOf('|a|b|\n|-|-|\n|c|d|', 'c')[0]) === 'a;b/*c*;d');
     const two = tableOf('a | b\n\nc | d\n\ne | f | g\n\nh | i | j', 'c | d');
     check('two tables of different widths stay two', kinds(two) === 'table,table', JSON.stringify(two));
@@ -462,6 +466,10 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     let nest = p('deep'); for (let i = 0; i < 40; i++) nest = `<w:tbl>${row(nest + p('x'), p('y'))}</w:tbl>`;
     const t0 = Date.now(); const deep = await word(nest);
     check('tables in tables are read once each', deep.includes('deep') && Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
+    const { default: ExcelJS } = await import('exceljs');
+    const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g']]);
+    const read = (await parseOffice('xlsx', Buffer.from(await book.xlsx.writeBuffer()))).text;
+    check('a line break inside a sheet\'s cell does not cut its row', read.includes('Paracetamol | 500 mg every 6 h | 4 g'), JSON.stringify(read));
     const dotted = 'Agent | Strength | Time\n\nChlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes\n\nAlcohol | 70 percent | 1 minute';
     check('a full stop inside a cell does not cut its row', at(dotted, { quote: 'Contact time is ten minutes' }) === 'Chlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes', at(dotted, { quote: 'Contact time is ten minutes' }));
     const prose = 'First. The probability of rain given clouds is written as\nP(R | C) and it equals the joint probability over the\nprobability of clouds. Last.';
