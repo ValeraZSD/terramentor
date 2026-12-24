@@ -44,9 +44,8 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * can be reached, or at the next try of one that is there and slow or failing.
  * It says where the answer is and what has to be so for it to be sent: the app
  * open here, and the computer on. One that is on and does not save is not told
- * to be switched on. That the page may be closed is in the first sentence:
- * said beside "sent when the app is open", the two read as a contradiction.
- * For as long as any answer of this page is in no storage of
+ * to be switched on. That this page may be closed it does not say: beside
+ * "sent when the app is open" the two read as a contradiction. For as long as any answer of this page is in no storage of
  * the device the page must stay open, and that is a warning: another colour
  * and another icon, not the same line with other words. Its last word is that
  * the answer was saved (`saved`), in the same place: whoever was told that it
