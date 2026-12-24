@@ -9,9 +9,10 @@ unless you turn on sync, or use the browser version at learn.terramentor.com, th
 never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
-That shapes the whole threat model. Without sync, the security claim here is **architectural,
-not cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never
-receive your data at all." Those are different claims and we only make the second one.
+That shapes the whole threat model. With the app on your own machine and
+sync off, the security claim here is **architectural, not cryptographic**: it is not "we
+encrypt your data so we can't read it", it is "we never receive your data at all." Those are
+different claims and we only make the second one.
 
 **Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
 a copy of your library and runs the app on it, so that you can open it in any browser. It has to
