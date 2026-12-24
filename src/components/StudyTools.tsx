@@ -454,8 +454,13 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         if (runnable.length === 0) setPractising(false);
     }, [runnable.length]);
 
-    /** Finished or stopped half way: the cards rated in it are saved. */
+    /** The run's cards as they are now. */
+    const seen = useRef<Record<number, Flashcard>>({});
+    /** Finished or stopped half way, by its own button or the dialog's: the cards rated in it are saved. */
     const endRun = () => {
+        // What the run left, for a computer that cannot be asked now.
+        const left = seen.current;
+        setFlashcards(prev => prev.map(c => ({ ...c, ...left[c.id] })));
         setPractising(false);
         void loadData();
         recountCourse();
@@ -463,11 +468,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const run = practising && runnable.length > 0 && (
         <FlashcardView
             flashcards={runnable}
-            onClose={(seen) => {
-                // What the run left, for a computer that cannot be asked now.
-                setFlashcards(prev => prev.map(c => ({ ...c, ...seen[c.id] })));
-                endRun();
-            }}
+            onSeen={now => { seen.current = now; }}
+            onClose={endRun}
             onDelete={id => forgetFlashcards([id])}
         />
     );

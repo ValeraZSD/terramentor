@@ -86,9 +86,15 @@ const noteMissed = (card: MissedCard, missed: boolean) => {
     missedHere.set(card.id, { card, missed, seq: ++missedSeq });
     useStore.setState(s => ({ feedTopicCards: withMissed(s.feedTopicCards, card, missed) }));
 };
-/** The list as a page of the stream has it, with what changed here since that page was asked for (`since`: `missedSeq` then). */
-const missedSince = (cards: TopicCards | null | undefined, since: number): TopicCards | null =>
-    [...missedHere.values()].reduce((all, m) => (m.seq > since ? withMissed(all, m.card, m.missed) : all), cards ?? null);
+/**
+ * The list as a page of the stream has it, with what changed here since that page was asked for
+ * (`since`: `missedSeq` then) and what a rating or an undo of `before` changed: held then (`heldNow`),
+ * it may not have been there yet.
+ */
+const missedSince = (cards: TopicCards | null | undefined, since: number, before: readonly WaitingAnswer[]): TopicCards | null => {
+    const held = new Set(before.filter(a => (a.kind === 'rating' || a.kind === 'undo') && a.refused === undefined).map(a => a.path));
+    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held.has(`/ai/flashcards/${m.card.id}`) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
+};
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
 const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
     const rated = ratedInFeed.get(id);
@@ -2787,7 +2793,8 @@ export const useStore = create<AppState>((set, get) => ({
         const missedBefore = missedSeq;
         try {
             const res = await api.getFeed(undefined, 15, scope);
-            const here = answeredHere(res.items, await before);
+            const held = await before;
+            const here = answeredHere(res.items, held);
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
@@ -2802,7 +2809,7 @@ export const useStore = create<AppState>((set, get) => ({
                 feedLessonWrites: pulledLessonWrites(res.lessonWrites, sameScope ? get().feedLessonWrites : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedCourseNext: pulledLessonWrites(res.courseNext, sameScope ? get().feedCourseNext : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
-                feedTopicCards: missedSince(res.topicCards, missedBefore),
+                feedTopicCards: missedSince(res.topicCards, missedBefore, held),
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
@@ -2837,7 +2844,8 @@ export const useStore = create<AppState>((set, get) => ({
             const before = heldNow();
             const missedBefore = missedSeq;
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
-            const here = answeredHere(res.items, await before);
+            const held = await before;
+            const here = answeredHere(res.items, held);
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
@@ -2863,7 +2871,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
-                    feedTopicCards: missedSince(res.topicCards, missedBefore),
+                    feedTopicCards: missedSince(res.topicCards, missedBefore, held),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                 };
@@ -2904,7 +2912,8 @@ export const useStore = create<AppState>((set, get) => ({
             const before = heldNow();
             const missedBefore = missedSeq;
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice, { updates: true });
-            const here = answeredHere(res.items, await before);
+            const held = await before;
+            const here = answeredHere(res.items, held);
             if (seq !== feedSeq) return;
             const seen = new Set(exclude);
             const fresh = here.cards.filter(c => !seen.has(c.key));
@@ -2928,7 +2937,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
-                    feedTopicCards: missedSince(res.topicCards, missedBefore),
+                    feedTopicCards: missedSince(res.topicCards, missedBefore, held),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     // The page came after all: a failure said earlier is over.
