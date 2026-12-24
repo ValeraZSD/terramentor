@@ -448,7 +448,7 @@ section('the route');
 
     same('a map\'s mark is no part of the name', ['☆capital city', 'Leeuwarden 十', '0 Cocos (Keeling)', '• Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆', '°Breda', 'Paris*'].map(withoutMarks),
         ['capital city', 'Leeuwarden', 'Cocos (Keeling)', 'Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆', 'Breda', 'Paris']);
-    same('…but the sign of a unit, an angle or a short symbol is', ['°C', '90°', 'A*', 'σ*'].map(withoutMarks), ['°C', '90°', 'A*', 'σ*']);
+    same('…but the sign of a unit, an angle or a short symbol is', ['°C', '90°', 'A*', 'σ*', '• 90°'].map(withoutMarks), ['°C', '90°', 'A*', 'σ*', '90°']);
 
     await stopLabelFinder();
     server.closeAllConnections?.();

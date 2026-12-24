@@ -86,6 +86,8 @@ const spoken = (l: FoundLabel) => {
     const said = l.sure ? l.name.normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/g, ' ').trim() : '';
     return /(\p{L}\P{L}*){3}|[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}]{2}/u.test(said) ? said : null;
 };
+/** Not a marker read as a label (a number, a dot). A name nobody could read is still one. */
+const isWord = (l: FoundLabel) => !l.name || /\p{L}/u.test(l.name);
 const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5);
 /** The sure names of the found labels under a cover. */
 const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
@@ -105,7 +107,7 @@ export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabe
  */
 export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
     const partOf = new Map<string, { n: number; name: string }>();
-    for (const s of shapes) if (labelsUnder(labels, s).length === 1) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    for (const s of shapes) if (labelsUnder(labels, s).filter(isWord).length === 1) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
     return chosen.map((l): Cover => {
         const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
         if (said) partOf.set(said, part);

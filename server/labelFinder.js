@@ -142,7 +142,8 @@ const recall = (key) => {
  * symbol ("A*"), are part of the name.
  */
 export function withoutMarks(name) {
-    if (/^°[CFK]$|\d\s?°$|^\p{L}{1,2}\*$/u.test(name.trim())) return name.trim();
+    if (/^°[CFK]$|^\p{L}{1,2}\*$/u.test(name.trim())) return name.trim();
+    if (/\d\s?°$/.test(name.trim())) return name.trim().replace(/^(?:(?!°)[\p{So}•·*†\s])+/u, '');
     const signs = /^[\p{So}•·*†\s]+|[\p{So}•·*†\s]+$/gu;
     let out = name.replace(signs, '').replace(/^0 (?=\p{Lu})/u, '');
     if (/\p{Script=Latin}{2}/u.test(out)) out = out.replace(/^\p{Script=Han}\s*(?=\p{Script=Latin})|(?<=\p{Script=Latin})\s*\p{Script=Han}$/gu, '').replace(signs, '');

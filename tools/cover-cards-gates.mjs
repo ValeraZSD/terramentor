@@ -572,6 +572,8 @@ section('the page: moving, stretching, listing');
         same('…and a part of several covers with nothing printed under them stays one part', joinLeft(halves, []), [[1, 'Left Ventricle'], [3, 'Right'], [1, 'Left Ventricle']]);
         const joinedLeft = page.takeIn(page.withLabelsUnder([], words, overLeft, [], 1).shapes, overLeft, null, none).shapes;
         same('…and the other, covered after the join, is a part of its own', [joinedLeft.map(s => s.name), page.coversOn([words[2], words[3]], words, joinedLeft, 9).map(s => [s.n, s.name])], [['Left Ventricle'], [[9, 'Right'], [10, 'Ventricle']]]);
+        const marker = (l) => ({ ...l, at: l.at.map((v, i) => (i % 2 ? v + 0.001 : v)) }), pair = [said('Aorta', 0.1, 0.1), marker(said('1', 0.1, 0.1)), said('Aorta', 0.6, 0.6)];
+        same('a number printed under a cover does not hide what it covers', page.coversOn([pair[2]], pair, [{ n: 5, kind: 'box', at: pair[0].at, name: 'Aorta' }], 9).map(s => s.n), [5]);
         same('a box over both of them keeps them one part', page.leaveTwins(halves, words, [0, 0, 1, 1], null, 9).map(s => s.n), halves.map(s => s.n));
         same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.25, 0.12, [0.02, 0.02])], ['Aorta', 'Vein', null]);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
