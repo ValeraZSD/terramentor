@@ -490,6 +490,9 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     const root = createRoot(footer);
     flushSync(() => root.render(createElement(PlotReadoutPanel, { curves, evaluate, controller })));
 
+    // A redraw is made off the page, where a word has no width to place it by.
+    const wordsFrame = requestAnimationFrame(() => { if (grips.isConnected) drawMarks(); });
+
     // A redraw (a new width, the theme) builds this anew while the learner
     // may be typing in the old one: the same field takes the typing back once
     // the new picture is on the page.
@@ -509,6 +512,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
     return () => {
         clearTimeout(settle);
         cancelAnimationFrame(focusFrame);
+        cancelAnimationFrame(wordsFrame);
         letGo();
         chart.removeListener?.('after:draw', onDraw);
         listeners.clear();

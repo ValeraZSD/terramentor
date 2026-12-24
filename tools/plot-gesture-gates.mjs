@@ -858,6 +858,9 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             worded = await words();
             check(`...and at the graph's edge it turns inward, whole and clear of the other (${JSON.stringify([atLeft, worded])})`,
                 atLeft.from === 'from right true' && atLeft.to === 'to right true' && !atLeft.clash && worded.from === 'from left true' && worded.to === 'to left true' && !worded.clash);
+            await type('from', '-3.7'); await type('to', '3.7');
+            const drawnAt = await words(); await page.evaluate('window.__redraw()'); await sleep(300); worded = await words();
+            check(`...a word near the edge is whole after a redraw as before it (${JSON.stringify([drawnAt, worded])})`, drawnAt.from === 'from right true' && drawnAt.to === 'to left true' && worded.from === drawnAt.from && worded.to === drawnAt.to);
             await tab(0); worded = await words();
             check(`...a question with one box has no word on its handle (${JSON.stringify(worded.any)})`, worded.any === '');
             // The axes' numbers follow the interface's text size, and the graph makes room for them.
@@ -872,6 +875,12 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '10px' && plain.left === 40 && plain.right === 20 && large.px === '16px' && large.wide === plain.wide && large.left > plain.left);
             check(`...whole and apart, zoomed too (${JSON.stringify(zoomed)})`, [large, zoomed].every(a => a.px === '16px' && a.left === large.left && a.wide === plain.wide && !a.cut.length && !a.touching));
             check(`...and never smaller than they were (${small.px})`, small.px === '10px' && small.left === 40);
+            await open('#' + encodeURIComponent('{"data":[{"r":"1+cos(theta)","graphType":"polyline","fnType":"polar"}],"coordinateSystem":"polar"}'));
+            const polar = () => page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot'), r = s.getBoundingClientRect(), p = s.querySelector('rect.zoom-and-drag').getBoundingClientRect(); return [r.width, p.left - r.left, p.width].map(Math.round).join(); })()`);
+            const polarAt = async (px) => { await page.evaluate(`document.documentElement.style.fontSize = '${px}px'; window.__redraw()`); await sleep(300); return polar(); };
+            const round = [await polarAt(16), await polarAt(25.6)];
+            check(`...a polar graph, which has no such numbers, stays as it is (${round.join(' | ')})`, round[0] === round[1]);
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
             const blockSource = readFileSync(join(SRC, 'src/components/visuals/VisualBlock.tsx'), 'utf8');
             check('...and a graph on the page is drawn again when the text size changes', /const textDep = kind === 'plot' \? rootPx : null/.test(blockSource) && /\[kind, activeCode, themeDep, widthDep, textDep, renderNonce\]/.test(blockSource));
             await q(`k.querySelector('[data-readout="values"]').click();`);

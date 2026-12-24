@@ -32,7 +32,7 @@ const Y_LABEL_PX = 36;
 /** The type d3 writes tick labels in, at the interface's own text size. */
 const TICK_FONT_PX = 10;
 /** Room added right of the plot for each step of larger text: the last number stands centred on the edge. */
-const RIGHT_PX = 10;
+const RIGHT_PX = 20;
 /** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
 const TICK_CHAR_PX = 5.2;
 
@@ -167,7 +167,8 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // down), so a circle drawn parametrically stays a circle.
     // Larger interface text writes larger numbers on the axes, never smaller
     // than d3's own, and the margins that hold them grow by as much.
-    const larger = Math.max(1, readRootFontSize() / BASE_ROOT_PX);
+    // A polar graph has no axis numbers and no margins.
+    const larger = options.coordinateSystem === 'polar' ? 1 : Math.max(1, readRootFontSize() / BASE_ROOT_PX);
     const addLeft = Math.round(Y_LABEL_PX * (larger - 1)), addRight = Math.round(RIGHT_PX * (larger - 1));
     stage.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
     const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
@@ -226,6 +227,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
             margin.left += addLeft;
             svg.setAttribute('width', String(width));
             svg.querySelector('g.canvas')?.setAttribute('transform', `translate(${margin.left},${margin.top})`);
+            svg.querySelector('.top-right-legend')?.setAttribute('x', String(width - addRight - 20));
         }
         for (const axis of stage.querySelectorAll('g.axis')) axis.setAttribute('font-size', String(TICK_FONT_PX * larger));
         return made;
