@@ -1187,6 +1187,26 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.wait(200);
     check('the three cards of a picture saved together count the course once', p.sent('/api/covered-pictures/21', 'PUT').length === 1 && /The bicycle/.test(m.host.textContent) && counted === 1, `${p.sent('/api/covered-pictures/21', 'PUT').length} saves, ${counted} counts; ${m.host.textContent.slice(0, 200)}`);
     p.close();
+
+    // The same in the stream, where another card of the picture was rated since: its schedule there stands.
+    const report = { id: 1, ref: 'card:21', kind: 'card', nodeId: 5, projectId: 1, reason: 'wrong', note: null, surface: 'review', createdAt: '2026-12-01T00:00:00.000Z', undoneAt: null, item: null, editable: true, canRewrite: false, rewrite: null };
+    const q = page({ routes: {
+        '/api/covered-pictures/21': (_, body) => json(body ? { ...set, ...body, rows: cards.map(c => ({ ...c, front: body.heading, stability: 30, review_count: 9 })), added: 0, removed: 0 } : set),
+        '/api/item-reports': () => json({ reports: [report], written: {} }),
+    } });
+    const stream = cards.map(c => ({ ...FCARD, key: `flashcard:${c.id}`, card: { ...c, stability: 4, review_count: 3 } }));
+    q.g.act(() => q.g.useStore.setState({ feedCards: stream }));
+    const f = q.mount(q.h(feedCard(q, q.g.M.FlashcardFeedCard, stream[0])));
+    await q.wait(300);
+    await q.click(q.buttons(f.host, 'Edit card')[0]);
+    await q.wait(200);
+    const editor = q.w.document.querySelector('[role="dialog"]');
+    q.typeInto(editor.querySelector('input:not([type])') ?? editor.querySelector('input'), 'The bicycle');
+    await q.click(q.buttons(editor, 'Save')[0]);
+    await q.wait(200);
+    const others = q.g.useStore.getState().feedCards.slice(1).map(c => [c.card.front, c.card.stability, c.card.review_count]);
+    check('the other cards of a picture saved in the stream take its words and keep the schedule they have there', JSON.stringify(others) === JSON.stringify([['The bicycle', 4, 3], ['The bicycle', 4, 3]]), JSON.stringify(others));
+    q.close();
 }
 {
     // A topic's cards practised with the computer gone, and practised again. The

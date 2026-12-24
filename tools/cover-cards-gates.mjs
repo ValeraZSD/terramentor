@@ -506,6 +506,19 @@ section('a course file');
         same('a covered card never loses its picture to a file that does not bring the new one', row(card.id), kept);
         run((of) => { of(card.uuid).media = null; }, { withMedia: true, mediaByName: new Map() });
         same('…nor to one that names none', row(card.id), kept);
+        // The same file moves the card and drops the topic it was in.
+        const whereIs = () => one('SELECT n.title, n.deleted_at FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE f.id = ?', card.id);
+        const from = whereIs().title;
+        run((of, e) => {
+            const moving = of(card.uuid);
+            moving.media = { front: [{ name: 'other.png', kind: 'image' }], back: [] };
+            const walk = (nodes) => nodes.flatMap(n => [n, ...walk(n.children ?? [])]);
+            for (const n of walk(e.nodes)) n.flashcards = n.flashcards?.filter(c => c !== moving);
+            const goal = walk(e.nodes).find(n => n.title === 'The lungs');
+            goal.flashcards = [...(goal.flashcards ?? []), moving];
+        }, { withMedia: true, mediaByName: new Map() });
+        same('…and it still goes to the topic the file has it in', [from, whereIs(), row(card.id)], ['The heart', { title: 'The lungs', deleted_at: null }, kept]);
+        same('…which the next file does not take for the learner\'s doing', readBase(at).entities.get(`card:${card.uuid}`).fields.parent.hash === readBase(at).entities.get(`card:${loose.uuid}`).fields.parent.hash, false);
         run((of) => { const c = of(loose.uuid); delete c.covers; c.front = 'Written now'; c.back = 'As text'; }, { withMedia: false });
         same('a card the author uncovers leaves the picture\'s set', [row(loose.id).front, row(loose.id).covers, row(loose.id).cover_set], ['Written now', null, null]);
     }
@@ -602,6 +615,12 @@ section('sync');
     softDelete('flashcards', lone.cards[1].id);
     settleCoverSets();
     same('…also from the one card left of a picture', parseCovers(one('SELECT covers FROM flashcards WHERE id = ?', lone.cards[0].id).covers).shapes.map(s => s.name), ['Kept']);
+
+    // Without sync nothing puts the drawings together before the deleted card's row is gone.
+    const emptied = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Kept'), box(2, 0.3, 'Purged')] }, picture(822, 600))).body;
+    await call('DELETE', `/api/ai/flashcards/${emptied.cards[1].id}`);
+    await call('DELETE', `/api/deleted/flashcards/${emptied.cards[1].id}`);
+    same('a part removed for good is not on the picture when it is opened again', (await call('GET', `/api/covered-pictures/${emptied.cards[0].id}`)).body.shapes?.map(s => s.name), ['Kept']);
 
     // One removed on another computer while it was edited here, with no word on it.
     const { restoreKept, restoreState } = await import(`${B}syncRestore.js`);
