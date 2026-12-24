@@ -16,13 +16,23 @@ import { Button, IconButton } from '../ui/Button';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
+import { GlobeScreen, type SummaryAction } from './GlobeScreen';
+import { canPaint } from './globe/canPaint';
 import {
     completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow,
     type SummaryText,
 } from './summary';
 
+/** When the last ending was closed: one that follows it at once is shown short. */
+let closedAt = -Infinity;
+const RIGHT_AFTER_MS = 10_000;
+
 /**
  * The screen a course only ever shows once.
+ *
+ * A finished course is a walk over its own globe (`GlobeScreen`). The card below
+ * is what there is without one: no graphics card, a course still under way that
+ * was opened from its menu, or a globe that did not come in time.
  *
  * Everything else in this app is built to be come back to. This is not: it
  * appears the moment the last unit of work is done, and after it is dismissed
@@ -46,6 +56,7 @@ export default function CompletionSummary() {
     const { t } = useTranslation();
     const num = useNumberFormat();
     const data = useStore(s => s.completion);
+    const kept = useStore(s => s.completionKept);
     const closeCompletion = useStore(s => s.closeCompletion);
     const updateProject = useStore(s => s.updateProject);
     const addToast = useStore(s => s.addToast);
@@ -62,7 +73,13 @@ export default function CompletionSummary() {
     // thing to decide, and a keyboard reader should not have to walk the
     // statistics to reach it.
     const dialogRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(!!data, dialogRef, { initialFocus: primaryRef, onEscape: () => closeCompletion() });
+    const [plainFor, setPlainFor] = useState<typeof data>(null);
+    const globe = !!data?.complete && plainFor !== data && canPaint();
+    const brief = useMemo(() => !!data && (data.again || performance.now() - closedAt < RIGHT_AFTER_MS), [data]);
+    useEffect(() => {
+        if (data) return () => { closedAt = performance.now(); };
+    }, [data]);
+    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: primaryRef, onEscape: () => closeCompletion() });
 
     const text: SummaryText = useMemo(() => ({
         t: (key, vars) => String(t(key, vars as never)),
@@ -96,56 +113,59 @@ export default function CompletionSummary() {
     const finishedOn = span ? text.date(span.lastDay) : '';
     const alreadyFiled = project.status !== 'active';
 
-    const save = async () => {
+    const savePicture = async (paint: () => Promise<Blob>) => {
         setSaving(true);
         try {
-            // The poster's palette is the theme's (so it matches what is on
-            // screen) with the project's own accent swapped in — through the
-            // same contrast clamp every visual uses, or a pale yellow project
-            // paints invisible bars on white.
-            const base = readVisualPalette(themeKey);
-            const bgRgb = parseColor(base.bg) ?? { r: 1, g: 1, b: 1 };
-            const accentRgb = parseColor(accentSolidTriplet(project.color));
-            const accent = accentRgb ? rgbToHex(ensureContrast(accentRgb, bgRgb)) : base.accent;
-            // The drawing, stroked in the poster's accent; a value with no
-            // drawing (an old custom emoji) is painted as its own text.
-            const icon = await projectIconImage(project.icon, accent, 256);
-            const blob = await renderCertificate({
-                icon,
-                emoji: iconName(project.icon) ? '' : project.icon,
-                eyebrow,
-                title: project.name,
-                subtitle: finishedOn,
-                stats: stats.map(s => ({ value: s.value, label: s.label })),
-                story: [story, footnote].filter(Boolean).join(' '),
-                caption,
-                chart: timeline
-                    ? {
-                        buckets: timeline.buckets.map(b => b.count),
-                        startLabel: text.shortDate(timeline.buckets[0].start),
-                        endLabel: span ? text.shortDate(span.lastDay) : '',
-                    }
-                    : null,
-            }, {
-                bg: base.bg,
-                fg: base.fg,
-                muted: base.muted,
-                border: base.border,
-                accent,
-                // The ink that reads ON the accent, which is NOT `accent-fg`:
-                // that token is the accent AS TEXT ON THE PAGE, and on the light
-                // theme it is the accent itself, so ink set from it can land on
-                // a fill the same colour as itself. `readableOn` picks
-                // near-black or white by measured contrast, the same way every
-                // filled label in the app does.
-                accentFg: readableOn(accent),
-            });
-            downloadBlob(blob, `${fileSlug(project.name, 'course')}-complete.png`);
+            downloadBlob(await paint(), `${fileSlug(project.name, 'course')}-complete.png`);
         } catch (e: unknown) {
             addToast('error', t("Could not save the picture"), (e as Error)?.message);
         } finally {
             setSaving(false);
         }
+    };
+
+    const certificate = async () => {
+        // The poster's palette is the theme's (so it matches what is on
+        // screen) with the project's own accent swapped in — through the
+        // same contrast clamp every visual uses, or a pale yellow project
+        // paints invisible bars on white.
+        const base = readVisualPalette(themeKey);
+        const bgRgb = parseColor(base.bg) ?? { r: 1, g: 1, b: 1 };
+        const accentRgb = parseColor(accentSolidTriplet(project.color));
+        const accent = accentRgb ? rgbToHex(ensureContrast(accentRgb, bgRgb)) : base.accent;
+        // The drawing, stroked in the poster's accent; a value with no
+        // drawing (an old custom emoji) is painted as its own text.
+        const icon = await projectIconImage(project.icon, accent, 256);
+        return renderCertificate({
+            icon,
+            emoji: iconName(project.icon) ? '' : project.icon,
+            eyebrow,
+            title: project.name,
+            subtitle: finishedOn,
+            stats: stats.map(s => ({ value: s.value, label: s.label })),
+            story: [story, footnote].filter(Boolean).join(' '),
+            caption,
+            chart: timeline
+                ? {
+                    buckets: timeline.buckets.map(b => b.count),
+                    startLabel: text.shortDate(timeline.buckets[0].start),
+                    endLabel: span ? text.shortDate(span.lastDay) : '',
+                }
+                : null,
+        }, {
+            bg: base.bg,
+            fg: base.fg,
+            muted: base.muted,
+            border: base.border,
+            accent,
+            // The ink that reads ON the accent, which is NOT `accent-fg`:
+            // that token is the accent AS TEXT ON THE PAGE, and on the light
+            // theme it is the accent itself, so ink set from it can land on
+            // a fill the same colour as itself. `readableOn` picks
+            // near-black or white by measured contrast, the same way every
+            // filled label in the app does.
+            accentFg: readableOn(accent),
+        });
     };
 
     const fileAsCompleted = async () => {
@@ -157,6 +177,34 @@ export default function CompletionSummary() {
         // itself again: stay open so the press can be repeated.
         if (filed) closeCompletion();
     };
+
+    // Not "Cancel" for the second one: nothing is being undone. The project stays
+    // where it is and the summary stops asking.
+    const actions: SummaryAction[] = alreadyFiled
+        ? [{ label: t("Done"), run: () => closeCompletion(), busy: false }]
+        : [
+            { label: t("Move it to Completed"), run: fileAsCompleted, busy: filing },
+            { label: t("Keep it in Active"), run: () => closeCompletion(), busy: false },
+        ];
+
+    if (globe) {
+        return (
+            <GlobeScreen
+                key={project.id}
+                data={data}
+                text={text}
+                themeKey={themeKey}
+                style={accentStyle}
+                brief={brief && !kept}
+                kept={kept}
+                actions={actions}
+                saving={saving}
+                onSave={savePicture}
+                onClose={() => closeCompletion()}
+                onPlain={() => setPlainFor(data)}
+            />
+        );
+    }
 
     return createPortal((
         <div className={`fixed inset-0 z-[70] flex items-stretch justify-center sm:items-center ${FILL_OVERLAY}`} style={accentStyle}>
@@ -178,7 +226,7 @@ export default function CompletionSummary() {
                         label={t("Save this as a picture")}
                         icon={<Download className="h-5 w-5" />}
                         busy={saving}
-                        onClick={save}
+                        onClick={() => savePicture(certificate)}
                     />
                     <IconButton
                         label={t("Close")}
@@ -267,31 +315,13 @@ export default function CompletionSummary() {
                 </div>
 
                 <div className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-700 dark:bg-slate-900">
-                    {alreadyFiled ? (
-                        <Button ref={primaryRef} variant="primary" size="lg" block onClick={() => closeCompletion()}>
-                            {t("Done")}
+                    {/* The same size and width: a smaller one tucked under a
+                        big one reads as an afterthought. */}
+                    {actions.map(({ label, run, busy }, i) => (
+                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" block busy={busy} onClick={run}>
+                            {label}
                         </Button>
-                    ) : (
-                        <>
-                            <Button
-                                ref={primaryRef}
-                                variant="primary"
-                                size="lg"
-                                block
-                                busy={filing}
-                                onClick={fileAsCompleted}
-                            >
-                                {t("Move it to Completed")}
-                            </Button>
-                            {/* Not "Cancel": nothing is being undone. The project stays
-                                where it is and the summary stops asking. The same
-                                size and width as the button above it: a smaller one
-                                tucked under a big one reads as an afterthought. */}
-                            <Button size="lg" block onClick={() => closeCompletion()}>
-                                {t("Keep it in Active")}
-                            </Button>
-                        </>
-                    )}
+                    ))}
                 </div>
             </div>
         </div>

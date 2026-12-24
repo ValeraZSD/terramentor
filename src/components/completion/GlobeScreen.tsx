@@ -1,0 +1,153 @@
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import { RotateCcw, X } from 'lucide-react';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import type { ProjectCompletion } from '../../types';
+import { motionReduced } from '../../utils/accessibility';
+import { ErrorBoundary } from '../ErrorBoundary';
+import { Button, IconButton } from '../ui/Button';
+import type { GlobeData } from './globe/data';
+import type { SummaryText } from './summary';
+
+type Globe = typeof import('./globe/FinishedGlobe');
+
+export interface SummaryAction { label: string; run: () => void; busy: boolean }
+
+/** A globe that is not up by then is not waited for: the plain summary comes instead. */
+export const GLOBE_DEADLINE_MS = 4500;
+
+/**
+ * The finished course as a walk over its own globe. This part is small and is in
+ * the first load; the globe itself is fetched when a course ends. Until it is
+ * there a tick stands in the middle, and that tick's ring becomes the globe.
+ *
+ * Whatever goes wrong on the way, a missing chunk, a slow server, a graphics
+ * card that gives up, `onPlain` puts the plain summary in its place.
+ */
+export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions, saving, onSave, onClose, onPlain }: {
+    data: ProjectCompletion;
+    text: SummaryText;
+    themeKey: string;
+    style: CSSProperties;
+    /** A shorter film: it finished before, or right after another one. */
+    brief: boolean;
+    /** Opened from the course's menu: the finished picture at once. */
+    kept: boolean;
+    /** The first is the primary one. */
+    actions: SummaryAction[];
+    saving: boolean;
+    onSave: (paint: () => Promise<Blob>) => void;
+    onClose: () => void;
+    onPlain: () => void;
+}) {
+    const { t } = text;
+    const [still] = useState(motionReduced);
+    const [loaded, setLoaded] = useState<{ Globe: Globe['default']; globe: GlobeData } | null>(null);
+    const [phase, setPhase] = useState<'opening' | 'film' | 'end'>('opening');
+    const [showing, setShowing] = useState(0);
+    const [skipped, setSkipped] = useState(false);
+
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const skipRef = useRef<HTMLButtonElement>(null);
+    const primaryRef = useRef<HTMLButtonElement>(null);
+    const plain = useRef(onPlain);
+    plain.current = onPlain;
+
+    const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
+    useDialogFocus(true, dialogRef, {
+        initialFocus: skipRef,
+        onEscape: () => (phase === 'end' || still || kept ? onClose() : skip()),
+    });
+
+    const id = data.project.id;
+    useEffect(() => {
+        const gone = new AbortController();
+        const give = () => { if (!gone.signal.aborted) { gone.abort(); plain.current(); } };
+        const late = setTimeout(give, GLOBE_DEADLINE_MS);
+        import('./globe/FinishedGlobe')
+            .then(async module => ({ Globe: module.default, globe: await module.globeData(id, brief, gone.signal) }))
+            .then(it => { if (!gone.signal.aborted) { clearTimeout(late); setLoaded(it); } })
+            .catch(give);
+        return () => { clearTimeout(late); gone.abort(); };
+    }, [id, brief]);
+
+    // The Skip button goes away under the reader's focus; the summary's own action takes it.
+    useEffect(() => {
+        const held = document.activeElement;
+        const free = !held || held === document.body || held === skipRef.current || held === dialogRef.current;
+        if (phase === 'end' && free) primaryRef.current?.focus({ preventScroll: true });
+    }, [phase]);
+
+    const again = () => {
+        setSkipped(false);
+        setPhase('film');
+        setShowing(n => n + 1);
+        dialogRef.current?.focus({ preventScroll: true });
+    };
+
+    const skippable = phase !== 'end' && !still && (!kept || showing > 0);
+    return createPortal(
+        <div
+            ref={dialogRef}
+            tabIndex={-1}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('{{name}} is finished', { name: data.project.name })}
+            className="safe-p-0 fixed inset-0 z-[70] bg-canvas outline-none"
+            style={style}
+        >
+            {phase === 'opening' && (
+                <svg width={48} height={48} viewBox="-24 -24 48 48" fill="none" stroke="currentColor" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" className="absolute inset-0 m-auto text-success" aria-hidden="true">
+                    <circle r={20} />
+                    <path d="M-8 0-2.7 5.2 8-6" />
+                </svg>
+            )}
+            {loaded && (
+                <ErrorBoundary componentName="FinishedGlobe" fallback={() => null} onError={onPlain}>
+                    <loaded.Globe
+                        data={data}
+                        globe={loaded.globe}
+                        text={text}
+                        themeKey={themeKey}
+                        still={still}
+                        showing={showing}
+                        atEnd={kept}
+                        skipped={skipped}
+                        onBegin={() => setPhase('film')}
+                        onEnd={() => setPhase('end')}
+                        onFail={onPlain}
+                        saving={saving}
+                        onSave={onSave}
+                        actions={actions.map(({ label, run, busy }, i) => (
+                            <Button
+                                key={label}
+                                ref={i ? undefined : primaryRef}
+                                variant={i ? 'neutral' : 'primary'}
+                                size="lg"
+                                className="min-w-max flex-[1_1_calc(50%-0.3125rem)]"
+                                busy={busy}
+                                onClick={run}
+                            >
+                                {label}
+                            </Button>
+                        ))}
+                    />
+                </ErrorBoundary>
+            )}
+            {phase === 'end' && !still && (
+                <div className="safe-top-2 absolute start-[calc(0.5rem+var(--safe-start))]">
+                    <IconButton size="lg" label={t('Watch again')} icon={<RotateCcw className="h-5 w-5" />} onClick={again} />
+                </div>
+            )}
+            <div className="safe-top-2 absolute end-[calc(0.5rem+var(--safe-end))]">
+                <IconButton size="lg" label={t('Close')} icon={<X className="h-5 w-5" />} onClick={onClose} />
+            </div>
+            {skippable && (
+                <div className="safe-bottom-4 pointer-events-none absolute inset-x-0 flex justify-center">
+                    <Button ref={skipRef} variant="subtle" size="lg" className="pointer-events-auto" onClick={skip}>{t('Skip')}</Button>
+                </div>
+            )}
+        </div>,
+        document.body,
+    );
+}
