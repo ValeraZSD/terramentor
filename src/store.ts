@@ -57,8 +57,9 @@ import {
 
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
-/** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
-const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string; missed?: { id: number; node_id: number } }>();
+interface MissedCard { id: number; node_id: number }
+/** The ratings given in the stream, by name (`again`: the card answered so, `listed`: this rating put it on the topic's list), and on which of its cards: one flashcard can stand in it twice. */
+const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string; again?: MissedCard; listed?: boolean }>();
 /** The name of the last rating given here on this card of the stream, which can serve it again. */
 export const ratingOfFeedCard = (key: string): string | undefined => [...ratedInFeed].filter(([, rated]) => rated.key === key).pop()?.[0];
 const withRating = (s: FeedStats, by: 1 | -1, isNew: boolean): FeedStats => ({
@@ -73,12 +74,21 @@ function countFeedRating(by: 1 | -1, { isNew, day }: { isNew: boolean; day?: str
     if (feedHeader && feedHeader.date === day) updateFeedStats(withRating(feedHeader.stats, by, isNew));
 }
 /** The cards a topic's end offers to practise again: one more, or one less. */
-const noteMissed = ({ id, node_id }: { id: number; node_id: number }, missed: boolean) => useStore.setState(s => {
-    const cards = s.feedTopicCards;
-    if (!cards?.nodeIds.includes(node_id)) return {};
+const withMissed = <C extends TopicCards | null>(cards: C, { id, node_id }: MissedCard, missed: boolean): C => {
+    if (!cards?.nodeIds.includes(node_id)) return cards;
     const others = cards.missed.filter(x => x !== id);
-    return { feedTopicCards: { ...cards, missed: missed ? [...others, id] : others } };
-});
+    return { ...cards, missed: missed ? [...others, id] : others };
+};
+/** What was last changed on that list here, by card, and when in the order of such changes. */
+const missedHere = new Map<number, { card: MissedCard; missed: boolean; seq: number }>();
+let missedSeq = 0;
+const noteMissed = (card: MissedCard, missed: boolean) => {
+    missedHere.set(card.id, { card, missed, seq: ++missedSeq });
+    useStore.setState(s => ({ feedTopicCards: withMissed(s.feedTopicCards, card, missed) }));
+};
+/** The list as a page of the stream has it, with what changed here since that page was asked for (`since`: `missedSeq` then). */
+const missedSince = (cards: TopicCards | null | undefined, since: number): TopicCards | null =>
+    [...missedHere.values()].reduce((all, m) => (m.seq > since ? withMissed(all, m.card, m.missed) : all), cards ?? null);
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
 const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
     const rated = ratedInFeed.get(id);
@@ -2774,6 +2784,7 @@ export const useStore = create<AppState>((set, get) => ({
             : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedTopicCards: null, feedReplacedKeys: [] });
         feedPractice = null;
         const before = heldNow();
+        const missedBefore = missedSeq;
         try {
             const res = await api.getFeed(undefined, 15, scope);
             const here = answeredHere(res.items, await before);
@@ -2791,7 +2802,7 @@ export const useStore = create<AppState>((set, get) => ({
                 feedLessonWrites: pulledLessonWrites(res.lessonWrites, sameScope ? get().feedLessonWrites : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedCourseNext: pulledLessonWrites(res.courseNext, sameScope ? get().feedCourseNext : {}, sameScope && retrySeq !== lessonRetrySeq),
                 feedReplacedKeys: [],
-                feedTopicCards: res.topicCards ?? null,
+                feedTopicCards: missedSince(res.topicCards, missedBefore),
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
@@ -2824,6 +2835,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
             const before = heldNow();
+            const missedBefore = missedSeq;
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
             const here = answeredHere(res.items, await before);
             // A page for the stream the learner has left is not a page of this
@@ -2851,7 +2863,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
-                    feedTopicCards: res.topicCards ?? null,
+                    feedTopicCards: missedSince(res.topicCards, missedBefore),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                 };
@@ -2890,6 +2902,7 @@ export const useStore = create<AppState>((set, get) => ({
             // nobody had scrolled to, and the next lesson went under them all.
             // Cards still come as the reader scrolls (`extendFeed`).
             const before = heldNow();
+            const missedBefore = missedSeq;
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice, { updates: true });
             const here = answeredHere(res.items, await before);
             if (seq !== feedSeq) return;
@@ -2915,7 +2928,7 @@ export const useStore = create<AppState>((set, get) => ({
                     feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
                     feedLessonWrites: writes,
                     feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
-                    feedTopicCards: res.topicCards ?? null,
+                    feedTopicCards: missedSince(res.topicCards, missedBefore),
                     feedExhausted: res.exhausted,
                     feedLoading: false,
                     // The page came after all: a failure said earlier is over.
@@ -3135,10 +3148,11 @@ export const useStore = create<AppState>((set, get) => ({
     feedCardRated: (key, name, rating) => {
         const card = get().feedCards.find(c => c.key === key);
         const isNew = card?.kind === 'flashcard' && card.isNew;
-        // The first Again of the day only: Undo must not take an earlier one off the list.
-        const missed = card?.kind === 'flashcard' && rating === 'again' && !get().feedTopicCards?.missed.includes(card.card.id) ? card.card : undefined;
-        const rated = { key, isNew, day: get().feedHeader?.date, missed };
-        if (missed) noteMissed(missed, true);
+        const again = card?.kind === 'flashcard' && rating === 'again' ? { id: card.card.id, node_id: card.card.node_id } : undefined;
+        // Not where the card was on the list before: Undo must not take an earlier Again off it.
+        const listed = !!again && !get().feedTopicCards?.missed.includes(again.id);
+        const rated = { key, isNew, day: get().feedHeader?.date, again, listed };
+        if (again && listed) noteMissed(again, true);
         ratedInFeed.set(name, rated);
         countFeedRating(1, rated);
     },
@@ -3149,7 +3163,11 @@ export const useStore = create<AppState>((set, get) => ({
         ratedInFeed.delete(name);
         get().dropRequeuedFeedCards(rated.key);
         countFeedRating(-1, rated);
-        if (rated.missed) noteMissed(rated.missed, false);
+        if (rated.again && rated.listed) {
+            // Another Again of the card that day keeps it there, and takes it off when it goes too.
+            const other = [...ratedInFeed.values()].find(r => r.again?.id === rated.again!.id && r.day === rated.day);
+            if (other) other.listed = true; else noteMissed(rated.again, false);
+        }
         get().unmarkFeedCardDone(rated.key);
     },
 
