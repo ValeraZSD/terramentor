@@ -862,8 +862,8 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.start, one.id);
     await until(() => asked().length === 2, 10_000);
     await tab.run(inPage.stop, one.id);
-    rest.open();
-    c.check('at the very end of it: it goes again', same([await ended(one), await left()], [{ why: 'AbortError' }, [[], {}, 0]]), [await of(one), await left()]);
+    c.check('at the very end of it: it goes again, whatever the computer is still busy with', same([await ended(one), await left()], [{ why: 'AbortError' }, [[], {}, 0]]), [await of(one), await left()]);
+    c.check('…and the computer is not asked any more', await until(() => { rest.open(); return asked()[1].left === true; }, 5_000), asked());
 
     g.rule = UP;
     const before = await tab.run(inPage.keep, one.id);
@@ -883,7 +883,6 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.start, one.id);
     await until(() => asked().length === 2, 10_000);
     await tab.run(inPage.stop, one.id);
-    rest.open();
     c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
 
     rest = later();
@@ -1335,7 +1334,7 @@ const onScreen = {
     says: (words) => document.body?.innerText.includes(words) ?? false,
     /** Press what can be pressed and says this. */
     press: (words, within = 'body') => {
-        const all = [...document.querySelectorAll(within)].flatMap((box) => [...box.querySelectorAll('button, a')]).filter((e) => e.offsetParent && !e.disabled);
+        const all = [...document.querySelectorAll(within)].flatMap((box) => [...box.querySelectorAll('button, a')]).filter((e) => e.offsetParent && !e.disabled && e.getAttribute('aria-disabled') !== 'true');
         const it = all.find((e) => e.innerText.trim() === words || e.getAttribute('aria-label') === words) ?? all.find((e) => e.innerText.includes(words));
         it?.scrollIntoView({ block: 'center' });
         it?.click();
@@ -1399,7 +1398,7 @@ const onCard = {
         button.focus();
         button.click();
         for (let i = 0; i < 50 && !document.querySelector('[role="menu"]'); i++) await new Promise((ok) => setTimeout(ok, 20));
-        return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].filter((e) => !!e.disabled === greyed).map((e) => e.innerText.trim());
+        return [...document.querySelectorAll('[role="menu"] [role="menuitem"]')].filter((e) => (e.getAttribute('aria-disabled') === 'true') === greyed).map((e) => e.innerText.trim());
     },
     /** Let an open menu go. */
     shut: async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); for (let i = 0; i < 50 && document.querySelector('[role="menu"]'); i++) await new Promise((ok) => setTimeout(ok, 20)); return !document.querySelector('[role="menu"]'); },
@@ -1411,12 +1410,18 @@ const onCard = {
         button?.click();
         return !!button;
     },
+    /** From now on: did it ever say that it is here? */
+    watch: (name) => {
+        globalThis.everHere = false;
+        const look = () => { if ([...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]')?.innerText === name)?.querySelector('[data-downloaded]')) globalThis.everHere = true; };
+        new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+    },
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
 };
 const MENU = '[role="menu"]';
 
 scenario('a course is downloaded from its card', async (c) => {
-    const one = bigCourse(), two = bigCourse(), done = bigCourse();
+    const one = bigCourse(), two = bigCourse(), three = bigCourse(), done = bigCourse();
     db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(done.id);
     // Of the first nothing is missing without the computer: its one topic has a lesson.
     insert('feed_items', { node_id: one.node, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
@@ -1490,7 +1495,8 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…and nothing else says it again', !(await p.tab.run(onCard.toasts)).includes('was not downloaded'), await p.tab.run(onCard.toasts));
     g.rule = UP;
     await p.tab.run(onCard.press, one.name, 'Try again');
-    c.check('…tried again: it is here', await sees(one, (x) => x.mark, 30_000), await card(one));
+    c.check('…tried again: the focus stays with the card', await sees(one, (x) => x.focus === 'Course options'), await card(one));
+    c.check('…and it is here', await sees(one, (x) => x.mark, 30_000), await card(one));
     await p.tab.run(() => { const put = IDBObjectStore.prototype.put; globalThis.room = () => { IDBObjectStore.prototype.put = put; }; IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); }; });
     await menu(two);
     await p.press('Download', MENU);
@@ -1503,6 +1509,34 @@ scenario('a course is downloaded from its card', async (c) => {
     await menu(two);
     await p.press('Download', MENU);
     c.check('downloaded, and a part of it still needs the computer: that is said', await sees(two, (x) => x.mark && x.row === null, 30_000) && await toast(`“${two.name}” is downloaded`), [await card(two), await p.tab.run(onCard.toasts)]);
+
+    // A third, as when room is made for it.
+    rest = later();
+    g.rule = HALF;
+    await menu(three);
+    await p.press('Download', MENU);
+    await sees(three, (x) => Number(x.percent) > 20);
+    await menu(one);
+    await p.press('Remove download', MENU);
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    c.check('one is removed while another is on its way: it is gone at once, and the other goes on', await sees(one, (x) => !x.mark && x.counts, 5_000) && Number((await card(three)).percent) > 20, [await card(one), await card(three)]);
+    await p.tab.run(onCard.press, three.name, 'Stop');
+    await sees(three, (x) => x.row === null);
+    rest.open();
+    // Stopped when all of it is here, and the computer is asked about it once more.
+    const again = later();
+    c.atEnd(() => again.open());
+    let copies = 0;
+    g.rule = (r) => (isCopy(r) && copies++ ? { hold: again } : 'pass');
+    await menu(three);
+    await p.press('Download', MENU);
+    await until(() => p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), 30_000);
+    await sleep(300);
+    await p.tab.run(onCard.watch, three.name);
+    await p.tab.run(onCard.press, three.name, 'Stop');
+    const off = await sees(three, (x) => x.row === null && x.counts && !x.mark && x.focus === 'Course options', 5_000);
+    c.check('stopped at the very end of it: it never says that it is here', off && copies === 2 && await p.tab.run(() => globalThis.everHere) === false && !await p.tab.run((name) => localStorage.getItem('terramentor.courses')?.includes(name), three.name), [await card(three), await p.tab.run(() => globalThis.everHere)]);
 
     // Away from the card.
     rest = later();
@@ -1783,10 +1817,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('on their way: each says how far it is, with one button', await sees((x) => /Downloading [0-9]+%/.test(row(x, z)?.says) && same(row(x, z).buttons, [`Stop: ${z.name}`]) && row(x, a)?.says.includes('Waiting its turn')), await page());
     c.check('…and nothing says that there are none', !(await page()).text.includes('Nothing downloaded yet'), await page());
     await p.tab.run(inSettings.press, a.name, 'Stop');
-    c.check('…stopped here: it is off the list', await sees((x) => x.rows.length === 1), await page());
+    c.check('…stopped here: it is off the list, and the focus is still on the page', await sees((x) => x.rows.length === 1 && x.focus), await page());
     await p.tab.run(inSettings.press, z.name, 'Stop');
-    const none = () => sees((x) => x.rows.length === 0 && x.text.includes('Nothing downloaded yet'));
-    c.check('…and the last one too: there are none', await none(), await page());
+    const none = (what = () => true) => sees((x) => x.rows.length === 0 && x.text.includes('Nothing downloaded yet') && what(x));
+    c.check('…and the last one too: there are none', await none((x) => x.focus), await page());
     rest.open();
     // Its failure is forgotten with the card that said it.
     g.rule = (r) => (isCopy(r) ? 'cut' : 'pass');
@@ -1808,8 +1842,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     await sleep(300);
     const twice = await page();
     c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
+    await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     asked.open();
     c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('0 of 1 topic has a lesson here.') && same(row(x, z).buttons, [`Remove ${z.name}`]), 30_000), await page());
+    c.check('…its Stop had the focus, which is still on the page', (await page()).focus, await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200)));
     c.check('…and with one there is no sum', !(await page()).text.includes('1 course'), await page());
 
     // One that fails while it is looked at.

@@ -432,11 +432,11 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             // An answer that the computer took while the copy was on its way is not in it,
             // and was not kept for a course that was not here yet. So: is this still it?
             try {
-                course = await fetchCourse(id, course);
+                course = await fetchCourse(id, course, { signal });
             } catch {
-                if (!await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
+                if (!signal?.aborted && !await change(s => s('courses').put({ ...course, at: 0 }), course.uuid)) throw new TakenOff();
             }
-            // Stopped while the last of it was being written down.
+            // Stopped with all of it here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
             // Asks the browser not to clear this site when the device runs short. It may say no.

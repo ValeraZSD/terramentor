@@ -60,6 +60,8 @@ export async function gateway(appPort, own = () => false, alias = null) {
             const seen = { method: req.method, path, id: name?.id ?? null, name, zone: req.headers['x-time-zone'], reached: false };
             let how = g.rule(seen);
             g.log.push(seen);
+            // The page hung up before it had all of the reply.
+            res.on('close', () => { if (!res.writableFinished) seen.left = true; });
             if (how?.hold) { await how.hold; how = 'pass'; }
             if (how === 'cut') return req.socket.destroy();
             if (how?.status) {
@@ -82,8 +84,6 @@ export async function gateway(appPort, own = () => false, alias = null) {
                     if (how === 'wordless') delete headers['x-answer-outcome'];
                     res.writeHead(reply.statusCode, headers);
                     if (how?.piece) {
-                        // The page hung up before it had all of it.
-                        res.on('close', () => { seen.left = !res.writableFinished; });
                         for (let i = 0; i < how.of && !res.destroyed; i++) {
                             await how.piece(i);
                             res.write(body.subarray(Math.round(body.length * i / how.of), Math.round(body.length * (i + 1) / how.of)));

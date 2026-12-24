@@ -1,8 +1,9 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, Loader2, RotateCcw, Square, Trash2 } from 'lucide-react';
 import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
 import { canKeep, type HeldCourse } from '../../offline/courses';
 import { stopDownload, useDownload, useHeld, useUnderway } from '../../offline/downloads';
@@ -17,9 +18,11 @@ import { SettingNote } from '../ui/SettingRow';
 
 type Named = { id: number; name: string };
 
-function Row({ name, button, children, more }: { name: string; button: ReactNode; children: ReactNode; more?: string }) {
+/** `page`: where the focus goes when the row goes with it. */
+function Row({ name, button, children, more, page }: { name: string; button: ReactNode; children: ReactNode; more?: string; page: RefObject<HTMLElement | null> }) {
+    const ref = useFocusGoesTo<HTMLLIElement>(page);
     return (
-        <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
+        <li ref={ref} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
             <div className={ACTION_LINE_TEXT}>
                 <p className="break-words font-medium text-strong"><bdi>{name}</bdi></p>
                 {children}
@@ -31,7 +34,7 @@ function Row({ name, button, children, more }: { name: string; button: ReactNode
 }
 
 /** On its way, or not arrived: what its card says of it. */
-function UnderwayRow({ course }: { course: Named }) {
+function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElement | null> }) {
     const { t } = useTranslation();
     const going = useDownload(course.id);
     const down = useServerDown();
@@ -39,7 +42,7 @@ function UnderwayRow({ course }: { course: Named }) {
     if (going.is === 'failed') {
         const way = wayOut(going.why, course);
         return (
-            <Row name={course.name} button={way && (
+            <Row name={course.name} page={page} button={way && (
                 <Button disabled={down} aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
             )}>
                 <p role="alert" className="text-sm text-warning">{WHY[going.why]()}</p>
@@ -48,7 +51,7 @@ function UnderwayRow({ course }: { course: Named }) {
     }
     const Icon = going.is === 'running' ? Loader2 : Download;
     return (
-        <Row name={course.name} button={
+        <Row name={course.name} page={page} button={
             <Button aria-label={t("Stop: {{name}}", { name: course.name })} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
         }>
             <p className="flex items-center gap-1.5 text-sm tabular-nums text-accent-fg">
@@ -110,12 +113,13 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                             <Row
                                 key={r.id}
                                 name={r.name}
+                                page={section}
                                 more={limitsOf(r.here).join(' ')}
                                 button={<Button aria-label={t("Remove {{name}}", { name: r.name })} icon={<Trash2 className="w-4 h-4" aria-hidden="true" />} onClick={() => void remove(r.here!)}>{t("Remove")}</Button>}
                             >
                                 <p className="text-sm tabular-nums text-muted">{sizeOf([r.here])}</p>
                             </Row>
-                        ) : <UnderwayRow key={r.id} course={r} />))}
+                        ) : <UnderwayRow key={r.id} course={r} page={section} />))}
                     </ul>
                 ) : (
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">

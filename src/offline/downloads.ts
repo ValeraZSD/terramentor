@@ -73,28 +73,29 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
         });
         if (!mine()) return null;
         running.delete(id);
-        say(id, undefined);
         return { course };
     } catch (e) {
         if (!mine()) return null;
         const why = e instanceof NotKeptError ? e.reason : 'lost';
         if (why === 'lost') console.error('[courses] a download failed:', e);
         running.delete(id);
-        say(id, isWatched(id) ? { is: 'failed', why } : undefined);
+        if (isWatched(id)) say(id, { is: 'failed', why });
         return { why };
     } finally {
+        // Over, unless it was stopped and is asked for again already.
+        if (!running.has(id) && now.get(id)?.is !== 'failed') say(id, undefined);
         atWork--;
         release();
     }
 }
 
-/** At once for whoever looks, whatever it is still busy with. */
+/** At once for whoever looks, whatever it is still busy with. With all of it here it is on its way for the moment it takes to go again: nobody is to read that it is here. */
 export function stopDownload(id: number): void {
     const by = running.get(id);
     if (!by) return;
     running.delete(id);
     by.abort();
-    say(id, undefined);
+    if (!heldCourses().some(c => c.id === id)) say(id, undefined);
 }
 
 export function useDownload(id: number): Download | undefined {

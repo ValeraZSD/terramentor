@@ -2,7 +2,7 @@
 // that says how the download goes, and the word on a course that is here.
 // Both cards draw it from this one hook, an active course's (ProjectCard) and
 // a finished one's (RecordCard).
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { CircleAlert, CircleArrowDown, CircleMinus, Download, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
@@ -10,6 +10,7 @@ import { useStore } from '../../store';
 import { removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
+import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
 import { announce } from '../../utils/a11y';
 import { sizeLabel } from '../../utils/attachments';
@@ -96,14 +97,12 @@ export async function removeDownload({ uuid, name }: Pick<HeldCourse, 'uuid' | '
     }
 }
 
-/** Gone with the download: the focus it had goes to the card's menu, not to the page's start. */
-function StopButton({ course, menuRef }: { course: Course; menuRef: RefObject<HTMLButtonElement | null> }) {
+/** Both buttons of a download go with what they are about, and the focus to the card's menu. */
+interface Ends { course: Course; menuRef: RefObject<HTMLButtonElement | null> }
+
+function StopButton({ course, menuRef }: Ends) {
     const { t } = useTranslation();
-    const ref = useRef<HTMLButtonElement>(null);
-    useLayoutEffect(() => {
-        const button = ref.current;
-        return () => { if (button && button === document.activeElement) menuRef.current?.focus(); };
-    }, [menuRef]);
+    const ref = useFocusGoesTo<HTMLButtonElement>(menuRef);
     return (
         // As high as the line it is in: the card does not grow by it.
         <IconButton
@@ -114,6 +113,24 @@ function StopButton({ course, menuRef }: { course: Course; menuRef: RefObject<HT
             icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />}
             onClick={e => { e.stopPropagation(); stopDownload(course.id); }}
         />
+    );
+}
+
+function WayOut({ course, menuRef, way }: Ends & { way: NonNullable<ReturnType<typeof wayOut>> }) {
+    const ref = useFocusGoesTo<HTMLButtonElement>(menuRef);
+    const down = useServerDown();
+    return (
+        <Button
+            ref={ref}
+            variant="subtle"
+            size="sm"
+            disabled={down}
+            title={`${way.label}: ${course.name}`}
+            icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
+            onClick={e => { e.stopPropagation(); way.run(); }}
+        >
+            {way.label}
+        </Button>
     );
 }
 
@@ -163,18 +180,7 @@ export function useCourseDownload(course: Course, { menuRef, close, bar = false 
             <span role="alert" className="flex items-start gap-1.5 min-w-0 text-warning">
                 <CircleAlert className="w-3.5 h-3.5 mt-[0.2em] shrink-0" aria-hidden="true" /> <span className="min-w-0">{WHY[going.why]()}</span>
             </span>
-            {way && (
-                <Button
-                    variant="subtle"
-                    size="sm"
-                    disabled={down}
-                    title={`${way.label}: ${course.name}`}
-                    icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
-                    onClick={e => { e.stopPropagation(); way.run(); }}
-                >
-                    {way.label}
-                </Button>
-            )}
+            {way && <WayOut course={course} menuRef={menuRef} way={way} />}
         </span>
     );
     return { item, row, percent: null, mark };
