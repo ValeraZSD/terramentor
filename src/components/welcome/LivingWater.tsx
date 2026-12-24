@@ -33,12 +33,14 @@ export default function LivingWater({ paused }: { paused: boolean }) {
         // Where the water's own clock stands; it does not run while nothing is drawn.
         let t = 20, gone = 60, from = boxOf(button);
 
+        const drop = () => { water?.dispose(); water?.canvas.remove(); water = null; };
         const over = () => {
             const { x, y, w, h } = boxOf(button);
             return { x: x - MARGIN, y: y - MARGIN, w: w + 2 * MARGIN, h: h + 2 * MARGIN };
         };
         const draw = () => {
-            if (!water?.ready()) return;
+            // a graphics card that was reset: a plain button, until it is asked again
+            if (!water?.ready()) { drop(); return; }
             const box = boxOf(button), look = `${pageDark()}|${pageAccent()}`;
             if (look !== painted) { painted = look; water.colours(pageAccent(), pageDark()); }
             water.place(over(), scale);
@@ -61,8 +63,8 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             if (!frame && !motionReduced()) { last = performance.now(); frame = requestAnimationFrame(tick); }
         };
         wake.current = go;
-        const drop = () => { water?.dispose(); water = null; };
         const put = (w: Water) => {
+            drop();
             water = w;
             w.canvas.style.cssText = `position:absolute;left:-${MARGIN}px;top:-${MARGIN}px;width:calc(100% + ${2 * MARGIN}px);height:calc(100% + ${2 * MARGIN}px);max-width:none`;
             at.append(w.canvas);
@@ -71,10 +73,12 @@ export default function LivingWater({ paused }: { paused: boolean }) {
 
         /** Can a course be started? Asked when the page opens and when the learner comes back to it. */
         const ask = async () => {
-            if (asked) return;
+            if (asked || coming) return;
             asked = true;
+            await fetchWater().finally(() => { asked = false; });
+        };
+        const fetchWater = async () => {
             const able = await api.getAIStatus().then(canStartCourse, () => false);
-            asked = false;
             if (!live) return;
             if (!able) { drop(); return; }
             if (water || window.matchMedia('(forced-colors: active)').matches) return;
@@ -83,29 +87,30 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             const made = scene.Water.in(document.createElement('canvas'), { page: { w: window.innerWidth, h: window.innerHeight }, dark: pageDark(), accent: pageAccent() });
             if (!made) return;
             scale = Math.min(window.devicePixelRatio || 1, 2);
-            let tries = 0;
-            const look = () => {
-                if (!live || water) made.dispose();
-                else if (made.ready()) {
-                    // too slow a graphics card: a plain button
-                    made.place(over(), scale);
-                    if (made.cost({ t, gone, said: -1, from, home: boxOf(button) }) > FRAME_MS) made.dispose();
-                    else put(made);
-                }
-                else if (++tries < 100) setTimeout(look, 100);
-                else made.dispose();
-            };
-            look();
+            for (let tries = 0; live && !made.ready() && tries < 100; tries++) await new Promise((r) => setTimeout(r, 100));
+            if (!live || !made.ready()) { made.dispose(); return; }
+            made.place(over(), scale);
+            // too slow a graphics card: a plain button
+            if (made.cost({ t, gone, said: -1, from, home: boxOf(button) }) > FRAME_MS) made.dispose();
+            else {
+                put(made);
+                // the button is on view already
+                if (!motionReduced()) made.canvas.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: 'ease-out' });
+            }
         };
+        let coming = false;
         const home = entryHome({
             button,
             take: (arrived: Arrived | null) => {
-                if (!arrived) return;
+                coming = false;
+                // skipped, or left before the server answered: asked for itself
+                if (!arrived) { void ask(); return; }
                 ({ t, gone, from, scale } = arrived);
                 put(arrived.water);
             },
         });
-        if (!home.coming) void ask();
+        coming = home.coming;
+        void ask();
 
         const back = () => { if (document.visibilityState === 'visible') { go(); void ask(); } };
         document.addEventListener('visibilitychange', back);

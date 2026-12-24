@@ -23,7 +23,7 @@ import { canStartCourse } from '../../utils/aiStatus';
 import { motionReduced } from '../../utils/accessibility';
 import { isRtl } from '../../utils/direction';
 import { openedCourseLink } from '../../utils/openedCourseLink';
-import { coverScreen, readsOpenSince } from '../../utils/screenSwap';
+import { readsOpenSince } from '../../utils/screenSwap';
 import { ease } from './water/ease';
 import type { Box, Moment, Water } from './water/scene';
 
@@ -57,6 +57,9 @@ export function boxOf(el: Element): Box {
 
 // --- made ready before the press ----------------------------------------------
 
+/** The system or the learner asks for a page without moving pictures. */
+const stillOnly = () => motionReduced() || window.matchMedia('(forced-colors: active)').matches;
+
 interface Made { water: Water; scene: Scene; scale: number; able: boolean; key: string; page: { w: number; h: number } }
 let made: Made | null = null;
 let making = 0;
@@ -68,7 +71,7 @@ export async function prepareEntryWater(load: () => Promise<Scene> = () => impor
     const page = { w: window.innerWidth, h: window.innerHeight }, key = [text, page.w, page.h].join('|');
     if (made?.key === key) return;
     putEntryWaterAway();
-    if (motionReduced() || window.matchMedia('(forced-colors: active)').matches) return;
+    if (stillOnly()) return;
     const mine = making;
     const scene = await load().catch(() => null);
     if (!scene || mine !== making) return;
@@ -80,9 +83,15 @@ export async function prepareEntryWater(load: () => Promise<Scene> = () => impor
     const next: Made = { water, scene, scale: 1, able: false, key, page };
     made = next;
     const later = (then: () => void) => (window.requestIdleCallback ? window.requestIdleCallback(then, { timeout: 500 }) : setTimeout(then, 100));
+    let tries = 0;
     const look = () => {
         if (made !== next) return;
-        if (!water.ready()) { setTimeout(() => later(look), 60); return; }
+        if (!water.ready()) {
+            // a shader this graphics card never gets ready
+            if (++tries > 200) { putEntryWaterAway(); return; }
+            setTimeout(() => later(look), 60);
+            return;
+        }
         // Measured on the picture it will draw, waited for: a graphics card too
         // slow for the whole page draws fewer pixels, or there is no water.
         const full = Math.min(window.devicePixelRatio || 1, MOST_SCALE, Math.sqrt(MOST_PIXELS / (page.w * page.h)));
@@ -113,24 +122,26 @@ export interface Arrived { water: Water; scale: number; from: Box; t: number; go
 interface Home { button: HTMLElement; take: (arrived: Arrived | null) => void }
 
 let film: { home(home: Home | null): void } | null = null;
-/** The page after the welcome puts the focus on its button, film or no film. */
-let focusNext = false;
+/** The page after the welcome puts the focus on its button, film or no film. Not
+ *  a page opened later: a library that has courses shows no such button. */
+const FOCUS_MS = 8000;
+let focusUntil = 0;
 
 /** The New course button of an empty library is on the page. While the water is
  *  on its way there it stays unseen, and `take` is called at the end: with the
  *  water, or with null when there was none. False: nothing is on its way. */
 export function entryHome(home: Home): { coming: boolean; gone: () => void } {
-    if (focusNext) { focusNext = false; home.button.focus({ preventScroll: true }); }
+    if (performance.now() < focusUntil) { focusUntil = 0; home.button.focus({ preventScroll: true }); }
     film?.home(home);
     return { coming: film !== null, gone: () => film?.home(null) };
 }
 
 /** Leave the welcome by `button`; `open` shows the Courses page. */
 export function enterThroughWater(button: HTMLElement | null, open: () => void): void {
-    focusNext = true;
+    focusUntil = performance.now() + FOCUS_MS;
     const ready = made;
     // Made for a window of another width: the line was set for that one.
-    if (film || !button || !ready?.able || ready.page.w !== window.innerWidth || !ready.water.ready() || motionReduced() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
+    if (film || !button || !ready?.able || ready.page.w !== window.innerWidth || !ready.water.ready() || stillOnly() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
         putEntryWaterAway();
         open();
         return;
@@ -151,6 +162,15 @@ function labelOf(button: HTMLElement): HTMLElement {
 /** Only the words and the icon of a button, over the water. */
 function lay(label: HTMLElement, box: Box, opacity: number): void {
     label.style.cssText = `position:absolute;margin:0;visibility:visible;pointer-events:none;background:none;border-color:transparent;box-shadow:none;outline:none;transition:none;left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px;opacity:${opacity}`;
+}
+
+/** The rest of a tap that ended the film: its click belongs to the water, not
+ *  to whatever stands at that place on the page under it. */
+function keepClick(): void {
+    const keep = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+    const lifted = () => { setTimeout(() => window.removeEventListener('click', keep, true), 50); };
+    window.addEventListener('click', keep, true);
+    for (const last of ['pointerup', 'pointercancel']) window.addEventListener(last, lifted, { capture: true, once: true });
 }
 
 function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement, open: () => void): void {
@@ -181,9 +201,6 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
     const show = () => {
         if (opened) return;
         opened = true;
-        // The water covers the page: the next one is drawn at once behind it,
-        // not held back behind a picture of this one.
-        coverScreen(true);
         open();
     };
     const end = () => {
@@ -194,7 +211,6 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         window.removeEventListener('resize', resized);
         over.removeEventListener('wheel', still);
         show();
-        coverScreen(false);
         film = null;
         const t = now(), to = home;
         to?.button.removeEventListener('click', end, true);
@@ -246,7 +262,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
             // a page that stays without the button has courses already
             const whole = read && (home !== null || t >= TIMES.enter + NO_BUTTON_S);
             if (saidAt >= 0) { if (t >= saidAt + TIMES.read) goneAt = t; }
-            else if (answer === true && home && (read || late)) saidAt = t;
+            else if (answer === true && home && read) saidAt = t;
             else if (late || (answer !== null && whole)) { goneAt = t; if (home) home.button.style.opacity = ''; }
         }
         const gone = goneAt < 0 ? -1 : t - goneAt, into = saidAt >= 0 && home ? boxOf(home.button) : null;
@@ -268,6 +284,6 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
     window.addEventListener('keydown', key, true);
     window.addEventListener('resize', resized);
     over.addEventListener('wheel', still, { passive: false });
-    over.addEventListener('pointerdown', (e) => { e.preventDefault(); end(); });
+    over.addEventListener('pointerdown', (e) => { e.preventDefault(); end(); keepClick(); });
     draw();
 }

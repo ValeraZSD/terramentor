@@ -2527,8 +2527,8 @@ export interface AIStatus {
     chatReady?: boolean;
     /** The same for writing a course (the `courses` job). */
     coursesReady?: boolean;
-    /** False when a course started now would be refused although there is a
-     *  model for it: an extension holds every model back for now. */
+    /** False when a course started now would be refused: no model for it, or an
+     *  extension holds every model back for now (a spent allowance). */
     coursesNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */

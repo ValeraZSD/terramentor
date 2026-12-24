@@ -582,7 +582,7 @@ export default function ProjectsGrid() {
                                 {t("Create your first course to get started")}
                             </p>
                             <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                                <LivingWater paused={showCreate} />
+                                <LivingWater paused={showCreate || linkPage !== null} />
                                 {t("New course")}
                             </Button>
                         </div>
