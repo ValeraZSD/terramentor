@@ -13,6 +13,8 @@ export interface PictureSearch {
     words: string;
     state: 'idle' | 'looking' | 'done' | 'failed';
     problem?: string;
+    /** The pictures chosen in the searches before this one: a new search does not let them go. */
+    kept: FoundPicture[];
     pictures: FoundPicture[];
     /** The chosen ones' ids, in the order they were chosen. */
     picked: string[];
@@ -78,10 +80,16 @@ export default function FindPictures({ nodeId, search, onSearch }: {
         asked.current = mine;
         counting.current?.stop.abort();
         counting.current = null;
-        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [], labels: {}, asked: undefined, lost: false }));
+        const kept = [...search.kept, ...search.pictures].filter(p => search.picked.includes(p.id));
+        onSearch(was => ({
+            ...was, state: 'looking', problem: undefined, kept, pictures: [], asked: undefined, lost: false,
+            labels: Object.fromEntries(kept.flatMap(p => (p.id in was.labels ? [[p.id, was.labels[p.id]]] : []))),
+        }));
+        // The count that was stopped may have been of one of these.
+        kept.forEach(p => count(p.id));
         try {
             const { pictures, ...how } = await api.findPictures(nodeId, words, mine.signal);
-            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures, asked: how }));
+            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures: pictures.filter(p => !was.kept.some(k => k.credit.sourceUrl === p.credit.sourceUrl)), asked: how }));
         } catch (err) {
             if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'failed', problem: failureText(err, '') || t("Could not reach the picture archive.") }));
         }
@@ -118,6 +126,12 @@ export default function FindPictures({ nodeId, search, onSearch }: {
                     )}
                 </Field>
             </form>
+            {search.kept.length > 0 && (
+                <>
+                    <p className="text-body text-secondary">{t("Chosen before this search")}</p>
+                    {list(search.kept, t("Chosen before this search"))}
+                </>
+            )}
             {looking && (
                 <p role="status" className="flex min-h-40 items-center justify-center gap-2 text-body text-secondary">
                     <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />{t("Looking for pictures…")}
@@ -202,6 +216,7 @@ function Tile({ picture, labels, chosen, onPress, onSettled }: {
             <div id={creditId}>
                 {/* Its line is there from the start, so the pictures below do not move when the count comes. */}
                 <p className="min-h-[1lh] text-help font-medium text-secondary">{labels === undefined ? null : labels ? t("{{count}} labels", { count: labels }) : t("No labels")}</p>
+                {picture.used && <p className="text-help font-medium text-secondary">{t("Already in this topic")}</p>}
                 <p dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
             </div>
         </li>

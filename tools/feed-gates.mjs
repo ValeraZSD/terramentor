@@ -751,7 +751,7 @@ console.log('\n--- the grader can say "unsure" ---');
         okc('a deck past today\'s new cards is "done for today", not "all caught up"',
             r.message === "That's today's cards done — more come back tomorrow.", r.message);
         const inTopic = composeFeed({ nodeId: stage });
-        okc('…and its topic says how many cards wait for another day', inTopic.items.length === 0 && JSON.stringify(inTopic.topicCards) === JSON.stringify({ nodeIds: [stage], total: 50, waiting: 30 }), JSON.stringify(inTopic.topicCards));
+        okc('…and its topic says how many cards wait for another day', inTopic.items.length === 0 && JSON.stringify(inTopic.topicCards) === JSON.stringify({ nodeIds: [stage], total: 50, waiting: 30, missed: [] }), JSON.stringify(inTopic.topicCards));
         const parked = Number(ins.run(stage, 'reported').lastInsertRowid);
         db.prepare(`UPDATE flashcards SET next_review = '9999-12-31T00:00:00.000Z' WHERE id = ?`).run(parked);
         okc('…a reported card is not among them', composeFeed({ nodeId: stage }).topicCards.total === 50);
@@ -760,7 +760,20 @@ console.log('\n--- the grader can say "unsure" ---');
         const served = some.items.filter(i => i.kind === 'flashcard').length;
         okc('…nor one that is on the page', served > 0 && some.topicCards.waiting === 30 - served, JSON.stringify([served, some.topicCards.waiting]));
         okc('…or that a page before it held', composeFeed({ nodeId: stage, excludeKeys: new Set(some.items.map(i => i.key)) }).topicCards.waiting === 30 - served);
-        okc('a course\'s own stream carries no such count', composeFeed({ projectId: deck }).topicCards === null);
+        const course = composeFeed({ projectId: deck, excludeKeys: new Set(some.items.map(i => i.key)) }).topicCards;
+        okc('at its end the course\'s stream names the topic whose cards wait', course?.title === 'Stage 1' && course.nodeIds[0] === stage && course.waiting === 30 - served, JSON.stringify(course));
+        const early = composeFeed({ projectId: deck, limit: 1 });
+        okc('…and says nothing of it while the stream still has cards', early.exhausted === false && early.topicCards === null, JSON.stringify([early.exhausted, early.topicCards]));
+        // Missed: answered Again today, whatever came after; not yesterday's.
+        const [m1, m2, m3] = db.prepare(`SELECT id FROM flashcards WHERE node_id = ? AND review_count = 1 ORDER BY id LIMIT 3`).all(stage).map(c => c.id);
+        const log = (id, rating, at, source = 'app') => db.prepare(`INSERT INTO review_log (card_id, reviewed_at, rating, state_before, source) VALUES (?, ?, ?, 2, ?)`).run(id, at, rating, source);
+        log(m1, 1, now); log(m1, 3, now);
+        log(m2, 1, new Date(Date.now() - 3 * 86_400_000).toISOString());
+        log(m3, 1, now, 'anki');
+        okc('…a topic lists the cards answered Again today, and only those', JSON.stringify(composeFeed({ nodeId: stage }).topicCards.missed) === JSON.stringify([m1]), JSON.stringify(composeFeed({ nodeId: stage }).topicCards.missed));
+        db.prepare(`UPDATE nodes SET status = 'skipped' WHERE id = ?`).run(stage);
+        okc('…a skipped topic\'s cards are not offered', composeFeed({ projectId: deck }).topicCards === null);
+        db.prepare(`UPDATE nodes SET status = NULL WHERE id = ?`).run(stage);
         db.prepare(`UPDATE projects SET status = 'archived' WHERE id = ?`).run(deck);
     }
     db.prepare('DELETE FROM settings WHERE key = ?').run('ai_model');

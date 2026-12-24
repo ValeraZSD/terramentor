@@ -14,9 +14,10 @@ const owed = (c: Flashcard) => !c.next_review || Date.parse(c.next_review) <= Da
 /**
  * The run behind a topic's own page: its waiting cards, or all of them when
  * none wait. The day's limits spread cards over days, which is right for most
- * of them and wrong before an exam, so the page offers to go on now.
+ * of them and wrong before an exam, so the page offers to go on now. `missed`
+ * runs the ones answered Again today, which the stream itself never lists.
  */
-export function useTopicCardsRun(cards: TopicCards | null): { label: string; open: () => Promise<void>; busy: boolean; run: ReactNode } | null {
+export function useTopicCardsRun(cards: TopicCards | null): { label: string; open: () => Promise<void>; missed: (() => Promise<void>) | null; busy: boolean; run: ReactNode } | null {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const loadFeed = useStore(s => s.loadFeed);
@@ -24,12 +25,11 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
     const [busy, setBusy] = useState(false);
     if (!cards || (!cards.total && !run)) return null;
 
-    const open = async () => {
+    const start = async (pick: (all: Flashcard[]) => Flashcard[]) => {
         setBusy(true);
         try {
             const all = (await Promise.all(cards.nodeIds.map(api.getFlashcards))).flat().filter(c => !isReportedCard(c));
-            const waiting = all.filter(owed);
-            const list = cards.waiting && waiting.length ? waiting : all;
+            const list = pick(all);
             if (list.length) setRun(list);
         } catch (e: any) {
             if (!(await lostWithServer(e))) addToast('error', t("Couldn't load these cards"), e?.message);
@@ -44,7 +44,8 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
     };
     return {
         label: cards.waiting ? t("Study them now") : t("Practise all"),
-        open,
+        open: () => start(all => { const waiting = all.filter(owed); return cards.waiting && waiting.length ? waiting : all; }),
+        missed: cards.missed.length ? () => start(all => all.filter(c => cards.missed.includes(c.id))) : null,
         busy,
         run: run && <PictureRun onClose={close}><FlashcardView flashcards={run} onClose={close} onDelete={() => {}} /></PictureRun>,
     };

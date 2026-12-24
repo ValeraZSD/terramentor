@@ -4,7 +4,7 @@
 // A picture is named by any one of its cards: the page always has a card, and
 // a set's own id is no concern of its own.
 import multer from 'multer';
-import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
+import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, picturesUsedIn, readCoverSet, updateCoverSet } from '../coverCards.js';
 import { findLabels } from '../labelFinder.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { checkedCredit, findPictures, foundFile, foundLabels } from '../pictureSources.js';
@@ -76,7 +76,9 @@ app.post('/api/covered-pictures/find', async (req, res) => {
     try {
         const node = Number(req.body?.nodeId);
         const at = Number.isSafeInteger(node) ? topicStmt().get(node) : null;
-        res.json(await findPictures(req.body?.words, { language: getProjectLanguage(at?.project_id)?.code ?? 'en', nodeId: at ? node : null, about: [at?.course, at?.section], signal: gone.signal }));
+        const { pictures, ...how } = await findPictures(req.body?.words, { language: getProjectLanguage(at?.project_id)?.code ?? 'en', nodeId: at ? node : null, about: [at?.course, at?.section], signal: gone.signal });
+        const used = at ? picturesUsedIn(node) : new Set();
+        res.json({ pictures: pictures.map(p => ({ ...p, used: used.has(p.credit.sourceUrl) })), ...how });
     } catch (err) { if (!gone.signal.aborted) sendError(res, err); }
 });
 

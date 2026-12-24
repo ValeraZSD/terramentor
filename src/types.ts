@@ -2086,7 +2086,7 @@ export interface FeedResponse {
     lessonWrites?: Record<number, LessonWrite>;
     /** On the home and course streams: what comes next at each course's `reviews` marker, on this page or held. */
     courseNext?: Record<number, CourseNext>;
-    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. */
+    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. At the end of a course's stream: the same for its first topic with cards waiting. */
     topicCards?: TopicCards | null;
 }
 
@@ -2097,6 +2097,10 @@ export interface TopicCards {
     total: number;
     /** New or due now, and not on the page. */
     waiting: number;
+    /** The cards answered Again today. */
+    missed: number[];
+    /** On a course's stream: the topic's name. */
+    title?: string;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */

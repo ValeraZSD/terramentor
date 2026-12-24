@@ -1308,6 +1308,8 @@ interface AppState {
      */
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
     /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
+    /** A card of the topic on the page answered Again (`missed`), or that answer taken back: the page's end offers these once more. */
+    feedCardMissed: (card: { id: number; node_id: number }, missed: boolean) => void;
     dropRequeuedFeedCards: (key: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
@@ -3121,6 +3123,12 @@ export const useStore = create<AppState>((set, get) => ({
         });
     },
 
+    feedCardMissed: ({ id, node_id }, missed) => set(s => {
+        const cards = s.feedTopicCards;
+        if (!cards?.nodeIds.includes(node_id)) return {};
+        const others = cards.missed.filter(x => x !== id);
+        return { feedTopicCards: { ...cards, missed: missed ? [...others, id] : others } };
+    }),
     dropRequeuedFeedCards: (key) => {
         // Only copies of THIS rating: a copy's own requeue key starts with it
         // too, and is dropped with it. A copy already rated cannot be here:

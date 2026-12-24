@@ -70,7 +70,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     /** The rating write that failed, resent as-is if the same rating is pressed again (`retryOrNew`). */
     const unsent = useRef<UnsentRating | null>(null);
     /** The card's schedule before the rating that landed: what Undo writes back. */
-    const beforeRating = useRef<{ snapshot: Record<string, unknown>; isNew: boolean } | null>(null);
+    const beforeRating = useRef<{ snapshot: Record<string, unknown>; isNew: boolean; missed: boolean } | null>(null);
     const [undoing, setUndoing] = useState(false);
     const [refocus, setRefocus] = useState(false);
     /** A rating or an Undo on its way: a second press before the first re-renders sends nothing. */
@@ -131,7 +131,10 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             const { update, snapshot } = retryOrNew(unsent, fc, rating, retention);
             const saved = await api.updateFlashcard(fc.id, update);
             unsent.current = null;
-            beforeRating.current = { snapshot, isNew: !!card.isNew };
+            const { feedTopicCards, feedCardMissed } = useStore.getState();
+            const missed = rating === 'again' && !feedTopicCards?.missed.includes(fc.id);
+            if (missed) feedCardMissed(fc, true);
+            beforeRating.current = { snapshot, isNew: !!card.isNew, missed };
             setRatedWith(rating);
             // A rating that leaves the card on a (re)learning ladder schedules it
             // minutes away, so it belongs later in THIS scroll rather than in
@@ -177,6 +180,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             beforeRating.current = null;
             setEdited({ ...fc, ...restored });
             useStore.getState().dropRequeuedFeedCards(card.key);
+            if (before.missed) useStore.getState().feedCardMissed(fc, false);
             const header = useStore.getState().feedHeader;
             if (header) {
                 const s = header.stats;

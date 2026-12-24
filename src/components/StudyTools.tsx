@@ -209,7 +209,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         // on screen may be stale, so offer the retry rather than leave it.
         setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
-    const noteWrite = (kind: ListKind) => { writes.current[kind]++; };
+    const noteWrite = (kind: ListKind) => {
+        writes.current[kind]++;
+        // The dashboard can stand beside this panel, with its own count of the course's cards.
+        const s = useStore.getState();
+        if (s.currentProjectId != null && s.dashboardData) void s.loadDashboard(s.currentProjectId);
+    };
 
     // The first read shows a spinner; a refresh keeps the lists on screen.
     const loadData = async (only?: ListKind) => {
@@ -656,7 +661,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                         used to find a card. */}
                                     <div className="min-w-0 flex-1 overflow-hidden">
                                         {picture ? (
-                                            <button type="button" title={t("Edit")} onClick={() => setEditingFlashcard(card)} className={cx('block w-full rounded-lg text-start', FOCUS_RING)}>
+                                            <button type="button" data-row title={t("Edit")} onClick={() => setEditingFlashcard(card)} className={cx('block w-full rounded-lg text-start', FOCUS_RING)}>
                                                 <PictureRowText cards={picture} />
                                             </button>
                                         ) : <CardRowText card={card} />}

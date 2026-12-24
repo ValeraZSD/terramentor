@@ -15,7 +15,7 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { Button, IconButton } from '../ui/Button';
 import { DialogFooter, FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
-import { Field, TextArea, TextInput } from '../ui/Field';
+import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
@@ -59,7 +59,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [set, setSet] = useState<CoverSet | null>(null);
     const [loadError, setLoadError] = useState<unknown>(null);
     const [picture, setPicture] = useState<NewPicture | null>(null);
-    const [search, setSearch] = useState<PictureSearch>(() => ({ words: topicTitle, state: 'idle', pictures: [], picked: [], labels: {} }));
+    const [search, setSearch] = useState<PictureSearch>(() => ({ words: topicTitle, state: 'idle', kept: [], pictures: [], picked: [], labels: {} }));
     /** The found pictures to cover, and the one on screen. */
     const [queue, setQueue] = useState<FoundPicture[]>([]);
     const [at, setAt] = useState(0);
@@ -79,7 +79,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const [declined, setDeclined] = useState<ReadonlySet<FoundLabel>>(new Set());
     const [busy, setBusy] = useState(false);
     const [saveError, setSaveError] = useState<{ text: string; stale: boolean } | null>(null);
-    const fields = useRef(new Map<number, HTMLInputElement>());
+    const fields = useRef(new Map<number, HTMLTextAreaElement>());
     /** The part whose name field takes focus once its row is drawn. */
     const [typeIn, setTypeIn] = useState<number | null>(null);
 
@@ -176,7 +176,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     /** The next found picture, or the end after the last. */
     const goOn = () => {
         // Its cards are made or not wanted: going back to the search does not offer it again.
-        if (found) setSearch(was => ({ ...was, picked: was.picked.filter(id => id !== found.id) }));
+        if (found) setSearch(was => ({ ...was, picked: was.picked.filter(id => id !== found.id), kept: was.kept.filter(p => p.id !== found.id) }));
         if (!more) return onClose();
         clear();
         setAt(at + 1);
@@ -305,6 +305,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             onSaved(cards);
             if (gone.length) onDeleted?.(gone);
             addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
+            if (found) setSearch(was => ({ ...was, pictures: was.pictures.map(p => (p.id === found.id ? { ...p, used: true } : p)) }));
             goOn();
         } catch (e: any) {
             setSaveError({ text: e.message, stale: e.status === 409 });
@@ -338,7 +339,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                 {num(i + 1)}
                             </span>
                             <div className="min-w-0 flex-1">
-                            <TextInput
+                            <GrowingInput
                                 ref={el => { if (el) fields.current.set(p.n, el); else fields.current.delete(p.n); }}
                                 value={p.name}
                                 maxLength={COVER_NAME_MAX}
@@ -382,7 +383,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     const foot = (
         <DialogFooter inset="px-6" className={low ? '!px-4 !py-2' : 'max-sm:!px-4'}>
-            {more
+            {queue.length > 1
                 ? <Button disabled={busy} onClick={() => void skip()}>{t("Skip")}</Button>
                 : <Button variant="quiet" disabled={busy} onClick={() => void close()}>{t("Cancel")}</Button>}
             <Button variant="primary" busy={busy} disabled={!parts.length || (!!set && !dirty) || !!saveError?.stale} onClick={() => void save()}>
@@ -430,7 +431,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                 search={search}
                                 onSearch={setSearch}
                                 onPicture={setPicture}
-                                onFound={() => setQueue(search.picked.flatMap(id => search.pictures.find(p => p.id === id) ?? []))}
+                                onFound={() => setQueue(search.picked.flatMap(id => [...search.kept, ...search.pictures].find(p => p.id === id) ?? []))}
                             />
                         ) : (
                             <>
