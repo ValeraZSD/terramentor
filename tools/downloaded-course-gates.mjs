@@ -1304,11 +1304,12 @@ scenario('the app, from a cold start with a computer that is silent', async (c) 
     p.g.rule = () => ({ hold: silence });
     // The app asks whether it is signed in, and allows 4 s for that. Here it allows a minute: a page
     // that waits for it stays empty, and one on a slow machine does not look as if it had waited.
+    if (!/'\/auth\/status', \{ timeout: 4000 \}/.test(readFileSync(join(ROOT, 'src/api.ts'), 'utf8'))) throw new Error('the app allows that question another time than 4 s now');
     const patient = () => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 4_000 ? 60_000 : ms, ...a); };
     const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus', patient);
     c.check(`its lesson is on the screen (${ms} ms after the address was opened)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)).catch(() => ''));
     // The service worker waited for the page.
-    c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 50_000, p.afterThePage);
+    c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 25_000, p.afterThePage);
 });
 
 scenario('a code question in the app, without the computer', async (c) => {
