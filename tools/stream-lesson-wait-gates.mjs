@@ -265,7 +265,7 @@ console.log('\n--- the page and the store use them ---');
         (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\)/g) || []).length === 2
         && (store.match(/const writes = pulledLessonWrites\(res\.lessonWrites, state\.feedLessonWrites, retrySeq !== lessonRetrySeq\)/g) || []).length === 3
         // A computer that is back: over the cards that stay, not over all of them.
-        && /const page = mergeFeedPage\(\{ \.\.\.state, feedCards: stay \}, [^\n]+, writes\);[\s\S]{0,900}?feedLessonWrites: writes,/.test(store)
+        && /const page = mergeFeedPage\(\{ \.\.\.state, feedCards: stay \}, [^\n]+, writes\);[\s\S]{0,200}?return \{\s*\.\.\.page,[\s\S]{0,900}?feedLessonWrites: writes,/.test(store)
         && (store.match(/\.\.\.mergeFeedPage\(state, fresh, writes\),[\s\S]{0,900}?feedLessonWrites: writes,/g) || []).length === 2);
 }
 

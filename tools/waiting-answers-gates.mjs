@@ -731,6 +731,8 @@ scenario('the same, with the tab that is left in a long pause between its own tr
     }
     g.rule = GONE;
     c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    // Not by its last try either, as above.
+    await tab.run(() => { window.fetch = () => new Promise(() => { }); });
     await tab.close();
     g.rule = fails;
     c.check('it is sent from there, and does not wait for that pause to end', await until(() => a.held() === 1, 15_000), [a.held(), await left.run(inPage.all)]);
