@@ -15,6 +15,22 @@ import { useBreaks } from './useBreaks';
 import { useDaysOffPreview } from './useDaysOffPreview';
 
 /**
+ * The button pressed left with its row: the row that adds one takes the
+ * keyboard's place, or it would start again at the top of the page. `rows`: how
+ * many rows a press can take away.
+ */
+function useAddRowFocus(rows: number) {
+    const add = useRef<HTMLButtonElement>(null);
+    const before = useRef(rows);
+    useEffect(() => {
+        const fewer = rows < before.current;
+        before.current = rows;
+        if (fewer && (!document.activeElement || document.activeElement === document.body)) add.current?.focus({ preventScroll: true });
+    }, [rows]);
+    return add;
+}
+
+/**
  * The learner's days off in a course's plan: a holiday set before it starts.
  * They hold for every course, and the line under the heading tells it in one
  * course's plan. Nothing is written here: a new row, like every other edit in
@@ -29,6 +45,7 @@ export default function DaysOffSection({ saved, removed, fresh, today, onRemove,
 }) {
     const { t } = useTranslation();
     const id = useId();
+    const add = useAddRowFocus(saved.length + (fresh ? 1 : 0));
     return (
         <section aria-labelledby={id}>
             <h3 id={id} className="text-sm font-medium text-normal">{t("Days off")}</h3>
@@ -36,7 +53,7 @@ export default function DaysOffSection({ saved, removed, fresh, today, onRemove,
             {(saved.length > 0 || !fresh) && (
                 <div className="rounded-xl border border-line divide-y divide-hairline">
                     {saved.map(b => <SavedDaysOff key={b.id} off={b} disabled={disabled} onRemove={() => onRemove(b.id)} />)}
-                    {!fresh && <AddRow label={t("Add days off")} onAdd={() => onFresh({ first: '', last: '' })} />}
+                    {!fresh && <AddRow label={t("Add days off")} buttonRef={add} onAdd={() => onFresh({ first: '', last: '' })} />}
                 </div>
             )}
             {fresh && (
@@ -55,6 +72,7 @@ export function DaysOffSettings({ active }: { active: boolean }) {
     const { data, write } = useBreaks(active);
     const [draft, setDraft] = useState<DaysOffDraft | null>(null);
     const [busy, setBusy] = useState(false);
+    const add = useAddRowFocus((data?.breaks.length ?? 0) + (draft ? 1 : 0));
     const run = async (call: () => ReturnType<typeof api.getBreaks>) => {
         setBusy(true);
         const ok = await write(call());
@@ -69,7 +87,7 @@ export function DaysOffSettings({ active }: { active: boolean }) {
                     <NewDaysOff draft={draft} today={todayStr()} disabled={busy} onChange={setDraft} onRemove={() => setDraft(null)}
                         onSave={async () => { if (await run(() => api.addDaysOff(draft.first, draft.last))) setDraft(null); }} />
                 </div>
-            ) : <AddRow label={t("Add days off")} onAdd={() => setDraft({ first: '', last: '' })} />}
+            ) : <AddRow label={t("Add days off")} buttonRef={add} onAdd={() => setDraft({ first: '', last: '' })} />}
         </>
     );
 }
@@ -85,14 +103,17 @@ function SavedDaysOff({ off: { first, last }, onRemove, disabled }: { off: DaysO
     );
 }
 
-/** Are these two dates days off that can be added? The server has the last word (server/daysOff.js). */
-export const isDaysOff = ({ first, last }: DaysOffDraft, today: string) => !!first && !!last && first <= last && last >= today;
+/** A year typed digit by digit passes through 0002 and 0020. */
+const halfTyped = (date: string) => date.slice(0, 4) < '1000';
 
-/** What is missing or wrong in the dates themselves. A year typed digit by digit passes through 0002 and 0020: said once it is whole. */
+/** Are these two dates days off that can be added? The server has the last word (server/daysOff.js). */
+export const isDaysOff = ({ first, last }: DaysOffDraft, today: string) => !!first && !!last && !halfTyped(first) && first <= last && last >= today;
+
+/** What is missing or wrong in the dates themselves, said once their years are whole. */
 function wrongDates({ first, last }: DaysOffDraft, today: string): { missing?: string; wrong?: string } {
     if (!first && !last) return {};
     if (!first || !last) return { missing: k("Choose a first and a last day.") };
-    if (first.slice(0, 4) < '1000' || last.slice(0, 4) < '1000') return {};
+    if (halfTyped(first) || halfTyped(last)) return {};
     if (last < first) return { wrong: k("The last day is before the first day.") };
     return last < today ? { wrong: k("These days have already passed.") } : {};
 }

@@ -15,8 +15,10 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
     const num = useNumberFormat();
     // A date never breaks over two lines.
     const day = (d: string) => shortDay(d, today).replace(/ /g, '\u00a0');
-    const late = effects.filter(e => !e.fits);
-    const early = effects.filter(e => e.fits && e.lastDay);
+    const late = effects.filter(e => e.fits === false);
+    const early = effects.filter(e => e.fits !== false && e.lastDay);
+    // Not said while it is too early to tell for one of them.
+    const all = effects.length > 0 && effects.every(e => e.fits && !e.lastDay);
     const price = ({ unit, after, best }: DaysOffEffect) => {
         if (after == null || best == null) return null;
         // Whole ones, rounded apart: what is asked for is never less than what was done.
@@ -27,7 +29,7 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
             ? t("You would need {{after}} new cards a week. In your best weeks you did {{best}}.", values)
             : t("You would need {{after}} topics a week. In your best weeks you did {{best}}.", values);
     };
-    if (!effects.length && !waiting) return null;
+    if (!late.length && !early.length && !all && !waiting) return null;
     return (
         <ul className="space-y-2 text-body sm:text-sm text-secondary text-pretty">
             {late.map(e => (
@@ -41,7 +43,7 @@ export default function BreakSummary({ preview: { effects, waiting }, today }: {
                     {t("The deadline of {{course}}, {{deadline}}, is in your days off. Its last topic is planned for {{date}}.", { course: e.name, deadline: day(e.deadline), date: day(e.lastDay!) })}
                 </Line>
             ))}
-            {effects.length > 0 && !late.length && !early.length && (
+            {all && (
                 <Line icon={<CalendarCheck className="text-success" />}>{t("You still meet every deadline")}</Line>
             )}
             {waiting && (

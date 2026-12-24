@@ -269,9 +269,28 @@ section('3. Settings');
     await soon.press('Add');
     check('a write answered before the first look is the first look', before.endsWith('waiting') && soon.text().endsWith('answered'), [before, soon.text()]);
     soon.close();
+    no.named('Cancel').focus();
     await no.press('Cancel');
     check('Cancel leaves without a write', !no.el.querySelector('input') && !no.writes.length, no.writes);
+    check('…and the keyboard stands on "Add days off", not at the top of the page', no.focused() === no.named('Add days off'), no.focused()?.tagName);
     no.close();
+    const out = await page('DaysOffSettings', { active: true }, { data: { breaks: [{ id: 1, first: day(1), last: day(3) }], current: null, catchUp: null } });
+    check('opening the list takes no focus', out.focused() === out.body, out.focused()?.tagName);
+    out.named('Remove days off').focus();
+    await out.press('Remove days off');
+    check('the last row taken out: the same', out.focused() === out.named('Add days off'), out.focused()?.tagName);
+    out.close();
+    const typed = await page('DaysOffSettings', { active: true }, { refuse: 'Choose a first and a last day.' });
+    await typed.press('Add days off'); await typed.fill(1, day(4)); await typed.fill(0, `0002${day(2).slice(4)}`);
+    check('a year half typed is asked about nowhere and called wrong nowhere', !typed.reads.some(r => r.includes('preview')) && !typed.text().includes('Choose a first') && typed.named('Save').disabled, [typed.reads, typed.text()]);
+    typed.close();
+    const course = { projectId: 5, name: 'Dutch', unit: 'topics', before: 3, after: 4, best: 6, deadline: day(60) };
+    for (const [label, fits, says] of [['every date holds: it says so', true, true], ['too early to tell: it promises nothing', null, false]]) {
+        const look = await page('DaysOffSettings', { active: true }, { preview: { effects: [{ ...course, best: fits ? 6 : null, fits }], waiting: { back: day(12), cards: 195, days: 10 } } });
+        await look.press('Add days off'); await look.fill(0, day(2)); await look.fill(1, day(11));
+        check(label, look.text().includes('You still meet every deadline') === says && !look.text().includes('may not be done') && look.text().includes('195') && !look.named('Save').disabled, look.text());
+        look.close();
+    }
 }
 
 section('4. In a course’s plan');
@@ -283,7 +302,9 @@ section('4. In a course’s plan');
     });
     const p = await open();
     p.state.breaks.push({ id: 2, first: day(20), last: day(22) }); // another computer's
+    p.named('Remove days off').focus();
     await p.press('Remove days off');
+    check('a row taken out: the keyboard goes to "Add days off"', p.focused() === p.named('Add days off'), p.focused()?.tagName);
     await p.press('Add days off'); await p.fillOff(0, day(3));
     check('half a row stops Save', p.named('Save').disabled, p.text().slice(-300));
     await p.fillOff(1, day(6));
