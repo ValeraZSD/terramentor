@@ -120,6 +120,9 @@ section('the shapes');
     const wheel = Array.from({ length: 160 }, (_, i) => [0.5 + 0.4 * Math.cos(i / 80 * Math.PI), 0.5 + 0.4 * Math.sin(i / 80 * Math.PI)]);
     const [thin] = cleanCovers([{ n: 1, kind: 'polygon', points: wheel }]);
     ok('an outline with too many points keeps its form with fewer', thin.points.length === 100 && thin.at[0] < 0.11 && thin.at[1] < 0.11 && thin.at[2] > 0.89 && thin.at[3] > 0.89, thin.at);
+    // Its one low point comes last: 71 of them leave 98 points for each.
+    const flag = [...Array.from({ length: 99 }, (_, i) => [0.1 + i * 0.008, 0.1]), [0.5, 0.6]];
+    same('…and as tall as it was, however many share the picture\'s points', [...new Set(cleanCovers(Array.from({ length: 71 }, (_, i) => ({ n: i + 1, kind: 'polygon', points: flag }))).map(s => `${s.points.length} ${s.at}`))], ['98 0.1,0.1,0.884,0.6']);
     const full = cleanCovers(Array.from({ length: 200 }, (_, i) => ({ n: 2 ** 31 - 201 + i, kind: 'polygon', points: wheel, name: '"'.repeat(120) })));
     const held = coversColumn({ ask: full[0].n, hide: 'all', w: 12_000, h: 12_000, shapes: full });
     ok('the fullest picture there can be still fits one synced text (200,000)', full.length === 200 && held.length < 200_000, held.length);
@@ -494,13 +497,24 @@ section('a course file');
         const extra = (e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { uuid: '0d9f3a34-2f43-4d1c-8f0e-6a3f6b7a1c22', front: 'The heart', back: 'New part', covers: covered }]; };
         const before = row(plainId);
         same('a plain file that covers a card with no picture here leaves it as it is, and counts nothing done', [run((of, e) => { cover(of); extra(e); }, { withMedia: false }), row(plainId)].map(v => (v?.front === undefined ? [v.changed, v.added, v.nothing] : v)), [[0, 0, true], before]);
+        const { undoLastUpdate } = await import(`${B}courseUpdate.js`);
+        const inTopic = (id) => one('SELECT n.title FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE f.id = ?', id).title;
+        const walk = (nodes) => nodes.flatMap(n => [n, ...walk(n.children ?? [])]);
+        const moveTo = (e, moving, title) => {
+            for (const n of walk(e.nodes)) n.flashcards = n.flashcards?.filter(c => c !== moving);
+            const goal = walk(e.nodes).find(n => n.title === title);
+            goal.flashcards = [...(goal.flashcards ?? []), moving];
+        };
+        const home = inTopic(plainId), baseOfCovers = () => readBase(at).entities.get(`card:${plainUuid}`).fields.covers, noCovers = baseOfCovers();
+        run((of, e) => { cover(of); moveTo(e, of(plainUuid), 'The lungs'); }, { withMedia: false });
+        same('…but goes to the topic the file has it in, and still waits for its picture', [home, inTopic(plainId), row(plainId), baseOfCovers()], ['The heart', 'The lungs', before, noCovers]);
+        undoLastUpdate(at);
         run(cover, { withMedia: true, mediaByName: new Map() });
         same('…as does a full file whose picture is missing', row(plainId), before);
         run(cover, { withMedia: true, mediaByName: pictures });
         const after = row(plainId);
         same('…and the full file covers it then: its picture as the question, its drawing and the picture\'s set', [after.back, JSON.parse(after.media ?? 'null')?.front?.map(m => [m.hash, m.prompt]), parseCovers(after.covers)?.ask, after.cover_set], ['Covered now', [[known.hash, true]], 1, card.cover_set]);
         ok('…so the editor opens it', (await call('GET', `/api/covered-pictures/${plainId}`)).status === 200);
-        const { undoLastUpdate } = await import(`${B}courseUpdate.js`);
         same('undone, the set goes with the covers', [undoLastUpdate(at).ok, row(plainId)], [true, before]);
         // A file that names a new picture for a covered card and does not bring it.
         const kept = row(card.id);
@@ -514,10 +528,7 @@ section('a course file');
         run((of, e) => {
             const moving = of(card.uuid);
             moving.media = { front: [{ name: 'other.png', kind: 'image' }], back: [] };
-            const walk = (nodes) => nodes.flatMap(n => [n, ...walk(n.children ?? [])]);
-            for (const n of walk(e.nodes)) n.flashcards = n.flashcards?.filter(c => c !== moving);
-            const goal = walk(e.nodes).find(n => n.title === 'The lungs');
-            goal.flashcards = [...(goal.flashcards ?? []), moving];
+            moveTo(e, moving, 'The lungs');
         }, { withMedia: true, mediaByName: new Map() });
         same('…and it still goes to the topic the file has it in', [from, whereIs(), row(card.id)], ['The heart', { title: 'The lungs', deleted_at: null }, kept]);
         same('…which the next file does not take for the learner\'s doing', readBase(at).entities.get(`card:${card.uuid}`).fields.parent.hash === readBase(at).entities.get(`card:${loose.uuid}`).fields.parent.hash, false);
@@ -608,7 +619,7 @@ section('sync');
     // A card deleted elsewhere: the drawings still agree, and still cover its part.
     const [gone, ...stay] = tidy;
     const { softDelete, restore } = await import(`${B}softDelete.js`);
-    softDelete('flashcards', gone.id);
+    softDelete('flashcards', gone.id, { at: '2026-12-01T09:00:00.000Z' });
     const partOfGone = parseCovers(gone.covers).ask;
     ok('a part whose card was deleted goes from the drawings that still agree on it', settleCoverSets() === stay.length && rows().every(r => !parseCovers(r.covers).shapes.some(s => s.n === partOfGone)) && settleCoverSets() === 0, rows().map(r => parseCovers(r.covers).shapes.map(s => s.n)));
     restore('flashcards', gone.id);
@@ -634,13 +645,25 @@ section('sync');
     same('a covered card without a word can be put back from sync\'s list', [restoreState(db, entry), restoreState(db, { ...entry, data: { ...line.v, covers: { ask: 4, shapes: [] } } })], ['ready', 'no_text']);
     (await import(`${B}syncChanges.js`)).enableSync(db);
     ensureKept(db);
-    const keptAt = new Date().toISOString();
+    const keptAt = '2026-12-01T10:00:00.000Z';
     const cols = db.prepare("SELECT name FROM pragma_table_info('sync_kept')").pluck().all();
     const rowOfList = { tbl: 'flashcards', row_key: line.k, grp: 'row', reason: 'gone', kept_at: keptAt, data: JSON.stringify(line.v) };
     const use = Object.keys(rowOfList).filter(c => cols.includes(c));
-    const listed = Number(db.prepare(`INSERT INTO sync_kept (${use.join(', ')}) VALUES (${use.map(() => '?').join(', ')})`).run(...use.map(c => rowOfList[c])).lastInsertRowid);
+    const list = (entry) => Number(db.prepare(`INSERT INTO sync_kept (${use.join(', ')}) VALUES (${use.map(() => '?').join(', ')})`).run(...use.map(c => entry[c])).lastInsertRowid);
+    const listed = list(rowOfList);
     const put = restoreKept(db, listed, keptAt);
     same('…and is the same card again, with its picture', [put.ok, count('SELECT cover_set FROM live_flashcards WHERE uuid = ?', line.k)], [true, line.v.cover_set]);
+
+    // …whose picture was drawn on without it meanwhile.
+    const { syncRestoreHooks } = await import(`${B}routes/sync.js`);
+    const two = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Stays'), box(2, 0.3, 'Put back')] }, picture(834, 600))).body;
+    const lost = encodeByKey(wireContext(db), 'flashcards', one('SELECT uuid FROM flashcards WHERE id = ?', two.cards[1].id).uuid);
+    await call('DELETE', `/api/ai/flashcards/${two.cards[1].id}`);
+    await call('DELETE', `/api/deleted/flashcards/${two.cards[1].id}`);
+    const drawnOn = () => parseCovers(one('SELECT covers FROM flashcards WHERE id = ?', two.cards[0].id).covers).shapes.map(s => s.name);
+    const without = drawnOn();
+    const again = restoreKept(db, list({ ...rowOfList, row_key: lost.k, data: JSON.stringify(lost.v) }), keptAt, { hooks: syncRestoreHooks });
+    same('…and the picture\'s other cards cover it again', [without, again.ok, drawnOn()], [['Stays'], true, ['Stays', 'Put back']]);
 
     ok('covers that are no drawing are refused at the door', readRow(ctx, { ...sent, v: { ...sent.v, covers: '[1]' } }).ok === false);
 }
@@ -679,11 +702,34 @@ section('deleting the whole picture');
     ok('parts removed together come back together, onto the drawing as it is now', pair.every(id => joined.cards.some(c => c.id === id))
         && drawings.every(d => JSON.stringify(d) === JSON.stringify(drawings[0]) && moved.every(m => d.some(s => s.n === m.n && s.at[3] === m.at[3]))), { pair, drawings });
 
-    // Deleted one after the other, faster than the clock can tell.
+    // One card deleted, then a topic that holds another: what is left covers its own part only.
+    const apart = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Here'), box(2, 0.3, 'Alone'), box(3, 0.5, 'There')] }, picture(838, 600))).body;
+    const elsewhere = Number(insNode.run(project, sectionNode, 'Moved to', 0, 7).lastInsertRowid);
+    db.prepare('UPDATE flashcards SET node_id = ? WHERE id = ?').run(elsewhere, apart.cards[2].id);
+    const covered = (i) => parseCovers(one('SELECT covers FROM flashcards WHERE id = ?', apart.cards[i].id).covers).shapes.map(s => s.name);
+    await call('DELETE', `/api/ai/flashcards/${apart.cards[1].id}`);
+    same('a part deleted by its own card leaves the others\' drawing at once', [covered(0), covered(2)], [['Here', 'There'], ['Here', 'There']]);
+    await call('DELETE', `/api/nodes/${elsewhere}`);
+    const alone = covered(0);
+    const topicBack = await call('POST', `/api/deleted/nodes/${elsewhere}/restore`);
+    same('…as does one whose topic is deleted, and the topic brings it back to all', [alone, topicBack.status, covered(0), covered(2)], [['Here'], 200, ['Here', 'There'], ['Here', 'There']]);
+    const trash = await import(`${B}softDelete.js`);
+    trash.softDelete('nodes', elsewhere);
+    const off = covered(0);
+    trash.restore('nodes', elsewhere);
+    same('…also where the outline\'s own Undo brings it back', [off, covered(0)], [['Here'], ['Here', 'There']]);
+    db.prepare('DELETE FROM flashcards WHERE cover_set = ?').run(apart.set);
+
+    // Deleted one after the other, faster than the clock can tell: it stands still here.
     const { softDelete, restore } = await import(`${B}softDelete.js`);
+    const plainDb = new db.constructor(':memory:');
+    let stands = '2026-12-01T10:00:00.000Z';
+    db.function('strftime', { varargs: true, deterministic: true }, (...a) => (stands && a[1] === 'now' ? stands : plainDb.prepare(`SELECT strftime(${a.map(() => '?').join()})`).pluck().get(...a)));
     const many = (await send(other, { hide: 'all', shapes: Array.from({ length: 40 }, (_, i) => box(i + 1, 0.02 + i * 0.02, `Part ${i}`)) }, picture(840, 600))).body;
     for (const c of many.cards) softDelete('flashcards', c.id);
-    ok('cards deleted one by one are entries of their own, however fast', count('SELECT COUNT(DISTINCT deleted_at) FROM flashcards WHERE cover_set = ?', many.set) === 40 && restore('flashcards', many.cards[7].id).restored === 1);
+    ok('cards deleted one by one are entries of their own, however fast', count('SELECT COUNT(DISTINCT deleted_at) FROM flashcards WHERE cover_set = ?', many.set) === 40 && restore('flashcards', many.cards[7].id).restored === 1,
+        all('SELECT DISTINCT deleted_at FROM flashcards WHERE cover_set = ?', many.set).slice(0, 3));
+    stands = null;
     // As many parts as a picture can have, drawn while one was deleted.
     const crowd = Array.from({ length: 200 }, (_, i) => ({ n: 1000 + i, kind: 'box', at: [0.01 + (i % 20) * 0.04, 0.3 + Math.floor(i / 20) * 0.05, 0.03 + (i % 20) * 0.04, 0.33 + Math.floor(i / 20) * 0.05] }));
     const packed = (await send(other, { hide: 'all', shapes: [box(1, 0.1, 'Stays'), box(2, 0.3, 'Deleted')] }, picture(850, 600))).body;
@@ -844,7 +890,8 @@ section('a picture found in the archive');
     ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
     await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
     ok('…and is fetched from the archive once', asked.length === 1, asked);
-    const minutes = (n) => ({ now: Date.now() + n * 60_000 });
+    const instant = Date.now();
+    const minutes = (n) => ({ now: instant + n * 60_000 });
     const [second] = (await find('heart')).body.pictures;
     ok('a picture asked for again stays longer', !!(await foundFile(second.id, minutes(50))) && !!(await foundFile(second.id, minutes(100))));
     same('…and one whose hour was over is not brought back by asking', [await foundFile(second.id, minutes(161)), await foundFile(second.id, minutes(100))], [null, null]);
@@ -894,6 +941,7 @@ section('a picture found in the archive');
     const withCats = (title, categories, search, about = []) => closestFirst([{ title: `File:${title}`, description: '', categories }, { title: 'File:Heart.png', description: '' }], [search], about).map(c => c.title.slice(5));
     const near = (title, search) => closestFirst([{ title: `File:${title}`, description: 'In the Netherlands' }], [search])[0].close;
     same('a photo that only mentions the words is not close, a drawing that does is', [near('Bridge at Kampen.jpg', 'Netherlands map'), near('Provinces map.jpg', 'Netherlands map'), near('Plate 3.png', 'Netherlands map'), near('Netherlands, seen from the air.jpg', 'Netherlands map')], [false, true, true, true]);
+    same('…also where the words only begin like photo', closestFirst([{ title: 'File:Leaf in the sun.jpg', description: 'Photosynthesis' }], ['photosynthesis map'])[0].close, false);
     same('…unless a photo was asked for', near('Bridge at Kampen.jpg', 'Netherlands photo'), true);
     same('a picture filed as nude is not shown', withCats('Sculpture.jpg', ['Nude women', 'Heart'], 'heart'), ['Heart.png']);
     same('…but a painting asked for by its name is', withCats('Birth of Venus.jpg', ['Nude women'], 'Birth of Venus')[0], 'Birth of Venus.jpg');
@@ -1026,7 +1074,8 @@ section('the editor and the keyboard');
     const outfile = join(scratch, 'editor.cjs');
     await require('esbuild').build({
         stdin: {
-            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import CoverStage from '../src/components/covers/CoverStage'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun'; import CoverFace from '../src/components/covers/CoverFace';
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import CoverStage from '../src/components/covers/CoverStage'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun'; import CoverFace from '../src/components/covers/CoverFace'; import { openFile } from '../src/utils/openPicture';
+                globalThis.__openFile = openFile;
                 globalThis.__act = React.act;
                 const mount = node => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(node); return { el, root }; };
                 globalThis.__find = props => { const m = mount(React.createElement(FindPictures, props)); return { el: m.el, close: () => m.root.unmount() }; };
@@ -1147,6 +1196,24 @@ section('the editor and the keyboard');
     }
     globalThis.__api.getCoverSet = async () => drawn;
 
+    // Saved with the cursor in a name; the answer takes its time, and is a refusal.
+    const savesAtOnce = globalThis.__api.updateCoverSet;
+    let refuse;
+    globalThis.__api.updateCoverSet = () => new Promise((_, no) => { refuse = () => no(new Error('no')); });
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    await press(cover(0), { key: 'ArrowRight' });
+    const sentAt = place();
+    await press(field(1), { key: 'Enter', ctrlKey: true });
+    const shut = () => [cover(0), field(1)].map(el => !!el.closest('[inert]'));
+    const held2 = [shut(), field(1).contains(doc.activeElement)];
+    await act(async () => { doc.querySelector('[role="dialog"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true })); });
+    same('while a save is on its way nothing can be drawn, typed or taken back', [...held2, place() === sentAt], [[true, true], false, true]);
+    await act(async () => { refuse(); }); await settle();
+    same('…and after a refusal the cursor is back in the name', [shut(), doc.activeElement === field(1)], [[false, false], true]);
+    await act(async () => { close(); });
+    globalThis.__api.updateCoverSet = savesAtOnce;
+
     // Two found pictures: the first does not open and is asked for again; the learner goes back, and it comes after all.
     globalThis.Image = class { naturalWidth = 800; naturalHeight = 600; async decode() { } };
     const button = label => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
@@ -1191,6 +1258,26 @@ section('the editor and the keyboard');
     const cut = face.el.querySelector('mask');
     ok('a neighbour\'s cover is cut where it lies over the answer, on the answer side only', whole === null && over() === `url(#${cut.id})` && cut.querySelectorAll('[fill="black"]').length === 1, { whole, now: over() });
     await act(async () => { face.close(); });
+
+    // A low window: words and picture stand side by side where the card has the width, not the window.
+    const { matchMedia } = window, wide = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'clientWidth');
+    window.matchMedia = (query) => ({ matches: /max-height/.test(query), addEventListener() { }, removeEventListener() { } });
+    const stood = [];
+    for (const px of [640, 360]) {
+        Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => px, configurable: true });
+        await act(async () => { face = globalThis.__face(side); });
+        stood.push(face.el.querySelector('[data-cover-card]').dataset.coverCard);
+        await act(async () => { face.close(); });
+    }
+    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', wide);
+    window.matchMedia = matchMedia;
+    same('in a low window a card stands beside its picture only where the card is wide enough', stood, ['beside', 'over']);
+
+    // A drawing under a picture's name: the browser shows it, the server would refuse it at Save.
+    globalThis.createImageBitmap = async (file) => { if (/<svg/.test(await file.text())) throw new Error('no bitmap'); return { width: 8, height: 6, close() { } }; };
+    const file = (bytes) => new File([bytes], 'heart.png', { type: 'image/png' });
+    const png = await globalThis.__openFile(file(picture(8, 6)));
+    same('a file the server would not keep is refused before anything is drawn on it', [png?.w, await globalThis.__openFile(file('<svg xmlns="http://www.w3.org/2000/svg"/>'))], [800, null]);
 
     // The picture search left while it looks.
     let search = { words: 'heart', state: 'looking', kept: [], pictures: [], picked: [] }, finder;

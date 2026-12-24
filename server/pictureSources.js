@@ -155,7 +155,7 @@ const LONG_NAME = 12;
 /** Words that say what kind of picture is meant, not what is on it. */
 const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
 /** A photo or a painting is what the learner wants, not a drawing. */
-const PHOTO = /\b(photo\w*|paintings?)\b/i;
+const PHOTO = /\b(photos?|photograph\w*|paintings?)\b/i;
 /** Not shown to a learner who did not ask for it: archives file such pictures under everyday words.
  *  An animal, a virus or a seed that is called naked or nude is none of it. */
 const EXPLICIT = /\b(nudes?(?![ -](?:mouse|mice|rats?)\b)|nudity|naked(?![ -](?:mole|virus(?:es)?|dna|seed(?:s|ed)?|barley|oats?|eye|singularit(?:y|ies))\b)|topless|erotic\w*|porn\w*|hentai|fetish\w*|masturbat\w*|ejaculat\w*|sex(?:ual)? (?:acts?|intercourse|positions?|toys?))\b/i;

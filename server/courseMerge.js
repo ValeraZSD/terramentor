@@ -215,8 +215,10 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     for (const u of ups) {
         const l = matched.get(u.ref);
         if (!l) continue;
-        if (noPicture(u, l)) { finalParent.set(l, l.parentUuid ?? null); continue; }
         const b = baseEntities.get(key(u.kind, l.uuid));
+        // It waits with all it holds, but still goes where the file has it.
+        const waits = noPicture(u, l);
+        if (waits && !b) { finalParent.set(l, l.parentUuid ?? null); continue; }
         const take = {};
         const baseFields = {};
         // Under a topic the file could not be matched to, where the item goes is
@@ -225,6 +227,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         const upFields = { ...u.fields, parent: localParentOf(u.parentRef) ?? null };
         const localFields = { ...l.fields, parent: l.parentUuid ?? null };
         for (const f of ENTITY_FIELDS[u.kind]) {
+            if (waits && f !== 'parent') { if (b.fields?.[f]) baseFields[f] = b.fields[f]; continue; }
             if (!(f in upFields) || upFields[f] === undefined && f === 'media') continue;
             // Covers of an item without any base are the learner's own drawing, not a field that came later.
             const prev = b?.fields?.[f] ?? (LATER_FIELDS.has(f) && (b || f !== 'covers') ? { hash: fieldHash(null), edited: 0 } : undefined);

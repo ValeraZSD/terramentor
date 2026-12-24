@@ -42,6 +42,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Script } from 'node:vm';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -97,6 +98,8 @@ const bundle = (await esbuild.build({
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
+// Compiled once and run in every page: a page of its own costs no second read of the text.
+const program = new Script(bundle, { filename: 'offline-answers-bundle.js' });
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gone = () => { throw new TypeError('Failed to fetch'); };
@@ -158,7 +161,7 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
         if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
-    w.eval(bundle);
+    program.runInContext(d.getInternalVMContext());
     const g = w.__gate;
     const h = g.React.createElement;
     const wait = (ms = 120) => g.act(() => new Promise(r => w.setTimeout(r, ms)));
@@ -814,6 +817,28 @@ for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope
     check(`${asks}: a card missed meanwhile stays among those to practise again`, await during(() => s().feedCardRated(FCARD.key, 'r1', 'again'), []) === '9', s().feedTopicCards?.missed.join());
     check('...and one whose rating was taken back meanwhile does not come back', await during(() => s().feedRatingGone('r1'), [9]) === '', s().feedTopicCards?.missed.join());
     check('...what the page says of what happened before it was asked for stands', await during(() => { }, [9]) === '9', s().feedTopicCards?.missed.join());
+    {
+        // Rated with the computer gone: a page that comes before the rating was sent cannot know of it.
+        const q = page({ routes: p.net.routes });
+        const t = () => q.g.useStore.getState();
+        q.g.act(() => q.g.useStore.setState({ feedCards: [FCARD], feedExhausted: false, feedLoading: false, feedTopicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed: [] } }));
+        q.net.routes[`/api/ai/flashcards/${FC.id}`] = () => new Promise(() => { });
+        const c = q.mount(q.h(feedCard(q, q.g.M.FlashcardFeedCard, FCARD)));
+        await q.wait();
+        await q.goAway();
+        await q.click(c.host.querySelector('[data-card-plate]'));
+        await q.wait();
+        await q.click(ratingButtons(c.host)[0]);
+        await q.wait(200);
+        const was = t().feedTopicCards.missed.join();
+        q.net.mode = 'up';
+        let done;
+        await q.g.act(async () => { done = ask(t()); });
+        await q.wait(30);
+        await q.g.act(async () => { bring([]); await done; });
+        check('...and one missed before it was asked for, whose rating still waits, stays too', was === '9' && q.kept().length === 1 && t().feedTopicCards?.missed.join() === '9', `${was} | ${q.kept().length} | ${t().feedTopicCards?.missed.join()}`);
+        q.close();
+    }
     if (asks === 'the next page') {
         // One card stands in the stream twice, and both are answered Again.
         fresh();
@@ -1187,6 +1212,53 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.wait(200);
     check('the three cards of a picture saved together count the course once', p.sent('/api/covered-pictures/21', 'PUT').length === 1 && /The bicycle/.test(m.host.textContent) && counted === 1, `${p.sent('/api/covered-pictures/21', 'PUT').length} saves, ${counted} counts; ${m.host.textContent.slice(0, 200)}`);
     p.close();
+
+    // Edited in a run that is closed with Escape while the list cannot be read again, then a card
+    // of the picture deleted from a run of another one alone.
+    {
+        let now = cards, lists = true;
+        const r = page({ routes: {
+            '/api/ai/flashcards/5': () => (lists ? json(now) : json({ error: 'busy' }, 500)), '/api/ai/quizzes/5': () => json([]),
+            ...Object.fromEntries(cards.map(c => [`/api/ai/flashcards/${c.id}`, (_, body) => json({ ...now.find(x => x.id === c.id), ...body, review_count: 1, state: 2 })])),
+            ...Object.fromEntries(cards.map(c => [`/api/covered-pictures/${c.id}`, (_, body) => {
+                if (!body) return json({ ...set, cardId: c.id, heading: now[0].front, cards: set.cards.filter(x => now.some(y => y.id === x.id)) });
+                now = now.filter(x => body.shapes.some(s => s.n === x.id - 20)).map(x => ({ ...x, front: body.heading }));
+                return json({ ...set, ...body, cardId: c.id, cards: set.cards.filter(x => now.some(y => y.id === x.id)), rows: now, added: 0, removed: 0 });
+            }])),
+        } });
+        const doc = r.w.document, dialogs = () => [...doc.querySelectorAll('[role="dialog"]')];
+        const s = r.mount(r.h(r.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+        await r.wait(300);
+        const start = async () => { await r.click(r.buttons(s.host, 'Practise all')[0]); await r.wait(200); };
+        const editCard = async (does) => {
+            await r.click(r.buttons(doc.body, 'Edit this card')[0]);
+            await r.wait(200);
+            await does(dialogs().at(-1));
+            await r.click(r.buttons(dialogs().at(-1), 'Save')[0]);
+            await r.wait(200);
+        };
+        await start();
+        await editCard(d => r.typeInto(d.querySelector('input:not([type])') ?? d.querySelector('input'), 'The bicycle'));
+        lists = false;
+        r.g.act(() => { (doc.activeElement ?? doc.body).dispatchEvent(new r.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+        await r.wait(300);
+        check('a run closed with Escape leaves its edited cards in the list, which cannot be read again', dialogs().length === 0 && /The bicycle/.test(s.host.textContent), `${dialogs().length} dialogs; ${s.host.textContent.slice(0, 200)}`);
+        lists = true;
+        await start();
+        const rate = async (last) => { await r.click(r.buttons(doc.body, 'Reveal answer')[0]); await r.wait(); const all = ratingButtons(doc.body); await r.click(last ? all.at(-1) : all[0]); await r.wait(200); };
+        await rate(false);
+        for (let i = 0; i < 6 && !/Session complete/.test(doc.body.textContent); i++) await rate(true);
+        await r.click(r.buttons(doc.body, 'Practise the 1 card you missed')[0]);
+        await r.wait(200);
+        const alone = /1 of 1/.test(doc.body.textContent);
+        await editCard(async (d) => { await r.click(d.querySelector('[data-cover-part="2"] button')); });
+        await rate(true);
+        const ended = /Session complete/.test(doc.body.textContent);
+        await r.click(r.buttons(doc.body, 'Study again')[0]);
+        await r.wait(200);
+        check('a card deleted from a run it was not in stays out of the next run too', alone && ended && now.length === 2 && /1 of 2/.test(doc.body.textContent), `${alone} ${ended} ${now.length}; ${doc.body.textContent.slice(-300)}`);
+        r.close();
+    }
 
     // The same in the stream, where another card of the picture was rated since: its schedule there stands.
     const report = { id: 1, ref: 'card:21', kind: 'card', nodeId: 5, projectId: 1, reason: 'wrong', note: null, surface: 'review', createdAt: '2026-12-01T00:00:00.000Z', undoneAt: null, item: null, editable: true, canRewrite: false, rewrite: null };

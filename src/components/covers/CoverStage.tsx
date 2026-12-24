@@ -41,7 +41,7 @@ type Press =
  * number its card keeps for good. Never the name: a name printed on a cover
  * read as a label still to be covered. The chosen one is see-through, to read the label it lies on.
  */
-export default function CoverStage({ src, w, h, shapes, labels, looking, chosen, canUndo, onChoose, onLabel, onAdd, onStart, onShape, onShaped, onRemove, onUndo, onName, className }: {
+export default function CoverStage({ src, w, h, shapes, labels, looking, chosen, canUndo, onChoose, onLabel, onAdd, onStart, onShape, onShaped, onRemove, onUndo, onName, still, className }: {
     src: string;
     w: number;
     h: number;
@@ -66,6 +66,8 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     onUndo: () => void;
     /** Enter or a letter on a cover: its name's field takes the focus now, its text selected. */
     onName: (i: number) => void;
+    /** A save is on its way: nothing is drawn or moved until it is answered. */
+    still?: boolean;
     className?: string;
 }) {
     const { t } = useTranslation();
@@ -291,7 +293,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const order = partOrder(shapes);
     const pct = (v: number) => `${v * 100}%`;
     return (
-        <div className={cx('flex min-h-0 min-w-0 flex-col', className)}>
+        <div data-while-saving inert={still} className={cx('flex min-h-0 min-w-0 flex-col', className)}>
             <div
                 ref={stage}
                 dir="ltr"
