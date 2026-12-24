@@ -351,6 +351,7 @@
   "{{used}} used of {{allowed}}": "{{allowed}} 중 {{used}} 사용됨",
   "{{used}} used of {{allowed}}. The questions are hidden while the clock is stopped.": "{{allowed}} 중 {{used}} 사용됨. 시계가 멈춰 있는 동안에는 문제가 숨겨져요.",
   "{{value}} / {{value2}} cards met_other": "카드 {{value}} / {{value2}}장 학습함",
+  "{{value}} cards ask about a part of a picture and stay out without it._other": "카드 {{value}}장은 이미지의 한 부분을 묻는 카드라서 이미지가 없으면 가져오지 않아요.",
   "{{value}} chars_other": "{{value}}자",
   "{{value}} links come across — on the cards, and gathered under their topics._other": "링크 {{value}}개를 함께 가져와요 — 카드에 유지되고 해당 주제 아래에 모여요.",
   "{{when}}: {{model}} could not be reached, so the next model was tried.": "{{when}}: {{model}} 모델에 연결할 수 없어 다음 모델을 시도했어요.",

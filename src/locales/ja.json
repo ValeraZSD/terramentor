@@ -351,6 +351,7 @@
   "{{used}} used of {{allowed}}": "{{allowed}} のうち {{used}} 使用",
   "{{used}} used of {{allowed}}. The questions are hidden while the clock is stopped.": "{{allowed}} のうち {{used}} 使用。時計が止まっている間は問題が隠れます。",
   "{{value}} / {{value2}} cards met_other": "{{value}} / {{value2}} 枚のカードを学習済み",
+  "{{value}} cards ask about a part of a picture and stay out without it._other": "{{value}} 枚のカードは画像の一部を問うもので、画像がないと取り込まれません。",
   "{{value}} chars_other": "{{value}} 文字",
   "{{value}} links come across — on the cards, and gathered under their topics._other": "リンクが {{value}} 件見つかりました — カード上に残り、トピックごとにまとめられます。",
   "{{when}}: {{model}} could not be reached, so the next model was tried.": "{{when}}：{{model}}に接続できなかったため、次のモデルを試しました。",

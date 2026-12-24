@@ -351,6 +351,7 @@
   "{{used}} used of {{allowed}}": "{{used}} terpakai dari {{allowed}}",
   "{{used}} used of {{allowed}}. The questions are hidden while the clock is stopped.": "{{used}} terpakai dari {{allowed}}. Pertanyaan disembunyikan saat pewaktu dihentikan.",
   "{{value}} / {{value2}} cards met_other": "{{value}} / {{value2}} kartu ditemui",
+  "{{value}} cards ask about a part of a picture and stay out without it._other": "{{value}} kartu menanyakan bagian dari sebuah gambar dan tidak disertakan tanpa gambar itu.",
   "{{value}} chars_other": "{{value}} karakter",
   "{{value}} links come across — on the cards, and gathered under their topics._other": "{{value}} tautan ikut terbawa — pada kartu, dan dikumpulkan di bawah topiknya.",
   "{{when}}: {{model}} could not be reached, so the next model was tried.": "{{when}}: {{model}} tidak dapat dijangkau, sehingga model berikutnya dicoba.",

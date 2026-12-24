@@ -351,6 +351,7 @@
   "{{used}} used of {{allowed}}": "ใช้ไปแล้ว {{used}} จาก {{allowed}}",
   "{{used}} used of {{allowed}}. The questions are hidden while the clock is stopped.": "ใช้ไปแล้ว {{used}} จาก {{allowed}} ซ่อนคำถามไว้ขณะหยุดนาฬิกา",
   "{{value}} / {{value2}} cards met_other": "พบการ์ดแล้ว {{value}} / {{value2}} ใบ",
+  "{{value}} cards ask about a part of a picture and stay out without it._other": "การ์ด {{value}} ใบถามถึงส่วนหนึ่งของรูปภาพ และจะไม่ถูกนำเข้าหากไม่มีรูปนั้น",
   "{{value}} chars_other": "{{value}} อักขระ",
   "{{value}} links come across — on the cards, and gathered under their topics._other": "ลิงก์ {{value}} รายการจะตามมาด้วย — ทั้งบนการ์ดและรวบรวมไว้ใต้หัวข้อที่เกี่ยวข้อง",
   "{{when}}: {{model}} could not be reached, so the next model was tried.": "{{when}}: ติดต่อ {{model}} ไม่ได้ จึงลองใช้โมเดลถัดไปแทน",

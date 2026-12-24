@@ -351,6 +351,7 @@
   "{{used}} used of {{allowed}}": "已用 {{used}} / {{allowed}}",
   "{{used}} used of {{allowed}}. The questions are hidden while the clock is stopped.": "已用 {{used}} / {{allowed}}。计时停止时题目会隐藏。",
   "{{value}} / {{value2}} cards met_other": "已学 {{value}} / {{value2}} 张卡片",
+  "{{value}} cards ask about a part of a picture and stay out without it._other": "{{value}} 张卡片询问图片的某个部分，没有图片时不会导入。",
   "{{value}} chars_other": "{{value}} 个字符",
   "{{value}} links come across — on the cards, and gathered under their topics._other": "发现 {{value}} 个链接 — 保留在卡片上，并按主题归集。",
   "{{when}}: {{model}} could not be reached, so the next model was tried.": "{{when}}：{{model}} 无法连接，已改用下一个模型。",
