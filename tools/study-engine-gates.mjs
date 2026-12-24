@@ -19,6 +19,7 @@
  *    6  courses downloaded at different times: each answer counts once
  *    7  what only the computer can do is said, never answered wrongly
  *    8  with some of the courses, nothing is said that only all of them can tell
+ *    9  a course studied on several devices of a library that syncs
  *
  * Scratch library, no model, nothing leaves loopback. DB_PATH and VAULT_ROOT
  * are set here, before any server module is imported.
@@ -54,6 +55,7 @@ const { default: db } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
 const { COPIED, LEFT, LEFT_SETTINGS, copiesSetting } = await import(B + 'offlineCopy.js');
 const { SYNC_TABLES } = await import(B + 'syncTables.js');
+const { enableSync } = await import(B + 'syncChanges.js');
 const { PROJECT_SETTING_PREFIXES, SETTINGS } = await import(B + 'settingsSchema.js');
 const { buildStudyEngine } = await import('./lib/studyEngine.mjs');
 
@@ -688,6 +690,18 @@ section('8. some of the courses');
         await p.close();
     }
     db.prepare('DELETE FROM projects').run();
+    {
+        // Nothing left in it but the look back, or before an exam the practice exam. Both are drawn and sat on the computer.
+        const learnt = begun('Learnt', { done: 1 });
+        for (const { id } of db.prepare("SELECT id FROM nodes WHERE project_id = ? AND status = 'completed'").all(learnt.id)) insert('quizzes', { node_id: id, title: 'Bank', questions: [1, 2, 3].map(n => mcQ(`Of ${id}, ${n}`)) });
+        for (const [offered, exam] of [['look_back', { deadline: null, deadline_fixed: 0 }], ['mock', { deadline: day(10), deadline_fixed: 1 }]]) {
+            db.prepare('UPDATE projects SET look_back_skipped_at = ?, deadline = @deadline, deadline_fixed = @deadline_fixed WHERE id = ?').run(isoAgo(15 * DAY), learnt.id, exam);
+            const there = await feedOf(onServer), p = await holding(learnt), here = await feedOf(p.ask);
+            check(`the computer's offer of a ${offered.replace('_', ' ')} is not made on the phone, which says that nothing is left`, there.some(i => i.offer?.kind === offered) && here.length === 1 && here[0].key === 'notice-clear', JSON.stringify([there, here]).slice(0, 600));
+            await p.close();
+        }
+    }
+    db.prepare('DELETE FROM projects').run();
 
     // Two with a date, which their own record gives no pace for: the learner's is in a course since put away.
     const near = begun('Near', { done: 1, open: 6, due: 14 }), far = begun('Far', { open: 6, due: 60 });
@@ -711,6 +725,23 @@ section('8. some of the courses');
         check('topics of a course the computer holds back are not called late', there.catchUp.active === false && [here, inStream].every(h => h.catchUp.active === false && h.catchUp.overdueLeaves === 0), JSON.stringify([there.catchUp, here.catchUp, inStream.catchUp]));
         await p.close();
     }
+
+    // ========================================================================
+    section('9. a library that syncs');
+    // Two devices' time on one topic, in one hour and at one thing, is two rows there.
+    const [topic] = near.topics, hour = isoAgo(HOUR).slice(0, 13);
+    const studiedFor = (ms) => ['POST', '/api/study-time', { flushId: randomUUID(), entries: [{ nodeId: topic, activity: 'cards', hour, ms }] }, late(MIN)];
+    await onServer(...studiedFor(4 * MIN));
+    enableSync(db);
+    insert('study_time', { node_id: topic, hour, activity: 'cards', active_ms: 5 * MIN, device: randomUUID(), uuid: randomUUID() });
+    const p = await holding(near).catch(err => ({ ask: async () => ({ status: 0, body: err.message }), close() { } }));
+    const read = () => Promise.all([onServer, p.ask].map(async ask => (await ask('GET', `/api/study-time/nodes/${topic}`)).body));
+    const [before, opened] = await read();
+    check('a course that two devices studied in the same hour opens, with the time of both', JSON.stringify(before).includes(String(9 * MIN)) && differences(before, opened).length === 0, JSON.stringify([before, opened]).slice(0, 400));
+    const more = studiedFor(3 * MIN), taken = await Promise.all([onServer(...more), p.ask(...more)]);
+    const [after, here] = await read();
+    check('...and takes more of that hour', taken.every(r => r.status === 200) && JSON.stringify(after).includes(String(12 * MIN)) && differences(after, here).length === 0, JSON.stringify([taken.map(r => r.status), after, here]).slice(0, 400));
+    await p.close();
 }
 
 await phone.close();
