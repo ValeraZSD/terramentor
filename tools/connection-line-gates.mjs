@@ -107,16 +107,25 @@ const dropped = () => new Response(new ReadableStream({ start(c) { c.enqueue(new
     { status: 200, headers: { 'Content-Type': 'application/json' } });
 // The API's own request timeout is 30 s; the gate runs it in 40 ms. While
 // `held.on`, the line's retry waits are not run but kept, with their delay,
-// for a case to read and fire by hand.
-const realSetTimeout = globalThis.setTimeout;
+// for a case to read and fire by hand. What the app puts off for ten seconds
+// (it sends then what another tab was given) can be asked for at once
+// (`finishLater`): on a slow machine it came in the middle of a later case.
+const realSetTimeout = globalThis.setTimeout, realClearTimeout = globalThis.clearTimeout;
+const LATER_MS = 10_000;
+const later = new Map();
 const RETRY_WAITS = new Set([2000, 4000, 8000, 15000]);
 const held = { on: false, timers: [] };
 const quick = (fn, ms, ...rest) => {
     if (held.on && RETRY_WAITS.has(ms)) { held.timers.push({ fn, ms }); return realSetTimeout(() => { }, 0); }
-    return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    if (ms !== LATER_MS) return realSetTimeout(fn, ms === 30000 ? 40 : ms, ...rest);
+    const run = () => { later.delete(timer); fn(...rest); };
+    const timer = realSetTimeout(run, ms);
+    later.set(timer, run);
+    return timer;
 };
 globalThis.setTimeout = quick;
 window.setTimeout = quick;
+globalThis.clearTimeout = window.clearTimeout = (timer) => { later.delete(timer); realClearTimeout(timer); };
 
 // ---------------------------------------------------------------------------
 // The bundle: the real modules, from ROOT. Only the translator, the store,
@@ -191,6 +200,7 @@ const h = React.createElement;
 const act = (fn) => React.act(fn);
 const wait = (ms) => act(() => new Promise((r) => setTimeout(r, ms)));
 const settle = () => wait(60);
+const finishLater = async () => { act(() => { for (const [timer, run] of [...later]) { realClearTimeout(timer); run(); } }); await settle(); };
 /** Back to "the server is there" between cases: the line from one case must not carry into the next. */
 const fresh = () => act(() => { M.reach?.resetServerReach?.(); reset('up'); });
 
@@ -670,6 +680,8 @@ if (!M.ConnectionLine || !M.reach) {
         }
         closePage();
         for (const [t, add] of own) t.addEventListener = add;
+        // The first page read what those kept, and meant to send it.
+        await finishLater();
     }
 
     // The exam in focus mode hides the header, which is what keeps the page
