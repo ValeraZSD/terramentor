@@ -64,7 +64,7 @@ function dropIfEmpty(conversationId) {
 
 function turnRunningIn(conversationId) {
     const t = tasks.findActive({ kind: 'today_chat' });
-    return !!t && t.meta?.conversationId === conversationId;
+    return !!t && t.publicMeta?.conversationId === conversationId;
 }
 
 app.post('/api/ai/assistant/stream', (req, res) => {
@@ -92,6 +92,8 @@ app.post('/api/ai/assistant/stream', (req, res) => {
     if (tasks.findActive({ kind: 'today_chat' })) {
         return res.status(409).json(keyed('The assistant is still answering. Wait for it to finish or stop it first.'));
     }
+    // Two writers would mix their questions and answers in one history.
+    if (talkRunsIn(Number(req.body.conversationId))) return res.status(409).json(keyed('A talk is running in this conversation. End it first.'));
     // The client sends only WHERE it is (a view name and ids). The description
     // is built from the database, so the prompt can never be fed prose the
     // client made up about a topic that does not exist.

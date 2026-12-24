@@ -26,6 +26,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+import { mock } from 'node:test';
 
 const scratch = mkdtempSync(join(tmpdir(), 'talk-gates-'));
 process.env.DB_PATH = join(scratch, 'test.db');
@@ -178,6 +179,11 @@ try {
             heard(w.f, 'Light.'); speaks(w.f, 'Right.'); w.f.emit({ type: 'turn' });
             w.s.tick();
             ok('...later ones wait behind it', w.kept.length === 0 && w.s.state().unsaved === 3, w.s.state());
+            heard(w.f, 'So sugar'); w.clock += 100;
+            const back = [];
+            w.s.attach((e) => back.push(e))();
+            ok('a page that comes back is told them, under the same numbers, and the words being spoken',
+                back[0].type === 'state' && back[1].type === 'words' && JSON.stringify(back[1].unsaved.map(u => [u.n, u.text])) === '[[1,"What does a leaf need?"],[2,"Light."],[3,"Right."]]' && back[1].heard === 'So sugar', back);
             w.full = false;
             w.s.tick();
             const again = w.events.filter(e => e.type === 'kept' && !e.unsaved);
@@ -187,7 +193,7 @@ try {
             w.s.say('Last one');
             w.full = false;
             w.s.end('learner');
-            ok('an end is one more try', words(w).endsWith('L:Last one') && w.ended.unsaved === 0, [words(w), w.ended]);
+            ok('an end is one more try', words(w).endsWith('L:So sugar | L:Last one') && w.ended.unsaved === 0 && w.s.unsaved().length === 0, [words(w), w.ended]);
             console.error = say;
         }
         {
@@ -612,6 +618,8 @@ try {
             e.close();
             return [midway, socks.length, seen.filter(x => x === 'usage').length];
         };
+        // The half second is the test's own: how fast this machine runs decides nothing.
+        mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
         const talk = await run(TALK_VOICE), teacher = await run(undefined);
         ok('a planned change of link in a talk waits for the end of the answer; the screen teacher\'s is as it was', JSON.stringify([talk, teacher]) === '[[1,2,1],[2,2,0]]', [talk, teacher]);
         {
@@ -622,8 +630,11 @@ try {
             const s = socks[0];
             s.says({ serverContent: { modelTurn: { parts: [] } } }); s.says({ goAway: { timeLeft: '30s' } });
             s.says({ serverContent: { turnComplete: true } });
-            for (let i = 0; i < 8; i++) { await wait(100); s.says({ serverContent: { inputTranscription: { text: 'and' } } }); }
-            ok('...at most half a second, whatever is said meanwhile', socks.length === 2, String(socks.length));
+            for (let i = 0; i < 4; i++) { mock.timers.tick(100); await settle(); s.says({ serverContent: { inputTranscription: { text: 'and' } } }); }
+            const early = socks.length;
+            for (let i = 0; i < 2; i++) { mock.timers.tick(100); await settle(); s.says({ serverContent: { inputTranscription: { text: 'and' } } }); }
+            await settle();
+            ok('...at most half a second, whatever is said meanwhile', early === 1 && socks.length === 2, [early, socks.length]);
             e.close();
             socks.length = 0;
             const e2 = geminiEngine({ key: 'k', onEvent: () => { }, open });
@@ -631,11 +642,12 @@ try {
             await settle(); socks[0].says({ setupComplete: {} }); await up2;
             socks[0].says({ serverContent: { modelTurn: { parts: [] } } }); socks[0].says({ goAway: { timeLeft: '30s' } });
             socks[0].says({ serverContent: { turnComplete: true } }); socks[0].says({ serverContent: { modelTurn: { parts: [] } } });
-            await wait(700);
+            mock.timers.tick(700); await settle();
             ok('...and an answer begun in that half second is let finish too', socks.length === 1, String(socks.length));
             e2.close();
         }
         const apart = await run(TALK_VOICE, true);
+        mock.timers.reset();
         ok('...and for what that answer cost, so it counts towards the limit', JSON.stringify(apart) === '[1,2,1]', apart);
     }
     {
@@ -822,6 +834,8 @@ try {
         engine.emit({ type: 'turn' });
         ok('the page hears what was kept', await until('"type":"kept"'), stream.slice(-300));
         const rows = db.prepare('SELECT * FROM chat_messages ORDER BY id').all();
+        engine.emit({ type: 'usage', usage: {} });
+        ok('...and every state names the conversation, so a page that missed its first words finds it', await until(`"conversationId":${rows[0]?.conversation_id}}`) && /"type":"state"[^\n]*"conversationId":null/.test(stream) && new RegExp(`"type":"state"[^\\n]*"conversationId":${rows[0]?.conversation_id}`).test(stream), stream.slice(-300));
         ok('what was said is an ordinary conversation of the topic',
             rows.length === 2 && rows[0].role === 'user' && rows[1].role === 'assistant' && rows[0].conversation_id === rows[1].conversation_id
             && db.prepare('SELECT node_id FROM chat_conversations WHERE id = ?').get(rows[0].conversation_id)?.node_id === node, rows);
@@ -830,6 +844,9 @@ try {
         ok('what the learner said is kept as it is', rows[0]?.content === 'What do my notes say about [[src:1]] stomata?', rows[0]?.content);
         r = await call('DELETE', `/api/ai/conversations/${rows[0]?.conversation_id}`);
         ok('the conversation a talk runs in is not deleted under it', r.status === 409 && db.prepare('SELECT count(*) n FROM chat_messages').get().n === 2, r.text);
+
+        r = await call('POST', '/api/ai/assistant/stream', { message: 'And typed?', conversationId: rows[0]?.conversation_id });
+        ok('nothing is typed into it from another page meanwhile', r.status === 409 && db.prepare('SELECT count(*) n FROM chat_messages').get().n === 2, r.text);
 
         r = await call('POST', `/api/talk/${id}/say`, { text: 'Is that all?' });
         const typedRow = db.prepare('SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1').get();
@@ -856,8 +873,17 @@ try {
         heard(engine, 'And light?'); speaks(engine, 'Red and blue.'); engine.emit({ type: 'turn' });
         ok('a conversation deleted meanwhile does not lose the next words', db.prepare('SELECT count(*) n FROM chat_messages').get().n === 2);
         engine.emit({ type: 'usage', usage: { promptTokensDetails: [{ modality: 'AUDIO', tokenCount: 1000 }] } });
+        db.exec("CREATE TRIGGER refuse BEFORE INSERT ON chat_messages BEGIN SELECT RAISE(ABORT, 'full'); END");
+        const say = console.error; console.error = () => { };
+        heard(engine, 'And water?'); speaks(engine, 'Yes.'); engine.emit({ type: 'turn' });
         r = await call('POST', `/api/talk/${id}/end`, {});
+        console.error = say;
+        db.exec('DROP TRIGGER refuse');
         ok('the learner ends it', r.json?.state === 'ended' && engine.closed === 1, r.text);
+        const told = r.text;
+        ok('...and is told which words were not saved', JSON.stringify(r.json?.lost?.map(u => u.text)) === '["And water?","Yes."]' && r.json.conversationId !== null, told);
+        r = await call('POST', `/api/talk/${id}/end`, {});
+        ok('...also when it is asked again, since the first answer may not arrive', r.status === 200 && r.text === told, r.text);
         ok('the page hears that it ended', await until('"type":"ended"'));
         await reading;
         const after = library();
@@ -874,6 +900,22 @@ try {
         db.transaction(() => { for (let i = 0; i < 405; i++) recordLiveSession({ startedAt: i, endedAt: i + 1, summary: { mode: 'talk', liveMs: 1 } }); })();
         const left = db.prepare("SELECT count(*) n FROM live_sessions WHERE mode = 'talk'").get().n;
         ok('many talks push out old talks, never a screen teacher\'s session and its record', left === 400 && theirs.length > 0 && theirs.every(x => db.prepare('SELECT 1 FROM live_sessions WHERE id = ?').get(x)), [left, theirs]);
+        {
+            const tasks = await import('../server/tasks.js');
+            const chat = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Leaves', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')").run().lastInsertRowid);
+            let done = () => { };
+            const { task } = tasks.createTask({ kind: 'today_chat', label: 'x', origin: { surface: 'assistant' }, meta: { conversationId: chat }, run: () => new Promise(res => { done = () => res({}); }) });
+            for (let i = 0; i < 150 && !tasks.findActive({ kind: 'today_chat' }); i++) await wait(20);
+            const made = engine;
+            r = await call('POST', '/api/talk', { nodeId: node, conversationId: chat });
+            ok('a talk does not start in a conversation the assistant is answering in', r.status === 409 && r.json?.reason === 'answering' && engine === made, r.text);
+            r = await call('DELETE', `/api/ai/conversations/${chat}`);
+            ok('...nor is it deleted under the answer', r.status === 409 && !!db.prepare('SELECT 1 FROM chat_conversations WHERE id = ?').get(chat), r.text);
+            await settle(); done();
+            for (let i = 0; i < 150 && tasks.findActive({ kind: 'today_chat' }); i++) await wait(20);
+            ok('...and does once it has answered', !!task && (await call('POST', '/api/talk', { nodeId: node, conversationId: chat })).status === 200);
+            await call('POST', '/api/talk/end', {});
+        }
         r = await call('POST', '/api/talk', { nodeId: node });
         r = await call('POST', '/api/talk', { nodeId: node });
         const named = r.json?.talk;

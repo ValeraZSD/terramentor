@@ -71,10 +71,11 @@ const talk = await import(`data:text/javascript;base64,${Buffer.from(outputFiles
 const now = () => talk.useTalk.getState();
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
-let seq = 0;
-const state = (over = {}) => ({ id: 't1', seq: ++seq, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
+let seq = 0, talks = 0;
+const state = (over = {}) => ({ id: `t${talks}`, seq: ++seq, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
 /** A talk that runs; `push` is the server saying something on its stream. */
 async function begin() {
+    talks++;
     calls.length = 0;
     const queue = [];
     let wake = () => { };
@@ -88,6 +89,8 @@ async function begin() {
     await started; await settle();
     return { push: async (e) => { queue.push(e); wake(); await settle(); } };
 }
+/** End's answer, naming the turns that were lost. */
+const ended = (lost, over = {}) => state({ state: 'ended', unsaved: lost.length, lost: lost.map(([n, role, text]) => ({ n, role, text, cut: false })), ...over });
 const finish = async () => { const over = talk.endTalk(); await settle(); waiting('end').at(-1)?.res(state({ state: 'ended' })); await over; await settle(); };
 
 {
@@ -143,17 +146,17 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
 }
 {
     // The answer to End overtakes the last word on the stream.
-    const last = async (unsaved) => { const over = talk.endTalk(); await settle(); waiting('end')[0].res(state({ state: 'ended', unsaved })); await over; await settle(); return now().turns.map(x => [x.id, x.text]); };
+    const last = async (...lost) => { const over = talk.endTalk(); await settle(); waiting('end')[0].res(ended(lost)); await over; await settle(); return now().turns.map(x => [x.id, x.text]); };
     let t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
-    const saved = await last(0);
+    const saved = await last();
     ok('words saved by the End itself are not called unsaved', saved.length === 0, saved);
     talk.clearLostWords();
     t = await begin();
     await t.push({ type: 'heard', text: 'It needs ATP.' });
     await t.push({ type: 'said', text: 'Exactly.' });
     await t.push({ type: 'heard', text: 'And NADPH?', next: true });
-    const lost = await last(3);
+    const lost = await last([1, 'user', 'It needs ATP.'], [2, 'assistant', 'Exactly.'], [3, 'user', 'And NADPH?']);
     ok('words the End could not save stay on the screen', JSON.stringify(lost) === JSON.stringify([[null, 'It needs ATP.'], [null, 'Exactly.'], [null, 'And NADPH?']]), lost);
     const words = () => now().lost.map(x => x.text).join(' ');
     talk.clearTalkNotice();
@@ -161,7 +164,7 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
     ok('...nor does a new talk', words() === 'It needs ATP. Exactly. And NADPH?', words());
-    const once = await last(1);
+    const once = await last([1, 'user', 'Hi.']);
     ok('...once', once.length === 1, once);
     ok('a second talk adds what it lost', words() === 'It needs ATP. Exactly. And NADPH? Hi.', words());
     ok('no reload takes them away meanwhile', holds.includes('lost words') && !holds.includes('talk'), holds);
@@ -173,11 +176,94 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
         await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
         const over = talk.endTalk(); await settle();
         waiting('end')[0].rej(new Error('offline')); await over; await settle();
-        const before = now().lost.length;
-        waiting('end')[1].res(state({ state: 'ended', unsaved })); await settle();
+        const before = now().lost.length, sure = now().lost[0]?.sure;
+        waiting('end')[1].res(ended(unsaved ? [[1, 'user', 'Hi.']] : [])); await settle();
+        ok('an End that did not answer says only that they may be lost', sure === false, sure);
         ok(unsaved ? 'an End that got there late and could not save them leaves the warning' : 'an End that got there late and saved them takes the warning back',
-            before === 1 && now().lost.length === left && now().turns.length === left, [before, now().lost, now().turns]);
+            before === 1 && now().lost.length === left && now().turns.length === left && now().lost.every(x => x.sure), [before, now().lost, now().turns]);
     }
+    talk.clearLostWords();
+}
+{
+    const words = () => now().lost.map(x => x.text).join(' ');
+    // The typed question was saved by the End, the answer to it was not: one of each.
+    let t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'user', text: 'Why?', cut: false, unsaved: true });
+    await t.push({ type: 'said', text: 'Because.' });
+    let over = talk.endTalk(); await settle();
+    waiting('end')[0].res(ended([[2, 'assistant', 'Because.']], { conversationId: 9 })); await over; await settle();
+    ok('the lost words are the ones the server names, not as many as it counts', words() === 'Because.' && now().lost[0].sure, now().lost);
+    ok('...and the conversation the last words made is known', now().conversationId === 9, now().conversationId);
+    talk.clearLostWords();
+
+    t = await begin();
+    await t.push({ type: 'heard', text: 'It needs ATP.' });
+    await t.push({ type: 'said', text: 'Exact' });
+    over = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await over; await settle();
+    ok('an End that got no answer keeps the words being spoken', words() === 'It needs ATP. Exact', now().lost);
+    waiting('end')[1].res(ended([[2, 'assistant', 'Exactly.']], { conversationId: 11 })); await settle();
+    ok('...until the server says which were lost, and where the rest is', words() === 'Exactly.' && now().lost[0].sure && now().conversationId === 11, [now().lost, now().conversationId]);
+    talk.clearLostWords();
+
+    t = await begin();
+    await t.push({ type: 'heard', text: 'Water.' });
+    over = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await over; await settle();
+    for (let i = 1; i < 8; i++) { waiting('end')[i]?.rej(new Error('offline')); await settle(); mock.timers.tick(30_000); await settle(); }
+    waiting('end')[8]?.res(ended([])); await settle();
+    ok('...however long the way back takes', words() === '' && waiting('end').length === 9, [now().lost, waiting('end').length]);
+
+    t = await begin();
+    await t.push({ type: 'heard', text: 'Hm.' });
+    over = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await over; await settle();
+    talk.clearLostWords();
+    const late = waiting('end')[1];
+    t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'user', text: 'New.', cut: false, id: 50, conversationId: 12 });
+    late.res(ended([[1, 'user', 'Hm.']], { conversationId: 11 })); await settle();
+    ok('words put away stay away, and a late answer changes nothing of the next talk', words() === '' && now().turns.length === 1 && now().conversationId === 12, [now().lost, now().turns, now().conversationId]);
+
+    // The page heard nothing for a while: a turn was saved, another was not, a third is being spoken.
+    await t.push({ type: 'kept', n: 2, role: 'user', text: 'Saved since.', cut: false, unsaved: true });
+    await t.push({ type: 'heard', text: 'Old' });
+    const read = now().kept;
+    await t.push({ type: 'state', ...state({ unsaved: 1, conversationId: 13 }) });
+    await t.push({ type: 'words', unsaved: [{ n: 3, role: 'assistant', text: 'Missed.', cut: false }], heard: 'And', said: '', next: '' });
+    ok('a page that comes back shows what it missed, once', now().turns.map(x => x.text).join(' ') === 'New. Missed.' && now().heard === 'And' && now().conversationId === 13 && now().kept > read, [now().turns, now().heard, now().conversationId]);
+    const again = now().kept;
+    await t.push({ type: 'words', unsaved: [{ n: 3, role: 'assistant', text: 'Missed.', cut: false }], heard: '', said: '', next: '' });
+    ok('...and reads the conversation again for what was saved', now().kept > again && now().heard === '', now().kept);
+    await t.push({ type: 'kept', n: 3, role: 'assistant', text: 'Missed.', cut: false, id: 51, conversationId: 13 });
+    ok('...and the turn is the same one when it is saved', now().turns.length === 2 && now().turns[1].id === 51, now().turns);
+    await finish();
+}
+{
+    // What is typed, and answers that come after their talk.
+    await begin();
+    talk.typeInTalk('And the stroma?');
+    void talk.pauseTalk(); await settle();
+    waiting('pause')[0].res(state({ state: 'paused', epoch: 1 })); await settle();
+    ok('what was typed outlives a pause', now().phase === 'paused' && now().draft === 'And the stroma?', now().draft);
+    talk.typeInTalk('');
+    const asked = talk.askInTalk('What is a leaf?'); await settle();
+    waiting('say')[0].rej(new Error('paused'));
+    ok('a question handed over during it waits in the field, with the reason', await asked && now().draft === 'What is a leaf?' && now().problem?.text === 'paused', [now().draft, now().problem]);
+    void talk.resumeTalk(); await settle();
+    waiting('resume')[0].res(state({ epoch: 1 })); await settle();
+    const sent = talk.sayInTalk('What is a leaf?'); await settle();
+    waiting('say')[1].res({ ok: true }); await sent;
+    ok('...and leaves it once it is said', now().draft === null && now().problem === null, now().draft);
+    const old = talk.askInTalk('Too late'); await settle();
+    const slow = waiting('say')[2];
+    talk.typeInTalk('Half a thought');
+    await finish();
+    ok('what was not sent is handed back at the end, once', talk.takeTalkDraft() === 'Half a thought' && talk.takeTalkDraft() === '');
+    await begin();
+    slow.rej(new Error('old talk'));
+    ok('an answer to the talk before says nothing in the next', await old === false && now().problem === null && now().draft === null, [now().problem, now().draft]);
+    await finish();
     talk.clearLostWords();
 }
 {

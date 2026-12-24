@@ -29,7 +29,9 @@ export default function LostWords({ className = '', children }: { className?: st
             <div className="flex min-w-0 flex-1 basis-64 items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
-                    <p role="alert" className="break-words">{t("The last words could not be saved. Copy them if you need them.")}</p>
+                    <p role="alert" className="break-words">{lost.every(turn => turn.sure)
+                        ? t("The last words could not be saved. Copy them if you need them.")
+                        : t("The last words may not have been saved. Copy them if you need them.")}</p>
                     <p dir="auto" className="truncate text-secondary">{lost.map(turn => turn.text).join(' · ')}</p>
                 </div>
             </div>

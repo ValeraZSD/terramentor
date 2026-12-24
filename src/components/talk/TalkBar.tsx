@@ -5,7 +5,7 @@ import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
 import { motionReduced } from '../../utils/accessibility';
-import { endTalk, hushTalk, micLevel, pauseTalk, resumeTalk, sayInTalk, switchMic, useTalk } from './talk';
+import { endTalk, hushTalk, micLevel, pauseTalk, resumeTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
 import { useTalkWords, type TalkMode } from './useTalkWords';
 
 /** The longest typed turn the server takes (server/routes/talk.js, SAY_MAX). */
@@ -80,18 +80,18 @@ function MicButton() {
     );
 }
 
-/** Typing instead of saying it. Its button is Stop while the tutor speaks and nothing is typed. */
+/** Typing instead of saying it. Its button is Stop while the tutor speaks and nothing is typed. While the talk is paused it only holds the words. */
 function TypeRow() {
     const { t } = useTranslation();
     const speaking = useTalk(s => s.speaking);
-    const [text, setText] = useState('');
+    const paused = useTalk(s => s.phase === 'paused');
+    const text = useTalk(s => s.draft ?? '');
     const [sending, setSending] = useState(false);
     const send = async () => {
         const words = text.trim();
-        if (!words || sending) return;
+        if (!words || sending || paused) return;
         setSending(true);
-        // Kept in the field when it did not get there, and so is what was typed meanwhile.
-        if (await sayInTalk(words)) setText(now => (now === text ? '' : now));
+        await sayInTalk(words);
         setSending(false);
     };
     return (
@@ -101,7 +101,7 @@ function TypeRow() {
                 className="flex-1 min-w-0 select-text"
                 value={text}
                 maxLength={SAY_MAX}
-                onChange={e => setText(e.target.value)}
+                onChange={e => typeInTalk(e.target.value)}
                 onKeyDown={e => {
                     if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!e.repeat) void send(); }
                 }}
@@ -112,7 +112,7 @@ function TypeRow() {
             {speaking && !text.trim() ? (
                 <IconButton size="lg" variant="subtle" onClick={hushTalk} label={t("Stop the tutor speaking")} icon={<Square className="w-4 h-4" />} />
             ) : (
-                <IconButton size="lg" variant="primary" onClick={() => void send()} busy={sending} disabled={!text.trim()} label={t("Send")} tooltip={false} icon={<Send className="w-4 h-4" />} />
+                <IconButton size="lg" variant="primary" onClick={() => void send()} busy={sending} disabled={!text.trim() || paused} label={t("Send")} tooltip={false} icon={<Send className="w-4 h-4" />} />
             )}
         </div>
     );
@@ -132,6 +132,7 @@ export default function TalkBar() {
     const spent = useTalk(s => s.usd);
     const limitUsd = useTalk(s => s.limitUsd);
     const moreUsd = useTalk(s => s.moreUsd);
+    const typed = useTalk(s => s.draft !== null);
     const { mode, head, line } = useTalkWords();
     const [resuming, setResuming] = useState(false);
     const goOn = async () => { setResuming(true); await resumeTalk(); setResuming(false); };
@@ -156,7 +157,7 @@ export default function TalkBar() {
                     </p>
                 )}
             </div>
-            {phase === 'live' && <TypeRow />}
+            {(phase === 'live' || (phase === 'paused' && typed)) && <TypeRow />}
             {why === 'limit' && phase === 'paused' && spent - limitUsd >= 0.005 && <p className="text-help text-secondary">{t("The last answer went a little over your limit.")}</p>}
             <div className="flex flex-wrap gap-2">
                 {phase === 'live' && (

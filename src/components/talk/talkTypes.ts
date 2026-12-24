@@ -22,7 +22,14 @@ export interface TalkSessionState {
     unsaved: number;
 }
 
-export interface TalkShown extends TalkSessionState { nodeId: number; title: string; conversationId: number | null }
+/** A turn the library has not taken. */
+export interface TalkUnsaved { n: number; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean }
+
+export interface TalkShown extends TalkSessionState {
+    nodeId: number; title: string; conversationId: number | null;
+    /** End's answer: the turns that could not be saved. */
+    lost?: TalkUnsaved[];
+}
 
 export interface TalkStatus {
     on: boolean;
@@ -37,7 +44,9 @@ export interface TalkStatus {
 }
 
 export type TalkEvent =
-    | ({ type: 'state' } & TalkSessionState)
+    | ({ type: 'state'; conversationId?: number | null } & TalkSessionState)
+    /** The words as they stand, told to a page that starts listening: it may have missed some. */
+    | { type: 'words'; unsaved: TalkUnsaved[]; heard: string; said: string; next: string }
     | { type: 'audio'; data: string }
     | { type: 'said'; text: string }
     /** `next`: said over the tutor, so it opens the next turn. `half`: it stops in the middle of a sentence, so the tutor waits. */
@@ -51,4 +60,4 @@ export type TalkEvent =
     | { type: 'searching'; query: string }
     | { type: 'searched'; query: string; found: number | null }
     | { type: 'error'; kind: string }
-    | { type: 'ended'; summary: { liveMs: number; why: string; usd: number } };
+    | { type: 'ended'; summary: { liveMs: number; why: string; usd: number; unsaved: number } };

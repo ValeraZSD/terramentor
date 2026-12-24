@@ -16,7 +16,7 @@ import { holdReload } from '../../utils/freshness';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { reportFrameActivity } from '../../utils/frameActivity';
 import { keepScreenOn } from '../../utils/screenAwake';
-import type { TalkEvent, TalkSessionState, TalkStatus } from './talkTypes';
+import type { TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
 export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string }
@@ -52,12 +52,15 @@ interface Talk {
     /** What the tutor is looking up in the files right now. */
     looking: string | null;
     turns: TalkTurn[];
-    /** Turns that ended talks could not save: kept through a new start, until the learner puts them away. */
-    lost: (TalkTurn & { talk: string | null })[];
+    /** Turns that ended talks could not save: kept through a new start, until the learner puts them away.
+     *  `sure`: the server said so; without it, its answer has not come (yet). */
+    lost: (TalkTurn & { talk: string | null; sure: boolean })[];
     /** The words of the turn being spoken. */
     heard: string;
     said: string;
     next: string;
+    /** What is typed in the talk's own field: it outlives a pause. Null while the field is untouched. */
+    draft: string | null;
     /** Counts the starts, so a screen can bring the talk's conversation up once. */
     begun: number;
     /** Moves on when a turn was stored, so a screen showing the conversation reads it again. */
@@ -71,7 +74,7 @@ const RUNNING = { speaking: false, thinking: false, half: false, looking: null, 
 
 export const useTalk = create<Talk>(() => ({
     status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
-    mic: true, turns: [], lost: [], begun: 0, kept: 0, problem: null, over: null, ...RUNNING,
+    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
@@ -121,6 +124,8 @@ interface Run {
     failed: string;
 }
 let run: Run | null = null;
+/** The talk `turns` came from: it stays the last one after its end. */
+let lastTalk: string | null = null;
 let level = 0;
 let turnKey = 0;
 /** How loud the learner is right now, 0 to 1: read on every frame by the microphone button, so not state. */
@@ -188,7 +193,8 @@ async function pump(r: Run): Promise<void> {
         const limit = setTimeout(() => one.abort(), SEND_MS);
         try {
             const res = await api.talkAudio(r.id, chunk.pcm, chunk.epoch, one.signal);
-            if (res.status === 404) { finish(r, { why: 'page-gone' }); break; }
+            // Answered after the End the learner pressed: nothing went wrong.
+            if (res.status === 404) { if (r.held !== 'end') pageGone(r); break; }
         } catch {
             // A send that stalled: what queued behind it is old by now.
             r.queue.length = 0;
@@ -265,19 +271,26 @@ async function openMic(r: Run): Promise<TalkProblem | null> {
 
 // ---- what the server says ---------------------------------------------------
 
+const asTurn = (u: TalkUnsaved): TalkTurn => ({ key: `talk-${++turnKey}`, n: u.n, id: null, role: u.role, text: `${u.text}${u.cut ? ' …' : ''}` });
+/** `turns` with exactly the ones the server names as unsaved: a turn it does not name is in the conversation. */
+const settled = (turns: TalkTurn[], unsaved: TalkUnsaved[]): TalkTurn[] =>
+    [...turns.filter(turn => turn.id !== null), ...unsaved.map(u => turns.find(turn => turn.id === null && turn.n === u.n) ?? asTurn(u))];
+
 /** The screen stays on while they talk; a paused talk may wait for hours, so it follows the device's own rule. */
 function screenOn(r: Run, on: boolean): void {
     if (on) r.screen ??= keepScreenOn();
     else { r.screen?.(); r.screen = null; }
 }
 
-function takeState(r: Run, s: TalkSessionState): boolean {
+function takeState(r: Run, s: TalkSessionState & { conversationId?: number | null }): boolean {
     // An answer that comes after the talk ended would bring it back.
     if (run !== r) return false;
     if (!takesOver(r.lastState, s)) return false;
     r.lastState = { id: s.id, seq: s.seq };
     r.epoch = s.epoch;
     set({ usd: s.usd, limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
+    // Made while this page heard nothing.
+    if (s.conversationId != null && s.conversationId !== get().conversationId) set(p => ({ conversationId: s.conversationId, kept: p.kept + 1 }));
     // Saved while this page heard nothing: the conversation holds them, under numbers it was not told.
     if (!s.unsaved && get().turns.some(turn => turn.id === null)) set(p => ({ turns: p.turns.filter(turn => turn.id !== null), kept: p.kept + 1 }));
     if (s.state === 'paused') {
@@ -330,6 +343,8 @@ function onEvent(r: Run, e: TalkEvent): void {
                 kept: s.kept + 1,
             }));
             return;
+        // Read again: a turn stored meanwhile is not among them.
+        case 'words': set(s => ({ kept: s.kept + 1, turns: settled(s.turns, e.unsaved), heard: e.heard, said: e.said, next: e.next })); return;
         case 'open': set({ heard: e.heard, next: '', said: '', half: false }); return;
         case 'interrupted': silence(r); return;
         case 'searching': set({ looking: e.query, thinking: true }); r.lastWords = Date.now(); return;
@@ -364,16 +379,13 @@ async function follow(r: Run): Promise<void> {
             }
         } catch (err) {
             if (run !== r) return;
-            if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
+            if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
         } finally {
             clearTimeout(limit);
             r.events.signal.removeEventListener('abort', stop);
         }
         if (run !== r) return;
-        if (Date.now() - alive > GIVE_UP_MS) {
-            void endOnServer(id);
-            return finish(r, { why: 'page-gone' });
-        }
+        if (Date.now() - alive > GIVE_UP_MS) return pageGone(r);
         set({ linkUp: false });
         await new Promise(res => setTimeout(res, 1000));
         // Turns stored while nothing was heard are read with the conversation.
@@ -381,15 +393,27 @@ async function follow(r: Run): Promise<void> {
     }
 }
 
-/** The talk is over: everything it held is let go, once. */
-function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsaved?: number } | null): void {
+/** The page lost the talk. The server may still run it, or knows what became of its last words. */
+function pageGone(r: Run): void {
     if (run !== r) return;
-    // The answer can overtake the stream, which is let go of below: what it says of the last words is settled first.
-    if (sum?.unsaved === 0) set(s => ({ turns: s.turns.filter(turn => turn.id !== null) }));
-    else if (sum?.unsaved && get().turns.filter(turn => turn.id === null).length < sum.unsaved) {
+    finish(r, { why: 'page-gone' });
+    void endOnServer(r.id!);
+}
+
+/**
+ * The talk is over: everything it held is let go, once. `lost`, or else `unsaved`, is the server's word on
+ * the last turns; with neither, all that is not known to be saved is kept as words that may be lost.
+ */
+function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsaved?: number; lost?: TalkUnsaved[] } | null): void {
+    if (run !== r) return;
+    const sure = sum?.lost !== undefined || sum?.unsaved !== undefined;
+    // End's answer can overtake the stream, which is let go of below: what it says of the last words is settled first.
+    if (sum?.lost) { const { lost } = sum; set(s => ({ turns: settled(s.turns, lost) })); }
+    else if (sum && !sure) {
         const { heard, said, next } = get();
-        const lost = [{ role: 'user' as const, text: heard.trim() }, { role: 'assistant' as const, text: said.trim() }, { role: 'user' as const, text: next.trim() }].filter(turn => turn.text);
-        set(s => ({ turns: [...s.turns, ...lost.map(turn => ({ ...turn, key: `talk-${++turnKey}`, n: -turnKey, id: null }))] }));
+        const open = ([['user', heard], ['assistant', said], ['user', next]] as const).filter(([, text]) => text.trim());
+        // No number of the server's: these are the page's own.
+        set(s => ({ turns: [...s.turns, ...open.map(([role, text]) => asTurn({ n: -(turnKey + 1), role, text: text.trim(), cut: false }))] }));
     }
     silence(r);
     closeMic(r);
@@ -400,7 +424,7 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     void r.ctx.close().catch(() => { });
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
-        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id }))],
+        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id, sure }))],
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
@@ -428,6 +452,7 @@ let lastStart: { about: TalkAbout; conversationId: number | null } | null = null
 export async function startTalk(about: TalkAbout, conversationId: number | null = null, first?: () => Promise<unknown>): Promise<void> {
     if (run) return;
     lastStart = { about, conversationId };
+    lastTalk = null;
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
@@ -436,7 +461,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         beat: setInterval(() => beat(r), 200), letGo: [],
     };
     run = r;
-    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], problem: null, over: null, ...RUNNING });
+    set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
     r.letGo.push(holdReload('talk'), () => screenOn(r, false));
     screenOn(r, true);
     // A phone put away stops the page, and nobody should be heard from a pocket.
@@ -451,15 +476,15 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     void micQuestionOpen().then(open => { if (open && run === r && !r.mic) set({ askingMic: true }); });
     let problem: TalkProblem | null;
     try { problem = await openMic(r); } catch { problem = { kind: 'mic-missing' }; }
-    set({ askingMic: false });
     if (run !== r) return;
+    set({ askingMic: false });
     if (problem) { finish(r, null); set({ problem }); return; }
     try {
         await first?.();
         if (run !== r) return;
         const s = await api.talkStart(about, conversationId, r.events.signal);
         if (run !== r) { void api.talkControl(s.id, 'end').catch(() => { }); return; }
-        r.id = s.id;
+        r.id = lastTalk = s.id;
         set({ title: s.title, nodeId: s.nodeId });
         takeState(r, s);
         void follow(r);
@@ -509,7 +534,7 @@ async function tryPause(r: Run): Promise<void> {
     for (let tries = 0; tries < 3 && run === r && r.held === 'pause' && !r.goingOn; tries++) {
         try { const s = await api.talkControl(r.id!, 'pause'); if (r.held === 'pause') takeState(r, s); return; }
         catch (err) {
-            if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
+            if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
             if (!r.goingOn) await new Promise(res => setTimeout(res, 2000));
         }
     }
@@ -530,8 +555,8 @@ export async function resumeTalk(): Promise<void> {
     r.lastWords = 0;
     try { takeState(r, await api.talkControl(r.id, 'resume')); }
     catch (err) {
-        if ((err as { status?: number } | null)?.status === 404) return finish(r, { why: 'page-gone' });
-        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
+        if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
+        if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
     }
 }
 
@@ -545,27 +570,48 @@ export async function endTalk(): Promise<void> {
     if (!r.id) return finish(r, null);
     try {
         const s = await api.talkControl(r.id, 'end');
-        finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd, unsaved: s.unsaved });
-    } catch (err) {
+        // Ended by itself while the answer was on its way: the answer still names what was lost.
+        if (run !== r) return settleLost(r.id, s);
+        // Its last words may have made the conversation.
+        if (s.conversationId !== null) set({ conversationId: s.conversationId });
+        finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd, unsaved: s.unsaved, lost: s.lost });
+    } catch {
         finish(r, { why: 'learner' });
-        if ((err as { status?: number } | null)?.status !== 404) void endOnServer(r.id);
+        void endOnServer(r.id);
     }
 }
 
 /** Ends the talk on the server when the press did not get there: until it does, or the server notices that
- *  no page follows, the engine is still billed. */
+ *  no page follows, the engine is still billed. Asked on, more slowly, while the page shows words that only
+ *  the answer can call saved or lost. */
 async function endOnServer(id: string): Promise<void> {
-    for (let tries = 0; tries < 5; tries++) {
+    for (let tries = 0; tries < 5 || get().lost.some(turn => turn.talk === id && !turn.sure); tries++) {
         try {
-            const s = await api.talkControl(id, 'end');
-            if (!s.unsaved) forget(turn => turn.talk === id);
+            settleLost(id, await api.talkControl(id, 'end'));
             return;
         }
         catch (err) {
             if ((err as { status?: number } | null)?.status === 404) return;
-            await new Promise(res => setTimeout(res, 3000));
+            await new Promise(res => setTimeout(res, tries < 5 ? 3000 : 30_000));
         }
     }
+}
+
+/** Talks whose lost words the learner put away: an answer that comes later does not bring them back. */
+const putAway = new Set<string | null>();
+
+/** The server's word, come after the page let go of the talk, on which of its last turns were lost. */
+function settleLost(id: string, s: TalkShown): void {
+    const before = get();
+    const names = s.lost ?? [];
+    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).map(turn => ({ ...turn, talk: id, sure: true }));
+    set({
+        lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
+        ...(lastTalk === id ? {
+            turns: [...before.turns.filter(turn => turn.id !== null), ...lost],
+            conversationId: s.conversationId ?? before.conversationId, kept: before.kept + 1,
+        } : {}),
+    });
 }
 
 /** The tutor falls silent; the talk goes on. */
@@ -592,22 +638,42 @@ export async function sayInTalk(text: string): Promise<boolean> {
     if (!r?.id || !text.trim()) return false;
     silence(r);
     try { await api.talkSay(r.id, text); }
-    catch (err) { set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
+    catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
     r.lastWords = Date.now();
     r.lastLoud = 0;
-    set({ problem: null });
+    // What was typed meanwhile stays.
+    if (run === r) set(s => ({ problem: null, draft: s.draft?.trim() === text.trim() ? null : s.draft }));
     return true;
+}
+
+/** What is in the talk's field. Emptied while paused it is still the field in use, so it stays. */
+export const typeInTalk = (text: string) => set(s => ({ draft: text || (s.phase === 'paused' ? '' : null) }));
+
+/** A question another screen hands to the talk: one it does not take now waits in its field. False when the talk is over. */
+export async function askInTalk(text: string): Promise<boolean> {
+    const r = run;
+    if (await sayInTalk(text)) return true;
+    if (!r || run !== r) return false;
+    set(s => ({ draft: s.draft?.trim() ? `${s.draft} ${text}` : text }));
+    return true;
+}
+
+/** What the field still held when the talk ended, once. */
+export function takeTalkDraft(): string {
+    const { draft } = get();
+    if (draft !== null) set({ draft: null });
+    return draft?.trim() ?? '';
 }
 
 export const clearTalkNotice = () => set({ problem: null, over: null });
 
-/** These lost turns are put away, or were saved after all: they leave the log too, where they would pass for kept. */
-function forget(which: (turn: Talk['lost'][number]) => boolean): void {
-    const gone = new Set(get().lost.filter(which).map(turn => turn.key));
-    if (gone.size) set(s => ({ lost: s.lost.filter(turn => !gone.has(turn.key)), turns: s.turns.filter(turn => !gone.has(turn.key)), kept: s.kept + 1 }));
+/** The lost turns are put away: they leave the log too, where they would pass for kept. */
+export function clearLostWords(): void {
+    const { lost } = get();
+    const gone = new Set(lost.map(turn => turn.key));
+    for (const turn of lost) putAway.add(turn.talk);
+    if (gone.size) set(s => ({ lost: [], turns: s.turns.filter(turn => !gone.has(turn.key)), kept: s.kept + 1 }));
 }
-
-export const clearLostWords = () => forget(() => true);
 
 // Only this page holds lost words: a reload by itself would take them away.
 let letReload: (() => void) | null = null;

@@ -289,8 +289,12 @@ export function createTalkSession({
         return more;
     }
 
-    const sayKept = (/** @type {{ n: number, turn: Turn }} */ { n, turn }, /** @type {Record<string, unknown>} */ more) =>
-        send({ type: 'kept', n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}), ...more });
+    const shownTurn = (/** @type {{ n: number, turn: Turn }} */ { n, turn }) =>
+        ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}) });
+    const sayKept = (/** @type {{ n: number, turn: Turn }} */ mine, /** @type {Record<string, unknown>} */ more) =>
+        send({ type: 'kept', ...shownTurn(mine), ...more });
+    /** The turns the library has not taken, as the page draws them. */
+    const unsaved = () => unkept.map(shownTurn);
 
     /** Writes the turns that wait, in order, and stops at the first the library does not take. */
     function store() {
@@ -612,10 +616,15 @@ export function createTalkSession({
             };
         })(),
         state: snapshot,
-        /** A page starts listening; returns the call that stops it. @param {PageWriter} write */
+        unsaved,
+        /** A page starts listening; returns the call that stops it. One that comes back is told the words
+         *  as they stand: turns may have ended while it heard nothing. @param {PageWriter} write */
         attach(write) {
             pages.add(write);
-            try { write({ type: 'state', ...snapshot() }); } catch { }
+            try {
+                write({ type: 'state', ...snapshot() });
+                write({ type: 'words', unsaved: unsaved(), heard: asked, said, next: over });
+            } catch { }
             return () => {
                 pages.delete(write);
                 if (!pages.size) pageGoneSince = now();

@@ -39,6 +39,7 @@ import { languagePiece, nodeContext } from '../promptContext.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { recordLiveSession } from '../live/history.js';
 import { LIVE_1_PRICE } from '../live/price.js';
+import * as tasks from '../tasks.js';
 import { sayWhenRunning, sayWhichConversation, voiceInUseBeside } from '../live/inUse.js';
 import { createTalkSession } from '../talk/session.js';
 import { createTalkStore, earlierTurns } from '../talk/store.js';
@@ -63,9 +64,11 @@ export function setTalkEngineForTest(/** @type {typeof realEngine | null} */ fn)
 /** @typedef {ReturnType<typeof createTalkSession>} TalkSession */
 /** @type {{ n: number, session: TalkSession, nodeId: number, title: string, conversationId: () => number | null } | null} */
 let current = null;
+/** What the End of the last talk answers, for a page that did not hear it end. @type {{ id: string, answer: Record<string, unknown> } | null} */
+let last = null;
 /** A start on its way; another meanwhile is refused, as with one running. One that was called off is
  *  nobody's any more: it reaches no engine, or lets go of the one it has.
- *  @type {{ off: boolean, n: number } | null} */
+ *  @type {{ off: boolean, n: number, conversationId: number | null } | null} */
 let starting = null;
 /** Counts the starts: names a talk to a page that may end it, and lets it do nothing else. */
 let starts = 0;
@@ -75,7 +78,7 @@ function callOff() {
     starting = null;
 }
 sayWhenRunning('talk', () => current !== null || starting !== null);
-sayWhichConversation(() => current?.conversationId() ?? null);
+sayWhichConversation(() => (current ? current.conversationId() : starting?.conversationId ?? null));
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -139,7 +142,11 @@ app.post('/api/talk', async (req, res) => {
     if (!node) return res.status(404).json(apiError('no such topic'));
     if (current || starting) return refuseBusy(res);
     if (voiceInUseBeside('talk')) return refuse(res, 409, 'teacher', k('The screen teacher is running. End it first.'));
-    const start = { off: false, n: ++starts };
+    // Its answer would land between the spoken turns, and the talk would not know of it.
+    if (wanted !== null && tasks.findActive({ kind: 'today_chat' })?.publicMeta?.conversationId === wanted) {
+        return refuse(res, 409, 'answering', k('The assistant is still answering in this conversation. Stop it first.'));
+    }
+    const start = { off: false, n: ++starts, conversationId: wanted };
     // Ended from another page, for a talk of its own.
     const busy = () => refuseBusy(res);
     starting = start;
@@ -152,6 +159,8 @@ app.post('/api/talk', async (req, res) => {
     const startedAt = Date.now();
     /** @type {TalkSession | null} */
     let session = null;
+    /** The page has its id, so it can ask how it ended. */
+    let told = false;
     try {
         const earlier = wanted === null ? [] : earlierTurns(wanted);
         if (earlier === null) return res.status(404).json(apiError('no such conversation'));
@@ -175,6 +184,7 @@ app.post('/api/talk', async (req, res) => {
             onTurn: (turn, all) => store.keep(turn, all),
             forgotten: store.gone,
             onEnd: (summary) => {
+                if (told) last = { id: made.id, answer: { ...made.state(), nodeId: node.id, title: node.title, conversationId: store.conversationId(), lost: made.unsaved() } };
                 if (current?.session === made) current = null;
                 if (!current && ticker) { clearInterval(ticker); ticker = null; }
                 store.tell();
@@ -212,6 +222,7 @@ app.post('/api/talk', async (req, res) => {
     if (!talkOn()) { session.end('labs-off'); return refuseOff(res); }
     if (start.off) return busy();
     if (current?.session !== session) return refuse(res, 502, 'engine', k('Could not reach the tutor\'s voice. Try again in a moment.'));
+    told = true;
     res.json(shown());
 });
 
@@ -233,10 +244,12 @@ const theTalk = (/** @type {any} */ req, /** @type {any} */ res, /** @type {any}
 
 app.get('/api/talk/:id/events', theTalk, (req, res) => {
     const session = /** @type {TalkSession} */ (/** @type {any} */ (req).talk);
+    const talk = current;
     const { write, end, stopKeepAlive } = startSseResponse(req, res);
     let detach = () => { };
     detach = session.attach((e) => {
-        write(e);
+        // The conversation may have been made while the page heard nothing.
+        write(e.type === 'state' ? { ...e, conversationId: talk?.conversationId() ?? null } : e);
         if (e.type === 'ended') { detach(); end(); }
     });
     res.on('close', () => { stopKeepAlive(); detach(); });
@@ -267,14 +280,18 @@ app.post('/api/talk/:id/stop', theTalk, (req, res) => {
     res.status(204).end();
 });
 
-for (const what of /** @type {const} */ (['pause', 'resume', 'end'])) {
+for (const what of /** @type {const} */ (['pause', 'resume'])) {
     app.post(`/api/talk/:id/${what}`, theTalk, (req, res) => {
-        const session = /** @type {TalkSession} */ (/** @type {any} */ (req).talk);
-        const talk = current;
-        if (what === 'resume') session.resume(); else session[what]('learner');
-        // Read after: ending keeps the last words, which may be the first of a new conversation.
-        res.json({ ...session.state(), nodeId: talk?.nodeId, title: talk?.title, conversationId: talk?.conversationId() ?? null });
+        /** @type {any} */ (req).talk[what]('learner');
+        res.json(shown());
     });
 }
+
+// Also for a talk that is over: it says which words the library did not take.
+app.post('/api/talk/:id/end', (req, res) => {
+    if (current?.session.id === req.params.id) current.session.end('learner');
+    if (last?.id !== req.params.id) return res.status(404).json(apiError('no such talk'));
+    res.json(last.answer);
+});
 
 export const routes = app.takeRoutes();

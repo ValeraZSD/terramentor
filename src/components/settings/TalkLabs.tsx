@@ -33,6 +33,8 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     const usd = useUsd();
+    /** The running talk keeps the limit it began with. */
+    const running = useTalk(s => s.phase !== 'idle' || !!s.status?.running);
     const [on, setOn] = useState(false);
     const [limit, setLimit] = useState(DEFAULT_LIMIT);
     const [asking, setAsking] = useState(false);
@@ -86,7 +88,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 <SettingRow
                     id={settingTargetId('labs-talk-limit')}
                     label={t("Spending limit for one talk")}
-                    hint={<><span className="block">{t("It pauses and asks; only you can go on past it.")}</span><span className="block">{t("The last answer can go a little over it.")}</span></>}
+                    hint={<><span className="block">{t("It pauses and asks; only you can go on past it.")}</span><span className="block">{t("The last answer can go a little over it.")}</span>{running && <span className="block">{t("A new limit counts from the next talk.")}</span>}</>}
                     control={(
                         <Select fit value={limit} disabled={!snapshot?.ok} onChange={v => void writeLimit(v)} aria-label={t("Spending limit for one talk")} className="tabular-nums">
                             {LIMITS.map(v => <option key={v} value={v}>{usd(Number(v))}</option>)}

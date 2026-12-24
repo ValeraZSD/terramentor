@@ -79,7 +79,7 @@ import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
-import { clearTalkNotice, sayInTalk, useTalk } from './talk/talk';
+import { askInTalk, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -1679,7 +1679,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         loadHistory(target)
             .catch(() => null)
             .then(() => {
-                if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
+                // A talk began while it was read: followed once that is over.
+                if (useTalk.getState().phase !== 'idle') attachedRef.current.delete(active.id);
+                else if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
                 else {
                     attachedRef.current.delete(active.id);
                     if (conversationIdRef.current !== target) leftRef.current.add(active.id);
@@ -2134,8 +2136,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (mine && !turnRunning && (loadingHistory || checking || talkPhase === 'starting')) return;
         setAsking(null);
         if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
-        // Asked while a talk goes on: the tutor in it answers, or a paused one says that it is paused.
-        else if (mine && talking) void sayInTalk(asking).then(said => { if (said) setInput(now => (now === asking ? '' : now)); });
+        // Asked while a talk goes on: the tutor in it answers, or a paused one says so and holds it in its field.
+        else if (mine && talking) void askInTalk(asking).then(said => { if (said) setInput(now => (now === asking ? '' : now)); });
     }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talkPhase, talking, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
@@ -2222,7 +2224,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const talkTitle = useTalk(s => s.title);
     /** From the first word until the line saying what it cost is put away. */
     const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
-    const talkSeenRef = useRef({ begun: 0, kept: 0 });
+    const talkSeenRef = useRef<{ begun: number; kept: number; conversation: number | null }>({ begun: 0, kept: 0, conversation: null });
     /** The reader is at the end of the log, so the talk keeps the newest words in sight; scrolled up, it leaves them where they are. */
     const followTalkRef = useRef(true);
     const showTalk = useRef<() => void>(() => { });
@@ -2230,7 +2232,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const seen = talkSeenRef.current;
         const begun = seen.begun !== talkBegun;
         if (!begun && seen.kept === talkKept) return;
-        talkSeenRef.current = { begun: talkBegun, kept: talkKept };
+        talkSeenRef.current = { begun: talkBegun, kept: talkKept, conversation: talkConversation };
+        // Once it is over the learner may be reading another conversation: that one stays.
+        if (!begun && !talking && conversationIdRef.current !== seen.conversation) return;
         if (begun) followTalkRef.current = true;
         if (begun ? (talkConversation === null || talkConversation !== conversationIdRef.current) : talkConversation !== conversationIdRef.current) {
             setAsking(null);
@@ -2261,6 +2265,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     useEffect(() => {
         if (wasTalking.current === talking) return;
         wasTalking.current = talking;
+        // Typed to the tutor and never sent: it waits in the message box instead.
+        const typed = talking ? '' : takeTalkDraft();
+        if (typed) setInput(now => (now.trim() ? `${now}\n\n${typed}` : typed));
         if (!open || (document.activeElement && document.activeElement !== document.body)) return;
         if (talking) talkBarRef.current?.focus({ preventScroll: true });
         else if (typingIsCheap()) inputRef.current?.focus({ preventScroll: true });

@@ -1723,7 +1723,7 @@ section('the words a talk could not save');
     Object.defineProperty(p.w.navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { copied.push(text); } } });
     const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
     const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
-    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text });
+    const turn = (n, id, role, text) => ({ key: `k${n}`, n, id, role, text, talk: 't1', sure: true });
     const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
     const line = () => header.querySelector('[data-talk-line="lost"]');
     const panel = () => p.w.document.querySelector('#root [data-lost-words]');
@@ -1741,6 +1741,9 @@ section('the words a talk could not save');
     await set({ lost, turns: lost });
     const said = p.text().split('The last words could not be saved').length - 1;
     check('words lost: the open panel says so, once, and no tick stands beside it', said === 1 && !!panel() && !line() && !!notice() && !tick(), p.text());
+    await set({ lost: lost.map(x => ({ ...x, sure: false })) });
+    check('...which it does not claim before the server has said so', p.text().includes('The last words may not have been saved') && !p.text().includes('could not be saved'), p.text());
+    await set({ lost });
     await p.fire(notice().querySelector('[aria-label="Dismiss"]'), 'click');
     check('putting the cost away leaves the warning', !notice() && !!panel());
     await open(false);
@@ -1759,6 +1762,54 @@ section('the words a talk could not save');
     await set({ problem: null, over });
     check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
     await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('a talk and the conversation on screen');
+{
+    const p = page();
+    const { useTalk } = p.w.__gate;
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const kept = () => useTalk.getState().kept + 1;
+    const list = [conv(7, 'Leaves'), conv(9, 'Waves')];
+    const read = async () => {
+        for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', 'What does a leaf need?')]))
+            || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')]));
+    };
+    const box = () => p.w.document.querySelector('textarea');
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([]));
+
+    // A new talk; its End saves the first words, which make the conversation.
+    await set({ phase: 'live', begun: 1, conversationId: null, turns: [], draft: 'And the stroma?' });
+    await set({ phase: 'idle', conversationId: 7, kept: kept(), over: { why: 'learner', liveMs: 60_000, usd: 0.1 } });
+    await read();
+    check('a conversation made by the End of its talk comes on screen', p.text().includes('What does a leaf need?'), p.text().slice(-300));
+    check('...and what was typed and not sent waits in the message box', box()?.value === 'And the stroma?', box()?.value);
+
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json(list));
+    await p.fire(p.button(/Waves/), 'click');
+    await read();
+    await set({ kept: kept() });
+    await read();
+    check('once a talk is over, its words put away or saved late do not take the reader back to it', p.text().includes('A wave carries energy.') && !p.text().includes('What does a leaf need?'), p.text().slice(-300));
+    p.close();
+}
+{
+    // A turn started elsewhere, followed once its history is read; a talk begins before that.
+    const p = page({ tasks: [{ id: 't9', kind: 'today_chat', status: 'running', meta: { conversationId: 7, message: 'make it dark' } }] });
+    const { useTalk } = p.w.__gate;
+    const history = async () => { while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark')]))) { /* every reload */ } };
+    const follows = () => p.requests.filter(q => /\/tasks\/t9\/stream$/.test(q.url)).length;
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
+    await p.act(async () => { useTalk.setState({ phase: 'live', begun: 1, conversationId: 7 }); await settle(); });
+    await history();
+    check('a turn is not followed into a talk that began while it was read', follows() === 0, `${follows()} requests`);
+    await p.act(async () => { useTalk.setState({ phase: 'idle' }); await settle(); });
+    await history();
+    check('...and is once the talk is over', follows() === 1, `${follows()} requests`);
+    p.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
