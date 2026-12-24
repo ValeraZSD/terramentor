@@ -2184,7 +2184,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         nameFrame.current++;
         window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
-        const landNames: { x0: number; y0: number; x1: number; y1: number; a: number }[] = [];
+        const landNames: { rows: Box[]; a: number }[] = [];
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
@@ -2277,7 +2277,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 * (tracedIn && !tracedIn.has(id) ? TRACE_REGION_DIM : 1);
             // One on its way out has given its ground up already.
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
-            if (alpha > VISIBLE_ALPHA) for (const r of rows) landNames.push({ ...r, a: alpha });
+            if (alpha > VISIBLE_ALPHA) landNames.push({ rows, a: alpha });
         }
         // ---- the circles, one in every city of an open country. The ground is
         // quiet, so this is where "how far am I" is said, at full strength: an
@@ -2321,7 +2321,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     const onCourse = !traceAt || traceAt.has(topic.id);
                     let alpha = (isMatch ? 1 : inCircles) * edge * (matched && !isMatch ? 0.14 : dim) * (onCourse || isMatch ? 1 : 0);
                     for (const b of landNames) {
-                        const away = Math.max(b.x0 - sx, sx - b.x1, b.y0 - sy, sy - b.y1);
+                        // From the nearest of its lines: between two of them it is covered once.
+                        let away = Infinity;
+                        for (const r of b.rows) away = Math.min(away, Math.max(r.x0 - sx, sx - r.x1, r.y0 - sy, sy - r.y1));
                         // A circle goes only when a name really covers it, never for a touch.
                         if (away < rr * 0.75) alpha *= 1 - Math.min(1, b.a * 1.6) * clamp((0.75 - away / rr) / 0.35, 0, 1);
                     }
