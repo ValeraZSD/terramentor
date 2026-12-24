@@ -826,6 +826,19 @@ async function refreshFeedHeader() {
         feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
+/**
+ * The open course after its plan changed: its outline, its pace (none without
+ * dates) and its dashboard. The learner can open another course while one of
+ * them is on its way; what is left of it is not this one's to load any more.
+ */
+async function rereadCourse(projectId: number, { dated = true } = {}) {
+    const open = () => useStore.getState().currentProjectId === projectId;
+    await useStore.getState().refreshNodes();
+    if (!open()) return;
+    if (dated) await useStore.getState().loadPaceData(projectId);
+    else useStore.setState({ paceData: null, paceLoading: false });
+    if (open()) await useStore.getState().loadDashboard(projectId);
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -3749,7 +3762,7 @@ export const useStore = create<AppState>((set, get) => ({
         await get().loadProjects();
         void refreshFeedHeader();
         const projectId = get().currentProjectId;
-        if (projectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+        if (projectId) await rereadCourse(projectId);
         // Today's stream is drawn again only when what it asks for changed.
         if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
     },
@@ -3767,7 +3780,7 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId);
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
@@ -3782,7 +3795,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId, { dated: false });
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {
