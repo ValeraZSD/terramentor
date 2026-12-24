@@ -467,6 +467,16 @@ clockSince('2019-01-01');
         s.topics.map(t => `${t.id}:${t.day}`).join(' '), `${carded}:2026-07-08 ${closed}:2026-07-09 ${undated}:null`);
 }
 {
+    // Topics closed only by their cards are still topics, not a deck; and with no
+    // minute on the clock none of them has a time.
+    const course = mkProject('closed by its cards');
+    ['one', 'two'].forEach((name, i) =>
+        mkReview(mkCard(mkNode(course, name, { position: i }), true), `2026-07-2${i}T10:00:00Z`));
+    const s = completionScene(course);
+    eq('a course finished through its cards is walked topic by topic', `${s.topics.length} ${s.cards}`, '2 null');
+    eq('nobody timed it, so no topic has a time', s.topics.map(t => t.ms).join(), ',');
+}
+{
     // The day is the learner's, not UTC's.
     const course = mkProject('late in Auckland');
     mkNode(course, 'one', { status: 'completed', completedAt: '2026-08-01T13:30:00Z' });
@@ -710,6 +720,7 @@ section('the film of any course');
         'forty topics, some skipped': [course(40, { skip: 5 })], 'three hundred topics': [course(300)],
         'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
+        'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
         'finished again': [course(30), null, true],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
@@ -723,7 +734,8 @@ section('the film of any course');
             built.walk.steps.filter(s => !s.at).length === (/no place/.test(name) && !plan.own ? 1 : 0), String(built.walk.steps.filter(s => !s.at).length));
         check(`${name}: nothing lights before the line sets out, and all is lit when it is home`,
             lit.every(t => t >= plan.start - 1e-6 && t <= plan.end + 0.45), `${Math.min(...lit)} to ${Math.max(...lit)} in ${plan.start} to ${plan.end}`);
-        eq(`${name}: the count ends at the whole course`, globe.countAt(plan, plan.secs), plan.whole);
+        const whole = scene.cards ? scene.cards.reduce((n, c) => n + c.n, 0) : scene.topics.filter(t => !t.skipped).length;
+        eq(`${name}: the count ends at the whole course`, globe.countAt(plan, plan.secs), whole);
         check(`${name}: it takes ${brief ? 'seven' : 'twelve'} seconds at most`, plan.secs <= (brief ? 7 : 12), String(plan.secs));
 
         const wrong = [];
@@ -752,6 +764,8 @@ section('the film of any course');
 
         const sky = globe.skyWords(plan, built.walk, said, 'en', Math.max(1, scene.days.length));
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
+        if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
+        if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
     }
 
@@ -938,11 +952,11 @@ section('the screen');
         section('the globe, and what stands in when there is none');
         const press = async (key) => { await view.act(async () => { (doc.activeElement ?? doc.body).dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }); await settle(); };
         const buttonNamed = (label) => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
-        const open = async (globe, more = {}) => {
+        const open = async (globe, more = {}, kept = false) => {
             await view.act(async () => { view.useStore.setState({ completion: null }); });
             g.__globe = globe;
             closed = 0;
-            await view.act(async () => { view.useStore.setState({ completionKept: false, completion: { ...data, project: { ...data.project, status: 'active' }, ...more } }); });
+            await view.act(async () => { view.useStore.setState({ completionKept: kept, completion: { ...data, project: { ...data.project, status: 'active' }, ...more } }); });
             await settle();
         };
         const card = () => !!doc.querySelector('[role="group"]') && !!fileButton();
@@ -962,6 +976,12 @@ section('the screen');
             await view.act(async () => globe.props.onEnd()); await settle();
             await press('Escape');
             eq('Escape at the end closes', closed, 1);
+
+            await open({ data: ready }, {}, true);
+            await view.act(async () => { g.__globe.props.onBegin(); g.__globe.props.onEnd(); }); await settle();
+            await view.act(async () => { buttonNamed('Watch again').click(); }); await settle();
+            await press('Escape');
+            check('opened from the menu and watched again, Escape skips the film too', g.__globe.props.atEnd && g.__globe.props.skipped && closed === 0);
 
             await open({ data: ready });
             await view.act(async () => g.__globe.props.onFail()); await settle();
