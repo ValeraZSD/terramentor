@@ -54,7 +54,7 @@ function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElem
         <Row name={course.name} page={page} button={
             <Button aria-label={t("Stop: {{name}}", { name: course.name })} icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />} onClick={() => stopDownload(course.id)}>{t("Stop")}</Button>
         }>
-            <p className="flex items-center gap-1.5 text-sm tabular-nums text-accent-fg">
+            <p className="flex items-center gap-1.5 text-sm tabular-nums text-muted">
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${going.is === 'running' ? 'animate-spin' : ''}`} aria-hidden="true" />
                 {going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn")}
             </p>
@@ -103,7 +103,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
         <section ref={section} id={settingTargetId('downloads')} tabIndex={-1} className="focus:outline-none">
             {rows.length > 0 && (
                 <div className="mb-2 px-1">
-                    <SettingNote>{t("These courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>
+                    <SettingNote>{t("Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>
                 </div>
             )}
             <div className="bg-surface rounded-xl shadow-sm">
@@ -128,7 +128,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                     </div>
                 )}
                 {held.length > 1 && (
-                    <p className="border-t border-hairline px-gutter py-row text-sm text-muted">{t("{{count}} courses, {{size}}", { count: held.length, size: sizeOf(held) })}</p>
+                    <p className="border-t border-hairline px-gutter py-row text-sm text-muted">{t("{{count}} courses downloaded, {{size}}", { count: held.length, size: sizeOf(held) })}</p>
                 )}
             </div>
         </section>

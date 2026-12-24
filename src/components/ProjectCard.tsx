@@ -197,7 +197,7 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     // The options menu is a `MenuPopover`, portalled to the body for the same
     // reason the dialogs are (see `Modal`).
     const menuBtnRef = useRef<HTMLButtonElement>(null);
-    const download = useCourseDownload(project, { menuRef: menuBtnRef, close: () => setShowMenu(false), bar: true });
+    const download = useCourseDownload(project, { menuRef: menuBtnRef, close: () => setShowMenu(false) });
 
     const menu = (
         <>
@@ -347,13 +347,14 @@ export default function ProjectCard({ project, away = false }: { project: Projec
         // they sat under it, a line higher than beside a two-line name.
         <div>
             <div className="mb-2 flex text-sm text-slate-500 dark:text-slate-400">{meta}</div>
-            {/* Under "Downloading" the bar and its number are the download's: a
-                course at 37% under the words read as a download at 37%. */}
+            {/* The bar and its number are the course's own while it is
+                downloaded too: with the download's on them, one that was half
+                done read as lost. */}
             <div className="flex items-center gap-3">
-                <ProgressBar decorative value={download.percent ?? progress} max={100} size="sm" tone={download.percent === null && progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
+                <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
                 {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
                     otherwise ended one card's bar a digit later than the next. */}
-                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(download.percent ?? progress) })}</span>
+                <span data-row="percent" className="shrink-0 min-w-[4.5ch] text-end text-sm tabular-nums text-slate-600 dark:text-slate-300">{t("{{pct}}%", { pct: num(progress) })}</span>
                 {/* Outlined, not filled: one filled button per card in the course's
                     colour made a grid of many loud hues whose colour said nothing
                     (a red one read as danger, navy as disabled). The colour stays
