@@ -84,6 +84,14 @@ console.log('--- 1. the water runs on across the page change ---');
     for (const [name, asp] of [['computer', 1.6], ['phone', .46]]) {
         const [a, b] = [.92, 1.08].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
         ok(`on a ${name} it does not turn darker in one step there`, Math.abs(a.deep - b.deep) < .1 && a.dp === b.dp, `${a.deep} to ${b.deep}`);
+
+        // It falls out of the button in tongues that overtake each other: a shape that is only enlarged has one leader and one speed.
+        const falling = Array.from({ length: 33 }, (_, n) => pourIn(.06 + n * .02, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
+        const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2]));
+        ok(`on a ${name} another tongue takes the lead on the way down`, new Set(lowest.map((l) => l.indexOf(Math.min(...l)))).size > 1);
+        ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => falling.every((f, n) => n < 2 || f.J[k][1] - falling[n - 1].J[k][1] <= falling[n - 1].J[k][1] - falling[n - 2].J[k][1] + 1e-9)));
+        const rises = falling.map((f) => f.sink - f.D[1]);
+        ok(`on a ${name} the water runs down inside and leaves the mark to rise`, rises.every((y, n) => !n || y >= rises[n - 1] - 1e-9) && falling[0].D[1] < -.2 && pourIn(1, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).D[1] === 0);
     }
 
     // Leaving: the mark (a tenth of the page from its middle to its rim) goes down with the water, and the edge never cuts it.

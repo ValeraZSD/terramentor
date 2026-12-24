@@ -14,9 +14,10 @@ export const FRAGMENT = `precision highp float;
 // B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
 // K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it.
 // ...of the round one: how much of its edge is in short waves (and how little foam its upper side has), 1 and how far its waves have run down, and how much smaller all of them are
+// J: the tongues that fall out of a round one: where the tip is, how thick it is there, and at the button (0: none)
 // sk: the shade it throws on the page
 // S: the waves in the button. D: how far what lies in the water is moved
-uniform vec3 C,H,O;uniform vec4 G,E,Q,X,K;uniform vec2 B,D,S;uniform float V,deep,pu,gs,sd,sk,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
+uniform vec3 C,H,O;uniform vec4 G,E,Q,X,K,J[3];uniform vec2 B,D,S;uniform float V,deep,pu,gs,sd,sk,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
 uniform vec3 cDeep,cMid,cDark,cSky,cSun,cGlow,cMark,cBtn,uFade,uFadeW;uniform sampler2D W,L,M,T;
 #define A(p) texture2D(W,p)
 #define N(p) (texture2D(W,p).b-.5)
@@ -50,7 +51,13 @@ void main(){
  // a body between a square and a round one: its own distance, and which way its edge faces
  if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
  // the mass of the water: a body that grows or shrinks
+ // a wave this far out would lie on the page as a drop by itself
+ if(J[0].w>0.)wb=mix(wb,min(wb,-.1),ss(.03,.13,l*am-O.x));
  km=(O.x-l*am+wo*wb)/max(gd,.4);
+ float tip=0.;
+ if(J[0].w>0.)for(int i=0;i<3;i++){vec2 r=vec2(mix(B.x,J[i].x,.6),B.y),d=J[i].xy-r,u=p-r;float a=clamp(dot(u,d)/max(dot(d,d),1e-5),0.,1.),j,h,v;
+  u-=d*a;j=mix(J[i].w,J[i].z,a*a)-length(u)+wo*wb*.5;h=max(.06-abs(km-j),0.)/.06;v=ss(-.03,.03,j-km);
+  km=max(km,j)+h*h*.015;nb=mix(nb,u*inversesqrt(dot(u,u)+1e-5),v);tip=mix(tip,ss(.55,1.,a),v);}
  // the two hang together by a neck
  float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=K.x>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
  vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(nb,qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
@@ -60,7 +67,7 @@ void main(){
  if(s>-.05-O.z){
   // foam: on the edge that moves, and for a moment on what it has left behind
   vec2 f=K.x>0.?m*K.w:p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
-  float fi=ff*mix(.35,1.,fast)*(K.x>0.?1.:max(0.,1.-K.y*(ss(-.3,.9,nb.y)+.8*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
+  float fi=ff*mix(.35,1.,max(fast,tip))*(K.x>0.?1.:max(.85*tip,1.-K.y*(ss(-.3,.9,nb.y)+.8*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
   float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
   s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
   float S=max(s,0.)*z0,z=S/fw/(.4+.9*b0*b0),w=(S+li)/(.95+N(vec2(y.x*1.3+.3,s*.4-t*.2)))+g.x*.08*fa*exp(-S*9.),

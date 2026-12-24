@@ -17,7 +17,7 @@ export interface Vessel { x: number; y: number; w: number; h: number; r: number 
 export const still = () => ({
     B: [0, 0], E: [1, 1, 1, 1] as Four, D: [0, 0], S: [0, 0], V: 0,
     size: -1, neck: .06, film: 0, stand: 0, squeeze: 1, deep: 0, dim: 0, pu: 0, re: 0, gs: 1,
-    K: [0, 0, 1, 1] as Four, wo: .2, fa: 0, ff: 0, fw: .056, li: .34, dp: 0, dw: 1, sink: 0, far: 1, sd: 1, shade: 1,
+    K: [0, 0, 1, 1] as Four, J: [0, 1, 2].map(() => [0, 0, 0, 0] as Four), wo: .2, fa: 0, ff: 0, fw: .056, li: .34, dp: 0, dw: 1, sink: 0, far: 1, sd: 1, shade: 1,
 });
 export type Frame = ReturnType<typeof still>;
 

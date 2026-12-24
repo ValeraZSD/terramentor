@@ -216,7 +216,7 @@ export class Water {
         const f = pours ? (go ? pourOut(gone, !dark) : pourIn(t, b, this.asp)) : !go ? this.arrive(t, b, plain) : home ? this.gather(gone, b) : this.leave(gone, b);
         const dw = max(said < 0 ? 1 : 1 - ease(0, .55, said), go && !pours ? f.dw : 0), set = this.set.bind(this);
         set('G', b.x, b.y, b.w, b.h); set('H', b.r, f.stand, f.squeeze); set('B', ...f.B); set('E', ...f.E); set('D', ...f.D);
-        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); set('V', f.V);
+        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); f.J.forEach((v, n) => set(`J[${n}]`, ...v)); set('V', f.V);
         set('deep', f.deep); set('pu', f.pu); set('gs', f.gs); set('re', f.re); set('sd', f.sd); set('sk', .3 * f.sd * f.shade * (dark ? 1 : .2));
         set('t', flow); set('dn', .12 * flow); set('lg', .88 - f.dim + .05 * sin(flow * 1.3)); set('li', f.li); set('fa', f.fa); set('ff', f.ff);
         set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(pours && !go ? .24 : .16, f.wo * max(f.size, 0)));
