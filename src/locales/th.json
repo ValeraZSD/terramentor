@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "เพิ่มการ์ดแล้ว {{count}} ใบ",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "มีการ์ด {{count}} ใบที่ยังอยู่ระหว่างการเรียนรู้และจะกลับมาอีกครั้ง{{readyIn}}",
   "{{count}} cards from a picture_other": "การ์ดจากรูปภาพ {{count}} ใบ",
+  "{{count}} cards left_other": "เหลืออีก {{count}} ใบ",
   "{{count}} cards met_other": "พบการ์ดแล้ว {{count}} ใบ",
   "{{count}} cards of “{{topic}}” wait for another day_other": "การ์ด {{count}} ใบของ “{{topic}}” รอวันอื่น",
   "{{count}} cards of this topic wait for another day_other": "การ์ด {{count}} ใบของหัวข้อนี้รอวันอื่น",

@@ -101,6 +101,7 @@
   "{{count}} cards added_other": "{{count}} kartu ditambahkan",
   "{{count}} cards are still being learned and come back {{readyIn}}._other": "{{count}} kartu masih dalam tahap belajar dan akan muncul kembali {{readyIn}}.",
   "{{count}} cards from a picture_other": "{{count}} kartu dari gambar",
+  "{{count}} cards left_other": "Sisa {{count}} kartu",
   "{{count}} cards met_other": "{{count}} kartu ditemui",
   "{{count}} cards of “{{topic}}” wait for another day_other": "{{count}} kartu “{{topic}}” menunggu hari lain",
   "{{count}} cards of this topic wait for another day_other": "{{count}} kartu topik ini menunggu hari lain",
