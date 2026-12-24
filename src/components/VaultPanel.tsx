@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
 import { api } from '../api';
 import { Document, UploadedDocument } from '../types';
 import {
@@ -66,6 +67,10 @@ const RECOVERY_FAIL_REASONS: Record<string, string> = {
 // More files than this added at once can be taken out again with one press: a
 // few are removed on their own rows, a whole folder dropped by mistake is not.
 const BULK_UNDO_THRESHOLD = 10;
+
+// The vaults on the screen, each by its own quiet re-read. An upload or an Undo
+// can end after its panel was closed and another one opened.
+const openVaults = new Set<() => void>();
 
 // The vault list should read like a file explorer, not upload order: natural,
 // case-insensitive, numeric-aware so "…B 2" sorts before "…B 10" (a plain
@@ -191,15 +196,18 @@ export default function VaultPanel({
     // `silent` refreshes in place without flipping the loading spinner — used by
     // the background-recovery poller so the list doesn't flicker to "Loading…"
     // every few seconds while a doc is being re-read.
-    const refresh = async (silent = false) => {
-        if (staging || (!projectId && !nodeId)) return;
+    // Answers whether the list was read.
+    const refresh = async (silent = false): Promise<boolean> => {
+        if (staging || (!projectId && !nodeId)) return false;
         if (!silent) setLoading(true);
         try {
             const next = sortDocs(await api.getDocuments(nodeId, projectId));
             toastManualRecoveryOutcomes(next);
             setDocs(next);
+            return true;
         } catch (e: any) {
             if (!silent) addToast('error', tr("Failed to load vault"), e.message);
+            return false;
         } finally {
             if (!silent) setLoading(false);
         }
@@ -209,6 +217,16 @@ export default function VaultPanel({
         refresh();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId, nodeId]);
+
+    const reread = useRef(() => { });
+    reread.current = () => { void refresh(true); };
+    const onScreen = useRef(false);
+    useEffect(() => {
+        const read = () => reread.current();
+        onScreen.current = true;
+        openVaults.add(read);
+        return () => { onScreen.current = false; openVaults.delete(read); };
+    }, []);
 
     // While any PDF is having its math re-read in the background, poll (silently,
     // no loading flicker) so the badge advances on its own. Depend on the boolean,
@@ -265,6 +283,9 @@ export default function VaultPanel({
 
         setUploading(true);
         const added: number[] = [];
+        // Every row the upload made, a file that could not be read included:
+        // Undo takes back the whole drop.
+        const rows: number[] = [];
         try {
             // In batches, one after another: one request carries at most one
             // largest file (server/routes/documents.js).
@@ -273,37 +294,39 @@ export default function VaultPanel({
             for (const batch of uploadBatches(sendable, f => f.size)) {
                 const { documents } = await api.uploadDocumentFiles(batch, { projectId, nodeId });
                 added.push(...documents.filter(d => d.ok).map(d => d.id));
+                rows.push(...documents.filter(d => d.id).map(d => d.id));
                 reportBatch(documents);
             }
-            await refresh(true);
         } catch (e: any) {
-            addToast('error', tr("Upload failed"), e.message);
             // The batches before the failed one were added.
-            await refresh(true);
-        } finally {
-            setUploading(false);
-            setMarked(true);
-            setJustAdded(added);
+            addToast('error', tr("Upload failed"), e.message);
         }
-        if (added.length > BULK_UNDO_THRESHOLD) {
-            addToast('info', tr("Added {{count}} files to the vault", { count: added.length }), undefined, {
-                label: tr("Undo"),
-                run: () => takeBack(added),
-            });
-        }
+        const read = await refresh(true);
+        setUploading(false);
+        setMarked(true);
+        setJustAdded(added);
+        if (!onScreen.current) openVaults.forEach(again => again());
+        const landed = tr("Added {{count}} files to the vault", { count: added.length });
+        if (rows.length > BULK_UNDO_THRESHOLD) {
+            addToast('info', landed, undefined, { label: tr("Undo"), run: () => takeBack(rows) });
+        } else if (added.length && !(onScreen.current && read)) {
+            // The list cannot show it: its page was left, or it was not read again.
+            addToast('success', landed);
+        } else if (added.length) announce(landed);
     };
 
     /** Undo of a big batch. A file that will not go is said and stays listed. */
     const takeBack = async (ids: number[]) => {
-        const gone = new Set<number>();
         let refused = '';
         for (const id of ids) {
-            try { await api.deleteDocument(id); gone.add(id); }
-            catch (e: any) { refused = e?.message || tr("Something went wrong"); }
+            try { await api.deleteDocument(id); }
+            catch (e: any) {
+                // Already removed on its own row: gone is what was asked.
+                if (e?.status !== 404) refused = e?.message || tr("Something went wrong");
+            }
         }
-        // Taken off the list as it now stands: the panel may show another
-        // course by the time Undo is pressed.
-        setDocs(prev => prev.filter(d => !gone.has(d.id)));
+        // Whichever vault is open now, this one or the one opened since.
+        openVaults.forEach(again => again());
         if (refused) addToast('error', tr("Couldn't undo that"), refused);
     };
 
@@ -398,9 +421,6 @@ export default function VaultPanel({
             {/* Live-mode list (stored documents) */}
             {!staging && (
                 <div className="mt-3">
-                    <p className="sr-only" role="status">
-                        {justAdded.length > 0 && justAdded.length <= BULK_UNDO_THRESHOLD && tr("Added {{count}} files to the vault", { count: justAdded.length })}
-                    </p>
                     {loading ? (
                         <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400 px-1 py-2">
                             <Loader2 className="w-4 h-4 animate-spin" /> {tr("Loading vault…")}
