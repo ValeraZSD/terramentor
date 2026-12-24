@@ -55,8 +55,9 @@ const topic = Number(db.prepare(`INSERT INTO nodes (project_id, title) VALUES (?
 const { serverReady } = await import(B + 'index.js');
 const ready = await serverReady;
 const { request } = await import(ready.proto === 'https' ? 'node:https' : 'node:http');
-// The server runs in this process: a disk that stalls under it stops the reply and this clock together, and a
-// Windows runner's has been away for more than ten seconds. A minute still ends a request that never gets a reply.
+// The server runs in this process. While a stalled disk holds it, this timeout goes on counting and can fire before
+// the reply is read. A Windows runner's disk has stood still for twelve seconds. A minute still ends a request that
+// never gets a reply.
 const api = (path, init = {}) => new Promise((resolve, reject) => {
     const req = request({
         host: '127.0.0.1', port: ready.port, path, method: init.method || 'GET',
