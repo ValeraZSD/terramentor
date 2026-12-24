@@ -201,8 +201,8 @@ but only when it goes wrong: say it then, once. Only when they ask: one press aw
 - **Do it and offer Undo.** Ask first only when there is no way back, or when
   more goes than the press named.
 - **Say it once, where the reader is looking.** A panel that shows the result
-  needs no toast. Give it `role="status"`, so a screen reader hears it too, and
-  keep in the label what the eye reads from a colour.
+  needs no toast. A screen reader hears it through `announce`
+  (`src/utils/a11y.ts`), and a label says what the eye reads from a colour.
 
 ## Do's and Don'ts
 

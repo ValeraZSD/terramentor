@@ -121,6 +121,8 @@ let asked = [];
  *  that only passes because nobody pressed Cancel still counts the question. */
 function world({ api = {}, state = {} } = {}) {
     toasts = []; asked = [];
+    const region = doc.querySelector('[data-announcer]');
+    if (region) region.textContent = '';
     globalThis.__api = api;
     globalThis.__setState({
         addToast: (type, message, details, action) => { toasts.push({ type, message, details, action }); },
@@ -165,6 +167,8 @@ const type = async (node, value) => {
 };
 /** What a screen reader is told without moving: the text of every live region. */
 const announced = (el) => [...el.querySelectorAll('[role="status"],[aria-live="polite"]')].map((x) => x.textContent).join(' | ');
+/** What was said through the page's own region (`announce`), which is filled a moment later. */
+const heard = async () => { await flush(130); return doc.querySelector('[data-announcer]')?.textContent ?? ''; };
 const refuse = async () => { throw new Error('disk full'); };
 
 // ---------------------------------------------------------------------------
@@ -207,7 +211,7 @@ async function choose(el, files) {
     await flush(); await flush();
 }
 /** A server that keeps what it is given. */
-function vaultServer({ refuses = () => false, holds = () => false } = {}) {
+function vaultServer({ refuses = () => false, holds = () => false, rowForRefused = false } = {}) {
     const kept = [file(900)];
     let next = 100;
     return {
@@ -215,7 +219,11 @@ function vaultServer({ refuses = () => false, holds = () => false } = {}) {
         api: {
             getDocuments: async () => [...kept],
             uploadDocumentFiles: async (batch) => ({ documents: batch.map((f) => {
-                if (refuses(f.name)) return { ok: false, id: 0, title: f.name, status: 'failed', error: 'Not text' };
+                if (refuses(f.name)) {
+                    if (!rowForRefused) return { ok: false, title: f.name, status: 'failed', error: 'Not text' };
+                    kept.push({ ...file(next), title: f.name, original_filename: f.name, status: 'failed', error: 'Not text' });
+                    return { ok: false, id: next++, title: f.name, status: 'failed', error: 'Not text' };
+                }
                 const d = { ...file(next++), title: f.name, original_filename: f.name };
                 kept.push(d);
                 return { ok: true, id: d.id, title: d.title, status: 'ready' };
@@ -257,10 +265,48 @@ function vaultServer({ refuses = () => false, holds = () => false } = {}) {
     await mounted('VaultPanel, 3 files', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
         await choose(el, pick(3));
         check('a few files make no success notice: they are on the list', good().length === 0 && toasts.every((x) => x.type === 'error'), said());
-        check('…a screen reader still hears how many landed', /Added 2 files/.test(announced(el)), announced(el));
+        check('…a screen reader still hears how many landed', /Added 2 files/.test(await heard()), await heard());
+        doc.querySelector('[data-announcer]').textContent = '';
+        await choose(el, pick(3, 1).map((f, i) => i === 1 ? f : new window.File(['x'], `Again ${i}.md`)));
+        check('…and hears it again when the next upload is as big', /Added 2 files/.test(await heard()), await heard());
+        toasts = toasts.slice(0, 1);
         check('the one that could not be read is said, by name', bad().length === 1 && /New 2\.md/.test(bad()[0].message), said());
-        check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/New \d+\.md/)?.[0]).join() === 'New 1.md,New 3.md',
+        check('the new rows are the ones marked', [...el.querySelectorAll('li[data-just-added]')].map((li) => li.textContent.match(/(New|Again) \d+\.md/)?.[0]).join() === 'Again 0.md,Again 2.md',
             [...el.querySelectorAll('li[data-just-added]')].length + ' marked');
+    });
+}
+{
+    // A folder with files nobody can read: the server keeps a failed row for each.
+    const server = vaultServer({ refuses: (n) => /[2468]\.md$/.test(n), rowForRefused: true });
+    world({ api: server.api });
+    let screen;
+    await mounted('VaultPanel, left and opened again', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(12));
+        screen = toasts.find((x) => x.action);
+        check('a drop with failed files counts the good ones and offers Undo', /Added 7 files/.test(screen?.message ?? ''), said());
+    });
+    await mounted('VaultPanel, the second one', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        const before = el.querySelectorAll('li').length;
+        await act(async () => { await screen?.action.run(); });
+        await flush();
+        check('Undo takes the failed rows too, on whichever vault is open by then', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows`);
+    });
+}
+{
+    const server = vaultServer();
+    let go;
+    const slow = new Promise((r) => { go = r; });
+    world({ api: { ...server.api, uploadDocumentFiles: async (b) => { await slow; return server.api.uploadDocumentFiles(b); } } });
+    await mounted('VaultPanel, left during the upload', h(bundled.VaultPanel, { projectId: 1 }), async (el) => { await choose(el, pick(2)); });
+    go();
+    await flush(20);
+    check('an upload that ends after its page was left says so', good().length === 1 && /Added 2 files/.test(good()[0].message), said());
+    let reads = 0;
+    const deaf = vaultServer();
+    world({ api: { ...deaf.api, getDocuments: async () => { if (reads++) throw new Error('offline'); return deaf.api.getDocuments(); } } });
+    await mounted('VaultPanel, the list not read again', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(2));
+        check('…and so does one whose list could not be read again', good().length === 1, said());
     });
 }
 {
@@ -325,7 +371,7 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
 section('a setting that was saved is silent, a setting that was not is said');
 const snapshot = (values) => ({ ok: true, values });
 /** Press one control on a page twice over: a server that saves, one that refuses. */
-async function pressBoth(label, name, element, api, find) {
+async function pressBoth(label, name, element, api, find, after) {
     for (const [answer, set] of [['saved', async () => ({})], ['refused', refuse]]) {
         world({ api: { ...api, setSetting: set } });
         await mounted(`${label} (${answer})`, element(), async (el) => {
@@ -333,6 +379,7 @@ async function pressBoth(label, name, element, api, find) {
             await flush();
             if (answer === 'saved') check(`${name}: saved, nothing pops up`, toasts.length === 0, said());
             else check(`${name}: refused, and it is said`, bad().length === 1 && good().length === 0, said());
+            if (after) after(el, answer);
         });
     }
 }
@@ -352,6 +399,9 @@ await pressBoth('Web answers', 'answers from the web', () => h(bundled.WebAnswer
 await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), {}, async (el) => {
     const radio = [...el.querySelectorAll('input[type="radio"],[role="radio"]')].at(-1);
     await press(radio);
+}, (el, answer) => {
+    const on = [...el.querySelectorAll('input[type="radio"],[role="radio"]')].findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
+    check(`how a topic is proven: ${answer}, and the choice shows what is stored`, on === (answer === 'saved' ? 2 : 0), String(on));
 });
 await pressBoth('Learning', 'the learner profile', () => h(bundled.LearningSettings, { active: true, snapshot: snapshot({}) }), {}, async (el) => {
     const box = el.querySelector('textarea');
@@ -362,7 +412,7 @@ await pressBoth('Learning', 'the learner profile', () => h(bundled.LearningSetti
 
 section('a job started from Settings is watched there, so no notice says it started');
 {
-    let indexed = 8;
+    let indexed = 8, since = 0;
     const asks = [];
     // As the server answers: a read that skips the probe says `probe: null`.
     const status = (opts = {}) => ({
@@ -376,8 +426,8 @@ section('a job started from Settings is watched there, so no notice says it star
         return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
     }
     world({ api: {
-        getEmbeddingStatus: async (opts) => { asks.push(opts); if (opts?.probe === false) indexed = Math.min(8, indexed + 4); return status(opts); },
-        reindexEmbeddings: async () => { indexed = 0; return { queued: 8 }; },
+        getEmbeddingStatus: async (opts) => { asks.push(opts); if (opts?.probe === false && since++) indexed = Math.min(8, indexed + 4); return status(opts); },
+        reindexEmbeddings: async () => { indexed = 0; since = 0; return { queued: 8 }; },
         getEmbeddingModels: async () => ({ provider: 'ollama', available: true, models: ['embed'] }),
     } });
     await mounted('Model jobs, re-index', h(Host), async (el) => {
@@ -387,13 +437,12 @@ section('a job started from Settings is watched there, so no notice says it star
         const files = () => /(\d+)\s*\/ 8 files indexed/.exec(el.textContent)?.[1];
         await press(byName(el, 'Re-index all'));
         check('Re-index all starts without a notice', toasts.length === 0, said());
-        await flush(1700);
         const start = files();
         await flush(2100);
         const middle = files();
         const connected = /connected/.test(el.textContent);
         await flush(2100);
-        check('the count on the row moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
+        check('the count starts over with the press and moves by itself until every file is in', start === '0' && middle === '4' && files() === '8', `${start} → ${middle} → ${files()}`);
         check('the model stays "connected" while the count is read', connected);
         const settled = asks.length;
         await flush(2300);
@@ -438,9 +487,9 @@ section('making study material: the panel in the dialog is the answer');
     } });
     await mounted('BulkGenerateModal', h(bundled.BulkGenerateModal, { projectId: 1, onClose() { } }), async (el) => {
         await press(buttons(el).find((b) => /^Generate/.test(b.textContent.trim()) && !b.disabled));
-        check('starting says so in the dialog only', toasts.length === 0 && /0\/2/.test(el.textContent), said());
+        check('starting says so in the dialog, and is heard', toasts.length === 0 && /0\/2/.test(el.textContent) && /Running/.test(await heard()), `${said()} / ${await heard()}`);
         await press(byName(el, 'Stop'));
-        check('stopping too', toasts.length === 0, said());
+        check('stopping stops it, and is heard', toasts.length === 0 && job.status === 'cancelled' && /stopped/.test(await heard()), `${said()} / ${await heard()}`);
     });
 }
 
@@ -451,7 +500,7 @@ section('a pasted reply answers on its own page');
     await mounted('MaterialPassPanel', h(bundled.MaterialPassPanel, { projectId: 1 }), async (el) => {
         await type([...el.querySelectorAll('textarea')].at(-1), '{"leaves":[]}');
         await press(buttons(el).find((b) => /to add it/.test(b.textContent)));
-        check('what was added, and what was not, stands in the box below and is announced', toasts.length === 0 && /Added 6 readings/.test(announced(el)) && /no such topic/.test(announced(el)), `${said()} / ${announced(el)}`);
+        check('what was added, and what was not, stands in the box below, and the first is heard', toasts.length === 0 && /Added 6 readings/.test(el.textContent) && /no such topic/.test(el.textContent) && /Added 6 readings/.test(await heard()), `${said()} / ${await heard()}`);
     });
 }
 
@@ -504,7 +553,7 @@ const REASONS = {
     'components/creation/creationRuns.ts': [1, 'a course is ready, said only when its run is not on the screen'],
     'components/dashboard/FindPhotosTool.tsx': [1, 'a search of minutes is over; its row leaves with it'],
     'components/settings/AISettings.tsx': [1, 'a model download of minutes is over'],
-    'components/VaultPanel.tsx': [1, 'a recovery of minutes is over: how many pages were read again'],
+    'components/VaultPanel.tsx': [2, 'a recovery of minutes is over: how many pages were read again; an upload ended after its page was left'],
     'hooks/useCourseFileImport.ts': [1, 'a whole library came in and one of its courses is open: how many there are'],
     // The answer to a press that asks a question.
     'components/settings/WebAnswersSection.tsx': [1, 'Test: the search server answers'],
