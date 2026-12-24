@@ -504,7 +504,7 @@ const enPlurals: Record<string, string> = {
     "Password must be at least {{count}} characters_other": "Password must be at least {{count}} characters",
     "Paste it into a chat — {{count}} topics still to write_one": "Paste it into a chat — {{count}} topic still to write",
     "Paste it into a chat — {{count}} topics still to write_other": "Paste it into a chat — {{count}} topics still to write",
-    "Practise the {{count}} you missed_one": "Practise the {{count}} you missed",
+    "Practise the {{count}} you missed_one": "Practise the {{count}} card you missed",
     "Practise the {{count}} you missed_other": "Practise the {{count}} you missed",
     "Predicted {{p}}%, recalled {{o}}% over {{n}} reviews_one": "Predicted {{p}}%, recalled {{o}}% over {{n}} review",
     "Predicted {{p}}%, recalled {{o}}% over {{n}} reviews_other": "Predicted {{p}}%, recalled {{o}}% over {{n}} reviews",

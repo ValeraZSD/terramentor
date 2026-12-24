@@ -3547,7 +3547,7 @@
   "searched the web {{count}} times_other": "ค้นหาเว็บแล้ว {{count}} ครั้ง",
   "Searches courses, topics, resources, documents and settings": "ค้นหาคอร์ส หัวข้อ แหล่งข้อมูล เอกสาร และการตั้งค่า",
   "Searches the web for links for every topic while a course is created.": "ค้นหาลิงก์จากเว็บสำหรับทุกหัวข้อระหว่างการสร้างคอร์ส",
-  "Searches Wikimedia Commons, where every picture is free to use. English words find the most.": "ค้นหาใน Wikimedia Commons ซึ่งทุกรูปภาพใช้ได้อย่างอิสระ คำภาษาอังกฤษพบมากที่สุด",
+  "Searches Wikimedia Commons, where every picture is free to use. English words find the most.": "ค้นหาใน Wikimedia Commons ซึ่งทุกรูปภาพใช้ได้อย่างอิสระ ค้นด้วยคำภาษาอังกฤษจะพบมากที่สุด",
   "Searching…": "กำลังค้นหา…",
   "SearXNG is reachable": "ติดต่อ SearXNG ได้",
   "SearXNG responded with status {{status}}": "SearXNG ตอบกลับด้วยสถานะ {{status}}",
