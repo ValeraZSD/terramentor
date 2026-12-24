@@ -664,6 +664,8 @@ if (!HEAD) {
     await elapse(1200);
     await press();
     check('open water opens nothing', !outlined());
+    const lets = (el) => { for (let e = el; e !== dialog(); e = e.parentElement) { if (e.classList.contains('pointer-events-auto')) return false; if (e.classList.contains('pointer-events-none')) return true; } return false; };
+    check('the words let a press between them through to the picture, their buttons do not', lets(rows()) && !lets(button('Outline')) && !lets(button('Stop creating')));
     globalThis.__at = 'p0';
     await press();
     check('a finished phase is open there, though the run folds the finished ones', outlined() && !folded('First'));
@@ -698,10 +700,13 @@ if (!HEAD) {
     check('...and the screen is gone, the page opened once', !dialog() && globalThis.__opened.length === 1, globalThis.__opened.join());
     await depart();
     await click(button('Go to Course'));
-    await elapse(1700);
+    await elapse(300);
+    await click(button('Go to Course'));
+    await elapse(1400);
     check('a page that takes long: held', state() === 'waiting', state());
+    check('...and the words that have gone are out of the keyboard\'s reach', !!button('Go to Course').closest('[inert]'));
     await elapse(400);
-    check('...and not for ever; a second press opened nothing more', state() === 'ebbing' && globalThis.__opened.length === 1, `${state()}, ${globalThis.__opened}`);
+    check('...and not for ever; pressing again, before or after, opened nothing more', state() === 'ebbing' && globalThis.__opened.length === 1, `${state()}, ${globalThis.__opened}`);
     await show(finished, { webgl: false, landed: 4 });
     Object.assign(store, { currentProjectId: 7, dashboardLoading: false });
     await click(button('Go to Course'));

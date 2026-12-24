@@ -199,7 +199,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const held = open || going === 'pressed';
     const ahead = useRef<{ go: () => void; ready: () => boolean } | null>(null);
     const titleId = useId();
-    const leave = useCallback((how: Going) => { setDetails(false); setGoing(how); }, []);
+    // The first way out taken is the one it goes by.
+    const leave = useCallback((how: Going) => { setDetails(false); setGoing(was => was === 'open' ? how : was); }, []);
     const close = useCallback(() => leave('fading'), [leave]);
     useDialogFocus(held, root, { onEscape: close, onBack: close });
     // Watching a course being written is not studying it.
@@ -224,6 +225,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     }, [going, pictured]);
 
     const goInto = (id: number, go: () => void, comes: (s: ReturnType<typeof useStore.getState>) => boolean) => {
+        if (!open) return;
         ahead.current = {
             go,
             ready: () => { const s = useStore.getState(); return s.currentProjectId === id && !s.loading && !comes(s); },
@@ -414,6 +416,8 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
 
             <div
+                // Out of the keyboard's reach too: a second Enter must not start over.
+                inert={!open}
                 className={cx('absolute inset-0 flex flex-col safe-px-3 safe-pt-3 transition-opacity duration-200', tight ? 'safe-pb-2.5' : 'safe-pb-6', (!open || !covered) && 'opacity-0',
                     // A press between the words is one on the picture.
                     (pictured || !open) && 'pointer-events-none')}
