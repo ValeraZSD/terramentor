@@ -26,10 +26,12 @@ export function pourIn(t: number, b: Vessel, asp: number): Frame {
     const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4;
     f.B = [b.x, b.y]; f.stand = -1; f.size = mean * 1.55 * min(run, 1.4) + .03 * ease(0, .1, t);
     f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
-    f.deep = 1.6 * ease(.75, 1.7, i); f.li = .34 * ease(.55, 1.2, i);
+    // as dark as it gets by the time a page can change
+    f.deep = 1.6 * ease(.6, 1.2, i); f.li = .34 * ease(.55, 1.2, i);
     // waves as small as it is at first, and its lower edge in more than one tongue
-    f.wo = mix(asp > .8 ? .32 : .46, asp > .8 ? .24 : .32, ease(.1, .7, i));
-    f.K = [0, .7, 0, max(1, pow(.85 / (f.size + .04), .8))];
+    const wide = asp > .8;
+    f.wo = mix(.46, wide ? .3 : .32, ease(.1, .7, i));
+    f.K = [0, .7, 0, max(1, pow((wide ? .6 : .85) / (f.size + .04), .8))];
     f.fa = ease(0, .05, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * (1 + 1.4 * (1 - ease(.1, .6, i)));
     f.far = max(.75, ease(.05, .9, f.size / mean));
     f.dp = 1 - ease(.4, .95, i);

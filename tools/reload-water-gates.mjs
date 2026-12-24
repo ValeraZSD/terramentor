@@ -76,6 +76,15 @@ console.log('--- 1. the water runs on across the page change ---');
     }
     ok('it never stands, turns back or runs faster than it did', !back && worst < 1 + 1e-6, `fastest ${worst}`);
     ok('what it says of its speed is how fast it goes', [1.15, 1.2, 1.4, 1.9].every((t) => Math.abs((flowAt(at(t), t + 1e-5) - flowAt(at(t), t - 1e-5)) / 2e-5 - rateAt(at(t), t)) < 1e-3));
+
+    // The soonest a page can change, and the 160 ms its last picture may stand there.
+    const pour = join(scratch, 'pour.mjs');
+    await build({ entryPoints: [join(root, 'src/components/welcome/water/pour.ts')], outfile: pour, bundle: true, format: 'esm', logLevel: 'silent' });
+    const { pourIn } = await import(pathToFileURL(pour).href);
+    for (const [name, asp] of [['computer', 1.6], ['phone', .46]]) {
+        const [a, b] = [.92, 1.08].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
+        ok(`on a ${name} it does not turn darker in one step there`, Math.abs(a.deep - b.deep) < .1 && a.dp === b.dp, `${a.deep} to ${b.deep}`);
+    }
 }
 
 console.log('\n--- 2. what lies over the page ---');
