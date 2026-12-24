@@ -220,7 +220,8 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         const localFields = { ...l.fields, parent: l.parentUuid ?? null };
         for (const f of ENTITY_FIELDS[u.kind]) {
             if (!(f in upFields) || upFields[f] === undefined && f === 'media') continue;
-            const prev = b?.fields?.[f] ?? (LATER_FIELDS.has(f) ? { hash: fieldHash(null), edited: 0 } : undefined);
+            // Covers of an item without any base are the learner's own drawing, not a field that came later.
+            const prev = b?.fields?.[f] ?? (LATER_FIELDS.has(f) && (b || f !== 'covers') ? { hash: fieldHash(null), edited: 0 } : undefined);
             if (f === 'parent' && !placed) { if (prev) baseFields[f] = prev; continue; }
             const verdict = decide(upFields[f], localFields[f] ?? null, prev);
             const ck = `${u.kind}:${l.uuid}:${f}`;

@@ -275,6 +275,8 @@ const STORE_ACTION = Symbol('store action');
 /** The body of what `name` names in this file, STORE_ACTION, or null when it cannot be found. */
 function handlerNamed(src, name) {
     if (new RegExp(`const ${name} = useStore\\(`).test(src)) return STORE_ACTION; // judged where it lives
+    // The state's own setter: a form's draft, which its Save button writes.
+    if (new RegExp(`const \\[\\w+, ${name}\\] = useState\\b`).test(src)) return `${name}(`;
     const arrow = new RegExp(`const ${name} = (?:useCallback\\(\\s*)?(?:async\\s+)?(?:\\([^)]*\\)|\\w+)(?:\\s*:\\s*[\\w<>\\[\\]|]+)?\\s*=>\\s*`).exec(src);
     if (arrow) {
         const at = arrow.index + arrow[0].length;

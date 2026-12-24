@@ -107,8 +107,12 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     }, [flipped]);
 
     const handleSaved = (saved: Flashcard) => {
-        // The cards of one picture are saved together; this is one of them.
-        if (saved.id !== fc.id) return;
+        // The cards of one picture are saved together: the others in the stream show the new drawing too.
+        if (saved.id !== fc.id) {
+            useStore.setState(s => (s.feedCards.some(c => c.kind === 'flashcard' && c.card.id === saved.id)
+                ? { feedCards: s.feedCards.map(c => (c.kind === 'flashcard' && c.card.id === saved.id ? { ...c, card: { ...c.card, ...saved } } : c)) } : {}));
+            return;
+        }
         setEdited(saved);
         // An edit settles the report on the server: ask, so the card opens again.
         if (ref && useItemReports.getState().byRef[ref]) void useItemReports.getState().refresh([ref]);

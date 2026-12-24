@@ -722,6 +722,27 @@ const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).include
     m.unmount();
 }
 
+console.log('\n--- GlobalFlashcardReview: the missed cards, practised twice ---');
+{
+    await reset();
+    respond = saved;
+    const m = globalThis.__mount('global', mkCards());
+    await flush();
+    const doc = window.document;
+    await rate('1');
+    await finish(doc);
+    const again = async () => {
+        await click(button(doc.body, 'Practise the 1 card you missed'));
+        await rate('1');
+        const sent = ratingCalls().at(-1).data;
+        await key('Escape');
+        return sent;
+    };
+    const first = await again(), second = await again();
+    check('a second run goes on from what the first one left', second.stability < first.stability, JSON.stringify([first, second]));
+    m.unmount();
+}
+
 console.log('\n--- FlashcardView: a topic\'s run ends on the same lists ---');
 {
     await reset();

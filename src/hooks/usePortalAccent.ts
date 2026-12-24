@@ -34,7 +34,7 @@ export function usePortalAccent(active: boolean) {
         // The next frame: the workspace writes its own accent after the page has its theme.
         const themed = new window.MutationObserver(() => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(look); });
         themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
-        return () => { window.cancelAnimationFrame(frame); themed.disconnect(); };
+        return () => { if (frame) window.cancelAnimationFrame(frame); themed.disconnect(); };
     }, [active]);
     const accent = useMemo(() => {
         const [rgb, fg] = read.split('|');
