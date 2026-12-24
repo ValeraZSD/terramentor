@@ -624,9 +624,11 @@ scenario('a password asked for first', async (c) => {
     c.expect(...all);
     g.rule = (r) => (r.path === '/api/build' ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' });
     for (const a of all) c.check('it waits', (await c.give(tab, a)).saved === false);
+    // What the answers themselves set off ends first, so that one round is counted and no part of another.
+    await tab.run(() => t.sendWaiting());
     const before = g.log.filter((r) => r.id).length;
     await tab.run(() => t.sendWaiting());
-    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before <= 2, g.log.filter((r) => r.id).length - before);
+    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before === 1, g.log.filter((r) => r.id).length - before);
     g.rule = UP;
     c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0, 90_000));
 });
@@ -1222,8 +1224,15 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     c.expect(early, fromTwo, fromOne);
     await c.give(one, early);
     await until(() => one.run(() => t.serverDown()));
-    // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
-    await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
+    // From now on this tab is slow to look: its timers rest, as a hidden tab's do, and for an hour, since a minute
+    // is a second here. A look set before that is over first.
+    await one.run(async () => {
+        const own = window.setTimeout;
+        window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 3_600_000 : ms, ...a);
+        await new Promise((ok) => own(ok, 60));
+        await t.sendWaiting();
+        await t.readAnswers();
+    });
     await c.give(two, fromTwo);
     await c.give(one, fromOne);
     const all = [early.id, fromTwo.id, fromOne.id];
