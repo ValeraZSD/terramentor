@@ -10,7 +10,7 @@ import { Undo2 } from 'lucide-react';
 import FeedCardShell from './FeedCardShell';
 import { parseCardMedia } from '../CardMedia';
 import CardFace from '../CardFace';
-import { FeedFlashcardCard } from '../../types';
+import type { FeedCard, FeedFlashcardCard } from '../../types';
 import { computeSrsUpdate, computeNextInterval, spokenInterval, requeueAt, ReviewRating } from '../../utils/srs';
 import { whyRatingStays } from '../flashcards/ratingStays';
 import { comesBackIn, gapInWords } from '../../utils/comesBack';
@@ -108,12 +108,13 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     }, [flipped]);
 
     const handleSaved = (saved: Flashcard) => {
-        // The cards of one picture are saved together: the others in the stream show the new drawing too.
-        if (saved.id !== fc.id) {
-            useStore.setState(s => (s.feedCards.some(c => c.kind === 'flashcard' && c.card.id === saved.id)
-                ? { feedCards: s.feedCards.map(c => (c.kind === 'flashcard' && c.card.id === saved.id ? { ...c, card: { ...c.card, ...saved } } : c)) } : {}));
-            return;
-        }
+        // Every other place in the stream with this card shows it as saved too: the cards of one picture are saved
+        // together, and a card answered Again stands in it twice. Each keeps the schedule it has there.
+        const { front, back, extra, extra_front, say, media: files, covers, cover_set } = saved;
+        const shown = { front, back, extra, extra_front, say, media: files, covers, cover_set };
+        const stale = (c: FeedCard): c is FeedFlashcardCard => c.kind === 'flashcard' && c.card.id === saved.id && c.key !== card.key;
+        useStore.setState(s => (s.feedCards.some(stale) ? { feedCards: s.feedCards.map(c => (stale(c) ? { ...c, card: { ...c.card, ...shown } } : c)) } : {}));
+        if (saved.id !== fc.id) return;
         setEdited({ of: card.card, card: saved });
         // An edit settles the report on the server: ask, so the card opens again.
         if (ref && useItemReports.getState().byRef[ref]) void useItemReports.getState().refresh([ref]);

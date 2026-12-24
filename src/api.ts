@@ -2272,7 +2272,7 @@ export const api = {
 
     // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
     /** `attempt` names the picture on the page, so a save sent again makes no second set. */
-    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { added: number }> => {
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number }> => {
         const form = new FormData();
         form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
         form.append('picture', picture.blob, picture.name);
@@ -2280,7 +2280,7 @@ export const api = {
         if (!res.ok) {
             let msg = `Upload failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            throw Object.assign(new Error(msg), { status: res.status });
         }
         return res.json();
     },
@@ -2310,7 +2310,7 @@ export const api = {
     },
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
-        request<CoverSet & { added: number; removed: number }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
     deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents

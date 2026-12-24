@@ -337,10 +337,12 @@ export async function findPictures(raw, { language = 'en', nodeId = null, about 
 }
 
 /** A found picture's file, asked for once however many wait for it; null when it is no longer known here. */
-export async function foundFile(id, { signal } = {}) {
+export async function foundFile(id, { signal, now = Date.now() } = {}) {
     const f = found.get(String(id));
     if (!f) return null;
-    f.at = Date.now();
+    // Asking keeps a picture; it does not bring back one whose time was over.
+    if (now - f.at > KEEP_MS) { found.delete(String(id)); return null; }
+    f.at = now;
     if (!f.file) {
         // One page closing its picture must not end the download another waits for, so it keeps no signal.
         f.pending ??= f.source.download(f.candidate, ask()).then(file => { f.file = file; sweep(); return file; }).finally(() => { f.pending = null; });

@@ -113,7 +113,7 @@ export default function CoverPictureStep({ nodeId, search, onSearch, onPicture, 
                 </div>
                 <FindPictures nodeId={nodeId} search={search} onSearch={onSearch} />
             </div>
-            {search.pictures.length > 0 && (
+            {search.pictures.length + search.kept.length > 0 && (
                 <DialogFooter inset="px-6" className="max-sm:!px-4">
                     <Button variant="primary" disabled={!search.picked.length} onClick={onFound}>
                         {search.picked.length ? t("Continue with {{count}} pictures", { count: search.picked.length }) : t("Continue")}

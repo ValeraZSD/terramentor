@@ -12,7 +12,7 @@
 
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import db from './database.js';
-import { now, revive, softDelete } from './softDelete.js';
+import { deleteTime, revive, softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
 import { cardEdited } from './itemReports.js';
 import { markLearnerEdit } from './courseUpdate.js';
@@ -114,6 +114,9 @@ export function readCoverSet(cardId) {
     return { ...read, revision: revisionOf(read) };
 }
 
+/** The picture's cards in its topic as rows, the way the topic's card list has them: a page shows a save without asking again. */
+const rowsOf = ({ set, projectId, nodeId }) => cardsOfSet(set, projectId).filter(c => c.node_id === nodeId);
+
 /** The pages of the found pictures a topic already has cards from. */
 export const picturesUsedIn = (nodeId) => new Set(stmt('SELECT DISTINCT media FROM live_flashcards WHERE node_id = ? AND cover_set IS NOT NULL').all(nodeId)
     .map(card => pictureOf(card)?.credit?.sourceUrl).filter(Boolean));
@@ -157,6 +160,19 @@ const drawingText = ({ shapes, hide, heading, note }) => JSON.stringify([hide, h
     .map(n => JSON.stringify(shapes.filter(s => s.n === n).map(({ n: _, ...s }) => s))).sort()]);
 
 /**
+ * How each new picture was left by the page that made it: its revision, by course
+ * and set. Only the last few hundred, and gone with a restart: a page that sends
+ * its picture again does so at once.
+ */
+const leftByPage = new Map();
+const LEFT_KEPT = 500;
+function rememberLeft(key, revision) {
+    leftByPage.delete(key);
+    leftByPage.set(key, revision);
+    if (leftByPage.size > LEFT_KEPT) leftByPage.delete(leftByPage.keys().next().value);
+}
+
+/**
  * Make the cards of a picture. `keep` stores the picture and answers
  * `{ hash, w, h, name, credit }`: it is asked once everything else is known to
  * be in order, so a refused request leaves no file behind. Returns the set as
@@ -164,16 +180,24 @@ const drawingText = ({ shapes, hide, heading, note }) => JSON.stringify([hide, h
  *
  * `body.attempt` names one picture on the page. Sent again because the answer
  * never came, it is the same picture's cards, as drawn now, and no second set.
+ * Once another page or device changed those cards, a different drawing is
+ * refused, as any save made on an older one is.
  */
 export function createCoverSet({ nodeId, keep, body, generatedBy = null, set = null }) {
     const node = topicFor(nodeId);
     const { shapes, hide, heading, note } = drawingOf(body);
+    let left = null;
     if (!set && typeof body.attempt === 'string' && /^[0-9a-f]{16,64}$/.test(body.attempt)) {
         const named = derivedUuid(['cover-set', body.attempt]);
         const [made] = cardsOfSet(named, node.project_id);
-        if (made) return updateCoverSet(made.id, { ...body, revision: undefined });
+        left = `${node.project_id}:${named}`;
+        if (made) {
+            const saved = updateCoverSet(made.id, { ...body, revision: leftByPage.get(left) ?? '' });
+            rememberLeft(left, saved.revision);
+            return saved;
+        }
         // Made and deleted since: those cards stay where they are.
-        if (!numbersOf(named, node.project_id).length) set = named;
+        if (!numbersOf(named, node.project_id).length) set = named; else left = null;
     }
     set ??= randomUUID();
     const picture = keep(node.project_id);
@@ -182,7 +206,9 @@ export function createCoverSet({ nodeId, keep, body, generatedBy = null, set = n
         stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(node.id, heading, nameOfCover(shapes, n), note || null, media, generatedBy,
             coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes }), set, coverCardUuid(node.project_id, set, n)).lastInsertRowid)))();
-    return { ...readCoverSet(ids[0]), added: ids.length };
+    const saved = readCoverSet(ids[0]);
+    if (left) rememberLeft(left, saved.revision);
+    return { ...saved, rows: rowsOf(saved), added: ids.length };
 }
 
 /**
@@ -196,7 +222,7 @@ export function updateCoverSet(cardId, body) {
     const { shapes: drawn, hide, heading, note } = drawingOf(body);
     if (body.revision !== undefined && body.revision !== before.revision) {
         // The save whose answer never came, sent again: it is all there.
-        if (drawingText({ shapes: drawn, hide, heading, note }) === drawingText(before)) return { ...before, added: 0, removed: 0 };
+        if (drawingText({ shapes: drawn, hide, heading, note }) === drawingText(before)) return { ...before, rows: rowsOf(before), added: 0, removed: 0 };
         throw statusError(409, 'These cards were changed in another window or on another device. Close this and open it again.');
     }
     const { set, projectId, nodeId, picture } = before;
@@ -220,7 +246,13 @@ export function updateCoverSet(cardId, body) {
             taken.add(as);
             return [n, as];
         }));
-        const shapes = drawn.map(s => (renumbered.has(s.n) ? { ...s, n: renumbered.get(s.n) } : s));
+        // Covered again without a name: the name its card has, or the answer would go.
+        const named = new Map([...old].filter(([n]) => !nameOfCover(drawn, n)).map(([n, was]) => [n, coverName(gone.find(g => g.n === was).name)]));
+        const shapes = drawn.map((s) => {
+            const name = named.get(s.n);
+            named.delete(s.n);
+            return { ...s, ...(renumbered.has(s.n) ? { n: renumbered.get(s.n) } : {}), ...(name ? { name } : {}) };
+        });
         const live = byNumber();
         const first = live.values().next().value;
         // In the page's order, so new cards are asked in the order their parts were covered.
@@ -245,7 +277,7 @@ export function updateCoverSet(cardId, body) {
                 extra: (card.extra ?? '') === before.note || (!card.extra && back.has(card.id)) ? note || null : card.extra,
             };
             const own = (list) => JSON.stringify(list.filter(s => s.n === n).map(({ name: _, ...s }) => s));
-            const named = (list) => JSON.stringify(list.filter(s => s.n === n));
+            const asDrawn = (list) => JSON.stringify(list.filter(s => s.n === n));
             // The words go through the card writer, which settles a report, keeps
             // the speech marks and tells a course update the learner changed them.
             const { status, json } = writeCard(card.id, text);
@@ -254,16 +286,16 @@ export function updateCoverSet(cardId, body) {
                 stmt('UPDATE flashcards SET covers = ? WHERE id = ?').run(covers, card.id);
                 // This part or the mode, not another part of the drawing: that is its own card's edit, and a
                 // course update asks about each edit it meets (the drawing is one again after it, coverSets.js).
-                if (hide !== was?.hide || named(was?.shapes ?? []) !== named(shapes)) markLearnerEdit('card', card.uuid, ['covers']);
+                if (hide !== was?.hide || asDrawn(was?.shapes ?? []) !== asDrawn(shapes)) markLearnerEdit('card', card.uuid, ['covers']);
                 // Moving the reported cover is the repair as much as renaming it is.
                 if (own(was?.shapes ?? []) !== own(shapes)) cardEdited(card.id);
             }
         }
-        const at = now();
+        const at = deleteTime(set);
         for (const card of live.values()) removed += softDelete('flashcards', card.id, { at }) ? 1 : 0;
     })();
-    const left = cardsOfSet(set, projectId)[0];
-    return { ...readCoverSet(left.id), added, removed };
+    const saved = readCoverSet(cardsOfSet(set, projectId)[0].id);
+    return { ...saved, rows: rowsOf(saved), added, removed };
 }
 
 /**
@@ -271,6 +303,8 @@ export function updateCoverSet(cardId, body) {
  * one drawing again, in today's mode and under today's heading. Without this
  * the others would show the returned parts uncovered, those would show parts
  * taken away since, and the next save would put their old heading on every card.
+ * Throws when the picture would have more parts than it can: run it with the
+ * restore in one transaction, so the cards then stay deleted.
  */
 export function rejoinCoverSet(cardIds) {
     const card = stmt('SELECT f.cover_set, n.project_id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE f.id = ?').get(Number(cardIds[0]));
@@ -285,7 +319,9 @@ export function rejoinCoverSet(cardIds) {
             stmt('UPDATE flashcards SET front = ? WHERE id = ?').run(other.front, c.id);
             markLearnerEdit('card', c.uuid, ['front']);
         }
-        settleCoverSet(card.cover_set, card.project_id, { last: cardIds });
+        if (settleCoverSet(card.cover_set, card.project_id, { last: cardIds }) === null) {
+            throw statusError(409, 'A picture can have at most {{max}} covered parts.', { max: MAX_COVERS });
+        }
     })();
 }
 
@@ -294,7 +330,7 @@ export function deleteCoverSet(cardId) {
     const found = readCoverSet(cardId);
     if (!found) throw statusError(404, 'Flashcard not found');
     return db.transaction(() => {
-        const at = now();
+        const at = deleteTime(found.set);
         let removed = 0;
         for (const c of cardsOfSet(found.set, found.projectId)) removed += softDelete('flashcards', c.id, { at }) ? 1 : 0;
         return { removed, ids: found.cards.map(c => c.id) };

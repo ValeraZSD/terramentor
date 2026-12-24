@@ -4,7 +4,7 @@ import { Loader2, Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { hasPhysicalKeyboard } from '../../utils/platform';
-import { drawnBox, fitCover, labelNear, moveCover, nameOfCover, partOrder, type Box, type Cover, type FoundLabel } from '../../utils/covers';
+import { drawnBox, fitCover, LEAST_SIDE, labelNear, moveCover, nameOfCover, partOrder, type Box, type Cover, type FoundLabel } from '../../utils/covers';
 import { CoverShape } from './CoverLayer';
 
 const ZOOM_MAX = 6;
@@ -60,8 +60,8 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     /** Before a cover is moved or resized: the moment Undo comes back to. */
     onStart: () => void;
     onShape: (i: number, shape: Cover) => void;
-    /** A cover was stretched and let go: it may lie over others now. */
-    onShaped: (i: number) => void;
+    /** A cover was stretched and let go: it may lie over others now. Answers the place of the one it became with them. */
+    onShaped: (i: number) => number | null;
     onRemove: (i: number) => void;
     onUndo: () => void;
     /** Enter or a letter on a cover: its name's field takes the focus now, its text selected. */
@@ -76,8 +76,10 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const [drawing, setDrawing] = useState<Box | null>(null);
     const press = useRef<Press | null>(null);
     const fingers = useRef(new Map<number, [number, number]>());
-    /** The place in `shapes` of a box made with a key, which takes the focus once it is drawn. */
+    /** The place in `shapes` of a box made or joined with a key, which takes the focus once it is drawn. */
     const focusNew = useRef<{ at: number; fromLabels: boolean } | null>(null);
+    /** Shift and an arrow key stretched a cover, and the key is still down. */
+    const stretching = useRef(false);
     const pinch = useRef<{ gap: number; mid: [number, number]; was: View } | null>(null);
 
     useLayoutEffect(() => {
@@ -196,7 +198,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
                 return;
             }
             if (!p.moved) { p.moved = true; onStart(); }
-            onShape(p.i, fitCover(p.was, [p.corner % 2 ? a : Math.min(x, c - 0.005), p.corner > 1 ? b : Math.min(y, d - 0.005), p.corner % 2 ? Math.max(x, a + 0.005) : c, p.corner > 1 ? Math.max(y, b + 0.005) : d]));
+            onShape(p.i, fitCover(p.was, [p.corner % 2 ? a : Math.min(x, c - LEAST_SIDE), p.corner > 1 ? b : Math.min(y, d - LEAST_SIDE), p.corner % 2 ? Math.max(x, a + LEAST_SIDE) : c, p.corner > 1 ? Math.max(y, b + LEAST_SIDE) : d]));
         }
     };
     const up = (e: ReactPointerEvent) => {
@@ -225,7 +227,8 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const addInView = (e: MouseEvent) => {
         const s = stage.current!.getBoundingClientRect();
         const [cx, cy] = at({ clientX: s.left + s.width / 2, clientY: s.top + s.height / 2 });
-        const hw = Math.min(0.45, 40 / (fw * view.s)), hh = Math.min(0.45, 12 / (fh * view.s));
+        const half = (px: number, side: number) => Math.min(0.45, Math.max(LEAST_SIDE / 2, px / (side * view.s)));
+        const hw = half(40, fw), hh = half(12, fh);
         const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
         const byKey = e.detail === 0;
         if (byKey) focusNew.current = { at: shapes.length, fromLabels: false };
@@ -266,6 +269,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
         if (dx || dy) {
             e.preventDefault();
             if (!e.repeat) onStart();
+            stretching.current = e.shiftKey;
             onShape(i, e.shiftKey
                 ? fitCover(c, [c.at[0], c.at[1], Math.max(c.at[0] + STEP, c.at[2] + dx), Math.max(c.at[1] + STEP, c.at[3] + dy)])
                 : moveCover(c, dx, dy));
@@ -273,6 +277,14 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
         else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onName(i); }
         // Not prevented: the letter (or the accent or composition it starts) goes into the name's field.
         else if ((e.key.length === 1 || e.key === 'Dead' || e.key === 'Process') && !e.ctrlKey && !e.metaKey && !e.altKey) onName(i);
+    };
+
+    /** Shift or the arrow let go ends a stretch, as letting go of a corner does. */
+    const keysUp = (i: number) => (e: KeyboardEvent) => {
+        if (!stretching.current || !(e.key === 'Shift' || e.key.startsWith('Arrow'))) return;
+        stretching.current = false;
+        const place = onShaped(i);
+        if (place !== null) focusNew.current = { at: place, fromLabels: false };
     };
 
     const box = drawing;
@@ -342,6 +354,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
                                     aria-describedby="cover-keys"
                                     onFocus={() => { if (!press.current) onChoose(i); }}
                                     onKeyDown={keys(i)}
+                                    onKeyUp={keysUp(i)}
                                     className={cx('absolute flex cursor-move items-center justify-center rounded', FOCUS_RING)}
                                     style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), transform: s.angle ? `rotate(${s.angle}deg)` : undefined }}
                                 >

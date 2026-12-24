@@ -6,8 +6,8 @@ import AnsweredCardsDialog, { type ListedCard } from './AnsweredCardsDialog';
 import { cardsRated, type AnsweredCard } from './answeredCards';
 import { RATING_ORDER, RATING_STYLES } from './ratingStyles';
 
-/** Four counts where four do not fit (15.5rem) stand two and two, not three and one. */
-const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((15.5rem-100%)*99),calc(50%-0.25rem))]';
+/** Four counts where four do not fit (16.25rem, with the wider gap) stand two and two, not three and one. */
+const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((16.25rem-100%)*999),calc(50%-0.375rem))]';
 
 /**
  * The end of a run of cards: how many got each answer, and behind each count
