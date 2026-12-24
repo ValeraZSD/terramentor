@@ -71,7 +71,7 @@ export const CLOSE: Landing = {
         const { own } = this.marks(b), k = min(1, j / own), p = pow(k * k * (3 - 2 * k), 1.12), up = 1 - p, across = pow(up, 1.22);
         const left = edge(b.x - b.w, -asp / 2, across), right = edge(b.x + b.w, asp / 2, across), foot = edge(b.y - b.h, 0, up), top = edge(b.y + b.h, 1, up);
         const small = 1 - .5 * ease(own, own + .1, j), w = (right - left) / 2 * small, h = (top - foot) / 2 * small, lean = -.11 * ease(0, .3, p) * (1 - ease(.55, .97, p));
-        f.B = [(left + right) / 2, (top + foot) / 2]; f.E = [w, w, h, h]; f.size = (w + h) / 2; f.wo = .28;
+        f.B = [(left + right) / 2, (top + foot) / 2]; f.E = [w, w, h, h]; f.size = (w + h) / 2; f.wo = .22;
         // the page's corners go early, the button's come last
         f.K = [mix(5, 2.05, ease(0, .42, p)) + 4 * ease(.93, 1, p), Math.sin(lean), Math.cos(lean), pow(max(f.size, .02), -.24)];
         f.pu = .95 * ease(.55, .97, p); f.re = ease(own - .06, own + .01, j);

@@ -43,7 +43,7 @@ void main(){
  vec2 y=G.xy+D+q*H.z;
  // the button as a vessel, whose water can stand over the rim and rock
  float cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4)+S.z)*ss(1.06,.72,abs(X1));
- vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.5:p,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
+ vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.2:p,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
  float box=length(max(b,0.))+min(max(b.x,b.y),0.)-cr,l=length(e)+1e-4,am=.25*(E.x+E.y+E.z+E.w),gd=mix(1.,am*length(e/ax)/l,ss(.15,.75,l*am/max(O.x,.01))),
  wb=1.6*N(wp*.55+t*vec2(.05,.09)+.3)+.7*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km,lo=0.;
  // a body between a square and a round one: its own distance, and which way its edge faces
