@@ -12,9 +12,11 @@ export const FRAGMENT = `precision highp float;
 // C: this canvas in the page (left, bottom, page height) in its own pixels. G: the button, centre and half size.
 // H: its corner, how high its water stands over its rim, how much the water in it is squeezed. V: how broken a falling edge is
 // B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
-// K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it
+// K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it.
+// ...of the round one: how much of its edge is in short waves, -, and how much smaller all of them are
+// sk: the shade it throws on the page
 // S: the waves in the button. D: how far what lies in the water is moved
-uniform vec3 C,H,O;uniform vec4 G,E,Q,X,K;uniform vec2 B,D,S;uniform float V,deep,pu,gs,sd,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
+uniform vec3 C,H,O;uniform vec4 G,E,Q,X,K;uniform vec2 B,D,S;uniform float V,deep,pu,gs,sd,sk,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
 uniform vec3 cDeep,cMid,cDark,cSky,cSun,cGlow,cMark,cBtn,uFade,uFadeW;uniform sampler2D W,L,M,T;
 #define A(p) texture2D(W,p)
 #define N(p) (texture2D(W,p).b-.5)
@@ -42,9 +44,9 @@ void main(){
  vec2 y=G.xy+D+q*H.z;
  // the button as a vessel, whose water can stand over the rim and rock
  float cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4))*ss(1.06,.72,abs(X1));
- vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.2:p,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
+ vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.2:p+q*(K.w-1.),ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
  float box=length(max(b,0.))+min(max(b.x,b.y),0.)-cr,l=length(e)+1e-4,am=.25*(E.x+E.y+E.z+E.w),gd=mix(1.,am*length(e/ax)/l,ss(.15,.75,l*am/max(O.x,.01))),
- wb=1.6*N(wp*.55+t*vec2(.05,.09)+.3)+(K.x>0.?.35:.7)*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km;
+ wb=(K.x>0.?1.6:1.6-K.y)*N(wp*.55+t*vec2(.05,.09)+.3)+(K.x>0.?.35:.7+K.y)*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km;
  // a body between a square and a round one: its own distance, and which way its edge faces
  if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
  // the mass of the water: a body that grows or shrinks
@@ -54,7 +56,7 @@ void main(){
  vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(nb,qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
  float s=k;vec4 o=vec4(0.);
  // it stands on the page and throws a shade there
- float sh=.3*sd*(1.-.8*lt)*fa*exp(min(k,0.)*75.)*ss(-.05,0.,k);
+ float sh=sk*fa*exp(min(k,0.)*75.)*ss(-.05,0.,k);
  if(s>-.05-O.z){
   // foam: on the edge that moves, and for a moment on what it has left behind
   vec2 f=K.x>0.?m*K.w:p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
