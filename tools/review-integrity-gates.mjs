@@ -739,11 +739,11 @@ console.log('\n--- FlashcardView: a topic\'s run ends on the same lists ---');
     await key('Escape');
     // The run after a miss is the missed cards alone, and keeps the dates they have now.
     const sent = calls.length;
-    await click(button(doc.body, 'Practise the 1 you missed'));
+    await click(button(doc.body, 'Practise the 1 card you missed'));
     check('the missed cards go once more on their own', text(doc.body).includes('Question 1') && text(doc.body).includes('1 of 1'), text(doc.body).slice(0, 120));
     await toTheEnd();
     check('…and a card known then keeps its date: nothing is sent', JSON.stringify(answersOn(doc)) === '{"Knew it":1}' && calls.length === sent, JSON.stringify([answersOn(doc), calls.length - sent]));
-    check('…with nothing missed, the way on is the whole run again', !button(doc.body, 'Practise the 1 you missed') && !!button(doc.body, 'Study again'));
+    check('…with nothing missed, the way on is the whole run again', !button(doc.body, 'Practise the 1 card you missed') && !!button(doc.body, 'Study again'));
     await click(button(doc.body, 'Study again'));
     await click(button(doc.body, 'Edit this card'));
     await click(doc.querySelector('button[aria-label="Delete this card"]'));
