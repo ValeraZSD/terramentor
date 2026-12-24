@@ -77,11 +77,11 @@ const appPort = await listen(app);
 const built = await buildStudyEngine();
 const FILES = { '/assets/study-engine-suite.js': ['text/javascript', built.code], '/assets/study-sqlite-suite.wasm': ['application/wasm', built.wasm] };
 const { build } = await import('esbuild');
-/** `dev`: as in development, where no service worker keeps the app: this suite's page has none to ask. */
+/** `dev`: as in development, where no service worker keeps the app: this suite's page has none to ask, unless a scenario wants it to (`keepsNoApp`). */
 const bundle = async (contents, dev) => (await build({
     stdin: { contents, resolveDir: ROOT, loader: 'ts' },
     bundle: true, write: false, format: 'iife', globalName: 't', platform: 'browser', logLevel: 'silent',
-    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': `${dev}`, 'import.meta.env.PROD': `${!dev}` },
+    define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': dev ? 'globalThis.keepsNoApp' : 'false', 'import.meta.env.PROD': `${!dev}` },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
 })).outputFiles[0].text;
 const modules = `
@@ -106,6 +106,7 @@ const keeper = await bundle(`export { downloadCourse } from './src/offline/cours
 /** Runs before the page's own script: what is wrong with this phone (`?room=none`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
 function phone() {
     const q = new URLSearchParams(location.search);
+    globalThis.keepsNoApp = true;
     if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
     addEventListener('DOMContentLoaded', () => {
         if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
@@ -855,6 +856,14 @@ scenario('a download that is stopped', async (c) => {
     rest.open();
     g.files[engine] = FILES[engine];
 
+    // The engine is here, and the browser is slow to say who keeps the app.
+    await tab.run(() => { globalThis.keepsNoApp = false; globalThis.appAsked = 0; navigator.serviceWorker.getRegistration = () => { appAsked++; return new Promise(() => { }); }; });
+    await tab.run(inPage.start, one.id);
+    await until(() => tab.run(() => appAsked === 1), 10_000);
+    await tab.run(inPage.stop, one.id);
+    c.check('before the app is kept: it ends at once', same([await ended(one), await left()], [{ why: 'AbortError' }, [[], {}, 0]]), [await of(one), await left()]);
+    await tab.run(() => { globalThis.keepsNoApp = true; });
+
     // It is here, and is being asked about once more.
     rest = later();
     g.log.length = 0;
@@ -963,6 +972,38 @@ scenario('a download, as the cards show it', async (c) => {
     await tab.run(() => { letGo(); });
     await until(() => tab.run(() => t.canReloadNow()));
     c.check('stopped where it cannot notice at once: nothing more is said of it', (await said(three)).at(-1) === null && await of(three) === null, await said(three));
+
+    // Stopped with all of it here, as it is being written down.
+    const four = bigCourse(), five = bigCourse();
+    for (const d of [four, five]) await watch(d);
+    const asked = () => g.log.filter(isCopy).length;
+    await tab.run((id) => {
+        ends.length = 0;
+        globalThis.seen = [];
+        t.onCoursesChange(() => { if (t.heldCourses().some((h) => h.id === id)) seen.push(t.downloadOf(id) ?? 'downloaded'); });
+        globalThis.written = new Promise((ok) => { void navigator.locks.request('terramentor-courses-write', () => new Promise((free) => { globalThis.letWrite = free; ok(); })); });
+        return written;
+    }, four.id);
+    await press(four);
+    await until(async () => (await of(four))?.percent === 99, 10_000);
+    await stop(four);
+    await tab.run(() => { letWrite(); });
+    await until(() => tab.run(() => t.canReloadNow()), 10_000);
+    c.check('stopped as it is being written down: nobody is told that it is here', !(await tab.run(() => seen)).includes('downloaded') && same([await of(four), (await tab.run(inPage.held)).includes(four.id), await ends()], [null, false, [null]]), [await tab.run(() => seen), await of(four), await ends()]);
+
+    // Taken off in another tab, which had it as kept already.
+    const other = await c.open(g);
+    const wait = later();
+    c.atEnd(() => wait.open());
+    g.log.length = 0;
+    g.rule = (r) => (isCopy(r) && asked() ? { hold: wait } : 'pass');
+    await tab.run(() => { ends.length = 0; });
+    await press(five);
+    await until(() => asked() === 2, 10_000);
+    await other.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), five.id);
+    wait.open();
+    await until(async () => (await ends()).length === 1, 10_000);
+    c.check('taken off in another tab at the very end: no failure is said of it', same([await of(five), await ends(), (await tab.run(inPage.held)).includes(five.id)], [null, [null], false]) && !(await said(five)).some((x) => x?.is === 'failed'), [await of(five), await ends(), await said(five)]);
 
     // What stood in the way stays for as long as a card shows it.
     await tab.run(() => { ends.length = 0; });
@@ -1585,10 +1626,10 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
     await menu(one);
     await p.press('Download', MENU);
     c.check('a tab on an iPhone: the Home Screen is said first', await saysThere(p, 'First, add it to the Home Screen') && await saysThere(p, 'Tap Share'), await dialogText(p));
-    await p.press('Not now', DIALOG);
+    await p.press('Got it', DIALOG);
     await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     await sleep(500);
-    c.check('…not now: nothing is asked of the computer', asked() === 0 && (await card(one)).row === null, [asked(), await card(one)]);
+    c.check('…closed: nothing is asked of the computer', asked() === 0 && (await card(one)).row === null, [asked(), await card(one)]);
     const rest = later();
     c.atEnd(() => rest.open());
     g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');

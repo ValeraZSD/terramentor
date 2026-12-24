@@ -336,6 +336,25 @@ section('Escape closes it once');
     check('Escape asks it to close', closes === before + 1, `${closes - before} call(s)`);
 }
 
+section('a ConfirmDialog fills the answer it advises');
+{
+    const ask = (more) => { act(() => globalThis.__setState({ confirmDialog: { isOpen: true, title: 'Add it to the Home Screen', message: 'A tab forgets it.', confirmLabel: 'Here anyway', cancelLabel: 'Got it', variant: 'info', resolvePromise: null, ...more } })); return [...doc.querySelectorAll('[role="dialog"]')].find(d => /Home Screen/.test(d.textContent)); };
+    const filled = (d) => [...d.querySelectorAll('button')].filter(b => /(^| )bg-accent( |$)/.test(b.className)).map(b => b.textContent);
+    const closeIt = () => act(() => globalThis.__setState({ confirmDialog: closedConfirm }));
+    check('as a rule that is going ahead', JSON.stringify(filled(ask({}))) === '["Here anyway"]', filled(ask({})).join());
+    closeIt();
+    const d = ask({ advise: 'cancel' });
+    const names = [...d.querySelectorAll('button')].map(b => b.textContent);
+    check('one that advises against it: closing it is the one filled button, last in the row', JSON.stringify([filled(d), names]) === '[["Got it"],["Here anyway","Got it"]]', JSON.stringify([filled(d), names]));
+    check('…and has the focus', doc.activeElement?.textContent === 'Got it', doc.activeElement?.textContent);
+    confirmResults = [];
+    act(() => { [...d.querySelectorAll('button')].find(b => b.textContent === 'Got it').click(); });
+    const e = ask({ advise: 'cancel' });
+    act(() => { [...e.querySelectorAll('button')].find(b => b.textContent === 'Here anyway').click(); });
+    check('…it answers no, the other one yes', JSON.stringify(confirmResults) === '[false,true]', JSON.stringify(confirmResults));
+    confirmResults = [];
+}
+
 section('a ConfirmDialog over it closes only itself');
 {
     const before = closes;

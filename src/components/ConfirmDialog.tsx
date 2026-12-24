@@ -79,14 +79,23 @@ export default function ConfirmDialog() {
                     </div>
                 </div>
                 <div className="px-6 py-4 bg-slate-50 dark:bg-slate-700/50 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-3">
-                    <Button ref={cancelRef} variant="quiet" onClick={() => hideConfirm(false)}>
-                        {dialog.cancelLabel}
-                    </Button>
-                    {/* The one solid red in the app: carrying out a deletion
-                        the reader already asked for (`confirmDanger`). */}
-                    <Button variant={V.variant} onClick={() => hideConfirm(true)}>
-                        {dialog.confirmLabel}
-                    </Button>
+                    {dialog.advise === 'cancel' ? (
+                        <>
+                            <Button variant="quiet" onClick={() => hideConfirm(true)}>{dialog.confirmLabel}</Button>
+                            <Button ref={cancelRef} variant="primary" onClick={() => hideConfirm(false)}>{dialog.cancelLabel}</Button>
+                        </>
+                    ) : (
+                        <>
+                            <Button ref={cancelRef} variant="quiet" onClick={() => hideConfirm(false)}>
+                                {dialog.cancelLabel}
+                            </Button>
+                            {/* The one solid red in the app: carrying out a deletion
+                                the reader already asked for (`confirmDanger`). */}
+                            <Button variant={V.variant} onClick={() => hideConfirm(true)}>
+                                {dialog.confirmLabel}
+                            </Button>
+                        </>
+                    )}
                 </div>
             </div>
         </div>

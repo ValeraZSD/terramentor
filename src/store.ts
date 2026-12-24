@@ -3942,6 +3942,7 @@ export const useStore = create<AppState>((set, get) => ({
                     // imply destruction. Destructive callers pass 'danger'
                     // explicitly (they all already do).
                     variant: options.variant || 'info',
+                    advise: options.advise,
                     resolvePromise: resolve,
                 }
             });

@@ -505,6 +505,19 @@ if (!M.ConnectionLine || !M.reach) {
             check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
             const since = await readOut();
             check('…and nothing more is read out', told(since, []), JSON.stringify(since));
+            // A drill, the card review and the assistant lie over the page with a line of their own.
+            for (let i = 0; i < 2; i++) { const over = mount(h(P.ConnectionLine)); await settle(); over.done(); }
+            const over = mount(h(P.ConnectionLine));
+            await settle();
+            const again = await readOut();
+            check('…nor when a screen with a line of its own opens over the page', over.host.textContent.startsWith('Offline.') && told(again, []), JSON.stringify([over.host.textContent, again]));
+            await act(async () => { reset('up'); await P.api.getProjects(); });
+            await readOut();
+            await act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
+            await settle();
+            const next = await readOut();
+            check('…the computer back, and gone again: read out once more, whatever lies over the page', next.length === 1 && next[0].startsWith('Offline.'), JSON.stringify(next));
+            over.done();
             p.done();
         }
         {

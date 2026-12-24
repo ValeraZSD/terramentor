@@ -68,7 +68,8 @@ async function ask(course: Course): Promise<void> {
         title: i18n.t("First, add it to the Home Screen"),
         message: i18n.t("Safari deletes the downloads of a tab after a week without a visit, and the app on the Home Screen does not have them. Tap Share (the square with an arrow), then Add to Home Screen, and download there."),
         confirmLabel: i18n.t("Download here anyway"),
-        cancelLabel: i18n.t("Not now"),
+        cancelLabel: i18n.t("Got it"),
+        advise: 'cancel',
     })) return;
     await download(course);
 }

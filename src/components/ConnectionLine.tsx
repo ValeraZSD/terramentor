@@ -6,6 +6,11 @@ import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useAnswersWaiting } from '../offline/answerStore';
 import { useCoursesOpen } from '../offline/downloads';
 import { announce } from '../utils/a11y';
+import { onServerReachChange, serverDown } from '../utils/serverReach';
+
+/** That the computer is gone has been read out: a drill or the card review, opened over the page, has a line of its own. */
+let readOutLoud = false;
+onServerReachChange(() => { if (!serverDown()) readOutLoud = false; });
 
 /**
  * One line under the header while the computer the app runs on cannot be
@@ -35,7 +40,11 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
     const sentence = !open ? t("Can't reach Terramentor on your computer. Check that the computer is on and the app is open.")
         : waiting ? t("Offline. {{value}} answers will be sent when your computer can be reached.", { count: waiting, value: num(waiting) })
             : t("Offline. Downloaded courses still work.");
-    const readOut = useEffectEvent(() => announce(sentence));
+    const readOut = useEffectEvent(() => {
+        if (readOutLoud) return;
+        readOutLoud = true;
+        announce(sentence);
+    });
     useEffect(() => { if (down && open) readOut(); }, [down, open]);
     return (
         // The live region stays mounted, so the sentence is announced when it appears.

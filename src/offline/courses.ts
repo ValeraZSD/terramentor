@@ -44,6 +44,8 @@ export type NotKept = 'unsupported' | 'room' | 'newer';
 export class NotKeptError extends Error {
     constructor(readonly reason: NotKept) { super(`The course was not kept on this device: ${reason}`); }
 }
+/** While the computer was asked about it, this course was taken off the device. */
+export class TakenOff extends Error { }
 
 const LIST = 'terramentor.courses';
 /** Every course there is by name (`KnownCourse`), for as long as one is kept here. */
@@ -294,6 +296,16 @@ function within(ms: number, signal?: AbortSignal): AbortSignal {
     }
     return ends.signal;
 }
+/** What `work` comes to, or `signal`: for work that cannot be told to end, and ends unheard. */
+function heardUntil<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (!signal) return work;
+    return new Promise((ok, bad) => {
+        const stop = () => bad(signal.reason);
+        if (signal.aborted) stop();
+        signal.addEventListener('abort', stop, { once: true });
+        void work.then(ok, bad).finally(() => signal.removeEventListener('abort', stop));
+    });
+}
 
 /** Returns the share of the download that this was: none when they were here. */
 async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
@@ -309,7 +321,7 @@ async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
         await cache.put(url, res);
         onShare?.(FILES_SHARE * ++here / (missing.length + 1));
     }
-    const kept = await keepApp();
+    const kept = await heardUntil(keepApp(), signal);
     if (kept === null) throw new NotKeptError('unsupported');
     if (!kept) throw new Error('not all of the app could be kept on this device');
     return missing.length ? FILES_SHARE : 0;
@@ -411,8 +423,6 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
     await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
     return course;
 }
-/** While the computer was asked about it, this course was taken off the device. */
-class TakenOff extends Error { }
 class Gone extends Error { }
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');

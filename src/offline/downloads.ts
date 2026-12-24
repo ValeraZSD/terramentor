@@ -6,7 +6,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { holdReload } from '../utils/freshness';
 import { isThisComputer } from '../utils/thisComputer';
-import { canKeep, coursesOpen, downloadCourse, heldCourses, NotKeptError, onCoursesChange, type HeldCourse, type NotKept } from './courses';
+import { canKeep, coursesOpen, downloadCourse, heldCourses, NotKeptError, onCoursesChange, TakenOff, type HeldCourse, type NotKept } from './courses';
 
 export type Download =
     /** Behind another one of this page. */
@@ -23,6 +23,8 @@ const listing = new Set<() => void>();
 const onListing = (fn: () => void) => { listing.add(fn); return () => { listing.delete(fn); }; };
 let ids = '';
 const readIds = () => ids;
+/** The percent of a copy that has arrived and is being written down. The hundredth is said by the word that it is here. */
+const ARRIVED = 99;
 /** With those that were stopped and have not noticed yet: they still have their turn. */
 let atWork = 0;
 
@@ -53,7 +55,7 @@ export function watchDownload(id: number, fn: () => void): () => void {
 /** Does a screen show how this download goes? */
 export const isWatched = (id: number): boolean => !!watchers.get(id)?.size;
 
-/** Its course, or what stood in the way. Null: it was stopped, or runs already. */
+/** Its course, or what stood in the way. Null: it was stopped, was taken off in another tab meanwhile, or runs already. */
 export async function startDownload(id: number): Promise<{ course: HeldCourse } | { why: NotKept | 'lost' } | null> {
     if (running.has(id)) return null;
     const by = new AbortController();
@@ -67,7 +69,7 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
         const course = await downloadCourse(id, {
             signal: by.signal,
             onShare: (share) => {
-                const percent = Math.min(99, Math.floor(share * 100)), last = now.get(id);
+                const percent = Math.min(ARRIVED, Math.floor(share * 100)), last = now.get(id);
                 if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', percent });
             },
         });
@@ -76,9 +78,10 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
         return { course };
     } catch (e) {
         if (!mine()) return null;
+        running.delete(id);
+        if (e instanceof TakenOff) return null;
         const why = e instanceof NotKeptError ? e.reason : 'lost';
         if (why === 'lost') console.error('[courses] a download failed:', e);
-        running.delete(id);
         if (isWatched(id)) say(id, { is: 'failed', why });
         return { why };
     } finally {
@@ -89,13 +92,15 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
     }
 }
 
-/** At once for whoever looks, whatever it is still busy with. With all of it here it is on its way for the moment it takes to go again: nobody is to read that it is here. */
+/** At once for whoever looks, whatever it is still busy with. Once all of it has arrived it is on its way for the moment it takes to go again: nobody is to read that it is here. */
 export function stopDownload(id: number): void {
     const by = running.get(id);
     if (!by) return;
     running.delete(id);
     by.abort();
-    if (!heldCourses().some(c => c.id === id)) say(id, undefined);
+    const last = now.get(id);
+    const arrived = heldCourses().some(c => c.id === id) || (last?.is === 'running' && last.percent === ARRIVED);
+    if (!arrived) say(id, undefined);
 }
 
 export function useDownload(id: number): Download | undefined {
