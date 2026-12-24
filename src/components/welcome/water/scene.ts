@@ -11,7 +11,7 @@
  */
 import { FRAGMENT } from './shader';
 import { clamp, ease } from './ease';
-import { CLOSE, PULL, still, type Vessel } from './landing';
+import { LABEL, OWN, rock, shape, still, type Vessel } from './landing';
 import { TILE, WORDS_H, WORDS_W, mark, palette, tiles, toLinear, words, type Rgb } from './textures';
 
 const { cos, exp, max, min, pow, sin } = Math;
@@ -153,11 +153,8 @@ export class Water {
     /** On a wide page the button is small, and the body that wells out of it stands alone for longer: it foams from the first moment. */
     private get wide() { return this.asp > .8; }
 
-    /** How the water comes to the button: two ways, by the shape of the page (landing.ts). */
-    private get landing() { return this.wide ? CLOSE : PULL; }
-
     /** Seconds from letting go until the button has its water, which is when its label may show. */
-    landsAfter(home: Box): number { return this.landing.marks(this.vessel(home)).label * TIMES.gather; }
+    landsAfter(): number { return LABEL * TIMES.gather; }
 
     /** It wells up in the button first, then runs, and is still running when it passes the corners. */
     private arrive(t: number, b: Vessel, plain: boolean) {
@@ -177,16 +174,15 @@ export class Water {
 
     /** Slow, then faster, into the button. There it rocks, and comes to rest. */
     private gather(x: number, b: Vessel) {
-        const f = still(), { landing } = this, j = x / TIMES.gather, i = min(1, j), own = landing.marks(b).own, y = x - own * TIMES.gather;
-        f.B = [b.x, b.y - .3]; f.R = [.16 * ease(0, .25, i) * (1 - .4 * i), .1 * ease(0, .3, i) * (1 - ease(.5, .9, i))];
+        const f = still(), j = x / TIMES.gather, i = min(1, j), y = x - OWN * TIMES.gather;
         f.fa = ease(.05, .3, i) * (1 - ease(.92, 1.02, j)); f.ff = f.fa * (1 - .35 * ease(.6, .95, i));
-        f.neck = .004 + .04 * ease(0, .3, i) * (1 - ease(own - .01, own + .03, i));
+        f.neck = .004 + .04 * ease(0, .3, i) * (1 - ease(OWN - .01, OWN + .03, i));
         f.deep = 1.6 * (1 - ease(.15, .92, i)); f.dim = .32 * ease(.1, .4, i) * (1 - ease(.72, .95, i));
         f.dp = ease(.05, .5, i); f.dw = ease(.02, .45, i); f.D = [0, .42 * ease(.1, .9, i)];
-        landing.shape(f, b, j, y, this.asp);
+        shape(f, b, j, this.asp);
         f.li = .34 + .1 * f.re - .24 * ease(0, .4, i) * (1 - f.re);
-        const [high, stands] = landing.rock(y), rock = high * exp(-max(0, y) * 3.4);
-        f.S = [b.h * .62 * rock * sin(y * 11.5 + .5), b.h * .22 * rock * sin(y * 19 + 1), b.h * stands];
+        const high = rock(y) * exp(-max(0, y) * 3.4);
+        f.S = [b.h * .62 * high * sin(y * 11.5 + .5), b.h * .22 * high * sin(y * 19 + 1)];
         // the mark and the words go down with it, but not as fast
         f.sink = (.35 * (.56 - b.y - f.D[1]) / f.squeeze + .35 * b.y + .65 * .56 - b.y) * f.squeeze + b.y + f.D[1] - .56;
         f.far = ease(.05, .9, 1.5 * (1 - pow(i, 1.7)));
@@ -196,7 +192,7 @@ export class Water {
     /** No button to go to: it runs off over the lower edge. */
     private leave(x: number, b: Vessel) {
         const f = still(), i = min(1, x / TIMES.leave), rock = ease(0, .2, i) * (1 - .6 * ease(.5, 1, i));
-        f.V = .05 * ease(0, .15, i); f.deep = 1.6 * (1 - ease(.2, 1, i)); f.S = [.36 * rock * sin(1.2 + x * 2.1), .17 * rock * sin(x * 4.3), 0];
+        f.V = .05 * ease(0, .15, i); f.deep = 1.6 * (1 - ease(.2, 1, i)); f.S = [.36 * rock * sin(1.2 + x * 2.1), .17 * rock * sin(x * 4.3)];
         f.B = [0, b.y]; f.E = [9, 9, 1, 1]; f.neck = .01; f.stand = 1.13 * (1 - pow(i, 2)) - .14 * i;
         f.fa = ease(0, .1, i); f.ff = f.fa; f.film = .1 * ease(.1, .4, i); f.li = .34 * (1 - ease(0, .5, i)); f.dp = ease(0, .55, i);
         return f;
@@ -208,7 +204,7 @@ export class Water {
         const f = !go ? this.arrive(t, b, plain) : home ? this.gather(gone, b) : this.leave(gone, b);
         const dw = max(said < 0 ? 1 : 1 - ease(0, .55, said), go ? f.dw : 0), set = this.set.bind(this);
         set('G', b.x, b.y, b.w, b.h); set('H', b.r, f.stand, f.squeeze); set('B', ...f.B); set('E', ...f.E); set('D', ...f.D);
-        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('P', ...f.P); set('R', ...f.R); set('Z', ...f.Z); set('K', ...f.K); set('V', f.V);
+        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); set('V', f.V);
         set('deep', f.deep); set('pu', f.pu); set('gs', f.gs); set('re', f.re); set('sd', go ? 1 : .35);
         set('t', t); set('dn', .12 * t); set('lg', .88 - f.dim + .05 * sin(t * 1.3)); set('li', f.li); set('fa', f.fa); set('ff', f.ff);
         set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(.16, (go ? f.wo : .34) * max(f.size, 0)));

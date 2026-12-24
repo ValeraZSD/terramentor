@@ -269,7 +269,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         if (gone >= (into ? landed + .9 : TIMES.leave)) { end(); return; }
         if (pressed) pressed.style.opacity = String(1 - ease(0, .11, t));
         if (gone >= 0 && into && home) {
-            landed = water.landsAfter(into);
+            landed = water.landsAfter();
             if (!label) over.append(label = labelOf(home.button));
             const seen = ease(.03, .27, gone - landed);
             lay(label, into, seen);
