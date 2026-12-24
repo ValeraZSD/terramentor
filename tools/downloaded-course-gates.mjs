@@ -1455,13 +1455,13 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     c.check('all nine questions are asked', await saysThere(p, 'Question 1 of 9'), await dialogText(p));
     p.g.close();
     const asked = await answerAll(p);
-    c.check('the computer goes, and too few are left that this phone can mark: the answers are kept, and it says so', asked === 9 && await saysThere(p, 'Answers can\'t be checked while your computer can\'t be reached. Your answers are kept on this device, so you can close this check and submit it later.'), [asked, await dialogText(p)]);
+    c.check('the computer goes, and too few are left that this phone can mark: the answers are kept, and it says so', asked === 9 && await saysThere(p, 'Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.'), [asked, await dialogText(p)]);
     for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
         await p.tab.size(...size);
         await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
         await sleep(200);
-        const there = [await inReach(p, null), await inReach(p, 'Submit mastery check')];
-        c.check(`${name}, text at ${text}: the check's heading and its Submit are in reach`, same(there, [true, true]), there);
+        const there = [await inReach(p, null), await inReach(p, 'Close')];
+        c.check(`${name}, text at ${text}: the check's heading and the button that closes it are in reach`, same(there, [true, true]), there);
         const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
         c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
@@ -1472,7 +1472,7 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
     await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     c.check('started again with the computer on, the end of the topic says that a check is kept', await until(() => p.tab.run(onScreen.says, 'not submitted yet'), 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
-    c.check('…and still ends on its check', await p.press('Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('…and its button goes on with it', await p.press('Continue the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, all nine are marked', await saysThere(p, 'You scored 9/9'), await dialogText(p));

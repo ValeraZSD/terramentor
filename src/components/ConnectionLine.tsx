@@ -84,10 +84,10 @@ export type Unchecked = 'down' | 'lost' | 'slow';
  * Said where an answer would have been checked: under a question whose check
  * needs the computer. `down` greys the check out until the line above goes;
  * the others can be tried again at once. `many`: a whole set of answers waits
- * behind one button; `kept`: they are on this device's disk, null while it has
- * not said so yet.
+ * behind one button, in the dialog that asked for them and nowhere else. That
+ * closing it would lose them is an alert, which is read out when it appears.
  */
-export function UncheckedNote({ why, many = false, kept = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; kept?: boolean | null; brief?: boolean; className?: string }) {
+export function UncheckedNote({ why, many = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; brief?: boolean; className?: string }) {
     const { t } = useTranslation();
     // `brief`: the connection line stands right above (a sheet that carries
     // its own), so the note says only what became of the answer.
@@ -100,16 +100,12 @@ export function UncheckedNote({ why, many = false, kept = false, brief = false, 
             : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
     const Icon = why === 'slow' ? Hourglass : WifiOff;
     return (
-        <p data-unchecked-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
+        <p data-unchecked-note role={many && why === 'down' ? 'alert' : 'status'} className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {text}
-                {/* A whole set of answers waits behind one Submit: say what
-                    keeps it. They live in the dialog that asked for them,
-                    unless this device could write them down. */}
-                {many && (why !== 'down' ? <> {t("Your answers are still here.")}</>
-                    : kept ? <> {t("Your answers are kept on this device, so you can close this check and submit it later.")}</>
-                        : kept === false && <> {t("Keep this check open, or your answers are lost.")}</>)}
+                {/* A whole set of answers waits behind one Submit: say what keeps it. */}
+                {many && <> {why === 'down' ? t("Keep this check open, or your answers are lost.") : t("Your answers are still here.")}</>}
             </span>
         </p>
     );

@@ -101,7 +101,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         if (gateOnHere) gateWasOnHere.current = true;
         else if (gateWasOnHere.current) { gateWasOnHere.current = false; askAgain(); }
     }, [gateOnHere]);
-    // A check begun here and not handed in: "Take the mastery check" goes on with it.
+    // A check begun here and not handed in: the button that takes the check goes on with it.
     const [begunAt, setBegunAt] = useState<number | null>(null);
     useEffect(() => {
         if (gateOnHere) return;
@@ -294,7 +294,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const stack = width > 0 && width < STACK_BELOW_REM * rootPx;
 
     const ACTIONS: Record<TopicEndAction, { label: string; run: () => void }> = {
-        check: { label: t("Take the mastery check"), run: startMasteryCheck },
+        check: { label: begunAt === null ? t("Take the mastery check") : t("Continue the mastery check"), run: startMasteryCheck },
         complete: { label: t("Complete topic"), run: () => complete(false) },
         markDone: { label: t("Mark done without the check"), run: () => complete(true) },
         skip: { label: t("Skip topic"), run: skip },
