@@ -838,6 +838,7 @@ scenario('signing in and out, as the app does it', async (c) => {
     await tab.run(() => t.useStore.getState().loadAuth());
     c.check('signed in: it opens', await open());
     inside = false;
+    const locked = () => tab.run(() => { const s = t.useStore.getState(); return s.authEnabled && !s.authenticated; });
     await tab.run(() => t.useStore.getState().loadAuth());
     c.check('the computer says that this phone is signed out: shut, and still kept', !(await open()) && same(await tab.run(inPage.held), [mine.id]));
     inside = true;
@@ -847,11 +848,30 @@ scenario('signing in and out, as the app does it', async (c) => {
     await tab.run(() => t.api.getProjects().catch(() => { }));
     c.check('any request the computer refuses for want of a sign-in shuts it', !(await open()));
     inside = true;
-    await tab.run(() => t.useStore.getState().login('secret'));
+    // As on a phone let in by a code to a library with no password, where the page reads as open.
+    await tab.run(() => { t.closeCourses(false); t.useStore.setState({ authEnabled: false, authenticated: true }); });
     await tab.run(() => t.useStore.getState().logout());
-    c.check('signed out here: it is shut at once', !(await open()));
+    c.check('signed out here: it is shut at once, behind the lock screen', !(await open()) && await locked());
     c.check('…and leaves the phone', await until(async () => same([await tab.run(inPage.held), await tab.run(inPage.caches), await tab.run(inPage.onDisk, 'copies')], [[], {}, []]), 10_000), [await tab.run(inPage.held), await tab.run(inPage.caches)]);
     c.check('…and one kept by another page meanwhile would not open either', await until(() => tab.run(() => / shut$/.test(localStorage.getItem('terramentor.coursesClosed'))), 5_000), await tab.run(() => localStorage.getItem('terramentor.coursesClosed')));
+});
+
+scenario('opened without the computer, which has a password', async (c) => {
+    const g = await c.device();
+    const mine = course();
+    await (await c.open(g)).run(inPage.keep, mine.id);
+    for (const inside of [true, false]) {
+        g.rule = GONE;
+        const tab = await c.open(g, 'store');
+        await tab.run(() => t.closeCourses(false));
+        await tab.run(() => t.useStore.getState().loadAuth());
+        const said = () => tab.run(() => { const { authChecked, authEnabled, authenticated } = t.useStore.getState(); return { authChecked, authEnabled, authenticated, open: t.coursesOpen() }; });
+        const before = await said();
+        c.check('the app opens, and so does the course', before.authChecked && !before.authEnabled && before.open, before);
+        await c.back(g, tab, (r) => (r.path === '/api/auth/status' ? { status: 200, body: JSON.stringify({ enabled: true, authenticated: inside }) } : inside ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' }));
+        const after = { authChecked: true, authEnabled: true, authenticated: inside, open: inside };
+        c.check(`the computer is back: ${inside ? 'the page knows of the password, and that it is signed in' : 'signed out meanwhile, it is locked'}`, await until(async () => same(await said(), after), 10_000), await said());
+    }
 });
 
 scenario('signed out, and the page closed before the courses were gone', async (c) => {
