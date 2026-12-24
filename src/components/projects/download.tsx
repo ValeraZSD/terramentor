@@ -30,7 +30,7 @@ export const WHY: Record<Why, () => string> = {
     room: () => (heldCourses().length
         ? i18n.t("Not enough space on this device. Remove a download or free some space.")
         : i18n.t("Not enough space on this device. Free some space.")),
-    newer: () => i18n.t("Update the app on this device first."),
+    newer: () => i18n.t("Downloads need the latest version of the app. Reload to get it."),
     unsupported: () => i18n.t("This browser cannot keep a course on this device."),
     lost: () => i18n.t("Could not download it."),
 };
@@ -46,7 +46,7 @@ export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(cour
 export function limitsOf({ holds }: HeldCourse): string[] {
     const { topics = 0, lessons = 0, files = false } = holds ?? {};
     return [
-        lessons < topics && i18n.t("Lessons on this device: {{lessons}} of {{total}}. The rest need a connection.", { lessons: num(lessons), total: num(topics) }),
+        lessons < topics && i18n.t("Lessons written so far: {{lessons}} of {{total}}. Writing the rest needs your computer.", { lessons: num(lessons), total: num(topics) }),
         files && i18n.t("Pictures and sounds need a connection."),
     ].filter(s => s !== false);
 }
@@ -80,10 +80,14 @@ async function ask(course: Course): Promise<void> {
     await download(course);
 }
 
+/** Do courses come here by themselves, whatever stands in their way now? */
+const comeAlone = () => ![null, 'off'].includes(automatic());
+
 /** By hand: it does not start again by itself. */
-export function stop(id: number): void {
+export function stop({ id, name }: Course): void {
     leaveOut(id);
     stopDownload(id);
+    if (comeAlone()) useStore.getState().addToast('info', i18n.t("Download stopped. “{{name}}” won't be downloaded automatically.", { name: isolate(name) }));
 }
 
 /** Asked first, everywhere it can be pressed. True: it is gone. */
@@ -94,7 +98,7 @@ export async function removeDownload({ id, uuid, name }: HeldCourse): Promise<bo
         title: i18n.t("Remove this download?"),
         message: [
             i18n.t("“{{name}}” stays on your computer. Without a connection it no longer opens on this device.", { name: isolate(name) }),
-            ![null, 'off'].includes(automatic()) && i18n.t("It won't be downloaded again automatically."),
+            comeAlone() && i18n.t("It won't be downloaded again automatically."),
             serverDown() && i18n.t("You can't download it again until your computer can be reached."),
             waiting > 0 && i18n.t("{{value}} answers still to be sent are kept.", { count: waiting, value: num(waiting) }),
         ].filter(Boolean).join(' '),
@@ -127,7 +131,7 @@ function StopButton({ course, menuRef }: Ends) {
             className="-my-1.5 touch:my-0"
             aria-label={`${t("Stop")}: ${course.name}`}
             icon={<Square className="w-3 h-3 fill-current" aria-hidden="true" />}
-            onClick={e => { e.stopPropagation(); stop(course.id); }}
+            onClick={e => { e.stopPropagation(); stop(course); }}
         >
             {t("Stop")}
         </Button>
@@ -175,7 +179,7 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
             : <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
         const says = going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn");
         if (going.quiet) return {
-            item: <MenuItem icon={<Square className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); stop(course.id); }}>{t("Stop download")}</MenuItem>,
+            item: <MenuItem icon={<Square className="w-4 h-4 p-0.5 fill-current" />} onSelect={e => { e.stopPropagation(); close(); stop(course); }}>{t("Stop download")}</MenuItem>,
             row: null,
             mark: <span data-downloading="" className={`${MARK} tabular-nums`}>{icon} {says}</span>,
         };

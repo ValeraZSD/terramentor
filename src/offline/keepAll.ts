@@ -89,7 +89,10 @@ export function tryAgain(): void {
 // ---- keeping them -------------------------------------------------------------------
 
 type Listed = Pick<Project, 'id' | 'uuid' | 'status' | 'ai_generating' | 'creation_state' | 'last_done_at'>;
-let listed: readonly Listed[] = [];
+const NOT_SAID: readonly Listed[] = [];
+let listed = NOT_SAID;
+/** Has the computer said on this page which courses there are? Until then the page knows those that are here, and the others by name. */
+export const coursesKnown = (): boolean => listed !== NOT_SAID;
 const uuidOf = (id: number) => heldCourses().find(c => c.id === id)?.uuid ?? listed.find(p => p.id === id)?.uuid;
 
 /** The list of courses came from the computer. */
@@ -104,11 +107,20 @@ const missed = new Map<string, number>();
 /** The course this page is bringing by itself. */
 let bringing: Listed | null = null;
 
-function next(): Listed | undefined {
-    if (automatic() !== 'on' || !signedIn() || serverDown()) return undefined;
+/** One to have on every device: being studied, and made. */
+export const isStudied = ({ status, creation_state }: { status?: string; creation_state?: Project['creation_state'] }): boolean => (status ?? 'active') === 'active' && !creation_state;
+/** Those that come by themselves as things are, in their turn. */
+function toCome(): Listed[] {
+    if (automatic() !== 'on' || !signedIn() || serverDown()) return [];
     const { not = [] } = said(), held = heldCourses();
-    return listed.find(({ id, uuid, status, ai_generating, creation_state }) => uuid && (status ?? 'active') === 'active' && !ai_generating && !creation_state
-        && !held.some(c => c.uuid === uuid) && !not.includes(uuid) && !downloadOf(id) && !((missed.get(uuid) ?? 0) > Date.now()));
+    return listed.filter(c => c.uuid && isStudied(c) && !c.ai_generating && !held.some(h => h.uuid === c.uuid) && !not.includes(c.uuid!) && !downloadOf(c.id) && !((missed.get(c.uuid!) ?? 0) > Date.now()));
+}
+const next = (): Listed | undefined => toCome()[0];
+const idsToCome = () => toCome().map(c => c.id).join();
+/** The same, live. For a screen that follows the downloads too (`useHeld`, `useUnderway`, `useServerDown`): it is read anew with those. */
+export function useToCome(): number[] {
+    const all = useSyncExternalStore(watch, idsToCome, idsToCome);
+    return all ? all.split(',').map(Number) : [];
 }
 
 async function keep(): Promise<void> {

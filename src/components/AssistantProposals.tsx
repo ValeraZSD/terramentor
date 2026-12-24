@@ -690,8 +690,7 @@ function ProjectChangePreview({ proposal, turnKey, index }: { proposal: ProjectE
     const nextStatus = String(willBe('status'));
     const onlyName = fields.length === 1 && fields[0] === 'name' && !look;
     const applyLabel = onlyStatus
-        // Verbs with their object: "Archive" alone is already the NOUN in six
-        // of the locales (the grid's section).
+        // Verbs with their object: this button stands under a text, not in the course's own menu.
         ? (nextStatus === 'archived' ? t("Archive the course") : nextStatus === 'completed' ? t("Mark the course finished") : t("Restore the course"))
         : onlyName ? t("Rename the course") : t("Apply");
     // The course as it was named when the change was suggested; once applied,
