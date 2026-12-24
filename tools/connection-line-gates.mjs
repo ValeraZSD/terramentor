@@ -160,6 +160,7 @@ const exportsOf = [
     has('utils/serverReach.ts') ? `export * as reach from ${spec('utils/serverReach.ts')};` : '',
     has('offline/answersSent.ts') ? `export { onAnswersSent } from ${spec('offline/answersSent.ts')};` : '',
     has('offline/answerStore.ts') ? `export { forgetAnswer, onFirstSend, writeAnswer } from ${spec('offline/answerStore.ts')};` : '',
+    has('offline/answerSender.ts') ? `export { sendNow, sendWaiting } from ${spec('offline/answerSender.ts')};` : '',
 ].join('\n');
 await esbuild.build({
     stdin: { contents: exportsOf, resolveDir: ROOT, loader: 'tsx' },
@@ -448,7 +449,7 @@ if (!M.ConnectionLine || !M.reach) {
     else {
         const COURSE = { uuid: 'u-1', id: 1, name: 'Kept', tag: 't', size: 1000 };
         let seq = 0;
-        const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: '/x', body: {}, subject: id, ...more });
+        const answer = (id, kind, more = {}) => ({ id, seq: ++seq, kind, method: 'POST', path: `/x/${id}`, body: {}, subject: id, ...more });
         const NOT_COUNTED = [answer('q', 'pre-questions'), answer('s', 'study-time'), answer('b', 'undo'), answer('l', 'feed', { body: { kind: 'lesson' } }), answer('r', 'rating', { refused: 'Not that card.' })];
         // They share one window and one storage: a page that is left open would go
         // on sending what a later one keeps, each once more. So it is closed, its
@@ -485,18 +486,33 @@ if (!M.ConnectionLine || !M.reach) {
             return { ...p, read };
         };
         const told = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+        /** What the page's one announcer (utils/a11y.ts) has been given to read out since the last look. */
+        const readOut = async () => { await wait(150); const all = [...document.querySelectorAll('[data-announcer]')].map(e => e.textContent).filter(Boolean); document.querySelectorAll('[data-announcer]').forEach(e => { e.textContent = ''; }); return all; };
 
         fresh();
         {
             const P = opened({ answers: NOT_COUNTED });
+            await readOut();
             const p = await lineOf(P);
-            check('a course is here: it can be studied, in no warning colour, read out once',
-                told(p.read(), { says: 'Offline. Downloaded courses still work.', aloud: 'polite', warns: false }), JSON.stringify(p.read()));
+            check('a course is here: it can be studied, in no warning colour',
+                told(p.read(), { says: 'Offline. Downloaded courses still work.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
+            const first = await readOut();
+            check('…read out once', told(first, ['Offline. Downloaded courses still work.']), JSON.stringify(first));
             await act(async () => { await P.writeAnswer(answer('one', 'feed')); await P.writeAnswer(answer('two', 'rating')); });
             check('…how many answers wait, for the eye alone: what a learner would not call an answer is not counted',
                 told(p.read(), { says: 'Offline. 2 answers will be sent when your computer can be reached.', aloud: 'off', warns: false }), JSON.stringify(p.read()));
             await act(async () => { await P.forgetAnswer('two'); });
             check('…and one less when one is taken back', /^Offline\. 1 answers? /.test(p.read().says), JSON.stringify(p.read()));
+            const since = await readOut();
+            check('…and nothing more is read out', told(since, []), JSON.stringify(since));
+            p.done();
+        }
+        {
+            const P = opened({ answers: [answer('one', 'feed'), answer('two', 'rating')] });
+            await readOut();
+            const p = await lineOf(P);
+            const first = await readOut();
+            check('answers wait already as the computer goes: that it is gone is read out all the same', told(first, ['Offline. 2 answers will be sent when your computer can be reached.']), JSON.stringify([first, p.read()]));
             p.done();
         }
         for (const [label, how] of [['no course is here', { courses: [] }], ['signed out here, so the courses are shut', { closed: '3 shut' }]]) {
@@ -511,7 +527,14 @@ if (!M.ConnectionLine || !M.reach) {
             const sent = async (P) => { const counts = []; P.onAnswersSent(n => counts.push(n)); await settle(); return counts; };
             const away = (P) => act(async () => { reset('chrome'); await P.api.getProjects().catch(() => { }); await new Promise(r => setTimeout(r, 30)); });
             const back = (P) => act(async () => { reset('up'); await P.api.getProjects(); await new Promise(r => setTimeout(r, 10)); });
-            const gone = (P, ...ids) => act(async () => { for (const id of ids) await P.forgetAnswer(id); });
+            // The computer takes these, and no others until it is asked to.
+            const gone = (P, ...ids) => act(async () => {
+                for (const id of ids) net.routes[`/api/x/${id}`] = () => json({});
+                P.sendNow();
+                await P.sendWaiting();
+                await new Promise(r => setTimeout(r, 10));
+            });
+            const undone = (P, ...ids) => act(async () => { for (const id of ids) await P.forgetAnswer(id); });
             {
                 const P = opened({}), counts = await sent(P);
                 await away(P);
@@ -562,8 +585,31 @@ if (!M.ConnectionLine || !M.reach) {
                 await act(async () => { await P.writeAnswer(answer('k', 'rating')); });
                 await back(P);
                 await away(P);
-                await gone(P, 'k');
+                await undone(P, 'k');
                 check('taken back with the connection lost again: it was not sent, and nothing says so', told(counts, []), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['m', 'n', 'o']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await undone(P, 'm');
+                check('one of three taken back, with the computer there and unable to save yet: nothing is said', told(counts, []), JSON.stringify(counts));
+                await gone(P, 'n');
+                await undone(P, 'o');
+                check('…nor counted with the one that was sent', told(counts, [1]), JSON.stringify(counts));
+            }
+            {
+                const P = opened({}), counts = await sent(P);
+                await away(P);
+                await act(async () => { for (const id of ['u', 'v']) await P.writeAnswer(answer(id, 'rating')); });
+                await back(P);
+                await gone(P, 'u');
+                await away(P);
+                await undone(P, 'v');
+                check('one sent, the other taken back with the connection lost again: nothing is said without the computer', told(counts, []), JSON.stringify(counts));
+                await back(P);
+                check('…and the one that was sent is said once it is back', told(counts, [1]), JSON.stringify(counts));
             }
             {
                 const P = opened({ courses: [] }), counts = await sent(P);
