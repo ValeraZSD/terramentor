@@ -98,7 +98,7 @@ const bundle = (await esbuild.build({
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
-// Compiled once for every page; each used to read the whole text again.
+// Compiled once and run in every page: a page of its own costs no second read of the text.
 const program = new Script(bundle, { filename: 'offline-answers-bundle.js' });
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
