@@ -149,12 +149,16 @@ export function restore(table, id, { app = false } = {}) {
         let restored = 0;
         for (const one of ids) restored += prep(`UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL WHERE id = ?`).run(one).changes;
         const mark = markOf(table, row);
+        const covered = table !== 'nodes' ? []
+            : prep('SELECT id, cover_set FROM flashcards /* with deleted */ WHERE deleted_by = ? AND deleted_at IS NOT NULL AND cover_set IS NOT NULL').all(mark);
         for (const t of CONTENT_TABLES) {
             restored += prep(`UPDATE ${t} SET deleted_at = NULL, deleted_by = NULL WHERE deleted_by = ? AND deleted_at IS NOT NULL`).run(mark).changes;
         }
         // A saved lesson of a topic that was deleted when the app last opened
         // the library has no stamp yet: stamped now, before it can be edited.
         if (table === 'projects' || table === 'nodes') stampUnstampedLessons(db);
+        // The parts a topic brings back are on the other cards' drawing again, as its delete took them off.
+        for (const set of new Set(covered.map(c => c.cover_set))) settleCoverSet(set, row.project_id, { last: covered.map(c => c.id) });
         return { restored, row, ids };
     })();
 }

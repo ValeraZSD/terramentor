@@ -711,6 +711,11 @@ section('deleting the whole picture');
     const alone = covered(0);
     const topicBack = await call('POST', `/api/deleted/nodes/${elsewhere}/restore`);
     same('…as does one whose topic is deleted, and the topic brings it back to all', [alone, topicBack.status, covered(0), covered(2)], [['Here'], 200, ['Here', 'There'], ['Here', 'There']]);
+    const trash = await import(`${B}softDelete.js`);
+    trash.softDelete('nodes', elsewhere);
+    const off = covered(0);
+    trash.restore('nodes', elsewhere);
+    same('…also where the outline\'s own Undo brings it back', [off, covered(0)], [['Here'], ['Here', 'There']]);
     db.prepare('DELETE FROM flashcards WHERE cover_set = ?').run(apart.set);
 
     // Deleted one after the other, faster than the clock can tell: it stands still here.
