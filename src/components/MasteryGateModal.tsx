@@ -895,12 +895,18 @@ export default function MasteryGateModal({
     }, [typeOn, currentQ]);
     // The footer's buttons move without the keyboard's promise of a box to type in.
     const goTo = (n: number) => { setTypeOn(false); setCurrentQ(n); };
-    // The note about waiting takes most of a phone's height at a large text size:
-    // the buttons it speaks of are brought into view with it, both of them. Not
-    // from under an answer that is being typed: that one keeps its place.
+    // On the last question, all answered, the footer has a choice to make, and at
+    // a large text size its note pushes the buttons below the edge: they are
+    // brought into view, once. Not from under an answer still being typed or
+    // put together: that one keeps its place.
     const footButtons = useRef<HTMLDivElement>(null);
+    const waysShown = useRef(false);
     useEffect(() => {
-        if (canWait && atLast && !isTextEntry(document.activeElement)) scrollIntoViewWithin(footButtons.current, { boundary: dialogRef.current, padding: 12 });
+        if (!atLast) waysShown.current = false;
+        else if (canWait && !waysShown.current && questions[currentQ]?.type !== 'assemble' && !isTextEntry(document.activeElement)) {
+            waysShown.current = true;
+            scrollIntoViewWithin(footButtons.current, { boundary: dialogRef.current, padding: 12 });
+        }
     }, [canWait, atLast]);
     const resultFocus = useArrivalFocus<HTMLDivElement>(submitted && shownResult && !submitting ? 'result' : '');
 
@@ -1365,8 +1371,8 @@ export default function MasteryGateModal({
                                             ? t("Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.")
                                             : t("Answers can't be checked while your computer can't be reached.")
                                         : onDisk
-                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: countsThere })
-                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: countsThere })}</span>
+                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: onlyThere })
+                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
                                 </p>
                             )
                             : !down && unreached ? <UncheckedNote why={unreached} many className="mb-2" />

@@ -2343,9 +2343,21 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     await sleep(200);
     const inView = await p.tab.run(() => {
         const box = document.querySelector('[role="dialog"]'), b = box.getBoundingClientRect();
-        return ['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; });
+        return [box.scrollTop > 0, ...['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })];
     });
-    c.check('at the largest text both ways on are in view without a scroll of the learner\'s', same(inView, [true, true]), inView);
+    c.check('at the largest text both ways on are brought into view', same(inView, [true, true, true]), inView);
+    // Read again from the top, while the computer comes and goes.
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; });
+    const waits = (yes) => until(async () => yes === await p.tab.run(() => [...document.querySelectorAll('[role="dialog"] button')].some((b) => b.innerText.trim() === 'Save for later')), 20_000);
+    await p.g.back();
+    await isBack(p);
+    const came = await waits(false);
+    p.g.close();
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
+    const went = await waits(true);
+    await sleep(200);
+    const stays = await p.tab.run(() => document.querySelector('[role="dialog"]').scrollTop);
+    c.check('…once: with the computer back and gone again, the page stays where it is being read', came && went && stays === 0, [came, went, stays]);
     await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
