@@ -13,6 +13,9 @@ type Globe = typeof import('./globe/FinishedGlobe');
 
 export interface SummaryAction { label: string; run: () => void; busy: boolean }
 
+/** The line that says what the first button does. */
+export const NOTE_ID = 'completion-note';
+
 /** A globe that is not up by then is not waited for: the plain summary comes instead. */
 export const GLOBE_DEADLINE_MS = 6500;
 
@@ -24,7 +27,7 @@ export const GLOBE_DEADLINE_MS = 6500;
  * Whatever goes wrong on the way, a missing chunk, a slow server, a graphics
  * card that gives up, `onPlain` puts the plain summary in its place.
  */
-export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions, saving, onSave, onClose, onPlain }: {
+export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions, note, saving, onSave, onClose, onPlain }: {
     data: ProjectCompletion;
     text: SummaryText;
     themeKey: string;
@@ -35,6 +38,8 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     kept: boolean;
     /** The first is the primary one. */
     actions: SummaryAction[];
+    /** What the first one does; empty when that is plain. */
+    note: string;
     saving: boolean;
     onSave: (paint: () => Promise<Blob>) => void;
     onClose: () => void;
@@ -125,15 +130,18 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                         onFail={onPlain}
                         saving={saving}
                         onSave={onSave}
-                        actions={actions.map(({ label, run, busy }, i) => (
+                        note={note && <p id={NOTE_ID}>{note}</p>}
+                        actions={compact => actions.map(({ label, run, busy }, i) => (
                             <Button
                                 key={label}
                                 ref={i ? undefined : primaryRef}
                                 variant={i ? 'neutral' : 'primary'}
                                 size="lg"
-                                className="min-w-max flex-[1_1_calc(50%-0.3125rem)]"
+                                wrap={compact}
+                                className={compact ? 'min-w-0 flex-1' : 'min-w-max flex-[1_1_calc(50%-0.3125rem)]'}
                                 busy={busy}
                                 onClick={run}
+                                aria-describedby={!i && note ? NOTE_ID : undefined}
                             >
                                 {label}
                             </Button>
@@ -150,7 +158,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                 <IconButton size="lg" label={t('Close')} icon={<X className="h-5 w-5" />} onClick={onClose} />
             </div>
             {skippable && (
-                <div className="safe-bottom-4 pointer-events-none absolute inset-x-0 flex justify-center">
+                <div className="safe-bottom-4 pointer-events-none absolute inset-x-[calc(1rem+max(var(--safe-start),var(--safe-end)))] flex justify-center landscape:justify-end">
                     <Button ref={skipRef} variant="subtle" size="lg" className="pointer-events-auto" onClick={skip}>{t('Skip')}</Button>
                 </div>
             )}

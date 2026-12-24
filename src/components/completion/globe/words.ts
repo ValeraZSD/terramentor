@@ -322,8 +322,11 @@ export function countText(plan: Plan, walk: Walk, text: SummaryText, done: numbe
         : text.t('{{done}} of {{total}} topics', values);
 }
 
-/** What the coloured land and the line are. */
-export function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
+/** A number stays on the line of the word it counts. */
+export const glued = (says: string) => says.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
+
+/** What the coloured land and the line are; one topic's land needs no telling. */
+function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
     const { t, num } = text;
     if (walk.deck) {
         const cards = walk.cardsPerField;
@@ -331,17 +334,26 @@ export function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
             ? t('This planet is your deck. Each coloured field is {{cards}} cards, and the line is the order you met them in.', { count: cards, cards: num(cards) })
             : t('This planet is your deck. Each coloured field is a card, and the line is the order you met them in.');
     }
-    if (plan.steps.length < 2) return t('The coloured land is your topic.');
+    if (plan.steps.length < 2) return '';
     return plan.each
         ? t('Each coloured field is a topic, and the line is your route, from the circle to the tick.')
         : t('Each coloured field is a topic, and the line follows your route, from the circle to the tick.');
 }
 
+/** What the land is, and whose the rest of it. */
+export const landLine = (plan: Plan, walk: Walk, text: SummaryText): string =>
+    glued([marksLine(plan, walk, text), plan.others && text.t('Grey land is your other courses.')].filter(Boolean).join(' '));
+
+/** By the study clock, or by the things done when the clock did not see the whole course. */
 const BAR: Record<string, string> = {
     'day spoke': k('Each bar is a day, longer for more study.'),
     'day arc': k('Each bar is a day, thicker for more study.'),
     'hour spoke': k('Each bar is an hour, longer for more study.'),
     'hour arc': k('Each bar is an hour, thicker for more study.'),
+    'day spoke count': k('Each bar is a day, longer when you did more.'),
+    'day arc count': k('Each bar is a day, thicker when you did more.'),
+    'hour spoke count': k('Each bar is an hour, longer when you did more.'),
+    'hour arc count': k('Each bar is an hour, thicker when you did more.'),
 };
 const REST: Record<string, string> = {
     'day spoke': k('Grey dots are days off.'),
@@ -353,7 +365,7 @@ const REST: Record<string, string> = {
 /** What the ring's bars are, and what its empty ones are. */
 export function ringLine(ring: Ring, text: SummaryText, clock: (time: string) => string): string {
     const { t, num } = text;
-    const { bars, unit, per, arcs } = ring;
+    const { bars, unit, per, arcs, timed } = ring;
     if (bars.length < 2) {
         return unit === 'hour' ? t('The ring is your hour of study, {{from}} to {{to}}.', { from: clock(ring.from), to: clock(ring.to) }) : '';
     }
@@ -363,7 +375,9 @@ export function ringLine(ring: Ring, text: SummaryText, clock: (time: string) =>
     }
     const shape = `${unit} ${arcs ? 'arc' : 'spoke'}`;
     const many = per > 1;
-    const bar = many ? t('Each bar is {{days}} days, longer for more study.', { count: per, days: num(per) }) : t(BAR[shape]);
+    const bar = !many ? t(BAR[timed ? shape : `${shape} count`])
+        : timed ? t('Each bar is {{days}} days, longer for more study.', { count: per, days: num(per) })
+            : t('Each bar is {{days}} days, longer when you did more.', { count: per, days: num(per) });
     if (bars.every(Boolean)) return bar;
     return `${bar} ${many ? t('A grey dot is {{days}} days off.', { count: per, days: num(per) }) : t(REST[shape])}`;
 }
@@ -372,11 +386,11 @@ export function ringLine(ring: Ring, text: SummaryText, clock: (time: string) =>
 export function explain(plan: Plan, walk: Walk, ring: Ring, text: SummaryText, clock: (time: string) => string): string[] {
     const missing = plan.own ? 0 : walk.steps.length - plan.steps.length;
     return [
-        [marksLine(plan, walk, text), plan.others && text.t('Grey land is your other courses.')].filter(Boolean).join(' '),
-        [
+        landLine(plan, walk, text),
+        glued([
             ringLine(ring, text, clock),
             missing > 0 && text.t('{{topics}} topics have no place on the map yet.', { count: missing, topics: text.num(missing) }),
-        ].filter(Boolean).join(' '),
+        ].filter(Boolean).join(' ')),
     ].filter(Boolean);
 }
 
@@ -397,5 +411,5 @@ export function shortStory({ span, schedule }: Pick<ProjectCompletion, 'span' | 
             : early < 0 ? t('That is {{days}} days past the date you set.', { count: -early, days: num(-early) })
                 : t('Exactly on the date you set.'));
     }
-    return out.join(' ');
+    return glued(out.join(' '));
 }

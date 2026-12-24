@@ -577,8 +577,9 @@ section('3b. the screen says it');
     check('no time, no tile', !sum.completionStats({ ...base, time: null }, text).some(s => s.key === 'time'));
     check('the caption names the longest day in time', /2 hr/.test(sum.completionCaption(withTime, text)), sum.completionCaption(withTime, text));
     const partial = { ...withTime, time: { ...withTime.time, partial: true, since: '2026-10-02' } };
-    check('a partial total says from when it counts', /2026-10-02/.test(sum.completionFootnote(partial, text)), sum.completionFootnote(partial, text));
-    eq('a whole total has no such footnote', sum.completionFootnote(withTime, text), '');
+    const timeLabel = (d) => sum.completionStats(d, text).find(s => s.key === 'time').label;
+    check('a partial total says from when it counts', /2026-10-02/.test(timeLabel(partial)), timeLabel(partial));
+    check('a whole total does not', !/2026/.test(timeLabel(withTime)), timeLabel(withTime));
     const fewTiles = { ...withTime, effort: { ...withTime.effort, answers: 0, correct: 0, accuracy: null }, mastery: { ...withTime.mastery, proven: 0 } };
     for (const [label, d] of [['six tiles, no streak tile', withTime], ['four tiles, one of them the streak', fewTiles]]) {
         const tiles = sum.completionStats(d, text).map(s => s.key);

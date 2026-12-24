@@ -16,10 +16,10 @@ import { Button, IconButton } from '../ui/Button';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
-import { GlobeScreen, type SummaryAction } from './GlobeScreen';
+import { GlobeScreen, NOTE_ID, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
-    completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow,
+    completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote,
     type SummaryText,
 } from './summary';
 
@@ -186,6 +186,7 @@ export default function CompletionSummary() {
             { label: t("Move it to Completed"), run: fileAsCompleted, busy: filing },
             { label: t("Keep it in Active"), run: () => closeCompletion(), busy: false },
         ];
+    const note = alreadyFiled ? '' : filingNote(data, text);
 
     if (globe) {
         return (
@@ -198,6 +199,7 @@ export default function CompletionSummary() {
                 brief={brief && !kept}
                 kept={kept}
                 actions={actions}
+                note={note}
                 saving={saving}
                 onSave={savePicture}
                 onClose={() => closeCompletion()}
@@ -315,10 +317,11 @@ export default function CompletionSummary() {
                 </div>
 
                 <div className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-700 dark:bg-slate-900">
+                    {note && <p id={NOTE_ID} className="pb-1 text-balance text-center text-xs text-muted">{note}</p>}
                     {/* The same size and width: a smaller one tucked under a
                         big one reads as an afterthought. */}
                     {actions.map(({ label, run, busy }, i) => (
-                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" block busy={busy} onClick={run}>
+                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" block busy={busy} onClick={run} aria-describedby={!i && note ? NOTE_ID : undefined}>
                             {label}
                         </Button>
                     ))}

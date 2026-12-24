@@ -13,7 +13,7 @@ import { accentSolidTriplet } from '../../../utils/color';
 import { uiLocale } from '../../../utils/locale';
 import { parseColour } from '../../atlas/globeSea';
 import { ProjectIcon } from '../../ProjectIcon';
-import { Button } from '../../ui/Button';
+import { Button, IconButton } from '../../ui/Button';
 import ScrollShade from '../../ui/ScrollShade';
 import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
@@ -26,7 +26,7 @@ import { poster } from './poster';
 import { badgeAt, drawRing } from './ring';
 import { clamp, mix } from './sphere';
 import { taleOf, tallScript } from './tale';
-import { countAt, countText, marksLine, skyWords, type Caption } from './words';
+import { countAt, countText, landLine, skyWords, type Caption } from './words';
 
 export { globeData } from './data';
 
@@ -45,7 +45,9 @@ interface Props {
     onBegin: () => void;
     onEnd: () => void;
     onFail: () => void;
-    actions: ReactNode;
+    /** The buttons; `compact` keeps them on one line whatever they say. */
+    actions: (compact: boolean) => ReactNode;
+    note: ReactNode;
     saving: boolean;
     onSave: (paint: () => Promise<Blob>) => void;
 }
@@ -74,17 +76,20 @@ function shrinkToFit(el: HTMLElement, least: number) {
     el.style.fontSize = `${Math.max(least, px * room / wide / rootPx() * 0.99)}rem`;
 }
 
-/** A long name is set smaller until it takes two lines, or three at the least size. */
-function fitName(el: HTMLElement) {
+/** A long name is set smaller until it takes this many lines, or one more at the least size. */
+function fitName(el: HTMLElement, most: number) {
     el.style.fontSize = '';
     const root = rootPx();
     let px = parseFloat(getComputedStyle(el).fontSize);
     const lines = () => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight);
-    while (px > 1.25 * root && (lines() > 2.4 || el.scrollWidth > el.clientWidth + 1)) {
+    while (px > 1.25 * root && (lines() > most + 0.4 || el.scrollWidth > el.clientWidth + 1)) {
         px *= 0.94;
         el.style.fontSize = `${px / root}rem`;
     }
 }
+
+/** A phone on its side: everything has to fit in very little height. */
+const isShort = (stage: Stage | null) => !!stage && stage.wide && stage.h < 480;
 
 /** Where the globe rests in the room the layout left for it. */
 function homeIn(slot: DOMRect, stage: Stage): Home {
@@ -95,7 +100,7 @@ function homeIn(slot: DOMRect, stage: Stage): Home {
 }
 
 export default function FinishedGlobe({
-    data, globe, text, themeKey, still, showing, atEnd, skipped, onBegin, onEnd, onFail, actions, saving, onSave,
+    data, globe, text, themeKey, still, showing, atEnd, skipped, onBegin, onEnd, onFail, actions, note, saving, onSave,
 }: Props) {
     const { plan, walk, world, scene } = globe;
     const { project } = data;
@@ -183,6 +188,8 @@ export default function FinishedGlobe({
         const m = now.words * 180;
         el.style.opacity = now.words > 0.004 ? '1' : '0';
         foot.current!.style.visibility = now.words > BUTTONS_AT ? 'visible' : 'hidden';
+        // A second tap on Skip would land on what has just come up under it.
+        foot.current!.style.pointerEvents = skip >= 0 || now.words < 0.98 ? 'none' : '';
         el.style.transform = now.words < 1 ? `translateY(${((1 - now.words) * (skip < 0 ? 22 : 10)).toFixed(2)}px)` : '';
         el.style.maskImage = now.words > 0.999 ? '' : `linear-gradient(to bottom, rgb(0 0 0) ${(m - 80).toFixed(1)}%, transparent ${m.toFixed(1)}%)`;
 
@@ -218,7 +225,7 @@ export default function FinishedGlobe({
         if (!stage) return;
         // Measured where it rests, not where the last frame had slid it to.
         column.current!.style.transform = '';
-        fitName(name.current!);
+        fitName(name.current!, isShort(stage) ? 1 : 2);
         stats.current?.querySelectorAll<HTMLElement>('[data-value]').forEach(el => shrinkToFit(el, 0.875));
         captions.current.forEach(el => shrinkToFit(el, 0.8125));
         const box = root.current!.getBoundingClientRect();
@@ -312,9 +319,8 @@ export default function FinishedGlobe({
 
     const wide = stage?.wide ?? false;
     const low = !!stage && !wide && stage.h < 760;
-    /** A phone on its side: the text takes the width its two buttons need to stand on one line. */
-    const short = !!stage && wide && stage.h < 480;
-    const s = stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
+    const short = isShort(stage);
+    const s = short ? 0.66 : stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
     // Sizes follow the interface scale, and beside the globe the window too.
     const size = (phone: number, beside: number, least = 0.8125) =>
         ({ fontSize: `max(var(--text-xs, 0rem), ${Math.max(least, wide ? beside * s : phone).toFixed(3)}rem)` });
@@ -322,6 +328,7 @@ export default function FinishedGlobe({
     const n = tale.stats.length;
     const columns = n === 2 || n === 4 ? 2 : Math.min(3, n);
     const at = home && badgeAt(home.r);
+    const save = () => onSave(() => poster({ tale, globe, project, themeKey, host: root.current! }));
 
     const line = (set: Caption[], className: string) => set.map((caption, i) => (
         <p
@@ -352,7 +359,7 @@ export default function FinishedGlobe({
                             className={cx('invisible absolute inset-x-5 mx-auto max-w-[34rem] text-balance text-center text-[0.9375rem] font-medium leading-snug text-secondary',
                                 wide ? 'top-0' : 'safe-bottom-20')}
                         >
-                            {marksLine(plan, walk, text)}{plan.others && ` ${text.t('Grey land is your other courses.')}`}
+                            {landLine(plan, walk, text)}
                         </p>
                     </div>
                 )}
@@ -379,10 +386,10 @@ export default function FinishedGlobe({
             </div>
 
             <div className={cx('safe-px-4 absolute inset-0 flex', wide ? 'safe-py-4 items-center' : 'safe-pb-2 safe-pt-2 flex-col')}>
-                <div ref={slot} className={wide ? cx('h-full shrink-0', short ? 'w-[50%]' : 'w-[57%]') : 'min-h-[min(13rem,30vh)] w-full flex-1'} />
+                <div ref={slot} className={wide ? cx('h-full shrink-0', short ? 'w-[45%]' : 'w-[57%]') : 'min-h-[min(13rem,30vh)] w-full flex-1'} />
                 <div
                     ref={column}
-                    className={cx('flex min-h-0 flex-col opacity-0', wide ? cx('max-h-full text-start', short ? 'w-[45%]' : 'w-[35%]') : 'mx-auto w-full max-w-[30rem] text-center')}
+                    className={cx('flex min-h-0 flex-col opacity-0', wide ? cx('max-h-full text-start', short ? 'w-[51%]' : 'w-[35%]') : 'mx-auto w-full max-w-[30rem] text-center')}
                 >
                     <ScrollShade frameClassName="flex min-h-0 flex-col" className="min-h-0 overscroll-contain" surface="from-canvas">
                         <p className="font-semibold text-accent-fg" style={size(0.875, 1)}>{tale.eyebrow}</p>
@@ -418,25 +425,36 @@ export default function FinishedGlobe({
                                 ))}
                             </div>
                         )}
-                        <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
+                        <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, short ? 0.9375 : 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
                         {tale.footnote && <p className="mt-1 text-balance leading-snug text-normal" style={size(0.875, 0.875)}>{tale.footnote}</p>}
-                        {tale.lines.map((says, i) => (
+                        {/* On a phone on its side the film has said it, and there is no room to say it again. */}
+                        {!short && tale.lines.map((says, i) => (
                             <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
                         ))}
                     </ScrollShade>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>
-                        {/* Side by side when both labels fit on one line, one under the other when they do not. */}
-                        <div className="flex flex-wrap gap-2.5">{actions}</div>
-                        <Button
-                            variant="quiet"
-                            size="lg"
-                            className={cx('mt-1', wide && '-ms-4')}
-                            icon={<Download className="h-5 w-5" aria-hidden="true" />}
-                            busy={saving}
-                            onClick={() => onSave(() => poster({ tale, globe, project, themeKey, host: root.current! }))}
-                        >
-                            {text.t('Save picture')}
-                        </Button>
+                        {note && <div className={cx('text-balance leading-snug text-muted', short ? 'mb-2' : 'mb-3')} style={size(0.8125, 0.875)}>{note}</div>}
+                        {short ? (
+                            <div className="flex items-center gap-2.5">
+                                <div className="flex min-w-0 flex-1 gap-2.5">{actions(true)}</div>
+                                <IconButton size="lg" label={text.t('Save picture')} icon={<Download className="h-5 w-5" />} busy={saving} onClick={save} />
+                            </div>
+                        ) : (
+                            <>
+                                {/* Side by side when both labels fit on one line, one under the other when they do not. */}
+                                <div className="flex flex-wrap gap-2.5">{actions(false)}</div>
+                                <Button
+                                    variant="quiet"
+                                    size="lg"
+                                    className={cx('mt-1', wide && '-ms-4')}
+                                    icon={<Download className="h-5 w-5" aria-hidden="true" />}
+                                    busy={saving}
+                                    onClick={save}
+                                >
+                                    {text.t('Save picture')}
+                                </Button>
+                            </>
+                        )}
                     </div>
                 </div>
             </div>

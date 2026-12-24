@@ -585,6 +585,15 @@ const text = {
     eq('a count of zero gets no tile', nothingYet.filter(k => k === 'topics' || k === 'cards').join(), '');
     check('…and the footnote still names the skipped topics', /topics were skipped/.test(summary.completionFootnote({ ...skippedOne, work }, text)), summary.completionFootnote({ ...skippedOne, work }, text));
 
+    // The same fact is not said twice on one screen.
+    const keysOf = (patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, text).map(s => s.key);
+    const everyDay = { ...rich.span, calendarDays: 41, studyDays: 41, longestStreak: 41 };
+    check('a run of every day is in the sentence, not in a tile or the caption too',
+        !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text)));
+    check('…a shorter run is news', keysOf({ span: { ...everyDay, longestStreak: 12 } }).includes('streak'));
+    const provenOf = (proven) => keysOf({ work: { ...rich.work, topics: { total: 5, completed: 5, skipped: 0 } }, mastery: { ...rich.mastery, proven } }).includes('proven');
+    check('topics proven has a tile only when it is another number than topics finished', provenOf(3) && !provenOf(5));
+
     // A label asked for without its count has no translation in any language
     // whose words change with the number, and is shown in English.
     const asked = new Map();
@@ -592,7 +601,10 @@ const text = {
     const full = { ...rich, work: { topics: { total: 9, completed: 5, skipped: 2 }, cards: { total: 9, met: 9 } }, mastery: { ...rich.mastery, proven: 3 } };
     summary.completionStats(full, spy);
     summary.completionStats({ ...full, work: { ...full.work, topics: { total: 9, completed: 0, skipped: 2 }, cards: { total: 0, met: 0 } }, effort: { ...full.effort, reviews: 0, answers: 0, accuracy: null } }, spy);
+    summary.completionStats({ ...full, time: { totalMs: 9e6, partial: true, since: '2026-06-03' } }, { ...spy, duration: () => '3 hr' });
     summary.completionFootnote(full, spy);
+    summary.filingNote(full, spy);
+    summary.filingNote({ ...full, work: { ...full.work, cards: { total: 0, met: 0 } } }, spy);
     const missing = [];
     const dir = join(repoRoot, 'src/locales');
     for (const file of readdirSync(dir).filter(f => f.endsWith('.json'))) {
@@ -603,7 +615,7 @@ const text = {
             for (const need of needs) if (!(need in words)) missing.push(`${file} ${need}`);
         }
     }
-    check('every number and footnote on the screen is said in every language', asked.size >= 8 && missing.length === 0, `${asked.size} asked; ${missing.slice(0, 6).join(', ')}`);
+    check('every number and footnote on the screen is said in every language', asked.size >= 11 && missing.length === 0, `${asked.size} asked; ${missing.slice(0, 6).join(', ')}`);
     eq('…and nothing is said when nothing was skipped', summary.completionFootnote(rich, text), '');
 }
 
@@ -780,13 +792,19 @@ section('the film of any course');
             const film = globe.filmOf(plan, globe.direct(plan, stage, home, { x: w / 2, y: h / 2 }), stage, home, text);
             const say = (what, t) => wrong.push(`${stageName} ${t.toFixed(2)} s: ${what}`);
             let before = null;
+            let [readable, hintOn] = [0, false];
             for (let t = 0; t <= plan.secs; t += 1 / 20) {
                 const m = film.at(t);
                 if (![m.x, m.y, m.r, m.ring, m.words, m.look.head, m.look.f, ...m.look.C, ...m.look.headAt].every(Number.isFinite)) { say('not a number', t); break; }
                 if (m.words > 0.35 && !(wide ? m.x + m.r < text.left + 24 : m.y + m.r < text.top + 24)) say('the words stand on the globe', t);
                 if (before && Math.hypot(m.x - before.x, m.y - before.y) > Math.max(w, h) * 0.12) say('the globe jumps', t);
                 before = m;
+                const hint = globe.hintShown(plan, t);
+                if (hint > 0.9) readable += 1 / 20;
+                if (hint > 0) hintOn = true;
+                if (hint > 0.02 && m.words > 0.02) say('the line that explains the picture is still up under the summary', t);
             }
+            if (hintOn && readable < (plan.stops.length > 8 ? 5 : 2.4)) say(`the line that explains the picture is up for ${readable.toFixed(1)} s`, plan.start);
             const end = film.at(plan.secs);
             if (!near(end.x, home.x, 2) || !near(end.y, home.y, 2) || !near(end.r, home.r, 2)) say(`it rests at ${[end.x, end.y, end.r].map(Math.round)}, not ${[home.x, home.y, home.r].map(Math.round)}`, plan.secs);
             if (end.words < 0.999 || end.ring < 0.999) say('the summary is not all there', plan.secs);
@@ -808,6 +826,28 @@ section('the film of any course');
     };
     eq('the count over the globe ends at the topics there are', counted(course(40)), '40 of 40 topics');
     eq('…and leaves the skipped ones open', counted(course(40, { skip: 5 })), '35 of 40 topics finished');
+
+    // What the lines under the numbers say is what the picture shows.
+    {
+        const built = (scene, regions = null) => globe.buildGlobe({ ...globe.walkOf(scene), regions, brief: false });
+        const linesOf = (scene) => { const { walk, plan } = built(scene); return globe.explain(plan, walk, globe.ringOf(scene), said, String); };
+        check('bars of time are said to be study', /more study/.test(linesOf(course(12)).join(' ')), linesOf(course(12)).join(' '));
+        const counted = linesOf({ ...course(12), measure: 'count' }).join(' ');
+        check('…bars of things done are not', !/more study/.test(counted) && /did more/.test(counted), counted);
+        const long = linesOf({ ...course(200), measure: 'count' }).join(' ');
+        check('…nor are bars of several days', /did more/.test(long) && !/more study/.test(long), long);
+        check('one topic on its own planet: only the ring is explained', !/land|field/.test(linesOf(course(1)).join(' ')), linesOf(course(1)).join(' '));
+        const deckLine = linesOf(deck([40, 60, 0, 95])).join(' ');
+        check('a number stays on the line of its word', /\d\u00a0cards/.test(deckLine), deckLine);
+
+        // The least bar still reads as a bar.
+        for (const n of [3, 40]) {
+            const radii = [];
+            const paper = new Proxy({}, { get: (_, k) => (k === 'arc' ? (x, y, r) => radii.push(r) : k === 'moveTo' || k === 'lineTo' ? (x, y) => radii.push(Math.hypot(x, y)) : k === 'globalAlpha' ? 1 : () => { }), set: () => true });
+            const thick = (value) => { radii.length = 0; globe.drawRing(paper, { bars: [value, ...Array(n - 1).fill(value)] }, {}, 0, 0, 100, 1); const own = radii.filter(r => r > 109); return Math.max(...own) - Math.min(...own); };
+            check(`${n} bars: the least one is a fifth of the longest or more`, thick(1e-6) >= thick(1) * 0.2, `${thick(1e-6)} of ${thick(1)}`);
+        }
+    }
 
     // What the globe waits for, and what ends the wait.
     {
@@ -848,10 +888,10 @@ section('the film of any course');
 
     // Every word of the saved picture, in the frame and clear of the globe.
     const base = { eyebrow: 'Course complete', name: 'A short name', finishedOn: '14 September 2026', undatedRing: false, story: 'Studied on 30 of 48 days.', footnote: '',
-        stats: [{ key: 'a', value: '48', label: 'topics finished' }], lines: ['Each coloured field is a topic, and the line is your route, from the circle to the tick.'], from: '1 Jun', to: '14 Sep', ring: {} };
+        stats: [{ key: 'a', value: '48', label: 'topics finished' }], lines: ['Each coloured field is a topic, and the line is your route, from the circle to the tick.'], from: '1 Jun', to: '14 Sep', kept: ['1 Jun 2026', '14 Sep 2026'], ring: {} };
     for (const [name, patch] of Object.entries({
         'the usual': {}, 'a name of two hundred characters': { name: 'Advanced '.repeat(22) }, 'one unbreakable word': { name: 'x'.repeat(80) },
-        'no numbers, no dates': { stats: [], finishedOn: '', from: '', to: '', story: '', lines: [] },
+        'no numbers, no dates': { stats: [], finishedOn: '', from: '', to: '', kept: ['', ''], story: '', lines: [] },
         'six long numbers and every line': {
             stats: Array.from({ length: 6 }, (_, i) => ({ key: String(i), value: '1 hr, 2 min', label: 'a fairly long label here' })),
             footnote: 'Only part of the time was counted. '.repeat(3), lines: ['A line about the land that says a little more than usual. '.repeat(2), 'A line about the ring. '.repeat(4)],
@@ -860,6 +900,10 @@ section('the film of any course');
         for (const rtl of [false, true]) {
             const widthOf = (text, weight, px) => { probe.font = `${weight} ${px}px sans-serif`; return probe.measureText(text).width; };
             const { words, home, rules } = globe.layPoster({ ...base, ...patch }, widthOf, 'en', rtl);
+            if (!patch.name && !rtl && name === 'the usual') {
+                const all = words.map(w => w.text).join(' | ');
+                check('the saved picture says the last day once, with its year, and explains no fields', all.split('14 Sep').length === 2 && /14 Sep 2026/.test(all) && !/field/.test(all), all);
+            }
             const out = words.filter(word => {
                 const w = widthOf(word.text, word.weight, word.px);
                 const left = word.x - (word.align === 'center' ? w / 2 : word.align === 'right' ? w : 0);
@@ -895,7 +939,7 @@ section('the screen');
                 contents: a.path === 'canPaint' ? 'export const canPaint = () => !!globalThis.__globe;'
                     : a.path === 'FinishedGlobe' ? `import { createElement } from 'react';
                         export const globeData = (...a) => globalThis.__globe.data(...a);
-                        export default (p) => { globalThis.__globe.props = p; return createElement('div', { id: 'globe' }, p.actions); };`
+                        export default (p) => { globalThis.__globe.props = p; return createElement('div', { id: 'globe' }, p.note, p.actions(false)); };`
                     : a.path === 'store'
                     ? `import { create } from 'zustand';
                        export const themeKeyOf = () => 'light';
@@ -1006,6 +1050,9 @@ section('the screen');
         await settle();
         const fileButton = () => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Move it to Completed');
         check('the screen is up, offering "Move it to Completed"', !!fileButton(), doc.body.textContent.slice(0, 120));
+        /** What the first button is described by. */
+        const noteOf = () => doc.getElementById(fileButton()?.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+        check('…and saying what that does', /daily reviews|daily study/.test(noteOf()), noteOf());
 
         // Filing is a write that can fail (the server restarting, a phone
         // offline): `updateProject` toasts and answers false. Closing anyway
@@ -1041,8 +1088,17 @@ section('the screen');
         try {
             const ready = async () => ({});
             await open({ data: ready });
-            const globe = g.__globe;
+            let globe = g.__globe;
             check('a finished course opens on the globe, with a way past it', !!doc.getElementById('globe') && !card() && doc.activeElement === buttonNamed('Skip'), doc.activeElement?.outerHTML.slice(0, 80));
+            check('the globe says what filing does, too', /daily reviews|daily study/.test(noteOf()), noteOf());
+            for (const [total, says] of [[0, /daily study/], [4, /daily reviews/]]) {
+                await open({ data: ready }, { work: { ...data.work, cards: { total, met: total } } });
+                check(`…for a course with ${total} cards`, says.test(noteOf()), noteOf());
+            }
+            await open({ data: ready }, { project: { ...data.project, status: 'completed' } });
+            check('a course that is filed already has nothing to say about it', !!doc.getElementById('globe') && !doc.getElementById('completion-note'));
+            await open({ data: ready });
+            globe = g.__globe;
             await view.act(async () => globe.props.onBegin()); await settle();
             await press('Escape');
             check('Escape in the film skips it and closes nothing', globe.props.skipped === true && closed === 0);
