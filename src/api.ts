@@ -1294,8 +1294,8 @@ export const api = {
      * in the format the rest of the world reads. Mastery, placement and the
      * curriculum's prose do not travel this way — `exportBundle` is for those.
      */
-    exportAnki: async (projectId: number): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
-        const res = await apiFetch(`${BASE}/export/${projectId}/anki`);
+    exportAnki: async (projectId: number, { includeProgress = true } = {}): Promise<{ blob: Blob; filename: string; stats: AnkiExportStats | null }> => {
+        const res = await apiFetch(`${BASE}/export/${projectId}/anki${includeProgress ? '' : '?progress=0'}`);
         if (!res.ok) {
             let msg = `Export failed: ${res.status}`;
             try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* binary */ }

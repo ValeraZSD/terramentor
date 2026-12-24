@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useStore } from '../store';
 import { api } from '../api';
+import { exportProjectToFile } from '../utils/projectFiles';
 import VaultPanel from './VaultPanel';
 import Checkbox from './Checkbox';
 import { Upload, Loader2, Check, Layers } from 'lucide-react';
@@ -78,30 +79,8 @@ export default function VaultProjectView() {
     const handleExportAnki = async () => {
         setExportingAnki(true);
         try {
-            const { blob, filename, stats } = await api.exportAnki(project.id);
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = filename;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            // Revoke on the next tick, never synchronously after click(). The
-            // browser reads the blob asynchronously once the download starts,
-            // and on a 100 MB deck that start is slow enough that an immediate
-            // revoke cancels the download — with no error anywhere, so the app
-            // cheerfully reports success and no file ever appears.
-            setTimeout(() => URL.revokeObjectURL(url), 60_000);
-            if (stats) {
-                // Say what left, and — the part that matters — say what could not
-                // be found, rather than shipping cards with dead media refs and
-                // letting Anki look like the thing that broke.
-                const missing = stats.missingMedia.length
-                    ? ` ${t("{{count}} media files could not be found and were left out.", { count: stats.missingMedia.length })}`
-                    : '';
-                addToast(missing ? 'info' : 'success', t("Deck exported"),
-                    `${t("{{count}} cards", { count: stats.cards })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`);
-            }
+            const { notice } = await exportProjectToFile(project.id, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress: true });
+            if (notice) addToast(notice.kind, notice.title, notice.detail);
         } catch (e: any) {
             addToast('error', t("Anki export failed"), e.message);
         } finally {

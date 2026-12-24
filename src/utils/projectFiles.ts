@@ -1,4 +1,5 @@
-import { api } from '../api';
+import i18n from 'i18next';
+import { api, type AnkiExportStats } from '../api';
 import type { CourseUpdatePreview, ImportResult } from '../types';
 import { noRoomNotice } from './serverText';
 import { todayStr } from './tree';
@@ -13,10 +14,13 @@ import { todayStr } from './tree';
  * - `.json`: the structure alone. Human-readable, and it carries no bytes, so a
  *   card's media and the vault's originals stay behind.
  *
+ * - `.apkg`: the cards alone, for Anki, with what they show and play and, when
+ *   asked, the dates they have earned. Anki has no place for the rest.
+ *
  * A whole library is a `.studyvault` too (one course per project, side by side);
  * the importer tells the two apart by what the archive holds.
  */
-export type ExportFormat = 'studyvault' | 'json';
+export type ExportFormat = 'studyvault' | 'json' | 'apkg';
 
 /** What the learner chose to add to the curriculum, which always ships. */
 export interface ExportChoices {
@@ -26,6 +30,9 @@ export interface ExportChoices {
     includeProgress: boolean;
     includeResources: boolean;
 }
+
+/** What to tell the learner about a file that left. */
+export interface ExportNotice { kind: 'info' | 'success'; title: string; detail: string }
 
 /** The `accept` of every file picker that takes a course. */
 export const IMPORT_ACCEPT = '.json,.studyvault';
@@ -51,8 +58,26 @@ function jsonFileName(projectName: string): string {
     return `${slug}-${todayStr()}.json`;
 }
 
+/** What went into an Anki deck, as a notice: the file says nothing itself, and media that could not be found is named. */
+function ankiDeckNotice(stats: AnkiExportStats): ExportNotice {
+    const t = i18n.t;
+    const missing = stats.missingMedia.length
+        ? ` ${t("{{count}} media files could not be found and were left out.", { count: stats.missingMedia.length })}`
+        : '';
+    return {
+        kind: missing ? 'info' : 'success',
+        title: t("Deck exported"),
+        detail: `${t("{{count}} cards", { count: stats.cards })} ${t("across {{count}} decks", { count: stats.decks })}, ${t("with {{count}} media files", { count: stats.mediaFiles })}.${missing}`,
+    };
+}
+
 /** Export one project in the chosen format and hand it to the browser. */
-export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<{ filename: string }> {
+export async function exportProjectToFile(projectId: number, c: ExportChoices): Promise<{ filename: string; notice?: ExportNotice }> {
+    if (c.format === 'apkg') {
+        const { blob, filename, stats } = await api.exportAnki(projectId, c);
+        downloadBlob(blob, filename);
+        return { filename, notice: stats ? ankiDeckNotice(stats) : undefined };
+    }
     if (c.format === 'studyvault') {
         const { blob, filename } = await api.exportBundle(projectId, c);
         downloadBlob(blob, filename);

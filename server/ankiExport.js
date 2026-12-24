@@ -600,10 +600,12 @@ export function buildDeckPaths(rows, projectName) {
  * Media bytes come from the content-addressed store under their stored filename, so a clip used by
  * two cards ships once. A blob gone missing is reported, not silently omitted.
  *
+ * `progress` off: every card leaves as a new one, for somebody else's Anki.
+ *
  * Returns the ZIP rather than bytes: a large deck's archive can exceed the spare heap as one
  * Buffer. The endpoint streams it; `exportProjectApkg` buffers it for the gate suite.
  */
-export async function buildProjectApkg(deps, projectId) {
+export async function buildProjectApkg(deps, projectId, { progress = true } = {}) {
     const { db, mediaStorage, day } = deps;
     const project = db.prepare('SELECT id, name FROM live_projects projects WHERE id = ?').get(projectId);
     if (!project) throw new Error(`No such project: ${projectId}`);
@@ -616,7 +618,7 @@ export async function buildProjectApkg(deps, projectId) {
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         WHERE n.project_id = ? AND f.photo_uuid IS NULL
         ORDER BY f.node_id, f.id
-    `).all(projectId);
+    `).all(projectId).map(card => (progress ? card : { ...card, last_reviewed: null, next_review: null, review_count: 0, lapses: 0 }));
     // Not the cards made from a course's photos (server/photoCards.js): their
     // front is the photo alone, and a deck named after the topic answers them.
 
@@ -699,8 +701,8 @@ export async function buildProjectApkg(deps, projectId) {
  * The buffered form. Kept for callers that genuinely want the bytes in hand —
  * the gate suite, which round-trips a fixture back through `parseApkg`.
  */
-export async function exportProjectApkg(deps, projectId) {
-    const { zip, stats } = await buildProjectApkg(deps, projectId);
+export async function exportProjectApkg(deps, projectId, options) {
+    const { zip, stats } = await buildProjectApkg(deps, projectId, options);
     const buffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     return { buffer, stats };
 }
