@@ -110,7 +110,7 @@ export function createIslands(canvas, env) {
         FL = F0 * Math.max(h, 700),
         DIST = FL / U;
     const SUN = ((v) => v.map((x) => x / Math.hypot(...v)))(dark ? [0.66 * sx, 0.6, -0.46] : [0.7 * sx, 0.47, -0.48]);
-    // ---- camera: looks down on the sea; at the end it goes down and in
+    // ---- camera: looks down on the sea and holds still
     const cam0 = {
         ct: Math.cos(TH),
         st: Math.sin(TH),
@@ -118,8 +118,7 @@ export function createIslands(canvas, env) {
         X: field.x + field.w / 2,
         Y: field.y + field.h * 0.5,
     };
-    const cam = cam0;
-    const project = (x, y, z, c = cam) => {
+    const project = (x, y, z, c = cam0) => {
         const vx = x - c.E[0],
             vy = y - c.E[1],
             vz = z - c.E[2],
@@ -424,8 +423,7 @@ export function createIslands(canvas, env) {
     const most = (D, W, H) => D.length > 5 && D.reduce((a, b) => a + (b[2] - b[0]) * (b[3] - b[1]), 0) > W * H * 0.5; // many places that together are most of the picture: one pass over all of it is cheaper
     let dH = [[0, 0, mw - 1, mh - 1]],
         dL = [[0, 0, lw - 1, lh - 1]],
-        dS = null,
-        version = 0; // dS null = everything
+        dS = null; // null = everything
     const reach = SUN[1] / hyp(SUN[0], SUN[2]),
         far = Math.min(1.0, 0.2 / reach);
     function touch(x0, z0, x1, z1) {
@@ -1610,7 +1608,7 @@ export function createIslands(canvas, env) {
                         geo = at0.geo;
                     const D = paceOf(x, solo),
                         age = x.doneAt == null ? -1 : Math.max(stopped || va[x.id] - x.doneAt < 0.02 ? 0 : -9, (t - va[x.id]) / D),
-                        now = (st.active && st.active.id === x.id && !stopped) || (stopped && st.active && st.active.id === x.id);
+                        now = !!st.active && st.active.id === x.id;
                     // the house in work is the very house that will stand here: its ground first, then stone, frame, walls, roof. How far it is follows the seconds the topic takes; only the topic that is written puts the last tile on, folds the tools away and lights the windows
                     const far = age >= 0 ? begun[x.id] : now ? grown(x, t - begin(x, newest)) : 0,
                         work = age >= 0 ? lamps[x.id] : now ? ss(0, 1, (t - begin(x, newest)) / soft(x.atDur * 0.6)) : 0,
@@ -2656,16 +2654,15 @@ export function createIslands(canvas, env) {
     const view = () => {
         u('R', cw, ch);
         u('px', w / cw);
-        u('Cm', cam.X, cam.Y, FL);
-        u('E', ...cam.E);
-        u('Cs', cam.ct, cam.st);
+        u('Cm', cam0.X, cam0.Y, FL);
+        u('E', ...cam0.E);
+        u('Cs', cam0.ct, cam0.st);
     };
     // the still picture: only where something changed
     function paint(all, rest) {
         if (!all && dS && !dS.length) return;
         if (dS && most(dS, cw, ch)) dS = null;
         const R = all || !dS ? [[0, 0, cw, ch]] : dS;
-        version++;
         bind(0, hTex);
         bind(1, bT.T);
         to(stillT);

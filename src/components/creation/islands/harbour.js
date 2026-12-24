@@ -15,7 +15,7 @@ function harbour(n, tall, f, foot, sd, lab, ext, crowd, hang = 0) {
         cell = f.w / cols;
     if (n === 1) {
         const r = Math.min(f.w * 0.36, f.h * 0.42, (foot - f.y - 30 - lab[0][1]) / 1.5);
-        return { R: r, list: [[f.x + f.w * 0.5, Math.min(f.y + f.h * 0.5, foot - lab[0][1] - r * 0.72), r, f.x + f.w * 0.5]] };
+        return { list: [[f.x + f.w * 0.5, Math.min(f.y + f.h * 0.5, foot - lab[0][1] - r * 0.72), r, f.x + f.w * 0.5]] };
     }
     const lean = zig ? 0 : (j(1, 9) > 0 ? 1 : -1) * cell * 0.06,
         size = (i) =>
@@ -88,7 +88,6 @@ function harbour(n, tall, f, foot, sd, lab, ext, crowd, hang = 0) {
     }
     const S = Math.max(0, foot - best.low);
     return {
-        R: a,
         list: best.o.map((p, i) => [
             p.x,
             p.y + S * (zig ? 0.04 + (0.92 * i) / (n - 1) : rows === 1 ? 0.45 : 0.1 + (0.78 * p.row) / (rows - 1)),
