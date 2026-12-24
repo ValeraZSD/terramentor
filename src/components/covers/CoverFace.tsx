@@ -8,6 +8,7 @@ import { creditedPicture, PhotoOpener } from '../TopicPhoto';
 import { Button } from '../ui/Button';
 import { useContentLang } from '../../utils/contentLang';
 import { contentDirection } from '../../utils/direction';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { cx } from '../ui/vocabulary';
 import { coverState, type CardCovers } from '../../utils/covers';
@@ -134,7 +135,12 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const [lifted, setLifted] = useState<ReadonlySet<number> | 'all'>(new Set());
     const [face, setFace] = useState<HTMLDivElement | null>(null);
     const noteRef = useRef<HTMLDivElement>(null);
-    const beside = useSteadyPicture(face, img, noteRef, review && !failed, covers.w && covers.h ? covers.w / covers.h : 4 / 3, `${picture.hash}:${covers.ask}`);
+    // A phone on its side has room for the words or the picture, not for one over the other.
+    const low = useMediaQuery('(max-height: 30rem) and (min-width: 40rem)') && !review && !inList && !failed;
+    const steady = useSteadyPicture(face, img, noteRef, review && !failed, covers.w && covers.h ? covers.w / covers.h : 4 / 3, `${picture.hash}:${covers.ask}`);
+    const beside = steady || low;
+    /** Both sides' words are laid out from the start, so turning the card moves nothing. */
+    const held = review || low;
     // The next card, and the same card asked again, start with every cover on.
     useEffect(() => { setLifted(new Set()); setFailed(false); }, [picture.hash, covers.ask, flipped]);
 
@@ -163,10 +169,10 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
             )}
             {/* The question and the answer lie in one place, as high as the higher of the two. */}
             <div className={cx('grid items-center [&>*]:[grid-area:1/1]', inList ? 'order-1' : 'justify-items-center', beside && 'row-start-3')}>
-                {(!flipped || review) && (
+                {(!flipped || held) && (
                     <p lang={i18n.language} className={cx(line, 'text-strong', flipped && 'invisible')} aria-hidden={flipped || undefined} data-read-skip={flipped || undefined}>{question}</p>
                 )}
-                {(flipped || review) && (name.trim()
+                {(flipped || held) && (name.trim()
                     ? <p dir={contentDirection(name)} className={cx(line, answer, !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}><CardText content={name} /></p>
                     : <p lang={i18n.language} className={cx(line, 'text-secondary', !flipped && 'invisible')} aria-hidden={!flipped || undefined} data-read-skip={!flipped || undefined}>{t("The answer is on the picture")}</p>)}
             </div>
@@ -192,21 +198,21 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                             height={covers.h ?? undefined}
                             draggable={false}
                             onError={() => setFailed(true)}
-                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : inList ? 'max-h-48' : 'max-h-80'}`}
+                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : inList ? 'max-h-48' : low ? 'max-h-[45dvh]' : 'max-h-80'}`}
                         />
                     </PhotoOpener>
                     <CoverLayer {...layer} onLift={n => setLifted(was => (was === 'all' ? was : new Set([...was, n])))} />
                 </span>
             )}
-            {/* On a review plate the answer's button and note hold their place before the turn, so
+            {/* Where the words are held, the answer's button and note hold their place before the turn, so
                 turning the card moves nothing. */}
-            {(flipped || review) && !inList && !failed && others > 0 && (
+            {(flipped || held) && !inList && !failed && others > 0 && (
                 <Button size="sm" variant="neutral" aria-pressed={lifted === 'all'} className={cx(!flipped && 'invisible', beside && 'row-start-5 mt-4')} data-read-skip={flipped ? undefined : true}
                     onClick={e => { e.stopPropagation(); setLifted(lifted === 'all' ? new Set() : 'all'); }}>
                     {lifted === 'all' ? t("Cover the other parts") : t("Show the other parts")}
                 </Button>
             )}
-            {(flipped || review) && note?.trim() && (
+            {(flipped || held) && note?.trim() && (
                 <div ref={noteRef} className={cx(!flipped && 'invisible', inList && 'order-2', beside && 'row-start-4 mt-2')} aria-hidden={!flipped} data-read-skip={flipped ? undefined : true}>
                     <CardExtra text={note} size={size} className={inList ? '' : 'max-w-lg text-center'} />
                 </div>
