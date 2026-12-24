@@ -12,22 +12,44 @@ import { uiLocale } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
 import { isThisComputer, REMOTE_ACCESS_GUIDE } from '../../utils/thisComputer';
-import { download, limitsOf, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
+import { download, isUnwritten, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
 import { ListSection } from '../ui/List';
-import { SettingNote, SettingRow } from '../ui/SettingRow';
+import { SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
+import { cx } from '../ui/vocabulary';
 import type { Project } from '../../types';
+
+/**
+ * `ACTION_LINE_TEXT` for this list, a little narrower: at 12rem the buttons went
+ * under the names on every phone, and a list of ten courses was three screens.
+ * Narrower still, and a long word of a name lost its last letter to the next line.
+ */
+const ROW_TEXT = 'min-w-0 flex-[999_1_10.75rem]';
 
 /** One known by its name alone has no `uuid`. */
 type Listed = Pick<Project, 'id' | 'name' | 'uuid' | 'creation_state'> & { status?: string };
 
-/** `page`: where the focus goes when the button goes with it, or is greyed under it. */
-function RowButton({ label, name, icon, disabled, onClick, page }: { label: string; name: string; icon: ReactNode; disabled?: boolean; onClick: () => void; page: RefObject<HTMLElement | null> }) {
+/**
+ * `words`: what the rows' buttons say. Each is as wide as the longest of them:
+ * at their own widths they ended the names above each other at three places, and
+ * in German one stood beside its course and the next one under it. The way out of
+ * a failure is wider where its words are: it is one row's, for a while.
+ * `page`: where the focus goes when the button goes with it, or is greyed under it.
+ */
+function RowButton({ label, words, name, icon, disabled, onClick, page }: { label: string; words: string[]; name: string; icon: ReactNode; disabled?: boolean; onClick: () => void; page: RefObject<HTMLElement | null> }) {
     const ref = useFocusGoesTo<HTMLButtonElement>(page);
     useLayoutEffect(() => { if (disabled && ref.current === document.activeElement) page.current?.focus({ preventScroll: true }); }, [disabled, ref, page]);
-    return <ActionLine><Button ref={ref} disabled={disabled} aria-label={`${label}: ${name}`} icon={icon} onClick={onClick}>{label}</Button></ActionLine>;
+    return (
+        <ActionLine>
+            <Button ref={ref} disabled={disabled} aria-label={`${label}: ${name}`} onClick={onClick}>
+                <span className="grid">
+                    {[...new Set([...words, label])].map(w => <span key={w} className={cx('col-start-1 row-start-1 flex items-center justify-center gap-1.5', w !== label && 'invisible')}>{icon}{w}</span>)}
+                </span>
+            </Button>
+        </ActionLine>
+    );
 }
 
 /**
@@ -36,7 +58,7 @@ function RowButton({ label, name, icon, disabled, onClick, page }: { label: stri
  * focus is still the one in its place then. `stuck`: none can come, and the way
  * out is over the list.
  */
-function CourseRow({ course, here, comes, stuck, page }: { course: Listed; here?: HeldCourse; comes: boolean; stuck: boolean; page: RefObject<HTMLElement | null> }) {
+function CourseRow({ course, here, comes, stuck, words, page }: { course: Listed; here?: HeldCourse; comes: boolean; stuck: boolean; words: string[]; page: RefObject<HTMLElement | null> }) {
     const { t } = useTranslation();
     const going = useDownload(course.id);
     const down = useServerDown();
@@ -57,12 +79,12 @@ function CourseRow({ course, here, comes, stuck, page }: { course: Listed; here?
                 {percent === null ? t("Waiting its turn") : t("Downloading {{percent}}%", { percent: num(percent) })}
             </p>
         );
-        button = { label: t("Stop"), icon: <Square className="w-3 h-3 fill-current" aria-hidden="true" />, onClick: () => stop(course) };
+        button = { label: t("Stop"), icon: <Square className="w-4 h-4 p-0.5 fill-current" aria-hidden="true" />, onClick: () => stop(course) };
     } else if (here) {
-        const limits = limitsOf(here).join(' ');
+        const { topics = 0, lessons = 0 } = here.holds ?? {};
         says = <>
             <p className="text-sm tabular-nums text-muted">{sizeOf([here])}</p>
-            {limits && <p className="text-sm text-muted">{limits}</p>}
+            {isUnwritten(here) && <p className="text-sm tabular-nums text-muted">{t("{{lessons}} of {{total}} lessons written", { count: topics, lessons: num(lessons), total: num(topics) })}</p>}
         </>;
         button = { label: t("Remove"), icon: icon(Trash2), onClick: () => void removeDownload(here) };
     } else {
@@ -71,11 +93,11 @@ function CourseRow({ course, here, comes, stuck, page }: { course: Listed; here?
     }
     return (
         <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
-            <div className={ACTION_LINE_TEXT}>
+            <div className={ROW_TEXT}>
                 <p className="break-words font-medium text-strong"><bdi>{course.name}</bdi></p>
                 {says}
             </div>
-            {button && <RowButton name={course.name} page={page} {...button} />}
+            {button && <RowButton name={course.name} words={words} page={page} {...button} />}
         </li>
     );
 }
@@ -95,8 +117,8 @@ function Halted({ why, page }: { why: NotKept; page: RefObject<HTMLElement | nul
 
 /**
  * Settings → Library & about → Downloads: the courses this device has with it,
- * how large each is, what of it still needs the computer, and the way to
- * remove one. A course is downloaded from its card (projects/download.tsx); one
+ * how large each is and all of them are, what of them still needs the computer,
+ * and the way to remove one. A course is downloaded from its card (projects/download.tsx); one
  * on its way stands here too, and has its place in the list already. The app on
  * the Home Screen brings them by itself (offline/keepAll.ts). It has the switch
  * for that here, and lists every course being studied: one that is not here was
@@ -119,6 +141,12 @@ export default function DownloadsSection({ active }: { active: boolean }) {
     const rows = known.filter((c, i) => known.findIndex(k => k.id === c.id) === i && (heldAs(c.id) || underway.includes(c.id) || (automatic && isStudied(c))))
         .sort((a, b) => a.name.localeCompare(b.name, uiLocale()) || a.id - b.id);
 
+    const words = [t("Stop"), t("Remove"), ...(automatic ? [t("Download")] : [])];
+    const limits = [
+        held.some(isUnwritten) && t("Lessons that are not written yet need your computer."),
+        held.some(c => c.holds?.files) && t("Pictures and sounds need a connection."),
+    ].filter(Boolean).join(' ');
+
     const here = isThisComputer(window.location.hostname);
     const none: { text: string; action?: ReactNode } = here ? {
         text: t("Every course is on this computer already. To study away from it, open Terramentor on your phone and download a course there."),
@@ -138,36 +166,36 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                     <SettingRow
                         id={settingTargetId('automatic-downloads')}
                         label={t("Automatic downloads")}
-                        hint={automatic === 'off' ? t("Downloaded courses stay on this device. No others are downloaded automatically.")
-                            : automatic === 'data' ? t("Paused while Data Saver is on.") : t("Keeps every active course on this device.")}
+                        hint={stuck ? undefined // The row under it says it.
+                            : automatic === 'off' ? t("Downloaded courses stay on this device and are kept up to date. No others are downloaded automatically.")
+                                : automatic === 'data' ? t("Paused while Data Saver is on.") : t("Downloads every active course, except those you stop or remove.")}
                         control={<Switch checked={automatic !== 'off'} onChange={on => { setAutomatic(on); }} label={t("Automatic downloads")} />}
                     />
                     {stuck && <Halted why={automatic} page={section} />}
                 </ListSection>
             )}
-            {rows.length > 0 && (
-                <div className="mb-2 px-1">
-                    <SettingNote>{t("Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}</SettingNote>
-                </div>
-            )}
-            {/* Which courses there are is not known yet: nothing, or it would say for a moment that there is none. */}
-            {(rows.length > 0 || loaded || !automatic) && <div className="bg-surface rounded-xl shadow-sm">
-                {rows.length > 0 ? (
-                    <ul className="divide-y divide-hairline">
-                        {/* Drawn only while they are looked at: a download that a screen follows says its
-                            end there, and this page stays mounted behind the others. */}
-                        {active && rows.map(r => <CourseRow key={r.id} course={r} here={heldAs(r.id)} comes={toCome.includes(r.id)} stuck={stuck} page={section} />)}
-                    </ul>
-                ) : (
+            {rows.length > 0 ? (
+                <ListSection
+                    list
+                    className="mb-0"
+                    // There from the first row on: it takes no room of the list when the first course is here.
+                    heading={held.length ? t("{{count}} courses downloaded, {{size}}", { count: held.length, size: sizeOf(held) }) : t("Nothing downloaded yet")}
+                    intro={t("Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.")}
+                    // Under the list, for the same reason: it comes with the course it is about.
+                    footer={limits}
+                >
+                    {/* Drawn only while they are looked at: a download that a screen follows says its
+                        end there, and this page stays mounted behind the others. */}
+                    {active && rows.map(r => <CourseRow key={r.id} course={r} here={heldAs(r.id)} comes={toCome.includes(r.id)} stuck={stuck} words={words} page={section} />)}
+                </ListSection>
+            ) : (loaded || !automatic) && ( // Which courses there are is not known yet: nothing, or it would say for a moment that there is none.
+                <ListSection className="mb-0">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
                         <p className={`${ACTION_LINE_TEXT} text-sm text-muted`}>{none.text}</p>
                         {none.action && <ActionLine>{none.action}</ActionLine>}
                     </div>
-                )}
-                {held.length > 1 && (
-                    <p className="border-t border-hairline px-gutter py-row text-sm text-muted">{t("{{count}} courses downloaded, {{size}}", { count: held.length, size: sizeOf(held) })}</p>
-                )}
-            </div>}
+                </ListSection>
+            )}
         </section>
     );
 }

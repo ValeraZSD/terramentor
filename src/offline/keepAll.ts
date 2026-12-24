@@ -74,7 +74,7 @@ export function leaveOut(id: number): void {
     const { full: _, not = [], ...rest } = said(), uuid = uuidOf(id);
     say({ ...rest, not: uuid && !not.includes(uuid) ? [...not, uuid] : not });
 }
-/** Asked for by hand. */
+/** Asked for by hand, or that was taken back. */
 export function letIn(id: number): void {
     const { full: _, not = [], ...rest } = said(), uuid = uuidOf(id);
     say({ ...rest, not: not.filter(u => u !== uuid) });
@@ -112,8 +112,9 @@ export const isStudied = ({ status, creation_state }: { status?: string; creatio
 /** Those that come by themselves as things are, in their turn. */
 function toCome(): Listed[] {
     if (automatic() !== 'on' || !signedIn() || serverDown()) return [];
-    const { not = [] } = said(), held = heldCourses();
-    return listed.filter(c => c.uuid && isStudied(c) && !c.ai_generating && !held.some(h => h.uuid === c.uuid) && !not.includes(c.uuid!) && !downloadOf(c.id) && !((missed.get(c.uuid!) ?? 0) > Date.now()));
+    // Each card asks for this list, and there may be a hundred.
+    const { not = [] } = said(), here = new Set(heldCourses().map(c => c.uuid));
+    return listed.filter(c => c.uuid && isStudied(c) && !c.ai_generating && !here.has(c.uuid) && !not.includes(c.uuid!) && !downloadOf(c.id) && !((missed.get(c.uuid!) ?? 0) > Date.now()));
 }
 const next = (): Listed | undefined => toCome()[0];
 const idsToCome = () => toCome().map(c => c.id).join();

@@ -8,8 +8,8 @@ import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useStore } from '../../store';
 import { heldCourses, removeCourse, type HeldCourse } from '../../offline/courses';
-import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
-import { automatic, leaveOut, letIn } from '../../offline/keepAll';
+import { canDownload, downloadOf, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
+import { automatic, leaveOut, letIn, useToCome } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
@@ -42,11 +42,14 @@ export const wayOut = (why: Why, again: () => void) => (why === 'unsupported' ? 
 /** What these courses take up here. */
 export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(courses.reduce((all, c) => all + c.size, 0), n => num(n));
 
+/** Are there lessons in it that are still to be written? */
+export const isUnwritten = ({ holds }: HeldCourse): boolean => !!holds && holds.lessons < holds.topics;
+
 /** What of a course that is here still needs the computer, a sentence each. */
-export function limitsOf({ holds }: HeldCourse): string[] {
-    const { topics = 0, lessons = 0, files = false } = holds ?? {};
+function limitsOf(course: HeldCourse): string[] {
+    const { topics = 0, lessons = 0, files = false } = course.holds ?? {};
     return [
-        lessons < topics && i18n.t("Lessons written so far: {{lessons}} of {{total}}. Writing the rest needs your computer.", { lessons: num(lessons), total: num(topics) }),
+        isUnwritten(course) && i18n.t("Lessons written so far: {{lessons}} of {{total}}. Writing the rest needs your computer.", { lessons: num(lessons), total: num(topics) }),
         files && i18n.t("Pictures and sounds need a connection."),
     ].filter(s => s !== false);
 }
@@ -83,11 +86,13 @@ async function ask(course: Course): Promise<void> {
 /** Do courses come here by themselves, whatever stands in their way now? */
 const comeAlone = () => ![null, 'off'].includes(automatic());
 
-/** By hand: it does not start again by itself. */
-export function stop({ id, name }: Course): void {
-    leaveOut(id);
-    stopDownload(id);
-    if (comeAlone()) useStore.getState().addToast('info', i18n.t("Download stopped. “{{name}}” won't be downloaded automatically.", { name: isolate(name) }));
+/** By hand: it does not start again by itself. Undo leaves it as it was: one that came by itself has its place among those again, and nothing says how it went. */
+export function stop(course: Course): void {
+    const going = downloadOf(course.id), asked = !!going && !(going.is !== 'failed' && going.quiet);
+    leaveOut(course.id);
+    stopDownload(course.id);
+    if (comeAlone()) useStore.getState().addToast('info', i18n.t("Download stopped. “{{name}}” won't be downloaded automatically.", { name: isolate(course.name) }),
+        undefined, { label: i18n.t("Undo"), run: () => { if (asked) void download(course); else letIn(course.id); } });
 }
 
 /** Asked first, everywhere it can be pressed. True: it is gone. */
@@ -165,12 +170,14 @@ const MARK = 'inline-flex items-center gap-1 whitespace-nowrap align-bottom';
  * or so many of its lessons: "Downloaded" on one with a lesson for 4 of its 24
  * topics promised the rest. One that nobody asked for says how far it is in that
  * place too, with its Stop in the menu: a row for it moved every card below it,
- * twice for each course, under the finger of whoever was reading.
+ * twice for each course, under the finger of whoever was reading. It says so from
+ * the start, while it waits for the others: the word may take a line of its own.
  */
 export function useCourseDownload(course: Course, { menuRef, close }: { menuRef: RefObject<HTMLButtonElement | null>; close: () => void }): { item: ReactNode; row: ReactNode; mark: ReactNode } {
     const { t } = useTranslation();
     const down = useServerDown();
-    const going = useDownload(course.id);
+    const comes = useToCome().includes(course.id);
+    const going = useDownload(course.id) ?? (comes ? { is: 'waiting', quiet: true } as const : undefined);
     const held = useHeld().find(c => c.id === course.id);
 
     if (going?.is === 'waiting' || going?.is === 'running') {
@@ -198,10 +205,9 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
     ) : canDownload() ? (
         <MenuItem disabled={down} icon={<Download className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); void ask(course); }}>{t("Download")}</MenuItem>
     ) : null;
-    const { topics = 0, lessons = 0 } = held?.holds ?? {};
     const mark = held && (
         <span data-downloaded="" className={MARK}>
-            <CircleArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {lessons < topics ? t("{{count}} lessons downloaded", { count: lessons }) : t("Downloaded")}
+            <CircleArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {isUnwritten(held) ? t("{{count}} lessons downloaded", { count: held.holds?.lessons ?? 0 }) : t("Downloaded")}
         </span>
     );
     if (going?.is !== 'failed') return { item, row: null, mark };
