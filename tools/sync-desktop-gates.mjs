@@ -128,7 +128,7 @@ function desktop(name) {
         backupDir: dir,
         computerName: name,
         // The app puts right there what rows arriving one by one leave; it failing must not fail the round.
-        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; throw new Error('of the app'); },
+        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; if (d.appFails) throw new Error('of the app'); },
     });
     const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -439,11 +439,13 @@ console.log('--- "anything new?" ---');
     const before = A.net.requests.length;
     const changesBefore = A.status().changes, arrivedBefore = A.arrived ?? 0;
     clock += NEWS_EVERY_MS + 1000;
+    A.appFails = true;
     // A slow answer: idle() waits for the question too, not only for a round.
     A.net.hook = async (url) => { if (url.includes('/api/sync/news')) await new Promise(r => setTimeout(r, 100)); return null; };
     A.driver._tick();
     await A.idle();
     A.net.hook = null;
+    A.appFails = false;
     const asked = A.net.requests.slice(before);
     check('a minute on, the computer asks the mark, sees it moved, and runs a round', [asked[0], asked.includes('POST /api/sync/pull')], ['GET /api/sync/news', true]);
     check('the change arrived', A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, 'changed on B');
@@ -452,7 +454,9 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('…an empty round does not', A.status().changes - changesBefore, 1);
-    check('the app is told once that rows arrived, and its own failure there stops nothing', A.arrived - arrivedBefore, 1);
+    A.driver.syncNow();
+    await A.idle();
+    check('the app is told that rows arrived, again after its own failure, which stops nothing, and then no more', A.arrived - arrivedBefore, 2);
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
     Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");
@@ -706,10 +710,14 @@ console.log('--- the app restarted while connected ---');
 {
     const logBefore = masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get();
     A.restart();
+    const arrivedBefore = A.arrived;
     check('a new start reads its connection', A.status().phase, 'idle');
     A.driver.syncNow();
     await A.idle();
     check('…and its first round asks nothing and sends nothing again', [A.status().choice, masterDb.prepare('SELECT COUNT(*) FROM sync_log').pluck().get()], [null, logBefore]);
+    A.driver.syncNow();
+    await A.idle();
+    check('…and the app puts right once what the last run may have left', A.arrived - arrivedBefore, 1);
 }
 
 // ============================================================================

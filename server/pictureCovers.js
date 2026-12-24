@@ -60,8 +60,17 @@ export function boundsOfPoints(points) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
-/** An outline with too many points keeps its form with fewer: a cut end would leave its part half covered. */
-const thinned = (points, max) => (points.length <= max ? points : Array.from({ length: max }, (_, i) => points[Math.floor(i * points.length / max)]));
+/** An outline with too many points keeps its form with fewer, and how far it reaches: without its one low point a triangle covers nothing. */
+function thinned(points, max) {
+    if (points.length <= max) return points;
+    const far = [0, 1].flatMap((axis) => {
+        const along = points.map(p => p[axis]);
+        return [along.indexOf(Math.min(...along)), along.indexOf(Math.max(...along))];
+    });
+    const kept = new Set(far);
+    for (let i = 0; i < max && kept.size < max; i++) kept.add(Math.floor(i * points.length / max));
+    return points.filter((_, i) => kept.has(i));
+}
 
 /** One stored or sent shape in the form above, or null when it covers nothing. */
 export function cleanCover(raw, maxPoints = MAX_COVER_POINTS) {

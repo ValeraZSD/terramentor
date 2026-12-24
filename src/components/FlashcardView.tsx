@@ -482,7 +482,15 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={ids => dropCard(...ids.map(id => flashcards.findIndex(c => c.id === id)).filter(i => i >= 0))}
+                    onDeleted={(ids) => {
+                        // The picture's other cards need not be in this run, but may be in the next one.
+                        for (const id of ids) {
+                            if (dropped.current.has(id) || flashcards.some(c => c.id === id)) continue;
+                            dropped.current.add(id);
+                            onDelete(id);
+                        }
+                        dropCard(...ids.map(id => flashcards.findIndex(c => c.id === id)).filter(i => i >= 0));
+                    }}
                 />
             )}
         </div>

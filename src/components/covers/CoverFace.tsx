@@ -8,7 +8,9 @@ import { creditedPicture, PhotoOpener } from '../TopicPhoto';
 import { Button } from '../ui/Button';
 import { useContentLang } from '../../utils/contentLang';
 import { contentDirection } from '../../utils/direction';
+import { useElementWidth } from '../../hooks/useElementWidth';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { cx } from '../ui/vocabulary';
 import { coverState, type CardCovers } from '../../utils/covers';
@@ -21,6 +23,8 @@ const NO_CREDIT = { author: null, licence: null, licenceUrl: null, sourceUrl: nu
 /** Words beside the picture stand in a column at least this wide, in px. */
 const WORDS_PX = 224;
 const GAP_PX = 24;
+/** In the feed, from this width: the words' column, the gap and a picture still worth looking at. */
+const SIDE_BY_SIDE_REM = 32;
 /** What the words, the button and the gaps take above and below the picture, about. */
 const STACKED_WORDS_PX = 150;
 
@@ -135,8 +139,10 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
     const [lifted, setLifted] = useState<ReadonlySet<number> | 'all'>(new Set());
     const [face, setFace] = useState<HTMLDivElement | null>(null);
     const noteRef = useRef<HTMLDivElement>(null);
+    const width = useElementWidth(useMemo(() => ({ current: face }), [face]));
+    const rem = useRootFontSize();
     // A phone on its side has room for the words or the picture, not for one over the other.
-    const low = useMediaQuery('(max-height: 30rem) and (min-width: 40rem)') && !review && !inList && !failed;
+    const low = useMediaQuery('(max-height: 30rem)') && width >= SIDE_BY_SIDE_REM * rem && !review && !inList && !failed;
     const steady = useSteadyPicture(face, img, noteRef, review && !failed, covers.w && covers.h ? covers.w / covers.h : 4 / 3, `${picture.hash}:${covers.ask}`);
     const beside = steady || low;
     /** Everything under the picture is laid out from the start too, where it moves the picture or the plate. */

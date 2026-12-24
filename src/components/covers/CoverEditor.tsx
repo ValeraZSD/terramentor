@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Loader2, Trash2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -244,7 +244,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const canSave = !busy && parts.length > 0 && (!set || dirty) && !saveError?.stale;
     const onKeyDown = (e: KeyboardEvent) => {
         const typing = (e.target as HTMLElement).matches('input, textarea');
-        if (!typing && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shortcutLetter(e) === 'z') { e.preventDefault(); undo(); }
+        if (!typing && !busy && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shortcutLetter(e) === 'z') { e.preventDefault(); undo(); }
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
             // Never a press of the focused button as well: Ctrl+Enter on Cancel would close.
             e.preventDefault();
@@ -259,6 +259,19 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         if (next) fields.current.get(next.n)?.focus();
     };
 
+    /** Where the cursor was as Save was pressed: nothing can be typed or drawn until the answer comes, which is about what was sent. */
+    const cameFrom = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        const on = document.activeElement;
+        if (busy) {
+            if (!(on instanceof HTMLElement) || !on.closest('[data-while-saving]')) return;
+            cameFrom.current = on;
+            dialogRef.current?.focus();
+        } else {
+            if (cameFrom.current?.isConnected && on === dialogRef.current) cameFrom.current.focus();
+            cameFrom.current = null;
+        }
+    }, [busy]);
     const save = async () => {
         setBusy(true);
         setSaveError(null);
@@ -388,6 +401,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                 <div className={cx('flex min-h-0 flex-1', side ? 'flex-row' : 'flex-col')}>
                                     <CoverStage
                                         key={shown.src}
+                                        still={busy}
                                         {...shown}
                                         shapes={shapes}
                                         chosen={chosen}
@@ -404,7 +418,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                     />
                                     <div className={cx('flex min-h-0 flex-col', side ? 'w-[22rem] shrink-0 border-s border-line' : 'basis-[44%] border-t border-line')}>
                                       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                                        {list}
+                                        <div data-while-saving inert={busy}>{list}</div>
                                         {/* Over the list's end, not in the frame: a line that took its own height moved the picture. */}
                                         {saveError ? (
                                             <div role="alert" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-body text-danger">

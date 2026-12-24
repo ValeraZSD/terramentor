@@ -17,9 +17,17 @@ async function opened(blob: Blob, name: string): Promise<NewPicture> {
     }
 }
 
+/** Is it, by its bytes and not its name, one of the kinds the server keeps (`PICTURE_MIMES`, server/coverCards.js)? */
+async function isKept(blob: Blob): Promise<boolean> {
+    const head = String.fromCharCode(...new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
+    return /^(\x89PNG|\xff\xd8\xff|GIF8|RIFF[^]{4}WEBP)/.test(head);
+}
+
 /** The learner's own file made ready to send; null when it cannot be opened as a picture. */
 export async function openFile(file: File): Promise<NewPicture | null> {
-    const ready = await prepareImage(file);
+    let ready = await prepareImage(file);
+    // Another kind the browser can draw is drawn again as one the server keeps.
+    if (ready && !await isKept(ready.blob)) ready = await prepareImage(file, { always: true });
     return ready && opened(ready.blob, ready.name).catch(() => null);
 }
 
