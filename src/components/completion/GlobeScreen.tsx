@@ -14,7 +14,7 @@ type Globe = typeof import('./globe/FinishedGlobe');
 export interface SummaryAction { label: string; run: () => void; busy: boolean }
 
 /** A globe that is not up by then is not waited for: the plain summary comes instead. */
-export const GLOBE_DEADLINE_MS = 4500;
+export const GLOBE_DEADLINE_MS = 6500;
 
 /**
  * The finished course as a walk over its own globe. This part is small and is in
@@ -56,7 +56,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
         initialFocus: skipRef,
-        onEscape: () => (phase === 'end' || still || kept ? onClose() : skip()),
+        onEscape: () => (phase === 'end' || still || (kept && !showing) ? onClose() : skip()),
     });
 
     const id = data.project.id;
@@ -98,7 +98,12 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
         >
             {phase === 'opening' && (
                 <svg width={48} height={48} viewBox="-24 -24 48 48" fill="none" stroke="currentColor" strokeWidth={4} strokeLinecap="round" strokeLinejoin="round" className="absolute inset-0 m-auto text-success" aria-hidden="true">
-                    <circle r={20} />
+                    {still ? <circle r={20} /> : (
+                        <>
+                            <circle r={20} className="opacity-25" />
+                            <circle r={20} pathLength={100} strokeDasharray="30 70" className="animate-spin" />
+                        </>
+                    )}
                     <path d="M-8 0-2.7 5.2 8-6" />
                 </svg>
             )}

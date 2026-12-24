@@ -77,18 +77,20 @@ export function regionsOf({ regions }: AtlasData, projectId: number): Region[] {
     });
 }
 
-const worked = (job: Job, signal: AbortSignal) => new Promise<Built>((resolve, reject) => {
-    const worker = new Worker(new URL('./globeWorker.ts', import.meta.url), { type: 'module' });
-    const over = (settle: () => void) => { worker.terminate(); settle(); };
-    signal.addEventListener('abort', () => over(() => reject(signal.reason)), { once: true });
-    worker.onerror = () => over(() => reject(new Error('the globe could not be worked out')));
+const worked = (worker: Worker, job: Job, signal: AbortSignal) => new Promise<Built>((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    worker.onerror = () => reject(new Error('the globe could not be worked out'));
     worker.onmessage = ({ data }: MessageEvent<{ built?: Built; error?: string }>) =>
-        over(() => (data.built ? resolve(data.built) : reject(new Error(data.error))));
+        (data.built ? resolve(data.built) : reject(new Error(data.error)));
     worker.postMessage(job);
 });
 
-/** How long the library's map may take; a course that cannot wait for it gets a planet of its own. */
-const MAP_MS = 2200;
+/**
+ * How long the library's map may take; a course that cannot wait for it gets a
+ * planet of its own. Finishing a topic makes the server work the map out again:
+ * 2.5 seconds for a library of 2,250 topics.
+ */
+const MAP_MS = 4000;
 const soon = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
     Promise.race([promise.catch(() => null), new Promise<null>(done => { setTimeout(done, ms, null); })]);
 
@@ -96,11 +98,20 @@ export interface GlobeData extends Built { scene: CompletionScene }
 
 /** Everything the globe needs, or a rejection: then the plain summary is shown. */
 export async function globeData(projectId: number, brief: boolean, signal: AbortSignal): Promise<GlobeData> {
-    const scene = await api.getCompletionScene(projectId);
-    const course = walkOf(scene);
-    if (!course) throw new Error('nothing of this course was finished');
-    const map = course.walk.deck ? null : await soon(api.getAtlas(), MAP_MS);
-    signal.throwIfAborted();
-    const regions = map?.available ? regionsOf(map, projectId) : null;
-    return { scene, ...await worked({ ...course, regions, brief }, signal) };
+    // The three things it waits for start together: the map is not asked for only
+    // after the course has answered, nor the worker's code only after the map.
+    const worker = new Worker(new URL('./globeWorker.ts', import.meta.url), { type: 'module' });
+    try {
+        const asked = api.getCompletionScene(projectId);
+        const mapped = soon(api.getAtlas(), MAP_MS);
+        const scene = await asked;
+        const course = walkOf(scene);
+        if (!course) throw new Error('nothing of this course was finished');
+        const map = course.walk.deck ? null : await mapped;
+        signal.throwIfAborted();
+        const regions = map?.available ? regionsOf(map, projectId) : null;
+        return { scene, ...await worked(worker, { ...course, regions, brief }, signal) };
+    } finally {
+        worker.terminate();
+    }
 }
