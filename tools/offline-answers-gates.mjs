@@ -42,6 +42,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Script } from 'node:vm';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -97,6 +98,8 @@ const bundle = (await esbuild.build({
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
+// Compiled once for every page; each used to read the whole text again.
+const program = new Script(bundle, { filename: 'offline-answers-bundle.js' });
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gone = () => { throw new TypeError('Failed to fetch'); };
@@ -158,7 +161,7 @@ function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
         if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
-    w.eval(bundle);
+    program.runInContext(d.getInternalVMContext());
     const g = w.__gate;
     const h = g.React.createElement;
     const wait = (ms = 120) => g.act(() => new Promise(r => w.setTimeout(r, ms)));
