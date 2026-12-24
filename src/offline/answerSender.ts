@@ -168,7 +168,7 @@ function hearSaved(id: string): void {
     const answer = heardSaved(id);
     if (!answer) return;
     noteSaved(answer);
-    void forgetAnswer(id);
+    void forgetAnswer(id, journal?.(answer));
     tell({ answer, outcome: 'recorded', watched: false });
 }
 
@@ -354,6 +354,10 @@ if (typeof window !== 'undefined') {
     // be looking at this tab: what follows a save follows here, and the card of
     // a refused one must not look saved. A refused one that is on its way from
     // here may get its own word.
-    onSavedElsewhere((answer) => tell({ answer, outcome: 'recorded', watched: false }));
+    onSavedElsewhere((answer) => {
+        // It is off this page already, and that tab may still be writing it down, or fail to.
+        journal?.(answer)?.catch(() => { /* this page knows it all the same */ });
+        tell({ answer, outcome: 'recorded', watched: false });
+    });
     onRefusedElsewhere((answer) => { refusedMeanwhile.set(answer.id, answer); hearMeanwhile(answer.id); });
 }
