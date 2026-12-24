@@ -638,11 +638,13 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                     setEmbReindexing(true);
                                                     try {
                                                         await api.reindexEmbeddings();
+                                                        // Read at once: the count starts over, which is the answer to
+                                                        // the press, and the reads above follow it from here.
+                                                        await loadEmbStatus({ probe: false });
                                                     } catch (e: any) {
                                                         addToast('error', tr("Re-index failed"), e?.message);
                                                     } finally {
                                                         setEmbReindexing(false);
-                                                        setTimeout(() => loadEmbStatus(), 1500);
                                                     }
                                                 }}
                                                 disabled={!embStatus.config.enabled}
