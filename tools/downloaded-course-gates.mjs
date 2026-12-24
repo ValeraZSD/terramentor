@@ -1531,7 +1531,26 @@ const onCard = {
         const look = () => { if ([...document.querySelectorAll('[data-compact]')].find((e) => e.querySelector('[data-row="title"]')?.innerText === name)?.querySelector('[data-downloaded]')) globalThis.everHere = true; };
         new MutationObserver(look).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     },
+    /** A message with this action stays: the pointer is on it. */
+    hold: (label) => {
+        const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label);
+        button?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        return !!button;
+    },
     toasts: () => [...document.querySelectorAll('[role="status"], [role="alert"]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | '),
+    /** Where a message and its action are at this text size, and with other `words` in it. */
+    action: async (label, pct, words) => {
+        const button = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === label), p = button?.closest('[role="status"]').querySelector('p');
+        if (!p) return null;
+        const text = p.firstChild, was = text.data, box = (e) => { const { left, right, top, bottom } = e.getBoundingClientRect(); return { left, right, top, bottom }; };
+        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
+        if (words) text.data = words;
+        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
+        const at = { words: box(p), button: box(button) };
+        text.data = was;
+        document.documentElement.style.fontSize = '';
+        return at;
+    },
 };
 const MENU = '[role="menu"]';
 
@@ -1684,6 +1703,13 @@ scenario('a course is downloaded from its card', async (c) => {
     await menu(three);
     await p.press('Download', MENU);
     c.check('one of its two lessons is here: the card says that, not that the course is', await sees(three, (x) => x.mark === '1 lesson downloaded' && x.row === null, 30_000), await card(three));
+    // A word wider than the card has room for, at the largest text on a phone.
+    const long = { ...three, name: 'Verwaltungsangestelltenschulung' };
+    db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(long.name, three.id);
+    await p.tab.size(390, 844);
+    await go('/projects', long);
+    const title = await p.tab.run((name) => { document.documentElement.style.fontSize = '160%'; const e = [...document.querySelectorAll('[data-compact] [data-row="title"]')].find((x) => x.innerText === name); return [e.scrollWidth, e.clientWidth, e.getClientRects().length]; }, long.name);
+    c.check('a name of one long word goes on under itself, and is not cut at its side', title[0] <= title[1], title);
     const wrong = p.errors();
     c.check('no error in the page', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
@@ -1917,11 +1943,22 @@ const inSettings = {
         };
         return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
     },
+    /** Whether the rows' buttons are beside the names at this text size (null: some are), and how wide the narrowest name may be. */
+    places: async (pct) => {
+        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
+        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
+        const rows = [...document.querySelectorAll('[data-subpage="downloads"] li:has(button)')].map((li) => ({ name: li.querySelector('p').getBoundingClientRect(), button: li.querySelector('button').getBoundingClientRect() }));
+        document.documentElement.style.fontSize = '';
+        const beside = rows.map(({ name, button }) => button.left >= name.right);
+        return { beside: beside.every(Boolean) || (beside.some(Boolean) ? null : false), narrowest: Math.min(...rows.map((r) => r.name.width)), button: Math.round(rows[0].button.width) };
+    },
     page: () => {
         const page = document.querySelector('[data-subpage="downloads"]');
         return !page || page.hidden || page.closest('[hidden]') ? null : {
-            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
+            rows: [...page.querySelectorAll('li')].map((li) => ({ name: li.querySelector('bdi').innerText, says: li.innerText.replace(/\s+/g, ' ').trim(), buttons: [...li.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText.trim()), wide: Math.round(li.querySelector('button')?.getBoundingClientRect().width ?? 0), colour: getComputedStyle(li.querySelector('p:not(:has(bdi))')).color })),
             text: page.innerText.replace(/\s+/g, ' ').trim(),
+            /** The caption of the list, and the line under it. */
+            over: page.querySelector('ul')?.parentElement.querySelector('h2')?.innerText ?? null, under: page.querySelector('ul + p')?.innerText ?? null,
             focus: page.contains(document.activeElement),
         };
     },
@@ -1930,6 +1967,7 @@ const inSettings = {
         const button = document.querySelector('[data-subpage="downloads"] [role="switch"]');
         return button && { on: button.getAttribute('aria-checked') === 'true', says: button.closest('[data-setting-row]').innerText.replace(/\s+/g, ' ').trim() };
     },
+    /** False while its row has no such button: `onRow` waits for it. */
     press: (name, words) => {
         const li = [...document.querySelectorAll('[data-subpage="downloads"] li')].find((e) => e.querySelector('bdi').innerText === name);
         const button = [...li?.querySelectorAll('button') ?? []].find((b) => (b.getAttribute('aria-label') ?? b.innerText).includes(words));
@@ -1938,6 +1976,8 @@ const inSettings = {
         return !!button;
     },
 };
+/** A course is here a moment before its row says so: pressed at once, a slow machine had no Remove there yet. */
+const onRow = (p, d, words) => until(() => p.tab.run(inSettings.press, d.name, words), 15_000);
 
 scenario('the downloads are listed in Settings', async (c) => {
     // Named against the order they are made in.
@@ -1966,10 +2006,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     const settings = async () => { await p.press('Settings'); await until(() => p.tab.run(() => location.pathname === '/settings')); await p.press('Library & about', '[data-settings-root]'); await p.press('Downloads', '[data-settings-root]'); };
     await settings();
     c.check('on their way: each says how far it is, with one button', await sees((x) => /Downloading [0-9]+%/.test(row(x, z)?.says) && same(row(x, z).buttons, [`Stop: ${z.name}`]) && row(x, a)?.says.includes('Waiting its turn')), await page());
-    c.check('…and nothing says that there are none', !(await page()).text.includes('Nothing downloaded yet'), await page());
-    await p.tab.run(inSettings.press, a.name, 'Stop');
+    c.check('…and over them, that nothing is here yet', (await page()).over === 'Nothing downloaded yet', await page());
+    await onRow(p, a, 'Stop');
     c.check('…stopped here: it is off the list, and the focus is still on the page', await sees((x) => x.rows.length === 1 && x.focus), await page());
-    await p.tab.run(inSettings.press, z.name, 'Stop');
+    await onRow(p, z, 'Stop');
     const none = (what = () => true) => sees((x) => x.rows.length === 0 && x.text.includes('Nothing downloaded yet') && what(x));
     c.check('…and the last one too: there are none', await none((x) => x.focus), await page());
     rest.open();
@@ -1996,10 +2036,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
-    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
+    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes(' 0 of 1 lesson written') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
+    c.check('…what is not here is said once, under the list', (await page()).under === 'Lessons that are not written yet need your computer. Pictures and sounds need a connection.', await page());
     c.check('…its Stop had the focus: the button in its place has it now', await pressed() === `Remove: ${z.name}`, await pressed());
-    c.check('…and with one there is no sum', !(await page()).text.includes('1 course'), await page());
-    c.check('…and over it, what a download is good for', (await page()).text.startsWith('Downloaded courses open on this device without a connection.'), await page());
+    c.check('…and over it, how many there are, and what a download is good for', /^1 course downloaded, [0-9.]+ (KB|MB)$/.test((await page()).over) && (await page()).text.startsWith(`${(await page()).over} Downloaded courses open on this device without a connection.`), await page());
 
     // One that fails while it is looked at.
     const fails = later();
@@ -2019,16 +2059,16 @@ scenario('the downloads are listed in Settings', async (c) => {
     await p.tab.run(() => { dispatchEvent(new Event('online')); });
     await until(async () => !(await greyedOut()).length, 20_000);
     g.rule = UP;
-    await p.tab.run(inSettings.press, a.name, 'Try again');
+    await onRow(p, a, 'Try again');
     c.check('…tried again: both are here, by name', await sees((x) => same(x.rows.map((r) => r.name), [a.name, z.name]) && x.rows.every((r) => r.buttons[0].startsWith('Remove')), 30_000), await page());
     const sizes = () => p.tab.run(() => Object.fromEntries(JSON.parse(localStorage.getItem('terramentor.courses')).map((h) => [h.name, h.size])));
     const label = (...n) => { const kb = n.reduce((x, y) => x + y) / 1024; return kb >= 1024 ? `${Math.round(kb / 1024 * 10) / 10} MB` : `${Math.round(kb)} KB`; };
     const large = await sizes(), both = await page();
-    c.check('…each with its size, and all of them with theirs', [a, z].every((d) => large[d.name] > 400_000 && row(both, d).says.includes(label(large[d.name]))) && both.text.includes(`2 courses downloaded, ${label(large[a.name], large[z.name])}`), [large, both]);
-    c.check('nothing of it needs the computer: nothing more is said', !row(await page(), a).says.includes('connection'), row(await page(), a));
+    c.check('…each with its size, and all of them with theirs', [a, z].every((d) => large[d.name] > 400_000 && row(both, d).says.includes(label(large[d.name]))) && both.over === `2 courses downloaded, ${label(large[a.name], large[z.name])}`, [large, both]);
+    c.check('nothing of it needs the computer: nothing more is said', !both.rows.some((r) => r.says.includes('written')) && both.under === null, both);
 
     // It arrives with Settings open and this page of it shut: nothing on the screen shows that.
-    await p.tab.run(inSettings.press, z.name, 'Remove');
+    await onRow(p, z, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     await sees((x) => !row(x, z));
@@ -2049,7 +2089,7 @@ scenario('the downloads are listed in Settings', async (c) => {
 
     // With the computer off, which is when room is needed.
     g.close();
-    await p.tab.run(inSettings.press, z.name, 'Remove');
+    await onRow(p, z, 'Remove');
     c.check('it is asked first', await saysThere(p, 'Remove this download?'), await dialogText(p));
     await p.press('Remove', DIALOG);
     c.check('removed: the other stays, and the focus is still on the page', await sees((x) => same(x.rows.map((r) => r.name), [a.name]) && x.focus), await page());
@@ -2985,8 +3025,9 @@ scenario('the app on the Home Screen has the courses by itself', async (c) => {
     const before = await until(() => p.card(recent));
     c.check('opened from the Home Screen: one is on its way without a press, and its card says so', await until(async () => /^Downloading [0-9]+%$/.test((await p.card(recent))?.by)), await p.card(recent));
     const during = await p.card(recent);
-    c.check('…after its counts, as high as before: nothing under it moves', !before.by && during.counts && during.row === null && during.high === before.high, [before, during]);
-    c.check('…the one a topic was finished in last, before the others', await until(() => p.asked(recent) === 1) && p.asked() === 1 && (await p.card(one)).by === null, [p.asked(recent), p.asked()]);
+    c.check('…after its counts, where it said that it waits: nothing under it moves', before.by === 'Waiting its turn' && during.counts && during.row === null && during.high === before.high && during.line === before.line, [before, during]);
+    c.check('…the one a topic was finished in last, before the others, which wait and say so', await until(() => p.asked(recent) === 1) && p.asked() === 1 && (await p.card(one)).by === 'Waiting its turn', [p.asked(recent), p.asked(), await p.card(one)]);
+    c.check('…but not a finished one, nor one that is being written', (await p.card(made)).by === null && await (async () => { await p.tab.run(onScreen.press, 'Finished'); const it = await until(() => p.card(done)); await p.tab.run(onScreen.press, 'Active'); return !!it && it.by === null; })(), [await p.card(made)]);
     const began = await p.tab.run(() => performance.getEntriesByType('resource').filter((e) => /study-(engine|sqlite)/.test(e.name)).map((e) => Math.round(e.startTime)));
     c.check('…once the first screen has had the connection to itself', began.length > 0 && Math.min(...began) >= 5_000, began);
     rest.open();
@@ -3054,9 +3095,9 @@ scenario('a course that is not to come by itself', async (c) => {
 
     await p.go('/settings#downloads');
     c.check('Settings lists it too, with the way to have it after all; not one that is archived', await p.lists(all, (d) => (d === removed ? ABSENT : HERE)), await p.rows());
-    c.check('the switch is over the list, and on', await until(async () => (await p.automatic())?.on === true) && (await p.automatic()).says === `${AUTOMATIC} Keeps every active course on this device.`, await p.automatic());
-    c.check('…and goes off, and says what that means', await p.flip(false) && (await p.automatic()).says === `${AUTOMATIC} Downloaded courses stay on this device. No others are downloaded automatically.`, await p.automatic());
-    await p.tab.run(inSettings.press, kept.name, 'Remove');
+    c.check('the switch is over the list, and on', await until(async () => (await p.automatic())?.on === true) && (await p.automatic()).says === `${AUTOMATIC} Downloads every active course, except those you stop or remove.`, await p.automatic());
+    c.check('…and goes off, and says what that means', await p.flip(false) && (await p.automatic()).says === `${AUTOMATIC} Downloaded courses stay on this device and are kept up to date. No others are downloaded automatically.`, await p.automatic());
+    await onRow(p, kept, 'Remove');
     c.check('…where one that is removed would not come anyway: nothing is said of it', await saysThere(p, 'Remove this download?') && !(await dialogText(p)).includes(NEVER), await dialogText(p));
     await p.press('Cancel', DIALOG);
     statusOf(late, 'active');
@@ -3065,10 +3106,10 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('off: none comes, and it stays off', same(await p.held(), [stopped, kept].map((d) => d.id).sort((a, b) => a - b)) && p.asked(late) === 0 && (await p.automatic()).on === false, [await p.held(), await p.automatic()]);
     c.check('…and those that are here are kept up to date', await until(async () => (await p.tab.run(inPage.onDisk, 'copies')).some((x) => x.text.includes('Renamed'))));
     c.check('…those that are not are listed, each with the way to have it', await p.lists([...all, late], (d) => (d === removed || d === late ? ABSENT : HERE)), await p.rows());
-    await p.tab.run(inSettings.press, late.name, 'Download');
+    await onRow(p, late, 'Download');
     c.check('…which brings that one, and no other', await p.has(stopped, kept, late) && p.asked(removed) === 0, [await p.held(), p.asked(removed)]);
     c.check('…its button had the focus: the one in its place has it now', await until(async () => await p.focused() === `Remove: ${late.name}`), await p.focused());
-    await p.tab.run(inSettings.press, late.name, 'Remove');
+    await onRow(p, late, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     c.check('…removed again: its row says so, and has the focus still', await p.lists([...all, late], (d) => (d === removed || d === late ? ABSENT : HERE)) && await until(async () => await p.focused() === `Download: ${late.name}`), [await p.rows(), await p.focused()]);
@@ -3080,18 +3121,41 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('…they begin at once', !!now, await p.page());
     const next = now === late ? removed : late;
     c.check('…one after another, and the other is seen to wait', await p.lists([...all, late], (d) => (d === now ? COMING : d === next ? WAITS : HERE)), await p.rows());
-    await p.tab.run(inSettings.press, now.name, 'Stop');
+    await onRow(p, now, 'Stop');
+    const said = await until(() => p.tab.run(onCard.hold, 'Undo'));
     c.check('stopped there: the next one goes on, and that one stays in its place, to be had after all', await p.lists([...all, late], (d) => (d === next ? COMING : d === now ? ABSENT : HERE)), await p.rows());
-    c.check('…it says that it will not come by itself, and the focus is on the button in its place', await until(async () => (await p.toasts()).includes(stoppedSay(now))) && await p.focused() === `Download: ${now.name}`, [await p.toasts(), await p.focused()]);
+    c.check('…it says that it will not come by itself, and the focus is on the button in its place', said && (await p.toasts()).includes(stoppedSay(now)) && await p.focused() === `Download: ${now.name}`, [await p.toasts(), await p.focused()]);
     const leftOut = () => p.tab.run(() => JSON.parse(localStorage.getItem('terramentor.keepAll')).not?.length ?? 0);
     c.check('…and that one is left out from now on', await leftOut() === 1, await leftOut());
-    c.check('off meanwhile: the one on its way is stopped', await p.flip(false) && await p.lists([...all, late], (d) => (d === now || d === next ? ABSENT : HERE)), await p.rows());
+    const wide = (await p.page()).rows.map((r) => r.wide);
+    c.check('Stop, Remove and Download are equally wide', new Set(wide).size === 1 && wide[0] > 0, wide);
+    // Beside the names on a phone, or ten courses are three screens; and never at the cost of a name's long word.
+    const places = {};
+    for (const [width, scale] of [[360, 100], [375, 100], [390, 100], [402, 100], [430, 100], [390, 160]]) {
+        await p.tab.size(width, 844);
+        places[`${width} ${scale}%`] = await p.tab.run(inSettings.places, scale);
+    }
+    c.check('on a phone the buttons are beside the names, and at a larger text size under them', places['390 100%'].beside === true && places['390 160%'].beside === false, places);
+    c.check('…all of them alike, and a name beside one has 10.75rem at least', Object.values(places).every((x) => x.beside === false || (x.beside === true && x.narrowest >= 10.7 * 16)), places);
+    // The message is still there, with its Undo.
+    const undo = async (scale, words) => p.tab.run(onCard.action, 'Undo', scale, words);
+    const plain = await undo(100), large = await undo(160), short = await undo(100, 'Gone.');
+    c.check('the message has its Undo beside it, a short one too', [plain, short].every((x) => x && x.button.left >= x.words.right && x.button.top < x.words.bottom), [plain, short]);
+    c.check('…and under it at a larger text size, not one letter a line', !!large && large.button.top >= large.words.bottom && large.words.right - large.words.left >= 7 * 16 * 1.6 * 0.9, large);
+    await p.tab.run(() => { const undo = [...document.querySelectorAll('[role="status"] button')].find((b) => b.innerText.trim() === 'Undo'); undo?.focus(); undo?.click(); });
+    c.check('…Undo in that message takes it back: it waits for its turn', await p.lists([...all, late], (d) => (d === next ? COMING : d === now ? WAITS : HERE)) && await leftOut() === 0, [await p.rows(), await leftOut()]);
+    c.check('…and the focus is on its row again, not at the start of the page', await p.focused() === `Stop: ${now.name}`, await p.focused());
+    c.check('off meanwhile: the one on its way is stopped, and the one taken back is not one asked for', await p.flip(false) && await p.lists([...all, late], (d) => (d === now || d === next ? ABSENT : HERE)), await p.rows());
     rest.open();
     await sleep(IN_VAIN_MS);
     c.check('…and none follows it', (await p.held()).length === 2, await p.held());
+    await onRow(p, kept, 'Remove');
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    await p.has(stopped);
     p.g.rule = UP;
     await p.flip(true);
-    c.check('on: every course being studied is here, those stopped or removed too', await p.has(...all, late), await p.held());
+    c.check('on: every course being studied is here, the one that was removed too', await p.has(...all, late), await p.held());
     p.noErrors();
 }, 'alone');
 
@@ -3119,11 +3183,9 @@ scenario('two windows of the app on the Home Screen', async (c) => {
     await q.flip(true);
     const it = await until(() => q.underway(one, two)), other = it === one ? two : one;
     await p.go('/projects');
-    await until(() => p.card(it));
+    c.check('this one shows each as one that waits', await until(async () => (await p.card(it))?.by === 'Waiting its turn' && (await p.card(other)).by === 'Waiting its turn'), [await p.card(it), await p.card(other)]);
     await p.tab.run(onCard.menu, it.name);
-    await p.press('Download', MENU);
-    await until(async () => (await p.card(it)).row?.includes('Stop'));
-    await p.tab.run(onCard.press, it.name, 'Stop');
+    await p.press('Stop download', MENU);
     c.check('stopped here: the other window goes on with the next', await until(async () => await q.underway(one, two) === other), await q.page());
     c.check('…and shows that the one that was stopped does not wait', await q.lists([one, two], (d) => (d === it ? ABSENT : COMING)), await q.rows());
     rest.open();
@@ -3151,9 +3213,9 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.go('/settings#downloads', true);
     c.check('it saves data: none is asked for, and the switch says why', p.asked() === 0 && (await p.automatic())?.says === `${AUTOMATIC} Paused while Data Saver is on.` && (await p.automatic()).on, [p.asked(), await p.automatic()]);
     c.check('…each course is listed, with the way to have it all the same', await p.lists([one, two], () => ABSENT), await p.rows());
-    await p.tab.run(inSettings.press, two.name, 'Download');
+    await onRow(p, two, 'Download');
     c.check('…which brings that one alone', await p.has(two) && p.asked(one) === 0, [await p.held(), p.asked(one)]);
-    await p.tab.run(inSettings.press, two.name, 'Remove');
+    await onRow(p, two, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     await p.has();
@@ -3168,7 +3230,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('copies only a newer build can read: one is asked for, and no more', p.asked() === 1 && (await p.held()).length === 0, p.asked());
     c.check('…and no card says a word: nobody asked for it', await wordless(), [await p.card(one), await p.card(two)]);
     await p.go('/settings#downloads');
-    c.check('…but Settings says what to do about it', await until(async () => (await p.page())?.text.startsWith(`${AUTOMATIC} Keeps every active course on this device. Downloads need the latest version of the app. Reload to get it. Reload`)), await p.page());
+    c.check('…but Settings says what to do about it', await until(async () => (await p.page())?.text.startsWith(`${AUTOMATIC} Downloads need the latest version of the app. Reload to get it. Reload`)), await p.page());
     c.check('…once: the courses under it have no button that would fail', await p.lists([one, two], () => ['Not downloaded']), await p.rows());
 
     p.g.rule = UP;
@@ -3181,7 +3243,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.go('/settings#downloads', true);
     c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
     const page = await p.page();
-    c.check('…and Settings says what to do about it, once', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
+    c.check('…and Settings says what to do about it, once', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && (await p.automatic()).says === AUTOMATIC && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
     c.check('…nor on the same day', p.asked() === 1, p.asked());
@@ -3216,14 +3278,14 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.go('/settings#downloads', true);
     c.check('no room for a third: one of those here can go', (await p.page()).text.includes(FULL_OF_THESE) && p.asked(three) === 1, [p.asked(three), await p.page()]);
     await p.set('full', false);
-    await p.tab.run(inSettings.press, two.name, 'Remove');
+    await onRow(p, two, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     c.check('one is removed to make room: the third comes at once', await p.has(one, three), await p.held());
     p.g.close();
     await p.go('/settings#downloads');
     c.check('started without the computer, the app lists the one that is not here all the same', await p.lists([one, two, three], (d) => (d === two ? ABSENT : HERE)) && same(await greyed(), [`Download: ${two.name}`]), [await p.rows(), await greyed()]);
-    await p.tab.run(inSettings.press, one.name, 'Remove');
+    await onRow(p, one, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     const oneHere = () => p.lists([one, two, three], (d) => (d === three ? HERE : ABSENT));
