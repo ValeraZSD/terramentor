@@ -520,8 +520,14 @@ section('5. the same answers, then every read again');
         check(`a check that ${what} is the computer's to judge`, said === null, said?.text.slice(0, 300));
     }
     check('...and nothing of it is counted here', await stateOf() === before, `${before.slice(0, 300)}\n            ${(await stateOf()).slice(0, 300)}`);
+    // Nor may the questions this copy has say another outcome than the whole: a failed check would read as passed, or the other way round.
+    for (const [what, right, known] of [['failed on the questions this copy has not', 4, (i) => i < 4], ['passed by them', 7, (i) => i > 3]]) {
+        const a = as(MIN), sat = checkOf(topic, right, 8);
+        const said = await phone.ask('POST', `/api/projects/${studied.id}/mastery/mastery-check`, { ...sat, asked: sat.asked.map((q, i) => (known(i) ? q : { ...q, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` })), attemptId: a.id }, a.headers, { recorded: true });
+        check(`one the computer has, ${what}, does not count here`, said === null && await stateOf() === before, said?.text.slice(0, 300));
+    }
     // The computer has this one, and the copy was made before it: the phone may not show the topic as if it had not been done.
-    const had = as(MIN), taken = { ...whole, asked: whole.asked.map((a, i) => (i < 6 ? a : { ...a, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` })), attemptId: had.id };
+    const had = as(MIN), right = checkOf(topic, 8, 8), taken = { ...right, asked: right.asked.map((a, i) => (i < 6 ? a : { ...a, index: 90 + i, uuid: randomUUID(), stem: `Written since ${i}` })), attemptId: had.id };
     const [there, here] = [await onServer('POST', `/api/projects/${studied.id}/mastery/mastery-check`, taken, had.headers), await phone.ask('POST', `/api/projects/${studied.id}/mastery/mastery-check`, taken, had.headers, { recorded: true })];
     check('one the computer has already counts here, with the questions of it this copy has', there.status === 200 && JSON.stringify({ ...here?.body, evidence_id: 0 }) === JSON.stringify({ ...there.body, evidence_id: 0 }) && await stateOf() !== before, `${there.text.slice(0, 200)}\n            ${here?.text.slice(0, 200)}`);
 }
