@@ -1837,6 +1837,8 @@ for (const off of [false, true]) scenario(`a mastery check the computer took aft
     const held = checksOf(mine.topic);
     given++; heldOnce += held.evidence === 1 && held.attempts === 1;
     c.check('the computer has it, and the topic completed', held.evidence === 1 && held.attempts === 1 && held.status === 'completed', held);
+    // Killed before the phone has noted that it was sent, it would rightly come back with the check still to send.
+    if (!off && !await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time'), 15_000)) throw new Error('the phone still holds what the computer has');
     p.g.close();
     // Within the same page the engine goes on that left this check to the computer.
     if (off) {
