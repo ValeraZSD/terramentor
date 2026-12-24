@@ -597,8 +597,7 @@ const text = {
         !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text)));
     check('…a shorter run is news', keysOf({ span: { ...everyDay, longestStreak: 12 } }).includes('streak'));
     const labelOf = (key, patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, { ...text, duration: () => '3 hr' }).find(s => s.key === key)?.label;
-    const now = new Date().getFullYear();
-    eq('two dates carry their year unless both are of this one', [[now, now], [now - 1, now], [now - 1, now - 1]].map(([a, b]) => summary.withYears(`${a}-02-01`, `${b}-03-01`)).join(), 'false,true,true');
+    eq('two dates carry their year unless both are of this one', [[2026, 2026], [2025, 2026], [2025, 2025]].map(([a, b]) => summary.withYears(`${a}-02-01`, `${b}-03-01`, 2026)).join(), 'false,true,true');
     eq('the run is the longest there was, not one still going', labelOf('streak', { span: { ...everyDay, longestStreak: 12 } }), 'most days in a row');
     eq('time the clock saw only a part of is "timed since", not "studied since"', labelOf('time', { time: { totalMs: 9e6, partial: true, since: '2026-06-03' } }), 'timed since 2026-06-03');
     const provenOf = (proven) => keysOf({ work: { ...rich.work, topics: { total: 5, completed: 5, skipped: 0 } }, mastery: { ...rich.mastery, proven } }).includes('proven');
@@ -842,6 +841,15 @@ section('the film of any course');
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
         if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
+    }
+
+    const old = JSON.parse(JSON.stringify(course(3)).replaceAll('"2026-', '"2001-'));
+    const tale = globe.taleOf(projectCompletion(mkProject('of an earlier year')), old, globe.buildGlobe({ ...globe.walkOf(old), regions: null, brief: false }), said);
+    check('a course of an earlier year has the year at both ends of its ring', /2001/.test(tale.from) && /2001/.test(tale.to), `${tale.from} to ${tale.to}`);
+    {
+        const { plan } = globe.buildGlobe({ ...globe.walkOf(course(10)), regions: null, brief: false });
+        const early = globe.leftUnread(plan, plan.start + 1, false);
+        eq('a film left before its line could be read says it again, whatever jumps later', [early, globe.leftUnread(plan, plan.secs, early), globe.leftUnread(plan, plan.secs, false)].join(), 'true,true,false');
     }
 
     const counted = (scene) => {

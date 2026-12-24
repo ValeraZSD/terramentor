@@ -19,7 +19,7 @@ import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
 import type { GlobeData } from './data';
-import { atRest, captionAt, countShown, explains, filmOf, hintRead, hintShown, SKIPPING, type Film } from './film';
+import { atRest, captionAt, countShown, explains, filmOf, hintShown, leftUnread, SKIPPING, type Film } from './film';
 import { paintGlobe, type Painter } from './paint';
 import { scenePalette, type ScenePalette } from './palette';
 import { poster } from './poster';
@@ -302,7 +302,7 @@ export default function FinishedGlobe({
                 seen++;
                 spent += ms;
                 if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) {
-                    setUnread(!hintRead(plan, c.t));
+                    setUnread(before => leftUnread(plan, c.t, before));
                     c.t = Math.max(c.t, plan.secs);
                 }
             }
@@ -324,7 +324,7 @@ export default function FinishedGlobe({
         const c = clock.current;
         if (!skipped || c.skip >= 0 || c.t >= plan.secs) return;
         c.skip = 0;
-        setUnread(!hintRead(plan, c.t));
+        setUnread(before => leftUnread(plan, c.t, before));
     }, [skipped, plan]);
 
     const wide = stage?.wide ?? false;
