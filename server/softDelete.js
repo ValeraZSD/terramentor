@@ -97,18 +97,27 @@ const argsFor = (where, id) => Array((where.match(/\?/g) || []).length).fill(id)
  * delete (listed in Recently deleted) or BY_APP. Returns the number of rows
  * marked, 0 when the row is missing or already deleted. `at` is one time for
  * several rows that go together.
+ *
+ * The other cards of a picture lose the part the learner deleted from their
+ * drawing. With `at` the caller deletes several and writes the drawing itself.
  */
 export function softDelete(table, id, { by = null, at = null } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
     return db.transaction(() => {
         const row = rowOf(table, id);
         if (!row || row.deleted_at) return 0;
+        const alone = !by && !at;
         at ??= deleteTime(row.cover_set);
         let marked = prep(`UPDATE ${table} SET deleted_at = ?, deleted_by = ? WHERE id = ?`).run(at, by, id).changes;
         const mark = markOf(table, row);
         for (const [t, where] of TAKES[table]) {
             marked += prep(`UPDATE ${t} SET deleted_at = ?, deleted_by = ? WHERE deleted_at IS NULL AND ${where}`)
                 .run(at, mark, ...argsFor(where, id)).changes;
+        }
+        if (alone && table === 'flashcards' && row.cover_set) settleCoverSet(row.cover_set, projectIdOf(table, row));
+        else if (alone && table === 'nodes') {
+            // A course update can put the cards of one picture in several topics.
+            for (const set of prep('SELECT DISTINCT cover_set FROM flashcards /* with deleted */ WHERE deleted_by = ? AND cover_set IS NOT NULL').pluck().all(mark)) settleCoverSet(set, row.project_id);
         }
         return marked;
     })();

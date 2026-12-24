@@ -8,7 +8,7 @@ import { scheduleNodeSync } from '../nodeEmbeddings.js';
 import { healDocuments } from '../embeddings.js';
 import { resumeRestoredRecovery } from '../pdfRecovery.js';
 import { sweepChatPhotos } from '../chatPhotos.js';
-import { rejoinCoverSet } from '../coverCards.js';
+import { rejoinCoverSet, rejoinCoverSetsUnder } from '../coverCards.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('deleted');
@@ -40,6 +40,7 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
         out = db.transaction(() => {
             const back = restore(t.table, t.id);
             if (t.table === 'flashcards' && !back.refused) rejoinCoverSet(back.ids);
+            if (t.table === 'nodes' && !back.refused) rejoinCoverSetsUnder(t.id);
             return back;
         })();
     } catch (err) { return sendError(res, err); }

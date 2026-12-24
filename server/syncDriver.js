@@ -235,6 +235,9 @@ export function createSyncDriver(deps) {
         return round(master);
     }
 
+    /** From the start: the app may have closed between the last rows and what follows them. */
+    let owesAfterRows = true;
+
     async function round(master) {
         let mark = null;
         try { mark = (await master.news(deviceId(db)))?.mark ?? null; } catch (err) {
@@ -249,10 +252,10 @@ export function createSyncDriver(deps) {
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
         // A replace changes this library also when the account's is empty.
-        if (rows.applied > 0 || rows.swapped) {
-            s.changes++;
-            // What rows that came one by one leave to put right here. Never what fails a round.
-            try { afterRows(); } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
+        if (rows.applied > 0 || rows.swapped) { s.changes++; owesAfterRows = true; }
+        // What rows that came one by one leave to put right here. Never what fails a round.
+        if (owesAfterRows) {
+            try { afterRows(); owesAfterRows = false; } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
         }
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });

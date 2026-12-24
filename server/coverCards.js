@@ -325,6 +325,16 @@ export function rejoinCoverSet(cardIds) {
     })();
 }
 
+/** The same for a topic that came back with everything under it. */
+export function rejoinCoverSetsUnder(nodeId) {
+    const back = new Map();
+    for (const c of stmt(`WITH RECURSIVE sub(id) AS (SELECT id FROM live_nodes WHERE id = ? UNION ALL SELECT n.id FROM live_nodes n JOIN sub ON n.parent_id = sub.id)
+        SELECT f.id, f.cover_set FROM live_flashcards f JOIN sub ON sub.id = f.node_id WHERE f.cover_set IS NOT NULL ORDER BY f.id`).all(nodeId)) {
+        back.set(c.cover_set, [...(back.get(c.cover_set) ?? []), c.id]);
+    }
+    for (const ids of back.values()) rejoinCoverSet(ids);
+}
+
 /** Delete every card of the picture: one entry in Recently deleted. */
 export function deleteCoverSet(cardId) {
     const found = readCoverSet(cardId);
