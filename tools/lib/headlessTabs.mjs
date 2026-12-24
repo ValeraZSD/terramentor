@@ -92,8 +92,10 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
         /** Give the page a window of this size, in CSS pixels. */
         const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
         const close = () => send('Target.closeTarget', { targetId }).catch(() => { });
+        /** Run `fn` in every page of this tab from now on, before the page's own scripts. */
+        const first = (fn) => send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn})()` }, sessionId);
         await go(url);
-        return { run, go, close, size, errors };
+        return { run, go, close, size, first, errors };
     }
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */
