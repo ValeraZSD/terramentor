@@ -255,8 +255,8 @@ console.log('--- sending what was kept, by this build or the one before ---');
         `sent ${p.sent(CONSUME).map(r => r.body?.attemptId).join(',')}; left ${left.map(a => a.id).join(',')}`);
     check('...and no toast yet: it is tried again later', p.toasts().length === 0, p.toasts().join(' | '));
     // Said in few letters, as in some languages: how long it stays does not go by its length.
-    const STUCK = "Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.";
-    p.g.i18n.addResource('en', 'translation', STUCK, "Kept on this device for now. Can't be saved yet.");
+    const STUCK = "Your computer can't save your answers right now. They're saved on this device and sent when the app is open and your computer can save them.";
+    p.g.i18n.addResource('en', 'translation', STUCK, "Held here for now. Can't be saved yet.");
     const timers = [], realTimeout = p.w.setTimeout.bind(p.w);
     p.w.setTimeout = (fn, ms, ...rest) => { timers.push(ms); return realTimeout(fn, ms, ...rest); };
     for (let i = 0; i < 7; i++) await p.comeBack(60);
@@ -264,7 +264,7 @@ console.log('--- sending what was kept, by this build or the one before ---');
     const tries = p.sent(CONSUME).filter(r => r.body?.attemptId === 'stuck1').length;
     check('...and is never given up: eight failed sends later it is still kept', tries >= 8 && p.kept().length === 1,
         `${tries} tries, ${p.kept().length} left`);
-    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /kept on this device for now.*can't be saved yet/i.test(p.toasts()[0]), p.toasts().join(' | '));
+    check('...by then one toast has said that some answers cannot be saved now, and are kept', p.toasts().length === 1 && /held here for now.*can't be saved yet/i.test(p.toasts()[0]), p.toasts().join(' | '));
     check('...and stays as long as an error does, eight seconds', timers.includes(8_000), [...new Set(timers)].join(', '));
     p.net.routes[CONSUME] = () => json({ ok: true, stats: STATS });
     await p.comeBack(100);

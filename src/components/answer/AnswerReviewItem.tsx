@@ -89,7 +89,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                     <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Not marked")}
                                         <span className="font-normal text-slate-600 dark:text-slate-300"> · {unmarked === 'computer'
-                                            ? t("This answer can only be marked on your computer, so it is left out of the score.")
+                                            ? t("This answer could not be marked without your computer, so it is left out of the score.")
                                             : t("The AI model could not be reached, so this answer is left out of the score.")}</span>
                                     </p>
                                 )}

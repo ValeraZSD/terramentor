@@ -886,6 +886,9 @@ if (M.reach) {
     const submit = buttons(m.host, 'Submit mastery check')[0];
     check('computer known gone: Submit is greyed out, the reason beside it', !!submit?.disabled && UNCHECKED.test(m.host.textContent),
         `disabled=${submit?.disabled}; ${m.host.textContent.slice(0, 300)}`);
+    // The answers live in this dialog alone: closing it loses them.
+    check('...with what keeps the answers', /Keep this check open, or your answers are lost\./.test(m.host.textContent) && !/answers are still here/.test(m.host.textContent), m.host.textContent.slice(-300));
+    check('...and room for a second line of its label', /(^|\s)min-h-10(\s|$)/.test(submit?.className ?? '') && !/(^|\s)h-10(\s|$)/.test(submit?.className ?? ''), submit?.className);
     await act(async () => { submit?.click(); });
     // The outage drops the route that counts saves, so read every request
     // sent since it began (reset('chrome') started a fresh log).
@@ -895,7 +898,7 @@ if (M.reach) {
 // A finished check, every answer marked, and the save of it: `route(init, n)`
 // is what the server does with the n-th one it gets. The open answer is marked
 // right the first time and wrong ever after, so a second marking would show.
-const KEPT = /kept on this device/i;
+const KEPT = /saved on this device/i;
 const NOT_SAVED = /were not saved|weren'?t saved/;
 async function sitting(id, route) {
     fresh();
@@ -949,7 +952,7 @@ const passed = () => json({ passed: true, pass_threshold: 0.8, completed: true }
         [...c.m.host.querySelectorAll('button')].map(b => `${b.textContent.trim() || b.getAttribute('aria-label')}${b.disabled ? '(off)' : ''}`).join(' | '));
     check('...and no way past the topic beside it', !buttons(c.m.host, 'Skip topic').length && !buttons(c.m.host, 'Mark done without the check').length);
     await c.goAway();
-    check('...the computer goes: it says when it is sent', /sent once your computer is on/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    check('...the computer goes: it says when it is sent', /sent when the app is open and your computer is on/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
     there = true;
     await c.comeBack();
     check('...it comes back: the check is sent and its result shown, nothing pressed', /Mastery check passed/.test(c.text()) && !KEPT.test(c.text()), c.text().slice(0, 300));
@@ -1007,7 +1010,7 @@ for (const [how, broken] of [
     // switched on.
     let locked = true;
     const c = await sitting('a00', () => (locked ? json({ error: 'database is locked' }, 500) : passed()));
-    check('a save that failed on the computer is kept too', KEPT.test(c.text()) && /once your computer can save it/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    check('a save that failed on the computer is kept too', KEPT.test(c.text()) && /when the app is open and your computer can save it/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
     locked = false;
     await c.comeBack();
     check('...and sent when it can, the same sitting', /Mastery check passed/.test(c.text()) && c.same(), `${c.said()} :: ${c.text().slice(0, 200)}`);

@@ -125,7 +125,7 @@ if (argv[0] === '--client') {
         'studyClock': `export const useStudyClock = (target) => { globalThis.__clock = target ?? null; };`,
         'api': `${CHECK_SENDER}
             export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
-            let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
+            let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq); export const EVIDENCE_CHANGED = 'evidence';`,
     };
     const stubPlugin = {
         name: 'stubs',

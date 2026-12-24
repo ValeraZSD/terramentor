@@ -101,6 +101,8 @@ function page({ routes = {} } = {}) {
             return res;
         }
         if (path === '/api/build') return json({ buildId: 'gate', answerTimes: 2 });
+        // The course list is asked for again when the computer answers after being gone.
+        if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
     w.eval(bundle);
@@ -436,7 +438,7 @@ async function sitting({ minQuestions, helpOn }) {
     await p.click(p.buttons(body, 'Submit mastery check')[0]);
     await p.wait(400);
     const waiting = body.querySelector('[data-explain-unanswered]');
-    check('fixture: the check got no reply, and waits', p.sent(CHECK).length > 0 && !!waiting && /kept on this device/i.test(body.textContent), `${p.sent(CHECK).length} calls :: ${body.textContent.slice(-300)}`);
+    check('fixture: the check got no reply, and waits', p.sent(CHECK).length > 0 && !!waiting && /saved on this device/i.test(body.textContent), `${p.sent(CHECK).length} calls :: ${body.textContent.slice(-300)}`);
     check('...while it waits, Explain is not told the answer will not count', !!waiting && !waiting.hasAttribute('data-explain-uncounted'), waiting?.outerHTML.slice(0, 200));
     await p.pressExplainIn(body);
     there = true;
