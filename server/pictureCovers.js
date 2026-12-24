@@ -64,8 +64,10 @@ export function boundsOfPoints(points) {
 function thinned(points, max) {
     if (points.length <= max) return points;
     const far = [0, 1].flatMap((axis) => {
-        const along = points.map(p => p[axis]);
-        return [along.indexOf(Math.min(...along)), along.indexOf(Math.max(...along))];
+        // Counted, not spread: a file can hold more points than a call takes arguments.
+        let low = 0, high = 0;
+        points.forEach((p, i) => { if (p[axis] < points[low][axis]) low = i; if (p[axis] > points[high][axis]) high = i; });
+        return [low, high];
     });
     const kept = new Set(far);
     for (let i = 0; i < max && kept.size < max; i++) kept.add(Math.floor(i * points.length / max));

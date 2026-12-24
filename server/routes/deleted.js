@@ -9,6 +9,7 @@ import { healDocuments } from '../embeddings.js';
 import { resumeRestoredRecovery } from '../pdfRecovery.js';
 import { sweepChatPhotos } from '../chatPhotos.js';
 import { rejoinCoverSet, rejoinCoverSetsUnder } from '../coverCards.js';
+import { MAX_COVERS } from '../pictureCovers.js';
 import { routeTable } from './routeTable.js';
 
 const app = routeTable('deleted');
@@ -44,6 +45,7 @@ app.post('/api/deleted/:table/:id/restore', (req, res) => {
             return back;
         })();
     } catch (err) { return sendError(res, err); }
+    if (out.refused === 'picture_full') return res.status(409).json(keyed('A picture can have at most {{max}} covered parts.', { max: MAX_COVERS }));
     if (out.refused === 'parent_deleted') {
         return res.status(409).json({ ...keyed('What it was in is deleted too. Restore that first.'), code: 'parent_deleted' });
     }

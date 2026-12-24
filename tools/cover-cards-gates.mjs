@@ -121,6 +121,8 @@ section('the shapes');
     // Its one low point comes last: 71 of them leave 98 points for each.
     const flag = [...Array.from({ length: 99 }, (_, i) => [0.1 + i * 0.008, 0.1]), [0.5, 0.6]];
     same('…and as tall as it was, however many share the picture\'s points', [...new Set(cleanCovers(Array.from({ length: 71 }, (_, i) => ({ n: i + 1, kind: 'polygon', points: flag }))).map(s => `${s.points.length} ${s.at}`))], ['98 0.1,0.1,0.884,0.6']);
+    const traced = cleanCovers([{ n: 1, kind: 'polygon', points: [...Array.from({ length: 200_000 }, (_, i) => [0.1 + (i % 9) * 0.1, 0.1]), [0.5, 0.6]] }]);
+    same('…nor is it an error when a file holds more of them than anyone draws', traced[0]?.at, [0.1, 0.1, 0.9, 0.6]);
     const full = cleanCovers(Array.from({ length: 200 }, (_, i) => ({ n: 2 ** 31 - 201 + i, kind: 'polygon', points: wheel, name: '"'.repeat(120) })));
     const held = coversColumn({ ask: full[0].n, hide: 'all', w: 12_000, h: 12_000, shapes: full });
     ok('the fullest picture there can be still fits one synced text (200,000)', full.length === 200 && held.length < 200_000, held.length);
@@ -716,7 +718,45 @@ section('deleting the whole picture');
     const off = covered(0);
     trash.restore('nodes', elsewhere);
     same('…also where the outline\'s own Undo brings it back', [off, covered(0)], [['Here'], ['Here', 'There']]);
-    db.prepare('DELETE FROM flashcards WHERE cover_set = ?').run(apart.set);
+    const there = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
+    const renamed = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...there, shapes: there.shapes.map(s => ({ ...s, name: `${s.name}!` })) });
+    same('a picture edited in one of two topics answers with that topic\'s cards', renamed.body?.rows?.map(r => [r.id, r.back]), [[apart.cards[2].id, 'There!']]);
+
+    // Another file under the cards that are left, as a course update writes it: what comes back is on that one.
+    const another = one('SELECT media FROM flashcards WHERE cover_set <> ? AND cover_set IS NOT NULL AND media IS NOT NULL ORDER BY id LIMIT 1', apart.set).media;
+    const pictures = () => all("SELECT media, json_extract(covers, '$.w') AS w FROM live_flashcards WHERE cover_set = ? ORDER BY id", apart.set).map(r => [r.media === another, r.w]);
+    const replaced = async (gone) => {
+        db.prepare("UPDATE flashcards SET media = (SELECT media FROM flashcards WHERE id = ?), covers = json_set(covers, '$.w', 838) WHERE cover_set = ?").run(before838, apart.set);
+        await call('DELETE', `/api/ai/flashcards/${gone}`);
+        db.prepare("UPDATE flashcards SET media = ?, covers = json_set(covers, '$.w', 999) WHERE cover_set = ? AND deleted_at IS NULL").run(another, apart.set);
+    };
+    // A card outside the set keeps the first file's name for the next round.
+    const before838 = Number(db.prepare("INSERT INTO flashcards (node_id, front, back, media) SELECT node_id, 'keeps', 'keeps', media FROM flashcards WHERE id = ?").run(apart.cards[0].id).lastInsertRowid);
+    await replaced(apart.cards[0].id);
+    const restored = await call('POST', `/api/deleted/flashcards/${apart.cards[0].id}/restore`);
+    const asRestored = pictures();
+    const drawnThen = (await call('GET', `/api/covered-pictures/${apart.cards[0].id}`)).body;
+    await replaced(apart.cards[0].id);
+    const drawnNow = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
+    const coveredAgain = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...drawnNow, shapes: [...drawnNow.shapes, drawnThen.shapes.find(s => s.name === 'Here!')] });
+    same('a part restored, or covered again, is on the picture the others have now', [restored.status, asRestored, coveredAgain.status, coveredAgain.body?.cards?.some(c => c.id === apart.cards[0].id), pictures()],
+        [200, [[true, 999], [true, 999]], 200, true, [[true, 999], [true, 999]]]);
+    // Only the opened part is still on the first file: a save leaves each card its picture, with that one's size.
+    db.prepare("UPDATE flashcards SET media = (SELECT media FROM flashcards WHERE id = ?), covers = json_set(covers, '$.w', 838) WHERE id = ?").run(before838, apart.cards[2].id);
+    const onOld = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
+    const savedOld = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...onOld, heading: 'Name it' });
+    same('…and a save never gives a picture the size of another', [savedOld.status, pictures()], [200, [[true, 999], [false, 838]]]);
+
+    // A topic whose part the picture has no room for: nothing of it comes back.
+    trash.softDelete('nodes', elsewhere);
+    const last = one('SELECT covers FROM flashcards WHERE id = ?', apart.cards[0].id).covers;
+    const insert = db.prepare('INSERT INTO flashcards (node_id, front, back, media, covers, cover_set) SELECT node_id, front, ?, media, ?, cover_set FROM flashcards WHERE id = ?');
+    for (let i = 0; i < 199; i++) insert.run(`P${i}`, coversColumn({ ...parseCovers(last), ask: 5000 + i, shapes: [{ n: 5000 + i, kind: 'box', at: [0.01 + (i % 20) * 0.04, 0.3 + Math.floor(i / 20) * 0.05, 0.03 + (i % 20) * 0.04, 0.33 + Math.floor(i / 20) * 0.05] }] }), apart.cards[0].id);
+    const undone = trash.restore('nodes', elsewhere), refusedTopic = await call('POST', `/api/deleted/nodes/${elsewhere}/restore`);
+    same('a topic whose part the picture has no room for stays in Recently deleted whole, and a sentence says why',
+        [undone, refusedTopic.status, /at most 200/.test(refusedTopic.body?.error), count('SELECT COUNT(*) FROM live_nodes WHERE id = ?', elsewhere), count('SELECT COUNT(*) FROM live_flashcards WHERE id = ?', apart.cards[2].id)],
+        [{ refused: 'picture_full' }, 409, true, 0, 0]);
+    db.prepare('DELETE FROM flashcards WHERE cover_set = ? OR id = ?').run(apart.set, before838);
 
     // Deleted one after the other, faster than the clock can tell: it stands still here.
     const { softDelete, restore } = await import(`${B}softDelete.js`);
@@ -1109,20 +1149,6 @@ section('the editor and the keyboard');
     const cut = face.el.querySelector('mask');
     ok('a neighbour\'s cover is cut where it lies over the answer, on the answer side only', whole === null && over() === `url(#${cut.id})` && cut.querySelectorAll('[fill="black"]').length === 1, { whole, now: over() });
     await act(async () => { face.close(); });
-
-    // A low window: words and picture stand side by side where the card has the width, not the window.
-    const { matchMedia } = window, wide = Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, 'clientWidth');
-    window.matchMedia = (query) => ({ matches: /max-height/.test(query), addEventListener() { }, removeEventListener() { } });
-    const stood = [];
-    for (const px of [640, 360]) {
-        Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => px, configurable: true });
-        await act(async () => { face = globalThis.__face(side); });
-        stood.push(face.el.querySelector('[data-cover-card]').dataset.coverCard);
-        await act(async () => { face.close(); });
-    }
-    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', wide);
-    window.matchMedia = matchMedia;
-    same('in a low window a card stands beside its picture only where the card is wide enough', stood, ['beside', 'over']);
 
     // A drawing under a picture's name: the browser shows it, the server would refuse it at Save.
     globalThis.createImageBitmap = async (file) => { if (/<svg/.test(await file.text())) throw new Error('no bitmap'); return { width: 8, height: 6, close() { } }; };

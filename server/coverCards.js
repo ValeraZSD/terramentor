@@ -254,21 +254,24 @@ export function updateCoverSet(cardId, body) {
             return { ...s, ...(renumbered.has(s.n) ? { n: renumbered.get(s.n) } : {}), ...(name ? { name } : {}) };
         });
         const live = byNumber();
-        const first = live.values().next().value;
+        // The one the learner had open. A part of their own can still be on the picture an update replaced.
+        const { media } = [...kept.values()].find(c => c.id === before.cardId);
         // In the page's order, so new cards are asked in the order their parts were covered.
         for (const drawnAs of coverNumbers(drawn)) {
             const n = renumbered.get(drawnAs) ?? drawnAs;
-            const covers = coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes });
             const card = live.get(n);
+            const was = card && parseCovers(card.covers);
+            // A card brought back takes the picture that was open; any other keeps its own, and that one's size.
+            const { w, h } = was && !back.has(card.id) ? was : picture;
+            const covers = coversColumn({ ask: n, hide, w, h, shapes });
             if (!card) {
                 stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, heading, nameOfCover(shapes, n), note || null,
-                    first.media, null, covers, set, coverCardUuid(projectId, set, n));
+                    media, null, covers, set, coverCardUuid(projectId, set, n));
                 added++;
                 continue;
             }
             live.delete(n);
-            const was = parseCovers(card.covers);
             const name = nameOfCover(shapes, n);
             // An answer longer than a name on a cover, or a card's own note, stays as it is until it is changed here.
             const text = {
@@ -282,6 +285,7 @@ export function updateCoverSet(cardId, body) {
             // the speech marks and tells a course update the learner changed them.
             const { status, json } = writeCard(card.id, text);
             if (status !== 200) throw new Error(json?.error ?? `card ${card.id}: ${status}`);
+            if (back.has(card.id) && card.media !== media) stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(media, card.id);
             if (covers !== card.covers) {
                 stmt('UPDATE flashcards SET covers = ? WHERE id = ?').run(covers, card.id);
                 // This part or the mode, not another part of the drawing: that is its own card's edit, and a
@@ -295,7 +299,8 @@ export function updateCoverSet(cardId, body) {
         for (const card of live.values()) removed += softDelete('flashcards', card.id, { at }) ? 1 : 0;
     })();
     const saved = readCoverSet(cardsOfSet(set, projectId)[0].id);
-    return { ...saved, rows: rowsOf(saved), added, removed };
+    // The rows of the topic it was edited in: the picture's first card can be in another.
+    return { ...saved, rows: rowsOf(before), added, removed };
 }
 
 /**
