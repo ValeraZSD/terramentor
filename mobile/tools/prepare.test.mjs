@@ -201,6 +201,17 @@ test('a build that cannot be served as it is stops the work and leaves the last 
     await assert.rejects(prepare({ dist, out, screens: ['/', '/api/x'] }), /screen/);
 });
 
+test('a tap opens nothing while the data of an account goes, and does again after', () => {
+    const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+    const part = (code, from) => { const at = code.indexOf(from); assert.ok(at >= 0, from); return code.slice(at, code.indexOf('\n    }\n', at)); };
+    const java = read('../android/app/src/main/java/com/terramentor/app/MainActivity.java').replaceAll('\r\n', '\n');
+    assert.match(part(java, 'private void open(String'), /if \([^)]*\bwiping\b[^)]*\) return;[\s\S]*loadUrl/);
+    assert.match(part(java, 'private void wipe(Runnable'), /wiping = true;[\s\S]*Runnable gone = \(\) -> \{\s*wiping = false;[\s\S]*next\.run\(\)/);
+    const swift = read('../ios/App/App/PhoneViewController.swift').replaceAll('\r\n', '\n');
+    assert.match(part(swift, 'private func open(_'), /if [^{]*\bwiping\b[^{]*\{ return \}[\s\S]*load\(/);
+    assert.match(part(swift, 'private func wipe(_'), /wiping = true[\s\S]*removeData\([\s\S]*wiping = false[\s\S]*next\(\)/);
+});
+
 test('the Android plugin has every method the page may call', () => {
     const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
     const names = [.../METHODS[^=]*= \[([\s\S]*?)\]/.exec(read('../../src/phoneApp.ts'))[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
