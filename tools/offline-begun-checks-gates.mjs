@@ -75,15 +75,15 @@ console.log('--- a check begun, and not handed in when the computer went ---');
     {
         const { p, c } = await leave(memoryDisk());
         const button = (label) => p.buttons(c.body, label).find(b => b.textContent.trim() === label);
-        const ways = () => ['Submit mastery check', 'Close'].map(l => (button(l) ? (button(l).disabled ? 'grey' : 'on') : 'none')).join();
+        const ways = () => ['Submit mastery check', 'Save for later'].map(l => (button(l) ? (button(l).disabled ? 'grey' : 'on') : 'none')).join();
         await p.click(button('Next'));
         const unanswered = ways();
         await p.click(p.buttons(c.body, '4')[0]);
         await p.wait();
-        check('every question answered, the way on is to close the check, not a Submit that does nothing', ways() === 'none,on', ways());
+        check('every question answered, the way on is to save the check for later, not a Submit that does nothing', ways() === 'none,on', ways());
         check('...before that a second press on Next closes nothing', unanswered === 'grey,none', unanswered);
         check('...and nothing on it warns', !c.body.querySelector('[data-unchecked-note]'), c.text().slice(-300));
-        await p.click(button('Close'));
+        await p.click(button('Save for later'));
         check('...it closes', shut === 1, shut);
         await p.comeBack(100);
         check('...and it is Submit again once the computer is back', ways() === 'on,none', ways());
@@ -122,7 +122,7 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         await p.click(p.buttons(c.body, 'Next')[0]);
         await p.click(p.buttons(c.body, '4')[0]);
         await p.wait();
-        check('...as an alert, and with no button to close it in the place of Submit', c.body.querySelector('[data-unchecked-note]')?.getAttribute('role') === 'alert' && p.buttons(c.body, 'Submit mastery check')[0]?.disabled === true && !p.buttons(c.body, 'Close').some(b => b.textContent.trim() === 'Close'), c.text().slice(-300));
+        check('...as an alert, and with no button to save it for later', c.body.querySelector('[data-unchecked-note]')?.getAttribute('role') === 'alert' && p.buttons(c.body, 'Submit mastery check')[0]?.disabled === true && p.buttons(c.body, 'Save for later').length === 0, c.text().slice(-300));
         p.close();
     }
     {
