@@ -39,7 +39,7 @@ const PARTIAL = /(?<!\s)\s*\[\[\s*(?:\d{1,3}\s*(?:\]?\s*["“„«「](?:(?!["�
  * The tail the server appends once the markers are resolved (SOURCES_TAIL in
  * server/citations.js): a rule, then one `Sources: …` line at the very end.
  */
-const SOURCES_TAIL = /(\n+---\n)Sources: ([^\n]*\s*)$/;
+const SOURCES_TAIL = /(?<!\n)(\n+---\n)Sources: ([^\n]*\s*)$/;
 
 /**
  * One entry of a stored Sources line. A web page was written as a markdown link

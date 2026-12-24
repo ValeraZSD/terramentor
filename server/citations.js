@@ -164,9 +164,9 @@ function countCopies(marks, ends, text) {
 /** The line the resolved citations are written as. English on purpose: server-written text is. */
 const SOURCES_PREFIX = 'Sources: ';
 /** The tail `resolveCitations` appends — a rule, then the one line — at the end of the text. */
-export const SOURCES_TAIL = /\n+---\nSources: [^\n]*\s*$/;
+export const SOURCES_TAIL = /(?<!\n)\n+---\nSources: [^\n]*\s*$/;
 /** A line of that shape anywhere in the text, at the end or not. */
-const RULED_SOURCES = /\n+---\nSources: [^\n]*/g;
+const RULED_SOURCES = /(?<!\n)\n+---\nSources: [^\n]*/g;
 /** `text` with every ruled Sources line taken out. */
 export const withoutRuledSources = (text) => String(text ?? '').replace(RULED_SOURCES, '');
 /** Does `text` hold a ruled Sources line anywhere? */
@@ -272,7 +272,7 @@ function sourceEntry(source) {
  * can strand the rest where a shorter one (`A`, then `B · C`) reads it all.
  */
 function isOwnSourcesTail(text, sources) {
-    const m = /\n+---\nSources: ([^\n]*?)\s*$/.exec(text);
+    const m = /(?<!\n)\n+---\nSources: ([^\n]*?)\s*$/.exec(text);
     if (!m) return false;
     // A line stored before a title's own separator was told apart has plain ones.
     const plain = (t) => t.replaceAll(' ·\u00A0', ' · ');
