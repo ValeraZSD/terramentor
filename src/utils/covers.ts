@@ -1,5 +1,5 @@
 import type { PhotoCreditFields } from '../types';
-import { COVER_NAME_MAX, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
+import { COVER_NAME_MAX, coverNumbers, coveredAgain, coverState as stateOf, nameOfCover, nextCoverNumber, parseCovers as parse } from '../../server/pictureCovers.js';
 
 /**
  * Pictures with covered parts, as the page draws and edits them. The rules (what
@@ -22,6 +22,18 @@ export interface CardCovers { ask: number; hide: 'all' | 'one'; w: number | null
 export const parseCovers = (raw: unknown) => parse(raw) as CardCovers | null;
 export const coverState = (shape: Cover, covers: CardCovers, flipped: boolean) => stateOf(shape, covers, flipped) as 'asked' | 'covered' | 'answer' | null;
 export { COVER_NAME_MAX, nameOfCover, nextCoverNumber };
+
+/**
+ * How many cards a save makes and deletes. A part whose cover was taken off and
+ * drawn again keeps its card, as the server saves it (server/coverCards.js).
+ */
+export function cardChange(shapes: Cover[], saved: { shapes: Cover[]; cards: { n: number; name: string }[] } | null): { added: number; removed: number } {
+    const numbers = coverNumbers(shapes) as number[], had = new Set(saved?.cards.map(c => c.n));
+    const fresh = numbers.filter(n => !had.has(n));
+    const gone = (saved?.cards ?? []).filter(c => !numbers.includes(c.n)).map(c => ({ ...c, shapes: saved!.shapes.filter(s => s.n === c.n) }));
+    const again = coveredAgain(shapes, fresh, gone).size;
+    return { added: fresh.length - again, removed: gone.length - again };
+}
 
 /** A list of cards as its rows: the cards of one picture are one row, at the place of the first. */
 export function cardRows<C extends { id: number; covers?: string | null; cover_set?: string | null }>(cards: C[]): { card: C; picture: C[] | null }[] {
