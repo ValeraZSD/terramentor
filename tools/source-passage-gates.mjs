@@ -432,8 +432,10 @@ const kinds = (bs) => bs.map(b => b.kind).join();
     check('...with numbers in the second one\'s headings too', kinds(ages) === 'table,text,table', JSON.stringify(ages));
     const quarters = tableOf('| Team | Won | Lost |\n|---|---|---|\n| Ajax | 5 | 1 |\n\nBy quarter\n| Q1 | Q2 | Q3 |\n|---|---|---|\n| a | b | c |', 'Ajax');
     check('...and in markdown', kinds(quarters) === 'table,text,table' && quarters[2].head, JSON.stringify(quarters));
+    check('...and typed line under line', kinds(tableOf('Drug | Dose | Most\nAlpha | 5 | 10\n\nChildren:\nAge | Low | High\nTwo | 1 | 2', 'Two')) === 'table,text,table');
+    check('commands under a rule are cells', cellsIn(tableOf('Command | Meaning\n---|---\nlist | ls -a\ndisk | df -h', 'list')[0]) === 'Command;Meaning/*list*;ls -a/disk;df -h');
     check('a table that lists commands is a table', cellsIn(tableOf('| Task | Command |\n|---|---|\n| list | ls -a |\n| disk | df -h |', 'list')[0]) === 'Task;Command/*list*;ls -a/disk;df -h' && tableOf('Room | Use | Floor\nB12 | wc for visitors | 1\nB13 | store | 2', 'store')[0].rows.length === 3);
-    for (const rule of ['--|--', '-- | --']) check(`names over ${rule} are headings`, tableOf(`Name | City\n${rule}\nAnn | Oslo`, 'Ann')[0].head === true && tableOf(`Name | City\n${rule}\nAnn | Oslo`, 'Ann')[0].rows.length === 2);
+    for (const rule of ['--|--', '-- | --']) for (const names of ['Name | City', 'Q1 | Q2']) check(`${names} over ${rule} are headings`, tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].head === true && tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].rows.length === 2);
     check('a sentence between two tables too', kinds(tableOf('A | 1 | 2\n\nB | 3 | 4\n\nMeasured again a week later.\n\nA | 5 | 6\n\nB | 7 | 8', 'week')) === 'table,text,table');
     for (const [name, text] of [['commands', 'ps this | grep node\ncat log | wc -l'], ['a grammar', 'this ::= term | expr\nterm ::= factor | term']])
         check(`${name} without a fence are no table`, !kinds(tableOf(text, 'this')).includes('table'));
@@ -612,6 +614,9 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     const drawn = tableOf(wards, 'Alcohol');
     check('a Word row across the table names the rows under it, a paragraph after it does not', kinds(drawn) === 'table,text,table' && drawn[0].head && cellsIn(drawn[0]).endsWith('/For floors:/Chlorine;1,000 ppm;10/For hands/*Alcohol*;70;1'), JSON.stringify([wards, drawn]));
     check('...and a quote of its row is still found', /^(?:For hands\n)?Alcohol \| 70 \| 1$/.test(at(wards, { quote: 'Alcohol | 70 | 1' }) ?? ''), JSON.stringify(at(wards, { quote: 'Alcohol | 70 | 1' })));
+    const inside = (body) => word(`<w:tbl>${head}${row(p('A'), p('1'), p('2'))}${row(props('<w:gridSpan w:val="3"/>') + body)}${row(p('B'), p('3'), p('4'))}</w:tbl>`);
+    const nested = await inside(`<w:tbl>${row(p('Age'), p('Dose'))}${row(p('Child'), p('5'))}</w:tbl>${p('')}`), twoLines = await inside(p('Take with food') + p('Never crush'));
+    check('a table or two paragraphs in a row across the table keep their lines', /Age \| Dose\n+Child \| 5\n/.test(nested) && /Take with food\n+Never crush\n\n/.test(twoLines), JSON.stringify([nested, twoLines]));
     const { default: ExcelJS } = await import('exceljs');
     const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g']]);
     const read = (await parseOffice('xlsx', Buffer.from(await book.xlsx.writeBuffer()))).text;

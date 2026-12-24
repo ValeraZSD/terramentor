@@ -316,7 +316,7 @@ function docxTable(table) {
         above();
         const own = cells.filter(x => x.said).length;
         const alone = own + carried < 2 && line[0];
-        if (!own || alone || cells.some(x => x.long)) return { text: cells.map(x => x.text).join(''), names: alone && cells.length === 1 && line.length > 1 ? line[0] : '' };
+        if (!own || alone || cells.some(x => x.long)) return { text: cells.map(x => x.text).join(''), names: alone && cells.length === 1 && line.length > 1 && !cells[0].long && !cells[0].text.trim().includes('\n') ? line[0] : '' };
         return { text: `${line.join(' | ')}\n\n`, width: line.length };
     });
     // A row across the whole table names the rows under it: on the line over them, it is told from a paragraph between two tables.

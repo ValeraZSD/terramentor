@@ -59,15 +59,15 @@ const isRule = (line: string) => line.includes('|') && line.trim().replace(/^\||
     .every(c => (isClosed(line) ? /^:?-+:?$/ : /^(?:-{2,}|:-+:?|-+:)$/).test(c.trim()));
 
 /** `-- | --` under no names is a row of values left out. */
-const isLeftOut = (line: string, last?: Row) => /^\s*--(?: \| --)+\s*$/.test(line) && (!last || last.cells.some(c => /\d/.test(c.text)));
+const isLeftOut = (line: string, last?: Row) => /^\s*--(?: \| --)+\s*$/.test(line) && (!last || last.cells.some(c => /^\d/.test(c.text)));
 
 /** Two commands joined by a bar: the second is a filter, or has an option. */
 const PIPED = /^[^|]*\s\|\s(?:(?:grep|awk|sed|xargs|wc|jq)\s|[a-z]+ --?[a-z])[^|]*$/;
 
 /** A line written `a | b`, or `| a | b |`, as its cells, each with its place in the line; null for any other line. */
-function cellsOf(line: string): Cell[] | null {
+function cellsOf(line: string, ruled = false): Cell[] | null {
     // Code: one choice of a list to a line (`  | 'a'`), a name given a value (`type A = B | C`), or commands.
-    if (/^(?:\t| {2})\s*\|\s/.test(line) || /^[^|]*\s(?:=|=>|->|:{1,2}=)\s/.test(line) || PIPED.test(line)) return null;
+    if (/^(?:\t| {2})\s*\|\s/.test(line) || /^[^|]*\s(?:=|=>|->|:{1,2}=)\s/.test(line) || (!ruled && PIPED.test(line))) return null;
     const closed = isClosed(line);
     const bar = closed ? '|' : ' | ';
     // The text's own ends are trimmed, and with them the space beside an empty first or last cell.
@@ -125,11 +125,11 @@ function tablesOf(text: string): Row[][] {
             blank = false;
         } else {
             const rule = rows.length < 2 && !last?.rule && isRule(line) && !isLeftOut(line, last);
-            let cells = rule ? [] : cellsOf(line);
+            let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule));
             // A row with only its first cell filled names the rows under it.
-            // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row.
+            // In a Word table a blank line parts it from the rows above: the reader keeps it on the line over its first row, which has a blank line after it.
             const under = !cells && !!last && !last.rule && line.length <= 60 && !line.includes(' | ') ? cellsOf(lines[i + 1] ?? '') : null;
-            const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !isRule(lines[i + 2] ?? '')));
+            const group = !!under && (!blank || (under.length === last?.cells.length && !isClosed(lines[i + 1]) && !(lines[i + 2] ?? '').trim()));
             if (group) cells = [{ text: line.trim(), at: line.length - line.trimStart().length }];
             // A sheet leaves out a row's empty last cells; across a blank line a different width is another table.
             if (!cells || (blank && last && !last.rule && !rule && !group && last.cells.length !== cells.length)) close();
