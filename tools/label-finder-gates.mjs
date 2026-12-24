@@ -39,7 +39,7 @@ const near = (label, got, want, by) => ok(label, got.length === want.length && g
 const section = (s) => console.log(`\n=== ${s} ===`);
 
 const B = new URL('../server/', import.meta.url).href;
-const { betterReading, cutAtGaps, isNoLabel, labelsOf, linesOf, nameOf, pointersOf, readingOrder, wholeLetters } = await import(`${B}labelBoxes.js`);
+const { betterReading, cutAtGaps, inkOf, isNoLabel, labelsOf, linesOf, mendedBy, nameOf, onlyInk, pointersOf, readingOrder, wholeLetters, worthReading } = await import(`${B}labelBoxes.js`);
 
 // ---------------------------------------------------------------------------
 section('patches of the text map become lines');
@@ -167,6 +167,51 @@ section('what the pixels beside the writing say');
 }
 
 // ---------------------------------------------------------------------------
+section('a second look at the letters\' colour');
+{
+    // Four words of ten strokes each, in a colour of their own, on a ground of theirs.
+    const w = 300, h = 200;
+    const drawing = (inks, ground = [255, 255, 255]) => {
+        const px = new Uint8ClampedArray(w * h * 4);
+        for (let i = 0; i < px.length; i += 4) px.set([...ground, 255], i);
+        inks.forEach((ink, n) => { for (let s = 0; s < 10; s++) for (let y = 0; y < 16; y++) for (let x = 0; x < 3; x++) px.set(ink, ((20 + n * 40 + y) * w + 40 + s * 10 + x) * 4); });
+        return px;
+    };
+    const lines = (n, more = {}) => Array.from({ length: n }, (_, i) => ({ cx: 88, cy: 28 + i * 40, w: 110, h: 24, angle: 0, text: 'words', conf: 0.98, ...more }));
+    const black = [10, 12, 14], red = [210, 30, 30], pale = [240, 240, 235];
+    same('the colour most names are printed in is the letters\' own', inkOf(lines(4), drawing([black, black, black, red]), w, h), black);
+    same('…light letters on a dark ground too', inkOf(lines(4), drawing([pale, pale, pale, pale], [20, 40, 80]), w, h), pale);
+    same('…and none when the names share none', inkOf(lines(4), drawing([black, red, [30, 60, 220], [20, 150, 40]]), w, h), null);
+    same('…nor from lines read with doubt', inkOf(lines(4, { conf: 0.7 }), drawing([black, black, black, black]), w, h), null);
+    const px = onlyInk(Uint8ClampedArray.from([...black, 255, ...red, 255, 255, 255, 255, 255, 30, 30, 30, 255]), black);
+    same('with only that colour left it is black, all else white', [px[0], px[4], px[8]], [0, 255, 255]);
+    ok('…and a letter\'s soft edge stays dark', px[12] < 30, px[12]);
+
+    const at = (text, cx, cy, w, conf = 1) => ({ text, cx, cy, w, h: 30, angle: 0, conf });
+    const first = [at('Aorta', 100, 100, 80), at('Rig', 300, 100, 40), at('tricle', 420, 140, 60), at('Valve', 100, 300, 80), at('Veni', 600, 400, 60, 0.7)];
+    const names = (again) => mendedBy(first, again).map(l => l.text).sort();
+    const whole = [at('Right', 320, 100, 80), at('Ventricle', 392, 140, 118), at('Left', 600, 366, 60), at('Ventricle', 630, 400, 118)];
+    same('a missed name comes in and a piece of one is made whole', names(whole), ['Aorta', 'Left', 'Right', 'Valve', 'Ventricle', 'Ventricle']);
+    same('…not read with doubt', names(whole.map(l => ({ ...l, conf: 0.8 }))), names([]));
+    same('…not of another size', names([{ ...at('Copyright', 500, 250, 90), h: 12 }]), names([]));
+    same('…not over a line that stands there', names([at('Word', 100, 88, 60)]), names([]));
+    same('a line that is only longer stays as it was', names([at('Aorta', 110, 100, 110)]), names([]));
+    same('a name read otherwise stays: the first look is the better reader', names([at('Aorfa', 100, 100, 80), at('Valva', 100, 300, 80)]), names([]));
+    const one = (was, now, wasConf = 0.98) => mendedBy([at(was, 100, 100, 100, wasConf)], [at(now, 100, 100, 96)])[0].text;
+    same('a mark beside a word that was read as its letter goes', [['Membranel', 'Membrane'], ['Sneek4', 'Sneek'], ['O Breda', 'Breda']].map(p => one(...p)), ['Membrane', 'Sneek', 'Breda']);
+    same('…never a letter or a figure of the name', [['nucleus', 'ucleus'], ['Cells', 'Cell'], ['1806', '806'], ['Phase 12', 'Phase 1']].map(p => one(...p)), ['nucleus', 'Cells', '1806', 'Phase 12']);
+    same('…and nothing when the first look was as sure', one('Membranel', 'Membrane', 1), 'Membranel');
+
+    same('only what may tell something new is read again', [
+        at('', 100, 100, 82), at('', 320, 100, 80), at('', 600, 366, 60), at('', 610, 400, 62), { ...at('', 700, 100, 60), angle: 0.5 },
+    ].map(b => worthReading(b, first)), [false, true, true, true, false]);
+
+    const sure = (...texts) => labelsOf(texts.map((t, i) => ({ ...at(t, 200, 60 + i * 120, 160), score: 0.9 })), 800, 900).map(l => l.sure);
+    same('a word that lost a letter another name has is a guess', sure('Right Atrum', 'Left Atrium', 'Aorta'), [false, true, true]);
+    same('…a plural, a short word and a word of its own are not', sure('Pulmonary vein', 'Pulmonary veins', 'Valve', 'Valves', 'Ilium', 'Ileum'), [true, true, true, true, true, true]);
+}
+
+// ---------------------------------------------------------------------------
 section('the models on a picture we drew');
 
 const { LABEL_FINDER, findLabels, labelFinderLoaded, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
@@ -227,6 +272,26 @@ const checkPlaces = (what, found, drawn) => {
     m.letterSpacing = '46px'; m.fillText('FRIESLAND', 60, 60);
     const wide = (await findLabels(map.toBuffer('image/png'))).labels.filter(l => l.at[0] < 0.65);
     same('a name set wide on a map is one label, whole', wide.map(l => l.name), ['FRIESLAND']);
+
+    // A name over the lines of a drawing: white and red strokes run behind its letters.
+    const busy = createCanvas(900, 560), b = busy.getContext('2d');
+    b.fillStyle = '#fff'; b.fillRect(0, 0, 900, 560);
+    b.fillStyle = '#fdaaaa'; b.fillRect(260, 60, 600, 440);
+    let seed = 231;
+    const chance = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 26; i++) {
+        b.strokeStyle = i % 2 ? '#fff' : '#e02020'; b.lineWidth = 3 + chance() * 5;
+        b.beginPath(); const x = 380 + chance() * 300;
+        b.moveTo(x, 120 + chance() * 60); b.lineTo(x + (chance() - 0.5) * 160, 330 + chance() * 60); b.stroke();
+    }
+    b.fillStyle = '#111'; b.font = `400 28px "${FONT_FAMILY}"`;
+    ['Petal', 'Leaf blade', 'Main root'].forEach((n, i) => b.fillText(n, 40, 120 + i * 150));
+    b.textAlign = 'center'; b.fillText('Left', 530, 235); b.fillText('Ventricle', 530, 268);
+    const half = b.measureText('Ventricle').width / 2;
+    const crossed = await findLabels(busy.toBuffer('image/png'));
+    const [heart, ...more] = crossed.labels.filter(l => l.at[0] > 0.3);
+    same('a name with a drawing\'s lines behind it is found whole', [heart?.name, heart?.sure, more.length], ['Left Ventricle', true, 0]);
+    ok('…and covered from its first letter to its last', heart && heart.at[0] * 900 <= 530 - half && heart.at[2] * 900 >= 530 + half && heart.at[1] * 560 <= 215 && heart.at[3] * 560 >= 268, heart);
 
     const bare = createCanvas(600, 400), q = bare.getContext('2d');
     q.fillStyle = '#fff'; q.fillRect(0, 0, 600, 400);

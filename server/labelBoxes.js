@@ -316,6 +316,105 @@ export function betterReading(was, longer) {
     return lone && (/[ODQ0Y]/.test(came) || (/\p{L}/u.test(came) && !/^\p{Lu}\p{Lu}/u.test(a))) ? was : longer;
 }
 
+// ── A second look, at the letters' colour alone ─────────────────────────────
+
+/** Lines read at least this surely show the colour the letters have. */
+const PLAIN = 0.9;
+
+/**
+ * The colour the names of a picture are printed in, or null when they share
+ * none. A drawing whose lines run behind its names hides whole words from the
+ * text model; with everything but this colour gone, it finds them.
+ */
+export function inkOf(lines, px, width, height) {
+    const inks = [];
+    for (const l of lines) {
+        if ((l.conf ?? 0) < PLAIN || Math.abs(l.angle) > UPRIGHT || !/\p{L}{2}/u.test(l.text || '')) continue;
+        const x0 = Math.max(0, Math.round(l.cx - l.w / 2)), x1 = Math.min(width - 1, Math.round(l.cx + l.w / 2));
+        const y0 = Math.max(0, Math.round(l.cy - l.h * 0.4)), y1 = Math.min(height - 1, Math.round(l.cy + l.h * 0.4));
+        const at = [];
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) at.push((y * width + x) * 4);
+        const ground = [0, 1, 2].map(c => middleOf(at.map(i => px[i + c])));
+        const inked = at.filter(i => Math.max(...ground.map((g, c) => Math.abs(px[i + c] - g))) > INK * 1.5);
+        if (inked.length > 9) inks.push([0, 1, 2].map(c => middleOf(inked.map(i => px[i + c]))));
+    }
+    const near = (a) => inks.filter(b => Math.max(...a.map((v, c) => Math.abs(v - b[c]))) < SAME_INK / 2);
+    let most = [];
+    for (const a of inks) { const n = near(a); if (n.length > most.length) most = n; }
+    if (most.length < 3 || most.length < inks.length * 0.5) return null;
+    return [0, 1, 2].map(c => middleOf(most.map(i => i[c])));
+}
+
+/** Leaves one colour of a picture, black on white: what is not `ink` fades out.
+ *  It writes over `px`, so a large photo needs no second copy. */
+export function onlyInk(px, ink) {
+    for (let i = 0; i < px.length; i += 4) {
+        const off = Math.max(Math.abs(px[i] - ink[0]), Math.abs(px[i + 1] - ink[1]), Math.abs(px[i + 2] - ink[2]));
+        px[i] = px[i + 1] = px[i + 2] = 255 * (off - 20) / SAME_INK;
+        px[i + 3] = 255;
+    }
+    return px;
+}
+
+/** The letters of a line as compared between two looks: no marks, no case. */
+const bare = (t) => (t || '').normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** The lines of the first look that stand where a line of the second one does. */
+const sameAs = (b, lines) => lines.filter(a => Math.abs(a.angle) <= UPRIGHT && Math.abs(a.cy - b.cy) < (a.h + b.h) * 0.25 && sharedBy(a, b) > Math.min(a.w, b.w) * 0.4);
+const sharedBy = (a, b) => Math.min(b.cx + b.w / 2, a.cx + a.w / 2) - Math.max(b.cx - b.w / 2, a.cx - a.w / 2);
+/** How far a line reaches past what the first look saw of it, in line heights. */
+const goesPast = (b, mates) => (b.w - mates.reduce((w, a) => w + sharedBy(a, b), 0)) / b.h;
+
+/** Whether a line of the second look can tell anything new: most stand where the
+ *  first look read a whole word without a doubt, and reading is what takes time. */
+export function worthReading(b, lines) {
+    if (Math.abs(b.angle) > UPRIGHT) return false;
+    const mates = sameAs(b, lines);
+    return mates.length !== 1 || goesPast(b, mates) > 0.3 || (mates[0].conf ?? 0) < 0.99;
+}
+
+/**
+ * The lines of the first look, mended by a second one at the letters' colour.
+ * A name the first missed comes in, a word it saw pieces of is made whole, and
+ * a mark beside a word that was read as a letter of it ("Membranel") goes.
+ * Alone the second look is the worse one: thin letters lose their edges in it.
+ */
+export function mendedBy(lines, again) {
+    const size = middleOf(lines.filter(l => (l.conf ?? 0) >= PLAIN).map(l => l.h));
+    let out = [...lines];
+    for (const b of again) {
+        const said = bare(b.text);
+        if (Math.abs(b.angle) > UPRIGHT || !said) continue;
+        const mates = sameAs(b, out);
+        const plain = (b.conf ?? 0) >= 0.95 && /\p{L}{3}/u.test(b.text) && b.h > size * 0.7 && b.h < size * 1.4;
+        if (!mates.length) {
+            const [x0, y0, x1, y1] = boxOf(b);
+            const free = out.every(a => {
+                const [u0, v0, u1, v1] = boxOf(a);
+                return Math.min(x1, u1) <= Math.max(x0, u0) || Math.min(y1, v1) - Math.max(y0, v0) < b.h * 0.35 || (a.conf ?? 0) < 0.6;
+            });
+            if (plain && free) out.push(b);
+            continue;
+        }
+        const had = mates.map(a => bare(a.text));
+        const pieces = mates.every((a, i) => a.w < b.w * 1.05 && ((a.conf ?? 0) < NAME_SURE || said.includes(had[i])));
+        if (plain && pieces && said.length > had.join('').length && goesPast(b, mates) > 0.3) out = [...out.filter(a => !mates.includes(a)), b];
+        else if (mates.length === 1 && (b.conf ?? 0) > (mates[0].conf ?? 0) && said.length > 2 && strayBeside(mates[0].text, b.text)) {
+            out[out.indexOf(mates[0])] = { ...mates[0], text: b.text, conf: b.conf };
+        }
+    }
+    return out;
+}
+
+/** `read` is `word` and a mark beside it: a stroke or a figure behind its last
+ *  letter, or any one character before its capital. */
+function strayBeside(read, word) {
+    const a = bare(read), b = bare(word);
+    if (a.length !== b.length + 1) return false;
+    if (a.startsWith(b)) return /\p{L}/u.test(b.at(-1)) && /[li\d]/.test(a.at(-1));
+    return a.endsWith(b) && isBig(firstLetter(word)) && /^\p{L}/u.test(b);
+}
+
 /** `b` seen from `a`: along its writing, across it, and how the two line up. */
 function seenFrom(a, b) {
     const c = Math.cos(a.angle), s = Math.sin(a.angle);
@@ -501,6 +600,22 @@ function inItsScript(labels) {
     });
 }
 
+/** `short` is `long` with one letter lost inside it. */
+function lostOne(short, long) {
+    if (long.length !== short.length + 1 || short[0] !== long[0] || short.at(-1) !== long.at(-1)) return false;
+    let i = 0;
+    while (short[i] === long[i]) i++;
+    return short.slice(i) === long.slice(i + 1);
+}
+
+/** "Right Atrum" in a picture that also says "Left Atrium": a letter was lost, and
+ *  the reader was sure of what was left. The shorter word's name is a guess. */
+function doubtLostLetters(labels) {
+    const wordsOf = (l) => l.name.toLowerCase().match(/\p{L}{5,}/gu) || [];
+    const all = new Set(labels.filter(l => l.sure).flatMap(wordsOf));
+    for (const l of labels) if (l.sure && wordsOf(l).some(w => [...all].some(o => lostOne(w, o)))) l.sure = false;
+}
+
 /** Letters read with less than this are a guess. */
 export const NAME_SURE = 0.86;
 
@@ -532,6 +647,7 @@ export function labelsOf(lines, width, height, { sureAt = NAME_SURE } = {}) {
         return { box, name: readable ? nameOf(ls) : '', sure: readable && ls.every(l => l.sure), lines: ls, size: Math.max(...ls.map(l => l.h)) };
     }).filter(l => !readable || (/[\p{L}\p{N}]/u.test(l.name) && !isNoLabel(l.name)));
     if (readable) labels = inItsScript(labels);
+    doubtLostLetters(labels);
     // The title: one text far larger than the rest, and alone in being so.
     const bySize = labels.filter(l => Math.abs(l.lines[0].angle) < UPRIGHT).sort((a, b) => b.size - a.size);
     if (bySize.length > 3 && bySize[0].size > typical * 1.7 && bySize[0].size > bySize[1].size * 1.2) labels = labels.filter(l => l !== bySize[0]);

@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import * as ort from 'onnxruntime-web';
-import { betterReading, cutAtGaps, labelsOf, linesOf, pointersOf, wholeLetters } from './labelBoxes.js';
+import { betterReading, cutAtGaps, inkOf, labelsOf, linesOf, mendedBy, onlyInk, pointersOf, wholeLetters, worthReading } from './labelBoxes.js';
 
 /** The shipped files, by what they hold (server/labelModels/README.md says where from). */
 const SHA256 = {
@@ -114,19 +114,13 @@ async function readLine({ reader, characters }, sheet, line, turn = 0) {
     return { text: text.trim(), conf: count ? sum / count : 0 };
 }
 
-async function labels(bytes, ready) {
-    let img;
-    try { img = await loadImage(Buffer.from(bytes)); } catch { img = null; }
-    if (!img?.width || !img.height) throw Object.assign(new Error('not a picture'), { picture: true });
-    const { width: w, height: h } = img;
-    const k = Math.min(1, READ_SIDE / Math.max(w, h));
-    const sheet = onPaper(img, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
-    checkStop();
-    const found = await findLines(ready.finder, img, sheet);
-    const px = sheet.getContext('2d').getImageData(0, 0, sheet.width, sheet.height).data;
-    const cut = found.flatMap(l => cutAtGaps(l, px, sheet.width, sheet.height));
+/** The lines of writing on `sheet` with what they say. `img` is what the first
+ *  model looks at, `px` the pixels of `sheet`, `wanted` which lines to read. */
+async function readLines(ready, img, sheet, px, wanted = () => true) {
+    const cut = (await findLines(ready.finder, img, sheet)).flatMap(l => cutAtGaps(l, px, sheet.width, sheet.height));
     const lines = [];
     for (const found of cut) {
+        if (!wanted(found)) continue;
         checkStop();
         let line = found, read = await readLine(ready, sheet, line);
         const longer = wholeLetters(line, px, sheet.width, sheet.height, cut.filter(o => o !== line));
@@ -142,6 +136,30 @@ async function labels(bytes, ready) {
             if (other.conf > read.conf) read = other;
         }
         Object.assign(line, read);
+    }
+    return lines;
+}
+
+async function labels(bytes, ready) {
+    let img;
+    try { img = await loadImage(Buffer.from(bytes)); } catch { img = null; }
+    if (!img?.width || !img.height) throw Object.assign(new Error('not a picture'), { picture: true });
+    const { width: w, height: h } = img;
+    const k = Math.min(1, READ_SIDE / Math.max(w, h));
+    const sheet = onPaper(img, Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+    checkStop();
+    const g = sheet.getContext('2d');
+    const shot = g.getImageData(0, 0, sheet.width, sheet.height);
+    let lines = await readLines(ready, img, sheet, shot.data);
+    // A second look with only the letters' colour left: a drawing's lines behind
+    // its names hide words from the first model.
+    const ink = inkOf(lines, shot.data, sheet.width, sheet.height);
+    if (ink) {
+        checkStop();
+        onlyInk(shot.data, ink);
+        g.putImageData(shot, 0, 0);
+        const again = await readLines(ready, sheet, sheet, shot.data, l => worthReading(l, lines));
+        lines = mendedBy(lines, again);
     }
     return {
         w, h,
