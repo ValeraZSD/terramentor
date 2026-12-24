@@ -83,6 +83,7 @@ public class MainActivity extends BridgeActivity {
     /** Counts the pages, so that a clock of an earlier one stops. */
     private int pages;
     private Runnable afterPage;
+    private boolean wiping;
     private boolean startHistoryHere;
     private Runnable afterAsking;
     /** The file the phone's dialog is open for. */
@@ -380,8 +381,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void open(String path) {
-        // A change of accounts waits for the empty page; what follows it opens the next one.
-        if (afterPage != null) return;
+        // A change of accounts waits for the empty page and for the data to go; what follows opens the next one.
+        if (afterPage != null || wiping) return;
         screenGone();
         startHistoryHere = true;
         web.loadUrl(SiteClient.ORIGIN + path);
@@ -550,7 +551,9 @@ public class MainActivity extends BridgeActivity {
 
     /** Everything the page and the app kept for an account. Nothing of the page may run meanwhile. */
     private void wipe(Runnable next) {
+        wiping = true;
         Runnable gone = () -> {
+            wiping = false;
             PhoneState.of(this).wiped();
             if (!isDestroyed()) next.run();
         };

@@ -22,6 +22,7 @@ final class PhoneViewController: CAPBridgeViewController {
     private var cover: UIView?
     private var screenUp = false
     private var waiting: (() -> Void)?
+    private var wiping = false
     /// Why the last sign-in gave no account, until a page can be told.
     private var signInFailure: Refusal?
     private var lastCrash = Date.distantPast
@@ -165,7 +166,7 @@ final class PhoneViewController: CAPBridgeViewController {
 
     private func open(_ asked: String) {
         // With an account on its way in or out, that decides what comes next.
-        if waiting != nil { return }
+        if waiting != nil || wiping { return }
         path = files.rule.mainFrameWay(Site.pageOrigin + asked) == .stay ? asked : "/"
         load(path)
     }
@@ -287,10 +288,12 @@ final class PhoneViewController: CAPBridgeViewController {
 
     /// Everything the page and the app kept for an account.
     private func wipe(_ next: @escaping () -> Void) {
+        wiping = true
         SharedInbox.app.clear()
         FilesOut.wipe()
         SiteCookies.app.clear()
-        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {
+        WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
+            self?.wiping = false
             PhoneStore.app.change { $0.wiped() }
             next()
         }
