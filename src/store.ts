@@ -1444,8 +1444,10 @@ interface AppState {
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
     /** A project that finished at a bad moment (mid review session, mid stream).
-     *  Layout retries until the moment is right rather than interrupting. */
+     *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
+    /** Projects that finished while another already waited, in order. */
+    completionWaiting: number[];
     /** Ask the server whether a project is finished, and open the summary if it
      *  is and has not been seen. Safe to call often — it answers `complete:
      *  false` for everything else and opens nothing. */
@@ -1702,6 +1704,16 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     });
 }
 
+/** How many times each project was asked about, so an older answer cannot end a newer question. */
+const completionAsked = new Map<number, number>();
+
+/** The line of waiting endings without this project; the next one moves up. */
+function lineWithout(projectId: number, { completionPending, completionWaiting }: AppState) {
+    const [first = null, ...rest] = [completionPending, ...completionWaiting]
+        .filter(id => id != null && id !== projectId) as number[];
+    return { completionPending: first, completionWaiting: rest };
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1921,6 +1933,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     completion: null,
     completionPending: null,
+    completionWaiting: [],
 
     checkProjectCompletion: async (projectId) => {
         // Never over the top of something. A project can be finished by the last
@@ -1930,24 +1943,57 @@ export const useStore = create<AppState>((set, get) => ({
         // is a bad moment to interrupt" (a session, a stream, a half-typed
         // field), so it decides here too — the next call finds the project just
         // as finished as it was.
-        if (get().completion) return;
-        if (!canReloadNow()) { set({ completionPending: projectId }); return; }
-        // Cleared before the answer, not after: whatever the server says, this
-        // project has had its turn and the retry timer must stop.
-        set({ completionPending: null });
+        // One that waits already keeps its place; the others line up behind it.
+        const waitItsTurn = () => {
+            const { completionPending: first, completionWaiting: rest } = get();
+            if (first == null) set({ completionPending: projectId });
+            else if (first !== projectId && !rest.includes(projectId)) set({ completionWaiting: [...rest, projectId] });
+        };
+        const shown = get().completion;
+        if (shown?.project.id === projectId) return;
+        const asked = (completionAsked.get(projectId) ?? 0) + 1;
+        completionAsked.set(projectId, asked);
+        // One that already stands behind another opens after it, not before.
+        const behind = get().completionWaiting.includes(projectId);
+        if (shown || behind || !canReloadNow()) { waitItsTurn(); return; }
+        // It keeps its place while the question is out, and leaves the line
+        // once the answer is used; then the next one moves up.
+        const leaveTheLine = () => set(s => lineWithout(projectId, s));
+        // Asked about again since: the newer question decides (it is out, in
+        // the line, or was shown and closed), so this answer changes nothing.
+        const outdated = () => completionAsked.get(projectId) !== asked;
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) return;
+            if (outdated()) return;
+            // `?.`: an answer without the summary in it has nothing to show.
+            if (!data?.complete || data.celebrated) { leaveTheLine(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') return;
+            if (data.project?.status !== 'active') { leaveTheLine(); return; }
+            // The answer takes a moment: a session can have begun or another
+            // ending can have opened since the question. Then it waits its turn.
+            const open = get().completion;
+            if (open?.project.id === projectId) { leaveTheLine(); return; }
+            if (open || !canReloadNow()) { waitItsTurn(); return; }
+            leaveTheLine();
             set({ completion: data });
-        } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
+        } catch (e) {
+            if (outdated()) return;
+            // Not worth a toast. An error with a status is the server's answer,
+            // and so is one that came whole but cannot be read; with neither it
+            // was away, so the ending waits in the line.
+            if ((e as { status?: number })?.status === undefined && !(e instanceof SyntaxError)) waitItsTurn();
+            else leaveTheLine();
+        }
     },
 
     openCompletion: async (projectId) => {
         try {
-            set({ completion: await api.getProjectCompletion(projectId) });
+            const data = await api.getProjectCompletion(projectId);
+            // On the screen now, so a check that is still out changes nothing
+            // and its place in the line is used up.
+            completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
+            set(s => ({ completion: data, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
