@@ -17,6 +17,7 @@ import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
+import { cardsAsRated } from '../offline/ratings';
 import { uiLocale } from '../utils/locale';
 
 interface Props {
@@ -156,7 +157,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
             const read = ++latestRead.current[kind];
             const revision = writes.current[kind];
             try {
-                const data = kind === 'questions' ? await api.getQuizzes(nodeId) : await api.getFlashcards(nodeId);
+                const data = kind === 'questions' ? await api.getQuizzes(nodeId) : await cardsAsRated(() => api.getFlashcards(nodeId));
                 if (latestRead.current[kind] !== read) return;
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
@@ -353,8 +354,10 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         return (
             <FlashcardView
                 flashcards={runnable}
-                onClose={() => {
+                onClose={(seen) => {
                     setPractising(false);
+                    // What the run left, for a computer that cannot be asked now.
+                    setFlashcards(prev => prev.map(c => ({ ...c, ...seen[c.id] })));
                     loadData();
                 }}
                 onDelete={forgetFlashcard}
