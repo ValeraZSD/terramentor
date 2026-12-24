@@ -127,6 +127,8 @@ async function tidyEngine(its = []) {
 // page that is already running this build (below).
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+    // "Take me over." A page that was on its way as this worker did so has none (src/sw-register.ts).
+    if (event.data && event.data.type === 'CLAIM') event.waitUntil(self.clients.claim());
     // "Are you the build I am already running?" — asked by a page that loaded its
     // document from the network while this worker was still waiting. Yes when it
     // has loaded every script and stylesheet a page of this build starts with,

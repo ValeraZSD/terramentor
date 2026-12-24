@@ -838,6 +838,11 @@ console.log('\n--- installing a new build (the handover) -----------------------
                     if (answers) setTimeout(() => transfer?.[0]?.postMessage(yes), 0);
                     return;
                 }
+                if (msg?.type === 'CLAIM') {
+                    tab.claims = (tab.claims ?? 0) + 1;
+                    setTimeout(() => { container.controller = w; container.fire('controllerchange'); }, 0);
+                    return;
+                }
                 if (msg?.type !== 'SKIP_WAITING') return;
                 tab.handoversAsked++;
                 if (!handoverWorks) return;
@@ -931,10 +936,11 @@ console.log('\n--- installing a new build (the handover) -----------------------
         const tab = openTab({ handoverWorks: true });
         const own = tab.container.controller;
         tab.container.controller = null;
+        tab.registration.active = null;
         performance.getEntriesByType = () => ['http://localhost/assets/nl-1a.js', 'http://localhost/api/settings', 'https://elsewhere.test/assets/x.js'].map((name) => ({ name }));
         await tab.load();
         check('no worker yet: nobody is asked to keep anything', tab.toKeep ?? [], []);
-        tab.container.controller = own;
+        tab.registration.active = tab.container.controller = own;
         tab.container.fire('controllerchange');
         await new Promise((r) => setTimeout(r, 20));
         check('the first worker is given what the page had loaded of the app', tab.toKeep, [['/assets/nl-1a.js']]);
@@ -942,7 +948,25 @@ console.log('\n--- installing a new build (the handover) -----------------------
         tab.container.fire('controllerchange');
         await new Promise((r) => setTimeout(r, 20));
         check('...once: a later one has seen the requests itself', tab.toKeep.length, 1);
+        check('...and nobody was asked to take the page over', tab.claims ?? 0, 0);
         delete performance.getEntriesByType;
+    }
+
+    // The worker took over while this page was on its way (a reload during the first install): the browser gave it to the
+    // pages that were open and gives it to those that ask from now on.
+    {
+        const tab = openTab({ handoverWorks: true });
+        const own = tab.container.controller;
+        tab.container.controller = null;
+        performance.getEntriesByType = () => [{ name: 'http://localhost/assets/nl-1a.js' }];
+        await tab.load();
+        check('a page the active worker has not got asks it to take over', [tab.claims, tab.container.controller === own], [1, true]);
+        check('...and what it had loaded is kept as well', tab.toKeep, [['/assets/nl-1a.js']]);
+        check('...without a reload', tab.reloads, 0);
+        delete performance.getEntriesByType;
+        const usual = openTab({ handoverWorks: true });
+        await usual.load();
+        check('a page it has already asks for nothing', usual.claims ?? 0, 0);
     }
 
     {
@@ -1067,8 +1091,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
     // must say yes: which one the next start gets is not known.
     {
         const real = globalThis.setTimeout;
-        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. */
-        const ask = async (workers, { registered = true } = {}) => {
+        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none. */
+        const ask = async (workers, { register = null } = {}) => {
             const tab = openTab({ handoverWorks: true });
             await tab.load();
             const all = Object.fromEntries(Object.entries(workers).map(([slot, onKeep]) => {
@@ -1077,12 +1101,15 @@ console.log('\n--- installing a new build (the handover) -----------------------
                 return [slot, w];
             }));
             Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
-            if (registered !== true) tab.container.getRegistration = async () => undefined;
-            tab.container.ready = registered ? new Promise((r) => real(() => r(tab.registration), 5)) : new Promise(() => { });
+            let registered = 0;
+            if (register) {
+                tab.container.getRegistration = async () => undefined;
+                tab.container.register = async () => { registered++; await register(all); return tab.registration; };
+            }
             const waits = [];
             globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
             try {
-                return { said: await tab.app.keepApp(), waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
+                return { said: await tab.app.keepApp().catch((e) => e.name), registered, waits, asked: Object.keys(all).filter((slot) => all[slot].asked), shell: all.active?.asked?.shell, engine: all.active?.asked?.engine };
             } finally { globalThis.setTimeout = real; }
         };
         const yes = (say) => { say('coming'); say(true); };
@@ -1103,8 +1130,28 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('...after the wait for a first word, not the minute for the files', mute.waits, [5_000]);
         const slow = await ask({ active: (say) => { say('coming'); real(() => say(true), 60); } });
         check('one at work gets the time the files take', [slow.said, slow.waits], [true, [5_000, 60_000]]);
-        check('with no worker at all the app opens from nothing, and it says so', (await ask({}, { registered: false })).said, null);
-        check('...and one registered a moment later is waited for', (await ask({ active: yes }, { registered: 'soon' })).said, true);
+        check('there is one: none is registered', one.registered, 0);
+        const none = await ask({ active: yes }, { register: () => { } });
+        check('with no worker one is registered, and asked', [none.said, none.registered], [true, 1]);
+        // Asked before it has fetched the app, it would fetch it twice.
+        let there = false;
+        const coming = await ask({ installing: (say) => { say('coming'); say(there); } }, { register: ({ installing }) => { real(() => { there = true; installing.state = 'installed'; installing.fire('statechange'); }, 40); } });
+        check('...once it has the app', coming.said, true);
+        const failed = await ask({ installing: yes }, { register: ({ installing }) => { real(() => { installing.state = 'redundant'; installing.fire('statechange'); }, 5); } });
+        check('...and where it could not be installed the app is not kept', failed.said, false);
+        check('a browser that refuses one opens the app from nothing, and it says so', (await ask({}, { register: () => { throw new DOMException('no', 'SecurityError'); } })).said, null);
+        check('...a computer that did not answer is another matter', (await ask({}, { register: () => { throw new TypeError('Failed to fetch'); } })).said, 'TypeError');
+
+        // The boot guard dropped the worker and the saved pages under a page it leaves running (public/boot-guard.js).
+        const tab = openTab({ handoverWorks: true });
+        await tab.load();
+        const again = tab.worker('activated');
+        let count = 0;
+        tab.container.getRegistration = async () => undefined;
+        tab.container.register = async () => { count++; tab.registration.active = again; return tab.registration; };
+        window.fire('terramentor:repaired');
+        await new Promise((r) => real(r, 20));
+        check('a page whose worker was dropped registers it again, and has the app kept', [count, again.asked?.type], [1, 'KEEP']);
     }
 
     {
@@ -1126,8 +1173,9 @@ console.log('\n--- installing a new build (the handover) -----------------------
         let emitted = null;
         serviceWorkerPlugin().generateBundle.call({ emitFile: (f) => { emitted = f; } }, {}, bundle);
         const handlers = {};
+        let claims = 0;
         vm.runInNewContext(emitted.source, {
-            self: { addEventListener: (type, fn) => { handlers[type] = fn; }, skipWaiting() { }, clients: { claim: async () => { } }, location: { origin: 'http://localhost' } },
+            self: { addEventListener: (type, fn) => { handlers[type] = fn; }, skipWaiting() { }, clients: { claim: async () => { claims++; } }, location: { origin: 'http://localhost' } },
             caches: {}, fetch: async () => ({}), setTimeout, clearTimeout, URL, AbortController, console,
         });
         const ask = (data) => {
@@ -1146,6 +1194,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('the page reads its scripts and stylesheet as paths, nothing else', JSON.stringify(same),
             JSON.stringify(['/assets/index-A1.js', '/assets/vendor-react-A1.js', '/assets/index-A1.css']));
         ok('(the worker stores the on-demand code too)', ['on-demand-A1.js', 'on-demand-A1.css', 'KaTeX_Main-Regular-A1.woff2'].every((f) => emitted.source.includes(`/assets/${f}`)));
+        handlers.message({ data: { type: 'CLAIM' }, ports: [], waitUntil: () => { } });
+        check('the emitted worker takes over the pages that are open when it is asked to', claims, 1);
         ok('the emitted worker says yes to the page of its own build', ask({ type: 'HOLDS', urls: same }) === true);
         // By the time a slow connection has the new worker installed, the app
         // has started and Vite has added preloads for the parts it opened.
