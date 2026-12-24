@@ -52,7 +52,7 @@ export default function AuthGate() {
 const ACTION = { block: true, size: 'lg' } as const;
 const LABEL = 'block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1';
 
-type RecheckRef = { current: () => Promise<void> };
+type RecheckRef = { current: () => Promise<unknown> };
 
 /** Re-ask the server on a timer and whenever the tab comes back (see RECHECK_MS). */
 function useRecheck() {

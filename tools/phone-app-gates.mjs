@@ -386,6 +386,34 @@ section('signed out');
             [before, p.named('sessionEnded').length, /THE APP/.test(p.text()), p.fetched.length - asked], [true, 1, false, 0]);
     }
 
+    // A library that is still waking answers the start's question too late.
+    let woke = false;
+    const waking = page({ answer: (url) => (/auth\/status/.test(url) ? (woke ? { body: { enabled: true, authenticated: true, site: true } } : { status: 504, body: {} }) : {}) });
+    const again = [], soon = waking.w.setTimeout.bind(waking.w);
+    waking.w.setTimeout = (run, ms = 0) => (ms >= 1000 ? again.push([run, ms]) : soon(run, ms));
+    const auth = () => waking.g.useStore.getState();
+    const asks = () => waking.fetched.filter(([url]) => /auth\/status/.test(url)).length;
+    // A request sets its own timeout in the same list as it starts: that one is dropped at once.
+    const retry = async (due) => {
+        for (let i = 0; i < 40 && !again.some(([, ms]) => ms === due); i++) await wait(25);
+        const next = again.find(([, ms]) => ms === due);
+        next?.[0]();
+        again.length = 0;
+        await waking.settle();
+        return next?.[1];
+    };
+    const start = auth().loadAuth();
+    again.length = 0;
+    await start;
+    const opened = [auth().authChecked, auth().authExtra.site];
+    const pauses = [await retry(1000), await retry(2000)];
+    woke = true;
+    pauses.push(await retry(4000));
+    await wait(100);
+    const asked = asks();
+    check('a start that got no answer about signing in opens, and asks again until it has one', [opened, pauses, auth().authExtra.site, auth().authenticated, asked], [[true, undefined], [1000, 2000, 4000], true, true, 4]);
+    check('  and no more after that', again.some(([, ms]) => ms === 8000), false);
+
     const p = await gate({});
     await wait(150);
     check('the first screen is reported once, with the build of the page', p.named('ready'), [['ready', { buildId: 'own-build' }]]);

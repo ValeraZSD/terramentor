@@ -1442,7 +1442,8 @@ interface AppState {
      *  theme, the accent and the language: the change is the confirmation. */
     setThemeTint: (tint: string) => void;
     loadAuth: () => Promise<void>;
-    recheckAuth: () => Promise<void>;
+    /** True once the server has answered. */
+    recheckAuth: () => Promise<boolean>;
     login: (password: string) => Promise<void>;
     /** Set the first password from another device, with the server log's code. */
     setupFromRemote: (password: string, setupCode: string) => Promise<void>;
@@ -1682,6 +1683,18 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
         },
     });
 }
+
+/**
+ * The first question about signing in had no answer in time (a library that is
+ * still starting): the app opened without one, so it asks again until it has
+ * it. What an extension shows hangs on that answer (`authExtra`), and nothing
+ * else would ask before the next start.
+ */
+const askAuthAgain = (get: () => AppState, wait = 1000): void => {
+    setTimeout(() => {
+        void get().recheckAuth().then((answered) => { if (!answered) askAuthAgain(get, Math.min(wait * 2, 30_000)); });
+    }, wait);
+};
 
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
@@ -2001,6 +2014,7 @@ export const useStore = create<AppState>((set, get) => ({
             // If even the status probe fails, don't hard-lock the user out of a
             // local session — assume open and let real requests surface errors.
             set({ authChecked: true });
+            askAuthAgain(get);
         }
     },
 
@@ -2023,22 +2037,25 @@ export const useStore = create<AppState>((set, get) => ({
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
             // As in loadAuth: a signed-out page may be taken elsewhere.
-            if (enabled && !authenticated && takeSignedOut(status)) return;
+            if (enabled && !authenticated && takeSignedOut(status)) return true;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
                 && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
                 && before.authTailscale === (tailscale ?? null)
                 && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere
-                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return;
+                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return true;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
             }
-        } catch {
+            return true;
+        } catch (e) {
             // A failed probe is not a verdict — leave whatever we last knew
             // standing rather than locking or unlocking on a dropped request.
+            // Signed out is an answer: the phone app sends nothing until someone is in.
+            return isSignedOut(e);
         }
     },
 
