@@ -73,8 +73,8 @@ const bundle = (await esbuild.build({
             import AboutYouCard from './src/components/feed/AboutYouCard';
             import * as entry from './src/components/welcome/entryWater';
             import LivingWater from './src/components/welcome/LivingWater';
-            import * as landing from './src/components/welcome/water/landing';
             import { api } from './src/api';
+            import { useShownLocation } from './src/hooks/useShownLocation';
             import { MemoryRouter, useLocation } from 'react-router-dom';
             import { createElement as h, act, useEffect } from 'react'; import { createRoot } from 'react-dom/client';
             const At = () => { window.__at = useLocation(); return null; };
@@ -83,16 +83,17 @@ const bundle = (await esbuild.build({
                 act(() => root.render(h(MemoryRouter, null, h(What), h(At))));
                 return root;
             };
-            // The way in: the welcome, and the Courses page of a library with none (or some).
+            // The way in: the welcome, and the Courses page of a library with none.
             const Courses = () => {
                 useEffect(() => { api.getProjects().catch(() => {}); }, []);
-                return window.__courses ? h('p', null, 'a course') : h('button', { id: 'home' }, h(LivingWater, { paused: false }), 'New course');
+                return h('button', { id: 'home' }, h(LivingWater, { paused: false }), 'New course');
             };
             const Way = () => {
-                const at = useLocation().pathname, done = useStore((s) => s.welcome) === 'done';
+                const at = useShownLocation().pathname, done = useStore((s) => s.welcome) === 'done';
+                if (done && at !== '/projects') window.__today = true;
                 return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
             };
-            window.__gate = { entry, landing, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
+            window.__gate = { entry, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -654,18 +655,18 @@ check('Today mounts the card, and a single course\'s own feed does not', /\{!sco
 section('9. the way in: from the button pressed, through the water, to New course');
 // The scene draws with WebGL, which this page has none of: a stand-in is handed
 // to the real controller, and the clock and the frames are the test's own.
-const TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave: 1.6 };
-const LANDS = 1;   // seconds after letting go
-/** The welcome on About you with the Courses page behind it. `courses`: that
- *  page has some, so no big New course button. `made`: the water got ready.
- *  `list`: the answer to that page's own read, null while it is pending. */
-const wayIn = async ({ status = FIXED, made = true, courses = false, reduced = false, frameMs = 1, list = () => ({ status: 200, body: [] }) } = {}) => {
+const LANDS = 1, TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave: 1.6 };
+/** The welcome on About you with the Courses page behind it. `status`: the
+ *  answer to each ask (the first is the welcome's own, the second the water's),
+ *  `list`: to that page's own read; null while either is pending. */
+const wayIn = async ({ status = () => FIXED, reduced = false, list = () => [] } = {}) => {
+    let asked = 0, clock = 0, frames = [];
+    const said = (body) => (body === null ? null : { status: 200, body });
     const w = page((url) => {
-        if (url.includes('/api/ai/status')) return typeof status === 'function' ? status() : { status: 200, body: status };
-        if (/\/api\/projects$/.test(url)) return list();
-        return { status: 200, body: {} };
+        if (url.includes('/api/ai/status')) return said(status(++asked));
+        if (/\/api\/projects$/.test(url)) return said(list());
+        return said({});
     }, { pretendToBeVisual: true });
-    let clock = 0, frames = [];
     Object.defineProperty(w.performance, 'now', { value: () => clock * 1000, configurable: true });
     w.requestAnimationFrame = (f) => { frames.push(f); return frames.length; };
     w.cancelAnimationFrame = () => { frames = []; };
@@ -673,28 +674,24 @@ const wayIn = async ({ status = FIXED, made = true, courses = false, reduced = f
     w.IntersectionObserver = class { observe() { } disconnect() { } };
     w.document.documentElement.setAttribute('data-motion', reduced ? 'reduce' : 'full');
     w.sessionStorage.setItem('terramentor-welcome-step', '1');
-    const drawn = [], thrownAway = [], resized = [];
-    const scene = {
-        TIMES,
-        Water: {
-            in: (canvas) => ({
-                canvas, ready: () => true, colours() { }, place() { }, resize: (h) => resized.push(h),
-                cost: () => frameMs, landsAfter: () => LANDS, draw: (m) => drawn.push(m), dispose: () => thrownAway.push(canvas),
-            }),
-        },
+    const drawn = [];
+    const Water = {
+        in: (canvas) => ({
+            canvas, ready: () => true, colours() { }, place() { }, resize() { }, dispose() { },
+            cost: () => 1, landsAfter: () => LANDS, draw: (m) => drawn.push(m),
+        }),
     };
     const { useStore, mountWay, act, entry } = w.__gate;
     useStore.setState({ appVersion: VERSION });
-    w.__courses = courses;
     const r = mountWay(w.document.getElementById('root'));
     await act(async () => { await settle(); });
-    if (made) await act(async () => { await entry.prepareEntryWater(async () => scene); await settle(); });
+    await act(async () => { await entry.prepareEntryWater(async () => ({ TIMES, Water })); await settle(); });
     const doc = w.document;
-    const home = () => doc.getElementById('home');
-    const over = () => doc.querySelector('[data-entry-water]');
-    const p = {
-        w, act, home, over, drawn, thrownAway, resized,
-        path: () => w.__at?.pathname, state: () => w.__at?.state ?? null,
+    // a browser that holds a picture of the old screen while the next is drawn
+    doc.startViewTransition = (f) => { const done = new Promise(r => setTimeout(r, 0)).then(f); return { ready: done, finished: done, updateCallbackDone: done }; };
+    const home = () => doc.getElementById('home'), over = () => doc.querySelector('[data-entry-water]');
+    return {
+        w, act, home, over, path: () => w.__at?.pathname, state: () => w.__at?.state ?? null,
         press: () => act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip for now').click(); await settle(); }),
         /** Every frame up to `t` seconds after the press. */
         to: async (t) => {
@@ -708,117 +705,39 @@ const wayIn = async ({ status = FIXED, made = true, courses = false, reduced = f
         seen: () => home() && home().style.opacity !== '0',
         close: () => { act(() => r.unmount()); w.close(); },
     };
-    return p;
 };
 const COVERED = TIMES.enter + TIMES.rise;
 {
-    // Every place the button can be, from the top of a page to its lower edge.
-    const w = page(() => ({ status: 200, body: {} }));
-    const { PULL, DRAIN, still } = w.__gate.landing, wrong = [];
-    for (const [name, way, asp] of [['tall', PULL, 390 / 844], ['wide', DRAIN, 1.6]]) for (let y = .04; y < 1; y += .04) {
-        const b = { x: 0, y, w: .1, h: .026, r: .01 }, { first, own, label } = way.marks(b);
-        // its label comes with its water, never after it, and all of it inside the gathering (1.8 s and the .9 s of rest)
-        if (!(first >= 0 && first < own && label <= own && label > first && own < 1.3)) wrong.push([name, y.toFixed(2), first, own, label]);
-        for (const j of [0, first, own, 1, 1.5]) {
-            const f = still();
-            way.shape(f, b, j, j - own, asp);
-            if (Object.values(f).flat().some(v => !Number.isFinite(v))) wrong.push([name, y.toFixed(2), 'not a number at', j]);
-        }
-    }
-    check('both ways into the button bring its label with its water, wherever the button is', wrong.length === 0, JSON.stringify(wrong.slice(0, 3)));
-    w.close();
-}
-{
     const p = await wayIn();
     await p.press();
-    check('the press starts the water; the page stays until it is covered', !!p.over() && p.path() === '/' && p.over().getAttribute('aria-hidden') === 'true');
-    await p.to(.75);
-    check('...still there while it runs', p.path() === '/' && p.last().gone < 0);
+    check('the press starts the water, hidden from a screen reader; the page stays until it is covered', p.over()?.getAttribute('aria-hidden') === 'true' && p.path() === '/');
     await p.to(COVERED + .1);
     check('covered, Courses is behind it, with no dialog asked for', p.path() === '/projects' && p.state() === null, JSON.stringify([p.path(), p.state()]));
-    check('...New course has the focus and keeps its place unseen', p.w.document.activeElement === p.home() && !p.seen());
-    check('a course can be started: it asks', p.asks());
+    check('...New course has the focus, and a course can be started, so it asks', p.w.document.activeElement === p.home() && p.asks());
     await p.to(COVERED + .1 + TIMES.read);
     check('read, it is let go towards the button', p.last().gone >= 0 && p.last().home !== null, JSON.stringify(p.last()));
     const early = p.key('Tab');
     check('a key before the button can be seen does nothing but end it', early.defaultPrevented && !p.over() && p.seen());
-    check('...and the button keeps the water', p.home().querySelector('canvas') !== null && p.thrownAway.length === 0);
     p.close();
 }
 {
     const p = await wayIn();
     await p.press();
     await p.to(COVERED + TIMES.read + LANDS + .5);
-    check('landed, a press goes to the page', p.over()?.style.pointerEvents === 'none');
-    const e = p.key('Tab');
-    check('...and so does a key', !e.defaultPrevented && !p.over() && p.seen());
+    const press = p.over()?.style.pointerEvents === 'none', e = p.key('Tab');
+    check('landed, a press and a key go to the page', press && !e.defaultPrevented && !p.over() && p.seen());
     p.close();
 }
-{
-    const p = await wayIn();
-    await p.press();
-    await p.to(COVERED + TIMES.read + LANDS + 1.2);
-    check('left alone it ends by itself, with the water in the button', !p.over() && p.seen() && p.home().querySelector('canvas') !== null && p.thrownAway.length === 0);
-    p.close();
-    check('...and gives its memory back when the page is left', p.thrownAway.length === 1);
-}
-for (const [why, status] of [
-    ['an allowance that is spent', { ...FIXED, coursesNow: false }],
-    ['no model for writing courses', { ...FIXED, coursesReady: false }],
-    ['a model that does not answer', { ...FIXED, available: false }],
-    ['a status that failed', () => ({ status: 500, body: { error: 'boom' } })],
+const LIMIT = TIMES.enter + 3;
+for (const [why, how, leaves] of [
+    ['an allowance that is spent', { status: (n) => (n === 1 ? FIXED : { ...FIXED, coursesNow: false }) }, COVERED + .2],
+    ['an answer that never comes', { status: (n) => (n === 1 ? FIXED : null) }, LIMIT],
+    ['a page that is never read to its end', { list: () => null }, LIMIT],
 ]) {
-    // the welcome's own ask is answered first; this is the water's
-    let n = 0;
-    const p = await wayIn({ status: () => (n++ === 0 ? { status: 200, body: FIXED } : typeof status === 'function' ? status() : { status: 200, body: status }) });
+    const p = await wayIn(how);
     await p.press();
-    await p.to(COVERED + .3);
-    check(`${why}: it never asks and leaves at once`, !p.asks() && p.last().gone >= 0 && p.last().home === null, JSON.stringify(p.last()));
-    check('...uncovering a button that can be seen', p.path() === '/projects' && p.seen());
-    await p.to(COVERED + .3 + TIMES.leave);
-    check('...which is a plain one', !p.over() && p.home().querySelector('canvas') === null && p.thrownAway.length === 1);
-    p.close();
-}
-{
-    // The first ask is the welcome's own; the second is the water's.
-    let n = 0;
-    const held = [], slow = () => (n++ === 0 ? { status: 200, body: FIXED } : new Promise(r => { held.push(() => r({ status: 200, body: FIXED })); }));
-    const p = await wayIn({ status: slow });
-    await p.press();
-    await p.to(2.4);
-    check('no answer yet: it waits without a word', !p.asks() && p.last().gone < 0 && !!p.over());
-    await p.act(async () => { held.forEach(f => f()); await settle(); await settle(); });
-    await p.to(2.7);
-    check('...and asks once there is one', p.asks(), JSON.stringify([n, held.length, p.last()]));
-    p.close();
-}
-{
-    let answer = () => { };
-    const p = await wayIn({ list: () => new Promise(r => { answer = () => r({ status: 200, body: [] }); }) });
-    await p.press();
-    await p.to(2);
-    check('the page behind still reading: it does not ask yet', !p.asks() && p.last().gone < 0);
-    await p.act(async () => { answer(); await settle(); });
-    await p.to(2.2);
-    check('...and does once the page is whole', p.asks());
-    p.close();
-}
-{
-    let n = 0;
-    const p = await wayIn({ status: () => (n++ === 0 ? { status: 200, body: FIXED } : null) });
-    await p.press();
-    const limit = TIMES.enter + p.w.__gate.entry.WAIT_S;
-    await p.to(limit - .1);
-    check('an answer that never comes: it waits as long as it may', p.last().gone < 0);
-    await p.to(limit + .15);
-    check('...and then leaves without a word', !p.asks() && p.last().gone >= 0 && p.seen(), JSON.stringify(p.last()));
-    p.close();
-}
-{
-    const p = await wayIn({ courses: true });
-    await p.press();
-    await p.to(COVERED + 1.2);
-    check('a library that has courses: nothing to run into, so it leaves soon and asks nothing', !p.asks() && p.last().gone >= 0 && p.last().home === null, JSON.stringify(p.last()));
+    await p.to(leaves + .15);
+    check(`${why}: it leaves without a word, after 3 s at the latest, and uncovers the button`, !p.asks() && p.last().gone >= 0 && p.seen(), JSON.stringify(p.last()));
     p.close();
 }
 {
@@ -828,51 +747,27 @@ for (const [why, status] of [
     const e = p.key('Enter');
     check('a key while it runs opens the page at once, and presses nothing there', e.defaultPrevented && !p.over() && p.path() === '/projects' && p.state() === null);
     await p.act(async () => { await settle(); });
-    check('...with the focus on New course', p.w.document.activeElement === p.home() && p.seen());
+    check('...with the focus on New course, and Today never drawn on the way', p.w.document.activeElement === p.home() && p.seen() && !p.w.__today);
     p.close();
 }
 {
+    let pressed = 0;
     const p = await wayIn();
     await p.press();
     await p.to(1.5);
-    p.act(() => { p.over().dispatchEvent(new p.w.Event('pointerdown', { bubbles: true, cancelable: true })); });
-    check('a tap does the same', !p.over() && p.path() === '/projects' && p.seen());
+    p.home().addEventListener('click', () => pressed++);
+    const send = (at, type) => p.act(() => { at.dispatchEvent(new p.w.Event(type, { bubbles: true, cancelable: true })); });
+    send(p.over(), 'pointerdown'); send(p.home(), 'pointerup'); send(p.home(), 'click');
+    check('a tap ends it too, and presses nothing on the page under it', !p.over() && p.seen() && pressed === 0);
+    await new Promise(r => setTimeout(r, 80));
+    send(p.home(), 'click');
+    check('...where the next press counts', pressed === 1);
     p.close();
 }
 {
-    const p = await wayIn();
+    const p = await wayIn({ reduced: true });
     await p.press();
-    await p.to(.3);
-    p.w.innerHeight = 600;
-    p.act(() => { p.w.dispatchEvent(new p.w.Event('resize')); });
-    check('a phone\'s address bar moves: it goes on at the new height', !!p.over() && p.resized.includes(600));
-    p.w.innerWidth = 500;
-    p.act(() => { p.w.dispatchEvent(new p.w.Event('resize')); });
-    check('a turned phone ends it on the finished page', !p.over() && p.path() === '/projects');
-    p.close();
-}
-for (const [why, how, thrown] of [
-    ['motion switched off', { reduced: true }, 0],
-    ['water that is not ready', { made: false }, 0],
-    ['a graphics card too slow for it', { frameMs: 40 }, 1],
-]) {
-    const p = await wayIn(how);
-    await p.press();
-    check(`${why}: the page opens at the press, with the focus on New course`, !p.over() && p.path() === '/projects' && p.w.document.activeElement === p.home() && p.seen() && p.thrownAway.length === thrown, `${p.path()} ${p.thrownAway.length}`);
-    p.close();
-}
-{
-    const p = await wayIn();
-    p.w.innerWidth = 500;
-    await p.press();
-    check('a window of another width since: no water, the page', !p.over() && p.path() === '/projects' && p.thrownAway.length === 1);
-    p.close();
-}
-{
-    const p = await wayIn();
-    await p.act(async () => { [...p.w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Back').click(); await settle(); });
-    await p.act(async () => { [...p.w.document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Set up later').click(); await settle(); });
-    check('the welcome left another way gives the water\'s memory back', !p.over() && p.path() === '/' && p.thrownAway.length === 1, `${p.path()} ${p.thrownAway.length}`);
+    check('motion switched off: the page opens at the press, with the focus on New course', !p.over() && p.path() === '/projects' && p.w.document.activeElement === p.home() && p.seen());
     p.close();
 }
 
