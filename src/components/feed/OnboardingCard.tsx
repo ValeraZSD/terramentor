@@ -3,6 +3,7 @@ import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useOpenMasteryCheck } from '../../hooks/useOpenMasteryCheck';
 import { useStore } from '../../store';
+import { useReloadWithAnswers } from '../LoadFailed';
 import { Check, Compass, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
@@ -73,10 +74,12 @@ const STEPS: { key: StepKey; label: string; help?: string }[] = [
  * finished during the visit stays, every row ticked, until the next visit;
  * one already finished, or dismissed, is not drawn at all.
  */
-export default function OnboardingCard({ targets, onShow }: {
+export default function OnboardingCard({ targets, onShow, atTop }: {
     targets: StepTargets;
     /** Bring Today's card with this key into view. */
     onShow: (key: string) => void;
+    /** Is the reader at the top of Today, where a card that comes late pushes nothing away? */
+    atTop: () => boolean;
 }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
@@ -110,7 +113,10 @@ export default function OnboardingCard({ targets, onShow }: {
         return api.getOnboarding()
             .then((s: OnboardingStatus) => {
                 if (n !== asked.current) return;
-                if (finishedOnArrival.current == null) finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
+                if (finishedOnArrival.current == null) {
+                    finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
+                    setHidden(false);
+                }
                 // Focus inside the card: a tick may take the focused button away.
                 const at = document.activeElement;
                 keepFocus.current = !!at && at !== sectionRef.current && !!sectionRef.current?.contains(at);
@@ -130,6 +136,11 @@ export default function OnboardingCard({ targets, onShow }: {
         const id = window.setTimeout(() => void load(), RECHECK_MS);
         return () => window.clearTimeout(id);
     }, [signal]);
+
+    // Opened without the computer, it had nothing to draw: it comes when that
+    // is back, and what was done meanwhile ticks once those answers are there.
+    const lost = hidden && finishedOnArrival.current == null;
+    useReloadWithAnswers(lost, false, () => { if (showing || (lost && atTop())) return load(); });
 
     // A tick that takes away the focused button (the plan saved after its
     // dialog handed focus back to "Choose a date"): focus would fall to the
