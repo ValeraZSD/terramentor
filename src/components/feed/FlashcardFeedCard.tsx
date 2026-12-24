@@ -3,7 +3,7 @@ import ReadAloudButton from '../ui/ReadAloudButton';
 import { useConfirmPress } from '../../hooks/useConfirmPress';
 import { useTapGuard } from '../../hooks/useTapGuard';
 import { explainRegion } from '../../utils/lessonSelection';
-import { useStore } from '../../store';
+import { ratingOfFeedCard, useStore } from '../../store';
 import { focusIsLost } from '../../utils/a11y';
 import { Button } from '../ui/Button';
 import { Undo2 } from 'lucide-react';
@@ -70,7 +70,8 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
 
     // The text the learner corrected is the text shown, without a reload.
     const fc = edited ? { ...card.card, ...edited } : card.card;
-    const waits = useCardWaits(fc.id);
+    // Of this copy's own rating, also when the stream has mounted it again; by the card for one given before the page was loaded.
+    const waits = useCardWaits(fc.id, given?.name ?? ratingOfFeedCard(card.key));
     const retention = useProjectRetention(fc.project_id);
     const media = parseCardMedia(fc.media);
 

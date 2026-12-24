@@ -19,7 +19,7 @@
 import { api, newAttemptId } from '../api';
 import { isUnreached, onServerReachChange, serverDown } from '../utils/serverReach';
 import {
-    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
+    allAnswers, answersRead, diskDone, forgetAnswer, hasFirstCopy, heardSaved, isFirstSend, isHeld, isOnlyHere, nextSeq, noteGiven, noteSaved, onFirstSend, onFoundMore, onRefusedElsewhere, onSavedElsewhere, ping, QUIET, readAnswers, waitingAnswers, writeAnswer,
     type WaitingAnswer,
 } from './answerStore';
 import { lastClockReading } from './serverClock';
@@ -133,11 +133,12 @@ async function send(a: WaitingAnswer, keepalive = false): Promise<Sent> {
 function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
     if (sent.outcome !== 'recorded' && sent.outcome !== 'refused') return;
     refusedMeanwhile.delete(answer.id);
-    // Taken back while it was on its way: its refusal is nobody's business now.
-    if (sent.outcome === 'refused' && !isHeld(answer.id)) return;
+    // Taken back while it was on its way, or another tab has heard and said the
+    // same. What another tab says of one on its first send is left to this word.
+    if (!isHeld(answer.id) && !isFirstSend(answer.id)) return;
     if (sent.outcome === 'refused') askedAgain.add(answer.id);
     // Before it is off the disk: a tab that no longer finds it there has to know why.
-    else if (!watched) { noteSaved(answer.id); ping(answer.id); }
+    else if (!watched) { noteSaved(answer); ping(answer.id); }
     if (sent.outcome === 'recorded') void forgetAnswer(answer.id, journal?.(answer));
     else if (watched || QUIET.has(answer.kind)) void forgetAnswer(answer.id);
     else void writeAnswer({ ...answer, refused: messageOf(sent.error), refusedKey: keyOf(sent.error), refusedAt: Date.now() });
@@ -160,6 +161,15 @@ function hearMeanwhile(id: string): boolean {
     askedAgain.add(id);
     tell({ answer, outcome: 'refused', watched: false, error: Object.assign(new Error(answer.refused), { data: { messageKey: answer.refusedKey } }) });
     return true;
+}
+
+/** The same for one that another tab has brought to the server. */
+function hearSaved(id: string): void {
+    const answer = heardSaved(id);
+    if (!answer) return;
+    noteSaved(answer);
+    void forgetAnswer(id, journal?.(answer));
+    tell({ answer, outcome: 'recorded', watched: false });
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
@@ -217,7 +227,8 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
     if (sent?.outcome === 'refused') throw sent.error;
     onFirstSend(answer.id, false);
     const waiting = await waits();
-    // Once the screen has this, or it would hear of a refusal before it knows that the answer waits.
+    // Once the screen has this, or it would hear what became of the answer before it knows that it waits.
+    setTimeout(() => hearSaved(answer.id));
     void whole.then(() => setTimeout(() => hearMeanwhile(answer.id)));
     return waiting;
 }
@@ -326,7 +337,7 @@ export function sendWaiting(): Promise<void> {
 }
 
 /** Something changed for the better: what waits is tried now, whatever pause it was in. */
-function sendNow(): void {
+export function sendNow(): void {
     nows++;
     notBefore.clear();
     if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
@@ -339,8 +350,14 @@ if (typeof window !== 'undefined') {
     const sendRead = () => { if (allAnswers().length) void sendWaiting(); };
     void answersRead.then(sendRead);
     onFoundMore(sendRead);
-    // Heard by the tab that sent it, but given here perhaps: its card must not
-    // look saved, and the learner may be looking at this tab. One that is on its
-    // way from here may get its own word.
+    // Heard by the tab that sent it, but given here perhaps, and the learner may
+    // be looking at this tab: what follows a save follows here, and the card of
+    // a refused one must not look saved. A refused one that is on its way from
+    // here may get its own word.
+    onSavedElsewhere((answer) => {
+        // It is off this page already, and that tab may still be writing it down, or fail to.
+        journal?.(answer)?.catch(() => { /* this page knows it all the same */ });
+        tell({ answer, outcome: 'recorded', watched: false });
+    });
     onRefusedElsewhere((answer) => { refusedMeanwhile.set(answer.id, answer); hearMeanwhile(answer.id); });
 }

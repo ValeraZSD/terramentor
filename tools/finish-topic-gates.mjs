@@ -910,7 +910,7 @@ try {
         });
     }
     // The stream loaded anew without the computer is composed from that copy as well.
-    const stream = (c) => ({ items: [c], header: null, exhausted: true });
+    const stream = (c) => ({ items: [c], header: { stats: null }, exhausted: true });
     const enforced = (over = {}) => card({ gateMode: 'enforced', ...over });
     const taken = (path, body) => app.act(async () => { window.dispatchEvent(new window.CustomEvent('evidence-changed', { detail: { path, body: JSON.stringify(body) } })); });
     /** The computer goes away, and the stream is composed here: from a copy that has the topic as `over` says. */
@@ -1189,9 +1189,9 @@ try {
             if (since?.length === 0) await app.act(async () => { window.dispatchEvent(new window.Event('evidence-changed')); });
             else if (Array.isArray(since)) await taken(...since);
             const word = ['recorded', 'refused'].find(w => w === since?.how);
+            // Its card asks for the facts at once, and by then the computer is gone.
+            if (word || since?.how === 'elsewhere') h.facts = silent;
             if (word) {
-                // Its card asks for the facts at once, and by then the computer is gone.
-                h.facts = silent;
                 h.sendAnswer = async (tell) => { tell(word); throw new Error('cut off'); };
                 await app.giveNow(since);
             }
