@@ -220,7 +220,7 @@ section('a second look at the letters\' colour');
 // ---------------------------------------------------------------------------
 section('the models on a picture we drew');
 
-const { LABEL_FINDER, findLabels, labelFinderLoaded, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
+const { LABEL_FINDER, findLabels, forgetLabels, labelFinderLoaded, withoutMarks, stopLabelFinder } = await import(`${B}labelFinder.js`);
 const shippedModels = LABEL_FINDER.models;
 const fixture = new URL('./fixtures/label-finder/', import.meta.url);
 const plantPng = readFileSync(new URL('plant.png', fixture));
@@ -310,9 +310,27 @@ const checkPlaces = (what, found, drawn) => {
 section('one at a time, stopped, out of time, missing');
 {
     const refusal = async (p) => { try { await p; return null; } catch (e) { return e; } };
+    forgetLabels();
     const [one, two] = await Promise.all([findLabels(plantPng), findLabels(plantPng)]);
     ok('two asked for together are both answered', one.labels.length === plant.labels.length && two.labels.length === plant.labels.length);
 
+    // Saved cards opened again: read once, then known.
+    await stopLabelFinder();
+    one.labels[0].name = 'changed by a caller';
+    const again = await findLabels(Buffer.from(plantPng));
+    ok('a picture read before is answered without the models', !labelFinderLoaded());
+    same('…with all that was found, whatever became of the first answer', again, two);
+    ok('…to nobody who has left', (await refusal(findLabels(plantPng, { signal: AbortSignal.abort() })))?.name === 'AbortError');
+    const dot = (n) => { const c = createCanvas(40 + n, 40); return c.toBuffer('image/png'); };
+    for (let n = 0; n < 50; n++) { if (n === 25) await findLabels(plantPng); await findLabels(dot(n)); }
+    await stopLabelFinder();
+    await findLabels(plantPng);
+    const used = labelFinderLoaded();
+    await findLabels(dot(0));
+    same('fifty are kept, the ones asked for last', [used, labelFinderLoaded()], [false, true]);
+
+    // From here on every picture is looked at.
+    forgetLabels();
     const gone = new AbortController();
     const given = refusal(findLabels(plantPng, { signal: gone.signal }));
     const next = findLabels(plantPng);
@@ -322,12 +340,14 @@ section('one at a time, stopped, out of time, missing');
     ok('one given up on before its turn is never looked at', (await refusal(findLabels(plantPng, { signal: AbortSignal.abort() })))?.name === 'AbortError');
 
     const usual = { ...LABEL_FINDER };
+    forgetLabels();
     LABEL_FINDER.limitMs = 1;
     const late = await refusal(findLabels(plantPng));
     same('past the time limit it stops, and says so', [late?.status, late?.reason], [504, 'too_slow']);
     LABEL_FINDER.limitMs = usual.limitMs;
     ok('…and the next one is answered', (await findLabels(plantPng)).labels.length === plant.labels.length);
 
+    forgetLabels();
     LABEL_FINDER.idleMs = 50;
     await findLabels(plantPng);
     const held = labelFinderLoaded();
@@ -397,6 +417,7 @@ section('the route');
     same('no picture either', (await ask(Buffer.from('hello, this is only text'))).body.messageKey, 'That file is not a picture the app can show.');
     same('a file past the limit', (await ask(Buffer.concat([plantPng, Buffer.alloc(12 * 1024 * 1024)]))).status, 413);
 
+    forgetLabels();
     const gone = new AbortController();
     const left = ask(plantPng, gone.signal).catch(e => e.name);
     setTimeout(() => gone.abort(), 80);

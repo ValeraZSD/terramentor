@@ -58,7 +58,7 @@ app.post('/api/nodes/:id/covered-pictures', handleUpload, (req, res) => {
 
 /**
  * Where the labels of a picture stand and what they say, for the editor to
- * offer (server/labelFinder.js). Nothing is kept. A page that leaves stops it.
+ * offer (server/labelFinder.js). Nothing is stored. A page that leaves stops it.
  */
 app.post('/api/covered-pictures/labels', handleUpload, async (req, res) => {
     if (!req.file) return res.status(400).json(keyed('That file is not a picture the app can show.'));

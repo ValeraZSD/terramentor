@@ -10,6 +10,7 @@
 // The worker is started on the first picture and let go when none has come for
 // a while: loaded, the models hold a few hundred megabytes.
 
+import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { sniffMediaType } from './fileKinds.js';
@@ -118,6 +119,23 @@ async function look(buf, signal) {
 let queue = Promise.resolve();
 
 /**
+ * What was found in the last pictures, by their bytes, while the server runs:
+ * cards from a picture are opened again and again to be edited, and reading a
+ * photo takes seconds each time.
+ */
+const KEPT = 50;
+/** @type {Map<string, { labels: any[], w: number, h: number }>} */
+const kept = new Map();
+/** Every picture is read anew (for the gate). */
+export const forgetLabels = () => kept.clear();
+const recall = (key) => {
+    const found = kept.get(key);
+    // Asked for again, it is the last to go.
+    if (found) { kept.delete(key); kept.set(key, found); }
+    return found;
+};
+
+/**
  * A name without the mark beside it: a map's star, dot or cross is read as a
  * sign, as a nought before the name, or as one Chinese character at the end of
  * a name in Latin letters.
@@ -152,9 +170,18 @@ function placeOf([x0, y0, x1, y1], w, h) {
  */
 export async function findLabels(buf, { signal } = {}) {
     checkPicture(buf);
-    const turn = queue.then(() => { if (signal?.aborted) throw stopped(); return look(buf, signal); });
-    queue = turn.then(() => {}, () => {});
-    const { labels, w, h } = await turn;
+    if (signal?.aborted) throw stopped();
+    const key = `${LABEL_FINDER.models}\n${createHash('sha256').update(buf).digest('hex')}`;
+    let found = recall(key);
+    if (!found) {
+        // The same picture may have been read while this one waited for its turn.
+        const turn = queue.then(() => { if (signal?.aborted) throw stopped(); return recall(key) ?? look(buf, signal); });
+        queue = turn.then(() => {}, () => {});
+        found = await turn;
+        kept.set(key, found);
+        if (kept.size > KEPT) kept.delete(kept.keys().next().value);
+    }
+    const { labels, w, h } = found;
     return {
         labels: labels.slice(0, MAX_COVERS).map(({ box, name, sure }) => ({ at: placeOf(box, w, h), name: coverName(withoutMarks(name)), sure })),
         w, h,
