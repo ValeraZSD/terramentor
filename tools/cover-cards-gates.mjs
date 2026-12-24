@@ -202,6 +202,26 @@ section('editing keeps the reviews');
     ok('…with its review', back.find(r => r.id === b.id)?.review_count === 1);
     ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort().join() === `1,2,3,${next}`; }), back);
 
+    // The part covered again instead of brought back: the new cover has a number of its own.
+    const now = async () => (await call('GET', `/api/covered-pictures/${a.id}`)).body;
+    const save = (page, shapes) => call('PUT', `/api/covered-pictures/${a.id}`, { ...page, shapes });
+    const live = () => all('SELECT id, back, review_count FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
+    const renumbered = (page, how) => { const n = page.highest + 1; return page.shapes.map(s => (s.n === 1 ? how({ ...s, n }) : s)); };
+    const page = await now();
+    await save(page, page.shapes.filter(s => s.n !== 1));
+    ok('…a part taken off is gone', !live().some(r => r.id === a.id), live());
+    const without = (await call('GET', `/api/covered-pictures/${c.id}`)).body;
+    const again = await call('PUT', `/api/covered-pictures/${c.id}`, { ...without, shapes: [...without.shapes, { ...box(without.highest + 1, 0.16, 'ascending Aorta') }] });
+    same('covered again by hand under its old name, it is the old card with its review, not a second one', [again.status, again.body?.added, again.body?.removed, live().filter(r => /aorta/i.test(r.back)).map(r => [r.id, r.review_count])], [200, 1, 0, [[a.id, 1]]]);
+    ok('…and Recently deleted holds it no more', !(await call('GET', '/api/deleted')).body.items.some(i => i.table === 'flashcards' && i.id === a.id));
+    const swapped = await save(await now(), renumbered(await now(), s => ({ ...s, name: 'The aorta' })));
+    same('a cover taken off and put back on the same place in one save keeps its card, whatever its name is now', [swapped.body?.added, swapped.body?.removed, live().find(r => r.id === a.id)?.back], [0, 0, 'The aorta']);
+    const elsewhere = await save(await now(), renumbered(await now(), s => ({ ...s, at: [0.7, 0.8, 0.8, 0.9] })));
+    same('…but one with that name on another part of the picture is a new card', [elsewhere.body?.added, elsewhere.body?.removed, live().some(r => r.id === a.id)], [1, 1, false]);
+    const twin = live().find(r => r.back === 'The aorta').id;
+    await call('DELETE', `/api/ai/flashcards/${twin}`);
+    await call('POST', `/api/deleted/flashcards/${a.id}/restore`);
+
     const none = await call('PUT', `/api/covered-pictures/${a.id}`, { shapes: [] });
     ok('an edit that covers nothing is refused and changes nothing', none.status === 400 && all('SELECT id FROM live_flashcards WHERE cover_set = ?', set).length === 4, none);
     const plain = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'What pumps blood?', 'The heart')").run(topic).lastInsertRowid);
@@ -437,7 +457,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'cardChange', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -454,6 +474,11 @@ section('the page: moving, stretching, listing');
         ok('a flat swipe along a label covers a line of it', flat && near([flat[0], flat[2]], [0.2, 0.4]) && (flat[3] - flat[1]) * 800 >= 17.9 && flat[1] < 0.5 && flat[3] > 0.5, flat);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
+        const kept = { shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.3, 0.2], name: 'Aorta' }, { n: 2, kind: 'box', at: [0.5, 0.1, 0.7, 0.2], name: 'Septum' }], cards: [{ n: 1, name: 'Aorta' }, { n: 2, name: 'Septum' }] };
+        const off = (...drawn) => page.cardChange([kept.shapes[1], ...drawn], kept);
+        same('the editor says what a save makes and deletes, and counts a part covered again as neither', [
+            off(), off({ n: 3, kind: 'box', at: [0.12, 0.1, 0.33, 0.21], name: 'aorta' }), off({ n: 3, kind: 'box', at: [0.12, 0.6, 0.33, 0.7], name: 'Aorta' }), page.cardChange(kept.shapes, null),
+        ], [{ added: 0, removed: 1 }, { added: 0, removed: 0 }, { added: 1, removed: 1 }, { added: 2, removed: 0 }]);
         // "Superior" over "vena cava", found as two parts, and "Aorta" beside them.
         const two = [
             { n: 1, kind: 'box', at: [0.1, 0.24, 0.3, 0.28], name: 'vena cava' },
