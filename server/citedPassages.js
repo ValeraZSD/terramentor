@@ -96,6 +96,26 @@ function sameSigns(text, start, end, said) {
         && wanted.filter(x => x[0] === '[').every(x => { const i = there.indexOf(x, from); from = i + 1; return i !== -1; });
 }
 
+/** Does the source join two words of the quote with a sign the quote left out? "alpha + beta" is not "alpha beta". */
+function joinsWithSign(says, quote) {
+    const WORD = /[\p{L}\p{M}]+|\d+(?:[.,]\d+)*/gu;
+    const plain = (text) => String(text).normalize('NFKC').toLowerCase();
+    const words = new Set(plain(quote).match(WORD) ?? []);
+    const kept = signsOf(quoted(quote));
+    return [...says.matchAll(SIGNS)].some(m => {
+        // A footnote, and the line drawn under a heading.
+        if (m[0][0] === '[' || m[0] === '=' && (says[m.index - 1] === '=' || says[m.index + 1] === '=')) return false;
+        const before = plain(says.slice(Math.max(0, m.index - 80), m.index)).match(WORD)?.at(-1);
+        const after = plain(says.slice(m.index + m[0].length, m.index + m[0].length + 80)).match(WORD)?.[0];
+        // A script without spaces has no words to compare: its letters beside the sign.
+        const has = (word, beside) => words.has(word) || UNSPACED.test(beside ?? '') && plain(quote).includes(beside);
+        if (!has(before, before?.slice(-2)) || !has(after, after?.slice(0, 2))) return false;
+        const i = kept.indexOf(signsOf(`.${m[0]}1`)[0]);
+        if (i !== -1) kept.splice(i, 1);
+        return i === -1;
+    });
+}
+
 /** Would a cut between these two characters split a word or a number? Words a file ran together ("doseUse") do not count. */
 function splits(before, after, beyondBefore, beyondAfter) {
     if (!before || !after) return false;
@@ -266,7 +286,7 @@ export function matchSentence(text, quote) {
         const says = inPlace(text, list[0].start, list[list.length - 1].end);
         const there = signsOf(says);
         if (!signs.every(x => there.includes(x))) return;
-        if (bound !== bounds(boundNumbers(says))) return;
+        if (bound !== bounds(boundNumbers(says)) || joinsWithSign(says, quote)) return;
         let held = 0, words = 0;
         for (const [t, w] of weight) if (terms.has(t)) { held += w; words++; }
         if (words < 2) return;
@@ -295,8 +315,13 @@ function rowAt(text, pos) {
     return { start: start + line.length - line.trimStart().length, end: start + line.trimEnd().length };
 }
 
-/** A quoted stretch grown to the sentence it stands in, so the reader meets a whole statement. */
-export function wholeSentence(text, span) {
+/** A quoted stretch grown to the sentence it stands in, so the reader meets a whole statement. Never past what may be kept. */
+function wholeSentence(text, span) {
+    const whole = grown(text, span);
+    return whole.end - whole.start <= SUPPORT_MAX ? whole : span;
+}
+
+function grown(text, span) {
     // A row is one statement, full stops in its cells or not: its first cell says what the others are about.
     const from = rowAt(text, span.start), to = from && rowAt(text, Math.max(span.start, span.end - 1));
     if (to && to.end - from.start <= SPAN_MAX) return { start: from.start, end: to.end };

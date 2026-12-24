@@ -49,8 +49,8 @@ const { default: db, DB_PATH } = await import(B + 'database.js');
 if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
 const { createApp } = await import(B + 'app.js');
 const { resolveCitations } = await import(B + 'citations.js');
-const { findQuote, locateSupport } = await import(B + 'citedPassages.js');
-const { citationsFor, readCitations } = await import(B + 'passageLinks.js');
+const { findQuote, locateSupport, SUPPORT_MAX } = await import(B + 'citedPassages.js');
+const { citationsFor, openPassage, readCitations } = await import(B + 'passageLinks.js');
 
 // ---------------------------------------------------------------------------
 section('which words of a source support a sentence');
@@ -90,6 +90,21 @@ check('a footnote in the source does not hide the words', findQuote('The river[2
 check('a sentence the source does not support marks nothing', locateSupport(LABEL, { sentence: 'Volcanoes form where plates pull apart.' }) === null);
 check('words the source never said, and a sentence it does not support: nothing',
     locateSupport(LABEL, { sentence: 'Watch for sore legs.', quote: 'watch for tired legs' }) === null);
+check('a sign the source has between the quoted words, and the quote left out, is another claim',
+    locateSupport('The total is alpha + beta units.', { quote: 'The total is alpha beta units' }) === null
+    && locateSupport('The dose is given twice + once at night.', { quote: 'The dose is given twice once at night' }) === null);
+check('...a sign elsewhere in the sentence, and a footnote, are not',
+    at('The total is alpha beta units, where x + y holds.', { quote: 'The total is alpha gamma beta units' }) !== null
+    && at('The total is alpha [2] beta units.', { quote: 'The total is alpha gamma beta units' }) !== null);
+check('...nor is a sign the quote kept, or the line under a heading',
+    ['The fever is > 39 degrees for two days.', 'Store the vial at -20 degrees for two days.', 'The dose is < 39 units for two days.', 'The offset is alpha + -5 units for two days.']
+        .every(t => at(t, { quote: t.replace('two days', 'two whole days') }) === t)
+    && at('Dosage\n======\nAdults take two tablets daily with water.', { quote: 'Dosage Adults take two tablet daily with water' }) !== null);
+check('...in a script written without spaces too', locateSupport('甲药片剂+乙药片剂每日一次服用。', { quote: '甲药片剂乙药片剂每日一次服用' }) === null);
+{
+    const long = `${'x'.repeat(2100)} alpha beta\n\nGamma\n\nDelta\n\nEpsilon\n\nZeta`, r = locateSupport(long, { quote: 'alpha beta Gamma Delta' });
+    check('the words around a quote never make it longer than what may be opened', r && r.end - r.start <= SUPPORT_MAX && long.slice(r.start, r.end).startsWith('alpha beta'), JSON.stringify(r));
+}
 const TABLE = 'Disinfection\n\nAgent\n\nContact time\n\nChlorine 1000 ppm\n\n10 minutes\n\nAlcohol 70%\n\n30 seconds';
 check('a table cell is shown with its row, not alone',
     /Chlorine 1000 ppm[\s\S]*10 minutes/.test(at(TABLE, { sentence: 'Leave chlorine on for ten minutes.', quote: 'Chlorine 1000 ppm 10 minutes' }) ?? ''));
@@ -120,6 +135,12 @@ check('the right words under the wrong number name the source they stand in',
     wrong.citations[0]?.doc === label.uuid && wrong.text.endsWith('Sources: Metformin label'), JSON.stringify(wrong));
 const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]]', [itemOf(pdf)]).citations[0];
 check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
+{
+    const river = addDoc('River', 'The river floods the plain every spring[2]. Farmers wait.\n\nThe course teaches C++.');
+    const got = cite('It floods. [[src:1 "floods the plain every spring"]]\n\nIt teaches it. [[src:1 "The course teaches C++"]]', [itemOf(river)]).citations;
+    check('a footnote or a sign at the end is kept with its sentence', got.map(x => x.text).join('|') === 'The river floods the plain every spring[2].|The course teaches C++.'
+        && got.every(x => river.content.slice(x.from, x.to) === x.text && openPassage(x).status === 'found'), JSON.stringify(got));
+}
 const lost = cite('Watch for sore legs. [[src:1 "watch for tired legs"]]', [itemOf(label)]).citations[0];
 check('words that were not found keep the part the model read, and no words', lost && !('text' in lost) && lost.from === 0 && lost.to === LABEL.length, JSON.stringify(lost));
 const twice = addDoc('Twice', `Rinse the wound with clean water.\n\n${'Other text. '.repeat(20)}\n\nKeep it dry for a day.`);
@@ -131,6 +152,11 @@ check('a passage with no known place in its document keeps none', unplaced.citat
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Do not use this medicine with food.', leaf.id);
     const [c0] = cite('So use it. [[src:1 "use this medicine with food"]]', [item]).citations;
     check('a document read again while the answer was written: the words the model read are kept', c0?.text === say, JSON.stringify(c0));
+    const whole = 'Please use this medicine with food.', cut = addDoc('Read again, cut', whole);
+    const part = { ...itemOf(cut), from: 7, content: whole.slice(7) };
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Do not use this medicine with food.', cut.id);
+    const [c1] = cite('So use it. [[src:1 "use this medicine with food"]]', [part]).citations;
+    check('...also when the passage began inside the sentence', c1?.text === whole.slice(7), JSON.stringify(c1));
 }
 {
     const items = [itemOf(pdf), itemOf(label)];
