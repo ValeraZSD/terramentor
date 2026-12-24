@@ -416,7 +416,7 @@ function reads(courses) {
 const ONLY_THERE = Symbol('only the computer knows'), SKIP = Symbol('not compared');
 /** What differs on every phone (across.js), written out here. */
 const AWAY = 'Without your computer, the feed shows lessons already written, your notes, saved questions and reviews.';
-const inTheStream = (i) => (i.key === 'notice-ai' ? { ...i, message: AWAY } : i.kind === 'revisit' ? { ...i, needsComputer: true } : i);
+const inTheStream = (i) => (i.key === 'notice-ai' ? { ...i, message: AWAY, away: true } : i.kind === 'revisit' ? { ...i, needsComputer: true } : i);
 const everywhere = [sampleId, studied.id, other.id, shelved.id];
 /** Where a head start came from, without the name of the other course: that is looked up when it is shown. */
 const unnamed = (sources) => sources && JSON.stringify(JSON.parse(sources).map(({ title, project_id, project_name, project_color, ...rest }) => rest));
