@@ -93,6 +93,9 @@ function fitName(el: HTMLElement, most: number) {
 /** A phone on its side: everything has to fit in very little height. */
 const isShort = (stage: Stage | null) => !!stage && stage.wide && stage.h < 480;
 
+/** How far down a line of the film's words stands, in rem. */
+const rowTop = (stage: Stage, row: number) => (isShort(stage) ? 3.25 + row * 2.1 : stage.wide ? 1.875 + row * 2.25 : 2.875 + row * 1.94);
+
 /** Where the globe rests in the room the layout left for it. */
 function homeIn(slot: DOMRect, stage: Stage): Home {
     const x = slot.left + slot.width / 2;
@@ -129,7 +132,7 @@ export default function FinishedGlobe({
 
     const [stage, setStage] = useState<Stage | null>(null);
     const [home, setHome] = useState<Home | null>(null);
-    const parts = useRef<{ film?: Film; painter?: Painter | null; colours?: ScenePalette; stage?: Stage; home?: Home; count: number }>({ count: -1 });
+    const parts = useRef<{ film?: Film; painter?: Painter | null; colours?: ScenePalette; stage?: Stage; home?: Home; hinted?: boolean; count: number }>({ count: -1 });
     const clock = useRef({ t: 0, skip: -1 });
 
     const listeners = useRef({ onBegin, onEnd, onFail });
@@ -197,7 +200,7 @@ export default function FinishedGlobe({
 
         const { wide } = at;
         const rem = rootPx();
-        const top = (row: number) => (wide ? 1.875 + row * 2.25 : 2.875 + row * 1.94) * rem;
+        const top = (row: number) => rowTop(at, row) * rem;
         [sky.dates, sky.names].filter(line => line.length).forEach((line, row) => {
             for (const caption of line) {
                 const word = captions.current.get(caption);
@@ -211,11 +214,11 @@ export default function FinishedGlobe({
             parts.current.count = counted;
             count.current.textContent = countText(plan, walk, text, counted);
         }
-        // The summary says it from here on, in its own place.
-        if (title.current) title.current.style.opacity = still ? '0' : (1 - clamp(now.words * 4, 0, 1)).toFixed(3);
+        // The ring comes up where it stands, and the summary says it from there on.
+        if (title.current) title.current.style.opacity = still ? '0' : (1 - clamp(now.ring * 8, 0, 1)).toFixed(3);
         show(count.current, still ? 0 : countShown(plan, t) * now.sky);
         if (count.current) count.current.style.transform = `translateY(${(top(rows) - (rows > 1 ? 4 : 0)).toFixed(2)}px)`;
-        show(hint.current, still ? 0 : hintShown(plan, t) * now.sky);
+        show(hint.current, still || !parts.current.hinted ? 0 : hintShown(plan, t) * now.sky);
         if (hint.current && wide) hint.current.style.transform = `translateY(${(top(rows + 1) - 4).toFixed(2)}px)`;
         return now.words;
     }, [still, tale, sky, plan, walk, text, rows, title]);
@@ -237,9 +240,19 @@ export default function FinishedGlobe({
         const rest = homeIn(within(slot.current!.getBoundingClientRect()), stage);
         const words = within(column.current!.getBoundingClientRect());
         const film = filmOf(plan, direct(plan, stage, rest, { x: stage.w / 2, y: stage.h / 2 }), stage, rest, words);
-        Object.assign(parts.current, { stage, home: rest, film });
+        // Where the line about the land would lie on the globe, only the last screen says it.
+        let hinted = !!hint.current;
+        if (hint.current) {
+            const { offsetLeft: left, offsetTop, offsetWidth, offsetHeight, parentElement } = hint.current;
+            const upper = parentElement!.offsetTop + (stage.wide ? rowTop(stage, rows + 1) * rootPx() - 4 : offsetTop);
+            for (let t = plan.start; hintShown(plan, t) > 0; t += 0.2) {
+                const { x, y, r } = film.at(t);
+                hinted &&= Math.hypot(x - clamp(x, left, left + offsetWidth), y - clamp(y, upper, upper + offsetHeight)) > r;
+            }
+        }
+        Object.assign(parts.current, { stage, home: rest, film, hinted });
         setHome(rest);
-    }, [stage, tale, sky, plan]);
+    }, [stage, tale, sky, plan, rows]);
 
     useEffect(() => {
         if (!ready) return;
@@ -334,11 +347,13 @@ export default function FinishedGlobe({
     const at = home && badgeAt(home.r);
     const save = () => onSave(() => poster({ tale, globe, project, themeKey, host: root.current! }));
 
+    /** A phone on its side has room for the film's words only next to the globe. */
+    const beside = short ? 'start-[calc(1rem+var(--safe-start))] w-[31%] text-start' : 'inset-x-4 text-center';
     const line = (set: Caption[], className: string) => set.map((caption, i) => (
         <p
             key={i}
             ref={el => { if (el) captions.current.set(caption, el); else captions.current.delete(caption); }}
-            className={cx('invisible absolute inset-x-4 top-0 whitespace-nowrap text-center font-semibold', className)}
+            className={cx('invisible absolute top-0 whitespace-nowrap font-semibold', beside, className)}
         >
             {caption.pieces.map((piece, j) => (
                 <span key={j} className={piece.quiet ? 'text-[0.8em] font-medium text-secondary' : undefined}>{piece.text}</span>
@@ -357,10 +372,11 @@ export default function FinishedGlobe({
                         <div ref={names}>
                             {line(sky.names, wide ? 'text-xl' : 'text-heading')}
                         </div>
-                        <p ref={count} className="invisible absolute inset-x-4 top-0 text-center text-base font-medium tabular-nums text-secondary" />
+                        <p ref={count} className={cx('invisible absolute top-0 text-base font-medium tabular-nums text-secondary', beside)} />
                         <p
                             ref={hint}
-                            className={cx('invisible absolute inset-x-5 mx-auto max-w-[34rem] text-balance text-center text-[0.9375rem] font-medium leading-snug text-secondary',
+                            className={cx('invisible absolute font-medium leading-snug text-secondary',
+                                short ? cx('text-sm', beside) : 'inset-x-5 mx-auto max-w-[34rem] text-balance text-center text-[0.9375rem]',
                                 wide ? 'top-0' : 'safe-bottom-20')}
                         >
                             {landLine(plan, walk, text)}
