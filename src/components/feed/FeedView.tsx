@@ -9,7 +9,7 @@ import { CheckpointCard, FlashcardFeedCard, LessonCard, MockSittingScreen, Pract
 import BuildingFeed from './BuildingFeed';
 import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
-import { useTopicCardsRun } from './topicCardsRun';
+import { useTopicCardsRun, type TopicCardsRun } from './topicCardsRun';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
 import LessonsEnd from './LessonsEnd';
@@ -65,10 +65,17 @@ import { LoadFailedPage } from '../LoadFailed';
  * header naming what is being studied and the way back, drops the first-run
  * cards, and ends by saying what was finished instead of "come back later".
  */
-export default function FeedView({ studyNodeId = null, studyProjectId = null }: {
+export default function FeedView(props: { studyNodeId?: number | null; studyProjectId?: number | null } = {}) {
+    const topicCards = useStore(s => s.feedTopicCards);
+    const { offer, run } = useTopicCardsRun(props.studyNodeId != null || props.studyProjectId != null ? topicCards : null);
+    return <><FeedPage {...props} cardsRun={offer} />{run}</>;
+}
+
+function FeedPage({ studyNodeId = null, studyProjectId = null, cardsRun }: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
-} = {}) {
+    cardsRun: TopicCardsRun | null;
+}) {
     const { t: tr } = useTranslation();
     const studying = studyNodeId != null;
     const courseStudying = !studying && studyProjectId != null;
@@ -376,7 +383,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     const aiConfigRev = useStore(s => s.aiConfigRev);
     const courseNext = useStore(s => s.feedCourseNext);
     const topicCards = useStore(s => s.feedTopicCards);
-    const cardsRun = useTopicCardsRun(scoped ? topicCards : null);
     const waiting = topicCards?.waiting ?? 0;
     const waitingOnWrite = useRef(false);
     waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0
@@ -568,7 +574,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         </div>
                     </div>
                 </div>
-                {cardsRun.run}
             </div>
         );
     }
@@ -862,7 +867,6 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                                     </Button>
                                 )}
                             </div>
-                            {cardsRun?.run}
                         </div>
                     ) : (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">
