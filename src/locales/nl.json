@@ -929,7 +929,7 @@
   "Applying…": "Wordt toegepast…",
   "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "Keur op openrouter.ai een sleutel voor deze app goed, zonder er een te kopiëren; die pagina vult er een bestedingslimiet van 10 USD voor in, die je kunt aanpassen. Of plak een sleutel die je al hebt:",
   "Apricot": "Abrikoos",
-  "Archive": "Archief",
+  "Archive": "Archiveren",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "Het archief wordt uitgepakt te groot (> {{mb}} MB); geweigerd als mogelijke zipbom.",
   "Archive has too many entries ({{entries}} > {{max}}); refusing as a possible zip bomb.": "Het archief heeft te veel items ({{entries}} > {{max}}); geweigerd als mogelijke zipbom.",
   "Archive the course": "Cursus archiveren",

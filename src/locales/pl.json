@@ -1305,7 +1305,7 @@
   "Applying…": "Stosowanie…",
   "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "Zatwierdź klucz dla tej aplikacji na openrouter.ai, bez kopiowania go; ta strona wpisze dla niego limit wydatków 10 USD, który możesz zmienić. Albo wklej klucz, który już masz:",
   "Apricot": "Morelowy",
-  "Archive": "Archiwum",
+  "Archive": "Archiwizuj",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "Archiwum po rozpakowaniu jest zbyt duże (> {{mb}} MB); odrzucono jako możliwą bombę zip.",
   "Archive has too many entries ({{entries}} > {{max}}); refusing as a possible zip bomb.": "Archiwum ma zbyt wiele pozycji ({{entries}} > {{max}}); odrzucono jako możliwą bombę zip.",
   "Archive the course": "Zarchiwizuj kurs",

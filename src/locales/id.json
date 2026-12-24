@@ -741,7 +741,7 @@
   "Applying…": "Menerapkan…",
   "Approve a key for this app on openrouter.ai, without copying one; that page fills in a USD 10 spending limit for it, which you can change. Or paste a key you already have:": "Setujui kunci untuk aplikasi ini di openrouter.ai tanpa perlu menyalinnya; halaman tersebut mengisi batas pengeluaran USD 10 yang dapat Anda ubah. Atau tempel kunci yang sudah Anda miliki:",
   "Apricot": "Aprikot",
-  "Archive": "Arsip",
+  "Archive": "Arsipkan",
   "Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.": "Arsip terlalu besar saat diekstrak (> {{mb}} MB tidak terkompresi); ditolak karena berpotensi bom zip.",
   "Archive has too many entries ({{entries}} > {{max}}); refusing as a possible zip bomb.": "Arsip memiliki terlalu banyak entri ({{entries}} > {{max}}); ditolak karena berpotensi bom zip.",
   "Archive the course": "Arsipkan kursus",
