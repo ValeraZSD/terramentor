@@ -20,6 +20,7 @@ import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
 import { cardChange, COVER_NAME_MAX, coverParts, nextCoverNumber, stepBack, takeIn, type Box, type Cover, type CoverStep, type NewPicture } from '../../utils/covers';
+import { hasPhysicalKeyboard } from '../../utils/platform';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
@@ -89,6 +90,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             setHideOthers(found.hide === 'all');
             const own = found.cards.find(c => c.id === cardId)?.n;
             setChosen(found.shapes.findIndex(s => s.n === own));
+            // "Edit" on a card is most often about its words. On a touch screen the keyboard would cover the picture.
+            if (own != null && hasPhysicalKeyboard()) setTypeIn(own);
         } catch (e) { setLoadError(e); }
     }, [cardId]);
     useEffect(() => { void load(); }, [load]);

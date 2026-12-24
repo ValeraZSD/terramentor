@@ -625,7 +625,8 @@ section('the editor and the keyboard');
     }
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
-    window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    let mouse = false;
+    window.matchMedia = (query) => ({ matches: mouse && query === '(pointer: fine)', addEventListener() { }, removeEventListener() { } });
     // jsdom lays nothing out: the stage has a size, or no cover is drawn on it.
     for (const [side, px] of [['clientWidth', 800], ['clientHeight', 600]]) Object.defineProperty(window.HTMLElement.prototype, side, { get: () => px, configurable: true });
     const outfile = join(scratch, 'editor.cjs');
@@ -668,6 +669,7 @@ section('the editor and the keyboard');
     };
     const cover = i => doc.querySelector(`[data-cover-at="${i}"]`);
     const field = n => doc.querySelector(`[data-cover-part="${n}"] textarea`);
+    ok('on a touch screen it opens without a keyboard over the picture', field(1) && doc.activeElement !== field(1), doc.activeElement?.outerHTML?.slice(0, 120));
     const into = await press(cover(1), { key: 'l' });
     ok('a letter typed on a cover lands in its name, in place of the old one', into?.field === field(2) && into.typed && field(2).selectionStart === 0 && field(2).selectionEnd === 'Septum'.length, into?.field?.outerHTML?.slice(0, 120));
     const enter = await press(cover(0), { key: 'Enter' });
@@ -681,6 +683,11 @@ section('the editor and the keyboard');
     const kept = await press(field(1), { key: 'Enter', ctrlKey: true });
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
+    await act(async () => { close(); });
+    mouse = true;
+    await act(async () => { close = globalThis.__open({ card: { id: 2 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    ok('with a keyboard at hand it opens in the name of the card\'s own part, ready to type over', doc.activeElement === field(2) && field(2).selectionStart === 0 && field(2).selectionEnd === 'Septum'.length, doc.activeElement?.outerHTML?.slice(0, 120));
     await act(async () => { close(); });
 }
 
