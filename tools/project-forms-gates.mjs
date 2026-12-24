@@ -74,8 +74,8 @@ function page(answer = () => ({ ok: true, status: 200, body: {} })) {
     w.fetch = (url) => {
         fetched.push(String(url));
         const r = answer(String(url));
-        if (r instanceof Promise) return r.then(x => ({ ok: x.ok, status: x.status, json: async () => x.body, text: async () => JSON.stringify(x.body) }));
-        return Promise.resolve({ ok: r.ok, status: r.status, json: async () => r.body, text: async () => JSON.stringify(r.body) });
+        if (r instanceof Promise) return r.then(x => ({ ok: x.ok, status: x.status, headers: new Headers({ 'content-type': 'application/json' }), json: async () => x.body, text: async () => JSON.stringify(x.body) }));
+        return Promise.resolve({ ok: r.ok, status: r.status, headers: new Headers({ 'content-type': 'application/json' }), json: async () => r.body, text: async () => JSON.stringify(r.body) });
     };
     w.eval(bundle);
     return { w, g: w.__gate, host: w.document.getElementById('root'), fetched };

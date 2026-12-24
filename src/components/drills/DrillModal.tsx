@@ -1,10 +1,9 @@
 import { useCallback, useRef } from 'react';
 import MathText from '../MathText';
-import { api, newAttemptId } from '../../api';
+import { newAttemptId } from '../../api';
 import { ConnectionLine } from '../ConnectionLine';
-import { isSignedOut, keepAnswer } from '../../utils/keptAnswers';
-import { isUnreached, serverDown } from '../../utils/serverReach';
-import { useStore } from '../../store';
+import { giveAnswer } from '../../offline/answerSender';
+import { topicName } from '../../offline/topicNames';
 import DrillPlayer from './DrillPlayer';
 import type { DrillRoundResult, DrillSpec } from '../../types';
 import { X } from 'lucide-react';
@@ -31,7 +30,6 @@ interface Props {
  */
 export default function DrillModal({ spec, onClose, onRound }: Props) {
     const { t } = useTranslation();
-    const noteAnswerSaved = useStore(s => s.noteAnswerSaved);
     // `Modal`'s contract: the counted scroll lock it already had, plus focus in
     // and back, Tab kept inside, and Escape only while this is the topmost
     // dialog.
@@ -44,28 +42,22 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
         if (result.full && spec.nodeId && result.total > 0) {
             const nodeId = spec.nodeId;
             // One id per round, so a round sent again is written once.
-            const round = {
-                kind: 'drill' as const, id: newAttemptId(), nodeId, score: result.correct, total: result.total,
-                ...(spec.key ? { drillKey: spec.key } : {}), ...(result.items?.length ? { items: result.items } : {}),
-                ...(result.items?.length && result.responses ? { responses: result.responses } : {}),
-                ...(result.items?.length && result.timings ? { timings: result.timings } : {}),
-            };
+            const id = newAttemptId();
+            // It waits on this device when it cannot be sent (`src/offline/`).
             // Once written, the topic's end card (if one is mounted) re-reads
-            // its numbers: the drill moved the estimate it shows. A round whose
-            // save got no answer is kept on this device and sent again with its
-            // id (`utils/keptAnswers.ts`): when the computer answers again, or
-            // at once when only this request was lost. One refused because the
-            // sign-in ran out waits for the next sign-in.
-            api.recordDrillResult(nodeId, round.score, round.total, round.drillKey, round.items, round.id, { responses: round.responses, timings: round.timings })
-                .then(() => noteAnswerSaved(nodeId))
-                .catch((err: unknown) => {
-                    const noReply = isUnreached(err) || (err as { timedOut?: unknown } | null)?.timedOut === true;
-                    if (!(noReply || isSignedOut(err)) || !keepAnswer(round)) return;
-                    if (noReply && !serverDown()) void useStore.getState().sendKeptAnswers();
-                });
+            // its numbers, which the drill moved: `onAnswerSettled` in store.ts.
+            giveAnswer({
+                kind: 'drill', method: 'POST', path: `/nodes/${nodeId}/mastery/drill`, id, subject: `drill:${id}`, node: topicName(nodeId) ?? undefined,
+                body: {
+                    score: result.correct, total: result.total, attemptId: id,
+                    ...(spec.key ? { drillKey: spec.key } : {}), ...(result.items?.length ? { items: result.items } : {}),
+                    ...(result.items?.length && result.responses ? { responses: result.responses } : {}),
+                    ...(result.items?.length && result.timings ? { timings: result.timings } : {}),
+                },
+            }).catch(() => { /* practice: a round the server refuses is not the learner's to repair */ });
         }
         onRound?.(result);
-    }, [spec.nodeId, spec.key, onRound, noteAnswerSaved]);
+    }, [spec.nodeId, spec.key, onRound]);
 
     // Hung from the TOP on a wide screen, never centred. The panel changes height
     // while it is played — the feedback strip arrives under the options on every

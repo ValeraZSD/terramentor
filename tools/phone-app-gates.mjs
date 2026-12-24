@@ -62,6 +62,8 @@ const bundle = (await esbuild.build({
             import { setModelPermissionHandler } from './src/modelPermission';
             import { isUnreached } from './src/utils/serverReach';
             import { onPlanChanged } from './src/utils/dueChanged';
+            import { giveAnswer } from './src/offline/answerSender';
+            import { waitingAnswers } from './src/offline/answerStore';
             import { installNewBuild } from './src/utils/installUpdate';
             import { exportBundleToFile as exportBundle } from './src/utils/projectFiles';
             import PhoneGate from './src/components/phone/PhoneGate';
@@ -81,7 +83,7 @@ const bundle = (await esbuild.build({
                 await act(async () => { root.render(createElement(MemoryRouter, { initialEntries: [location.pathname + location.search] }, createElement(Path), ...children)); });
                 return () => act(async () => { root.unmount(); });
             };
-            window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, useStore, phone, session, files, registerSW, freshness, installNewBuild,
+            window.gate = { api, setAuthRequiredHandler, setModelPermissionHandler, isUnreached, onPlanChanged, giveAnswer, waitingAnswers, useStore, phone, session, files, registerSW, freshness, installNewBuild,
                 PhoneGate, ThisPhoneSection, AboutSection, GlobalFlashcardReview, NewProjectModal, RouteChunk, ConnectAIActions, AddConnectionDialog, failureText, ChatTurnError, ConnectionLine, exportBundle, createElement, useState, act, mount };`,
         resolveDir: root, loader: 'tsx',
     },
@@ -141,8 +143,12 @@ function page({ native = null, extension = null, kept = null, look = null, answe
     w.caches = { keys: async () => [...p.caches], delete: async (k) => p.caches.delete(k) };
     w.fetch = async (url, init = {}) => {
         p.fetched.push([String(url), init.method ?? 'GET', init]);
-        const { status = 200, body = {}, headers = {} } = answer(String(url), init);
-        const res = new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers });
+        const { status = 200, body: said = {}, headers = {} } = answer(String(url), init);
+        // A page that keeps an answer asks what this server can date before it sends it.
+        const body = /\/api\/build$/.test(url) && status === 200 && !Object.keys(said).length ? { buildId: 'own-build', answerTimes: 2 } : said;
+        // As server/answerTime.js: a taken answer that carries its name is said to be recorded.
+        const word = status === 200 && new Headers(init.headers).has('X-Answer') ? { 'X-Answer-Outcome': 'recorded' } : {};
+        const res = new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { ...word, ...headers } });
         // The page's own Blob: its FileReader and File take no other.
         const bytes = res.clone();
         res.blob = async () => new w.Blob([w.Uint8Array.from(new Uint8Array(await bytes.arrayBuffer()))], { type: res.headers.get('content-type') ?? '' });
@@ -179,7 +185,7 @@ function page({ native = null, extension = null, kept = null, look = null, answe
     // React's notes about updates outside act are noise here.
     w.console.error = () => { };
     w.console.warn = () => { };
-    if (kept) w.localStorage.setItem('terramentor.keptAnswers', kept);
+    for (const [key, value] of kept ?? []) w.localStorage.setItem(key, value);
     for (const [key, value] of Object.entries(look ?? {})) w.localStorage.setItem(`terramentor-${key}`, JSON.stringify(value));
     w.eval(bundle);
     p.g = w.gate;
@@ -461,7 +467,7 @@ section('signed out');
 
     // Answers this phone still keeps. The app empties the page's storage at a sign-out, and only there.
     const LESSON = ['lesson:12', { kind: 'lesson', feedItemId: 12, nodeId: 5 }];
-    const kept = (p) => JSON.parse(p.w.localStorage.getItem('terramentor.keptAnswers') ?? '[]').map((a) => a.key);
+    const kept = (p) => p.g.waitingAnswers().map((a) => a.body.key);
     const reads = async (consume) => {
         let here = null;
         const p = await gate({ signOut: () => { here = kept(p); } }, (url) => (/feed\/consume/.test(url) ? consume() : /api\/projects/.test(url) ? { body: [] } : {}));
@@ -472,7 +478,7 @@ section('signed out');
     await over.p.settle();
     check('an answer refused because the session is over stays on the phone, for after the next sign-in', [kept(over.p), /THE APP/.test(over.p.text())], [['lesson:12'], false]);
     // The next start may open on another screen than Today, whose feed would send it.
-    const next = page({ native: {}, answer: () => ({ body: {} }), kept: over.p.w.localStorage.getItem('terramentor.keptAnswers') });
+    const next = page({ native: {}, answer: () => ({ body: {} }), kept: Object.entries(over.p.w.localStorage).filter(([key]) => key.startsWith('terramentor.answer.')) });
     await next.settle();
     await next.g.mount(next.g.createElement(next.g.PhoneGate, null, 'THE APP'));
     await next.settle();
@@ -1069,6 +1075,7 @@ section('due times for the reminder');
         p.handed = () => p.named('setDue').length;
         return p;
     };
+    const rate = (p, kind = 'rating') => p.g.giveAnswer({ kind, method: 'PUT', path: '/ai/flashcards/1', subject: 'card:1', body: kind === 'undo' ? { undo_review: true } : { rating: 3 } });
     let p = await start();
     check('handed over once the first screen is up and its mark gone', [p.early, p.calls.findIndex(([n]) => n === 'ready') < p.calls.findIndex(([n]) => n === 'setDue'), p.named('setDue')], [0, true, [['setDue', { due: DUE }]]]);
     await p.show(false);
@@ -1076,7 +1083,7 @@ section('due times for the reminder');
     await p.g.api.updateFlashcard(1, { front: 'x' });
     await p.show(false);
     const edited = p.handed();
-    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await rate(p);
     await p.show(true);
     const shown = p.handed();
     await p.show(false);
@@ -1097,7 +1104,7 @@ section('due times for the reminder');
     }
     check('  and after a write that moves what is due', moved, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
     const before = p.handed();
-    await p.g.api.updateFlashcard(1, { undo_review: true });
+    await rate(p, 'undo');
     up = false;
     await p.show(false);
     const failed = [p.handed(), p.g.useStore.getState().toasts.length];
@@ -1107,9 +1114,9 @@ section('due times for the reminder');
     // An answer given while the last count is still on its way is not in it.
     let let_go = () => { };
     held = new Promise((go) => { let_go = go; });
-    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await rate(p);
     await p.show(false);
-    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await rate(p);
     await p.show(false);
     const under = p.handed();
     held = null;
@@ -1121,14 +1128,14 @@ section('due times for the reminder');
 
     p = await start({}, (g) => g.createElement(g.GlobalFlashcardReview, { title: 'Review', fetchCards: async () => [], onClose() { }, onComplete() { } }));
     const opened = p.handed();
-    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await rate(p);
     const during = p.handed();
     await p.stop();
     await p.settle();
     check('  after a review session', [opened, during, p.handed()], [1, 1, 2]);
     p = page({ answer: () => ({ body: { id: 1 } }) });
     const close = await p.g.mount(p.g.createElement(p.g.PhoneGate, null, 'THE APP'));
-    await p.g.api.updateFlashcard(1, { rating: 3 });
+    await rate(p);
     await p.show(false);
     await close();
     check('a browser asks for none', p.fetched.filter(([u]) => /due-times/.test(u)).length, 0);

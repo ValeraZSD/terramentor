@@ -242,6 +242,16 @@ test('the plugin has every method the page may call', () => {
     assert.deepEqual(found(plugin, /@objc func (\w+)\(_ call: CAPPluginCall\)/g).toSorted(), listed.toSorted());
 });
 
+test('every header the client sends of its own reaches the site', () => {
+    const client = join(APP, '../../../src');
+    const code = readdirSync(client, { recursive: true }).filter((name) => /\.tsx?$/.test(name)).map((name) => readFileSync(join(client, name), 'utf8')).join('\n');
+    // Read off a reply with get(); in any other place the client sends it.
+    const sends = new Set([...code.matchAll(/(\.get\()?'(X-[A-Za-z-]+)'/g)].filter(([, read]) => !read).map(([, , name]) => name.toLowerCase()));
+    assert.ok(sends.has('x-time-zone') && sends.has('x-answer'));
+    const goes = found(/static let sent: Set<String> = \[([\s\S]*?)\]/.exec(read('../PhoneLogic/Sources/PhoneLogic/OwnRequest.swift'))[1], /"([\w-]+)"/g);
+    for (const name of sends) assert.ok(goes.includes(name), `the app drops ${name}`);
+});
+
 test('words, version and icon are the ones of today', () => {
     for (const [path, text] of Object.entries(texts())) assert.equal(read(path).replaceAll('\r\n', '\n'), text, `${path}: run node mobile/tools/ios-resources.mjs`);
     const icon = readFileSync(join(APP, 'App/Assets.xcassets/AppIcon.appiconset/icon.png'));

@@ -176,12 +176,12 @@ final class OwnRequestTests: XCTestCase {
 
     func testTheSiteGetsItsOwnNamesAndNoSecretOfThePage() {
         let sent = OwnRequest.toSite(
-            ["Origin": page, "Referer": page + "/review", "Cookie": "a=b", "Content-Type": "application/json", "X-Time-Zone": "Europe/Amsterdam", "User-Agent": "Mozilla/5.0"],
+            ["Origin": page, "Referer": page + "/review", "Cookie": "a=b", "Content-Type": "application/json", "X-Time-Zone": "Europe/Amsterdam", "X-Answer": "{}", "User-Agent": "Mozilla/5.0"],
             site: "https://learn.example",
             agent: "TerramentorApp/1.2.3"
         )
         XCTAssertEqual(sent, [
-            "origin": "https://learn.example", "sec-fetch-site": "same-origin", "content-type": "application/json", "x-time-zone": "Europe/Amsterdam",
+            "origin": "https://learn.example", "sec-fetch-site": "same-origin", "content-type": "application/json", "x-time-zone": "Europe/Amsterdam", "x-answer": "{}",
             "user-agent": "Mozilla/5.0 TerramentorApp/1.2.3"
         ])
         XCTAssertEqual("A TerramentorApp/1.2.3", OwnRequest.toSite(["user-agent": "A TerramentorApp/1.2.3"], site: "", agent: "TerramentorApp/1.2.3")["user-agent"])

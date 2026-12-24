@@ -170,6 +170,15 @@ await block('1. one page of Today', async () => {
     const order = blocksOf(page.items);
     check('no course comes back lower on the page', new Set(order).size === order.length, named(order));
     check('the most overdue course comes first', order[0] === physics, named(order));
+    // A page keeps an answer given without a connection under the topic's
+    // number AND its uuid: a restored backup may have handed the number on.
+    const topicOf = (i) => (i.kind === 'flashcard' ? i.card.node_id : i.nodeId);
+    const onPage = [...new Set(page.items.map(topicOf).filter(Boolean))];
+    const uuidOf = db.prepare('SELECT uuid FROM nodes WHERE id = ?').pluck();
+    const unnamed = onPage.filter(id => !uuidOf.get(id) || page.topics?.[id] !== uuidOf.get(id));
+    check('every topic on the page comes with its uuid, a flashcard’s and a recall’s too',
+        unnamed.length === 0 && page.items.some(i => i.kind === 'flashcard') && page.items.some(i => i.kind === 'recall'),
+        `${unnamed.length} of ${onPage.length} without`);
     check('each block opens with its own course’s round', roundsLead(page.items) === null, String(NAMES[roundsLead(page.items)]));
     const physicsRound = page.items.filter(i => i.kind === 'recall' && i.projectId === physics).map(i => i.nodeId);
     check('Physics’ round is Physics’ fading topics, oldest first, and nothing of another course',

@@ -158,6 +158,8 @@ export type ProjectUpdate = Omit<Partial<Project>, 'deadline_fixed'> & { deadlin
  *  when the topic is opened (`src/utils/nodeText.ts`). */
 export interface Node {
     id: number;
+    /** The same topic in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     project_id: number;
     parent_id: number | null;
     title: string;
@@ -2088,6 +2090,8 @@ export interface FeedResponse {
     nodeId?: number | null;
     /** Set when the stream was scoped to one course. */
     projectId?: number | null;
+    /** The uuid of every topic in `items`, keyed by node id (`src/offline/topicNames.ts`). */
+    topics?: Record<number, string>;
     /** Head starts for the topics in `items`, keyed by node id. */
     transfers?: Record<number, TransferInfo>;
     /** Placement head starts for the topics in `items`, keyed by node id. */
@@ -2256,6 +2260,8 @@ export interface AskedQuestion {
 
 export interface Flashcard {
     id: number;
+    /** The same card in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     node_id: number;
     front: string;
     back: string;
@@ -2696,6 +2702,8 @@ export interface DashboardData {
 
 export interface ProjectFlashcard extends Flashcard {
     node_title?: string;
+    /** On the due lists (`src/offline/topicNames.ts`). */
+    node_uuid?: string;
     parent_id?: number | null;
     categoryTitle?: string;
     categoryId?: number | null;

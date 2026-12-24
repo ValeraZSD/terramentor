@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { sendNow } from '../../offline/answerSender';
 import { onAccount, onReview, onToday, phoneApp } from '../../phoneApp';
 import { askPhoneSession, phoneSignedOut, takeAccount, usePhoneSession } from '../../phoneSession';
 import { followSystemLook, isDarkTheme, useStore } from '../../store';
@@ -31,7 +32,6 @@ function InPhone({ children }: { children: ReactNode }) {
     const addToast = useStore(s => s.addToast);
     const recheckAuth = useStore(s => s.recheckAuth);
     const showTodayTopics = useStore(s => s.showTodayTopics);
-    const sendKeptAnswers = useStore(s => s.sendKeptAnswers);
     const dark = useStore(s => isDarkTheme(s.theme));
     const followsPhone = useStore(s => s.themeChoice === 'system');
     const session = usePhoneSession();
@@ -57,8 +57,8 @@ function InPhone({ children }: { children: ReactNode }) {
         return () => window.clearInterval(timer);
     }, [asking]);
 
-    // The store's own try at start comes before the app has said who is signed in.
-    useEffect(() => { if (signedIn) void sendKeptAnswers(); }, [signedIn, sendKeptAnswers]);
+    // The page's own try at start comes before the app has said who is signed in.
+    useEffect(() => { if (signedIn) void sendNow(); }, [signedIn]);
     useEffect(() => (signedIn ? watchReviews() : undefined), [signedIn]);
     useEffect(() => (signedIn ? onReview(() => navigate('/review')) : undefined), [signedIn, navigate]);
     useEffect(() => (signedIn ? onToday(() => { navigate('/'); void showTodayTopics(); }) : undefined), [signedIn, navigate, showTodayTopics]);

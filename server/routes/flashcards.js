@@ -22,8 +22,10 @@ import { apiError, errorBody, keyed, publicBody } from '../clientError.js';
 const app = routeTable('flashcards');
 
 // Top-level category for each card's node, memoised per ancestor so a session
-// of thousands of cards does not re-walk the same chain.
+// of thousands of cards does not re-walk the same chain. `node_uuid` goes with
+// it: what a page keeps with no connection names its topic by number and uuid.
 const nodeParentStmt = db.prepare('SELECT id, title, parent_id FROM live_nodes nodes WHERE id = ?');
+const nodeUuidStmt = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
 function withTopCategory(cards) {
     const memo = new Map();
     const topOf = (id) => {
@@ -40,7 +42,7 @@ function withTopCategory(cards) {
         memo.set(id, out);
         return out;
     };
-    return cards.map(card => ({ ...card, ...topOf(card.parent_id) }));
+    return cards.map(card => ({ ...card, ...topOf(card.parent_id), node_uuid: nodeUuidStmt.get(card.node_id) }));
 }
 
 // finalizeFlashcards (server/studyMaterial.js) turns the model's output into

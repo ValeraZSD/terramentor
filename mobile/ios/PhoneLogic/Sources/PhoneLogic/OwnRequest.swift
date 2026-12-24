@@ -9,7 +9,7 @@ public enum OwnRequest {
     /// What of the page's headers goes on. The rest is the web view's own talk with the app's scheme.
     static let sent: Set<String> = [
         "accept", "accept-language", "cache-control", "content-type", "if-match", "if-modified-since", "if-none-match", "if-range", "range",
-        "user-agent", "x-time-zone"
+        "user-agent", "x-answer", "x-time-zone"
     ]
 
     /// What of the site's headers stays here. The session is the app's; the body arrives unpacked, so its packed length is wrong.
