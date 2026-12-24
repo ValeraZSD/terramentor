@@ -78,8 +78,10 @@ export function freeMoment(card, ms) {
 // A time further ahead than any clock is allowed to be was read off one that has
 // been put right since. Taken at its word it would hold a card still until then.
 const believable = () => Date.now() + CLOCK_SKEW_MS;
+/** A rating given so short a time ago is given now: whatever says it came later has its time from a clock that is ahead. */
+const NOW_MS = 5_000;
 /** Was the card's schedule set without a rating after `at`? */
-const setSince = (card, at) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(believable()).toISOString());
+const setSince = (card, at, until = believable()) => !!setSinceStmt.get(card.id, new Date(at).toISOString(), new Date(until).toISOString());
 /**
  * The schedule last set without a rating on a card that stood at the review of
  * `lastReviewed` (null: at none), or null. Such a write leaves `last_reviewed`
@@ -107,7 +109,8 @@ const isUncounted = (card, review) => !!uncountedStmt.get(card.id, review.uuid)
 /** Is a rating given at `at` the newest thing that happened to this card's schedule? */
 export function isNewest(card, at) {
     const last = Date.parse(card.last_reviewed);
-    return !(last > at && last <= believable()) && !setSince(card, at);
+    const until = Date.now() - at < NOW_MS ? Date.now() : believable();
+    return !(last > at && last <= until) && !setSince(card, at, until);
 }
 
 /** Did another review of the card come here after this one? */

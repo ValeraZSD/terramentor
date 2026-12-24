@@ -202,11 +202,11 @@ export default function LessonCard({ card, done, onDone, offerEarlier = true }: 
 
     // A save that fails opens the card again (the store takes `done` back), so
     // this same button is the retry, with the same attempt id. The stream moves
-    // on only once the save landed, as a question card's does: advancing first
-    // scrolled the reader past a lesson that then reopened out of sight.
-    // Read while the computer was gone, the save is kept on this device and
-    // sent by itself later (`utils/keptAnswers.ts`): the part is read, and
-    // says it is not saved yet.
+    // on only once the save has landed or waits, as a question card's does:
+    // advancing first scrolled the reader past a lesson that then reopened out
+    // of sight. With no reply for a while, or the computer gone, it waits on
+    // this device and is sent by itself later (`offline/answerSender.ts`): the
+    // part is read, and says where that is kept.
     const kept = useKeptFeedAnswer(card.key);
     const [attemptId] = useState(() => kept?.id ?? newAttemptId());
     const [weakExplain, setWeakExplain] = useState(false);
