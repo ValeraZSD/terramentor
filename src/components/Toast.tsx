@@ -5,6 +5,8 @@ import type { Toast } from '../types';
 import Modal from './Modal';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
+import ActionLine from './ui/ActionLine';
+import { cx } from './ui/vocabulary';
 
 const getIcon = (type: string) => {
     switch (type) {
@@ -33,6 +35,12 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
     const { t: tr } = useTranslation();
     const hover = useRef(false);
     const focus = useRef(false);
+    // Whatever had the focus before a button in here took it has it again when that button closes the toast.
+    const before = useRef<Element | null>(null);
+    const dismiss = () => {
+        if (before.current instanceof HTMLElement && before.current.isConnected) before.current.focus({ preventScroll: true });
+        onDismiss(toast.id);
+    };
     const sync = () => (hover.current || focus.current ? onHold : onRelease)(toast.id);
     // Re-trigger the "blip" whenever the collapsed count ticks up (a duplicate arrived).
     const [blip, setBlip] = useState(false);
@@ -52,11 +60,16 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
         // the text is the details button and the dismiss button is its sibling.
         // The opaque base under the card: the dark tints are translucent, and a toast sits
         // over the header, whose labels would otherwise show through it.
-        <div className="animate-slide-in rounded-xl bg-white dark:bg-slate-900" role={toast.type === 'error' ? 'alert' : 'status'}>
+        // With an action it is at least 20rem wide: at the width of two short words, the
+        // action would not fit beside them.
+        <div className={cx('animate-slide-in rounded-xl bg-white dark:bg-slate-900', toast.action && 'min-w-[min(20rem,calc(100vw-2rem))]')} role={toast.type === 'error' ? 'alert' : 'status'}>
             <div
                 onMouseEnter={() => { hover.current = true; sync(); }}
                 onMouseLeave={() => { hover.current = false; sync(); }}
-                onFocus={() => { focus.current = true; sync(); }}
+                onFocus={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) before.current = e.relatedTarget;
+                    focus.current = true; sync();
+                }}
                 onBlur={(e) => {
                     // Focus moving between this card's own buttons is not leaving it.
                     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
@@ -65,33 +78,38 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                 className={`flex items-start gap-3 p-4 rounded-xl border shadow-lg transition-all ${blip ? 'animate-toast-blip' : ''} ${getBgColor(toast.type)}`}
             >
                 {getIcon(toast.type)}
-                {toast.details ? (
-                    <button
-                        type="button"
-                        data-toast-body
-                        onClick={() => onShowDetails(toast)}
-                        className="flex-1 min-w-0 text-start cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                        <span className="block break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</span>
-                        <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
-                            {tr("Click for details")}
-                        </span>
-                    </button>
-                ) : (
-                    <div className="flex-1 min-w-0">
-                        <p className="break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</p>
-                    </div>
-                )}
-                {toast.action && (
-                    // Closed first, so a second press cannot run it twice.
-                    <Button
-                        size="sm"
-                        onClick={(e) => { e.stopPropagation(); const { run } = toast.action!; onDismiss(toast.id); void run(); }}
-                        className="shrink-0 -my-1.5"
-                    >
-                        {toast.action.label}
-                    </Button>
-                )}
+                {/* The action goes under the message where there is no room beside it: at a larger
+                    text size on a phone it left the message one letter a line. */}
+                <div className="flex flex-1 min-w-0 flex-wrap items-start gap-x-3 gap-y-3.5">
+                    {toast.details ? (
+                        <button
+                            type="button"
+                            data-toast-body
+                            onClick={() => onShowDetails(toast)}
+                            className="flex-[999_1_7rem] min-w-0 text-start cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                        >
+                            <span className="block break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</span>
+                            <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
+                                {tr("Click for details")}
+                            </span>
+                        </button>
+                    ) : (
+                        <div className="flex-[999_1_7rem] min-w-0">
+                            <p className="break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</p>
+                        </div>
+                    )}
+                    {toast.action && (
+                        // Closed first, so a second press cannot run it twice.
+                        <ActionLine className="-my-1.5">
+                            <Button
+                                size="sm"
+                                onClick={(e) => { e.stopPropagation(); const { run } = toast.action!; dismiss(); void run(); }}
+                            >
+                                {toast.action.label}
+                            </Button>
+                        </ActionLine>
+                    )}
+                </div>
                 {toast.count > 1 && (
                     <span
                         aria-label={tr("{{count}} occurrences", { count: toast.count })}
@@ -102,7 +120,7 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                 )}
                 <IconButton
                     size="sm"
-                    onClick={(e) => { e.stopPropagation(); onDismiss(toast.id); }}
+                    onClick={(e) => { e.stopPropagation(); dismiss(); }}
                     label={tr("Dismiss notification")}
                     tooltip={false}
                     icon={<X className="w-4 h-4" />}

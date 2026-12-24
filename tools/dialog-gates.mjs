@@ -793,6 +793,15 @@ section('toasts are announced, and no control sits inside another');
     check('the details are one real button, named by what it says',
         buttons.some(b => /Could not reach the model/.test(b.textContent) && /Click for details/.test(b.textContent)), buttons.map(b => b.textContent).join(' | '));
     check('and the dismiss button is its sibling, still named', buttons.some(b => b.getAttribute('aria-label') === 'Dismiss notification'));
+    // The button that is pressed goes with its toast.
+    let ran = 0;
+    act(() => globalThis.__setState({ pauseToast() { }, resumeToast() { }, toasts: [{ id: 't4', type: 'info', message: 'Stopped', count: 1, action: { label: 'Undo', run: () => { ran++; } } }] }));
+    act(() => opener.focus());
+    const undo = [...region('Stopped').querySelectorAll('button')].find(b => b.textContent === 'Undo');
+    act(() => undo.focus());
+    act(() => region('Stopped').querySelector('[aria-label="Dismiss notification"]').focus());
+    act(() => undo.click());
+    check('its action done, the focus is back where it was before the toast took it', ran === 1 && doc.activeElement === opener, `${ran} ${doc.activeElement?.outerHTML?.slice(0, 80)}`);
     act(() => globalThis.__setState({ toasts: [] }));
 }
 
