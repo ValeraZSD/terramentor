@@ -997,7 +997,8 @@ async function heldWideDrawing(browserPath) {
         // ?plot: a function graph in the same block (its table and its redraws).
         const plot = location.search.includes('plot');
         createRoot(document.getElementById('root')!).render(React.createElement(VisualBlock as never, {
-            ...(plot ? { kind: 'plot', language: 'plot', code: '{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}' } : { kind: 'animation', language: 'animation', code: ${JSON.stringify(WIDE)} }),
+            ...(plot ? { kind: 'plot', language: 'plot', code: location.search.includes('millions')
+                ? '{"data":[{"fn":"(x-1000000)^2"}],"xAxis":{"domain":[999996,1000004]},"yAxis":{"domain":[-2,18]}}' : '{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}' } : { kind: 'animation', language: 'animation', code: ${JSON.stringify(WIDE)} }),
             live: false, autoRepair: false, autoBuild: false, surface: 'feed', nodeId: 3,
         }));`);
     await esbuild.build({
@@ -1279,16 +1280,30 @@ async function heldWideDrawing(browserPath) {
         check(`under a resting mouse the Play mark grows to ${grown} where the browser has a hovering pointer (${canHover}: ${restingScale} -> ${hoverScale}), and the mark fading after the click keeps that size (${leaveScale})`, restingScale === 1 && hoverScale === grown && leaveScale === grown);
 
         // A function graph in the same real block, under the app's own styles.
-        const graph = async (width) => {
+        const graph = async (width, query = '') => {
             await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
             await evaluate('window.__stale = true').catch(() => {});
-            await send('Page.navigate', { url: url + '?plot' });
+            await send('Page.navigate', { url: url + '?plot' + query });
             for (let i = 0; i < 150; i++) { await sleep(100); if (await evaluate(`!window.__stale && !!document.querySelector('[data-readout="values"]')`).catch(() => false)) break; }
             await evaluate(`document.querySelector('[data-readout="values"]').click()`); await sleep(400);
             return evaluate(`['.vb-plot-key table', 'svg.function-plot'].map(s => Math.round(document.querySelector('.visual-block-stage ' + s).getBoundingClientRect().width))`);
         };
         const phone = await graph(390), laptop = await graph(1280);
         check(`the answers are as wide as the graph above them, on a phone and a laptop (table, graph: ${phone.join(', ')}; ${laptop.join(', ')})`, [phone, laptop].every(([table, svg]) => table > 200 && Math.abs(table - svg) <= 2));
+        // Long numbers on the axes: whole, apart from each other, none twice.
+        for (const width of [390, 760]) {
+            await graph(width, '&millions');
+            const far = await evaluate(`(() => {
+                const svg = document.querySelector('.visual-block-stage svg.function-plot'), box = svg.getBoundingClientRect();
+                const labels = [...svg.querySelectorAll('g.axis g.tick text')].filter(t => t.getAttribute('display') !== 'none').map(t => ({ s: t.textContent, x: !!t.closest('.x.axis'), r: t.getBoundingClientRect() }));
+                const xs = labels.filter(l => l.x).map(l => l.s);
+                // The box of a line of text is taller than its digits: by a fifth at the top and the bottom.
+                const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top + a.height / 5 < b.bottom - b.height / 5 && b.top + b.height / 5 < a.bottom - a.height / 5;
+                return { xs, cut: labels.filter(l => l.r.left < box.left || l.r.right > box.right).map(l => l.s), met: labels.flatMap((a, i) => labels.slice(i + 1).filter(b => meet(a.r, b.r)).map(b => a.s + ' ' + b.s)) };
+            })()`);
+            check(`the numbers beside a million are whole, apart and different at ${width}px`, far.xs.includes('1.000004M') && new Set(far.xs).size === far.xs.length && !far.cut.length && !far.met.length, JSON.stringify(far));
+        }
+        await graph(1280);
         const tickPx = `getComputedStyle(document.querySelector('.visual-block-stage svg.function-plot .axis .tick text')).fontSize`;
         const sizes = [await evaluate(tickPx)];
         await evaluate(`document.documentElement.style.fontSize = '25.6px'; 1`);

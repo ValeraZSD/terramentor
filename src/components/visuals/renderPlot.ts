@@ -45,24 +45,27 @@ const TICK_CHAR_PX = 5.2;
  *
  * Run again after every redraw: a zoom brings new ticks at a new spacing. d3
  * keeps the elements of the ticks that stay, so a label is hidden rather than
- * removed, and each run begins by showing them all.
+ * removed, and each run begins by showing them all. `wide` measures a label;
+ * `pushed` is how far one is moved off the picture's edge, toward the next.
  */
-function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number, charPx: number): void {
+function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number, charPx: number, wide: (label: string) => number = () => 0, pushed = 0): void {
     const ticks = Array.from(stage.querySelectorAll(`g.${axis}.axis g.tick`));
     for (const t of ticks) t.querySelector('text')?.removeAttribute('display');
     if (ticks.length < 3) return;
-    const at = (t: Element): number => {
-        const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(t.getAttribute('transform') || '');
-        return m ? parseFloat(axis === 'x' ? m[1] : m[2]) : NaN;
-    };
     const placed = ticks
-        .map(t => ({ t, at: at(t), value: Number((t as Element & { __data__?: unknown }).__data__), chars: (t.textContent || '').trim().length }))
+        .map(t => ({ t, at: tickPlace(t, axis), value: Number((t as Element & { __data__?: unknown }).__data__), chars: (t.textContent || '').trim().length }))
         .filter(p => Number.isFinite(p.at))
         .sort((a, b) => a.at - b.at);
     if (placed.length < 3) return;
-    const widest = axis === 'x' ? charPx * Math.max(...placed.map(p => p.chars)) : 0;
+    const widest = axis === 'x' ? Math.max(...placed.map(p => Math.max(charPx * p.chars, wide(p.t.textContent ?? '')))) + pushed : 0;
     const kept = labelledTicks(placed, Math.max(minGap, widest));
     placed.forEach((p, i) => { if (!kept[i]) p.t.querySelector('text')?.setAttribute('display', 'none'); });
+}
+
+/** Where a tick stands along its axis, in px from the plot's left or top. */
+function tickPlace(tick: Element, axis: 'x' | 'y'): number {
+    const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(tick.getAttribute('transform') || '');
+    return m ? parseFloat(axis === 'x' ? m[1] : m[2]) : NaN;
 }
 
 const renderPlot: VisualRenderer = async (el, code, ctx) => {
@@ -267,14 +270,29 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
                 if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark, gaps[i]);
             });
         }
-        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
-        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger);
         // −1.2×10⁻⁵ is wider than the room beside the axis and lost its minus
         // sign at the picture's edge: such a label is drawn narrower. Measured on
         // a canvas, since the first draw is not on the page yet, where SVG text
         // has no width.
         const ruler = document.createElement('canvas').getContext('2d');
         if (ruler) ruler.font = `${TICK_FONT_PX * larger}px sans-serif`;
+        const wide = (label: string) => ruler?.measureText(label).width ?? 0;
+        // A label stands centred on its tick, and 1.000004M on the plot's right
+        // edge lost its M at the picture's: such a one is moved in to fit.
+        const xLabels = Array.from(stage.querySelectorAll('g.x.axis g.tick'), t => ({ at: tickPlace(t, 'x'), text: t.querySelector('text') }));
+        const edge = width - addLeft - 40 - 1;
+        const past = xLabels.map(({ at, text }) => Math.max(0, at + wide(text?.textContent ?? '') / 2 - edge) || 0);
+        const pushed = Math.max(0, ...past);
+        xLabels.forEach(({ text }, i) => { if (past[i]) text?.setAttribute('dx', String(-past[i])); else text?.removeAttribute('dx'); });
+        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
+        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger, wide, pushed && pushed + 4);
+        // In the corner a wide first number of the x axis runs under the lowest
+        // one of the y axis: that one stands a little higher there.
+        const under = xLabels.some(({ at, text }) => text && !text.hasAttribute('display') && at - wide(text.textContent ?? '') / 2 < -8 * larger);
+        for (const t of stage.querySelectorAll('g.y.axis g.tick')) {
+            const text = t.querySelector('text');
+            if (under && tickPlace(t, 'y') > height - 40 - 4 * larger) text?.setAttribute('y', String(-5 * larger)); else text?.removeAttribute('y');
+        }
         const room = Y_LABEL_PX + addLeft;
         for (const text of stage.querySelectorAll<SVGTextElement>('g.y.axis g.tick text')) {
             text.removeAttribute('textLength');
