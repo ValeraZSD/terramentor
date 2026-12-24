@@ -181,7 +181,7 @@ function phone() {
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
     // minute (REST_MS in src/offline/answerDisk.ts), which here is a second, but where the scenario is about that rest.
-    // A disk that is to answer is allowed 30 s instead of 4 (LIMIT_MS there): nor must a busy machine run that out. Its timer is known by what it says.
+    // A disk that is to answer is allowed 30 s instead of 4 (LIMIT_MS there): nor must a busy machine run that out. Told from other timers of 4 s by the error text in its callback (withinLimit there): change both together.
     const later = window.setTimeout;
     window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms === 4_000 && disk !== 'silent' && disk !== 'late' && String(f).includes('IndexedDB did not answer') ? 30_000 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
