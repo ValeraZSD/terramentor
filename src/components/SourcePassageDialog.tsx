@@ -48,7 +48,8 @@ function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; he
                         // A number keeps its unit beside it.
                         /\d/.test(runs.map(r => r.text).join('')) && runs.reduce((n, r) => n + r.text.length, 0) <= 14 && 'whitespace-nowrap',
                         Cell === 'th' && 'font-semibold text-strong',
-                        inPart && k === 0 && 'border-s-4 border-s-accent',
+                        // Drawn over the cell: a border here is half taken from every other row, heading included.
+                        inPart && k === 0 && "relative before:absolute before:inset-y-0 before:start-0 before:border-s-4 before:border-accent before:content-['']",
                         // Filled to the edges, empty cells too, so a marked row reads as one.
                         whole && 'bg-marked',
                     )}>

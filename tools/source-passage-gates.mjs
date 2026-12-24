@@ -521,7 +521,7 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
         await press(m.host.querySelector('[data-cite] button'));
         const table = dialog()?.querySelector('table'), rows = [...(table?.querySelectorAll('tr') ?? [])];
         if (status === 'found') check('a cited row is a marked row of a table, its headings above it', table?.querySelectorAll('thead th[scope="col"]').length === 3 && rows.map(r => r.querySelectorAll('.bg-marked:not(mark)').length).join() === '0,3,0' && [...table.querySelectorAll('mark')].map(x => x.textContent).join() === 'Chlorine,10 minutes' && !table.textContent.includes('|'), table?.outerHTML);
-        else check('...words not found: a line beside the rows of the part, nothing marked', rows[1]?.querySelector('td').className.includes('border-s-4') && !rows[0].querySelector('.border-s-4') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
+        else check('...words not found: a line beside the rows of the part, nothing marked', rows.map(r => [...r.children].map(c => +/before:border-accent/.test(c.className)).join('')).join() === '000,100,000' && !table.querySelector('[class~="border-s-4"]') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
         await close(); m.unmount();
     }
     globalThis.__api.openPassage = was;
