@@ -243,7 +243,7 @@ export function markLearnerEdit(kind, uuid, fields) {
 const RESTORE = {
     nodes: ['title', 'description', 'is_note', 'role', 'parent_id', 'position', 'generated_by'],
     resources: ['node_id', 'title', 'url', 'type', 'position'],
-    flashcards: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'generated_by', 'say', 'covers'],
+    flashcards: ['node_id', 'front', 'back', 'extra', 'extra_front', 'media', 'generated_by', 'say', 'covers', 'cover_set'],
     quizzes: ['node_id', 'title', 'questions'],
 };
 const scopeSql = {
@@ -270,7 +270,7 @@ function takeUndoSnapshot(projectId) {
 // Fingerprint of the course's author-owned rows, recorded right after an update:
 // undo is refused once anything here moved since. A column newer than stored
 // undo records counts only when set, so older updates stay undoable.
-const LATER_COLUMNS = new Set(['say', 'covers']);
+const LATER_COLUMNS = new Set(['say', 'covers', 'cover_set']);
 function courseFingerprint(projectId) {
     const h = createHash('sha256');
     h.update(JSON.stringify(prep('SELECT name, description, content_language, learning_language, version FROM live_projects projects WHERE id = ?').get(projectId)));
@@ -533,19 +533,32 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (stamped?.uuid) writeBase('question', `${uuidOfNode(nodeId)}/${stamped.uuid}`, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
 
+        /** Covered cards whose picture did not come: as they were, base and all, so a file that brings it still can. */
+        const waiting = new Set();
         for (const o of byKind('update', 'card')) {
             const sets = [];
             const vals = [];
+            const covered = o.source?.covers;
+            const row = prep('SELECT media, cover_set FROM live_flashcards flashcards WHERE id = ?').get(o.id);
+            // Its picture as the file has it, or the one the card has when it only now gets its covers.
+            let picture = null;
+            if (covered && ('media' in o.fields || ('covers' in o.fields && !row?.cover_set))) {
+                picture = coveredPicture('media' in o.fields ? resolveMedia(o.fields.media) : row?.media ?? null, covered);
+                if (!picture) { waiting.add(o.uuid); continue; }
+                sets.push('media = ?'); vals.push(JSON.stringify(picture));
+            }
             for (const [f, v] of Object.entries(o.fields)) {
                 if (f === 'parent') { const to = resolveNode(v); if (to != null) { sets.push('node_id = ?'); vals.push(to); } continue; }
                 if (f === 'media') {
+                    if (picture) continue;
                     // Names the file's bytes did not bring cannot be stored; the card keeps what it has.
                     if (!mediaByName) continue;
-                    let stored = resolveMedia(v);
-                    if (o.source?.covers) { const picture = coveredPicture(stored, o.source.covers); stored = picture && JSON.stringify(picture); }
+                    const stored = resolveMedia(v);
                     if (stored == null && namesMedia(v)) continue;
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
+                // The set goes with the drawing: without it the card is in no picture's editor.
+                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? covered?.set ?? randomUUID() : null); }
                 sets.push(`${f} = ?`); vals.push(v);
             }
             const stamp = restamp('flashcards', o.id, ['front', 'back', 'extra', 'extra_front'], o.fields, o.source?.generated_by);
@@ -625,6 +638,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             if (o.op === 'delete' || o.op === 'keepRemoved') prep('DELETE FROM course_base WHERE project_id = ? AND kind = ? AND uuid = ?').run(projectId, o.kind, o.uuid);
         }
         for (const b of plan.newBase) {
+            if (b.kind === 'card' && waiting.has(b.uuid)) continue;
             // A parent this update inserted has its uuid only now.
             writeBase(b.kind, b.uuid, b.newParent
                 ? { ...b.fields, parent: { ...b.fields.parent, hash: fieldHash(insertedUuid.get(b.newParent) ?? null) } }
