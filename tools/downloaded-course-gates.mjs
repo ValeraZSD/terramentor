@@ -1635,7 +1635,7 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     p.g.log.length = 0;
     await p.g.back();
     p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
     c.check('started again with the computer on, the end of the topic says that a check is kept', await until(() => p.tab.run(onScreen.says, 'not submitted yet'), 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…and its button goes on with it', await p.press('Continue the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
@@ -1655,7 +1655,7 @@ scenario('a mastery check passed in the app, of a topic that is gone from the co
     const p = await realPhone(c, 'gone');
     await p.keep(mine.id);
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await studyTopic(p);
     await p.press('Take the mastery check');
     await answerAll(p);
@@ -1680,7 +1680,7 @@ async function passedAway(c, name, change) {
     const p = await realPhone(c, name);
     await p.keep(mine.id);
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await studyTopic(p);
     await p.press('Take the mastery check');
     await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
@@ -1746,7 +1746,7 @@ for (const [what, name, change, says] of [
 for (const killed of [false, true]) scenario(`a mastery check passed and closed in the app that the computer passes too${killed ? ', the app killed in between' : ''}`, async (c) => {
     const { mine, p } = await passedAway(c, `agreed-${killed}`, () => { });
     await closeDialog(p, 'Continue');
-    if (killed) await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
+    if (killed) await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
     const ending = () => p.tab.run(() => document.querySelector('[data-topic-end]')?.innerText.trim());
     const DONE = 'Topic completed: your answers prove you know it.';
     c.check('the topic\'s end says that it is proven', await until(async () => await ending() === DONE, 10_000), await ending());
@@ -1840,7 +1840,7 @@ for (const off of [false, true]) scenario(`a mastery check the computer took aft
         if (!await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000)) throw new Error('the lesson is still on the screen');
         await p.tab.run(() => { history.back(); });
         if (!await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000)) throw new Error('Back did not open the lesson');
-    } else await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    } else await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await sleep(1_000);
     c.check('opened without the computer, the topic is not one to do again', !await p.tab.run(onScreen.says, 'Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
     const wrong = p.errors();
@@ -1852,7 +1852,7 @@ scenario('a mastery check this phone has too few questions for, in the app', asy
     const p = await realPhone(c, 'few');
     await p.keep(mine.id);
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await studyTopic(p);
     await p.press('Take the mastery check');
     c.check('it says that the check needs the computer', await saysThere(p, 'Too few of this topic\'s questions can be marked without your computer, so this check needs it. It loads by itself once your computer can be reached.'), await dialogText(p));
@@ -1870,7 +1870,7 @@ scenario('a mastery check of today, opened from the day\'s list without the comp
     const p = await realPhone(c, 'day');
     await p.keep(mine.id);
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await studyTopic(p);
     await p.press('Take the mastery check');
     c.check('fixture: passed', await answerAll(p) === 5 && await p.press('Submit mastery check', DIALOG) && await saysThere(p, 'Mastery check passed'), await dialogText(p));
