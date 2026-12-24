@@ -1823,10 +1823,10 @@ for (const off of [false, true]) scenario(`a mastery check the computer took aft
     // Within the same page the engine goes on that left this check to the computer.
     if (off) {
         await isGone(p);
-        await p.tab.run(() => { history.pushState(null, '', '/projects'); dispatchEvent(new PopStateEvent('popstate')); });
+        await p.press('Dashboard');
         if (!await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000)) throw new Error('the lesson is still on the screen');
         await p.tab.run(() => { history.back(); });
-        await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+        if (!await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000)) throw new Error('Back did not open the lesson');
     } else await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     await sleep(1_000);
     c.check('opened without the computer, the topic is not one to do again', !await p.tab.run(onScreen.says, 'Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
