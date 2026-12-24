@@ -16,6 +16,7 @@ import {
 } from '../chatAttachments.js';
 import { chatPhotosByMessage, deleteConversationPhotos } from '../chatPhotos.js';
 import { notifyChatChanged } from '../chatEvents.js';
+import { talkRunsIn } from '../live/inUse.js';
 import { attachTaskStream } from './taskStream.js';
 import { routeTable } from './routeTable.js';
 import { apiError, keyed } from '../clientError.js';
@@ -163,6 +164,8 @@ app.delete('/api/ai/conversations/:id', (req, res) => {
     if (turnRunningIn(id)) {
         return res.status(409).json(keyed('The assistant is still answering in this conversation. Stop it first.'));
     }
+    // It holds the words too, and would go on with them.
+    if (talkRunsIn(id)) return res.status(409).json(keyed('A talk is running in this conversation. End it first.'));
     const removed = db.transaction(() => {
         db.prepare('DELETE FROM chat_messages WHERE conversation_id = ?').run(id);
         return db.prepare('DELETE FROM chat_conversations WHERE id = ?').run(id).changes;

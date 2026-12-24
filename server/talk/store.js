@@ -31,34 +31,51 @@ export function earlierTurns(conversationId) {
 export function createTalkStore({ nodeId, conversationId = null, title }) {
     let id = conversationId;
     const stamp = JSON.stringify({ provider: 'gemini', model: LIVE_1_PRICE.model });
-    return {
-        conversationId: () => id,
+    /** The conversation was deleted since. */
+    const gone = () => id !== null && !db.prepare('SELECT 1 FROM chat_conversations WHERE id = ?').get(id);
+    const write = db.transaction(
         /**
          * @param {import('./session.js').Turn} turn @param {import('./session.js').Passage[]} passages
          * @returns {{ id: number, conversationId: number, content: string }}
          */
-        keep: db.transaction((turn, passages) => {
+        (turn, passages) => {
             const now = new Date().toISOString();
             // Deleted while the talk ran: what is said next starts a new one.
-            if (id !== null && !db.prepare('SELECT 1 FROM chat_conversations WHERE id = ?').get(id)) id = null;
-            if (id === null) {
-                id = Number(db.prepare('INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES (?, ?, ?, ?)')
-                    .run(conversationTitle(title), nodeId, now, now).lastInsertRowid);
+            let into = gone() ? null : id;
+            if (into === null) {
+                // The topic can be deleted for good meanwhile; what is said about it is still kept.
+                const about = nodeId !== null && db.prepare('SELECT 1 FROM nodes /* with deleted */ WHERE id = ?').get(nodeId) ? nodeId : null;
+                into = Number(db.prepare('INSERT INTO chat_conversations (title, node_id, created_at, updated_at) VALUES (?, ?, ?, ?)')
+                    .run(conversationTitle(title), about, now, now).lastInsertRowid);
             }
-            // The tutor's own words are speech: a marker in them would be text the app acts on.
-            const spoken = turn.text.replace(/\[(?=\[)/g, '[ ').replace(/`/g, '\'');
+            // The tutor's own words are speech: a marker in them would be text the app acts on. The learner's
+            // are drawn as plain text, so they stay as they are.
             const content = turn.role === 'assistant'
-                ? resolveCitations(`${spoken}${turn.cut ? ' …' : ''}${turn.cited.map(n => ` [[src:${n}]]`).join('')}`, passages).text
-                : spoken;
+                ? resolveCitations(`${turn.text.replace(/\[(?=\[)/g, '[ ').replace(/`/g, '\'')}${turn.cut ? ' …' : ''}${turn.cited.map(n => ` [[src:${n}]]`).join('')}`, passages).text
+                : turn.text;
             const actions = turn.searched.length
                 ? JSON.stringify(turn.searched.map(s => ({ tool: 'find_in_course', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }), at: { reasoning: 0, content: s.at ?? 0 } })))
                 : null;
             // Heard, not typed: none of it is offered back as words the learner wrote (server/rememberLine.js).
             const messageId = Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, actions, generated_by, untyped) VALUES (?, ?, ?, ?, ?, ?)')
-                .run(id, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' && !turn.typed ? JSON.stringify([content]) : null).lastInsertRowid);
-            db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?').run(now, id);
-            return { id: messageId, conversationId: id, content };
-        }),
+                .run(into, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' && !turn.typed ? JSON.stringify([content]) : null).lastInsertRowid);
+            db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?').run(now, into);
+            return { id: messageId, conversationId: into, content };
+        });
+    return {
+        conversationId: () => id,
+        gone,
+        /**
+         * Throws when the library did not take it; nothing of it is kept then.
+         * @param {import('./session.js').Turn} turn @param {import('./session.js').Passage[]} passages
+         */
+        keep(turn, passages) {
+            const stored = write(turn, passages);
+            // Only once it is written: a write undone takes its new conversation with it, and the number may
+            // go to another one.
+            id = stored.conversationId;
+            return stored;
+        },
         /** Other windows showing the conversation read it again. */
         tell() { if (id !== null) notifyChatChanged(id); },
     };

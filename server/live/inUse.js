@@ -8,5 +8,12 @@ const running = new Map();
 /** @param {string} name @param {() => boolean} isRunning */
 export function sayWhenRunning(name, isRunning) { running.set(name, isRunning); }
 
+/** @type {() => number | null} */
+let spokenIn = () => null;
+/** @param {() => number | null} which The conversation the running talk is kept in. */
+export function sayWhichConversation(which) { spokenIn = which; }
+/** Whether a talk runs, or waits paused, in this conversation. @param {number} conversationId */
+export const talkRunsIn = (conversationId) => spokenIn() === conversationId;
+
 /** Whether a voice session other than `name`'s runs. @param {string} name */
 export const voiceInUseBeside = (name) => [...running].some(([n, isRunning]) => n !== name && isRunning());

@@ -36,6 +36,10 @@ export const TALK_VOICE = Object.freeze({ triggerTokens: 24000, targetTokens: 80
 /** Words the engine writes down this soon after the tutor began to speak are the end of the question
  *  it is answering, not an interruption: its transcript of the learner runs behind. */
 const LATE_WORDS_MS = 1500;
+/** A learner still speaking when the quiet runs out is waited for, this long at most: words are written down
+ *  up to a few seconds late, and a room that is only loud pauses all the same. */
+const QUIET_VOICE_MS = 5_000;
+const QUIET_MORE_MS = 15_000;
 /** The engine now and then writes its own workings into the words it says it spoke: a block such as
  *  `<tool_code>…</tool_code>`, never heard aloud. With these names it goes even when it never closes. */
 const OWN = '(?:(?:prompt|tool)_\\w+|thoughts?|ctrl\\d+)';
@@ -124,6 +128,7 @@ function isVoice(pcm) {
  *   find: (query: string) => Promise<{ title: string, content: string }[]>,
  *   limitUsd: number,
  *   onTurn?: (turn: Turn, passages: Passage[]) => Record<string, unknown> | void,
+ *   forgotten?: () => boolean,
  *   onUsage?: (usage: Record<string, unknown>) => void,
  *   onEnd?: (summary: Record<string, unknown>) => void,
  *   now?: () => number,
@@ -133,7 +138,7 @@ function isVoice(pcm) {
  * }} opts
  */
 export function createTalkSession({
-    startEngine, topic, passages: first = [], earlier = [], find, limitUsd, onTurn, onUsage, onEnd,
+    startEngine, topic, passages: first = [], earlier = [], find, limitUsd, onTurn, forgotten, onUsage, onEnd,
     now = Date.now, orphanMs = 30_000, quietMs = 180_000, holdMs = HOLD_MS,
 }) {
     const id = randomBytes(12).toString('hex');
@@ -160,6 +165,10 @@ export function createTalkSession({
     const passages = first.map((p, i) => ({ n: i + 1, title: p.title, content: p.content }));
     /** Every finished turn, this talk's and the conversation's before it: the recap is made of these. */
     const turns = earlier.map(t => ({ role: t.role, text: t.text }));
+    /** Turns the library has not taken yet, oldest first: a later one waits behind them, so the order holds.
+     *  @type {{ n: number, turn: Turn }[]} */
+    const unkept = [];
+    let keptTurns = 0;
     let promptTokens = 0;
     let recapDue = false;
 
@@ -176,6 +185,8 @@ export function createTalkSession({
     let over = '';
     let speaking = false;
     let speakingSince = 0;
+    /** The tutor began with nothing said before it, so words heard over it are no late end of a question. */
+    let unprompted = false;
     /** The question of this turn was typed and is kept already: words heard now are the next one. */
     let typed = false;
     let lastTyped = '';
@@ -216,12 +227,15 @@ export function createTalkSession({
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     const snapshot = () => ({
-        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd,
+        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length,
     });
     const sayState = () => send({ type: 'state', ...snapshot() });
-    const instructions = () => talkInstructions({
-        ...topic, turns, passages: passages.filter(p => p.n <= first.length || p.n > passages.length - FOUND_KEPT),
-    });
+    /** A conversation the learner deleted is not told to the engine again. */
+    const forget = () => { if (forgotten?.()) turns.length = 0; };
+    const instructions = () => {
+        forget();
+        return talkInstructions({ ...topic, turns, passages: passages.filter(p => p.n <= first.length || p.n > passages.length - FOUND_KEPT) });
+    };
     const isPassage = (/** @type {number} */ n) => passages.some(p => p.n === n);
     // A pause to think comes written at both of its ends ("I think... ...the oxygen"): one is enough.
     const tidy = (/** @type {string} */ s) => s.replace(/(?:\.{3}|…)(?:\s*(?:\.{3}|…))+/g, '…').replace(/\s+/g, ' ').trim();
@@ -275,12 +289,29 @@ export function createTalkSession({
         return more;
     }
 
+    const sayKept = (/** @type {{ n: number, turn: Turn }} */ { n, turn }, /** @type {Record<string, unknown>} */ more) =>
+        send({ type: 'kept', n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}), ...more });
+
+    /** Writes the turns that wait, in order, and stops at the first the library does not take. */
+    function store() {
+        while (unkept.length) {
+            let stored;
+            try { stored = onTurn?.(unkept[0].turn, passages); } catch (err) { return /** @type {Error} */ (err); }
+            sayKept(/** @type {{ n: number, turn: Turn }} */ (unkept.shift()), stored || {});
+        }
+        return null;
+    }
+
     /** @param {Turn} turn */
     function keep(turn) {
+        forget();
         turns.push({ role: turn.role, text: turn.text });
-        let stored;
-        try { stored = onTurn?.(turn, passages); } catch (err) { console.error('[talk] a turn was not kept:', /** @type {Error} */ (err)?.message); }
-        send({ type: 'kept', role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}), ...(stored || {}) });
+        const mine = { n: ++keptTurns, turn };
+        unkept.push(mine);
+        const failed = store();
+        if (!failed) return;
+        console.error('[talk] a turn was not kept yet:', failed.message);
+        sayKept(mine, { unsaved: true });
     }
 
     /** The turn is over: the learner's words, then the tutor's, are kept. @param {boolean} cut */
@@ -441,7 +472,7 @@ export function createTalkSession({
             case 'audio':
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
-                if (!speaking) { speaking = true; speakingSince = now(); counts.replies++; }
+                if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
                 return send({ type: 'audio', data: e.data });
             case 'said':
                 if (state !== 'live' || dropping) return;
@@ -489,6 +520,9 @@ export function createTalkSession({
                 // Nobody heard the answer they went on over.
                 if (held) { dropHeld(); return; }
                 counts.interrupted++;
+                // Heard within `LATE_WORDS_MS`, but over a tutor that began by itself: they broke in, so
+                // their words come after its own.
+                if (speaking && unprompted && asked) { over = asked + over; asked = ''; }
                 finishTurn(true);
                 // Somebody was heard, whether or not their words could be written down.
                 owed = true;
@@ -540,6 +574,9 @@ export function createTalkSession({
         finishTurn(speaking);
         // Words that were waiting for a turn of their own.
         if (asked) finishTurn(false);
+        // The last chance for what the library did not take before.
+        const lost = store();
+        if (lost) console.error(`[talk] ${unkept.length} turns were not kept:`, lost.message);
         state = 'ended';
         why = reason;
         running.clear();
@@ -548,7 +585,7 @@ export function createTalkSession({
         const summary = {
             liveMs, why, usd: usage.usd, mode: 'talk',
             usage: { in: { ...usage.in }, cached: { ...usage.cached }, out: { ...usage.out }, thoughts: usage.thoughts },
-            counts: { ...counts }, help: { turns: counts.replies },
+            counts: { ...counts }, help: { turns: counts.replies }, unsaved: unkept.length,
         };
         send({ type: 'ended', summary });
         onEnd?.(summary);
@@ -603,7 +640,7 @@ export function createTalkSession({
         /** A turn the learner typed instead of saying it: it cuts the tutor off as speaking would, and is
          *  answered aloud. False when nothing listens. @param {string} text */
         say(text) {
-            const words = tidy(text);
+            const words = text.trim();
             if (state !== 'live' || !words) return false;
             lastSound = now();
             cutOff();
@@ -614,8 +651,8 @@ export function createTalkSession({
             resay = '';
             keep({ role: 'user', text: words, cited: [], searched: [], cut: false, typed: true });
             typed = true;
-            lastTyped = words;
-            prompt(words);
+            lastTyped = tidy(words);
+            prompt(lastTyped);
             return true;
         },
         /** The learner pressed Stop while the tutor spoke: it falls silent and the talk goes on. */
@@ -645,7 +682,9 @@ export function createTalkSession({
         tick() {
             if (state === 'ended') return;
             if (state !== 'connecting' && !pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
-            if (state === 'live' && now() - lastSound > quietMs) return pause('quiet');
+            if (unkept.length && !store()) sayState();
+            const quiet = now() - lastSound;
+            if (state === 'live' && quiet > quietMs && (now() - lastLoud > QUIET_VOICE_MS || quiet > quietMs + QUIET_MORE_MS)) return pause('quiet');
             if (state === 'live' && now() - lastSent > HOLD_LINK_MS) { lastSent = now(); engine.audio(SILENCE); }
         },
     };

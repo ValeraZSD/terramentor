@@ -78,7 +78,7 @@ async function makeTalk(opts = {}) {
         topic: { title: 'Photosynthesis', context: 'Light becomes sugar.' },
         passages: [{ title: 'bio.pdf, page 4', content: 'Chlorophyll absorbs red light.' }],
         find: async () => [], limitUsd: 0.5, now: () => t.clock,
-        onTurn: (turn) => { t.kept.push(turn); }, onEnd: (sum) => { t.ended = sum; },
+        onTurn: (turn) => { if (t.full) throw new Error('disk full'); t.kept.push(turn); }, onEnd: (sum) => { t.ended = sum; },
         ...opts,
     });
     t.detach = t.s.attach((e) => t.events.push(e));
@@ -148,6 +148,56 @@ try {
         t.f.emit({ type: 'turn' });
         ok('breaking in cuts the tutor off, and those words open the next turn',
             words(t).endsWith('L:Why green? | T:Because chlorophyll takes up red and~ | L:Wait, what is chlorophyll? | T:It is a pigment.'), words(t));
+
+        {
+            // Broken into before a second and a half: too early to tell from words written down late, unless
+            // nobody had said anything before the tutor began.
+            const w = await makeTalk();
+            speaks(w.f, 'Hello! What does a');
+            w.clock += 600;
+            heard(w.f, 'Wait, one thing.');
+            w.f.emit({ type: 'interrupted' }); w.f.emit({ type: 'turn' });
+            speaks(w.f, 'Of course.'); w.f.emit({ type: 'turn' });
+            ok('breaking into the very first words keeps the order they were said in',
+                words(w) === 'T:Hello! What does a~ | L:Wait, one thing. | T:Of course.', words(w));
+            heard(w.f, 'Why is it');
+            w.f.emit({ type: 'heard', text: ' green?' });
+            speaks(w.f, 'Because');
+            w.clock += 600;
+            heard(w.f, ' Really.');
+            w.f.emit({ type: 'interrupted' });
+            ok('...and the late end of a real question still belongs to it', words(w).endsWith('L:Why is it green? Really. | T:Because~'), words(w));
+        }
+        {
+            const w = await makeTalk();
+            const say = console.error; console.error = () => { };
+            w.full = true;
+            speaks(w.f, 'What does a leaf need?'); w.f.emit({ type: 'turn' });
+            const first = w.events.filter(e => e.type === 'kept');
+            ok('a turn the library does not take is shown and said to be unsaved', first.length === 1 && first[0].unsaved === true && w.s.state().unsaved === 1, first);
+            heard(w.f, 'Light.'); speaks(w.f, 'Right.'); w.f.emit({ type: 'turn' });
+            w.s.tick();
+            ok('...later ones wait behind it', w.kept.length === 0 && w.s.state().unsaved === 3, w.s.state());
+            w.full = false;
+            w.s.tick();
+            const again = w.events.filter(e => e.type === 'kept' && !e.unsaved);
+            ok('...and all are kept once it takes them again, in order, under the numbers the page has',
+                words(w) === 'T:What does a leaf need? | L:Light. | T:Right.' && again.map(e => e.n).join() === '1,2,3' && w.events.at(-1).type === 'state' && w.events.at(-1).unsaved === 0, [words(w), again]);
+            w.full = true;
+            w.s.say('Last one');
+            w.full = false;
+            w.s.end('learner');
+            ok('an end is one more try', words(w).endsWith('L:Last one') && w.ended.unsaved === 0, [words(w), w.ended]);
+            console.error = say;
+        }
+        {
+            let gone = false;
+            const w = await makeTalk({ forgotten: () => gone, earlier: [{ role: 'user', text: 'My secret question' }] });
+            ok('an earlier conversation is told to the tutor', w.f.started.instructions.includes('My secret question'));
+            speaks(w.f, 'So, about that'); w.f.emit({ type: 'turn' });
+            w.s.pause(); gone = true; w.s.resume();
+            ok('one deleted meanwhile is not told again', w.f.instructs.length > 0 && !/My secret question|So, about that/.test(w.f.instructs.at(-1)), w.f.instructs.at(-1));
+        }
 
         const opens = t.events.filter(e => e.type === 'open').map(e => e.heard);
         // The order the real engine keeps: the answer that was cut off is also closed, at once.
@@ -229,7 +279,7 @@ try {
         speaks(t.f, 'Blue as well.');
         t.f.emit({ type: 'turn' });
         ok('it cuts the tutor off like speaking does, and nothing of the old answer is kept after it',
-            words(t).endsWith('L:And red? | T:Red is taken up, so~ | L:What about blue? | T:Blue as well.'), words(t));
+            words(t).endsWith('L:And red? | T:Red is taken up, so~ | L:What about\n blue? | T:Blue as well.'), words(t));
         ok('it is marked as typed', t.kept.at(-2).typed === true && !t.kept.at(-1).typed, t.kept.slice(-2));
         speaks(t.f, 'Go on.'); t.f.emit({ type: 'turn' });
         ok('words heard after it are the next question', words(t).endsWith('T:Blue as well. | L:Hm. | T:Go on.'), words(t));
@@ -653,6 +703,13 @@ try {
     }
     {
         const t = await makeTalk();
+        t.clock += 178_000; t.s.audio(voiceFor(200), 0); t.clock += 3_000; t.s.tick();
+        ok('a learner who just began to speak is not paused before their words are written down', t.s.state().state === 'live', t.s.state());
+        for (let i = 0; i < 5; i++) { t.clock += 3_000; t.s.audio(voiceFor(200), 0); t.s.tick(); }
+        ok('a room that is only loud is paused all the same, a few seconds later', t.s.state().state === 'paused' && t.s.state().why === 'quiet', t.s.state());
+    }
+    {
+        const t = await makeTalk();
         heard(t.f, 'my last words');
         t.f.emit({ type: 'closed', error: { kind: 'quota', message: 'no' } });
         ok('an engine that gives up ends the talk, says why and keeps the words',
@@ -770,7 +827,9 @@ try {
             && db.prepare('SELECT node_id FROM chat_conversations WHERE id = ?').get(rows[0].conversation_id)?.node_id === node, rows);
         ok('the answer names the file it came from', /^Your notes say they let carbon dioxide in\.\n\n---\nSources: leaf-notes/.test(rows[1]?.content || ''), rows[1]?.content);
         ok('it says what was looked up and which model spoke', /stomata carbon dioxide/.test(rows[1]?.actions || '') && /gemini-live-1/.test(rows[1]?.generated_by || ''), rows[1]);
-        ok('a marker heard in speech is only text', !!rows[0] && !rows[0].content.includes('[[src'), rows[0]?.content);
+        ok('what the learner said is kept as it is', rows[0]?.content === 'What do my notes say about [[src:1]] stomata?', rows[0]?.content);
+        r = await call('DELETE', `/api/ai/conversations/${rows[0]?.conversation_id}`);
+        ok('the conversation a talk runs in is not deleted under it', r.status === 409 && db.prepare('SELECT count(*) n FROM chat_messages').get().n === 2, r.text);
 
         r = await call('POST', `/api/talk/${id}/say`, { text: 'Is that all?' });
         const typedRow = db.prepare('SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1').get();
@@ -789,6 +848,9 @@ try {
         ok('while it is paused nothing typed goes to the tutor', r.status === 409 && r.json?.reason === 'not-live' && engine.prompts.at(-1) === 'Is that all?', r.text);
         r = await call('POST', `/api/talk/${id}/resume`, {});
         ok('it goes on', r.json?.state === 'live' && engine.resumed === 1, r.text);
+        speaks(engine, 'Look at `[[src:1]]`.'); engine.emit({ type: 'turn' });
+        const marked = db.prepare('SELECT content FROM chat_messages ORDER BY id DESC LIMIT 1').get().content;
+        ok('a marker in the tutor\'s speech is only text', marked.startsWith('Look at \'[ [src:1]]\'.'), marked);
         db.prepare('DELETE FROM chat_messages').run();
         db.prepare('DELETE FROM chat_conversations').run();
         heard(engine, 'And light?'); speaks(engine, 'Red and blue.'); engine.emit({ type: 'turn' });
@@ -813,10 +875,46 @@ try {
         const left = db.prepare("SELECT count(*) n FROM live_sessions WHERE mode = 'talk'").get().n;
         ok('many talks push out old talks, never a screen teacher\'s session and its record', left === 400 && theirs.length > 0 && theirs.every(x => db.prepare('SELECT 1 FROM live_sessions WHERE id = ?').get(x)), [left, theirs]);
         r = await call('POST', '/api/talk', { nodeId: node });
-        r = await call('POST', '/api/talk/end', {});
+        r = await call('POST', '/api/talk', { nodeId: node });
+        const named = r.json?.talk;
+        await call('POST', '/api/talk/end', { talk: named - 1 });
+        await call('POST', '/api/talk/end', { talk: null });
+        ok('a page ends only the talk it was told of, not one begun since', Number.isInteger(named) && engine.closed === 0 && (await call('GET', '/api/talk')).json?.running === true, r.text);
+        r = await call('POST', '/api/talk/end', { talk: named });
         const gone = await call('GET', '/api/talk');
         ok('another page can end the running talk without knowing which it is', r.status === 200 && engine.closed === 1 && gone.json?.running === false, gone.text);
 
+        {
+            const { createTalkStore } = await import('../server/talk/store.js');
+            const turn = (text) => ({ role: 'user', text, cited: [], searched: [], cut: false });
+            const store = createTalkStore({ nodeId: 987654, title: 'A topic deleted for good' });
+            const row = store.keep(turn('Still here'), []);
+            ok('a topic deleted for good before the first words does not lose them', db.prepare('SELECT node_id FROM chat_conversations WHERE id = ?').get(row.conversationId)?.node_id === null, row);
+
+            // The write of the first turn undone: its new conversation is undone with it, and the next one
+            // made anywhere takes that number.
+            const mine = createTalkStore({ nodeId: node, title: 'Mine' });
+            db.exec("CREATE TRIGGER no_room BEFORE INSERT ON chat_messages BEGIN SELECT RAISE(ABORT, 'full'); END");
+            let threw = false;
+            try { mine.keep(turn('First'), []); } catch { threw = true; }
+            db.exec('DROP TRIGGER no_room');
+            const other = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Another chat', '', '')").run().lastInsertRowid);
+            const kept = mine.keep(turn('First'), []);
+            ok('a first turn tried again never lands in somebody else\'s conversation', threw && kept.conversationId !== other && db.prepare('SELECT count(*) n FROM chat_messages WHERE conversation_id = ?').get(other).n === 0, [other, kept]);
+        }
+        {
+            // Switched off while the topic's files are read.
+            let made = 0;
+            setTalkEngineForTest(() => () => { made++; return { start: async () => { }, instruct() { }, prompt() { }, audio() { }, close() { } }; });
+            // The route reads the topic after its first look at the switch and before its files.
+            const { setSettingValue } = await import('../server/settingsStore.js');
+            const plain = db.prepare.bind(db);
+            db.prepare = (sql) => { if (/title, project_id FROM live_nodes/.test(sql)) { db.prepare = plain; setSettingValue('labs_talk', 'off'); } return plain(sql); };
+            r = await call('POST', '/api/talk', { nodeId: node });
+            db.prepare = plain;
+            ok('switched off while the files are read, nothing goes to the engine', made === 0 && r.status === 409 && r.json?.reason === 'labs-off', [made, r.text]);
+            await call('PUT', '/api/settings/labs_talk', { value: 'on' });
+        }
         {
             // Cancel while it starts: the page lets go of its request.
             let made = 0, closed = 0, begin = () => { };

@@ -8,7 +8,7 @@
 //   POST /api/talk/:id/say             a turn typed instead of said ({ text })
 //   POST /api/talk/:id/stop            the tutor falls silent, the talk goes on
 //   POST /api/talk/:id/pause | resume | end
-//   POST /api/talk/end                 ends the running talk, from any page
+//   POST /api/talk/end                 ends the running talk, from any page ({ talk }: only the one a `busy` answer named)
 //
 // The id is told only to the page that started the talk: who has it can listen
 // to the talk and start its microphone again. Another page or device can only
@@ -39,7 +39,7 @@ import { languagePiece, nodeContext } from '../promptContext.js';
 import { GEMINI_KEY_ORIGIN, geminiEngine } from '../live/gemini.js';
 import { recordLiveSession } from '../live/history.js';
 import { LIVE_1_PRICE } from '../live/price.js';
-import { sayWhenRunning, voiceInUseBeside } from '../live/inUse.js';
+import { sayWhenRunning, sayWhichConversation, voiceInUseBeside } from '../live/inUse.js';
 import { createTalkSession } from '../talk/session.js';
 import { createTalkStore, earlierTurns } from '../talk/store.js';
 
@@ -61,18 +61,21 @@ let engineFor = realEngine;
 export function setTalkEngineForTest(/** @type {typeof realEngine | null} */ fn) { engineFor = fn || realEngine; }
 
 /** @typedef {ReturnType<typeof createTalkSession>} TalkSession */
-/** @type {{ session: TalkSession, nodeId: number, title: string, conversationId: () => number | null } | null} */
+/** @type {{ n: number, session: TalkSession, nodeId: number, title: string, conversationId: () => number | null } | null} */
 let current = null;
 /** A start on its way; another meanwhile is refused, as with one running. One that was called off is
  *  nobody's any more: it reaches no engine, or lets go of the one it has.
- *  @type {{ off: boolean } | null} */
+ *  @type {{ off: boolean, n: number } | null} */
 let starting = null;
+/** Counts the starts: names a talk to a page that may end it, and lets it do nothing else. */
+let starts = 0;
 function callOff() {
     if (!starting) return;
     starting.off = true;
     starting = null;
 }
 sayWhenRunning('talk', () => current !== null || starting !== null);
+sayWhichConversation(() => current?.conversationId() ?? null);
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -88,6 +91,9 @@ export function endTalk(/** @type {string} */ reason = 'shutdown') {
 
 /** @param {import('express').Response} res @param {number} status @param {string} reason @param {string} key */
 const refuse = (res, status, reason, key) => res.status(status).json({ ...keyed(key), reason });
+const refuseBusy = (/** @type {import('express').Response} */ res) => res.status(409).json({
+    ...keyed(k('A talk is running in another window or on another device.')), reason: 'busy', talk: current?.n ?? starting?.n ?? null,
+});
 const refuseOff = (/** @type {import('express').Response} */ res) => refuse(res, 409, 'labs-off',
     aiOn() ? k('Turn on Talk with the tutor in Settings, under AI & Models, first.') : k('AI features are disabled'));
 
@@ -131,11 +137,11 @@ app.post('/api/talk', async (req, res) => {
     const node = /** @type {{ id: number, title: string, project_id: number } | undefined} */ (
         db.prepare('SELECT id, title, project_id FROM live_nodes nodes WHERE id = ?').get(nodeId));
     if (!node) return res.status(404).json(apiError('no such topic'));
-    if (current || starting) return refuse(res, 409, 'busy', k('A talk is running in another window or on another device.'));
+    if (current || starting) return refuseBusy(res);
     if (voiceInUseBeside('talk')) return refuse(res, 409, 'teacher', k('The screen teacher is running. End it first.'));
-    const start = { off: false };
+    const start = { off: false, n: ++starts };
     // Ended from another page, for a talk of its own.
-    const busy = () => refuse(res, 409, 'busy', k('A talk is running in another window or on another device.'));
+    const busy = () => refuseBusy(res);
     starting = start;
     // Cancel, or the page gone: nobody waits for this talk.
     res.on('close', () => {
@@ -151,6 +157,8 @@ app.post('/api/talk', async (req, res) => {
         if (earlier === null) return res.status(404).json(apiError('no such conversation'));
         const passages = await firstPassages(node.id, node.title);
         if (start.off) return busy();
+        // Reading the files can take a while: switched off meanwhile, nothing is sent.
+        if (!talkOn()) return refuseOff(res);
         const store = createTalkStore({ nodeId: node.id, conversationId: wanted, title: node.title });
         const made = createTalkSession({
             startEngine: engineFor(key),
@@ -165,6 +173,7 @@ app.post('/api/talk', async (req, res) => {
                 .map((/** @type {any} */ c) => ({ title: promptTitle(passageTitle(c)), content: c.content })),
             limitUsd: limitUsd(),
             onTurn: (turn, all) => store.keep(turn, all),
+            forgotten: store.gone,
             onEnd: (summary) => {
                 if (current?.session === made) current = null;
                 if (!current && ticker) { clearInterval(ticker); ticker = null; }
@@ -181,7 +190,7 @@ app.post('/api/talk', async (req, res) => {
             },
         });
         session = made;
-        current = { session: made, nodeId: node.id, title: node.title, conversationId: store.conversationId };
+        current = { n: start.n, session: made, nodeId: node.id, title: node.title, conversationId: store.conversationId };
         if (!ticker) {
             ticker = setInterval(() => { if (!talkOn()) endTalk('labs-off'); else current?.session.tick(); }, TICK_MS);
             ticker.unref?.();
@@ -206,7 +215,10 @@ app.post('/api/talk', async (req, res) => {
     res.json(shown());
 });
 
-app.post('/api/talk/end', (_req, res) => {
+app.post('/api/talk/end', (req, res) => {
+    // Another talk may have begun since the page was told of the one it wants to end.
+    const named = req.body?.talk;
+    if (named !== undefined && named !== (current?.n ?? starting?.n)) return res.json({ ok: true });
     callOff();
     current?.session.end('elsewhere');
     res.json({ ok: true });
