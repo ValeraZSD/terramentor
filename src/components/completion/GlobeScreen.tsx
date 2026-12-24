@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, X } from 'lucide-react';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -16,30 +16,48 @@ export interface SummaryAction { label: string; run: () => void; busy: boolean }
 /** The line that says what the first button does. */
 export const NOTE_ID = 'completion-note';
 
-/** Side by side in a wrapping row when both labels fit on one line, one under the other when they do not. */
-export const SIDE_BY_SIDE = 'min-w-max flex-[1_1_48%]';
+/** Side by side in a wrapping row when both labels fit on one line, one under the other when they do not, and never wider than the row. */
+export const SIDE_BY_SIDE = 'min-w-[48%] max-w-full flex-auto';
 
-/** A globe that is not up by then is not waited for: the plain summary stays. */
-const GLOBE_DEADLINE_MS = 12_000;
+/** A map that is not there by then is given up. Nobody is held by it: the summary stands meanwhile. */
+const GLOBE_DEADLINE_MS = 30_000;
 /** A globe that takes longer than this is waited for on the summary, with its buttons at hand. */
-const CARD_AFTER_MS = 1200;
-/** Once the summary is up it can be read for at least this long. */
-const CARD_LEAST_MS = 3000;
+const CARD_AFTER_MS = 2000;
 /** The summary's way out, as long as `animate-fade-in`. */
 const LEAVING_MS = 200;
 
+/** Long enough for a press that was already on its way. */
+const SETTLE_MS = 600;
+
+/**
+ * The screens of an ending replace each other in one place, and "Skip" stands
+ * where the buttons come. Runs `action` only when `screen` has stood for a
+ * moment, so that a press meant for the one before it files nothing.
+ */
+export function useSettled(screen: string) {
+    const last = useRef({ screen, since: -Infinity });
+    useLayoutEffect(() => {
+        if (last.current.screen !== screen) last.current = { screen, since: performance.now() };
+    }, [screen]);
+    return (action: () => void) => { if (performance.now() - last.current.since > SETTLE_MS) action(); };
+}
+
 interface Loaded { Globe: Globe['default']; globe: GlobeData }
 
-/** `opening`: the globe's own first moment. `waiting`: the summary, until the globe is there. */
-export type EndingStage = 'opening' | 'waiting' | 'leaving' | 'globe' | 'plain';
+/**
+ * `opening`: the globe's own first moment. `waiting`: the summary, with the globe
+ * on its way or ready to be opened. `missed`: the summary, waited for in vain.
+ * `plain`: the summary, and no globe.
+ */
+export type EndingStage = 'opening' | 'waiting' | 'leaving' | 'globe' | 'missed' | 'plain';
 
 /**
  * Fetches the globe of a finished course and says what stands on the screen
  * meanwhile. The map can take the server seconds, and nobody is held for it: the
- * summary comes first, and the globe takes over from it. `busy` keeps the
- * summary while one of its buttons is at work.
+ * summary comes first. Once it is up it stays, because someone may be reading it
+ * or about to press its buttons; the globe is opened from it with `open`.
  */
-export function useGlobe(data: ProjectCompletion | null, brief: boolean, busy: boolean) {
+export function useGlobe(data: ProjectCompletion | null, brief: boolean) {
     const id = data?.project.id ?? null;
     const [at, setAt] = useState<{ of: number | null; stage: EndingStage; loaded: Loaded | null }>({ of: null, stage: 'opening', loaded: null });
     const course = useRef(data);
@@ -48,10 +66,14 @@ export function useGlobe(data: ProjectCompletion | null, brief: boolean, busy: b
     useEffect(() => {
         if (id == null) return;
         const gone = new AbortController();
-        const plain = () => { if (!gone.signal.aborted) { gone.abort(); setAt(was => ({ ...was, stage: 'plain' })); } };
+        const without = () => {
+            if (gone.signal.aborted) return;
+            gone.abort();
+            setAt(was => ({ ...was, stage: was.stage === 'waiting' ? 'missed' : 'plain' }));
+        };
         setAt({ of: id, stage: 'opening', loaded: null });
         const card = setTimeout(() => setAt(was => (was.stage === 'opening' ? { ...was, stage: 'waiting' } : was)), CARD_AFTER_MS);
-        const late = setTimeout(plain, GLOBE_DEADLINE_MS);
+        const late = setTimeout(without, GLOBE_DEADLINE_MS);
         import('./globe/FinishedGlobe')
             .then(async module => ({ Globe: module.default, globe: await module.globeData(course.current!, brief, gone.signal) }))
             .then(loaded => {
@@ -59,7 +81,7 @@ export function useGlobe(data: ProjectCompletion | null, brief: boolean, busy: b
                 clearTimeout(late);
                 setAt(was => ({ ...was, loaded, stage: was.stage === 'opening' ? 'globe' : was.stage }));
             })
-            .catch(plain);
+            .catch(without);
         return () => {
             clearTimeout(late);
             clearTimeout(card);
@@ -70,18 +92,18 @@ export function useGlobe(data: ProjectCompletion | null, brief: boolean, busy: b
 
     const mine = at.of === id;
     const stage = mine ? at.stage : 'opening';
-    const there = mine && !!at.loaded;
-    const shownAt = useRef(0);
-    useEffect(() => { if (stage === 'waiting') shownAt.current = performance.now(); }, [stage]);
     useEffect(() => {
-        if (!there || busy || (stage !== 'waiting' && stage !== 'leaving')) return;
-        const next = stage === 'waiting' ? 'leaving' : 'globe';
-        const wait = stage === 'waiting' ? Math.max(0, shownAt.current + CARD_LEAST_MS - performance.now()) : LEAVING_MS;
-        const timer = setTimeout(() => setAt(was => ({ ...was, stage: next })), wait);
+        if (stage !== 'leaving') return;
+        const timer = setTimeout(() => setAt(was => ({ ...was, stage: 'globe' })), LEAVING_MS);
         return () => clearTimeout(timer);
-    }, [there, busy, stage]);
+    }, [stage]);
 
-    return { stage, loaded: mine ? at.loaded : null, toPlain: () => setAt(was => ({ ...was, stage: 'plain' })) };
+    return {
+        stage,
+        loaded: mine ? at.loaded : null,
+        open: () => setAt(was => (was.stage === 'waiting' && was.loaded ? { ...was, stage: 'leaving' } : was)),
+        toPlain: () => setAt(was => ({ ...was, stage: 'plain' })),
+    };
 }
 
 /**
@@ -119,6 +141,7 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
     const skipRef = useRef<HTMLButtonElement>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
     const titleRef = useRef<HTMLParagraphElement>(null);
+    const settled = useSettled(phase);
 
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
@@ -194,10 +217,10 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
                                 ref={i ? undefined : primaryRef}
                                 variant={i ? 'neutral' : 'primary'}
                                 size="lg"
-                                wrap={compact}
+                                wrap
                                 className={compact ? 'min-w-0 flex-1' : SIDE_BY_SIDE}
                                 busy={busy}
-                                onClick={run}
+                                onClick={() => settled(run)}
                                 aria-describedby={!i && note ? NOTE_ID : undefined}
                             >
                                 {label}

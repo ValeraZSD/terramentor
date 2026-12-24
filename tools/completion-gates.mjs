@@ -1167,34 +1167,52 @@ section('the screen');
             const says = () => /Drawing your atlas/.test(doc.querySelector('[role="status"]')?.textContent ?? '');
             let come;
             const slow = { data: () => new Promise(r => { come = () => r({}); }) };
-            const quick = (least, card = 5) => { g.setTimeout = (f, ms, ...a) => later(f, ms > 11_000 ? ms : ms > 2000 ? least : ms > 1000 ? card : ms, ...a); };
-            quick(5, 150);
+            const quick = (card, late) => { g.setTimeout = (f, ms, ...a) => later(f, ms > 11_000 ? late ?? ms : ms > 1000 ? card : ms, ...a); };
+            const toGlobe = () => buttonNamed('See it on your atlas');
+            quick(150);
             await open(slow);
             check('the first moment is the globe\'s own, and names the course', !card() && /^Course complete · ./.test(doc.querySelector('[role="dialog"] > p[aria-hidden]')?.textContent ?? ''), doc.querySelector('[role="dialog"]')?.textContent);
             await pause(200);
-            check('a slow globe is waited for on the summary, which says so', card() && says() && doc.activeElement === fileButton());
-            await view.act(async () => come());
+            check('a slow globe is waited for on the summary, which says so', card() && says() && !toGlobe());
+            check('…and a press meant for Skip files nothing', doc.activeElement === doc.querySelector('[role="dialog"]') && closed === 0);
+            { const before = writes; await view.act(async () => { fileButton().click(); }); await settle(); check('…nor does a tap where Skip stood', writes === before && !fileButton().disabled); }
+            await view.act(async () => come()); await pause(300);
+            check('the summary someone is using stays when the globe is there, and offers it', card() && !doc.getElementById('globe') && !says() && !!toGlobe());
+            await view.act(async () => { toGlobe().click(); });
+            check('…covered while it leaves', !!doc.querySelector('[role="dialog"]').nextElementSibling);
             for (let i = 0; i < 40 && !doc.getElementById('globe'); i++) await pause(50);
-            check('…and takes over from it when it is there', !!doc.getElementById('globe') && !doc.querySelector('[role="group"]'));
+            check('…and its button opens it', !!doc.getElementById('globe') && !doc.querySelector('[role="group"]') && closed === 0);
+            await view.act(async () => g.__globe.props.onFail()); await settle();
+            check('a globe that fails there leaves the summary, and is not offered again', card() && !toGlobe() && closed === 0);
 
             await open(slow); await press('Escape'); await pause(200);
             check('skipped before the summary was due, the summary stays', card() && !says() && closed === 0);
             await view.act(async () => come()); await pause(300);
-            check('…for good', card() && !doc.getElementById('globe'));
+            check('…for good', card() && !doc.getElementById('globe') && !toGlobe());
 
             quick(5);
             let filed;
             view.useStore.setState({ updateProject: () => new Promise(r => { filed = r; }) });
-            await open(slow); await pause(30);
-            await view.act(async () => { fileButton().click(); come(); }); await pause(300);
-            check('the globe never comes over a course being filed', card() && !doc.getElementById('globe'));
+            await open(slow); await pause(700);
+            await view.act(async () => { fileButton().click(); come(); }); await pause(50);
+            check('the globe is not opened over a course being filed', card() && toGlobe()?.disabled === true);
             await view.act(async () => filed(true)); await settle();
             eq('…and filing closes the screen', closed, 1);
 
-            quick(200);
-            await open(slow); await pause(30);
-            await view.act(async () => come()); await pause(60);
-            check('a summary that has just come up is not torn away', card() && !doc.getElementById('globe'));
+            quick(5, 100);
+            await open(slow); await pause(200);
+            check('a globe that never comes is given up without a word', card() && !says() && !toGlobe() && !!doc.querySelector('[role="status"]'));
+            await view.act(async () => come()); await pause(50);
+            check('…and one that comes after that is not offered', !toGlobe());
+            quick(5);
+            for (const [name, kept, motion] of [['opened from the menu', true, ''], ['with reduced motion', false, 'reduce']]) {
+                doc.documentElement.setAttribute('data-motion', motion);
+                await open(slow, {}, kept); await pause(50);
+                const waited = card() && says();
+                await view.act(async () => come()); await pause(50);
+                check(`a slow globe is waited for and offered ${name}, too`, waited && card() && !!toGlobe());
+            }
+            doc.documentElement.removeAttribute('data-motion');
             g.setTimeout = later;
 
             await open({ data: ready }, { complete: false });

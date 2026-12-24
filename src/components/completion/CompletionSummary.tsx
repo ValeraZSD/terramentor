@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, X, Check, Loader2 } from 'lucide-react';
+import { Download, X, Check, Loader2, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore, themeKeyOf } from '../../store';
 import { useTapGuard } from '../../hooks/useTapGuard';
@@ -17,7 +17,7 @@ import ScrollShade from '../ui/ScrollShade';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
-import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, useGlobe, type SummaryAction } from './GlobeScreen';
+import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, useGlobe, useSettled, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
     chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote, withYears,
@@ -27,13 +27,15 @@ import {
 /** When the last ending was closed: one that follows it at once is shown short. */
 let closedAt = -Infinity;
 const RIGHT_AFTER_MS = 10_000;
+const LINE_ID = 'completion-atlas';
 
 /**
  * The screen a course only ever shows once.
  *
  * A finished course is a walk over its own globe (`GlobeScreen`). The card below
- * stands while a slow globe is on its way, so that nobody waits for the words or
- * the buttons, and stays where there is none: no graphics card, a course still
+ * comes first when the globe is slow, so that nobody waits for the words or the
+ * buttons, and opens it from a button once it is there. It is all there is
+ * without one: no graphics card, a course still
  * under way that was opened from its menu, or a globe that did not come in time.
  *
  * Everything else in this app is built to be come back to. This is not: it
@@ -67,23 +69,25 @@ export default function CompletionSummary() {
     const [saving, setSaving] = useState(false);
     const [filing, setFiling] = useState(false);
     const primaryRef = useRef<HTMLButtonElement>(null);
-    const backdrop = useTapGuard(() => closeCompletion(), true);
 
     // `Modal`'s contract: the counted scroll lock, Tab kept inside, Escape only
     // while this is the topmost dialog, focus back to where it was. Focus lands
     // on the action rather than on the dialog: this screen has exactly one
     // thing to decide, and a keyboard reader should not have to walk the
-    // statistics to reach it.
+    // statistics to reach it. A card that took the globe's place by itself has
+    // it on the dialog: an Enter meant for "Skip" must not file the course.
     const dialogRef = useRef<HTMLDivElement>(null);
     const brief = useMemo(() => !!data && (data.again || performance.now() - closedAt < RIGHT_AFTER_MS), [data]);
     useEffect(() => {
         if (data) return () => { closedAt = performance.now(); };
     }, [data]);
     const able = !!data?.complete && canPaint();
-    const { stage, loaded, toPlain } = useGlobe(able ? data : null, brief && !kept, saving || filing);
+    const { stage, loaded, open, toPlain } = useGlobe(able ? data : null, brief && !kept);
     const globe = able && (stage === 'opening' || stage === 'globe');
-    const waiting = able && stage === 'waiting';
-    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: primaryRef, onEscape: () => closeCompletion() });
+    const line = able && stage !== 'plain';
+    const settled = useSettled(globe ? 'globe' : stage === 'leaving' ? stage : 'card');
+    const backdrop = useTapGuard(() => settled(closeCompletion), true);
+    useDialogFocus(!!data && !globe, dialogRef, { initialFocus: able ? dialogRef : primaryRef, onEscape: () => closeCompletion() });
 
     const text: SummaryText = useMemo(() => ({
         t: (key, vars) => String(t(key, vars as never)),
@@ -182,7 +186,8 @@ export default function CompletionSummary() {
         // A failed write already toasted. Closing would mark this screen seen and
         // leave the project Active, and a screen that is shown once never offers
         // itself again: stay open so the press can be repeated.
-        if (filed) closeCompletion();
+        // The one that is open by now may be the next course's.
+        if (filed && useStore.getState().completion?.project.id === project.id) closeCompletion();
     };
 
     // Not "Cancel" for the second one: nothing is being undone. The project stays
@@ -224,6 +229,7 @@ export default function CompletionSummary() {
                 role="dialog"
                 aria-modal="true"
                 aria-label={t("{{name}} is finished", { name: project.name })}
+                aria-describedby={line ? LINE_ID : undefined}
                 className={`relative flex w-full flex-col overflow-hidden bg-surface shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl ${FILL_PANEL}`}
             >
                 <div className="h-1.5 shrink-0 bg-accent" />
@@ -253,7 +259,7 @@ export default function CompletionSummary() {
                         left 300px of blank between the sentence and the buttons —
                         which reads as something that failed to load. */}
                     <div className="flex min-h-full flex-col justify-center">
-                    <Crest icon={project.icon} />
+                    <div className="[@media(max-height:480px)]:hidden"><Crest icon={project.icon} /></div>
 
                     <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400">
                         {eyebrow}
@@ -325,18 +331,23 @@ export default function CompletionSummary() {
                 </ScrollShade>
 
                 <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
-                    {/* The line keeps its place when it has nothing more to say: no button moves under a finger. */}
-                    {able && (
-                        <p role="status" className="flex min-h-5 items-center justify-center gap-1.5 pb-1.5 text-xs text-secondary">
-                            {waiting && <><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("Drawing your atlas…")}</>}
-                        </p>
+                    {/* On a phone on its side the line stands beside the note, the buttons share a row and the crest is left out: the numbers need the height. */}
+                    <div className="[@media(max-height:480px)]:flex [@media(max-height:480px)]:items-center [@media(max-height:480px)]:justify-center [@media(max-height:480px)]:gap-3">
+                    {/* As high as the button it turns into, also when no globe comes: nothing moves under a finger. */}
+                    {line && (
+                        <div id={LINE_ID} role="status" className="mb-1.5 flex min-h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-secondary touch:min-h-11">
+                            {stage !== 'missed' && (loaded
+                                ? <Button size="sm" variant="subtle" icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />} disabled={filing} onClick={open}>{t("See it on your atlas")}</Button>
+                                : <><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("Drawing your atlas…")}</>)}
+                        </div>
                     )}
                     {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
+                    </div>
                     {/* The same size and width: a smaller one tucked under a
                         big one reads as an afterthought. */}
                     <div className="flex flex-wrap gap-2.5">
                     {actions.map(({ label, run, busy }, i) => (
-                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" className={SIDE_BY_SIDE} busy={busy} onClick={run} aria-describedby={!i && note ? NOTE_ID : undefined}>
+                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)]:min-w-0 [@media(max-height:480px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
                             {label}
                         </Button>
                     ))}

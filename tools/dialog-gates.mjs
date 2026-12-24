@@ -1488,8 +1488,8 @@ section('the review session and the phone assistant are the same kind of dialog'
         mediaRow !== '' && /\{' '\}/.test(mediaRow), mediaRow);
     const done = read('src/components/completion/CompletionSummary.tsx');
     const globe = read('src/components/completion/GlobeScreen.tsx');
-    check('the finished-project summary takes the hook and keeps landing on its one action',
-        /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
+    check('the finished-project summary takes the hook and lands on its one action, or on the dialog where it replaced the globe',
+        /useDialogFocus\(!!data && !globe, dialogRef, \{ initialFocus: able \? dialogRef : primaryRef/.test(done) && !/addEventListener\('keydown'/.test(done));
     check('and so does the globe in its place, which starts on the way past its film',
         /useDialogFocus\(true, dialogRef, \{\s*initialFocus: skipRef/.test(globe) && !/addEventListener\('keydown'/.test(globe));
 }
