@@ -21,8 +21,7 @@ function clock(seconds: number): string {
 
 /** Where the part an answer was given ends: a sentence kept whole is measured as it stands now, a longer part by its length. */
 function partTo(doc: OpenedDocument, citation: Citation | null): number {
-    const long = (citation?.to ?? 0) - (citation?.from ?? 0);
-    return doc.beginsTo != null && citation?.begins?.length === long ? doc.beginsTo : doc.start + Math.max(1, long);
+    return doc.beginsTo ?? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0));
 }
 
 const Runs = ({ runs }: { runs: PassageRun[] }) => (

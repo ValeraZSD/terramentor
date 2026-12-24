@@ -12,7 +12,7 @@
 
 import db from './database.js';
 import { lazyStatement } from './statements.js';
-import { findQuote, locateSupport, SUPPORT_MAX, UNSPACED } from './citedPassages.js';
+import { findQuote, locateSupport, standsAlone, SUPPORT_MAX, UNSPACED } from './citedPassages.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 
 /** Marked sentences kept for one answer or lesson part. */
@@ -71,12 +71,12 @@ const breaksAnywhere = (ch) => UNSPACED.test(ch) || /[\u3000-\u303F\uFF00-\uFFEF
  */
 function asWritten(text) {
     const s = text.replace(PAGE_LINES, m => ' '.repeat(m.length));
-    const at = [];
+    const at = [], letterNext = /\s*\p{L}/uy;
     let out = '', last = '', room = false;
     for (let i = 0; i < s.length;) {
         const ch = String.fromCodePoint(s.codePointAt(i));
         if (/\s/.test(ch)) room = true;
-        else if (ch === '-' && !room && /\p{L}/u.test(last) && /^\s*\p{L}/u.test(s.slice(i + 1, i + 9))) {
+        else if (ch === '-' && !room && /\p{L}/u.test(last) && (letterNext.lastIndex = i + 1, letterNext.test(s))) {
             // "inflam-" at a line's end and "inflammation" are one word.
             while (/\s/.test(s[i + 1])) i++;
         } else {
@@ -197,7 +197,7 @@ const isWebPage = (v) => { try { return /^https?:$/.test(new URL(v).protocol); }
 function isCitation(c) {
     return !!c && typeof c === 'object' && typeof c.near === 'string' && isPlace(c.entry)
         && (c.nth === undefined || Number.isSafeInteger(c.nth))
-        && (c.url === undefined ? typeof c.doc === 'string' && isPlace(c.from) && isPlace(c.to) : typeof c.url === 'string' && isWebPage(c.url))
+        && (c.url === undefined ? typeof c.doc === 'string' && c.doc !== '' && isPlace(c.from) && isPlace(c.to) : typeof c.url === 'string' && isWebPage(c.url))
         && [c.text, c.begins, c.said].every(v => v === undefined || typeof v === 'string');
 }
 
@@ -266,26 +266,31 @@ function standing(content, { from, text }) {
     return withEnds(content, at, text);
 }
 
-/** Where `begins` stands closest to `from`, or -1. */
-function nearestStart(content, begins, from) {
-    const after = content.indexOf(begins, from), before = from > 0 ? content.lastIndexOf(begins, from - 1) : -1;
-    return after === -1 || (before !== -1 && from - before < after - from) ? before : after;
-}
-
-/** Where a part that begins so stands now, and where those words end: also laid out with other line breaks, or null. */
-function partAt(content, begins, from) {
-    const at = nearestStart(content, begins, from);
-    if (at !== -1) return { start: at, end: at + begins.length };
-    const { out: wanted } = asWritten(begins);
-    if (!wanted) return null;
-    const { out, at: places } = asWritten(content);
+/** The copy of `words` in `text` closest to `from`, or null. `placeAt`: where a stretch of `text` is in the document, or null for one that will not do. */
+function closest(text, words, from, placeAt) {
     let best = null;
-    for (let i = out.indexOf(wanted); i !== -1; i = out.indexOf(wanted, i + wanted.length)) {
-        const start = places[i], end = places[i + wanted.length - 1] + 1;
-        if (best && Math.abs(start - from) >= Math.abs(best.start - from)) break;
-        best = { start, end };
+    for (let i = text.indexOf(words); i !== -1; i = text.indexOf(words, i + words.length)) {
+        const at = placeAt(i, i + words.length);
+        if (!at) continue;
+        if (best && Math.abs(at.start - from) >= Math.abs(best.start - from)) break;
+        best = at;
     }
     return best;
+}
+
+/**
+ * Where a part that begins so stands now, and where those words end: also laid
+ * out with other line breaks, or null. `whole`: `begins` is a sentence, so it
+ * stands alone; the start of a longer part may begin and end inside a word.
+ */
+function partAt(content, begins, from, whole) {
+    const placed = (start, end) => (!whole || standsAlone(content, start, end) ? { start, end } : null);
+    const as = (content.startsWith(begins, from) && placed(from, from + begins.length)) || closest(content, begins, from, placed);
+    if (as) return as;
+    const { out: wanted } = asWritten(begins);
+    if (!wanted) return null;
+    const { out, at } = asWritten(content);
+    return closest(out, wanted, from, (i, j) => placed(at[i], at[j - 1] + 1));
 }
 
 /**
@@ -293,17 +298,19 @@ function partAt(content, begins, from) {
  *
  * `status`: `found` (`start`–`end` are the words), `part` (the words were never
  * found: `start` is where the passage the model was given begins, `beginsTo`
- * where the words it is known by end), `changed`
+ * where a sentence kept whole ends), `changed`
  * (they are not in the text any more, or another part stands there), `missing`
  * (no such document).
  */
-export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
+export function openPassage({ doc: uuid, from = 0, to = null, text = '', begins = '' }) {
     const doc = docByUuidStmt().get(String(uuid || ''));
     if (!doc) return { status: 'missing' };
     const content = String(doc.content ?? '');
     const place = text ? standing(content, { from, text }) : null;
     // A part that moved opens where it stands now; one that is gone is not guessed at.
-    const part = text || !begins ? null : partAt(content, begins, from);
+    // A sentence is kept to its end, of a longer part only how it starts (`inDocument`).
+    const whole = to != null && to - from === begins.length;
+    const part = text || !begins ? null : partAt(content, begins, from, whole);
     const status = place ? 'found' : text || (begins && !part) ? 'changed' : 'part';
     const start = place?.start ?? Math.min(Math.max(0, part?.start ?? from), content.length);
     const spans = pageSpans(content);
@@ -329,7 +336,7 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
         cutAfter: right < content.length,
         start: start - left,
         end: (place?.end ?? start) - left,
-        ...(part ? { beginsTo: part.end - left } : {}),
+        ...(part && whole ? { beginsTo: part.end - left } : {}),
         // The page the text opens inside, for the first separator of a cut text.
         firstPage: spans.length ? pageAt(spans, left) : null,
     };

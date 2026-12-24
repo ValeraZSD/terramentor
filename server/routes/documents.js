@@ -355,12 +355,13 @@ app.get('/api/documents/cited', (req, res) => {
 // holds the words is an answer, not an error. POST: the words are the learner's
 // own document, which does not belong in an address.
 app.post('/api/documents/passage', (req, res) => {
-    const { doc, from = 0, text = '', begins = '' } = req.body ?? {};
+    const { doc, from = 0, to = null, text = '', begins = '' } = req.body ?? {};
     if (typeof doc !== 'string' || !doc || doc.length > 64) return res.status(400).json(apiError('doc must be a document uuid'));
     if (!Number.isSafeInteger(from) || from < 0) return res.status(400).json(apiError('from must be a whole number'));
+    if (to !== null && (!Number.isSafeInteger(to) || to < 0)) return res.status(400).json(apiError('to must be a whole number'));
     if (typeof text !== 'string' || text.length > SUPPORT_MAX) return res.status(400).json(apiError(`text must be a string of at most ${SUPPORT_MAX} characters`));
     if (typeof begins !== 'string' || begins.length > SUPPORT_MAX) return res.status(400).json(apiError(`begins must be a string of at most ${SUPPORT_MAX} characters`));
-    res.json(openPassage({ doc, from, text, begins }));
+    res.json(openPassage({ doc, from, to, text, begins }));
 });
 
 // Full extracted text of one document, for the vault's "view extracted text"

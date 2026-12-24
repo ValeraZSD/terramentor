@@ -768,7 +768,7 @@ export interface OpenedDocument {
     cutAfter: boolean;
     start: number;
     end: number;
-    /** Of a part: where the citation's `begins` ends now, whatever its line breaks. */
+    /** Of a part that is one sentence: where it ends now, whatever its line breaks. */
     beginsTo?: number;
     /** The page `content` opens inside, for a PDF. */
     firstPage: number | null;

@@ -2372,8 +2372,8 @@ export const api = {
         return request<CitedDocument[]>(`/documents/cited?${q}`);
     },
     // The document a citation points at, open at its words.
-    openPassage: ({ doc, from = 0, text = '', begins = '' }: Citation) =>
-        request<OpenedPassage>('/documents/passage', { method: 'POST', body: JSON.stringify({ doc, from, text, begins }) }),
+    openPassage: ({ doc, from = 0, to, text = '', begins = '' }: Citation) =>
+        request<OpenedPassage>('/documents/passage', { method: 'POST', body: JSON.stringify({ doc, from, to, text, begins }) }),
 
     deleteDocument: (id: number) => request<{ success: boolean }>(`/documents/${id}`, { method: 'DELETE' }),
 

@@ -143,6 +143,16 @@ function splits(before, after, beyondBefore, beyondAfter) {
     return !UNSPACED.test(before) && !UNSPACED.test(after) && !(/\p{Ll}/u.test(before) && /\p{Lu}/u.test(after));
 }
 
+/**
+ * Do the words at `start`-`end` stand there by themselves: not the "20" of "120" or of
+ * "-20", nor the "unit" of "united"?
+ */
+export function standsAlone(text, start, end) {
+    if (splits(text[start - 1], text[start], text[start - 2])) return false;
+    if (/\d/.test(text[start] ?? '') && BOUND_BEFORE.test(text.slice(Math.max(0, start - 40), start))) return false;
+    return !splits(text[end - 1], text[end], null, text[end + 1]);
+}
+
 /** Where the quote has a space, as places in its letters: "the rapist" is not "therapist". */
 function spacesOf({ said, letters, at }) {
     const out = [];
