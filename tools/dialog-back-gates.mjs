@@ -454,6 +454,9 @@ await block(async () => {
 await block(async () => {
     await openTyped();
     await press('Create with AI');
+    // The form goes once the run's screen stands over it: here there is no
+    // picture to wait for, so its words come first, a moment later.
+    for (let i = 0; i < 12 && !log.length; i++) await settle();
     const createdLog = logged();
     check('Create with AI closes without asking', !asking() && createdLog === 'nc-close', { asking: !!asking(), log: createdLog });
     check('and the creation went out', created.some(c => c.name === 'Knots'), created.map(c => c.name));
