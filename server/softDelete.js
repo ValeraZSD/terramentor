@@ -222,11 +222,20 @@ export function purge(table, id, { listed = false } = {}) {
  * What a card is called in the list. One made from a photo has no front words,
  * so its back names it. A covered part goes by its name: its front is the
  * picture's title, the same on every card, which names the whole picture; one
- * without a title goes by its parts.
+ * without a title goes by its first few parts.
  */
+const PARTS_LENGTH = 60;
 function cardTitle(row, together) {
     const front = String(row.front ?? '').trim(), back = String(row.back ?? '').trim();
-    if (together.length > 1) return front || together.map(r => String(r.back ?? '').trim()).filter(Boolean).join(', ');
+    if (together.length > 1) {
+        const parts = together.map(r => String(r.back ?? '').trim()).filter(Boolean);
+        let some = parts[0] ?? '';
+        for (const part of parts.slice(1)) {
+            if (some.length + part.length + 2 > PARTS_LENGTH) { some += ', …'; break; }
+            some += `, ${part}`;
+        }
+        return front || some;
+    }
     return row.cover_set ? back || front : front || back;
 }
 

@@ -23,12 +23,16 @@
 //      picture's edge, an outline goes with its box, one picture is one row;
 //   8. a picture found in an archive (server/pictureSources.js, the archive
 //      stubbed): one of each drawing, its file through this server, its credit
-//      on every card, and no card from a picture whose licence is not free.
+//      on every card, and no card from a picture whose licence is not free;
+//   9. the real editor in jsdom: a letter typed on a cover goes into its name,
+//      and Ctrl+Enter saves.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { createCanvas } from '@napi-rs/canvas';
 import JSZip from 'jszip';
@@ -398,6 +402,13 @@ section('deleting the whole picture');
     const bin = await listed();
     ok('…to Recently deleted as one entry that says how many', bin.length === 1 && bin[0].cards === ids.length && ids.length > 1, bin);
     ok('…and that has something to be told apart by', !!bin[0]?.title, bin);
+    // Without a title it goes by its parts, as many whole names as a row has room for.
+    const long = ['Brachiocephalic artery', 'Superior vena cava', 'Right pulmonary arteries', 'Right pulmonary veins'];
+    const untitled = await send(other, { shapes: long.map((n, i) => box(i + 1, 0.05 + i * 0.2, n)), hide: 'all', heading: '', note: '' }, picture(810, 600));
+    const bare = untitled.body.cards.map(c => c.id);
+    await call('DELETE', `/api/covered-pictures/${bare[0]}`);
+    same('a picture without a title goes by its first names, none cut in two', (await call('GET', '/api/deleted')).body.items.find(i => bare.includes(i.id))?.title, 'Brachiocephalic artery, Superior vena cava, …');
+    await call('DELETE', `/api/deleted/flashcards/${bare[0]}`);
     same('one of them brought back brings all of them', [(await call('POST', `/api/deleted/flashcards/${ids[1]}/restore`)).status, (await call('GET', `/api/covered-pictures/${ids[1]}`)).body.cards.map(c => c.id).sort(), (await listed()).length], [200, [...ids].sort(), 0]);
 
     // Two parts taken off in one save, the others moved after it.
@@ -577,6 +588,76 @@ section('a picture found in the archive');
     forgetFound();
     same('a picture no longer known asks for a new search', (await call('GET', `/api/covered-pictures/found/${first?.id}`)).status, 404);
     setPhotoFetchForTest(null);
+}
+
+// ---------------------------------------------------------------------------
+section('the editor and the keyboard');
+{
+    const require = createRequire(import.meta.url), here = fileURLToPath(new URL('.', import.meta.url));
+    const { JSDOM } = require('jsdom');
+    const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
+    for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'localStorage', 'MutationObserver']) {
+        Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
+    }
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
+    window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    // jsdom lays nothing out: the stage has a size, or no cover is drawn on it.
+    for (const [side, px] of [['clientWidth', 800], ['clientHeight', 600]]) Object.defineProperty(window.HTMLElement.prototype, side, { get: () => px, configurable: true });
+    const outfile = join(scratch, 'editor.cjs');
+    await require('esbuild').build({
+        stdin: {
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor';
+                globalThis.__act = React.act;
+                globalThis.__open = props => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(React.createElement(CoverEditor, props)); return () => root.unmount(); };`,
+            resolveDir: here, loader: 'tsx',
+        },
+        bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic', outfile, logLevel: 'silent',
+        define: { 'process.env.NODE_ENV': '"development"' },
+        loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
+        plugins: [{ name: 'stubs', setup(b) {
+            b.onResolve({ filter: /\/(store|api)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: 'const s = { addToast() {}, showConfirm: async () => true, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });' }));
+            b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: `export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => '0123456789abcdef';` }));
+        } }],
+    });
+    const drawn = { cardId: 1, nodeId: 1, picture: { hash: 'x', w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 2, shapes: [box(1, 0.1, 'Aorta'), box(2, 0.5, 'Septum')], cards: [{ id: 1, n: 1 }, { id: 2, n: 2 }] };
+    const saves = [];
+    globalThis.__api = {
+        getCoverSet: async () => drawn, getFlashcards: async () => [],
+        updateCoverSet: async (_id, data) => { saves.push(data); return { ...drawn, ...data }; },
+    };
+    require(outfile);
+    const act = globalThis.__act, doc = window.document;
+    const settle = () => act(async () => { await new Promise(r => setTimeout(r, 5)); });
+    let close, closed = 0;
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { closed++; } }); });
+    await settle();
+    /** Where a key pressed on `el` is typed: what has focus once every handler has run, and whether it is typed at all. */
+    const press = async (el, init) => {
+        let at = null;
+        const last = e => { at = { field: doc.activeElement, typed: !e.defaultPrevented }; };
+        window.addEventListener('keydown', last);
+        await act(async () => { el.focus(); el.dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })); });
+        window.removeEventListener('keydown', last);
+        return at;
+    };
+    const cover = i => doc.querySelector(`[data-cover-at="${i}"]`);
+    const field = n => doc.querySelector(`[data-cover-part="${n}"] textarea`);
+    const into = await press(cover(1), { key: 'l' });
+    ok('a letter typed on a cover lands in its name, in place of the old one', into?.field === field(2) && into.typed && field(2).selectionStart === 0 && field(2).selectionEnd === 'Septum'.length, into?.field?.outerHTML?.slice(0, 120));
+    const enter = await press(cover(0), { key: 'Enter' });
+    ok('…Enter goes to the name and types nothing', enter?.field === field(1) && !enter.typed);
+    const held = await press(cover(1), { key: 'c', ctrlKey: true });
+    ok('…and a shortcut stays on the cover', held?.field === cover(1) && held.typed);
+    await press(field(1), { key: 'Enter', ctrlKey: true });
+    await settle();
+    same('Ctrl+Enter with nothing changed saves nothing', [saves.length, closed], [0, 0]);
+    await press(cover(0), { key: 'ArrowRight' });
+    const kept = await press(field(1), { key: 'Enter', ctrlKey: true });
+    await settle();
+    same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
+    await act(async () => { close(); });
 }
 
 server.close();
