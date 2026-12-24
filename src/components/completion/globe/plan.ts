@@ -236,7 +236,11 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
         }
     }
 
-    const tally = beat.map((t, k): [number, number] => [t, steps[k].counts]).sort((a, b) => a[0] - b[0]);
+    // A topic the map has no place for is counted with the one finished before it.
+    const tally = beat.map((t): [number, number] => [t, 0]);
+    let k = 0;
+    for (const s of walk.steps) { if (s.at && s !== steps[0]) k++; tally[k][1] += s.counts; }
+    tally.sort((a, b) => a[0] - b[0]);
     return {
         brief, each, few, jumpy, own: world.own, others: world.others,
         steps, places, stops, route, arrive, speed, beat, lighting,

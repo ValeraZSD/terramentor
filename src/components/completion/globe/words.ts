@@ -51,7 +51,7 @@ interface Run extends Named { inside: [string, number][]; before?: string }
 const ENOUGH = 0.85;
 const JOURNEY = 7.3;
 
-/** Every step's day; one nobody dated takes its neighbour's, since the undated ones come last. */
+/** Every step's day; one nobody dated takes its neighbour's. */
 function knownDays(plan: Plan): string[] | null {
     const first = plan.steps.find(s => s.day)?.day;
     if (!first) return null;
@@ -228,6 +228,13 @@ export function skyWords(plan: Plan, walk: Walk, text: SummaryText, locale: stri
         i ? v.at - lead : 0.55,
         all[i + 1] ? all[i + 1].at - lead : over,
     )) : [];
+
+    // A deck's cards met somewhere else come first and have no day: the sky has none either.
+    const firstDated = steps.findIndex(s => s.day);
+    if (firstDated > 0) {
+        const from = beat[firstDated];
+        dates = dates.filter(v => v.to - from >= 0.7).map(v => ({ ...v, from: Math.max(v.from, from) }));
+    }
 
     let names: Caption[] = [];
     if (few) {

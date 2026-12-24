@@ -58,12 +58,16 @@ export function ownScene(walk: Walk, outline: Outline): Scene {
     return { world, walk: placed(world, { ...walk, headings: [] }) };
 }
 
+/** The share of a course the map must know to stand for it. */
+const MOSTLY = 0.9;
+
 /** The course on the library's map, or null when a planet of its own shows it better. */
 export function mapScene(walk: Walk, regions: Region[]): Scene | null {
     const mine = new Set(walk.steps.map(s => s.id));
     const spots = regions.flatMap(r => r.topics.filter(t => mine.has(t.id)).map(t => t.u));
-    // Asked before any land is made: a library's fields are a second of work.
-    if (spots.length < 4) return null;
+    // Asked before any land is made: a library's fields are a second of work. A map
+    // that is still being filled would show a piece of the course as the whole of it.
+    if (spots.length < 4 || spots.length < walk.steps.length * MOSTLY) return null;
     const guess = lensOver(spots);
     const share = faceShare(guess, regions.map(r => ({
         cap: r.cap, fields: Math.max(1, r.topics.length), mine: r.topics.filter(t => mine.has(t.id)).map(t => t.u),
