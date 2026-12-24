@@ -457,6 +457,33 @@ section('studied on a day off, a day off beside a chosen pace, more than a share
     goTo('2026-08-11');
     check('one card done on the last day off: the pile is still shared out', cu.catchUpView()?.total === 70 && cu.catchUpView().todayLeft < 70, cu.catchUpView());
 
+    // Nobody was away: studied on the only day off, by "Study just today" or before it was marked.
+    for (const [label, before, press] of [['study just today', true, true], ['marked off after studying', false, false]]) {
+        start(70, '2026-08-05');
+        for (const d of [7, 8, 9]) insLog.run(pile[75], at(`2026-08-${String(d).padStart(2, '0')}`));
+        goTo('2026-08-10');
+        const id = before ? off.addDaysOff('2026-08-10', '2026-08-10', '2026-08-10') : null;
+        if (press) off.studyOnDayOff(id, '2026-08-10');
+        insLog.run(pile[75], at('2026-08-10'));
+        if (!before) off.addDaysOff('2026-08-10', '2026-08-10', '2026-08-10');
+        goTo('2026-08-11');
+        check(`${label}: no catch-up the day after`, cu.catchUpView() === null && dueList().length === 70, plan());
+    }
+    // A pace chosen on the 11th and not begun, then days off from that same day: the forecast is what comes.
+    for (const [days, perDay] of [[1, 5], [2, 5], [3, 5], [3, null]]) {
+        start(70, '2026-08-05');
+        insLog.run(pile[75], at('2026-08-01'));
+        goTo('2026-08-11');
+        cu.catchUpView(); cu.spreadReviews(10);
+        setSettingValue('catch_up', JSON.stringify({ ...plan(), perDay }));
+        off.addDaysOff('2026-08-11', plus('2026-08-10', days), '2026-08-11');
+        const said = [...cu.askedOn(days + 1).values()].filter(d => d === days).length;
+        goTo(plus('2026-08-11', days));
+        const got = dueList().length;
+        check(`${days} off at once after choosing ${perDay ?? 'all'} a day: ${days < 3 ? 'the choice stays' : 'shared out anew'}`, days < 3 ? got === perDay : got > 5 && got < 70, [got, plan()]);
+        check('…and the forecast said it', said === got, [said, got]);
+    }
+
     // 70 waiting, a pace of 7 a day chosen on the 11th and kept; the 13th is a day off.
     start(70, '2026-08-05');
     insLog.run(pile[75], at('2026-08-01'));
@@ -500,6 +527,15 @@ section('studied on a day off, a day off beside a chosen pace, more than a share
     check('opened first here: a catch-up of its own', cu.catchUpView()?.total === 70 && plan().gap === '2026-08-01', plan());
     for (const d of [11, 12, 13, 14]) insLog.run(pile[76], at(`2026-08-${d}`));
     check('the other computer\'s reviews arrive, and there were days away: the pile stays shared out', cu.catchUpView()?.total === 70 && cu.catchUpView().todayLeft < 70, [plan(), dueList().length]);
+
+    // The same, but the other computer had caught up already: twelve due today are an ordinary day.
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-01'));
+    goTo('2026-08-15');
+    cu.catchUpView();
+    due(12, '2026-08-14');
+    for (const d of [11, 12, 13, 14]) insLog.run(pile[76], at(`2026-08-${d}`));
+    check('…unless it had caught up: an ordinary day, new cards and all', cu.catchUpView() === null && dueList().length === 12 && !cu.newCardsWait(), plan());
 
     db.prepare('DELETE FROM review_log').run();
     for (const r of logs) back.run(r.card_id, r.reviewed_at, r.rating, r.state_before);
@@ -578,6 +614,7 @@ section('the pace verdict');
     const near = (deadline, daysOff) => weeklyTarget({ open: 14, doneThisWeek: 0, deadline, weekStart: '2026-06-08', daysOff });
     check('days off after the date leave this week\'s goal alone', near('2026-06-11', []) === 14 && near('2026-06-11', [{ first: '2026-06-12', last: '2026-06-14' }]) === 14
         && near('2026-06-08', [{ first: '2026-06-09', last: '2026-06-14' }]) === 14, near('2026-06-11', [{ first: '2026-06-12', last: '2026-06-14' }]));
+    check('this week all off and the date next week: no goal now', near('2026-06-18', [{ first: '2026-06-08', last: '2026-06-17' }]) === null, near('2026-06-18', [{ first: '2026-06-08', last: '2026-06-17' }]));
     check('…and days off before it put their part on the open days: 14 x 3 / 4', near('2026-06-16', [{ first: '2026-06-11', last: '2026-06-14' }]) === 11, near('2026-06-16', [{ first: '2026-06-11', last: '2026-06-14' }]));
 }
 

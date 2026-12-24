@@ -10,7 +10,7 @@
 // started by itself on the first look at a day after an absence. New cards wait
 // until it is done.
 import db, { NOW_ISO } from './database.js';
-import { daysOffOn, daysOffRanges, storedDaysOff } from './daysOff.js';
+import { daysOffOn, daysOffRanges } from './daysOff.js';
 import {
     CATCH_UP_SETTING, HORIZON, isCatchUpPlan, isDayOff, isPile, lastDay, LEAST_USUAL, LONGEST_CATCH_UP, MISSED_DAYS, perDayFor, spanOf, speeds, studyDaysIn, suggestedDays,
 } from './daysOffModel.js';
@@ -119,13 +119,16 @@ function comingDue(nowIso, day, off) {
 /**
  * Was the learner studying in the days this plan takes for days away? Another
  * computer's reviews can arrive after it started. One the learner chose stays,
- * and so does one with days away in between: the other computer was catching up.
+ * and so does one with days away in between and still a pile: the other computer
+ * was catching up.
  * A day of slack: a move to another time zone can shift the last evening.
  */
-function neverAway(plan, timeZone) {
+function neverAway(plan, nowIso, day) {
+    const { timeZone } = day;
     if (!plan || plan.done || plan.chosen) return false;
     const last = lastStudied({ start: dayBounds(plan.from, timeZone).start, timeZone });
-    return last != null && last > addDays(plan.gap, 1) && !awayBetween(plan.gap, plan.from, timeZone);
+    if (last == null || last <= addDays(plan.gap, 1)) return false;
+    return !isPile(waitingNow(nowIso, day) + reviewedOn(day), usualReviews(plan.gap, timeZone)) || !awayBetween(plan.gap, plan.from, timeZone);
 }
 
 /**
@@ -139,11 +142,11 @@ function startPlan(plan, nowIso, day) {
     const last = lastStudied(day);
     if (!last) return plan;
     const today = day.date;
-    const wrong = neverAway(plan, day.timeZone);
+    const wrong = neverAway(plan, nowIso, day);
     if (wrong) plan = { ...plan, done: true };
     const back = daysBetween(last, today) - 1 >= MISSED_DAYS || (endedDaysOff(last, today) && !(plan?.chosen && !plan.done));
     if (plan && last >= plan.from && !back) return plan;
-    if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
+    if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) < MISSED_DAYS))) return plan;
     if (!back) return plan;
     const done = reviewedOn(day);
     const owed = waitingNow(nowIso, day) + done;
@@ -154,8 +157,11 @@ function startPlan(plan, nowIso, day) {
 }
 /** The cards a day a pile starts with. */
 const suggestedShare = (owed, usual, coming, off, done = 0) => perDayFor(spanOf(suggestedDays(owed, usual), off), owed, coming, off, done);
-/** Did planned days off end since the last study? Something studied on their last day does not undo them. */
-const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last >= last && b.last < today);
+/**
+ * Did planned days off end since the last study? Something studied on their last
+ * day does not undo the ones before it; a single day off with study on it was none.
+ */
+const endedDaysOff = (last, today) => daysOffRanges().some(r => r.last < today && (r.last > last || (r.last === last && r.first < last)));
 /** Is the day `k` days after `today` a day off? */
 export const offFrom = (today, ranges = daysOffRanges()) => (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges);
 
@@ -182,7 +188,7 @@ export function reviewGate({ now = new Date() } = {}) {
     let plan = readPlan();
     let left = null;
     if (!off && !db.inTransaction) {
-        if (startedFor !== version || neverAway(plan, timeZone)) {
+        if (startedFor !== version || neverAway(plan, nowIso, day)) {
             const next = startPlan(plan, nowIso, day);
             if (next !== plan) savePlan(plan = next);
             startedFor = version;
@@ -271,7 +277,12 @@ export function askedOn(days, { now = new Date(), ranges = daysOffRanges() } = {
     let next = 0, cap = gate.off ? 0 : gate.plan?.perDay ?? Infinity;
     // A pace the learner chose goes on after a day or two off, as in `startPlan`.
     let chosen = gate.plan?.chosen === true;
-    let missed = gate.off ? daysBetween(lastStudied(gate.day) ?? gate.day.date, gate.day.date) - 1 : 0;
+    let missed = 0;
+    if (gate.off) {
+        const last = lastStudied(gate.day) ?? gate.day.date;
+        // Chosen and not begun: counted from the day it was chosen.
+        missed = chosen && last < gate.plan.from ? daysBetween(gate.plan.from, gate.day.date) : daysBetween(last, gate.day.date) - 1;
+    }
     for (let k = 0; k < days; k++) {
         const until = dayBounds(addDays(gate.day.date, k), gate.day.timeZone).end;
         while (next < rows.length && rows[next].at < until) {

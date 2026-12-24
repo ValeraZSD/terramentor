@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Trash2 } from 'lucide-react';
 import { api } from '../../api';
@@ -16,18 +16,23 @@ import { useDaysOffPreview } from './useDaysOffPreview';
 
 /**
  * The button pressed left with its row: the row that adds one takes the
- * keyboard's place, or it would start again at the top of the page. `rows`: how
- * many rows a press can take away.
+ * keyboard's place, or the first date of a new row that is open, or it would
+ * start again at the top of the page. `rows`: how many rows a press can take away.
+ * `disabled`: a write is under way and the fields take no focus until it ends.
  */
-function useAddRowFocus(rows: number) {
+function useRowFocus(rows: number, disabled = false) {
     const add = useRef<HTMLButtonElement>(null);
+    const date = useRef<HTMLInputElement>(null);
     const before = useRef(rows);
+    const left = useRef(false);
     useEffect(() => {
-        const fewer = rows < before.current;
+        if (rows < before.current) left.current = true;
         before.current = rows;
-        if (fewer && (!document.activeElement || document.activeElement === document.body)) add.current?.focus({ preventScroll: true });
-    }, [rows]);
-    return add;
+        if (disabled || !left.current) return;
+        left.current = false;
+        if (!document.activeElement || document.activeElement === document.body) (add.current ?? date.current)?.focus({ preventScroll: true });
+    }, [rows, disabled]);
+    return { add, date };
 }
 
 /**
@@ -45,7 +50,7 @@ export default function DaysOffSection({ saved, removed, fresh, today, onRemove,
 }) {
     const { t } = useTranslation();
     const id = useId();
-    const add = useAddRowFocus(saved.length + (fresh ? 1 : 0));
+    const { add, date } = useRowFocus(saved.length + (fresh ? 1 : 0), disabled);
     return (
         <section aria-labelledby={id}>
             <h3 id={id} className="text-sm font-medium text-normal">{t("Days off")}</h3>
@@ -58,7 +63,7 @@ export default function DaysOffSection({ saved, removed, fresh, today, onRemove,
             )}
             {fresh && (
                 <div className={saved.length ? 'mt-3' : ''}>
-                    <NewDaysOff draft={fresh} without={removed} today={today} disabled={disabled}
+                    <NewDaysOff dateRef={date} draft={fresh} without={removed} today={today} disabled={disabled}
                         onChange={onFresh} onRemove={() => onFresh(null)} onRefused={onRefused} />
                 </div>
             )}
@@ -72,7 +77,7 @@ export function DaysOffSettings({ active }: { active: boolean }) {
     const { data, write } = useBreaks(active);
     const [draft, setDraft] = useState<DaysOffDraft | null>(null);
     const [busy, setBusy] = useState(false);
-    const add = useAddRowFocus((data?.breaks.length ?? 0) + (draft ? 1 : 0));
+    const { add, date } = useRowFocus((data?.breaks.length ?? 0) + (draft ? 1 : 0), busy);
     const run = async (call: () => ReturnType<typeof api.getBreaks>) => {
         setBusy(true);
         const ok = await write(call());
@@ -84,7 +89,7 @@ export function DaysOffSettings({ active }: { active: boolean }) {
             {data?.breaks.map(b => <SavedDaysOff key={b.id} off={b} disabled={busy} onRemove={() => { void run(() => api.removeDaysOff(b.id)); }} />)}
             {draft ? (
                 <div className="px-4 pb-4 pt-2">
-                    <NewDaysOff draft={draft} today={todayStr()} disabled={busy} onChange={setDraft} onRemove={() => setDraft(null)}
+                    <NewDaysOff dateRef={date} draft={draft} today={todayStr()} disabled={busy} onChange={setDraft} onRemove={() => setDraft(null)}
                         onSave={async () => { if (await run(() => api.addDaysOff(draft.first, draft.last))) setDraft(null); }} />
                 </div>
             ) : <AddRow label={t("Add days off")} buttonRef={add} onAdd={() => setDraft({ first: '', last: '' })} />}
@@ -119,8 +124,8 @@ function wrongDates({ first, last }: DaysOffDraft, today: string): { missing?: s
 }
 
 const NONE: number[] = [];
-function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefused, onSave, disabled }: {
-    draft: DaysOffDraft; without?: number[]; today: string; disabled?: boolean;
+function NewDaysOff({ dateRef, draft, without = NONE, today, onChange, onRemove, onRefused, onSave, disabled }: {
+    dateRef: Ref<HTMLInputElement>; draft: DaysOffDraft; without?: number[]; today: string; disabled?: boolean;
     onChange: (d: DaysOffDraft) => void; onRemove: () => void; onRefused?: (refused: boolean) => void; onSave?: () => void;
 }) {
     const { t } = useTranslation();
@@ -152,7 +157,7 @@ function NewDaysOff({ draft, without = NONE, today, onChange, onRemove, onRefuse
             <div className="grid grid-cols-2 gap-2 sm:gap-3">
                 <div className="min-w-0">
                     <label htmlFor={`${id}-first`} className="block text-xs text-muted mb-1">{t("First day")}</label>
-                    <TextInput id={`${id}-first`} type="date" value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
+                    <TextInput ref={dateRef} id={`${id}-first`} type="date" value={first} min={today} max={last || undefined} disabled={disabled} onChange={e => onChange({ first: e.target.value, last })} />
                 </div>
                 <div className="min-w-0">
                     <label htmlFor={`${id}-last`} className="block text-xs text-muted mb-1">{t("Last day")}</label>

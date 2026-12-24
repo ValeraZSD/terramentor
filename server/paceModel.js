@@ -370,8 +370,8 @@ export function weeklyTarget({ open, doneThisWeek, deadline, weekStart, daysOff 
     // The part of the days before the date that is in this week. Days off after the date are no part of either.
     const openTo = (day) => day - monday - offBetween(daysOff, monday, day);
     const before = openTo(due);
-    // No open day before it: all of it is for the date itself, unless that is off too.
-    const part = before > 0 ? openTo(Math.min(monday + 7, due)) / before : openTo(due + 1) > 0 ? 1 : 0;
+    // No open day before it: all of it is for the date itself, when that is in this week and open.
+    const part = before > 0 ? openTo(Math.min(monday + 7, due)) / before : openTo(Math.min(monday + 7, due + 1)) > 0 ? 1 : 0;
     const needed = (Math.max(0, open) + Math.max(0, doneThisWeek)) * part;
     return needed < 1 - EPS ? null : Math.ceil(needed - EPS);
 }
