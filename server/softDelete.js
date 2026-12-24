@@ -20,6 +20,7 @@ import { sweepOrphanMedia } from './ankiImport.js';
 import { importsInTurn } from './storageRoom.js';
 import { stampUnstampedLessons } from './topicSource.js';
 import { statementCache } from './statements.js';
+import { settleCoverSet, settleCoverSets } from './coverSets.js';
 
 export { CONTENT_TABLES };
 
@@ -222,6 +223,9 @@ export function purge(table, id, { listed = false } = {}) {
         // Per-project dials live in `settings`, keyed by the project's uuid,
         // where no foreign key reaches them.
         if (table === 'projects') for (const prefix of PROJECT_SETTING_PREFIXES) clearProjectSetting(prefix, id);
+        // A deleted part is told from one that never had a card by its row: it leaves the other cards' drawing first.
+        if (table === 'flashcards' && row.cover_set) settleCoverSet(row.cover_set, projectIdOf(table, row));
+        else if (table === 'nodes') settleCoverSets(row.project_id);
         for (const r of deletedTogether(table, row)) prep(`DELETE FROM ${table} WHERE id = ?`).run(r.id);
     })();
     freeDocumentAssets(docs, chunkIds);
