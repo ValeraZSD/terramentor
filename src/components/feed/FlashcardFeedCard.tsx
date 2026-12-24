@@ -59,7 +59,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     const [saving, setSaving] = useState(false);
     const [ratedWith, setRatedWith] = useState<ReviewRating | null>(null);
     const [editing, setEditing] = useState(false);
-    const [edited, setEdited] = useState<Flashcard | null>(null);
+    const [edited, setEdited] = useState<{ of: Flashcard; card: Flashcard } | null>(null);
     const [deleted, setDeleted] = useState(false);
     /** The rating given here: what Undo takes back. */
     const [given, setGiven] = useState<GivenRating | null>(null);
@@ -68,8 +68,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
     /** A rating or an Undo on its way: a second press before the first re-renders sends nothing. */
     const writing = useRef(false);
 
-    // The text the learner corrected is the text shown, without a reload.
-    const fc = edited ? { ...card.card, ...edited } : card.card;
+    // The text the learner corrected is the text shown, without a reload. Not over a newer one in the stream:
+    // another card of the same picture may have been edited since.
+    const fc = edited?.of === card.card ? { ...card.card, ...edited.card } : card.card;
     // Of this copy's own rating, also when the stream has mounted it again; by the card for one given before the page was loaded.
     const waits = useCardWaits(fc.id, given?.name ?? ratingOfFeedCard(card.key));
     const retention = useProjectRetention(fc.project_id);
@@ -113,7 +114,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                 ? { feedCards: s.feedCards.map(c => (c.kind === 'flashcard' && c.card.id === saved.id ? { ...c, card: { ...c.card, ...saved } } : c)) } : {}));
             return;
         }
-        setEdited(saved);
+        setEdited({ of: card.card, card: saved });
         // An edit settles the report on the server: ask, so the card opens again.
         if (ref && useItemReports.getState().byRef[ref]) void useItemReports.getState().refresh([ref]);
     };
@@ -163,7 +164,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
         setUndoing(true);
         try {
             const restored = await unrateCard(given);
-            setEdited({ ...fc, ...restored });
+            setEdited({ of: card.card, card: { ...fc, ...restored } });
             setGiven(null);
             setRatedWith(null);
             feedRatingGone(given.name);
@@ -351,6 +352,9 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
                     onClose={() => setEditing(false)}
                     onSaved={handleSaved}
                     onDeleted={ids => {
+                        // The other cards of the picture that went with it: nothing is left there to answer.
+                        const gone = ids.filter(id => id !== fc.id);
+                        if (gone.length) useStore.setState(s => ({ feedCards: s.feedCards.filter(c => !(c.kind === 'flashcard' && gone.includes(c.card.id) && !s.feedDone[c.key])) }));
                         if (!ids.includes(fc.id)) return;
                         setDeleted(true);
                         setGiven(null);

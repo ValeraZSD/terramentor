@@ -191,7 +191,7 @@ function useCardAdd(key: string, card: CardToAdd, label: TopicLabel | null) {
         if (nodeId == null) return;
         let live = true;
         api.getFlashcards(nodeId)
-            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.map(c => c.front))); })
+            .then(existing => { if (live) setSimilar(similarFront(card.front, existing.filter(c => !c.covers).map(c => c.front))); })
             .catch(() => { /* no hint is not a failure */ });
         return () => { live = false; };
     }, [nodeId, card.front]);

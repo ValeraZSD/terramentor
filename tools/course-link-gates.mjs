@@ -191,6 +191,8 @@ check('outline: the first card skips a blank front', isDeepStrictEqual(outline.f
 check('outline: no cards, no first card', outlineOf([{ title: 'T' }]).firstCard === null);
 check('outline: a cloze card is not the first card',
     isDeepStrictEqual(outlineOf([{ title: 'T', flashcards: [{ front: 'De {{c1::vergadering}} begint', back: '', cloze: true }, { front: 'Het {{c2::doel}}', back: '' }, { front: 'de klant', back: 'the customer' }] }]).firstCard, { front: 'de klant', back: 'the customer' }));
+check('outline: nor is one that asks for a part of a picture',
+    outlineOf([{ title: 'T', flashcards: [{ front: 'The heart', back: 'Aorta', covers: { ask: 1, shapes: [] } }, { front: 'de klant', back: 'the customer' }] }]).firstCard?.front === 'de klant');
 check('outline: direction overrides and control characters are not shown',
     outlineOf([{ title: '\u202Egnp.exe\u202C Tab\u0007le' }]).topics[0]?.title === 'gnp.exe Table', JSON.stringify(outlineOf([{ title: '\u202Egnp.exe\u202C Tab\u0007le' }]).topics[0]?.title));
 
