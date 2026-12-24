@@ -12,7 +12,7 @@
 
 import db from './database.js';
 import { lazyStatement } from './statements.js';
-import { findQuote, locateSupport, SUPPORT_MAX } from './citedPassages.js';
+import { findQuote, locateSupport, standsAlone, SUPPORT_MAX, UNSPACED } from './citedPassages.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 
 /** Marked sentences kept for one answer or lesson part. */
@@ -59,6 +59,38 @@ function withEnds(content, { start, end }, text) {
     };
 }
 
+/** The lines a page starts or ends with: the reader's, not the file's. */
+const PAGE_LINES = /^[ \t]*(?:\[Page \d+\]|-- \d+ of \d+ --)[ \t]*$/gm;
+/** A script written without spaces, and its punctuation: a line may break anywhere in it. */
+const breaksAnywhere = (ch) => UNSPACED.test(ch) || /[\u3000-\u303F\uFF00-\uFFEF]/.test(ch);
+
+/**
+ * `text` character for character without how it was laid out: spacing, line breaks,
+ * page lines, a hyphen inside a word. With where each character came from. A full
+ * stop that became a question mark is another text (`findQuote` reads letters alone).
+ */
+function asWritten(text) {
+    const s = text.replace(PAGE_LINES, m => ' '.repeat(m.length));
+    const at = [], letterNext = /\s*\p{L}/uy;
+    let out = '', last = '', room = false;
+    for (let i = 0; i < s.length;) {
+        const ch = String.fromCodePoint(s.codePointAt(i));
+        if (/\s/.test(ch)) room = true;
+        else if (ch === '-' && !room && /\p{L}/u.test(last) && (letterNext.lastIndex = i + 1, letterNext.test(s))) {
+            // "inflam-" at a line's end and "inflammation" are one word.
+            while (/\s/.test(s[i + 1])) i++;
+        } else {
+            if (room && last && !breaksAnywhere(last) && !breaksAnywhere(ch)) { out += ' '; at.push(i); }
+            for (let k = 0; k < ch.length; k++) at.push(i + k);
+            out += ch;
+            last = ch;
+            room = false;
+        }
+        i += ch.length;
+    }
+    return { out, at };
+}
+
 /** Where a mark's number goes, and which source it is. */
 const placeOf = (mark) => ({ near: mark.near, ...(mark.nth ? { nth: mark.nth } : {}), entry: mark.entry });
 
@@ -92,7 +124,8 @@ function inDocument(mark, item) {
     // The sentence closest to the quote is the part to check, not words that were found.
     // Kept whole, or an edit after its first words would be shown as what the answer was written from.
     const { close, text, ...place } = kept;
-    return { ...place, ...saidIn(mark), begins: text };
+    // As long as the sentence, which is how a reader tells it from the start of a longer part.
+    return { ...place, to: place.from + text.length, ...saidIn(mark), begins: text };
 }
 
 function placeIn(mark, item) {
@@ -121,7 +154,9 @@ function placeIn(mark, item) {
     const { start, end } = withEnds(content, { start: from + found.start, end: from + found.end }, words);
     // Laid out so wide by now that no press could send it: the words as they were read.
     if (end - start > SUPPORT_MAX) return { ...out, text: words };
-    return { ...out, from: start, to: end, text: content.slice(start, end) };
+    // Laid out in another way it is kept as the document has it; with another full stop, as it was read.
+    const there = content.slice(start, end);
+    return { ...out, from: start, to: end, text: asWritten(words).out === asWritten(there).out ? there : words };
 }
 
 /**
@@ -155,11 +190,27 @@ export function citationsFor(marks = [], items = []) {
     return out;
 }
 
-/** A stored `citations` column as a list, or null: a message renders whatever one column holds. */
+const isPlace = (v) => Number.isSafeInteger(v) && v >= 0;
+const isWebPage = (v) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } };
+
+/** Is this a record `citationsFor` could have written? */
+function isCitation(c) {
+    return !!c && typeof c === 'object' && typeof c.near === 'string' && isPlace(c.entry)
+        && (c.nth === undefined || Number.isSafeInteger(c.nth))
+        && (c.url === undefined ? typeof c.doc === 'string' && c.doc !== '' && isPlace(c.from) && isPlace(c.to) : typeof c.url === 'string' && isWebPage(c.url))
+        && [c.text, c.begins, c.said].every(v => v === undefined || typeof v === 'string');
+}
+
+/**
+ * Stored citations as a list, or null: a chat message's column, or the field of
+ * a lesson part's meta. Another copy of the library may have written them, so a
+ * record that is none is left out and the text it belongs to still opens.
+ */
 export function readCitations(json) {
     try {
         const list = typeof json === 'string' ? JSON.parse(json) : json;
-        return Array.isArray(list) && list.length ? list : null;
+        const good = Array.isArray(list) ? list.filter(isCitation) : [];
+        return good.length ? good : null;
     } catch { return null; }
 }
 
@@ -215,35 +266,53 @@ function standing(content, { from, text }) {
     return withEnds(content, at, text);
 }
 
-/** Where `begins` stands closest to `from`, or -1. */
-function nearestStart(content, begins, from) {
-    const after = content.indexOf(begins, from), before = from > 0 ? content.lastIndexOf(begins, from - 1) : -1;
-    return after === -1 || (before !== -1 && from - before < after - from) ? before : after;
+/** The copy of `words` in `text` closest to `from`, or null. `placeAt`: where a stretch of `text` is in the document, or null for one that will not do. */
+function closest(text, words, from, placeAt) {
+    let best = null;
+    for (let i = text.indexOf(words); i !== -1; i = text.indexOf(words, i + words.length)) {
+        const at = placeAt(i, i + words.length);
+        if (!at) continue;
+        if (best && Math.abs(at.start - from) >= Math.abs(best.start - from)) break;
+        best = at;
+    }
+    return best;
 }
 
-/** Where a part that begins so stands now: also laid out with other line breaks, or -1. */
-function partStart(content, begins, from) {
-    const at = nearestStart(content, begins, from);
-    return at !== -1 ? at : standing(content, { from, text: begins })?.start ?? -1;
+/**
+ * Where a part that begins so stands now, and where those words end: also laid
+ * out with other line breaks, or null. `whole`: `begins` is a sentence, so it
+ * stands alone; the start of a longer part may begin and end inside a word.
+ */
+function partAt(content, begins, from, whole) {
+    const placed = (start, end) => (!whole || standsAlone(content, start, end) ? { start, end } : null);
+    const as = (content.startsWith(begins, from) && placed(from, from + begins.length)) || closest(content, begins, from, placed);
+    if (as) return as;
+    const { out: wanted } = asWritten(begins);
+    if (!wanted) return null;
+    const { out, at } = asWritten(content);
+    return closest(out, wanted, from, (i, j) => placed(at[i], at[j - 1] + 1));
 }
 
 /**
  * The document a kept citation points at, open at its words.
  *
  * `status`: `found` (`start`–`end` are the words), `part` (the words were never
- * found: `start` is where the passage the model was given begins), `changed`
+ * found: `start` is where the passage the model was given begins, `beginsTo`
+ * where a sentence kept whole ends), `changed`
  * (they are not in the text any more, or another part stands there), `missing`
  * (no such document).
  */
-export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
+export function openPassage({ doc: uuid, from = 0, to = null, text = '', begins = '' }) {
     const doc = docByUuidStmt().get(String(uuid || ''));
     if (!doc) return { status: 'missing' };
     const content = String(doc.content ?? '');
     const place = text ? standing(content, { from, text }) : null;
     // A part that moved opens where it stands now; one that is gone is not guessed at.
-    const part = text || !begins ? from : partStart(content, begins, from);
-    const status = place ? 'found' : text || part === -1 ? 'changed' : 'part';
-    const start = place?.start ?? Math.min(Math.max(0, part === -1 ? from : part), content.length);
+    // A sentence is kept to its end, of a longer part only how it starts (`inDocument`).
+    const whole = to != null && to - from === begins.length;
+    const part = text || !begins ? null : partAt(content, begins, from, whole);
+    const status = place ? 'found' : text || (begins && !part) ? 'changed' : 'part';
+    const start = place?.start ?? Math.min(Math.max(0, part?.start ?? from), content.length);
     const spans = pageSpans(content);
     const address = pageAddress(doc, content, status === 'changed' ? null : start);
     let left = 0, right = content.length;
@@ -267,6 +336,7 @@ export function openPassage({ doc: uuid, from = 0, text = '', begins = '' }) {
         cutAfter: right < content.length,
         start: start - left,
         end: (place?.end ?? start) - left,
+        ...(part && whole ? { beginsTo: part.end - left } : {}),
         // The page the text opens inside, for the first separator of a cut text.
         firstPage: spans.length ? pageAt(spans, left) : null,
     };

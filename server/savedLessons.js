@@ -18,6 +18,7 @@
 
 import db from './database.js';
 import { SOURCES_TAIL } from './citations.js';
+import { readCitations } from './passageLinks.js';
 import { specFencesForReading } from './specFences.js';
 import { topicSourceHash } from './topicSource.js';
 import { parseJsonText } from './jsonRepair.js';
@@ -90,6 +91,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
         if (!(r.part_index < before)) continue;
         const meta = parseJsonText(r.meta);
         const stage = meta?.unresolvedFault?.stage;
+        const citations = withText ? readCitations(meta?.citations) : null;
         out.push({
             lessonId: r.id,
             feedItemId: r.feed_id ?? null,
@@ -103,7 +105,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
                 : stage === 'fact' ? { checkFault: 'fact' }
                 : stage === 'visual-dispute' ? { checkFault: 'visual' } : {}),
             ...(withText ? { markdown: r.content } : {}),
-            ...(withText && meta?.citations?.length ? { citations: meta.citations } : {}),
+            ...(citations ? { citations } : {}),
         });
     }
     return out;

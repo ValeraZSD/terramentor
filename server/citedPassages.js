@@ -35,7 +35,7 @@ const CELLS_LEAST = 4;
 /** Cells shown each way of the one that was quoted, in a table too long to show whole. */
 const CELLS_AROUND = 3;
 
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+export const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 /** What a source's text holds that a quote of it leaves out: reference numbers, page marks, a transcript's times. */
 const NOISE = /\[(?:\d{1,3}|note \d{1,3}|[a-z])\]|(?:^|\n)\[(?:\d+:)?\d{1,2}:\d{2}\]|(?:^|\n)-- \d+ of \d+ --(?=\n|$)|(?:^|\n)\[Page \d+\](?=\n|$)/g;
 
@@ -141,6 +141,16 @@ function splits(before, after, beyondBefore, beyondAfter) {
     if (/[.,]/.test(after)) return /\d/.test(before) && /\d/.test(beyondAfter ?? '');
     if (!/[\p{L}\p{N}\p{M}]/u.test(before) || !/[\p{L}\p{N}\p{M}]/u.test(after)) return false;
     return !UNSPACED.test(before) && !UNSPACED.test(after) && !(/\p{Ll}/u.test(before) && /\p{Lu}/u.test(after));
+}
+
+/**
+ * Do the words at `start`-`end` stand there by themselves: not the "20" of "120" or of
+ * "-20", nor the "unit" of "united"?
+ */
+export function standsAlone(text, start, end) {
+    if (splits(text[start - 1], text[start], text[start - 2])) return false;
+    if (/\d/.test(text[start] ?? '') && BOUND_BEFORE.test(text.slice(Math.max(0, start - 40), start))) return false;
+    return !splits(text[end - 1], text[end], null, text[end + 1]);
 }
 
 /** Where the quote has a space, as places in its letters: "the rapist" is not "therapist". */

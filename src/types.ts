@@ -744,7 +744,7 @@ export interface Citation {
     url?: string;
     /** The words. Absent when they were not found: `from`–`to` is then the sentence closest to them, or the whole part the model was given. */
     text?: string;
-    /** How that part starts, to tell it from what a changed file has there now. */
+    /** How that part starts, to tell it from what a changed file has there now. As long as `from`–`to`: all of it. */
     begins?: string;
     /** The marked sentence, kept when the words were not found: it is what the reader has to check. */
     said?: string;
@@ -768,6 +768,8 @@ export interface OpenedDocument {
     cutAfter: boolean;
     start: number;
     end: number;
+    /** Of a part that is one sentence: where it ends now, whatever its line breaks. */
+    beginsTo?: number;
     /** The page `content` opens inside, for a PDF. */
     firstPage: number | null;
 }

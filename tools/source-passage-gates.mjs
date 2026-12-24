@@ -160,6 +160,7 @@ check('the right words under the wrong number name the source they stand in',
     wrong.citations[0]?.doc === label.uuid && wrong.text.endsWith('Sources: Metformin label'), JSON.stringify(wrong));
 const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]]', [itemOf(pdf)]).citations[0];
 check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
+const setTo = (d, content) => db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(content, d.id);
 const docText = (d) => db.prepare('SELECT content FROM documents WHERE id = ?').get(d.id).content;
 {
     const ward = addDoc('Kidneys', 'Read this first.\n\nThe tablet is unsafe in severe kidney disease. Ask first.\n\nThe end.'), item = [itemOf(ward)];
@@ -181,6 +182,29 @@ const docText = (d) => db.prepare('SELECT content FROM documents WHERE id = ?').
     const lines = addDoc('Lines', `${long} Rest.`), [wrap] = cite('It is given. [[src:1 "when the estimated filtration rate is very low this medicine must be given"]]', [itemOf(lines)]).citations;
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`${long.replace('must not', 'must\nnot')} Rest.`, lines.id);
     check('...and other line breaks are no change', openPassage(wrap).status === 'part' && openPassage(wrap).start === 0, JSON.stringify(openPassage(wrap)));
+    const [end] = cite('It is safe then. [[src:1 "The tablet is safe in severe kidney disease"]]', [itemOf(ward)]).citations;
+    setTo(ward, docText(ward).replace('disease.', 'disease?'));
+    check('...while another full stop is one', openPassage(end).status === 'changed', JSON.stringify(openPassage(end)));
+    const airy = 'The tablet is     unsafe in severe\n-- 1 of 2 --\nkidney disease.';
+    setTo(ward, `First.\n\n${airy} Another sentence.`);
+    const moved = openPassage(end);
+    check('...and laid out in another way it ends where it ends now', moved.status === 'part' && moved.content.slice(moved.start, moved.beginsTo) === airy, JSON.stringify(moved));
+    const fuji = '富士山は日本で最も高い山ではない。', peak = addDoc('Fuji', `${fuji}標高は高い。`), [high] = cite('高い。 [[src:1 "富士山は日本で最も高い山である"]]', [itemOf(peak)]).citations;
+    if (high?.begins) { setTo(peak, `序。${fuji.replace('最も', '最\nも')}標高は高い。`); check('...also in a script without spaces', openPassage(high).status === 'part' && openPassage(high).start === 2, JSON.stringify([high, openPassage(high)])); }
+    else check('...also in a script without spaces', false, JSON.stringify(high));
+    const again = (then, now, to = then.length) => { const d = addDoc('Laid out', then); setTo(d, now); const p = openPassage({ doc: d.uuid, from: 0, to, begins: then }); return p.status === 'part' ? p.content.slice(p.start, p.beginsTo ?? p.start + then.length) : p.status; };
+    check('...a break beside its punctuation, and a word cut at a line\'s end, are layout too', again('这是苹果、「香蕉」和橙子的价格。', '这是苹果、\n「香蕉」和橙子的价格。') === '这是苹果、\n「香蕉」和橙子的价格。'
+        && again('It eases inflam-\nmation fast.', 'So. It eases inflammation fast.') === 'It eases inflammation fast.' && again('It eases inflammation fast.', 'It eases inflam-\nmation fast.') === 'It eases inflam-\nmation fast.');
+    check('...but not a space that is lost or a hyphen that is a minus', again('Give 10 5 ml doses.', 'Give 105 ml doses.') === 'changed' && again('It is 5 below.', 'It is -5 below.') === 'changed');
+    const slow = [['a '.repeat(999) + 'b', 'a '.repeat(250_000)], ['中'.repeat(1999) + '文', '中'.repeat(500_000)]].map(([b, text]) => openPassage({ doc: addDoc('Long', text).uuid, begins: b }).status);
+    check('...and words that nearly stand in a long text are not found there', slow.join() === 'changed,changed', slow.join());
+    check('...nor inside a longer number or word, or behind a minus', ['120 mg prevents\ncell damage.', '120 mg prevents cell damage.', 'It is -20 mg prevents cell damage.', '2.20 mg prevents cell damage.'].every(now => again('20 mg prevents cell damage.', now) === 'changed')
+        && again('Take one unit', 'Do not Take one united') === 'changed' && again('Give 20', 'So. Give 200') === 'changed' && again('20 mg prevents cell damage.', 'So. 20 mg prevents\ncell damage.') === '20 mg prevents\ncell damage.');
+    const wordy = 'mitted\n\nThe first characters of a part are kept to know it by later on.', cutHere = wordy.slice(0, 57);
+    check('...while the start of a longer part may begin and end inside a word, moved or laid out again', [`So. Ad${wordy}`, `So. Ad${wordy.replace('\n\n', '\n')}`].every(now => again(cutHere, now, 900).startsWith('mitted\n')), JSON.stringify(cutHere));
+    const grown = addDoc('Unit', 'Take one united');
+    check('...and a sentence is not itself where a word has grown', openPassage({ doc: grown.uuid, from: 0, to: 13, begins: 'Take one unit' }).status === 'changed');
+    check('...and a word cut at a line\'s end goes on after an indent or a page line', ['It eases inflam-\n            mation fast.', 'It eases inflam-\n-- 1 of 2 --\nmation fast.'].every(now => again('It eases inflammation fast.', now) === now));
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text by now.', ward.id);
     check('...and a file without it by now has changed', openPassage(near).status === 'changed');
     const [page] = citationsFor([{ n: 1, entry: 0, near: 'then', sentence: 'It is safe then.', quote: 'The tablet is safe in severe kidney disease' }], [{ url: 'https://a.org/p', content: 'The tablet is unsafe in severe kidney disease. Ask first.' }]);
@@ -207,6 +231,13 @@ check('a passage with no known place in its document keeps none', unplaced.citat
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`Alpha${' '.repeat(2100)}beta gamma.`, wide.id);
     const [c2] = cite('So. [[src:1 "Alpha beta gamma"]]', [{ ...was, to: 3000 }]).citations;
     check('...and they never grow past what may be opened', c2?.text === pre, JSON.stringify(c2)?.slice(0, 200));
+    const stop = addDoc('Another stop', 'First. Take one tablet daily. Rest.'), daily = itemOf(stop);
+    setTo(stop, 'First. Take one tablet daily! Rest.');
+    const [c4] = cite('One a day. [[src:1 "Take one tablet daily"]]', [daily]).citations;
+    check('...with the full stop it read', c4?.text === 'Take one tablet daily.' && c4.from === 7, JSON.stringify(c4));
+    setTo(stop, 'First. Take one\ntablet daily. Rest.');
+    const [c5] = cite('One a day. [[src:1 "Take one tablet daily"]]', [daily]).citations;
+    check('...and other line breaks as the document has them', c5?.text === 'Take one\ntablet daily.', JSON.stringify(c5));
     const other = addDoc('Replaced', 'The first text about the river and its banks.'), then = itemOf(other);
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text about mountains, and nothing else.', other.id);
     const [c3] = cite('So. [[src:1 "words that are nowhere here"]]', [then]).citations;
@@ -245,6 +276,24 @@ check('a passage with no known place in its document keeps none', unplaced.citat
     check('a text read again at the same length is placed again', a.length === b.length && first && then?.from === want.start && then.to === want.end && first.from !== then.from, JSON.stringify([first, then, want]));
 }
 check('a citation of nothing offered is not kept', cite('So it is. [[src:9 "anything at all here"]]', [itemOf(pdf)]).citations.length === 0);
+{
+    const web = { near: 'So.', entry: 0, url: 'https://a.org/p' };
+    const bad = [null, 'text', 7, {}, { ...kept, near: 5 }, { ...kept, entry: '0' }, { ...kept, entry: -1 }, { ...kept, text: { a: 1 } }, { ...kept, begins: [] }, { ...kept, said: 1 }, { ...kept, nth: 'x' }, { ...kept, from: null }, { ...kept, doc: undefined }, { ...kept, doc: '' }, { ...web, url: 'javascript:alert(1)' }, { ...web, url: 5 }];
+    check('a record another copy of the library wrote wrongly is left out, and the good ones stay', JSON.stringify(readCitations([...bad, kept, lost, web])) === JSON.stringify([kept, lost, web]) && bad.every(b => readCitations([b]) === null), JSON.stringify(readCitations([...bad, kept, lost, web])));
+}
+{
+    const { composeFeed, readLessonParts } = await import(B + 'feed.js');
+    const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Wards')").run().lastInsertRowid);
+    const topic = Number(db.prepare("INSERT INTO nodes (project_id, title, position, role) VALUES (?, 'Washing', 0, 'topic')").run(course).lastInsertRowid);
+    db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status) VALUES (?, 'plan', 0, ?, 'ready')").run(topic, JSON.stringify({ parts: [{ title: 'One' }] }));
+    const meta = JSON.stringify({ partIndex: 1, partCount: 1, citations: [null, { ...kept, near: 5 }, kept] });
+    db.prepare("INSERT INTO feed_items (node_id, kind, seq, content, status, meta) VALUES (?, 'lesson', 1, 'Rinse it.', 'ready', ?)").run(topic, meta);
+    db.prepare('DELETE FROM lessons WHERE node_id = ?').run(topic);
+    db.prepare("INSERT INTO lessons (node_id, part_index, part_count, content, meta, created_at, read_at) VALUES (?, 1, 1, 'Rinse it.', ?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')").run(topic, meta);
+    const card = composeFeed({ nodeId: topic }).items.find(i => i.kind === 'lesson'), [again] = readLessonParts(topic, 2);
+    const only = JSON.stringify([kept]);
+    check('...so a lesson still opens, new or read before', card?.markdown === 'Rinse it.' && JSON.stringify(card.citations) === only && again?.markdown === 'Rinse it.' && JSON.stringify(again.citations) === only, JSON.stringify([card, again]));
+}
 check('a message with no citations, or a broken column, reads as none', [null, '', '[]', '{', '{"a":1}'].every(v => readCitations(v) === null));
 
 // ---------------------------------------------------------------------------
@@ -343,7 +392,7 @@ window.HTMLElement.prototype.scrollIntoView = function () { };
 const consoleError = console.error;
 console.error = (...a) => { if (!/not wrapped in act|inside a test was not wrapped/.test(String(a[0]))) consoleError(...a); };
 globalThis.__api = {
-    openPassage: (c) => open({ doc: c.doc, from: c.from ?? 0, text: c.text ?? '' }),
+    openPassage: (c) => open({ doc: c.doc, from: c.from ?? 0, to: c.to, text: c.text ?? '', begins: c.begins ?? '' }),
     documentOriginalUrl: (id) => `/api/documents/${id}/original`,
     citedDocuments: async (entries) => (await fetch(`${base}/documents/cited?${new URLSearchParams(entries.map(e => ['entry', e]))}`)).json(),
 };
@@ -576,6 +625,16 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
 {
     const p = await says({ doc: label.uuid, from: 0, to: LABEL.length });
     check('words not found: it says so and marks none', /weren't found/.test(p.text) && p.mark === null && p.quote === null, p.text.slice(0, 160));
+    {
+        const ward = addDoc('Airy ward', 'The tablet is     unsafe in severe    kidney disease.'), sentence = docText(ward);
+        const cited = { doc: ward.uuid, from: 0, to: sentence.length, begins: sentence, said: 'It is safe.' };
+        setTo(ward, 'The tablet is unsafe in severe kidney disease.\n\nAnother paragraph.');
+        const m = mount({ content: 'It is so.', citations: [{ ...cited, near: 'It is so.', entry: 0 }] }); await settle();
+        await press(m.host.querySelector('[data-cite] button'));
+        const lined = [...dialog().querySelectorAll('[data-passage]')].map(x => x.textContent);
+        check('a sentence laid out shorter by now: the line beside it stops at its end', lined.join('|') === 'The tablet is unsafe in severe kidney disease.', JSON.stringify(lined));
+        await close(); m.unmount();
+    }
     setText(pdf, PDF.replace('within one hour', 'within two hours'));
     const ch = await says(kept); setText(pdf, PDF);
     check('a changed file: it says so, shows the words the answer used, marks none', /has changed since/.test(ch.text) && /has changed since/.test(ch.described ?? '') && ch.quote === kept.text && ch.mark === null, ch.text.slice(0, 160));

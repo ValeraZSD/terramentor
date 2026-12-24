@@ -37,6 +37,7 @@ import { dueReasks, gapAfter, missSettled, reaskCard, REASK_GAP, REASK_GUESS, RE
 import { lessonPhotoFields } from './topicPhotos.js';
 import { lessonChanged, newVersionPending, savedLessonParts } from './savedLessons.js';
 import { courseLeaves } from './courseContext.js';
+import { readCitations } from './passageLinks.js';
 import { RECENTLY_FINISHED_DAYS } from './lessonCards.js';
 
 /** At most this many unseen cards of recently finished topics are read per course on a page of the feed. */
@@ -987,6 +988,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             ? preQuestionsFor(f.nodeId, ready, { exclude: heldSaved })
                             : null;
                         const previousTopic = partIndex === 1 ? previousTopicOf(f.nodeId, f.projectId, leavesOf) : null;
+                        const citations = readCitations(meta.citations);
                         cards.push({
                             key, kind: 'lesson', feedItemId: row.id, ...cardBase(f),
                             partIndex,
@@ -994,7 +996,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                             partTitle: meta.partTitle || null,
                             markdown: row.content,
                             // Each marked sentence and the words that support it (passageLinks.js).
-                            ...(meta.citations?.length ? { citations: meta.citations } : {}),
+                            ...(citations ? { citations } : {}),
                             degraded: false,
                             source: 'generated',
                             // A topic learned by sight: the photos this part
