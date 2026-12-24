@@ -903,7 +903,7 @@ export default function MasteryGateModal({
     const waysShown = useRef(false);
     useEffect(() => {
         if (!atLast) waysShown.current = false;
-        else if (canWait && !waysShown.current && questions[currentQ]?.type !== 'assemble' && !isTextEntry(document.activeElement)) {
+        else if (canWait && !waysShown.current && !formatOf(questions[currentQ]).pressByPress && !isTextEntry(document.activeElement)) {
             waysShown.current = true;
             scrollIntoViewWithin(footButtons.current, { boundary: dialogRef.current, padding: 12 });
         }
@@ -942,7 +942,7 @@ export default function MasteryGateModal({
                                 </p>
                             )}
                             {questionPhase && begun && !locked && (
-                                <p className="text-xs text-balance text-slate-500 dark:text-slate-400">
+                                <p className="text-xs text-balance text-muted">
                                     {t("Your answers from {{date}}, not submitted yet", { date: begunDay(begun.at) })}
                                 </p>
                             )}
