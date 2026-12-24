@@ -7,6 +7,7 @@
 // forgotten by itself. Rows only: a download changes nothing and asks no model.
 
 import { createHash } from 'node:crypto';
+import { aiConfigured } from './ai.js';
 import db from './database.js';
 import { offersRemembering } from './rememberOffers.js';
 import { PROJECT_SETTING_PREFIXES, settingSpec } from './settingsSchema.js';
@@ -140,17 +141,22 @@ function reads() {
 
 /**
  * What the learner is told about a course on a device (src/offline/downloads.ts):
- * the topics it teaches, those of them with a lesson (the others get theirs
- * from a model once they are reached), and the cards with a picture or a sound,
- * which are files and stay here.
+ * the topics it teaches, those of them with all of their lesson (a model writes
+ * the rest once it is reached; with none here there is no more to come), and
+ * whether pictures or sounds go with it, which are files and stay here.
  */
 function holds(project) {
     const taught = projectTeaches(project) ? db.prepare(`SELECT COUNT(*) AS topics, COALESCE(SUM(EXISTS (
-        SELECT 1 FROM feed_items f WHERE f.node_id = n.id AND f.kind = 'lesson' AND f.status IN ('ready', 'consumed'))), 0) AS lessons
+        SELECT 1 FROM lessons l WHERE l.node_id = n.id AND l.superseded_at IS NULL AND l.reported = 0
+        GROUP BY l.node_id HAVING COUNT(*) >= COALESCE(MAX(l.part_count), 1))), 0) AS lessons
         FROM live_nodes n WHERE n.project_id = ? AND ${WORK_LEAF}`).get(project) : { topics: 0, lessons: 0 };
-    const files = db.prepare(`SELECT COUNT(*) FROM live_flashcards WHERE ${OF_TOPIC} AND CASE WHEN json_valid(media)
-        THEN COALESCE(json_array_length(media, '$.front'), 0) + COALESCE(json_array_length(media, '$.back'), 0) ELSE 0 END > 0`).pluck().get({ project });
-    return { ...taught, files };
+    if (!aiConfigured()) taught.lessons = taught.topics;
+    const files = db.prepare(`SELECT EXISTS (SELECT 1 FROM node_photos WHERE ${OF_TOPIC} AND status = 'found')
+        OR EXISTS (SELECT 1 FROM live_flashcards WHERE ${OF_TOPIC} AND CASE WHEN json_valid(media)
+            THEN COALESCE(json_array_length(media, '$.front'), 0) + COALESCE(json_array_length(media, '$.back'), 0) ELSE 0 END > 0)
+        OR EXISTS (SELECT 1 FROM live_quizzes q, json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) asked
+            WHERE q.${OF_TOPIC} AND json_array_length(q.questions, asked.fullkey || '.media') > 0)`).pluck().get({ project });
+    return { ...taught, files: !!files };
 }
 
 const collect = db.transaction((project) => {

@@ -41,10 +41,10 @@ export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(cour
 
 /** What of a course that is here still needs the computer, a sentence each. */
 export function limitsOf({ holds }: HeldCourse): string[] {
-    const { topics = 0, lessons = 0, files = 0 } = holds ?? {};
+    const { topics = 0, lessons = 0, files = false } = holds ?? {};
     return [
         lessons < topics && i18n.t("Lessons on this device: {{lessons}} of {{total}}. The rest need a connection.", { lessons: num(lessons), total: num(topics) }),
-        files > 0 && i18n.t("{{value}} cards with a picture or sound need a connection.", { count: files, value: num(files) }),
+        files && i18n.t("Pictures and sounds need a connection."),
     ].filter(s => s !== false);
 }
 

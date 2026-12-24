@@ -64,7 +64,7 @@ process.env.HOST = '127.0.0.1';
 const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(B + 'database.js');
 const { createApp } = await import(B + 'app.js');
-const { COPY_VERSION } = await import(B + 'offlineCopy.js');
+const { COPY_VERSION, offlineCopy } = await import(B + 'offlineCopy.js');
 const { softDelete } = await import(B + 'softDelete.js');
 for (const [key, value] of [['ai_enabled', 'false'], ['welcome_done', 'true'], ['ui_language', 'en'], ['theme', 'dark']]) {
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
@@ -137,6 +137,8 @@ const UP = () => 'pass';
 const isCopy = (r) => r.path.endsWith('/offline');
 /** Half of this course comes, and the rest of it with `rest`. The others come as they are: those that are here are asked about by themselves, one download at a time. */
 const halfOf = (d, rest) => (r) => (isCopy(r) && r.path.includes(`/${d.id}/`) ? { of: 2, piece: (i) => i && rest } : 'pass');
+/** This course as a computer with a model has it, which is still to write lessons of it (this library has none, so none are to come), and with a picture in it. */
+const toBeWritten = (d, lessons = 0, topics = 1) => ({ status: 200, headers: { etag: '"to be written"' }, body: JSON.stringify({ ...offlineCopy(d.id).copy, holds: { topics, lessons, files: true } }) });
 /** The computer is there, and no newer copy of a course comes from it. */
 const NO_COPY = (r) => (isCopy(r) ? 'cut' : 'pass');
 
@@ -811,7 +813,7 @@ scenario('a download, for the one who waits for it', async (c) => {
     c.check('it only ever rises, from nothing to all of it', rises(first.shares) && new Set(first.shares).size > 5, first.shares);
     const { text } = await tab.run(inPage.onDisk, 'copies', first.ended.uuid) ?? {};
     c.check('its size is the bytes of its text', text?.length > 400_000 && first.ended.size === Buffer.byteLength(text) && first.ended.size > text.length, [first.ended.size, text?.length]);
-    c.check('…and what the learner has with it is the computer\'s word', same(first.ended.holds, { topics: 1, lessons: 0, files: 0 }), first.ended.holds);
+    c.check('…and what the learner has with it is the computer\'s word', same(first.ended.holds, { topics: 1, lessons: 1, files: false }), first.ended.holds);
     await until(async () => (await of(two)).ended);
     c.check('then the other: it has only the course to wait for', rises((await of(two)).shares) && same((await of(two)).shares.slice(0, 2), [0, 0]), (await of(two)).shares);
 
@@ -1477,8 +1479,6 @@ scenario('a course is downloaded from its card', async (c) => {
     const known = insert('nodes', { project_id: one.id, title: 'Known already', status: 'completed' });
     for (const node_id of [one.node, known]) insert('feed_items', { node_id, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
     // The last one has a lesson for one of its two.
-    insert('nodes', { project_id: three.id, title: 'Not written yet' });
-    insert('feed_items', { node_id: three.node, kind: 'lesson', seq: 10, status: 'ready', content: 'Half of it', meta: '{}' });
     const p = await realPhone(c, 'card', true);
     const { g } = p;
     const card = (d) => p.tab.run(onCard.read, d.name);
@@ -1566,10 +1566,10 @@ scenario('a course is downloaded from its card', async (c) => {
     g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
     await p.tab.run(onCard.press, two.name, 'Try again');
     c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Update the app on this device first.') && same(x.buttons, ['Reload']), 30_000), await card(two));
-    g.rule = UP;
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
     await menu(two);
     await p.press('Download', MENU);
-    c.check('downloaded, and it has no lesson yet: its card says so, and the message why', await sees(two, (x) => x.mark === '0 lessons downloaded' && x.row === null, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons on this device: 0 of 1. The rest need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
+    c.check('downloaded, and it has no lesson yet: its card says so, and the message why', await sees(two, (x) => x.mark === '0 lessons downloaded' && x.row === null, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons on this device: 0 of 1. The rest need a connection. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
@@ -1615,7 +1615,7 @@ scenario('a course is downloaded from its card', async (c) => {
     await go('/projects?show=finished', done);
     c.check('…and the card says it afterwards', await sees(done, (x) => x.mark && x.row === null), await card(done));
     // One that has a part of its lessons.
-    g.rule = UP;
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${three.id}/`) ? toBeWritten(three, 1, 2) : 'pass');
     await go('/projects', three);
     await menu(three);
     await p.press('Download', MENU);
@@ -1917,7 +1917,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     const asked = later();
     c.atEnd(() => asked.open());
     let copies = 0;
-    g.rule = (r) => (isCopy(r) && copies++ ? { hold: asked } : 'pass');
+    g.rule = (r) => (isCopy(r) ? { ...toBeWritten(z), ...(copies++ ? { after: asked } : {}) } : 'pass');
     await p.tab.go(`${g.url}/projects`);
     await start(z);
     await settings();
@@ -1927,7 +1927,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
     asked.open();
-    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons on this device: 0 of 1. The rest need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
+    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons on this device: 0 of 1. The rest need a connection. Pictures and sounds need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
     c.check('…its Stop had the focus, which is still on the page', (await page()).focus, await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200)));
     c.check('…and with one there is no sum', !(await page()).text.includes('1 course'), await page());
     c.check('…and over it, what a download is good for', (await page()).text.startsWith('Downloaded courses open on this device without a connection.'), await page());

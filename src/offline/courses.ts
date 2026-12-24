@@ -33,7 +33,7 @@ export interface HeldCourse {
     /** Its text, in bytes. */
     size: number;
     /** What the learner has with it (`holds` in server/offlineCopy.js). */
-    holds?: { topics: number; lessons: number; files: number };
+    holds?: { topics: number; lessons: number; files: boolean };
 }
 
 /** A course of the library as the list of courses shows one that is not here. */

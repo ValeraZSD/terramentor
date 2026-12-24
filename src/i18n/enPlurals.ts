@@ -324,8 +324,6 @@ const enPlurals: Record<string, string> = {
     "{{value}} answers sent to your computer._other": "{{value}} answers sent to your computer.",
     "{{value}} answers still to be sent are kept._one": "{{value}} answer still to be sent is kept.",
     "{{value}} answers still to be sent are kept._other": "{{value}} answers still to be sent are kept.",
-    "{{value}} cards with a picture or sound need a connection._one": "{{value}} card with a picture or sound needs a connection.",
-    "{{value}} cards with a picture or sound need a connection._other": "{{value}} cards with a picture or sound need a connection.",
     "{{value}} chars_one": "{{value}} char",
     "{{value}} chars_other": "{{value}} chars",
     "{{value}} links come across — on the cards, and gathered under their topics._one": "{{value}} link came across — on the cards, and gathered under its topic.",
