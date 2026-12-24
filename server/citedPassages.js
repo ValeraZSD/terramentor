@@ -35,7 +35,7 @@ const CELLS_LEAST = 4;
 /** Cells shown each way of the one that was quoted, in a table too long to show whole. */
 const CELLS_AROUND = 3;
 
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+export const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
 /** What a source's text holds that a quote of it leaves out: reference numbers, page marks, a transcript's times. */
 const NOISE = /\[(?:\d{1,3}|note \d{1,3}|[a-z])\]|(?:^|\n)\[(?:\d+:)?\d{1,2}:\d{2}\]|(?:^|\n)-- \d+ of \d+ --(?=\n|$)|(?:^|\n)\[Page \d+\](?=\n|$)/g;
 

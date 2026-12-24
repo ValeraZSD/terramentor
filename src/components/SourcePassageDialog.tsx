@@ -19,6 +19,12 @@ function clock(seconds: number): string {
     return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+/** Where the part an answer was given ends: a sentence kept whole is measured as it stands now, a longer part by its length. */
+function partTo(doc: OpenedDocument, citation: Citation | null): number {
+    const long = (citation?.to ?? 0) - (citation?.from ?? 0);
+    return doc.beginsTo != null && citation?.begins?.length === long ? doc.beginsTo : doc.start + Math.max(1, long);
+}
+
 const Runs = ({ runs }: { runs: PassageRun[] }) => (
     <>{runs.map((r, i) => (r.marked
         ? <mark key={i} data-passage="" className="rounded-sm bg-marked text-strong">{r.text}</mark>
@@ -208,7 +214,7 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
                             {scrolls && head}
                             {scrolls && <p className="mb-3 text-sm font-medium text-secondary">{t("What it says now:")}</p>}
                             <PassageBody passage={doc}
-                                partTo={doc.status === 'part' ? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0)) : null} />
+                                partTo={doc.status === 'part' ? partTo(doc, citation) : null} />
                         </>
                     )}
                     </div>
