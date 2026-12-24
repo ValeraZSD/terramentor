@@ -863,11 +863,11 @@ export default function MasteryGateModal({
 
     // Enter in a one-line answer goes on to the next question, its box ready
     // to type in, and on the last one submits the check, as the footer's
-    // buttons do. The result then takes the focus the answer box held, so a
+    // main button does; not where that one keeps the check for later. The result then takes the focus the answer box held, so a
     // screen reader says whether it passed.
     const answerOnEnter = () => {
         if (currentQ < questions.length - 1) { setTypeOn(true); setCurrentQ(currentQ + 1); }
-        else if (allAnswered && canHandIn && !locked && !submitting) void handleSubmit();
+        else if (allAnswered && canHandIn && !nowOrLater && !locked && !submitting) void handleSubmit();
     };
     // Moved on by Enter to a question with nothing to type in (a choice): its
     // first option takes the focus the answer box held, as in a drill.
@@ -1378,10 +1378,12 @@ export default function MasteryGateModal({
                                     {t("Mark done without the check")}
                                 </Button>
                             )}
-                            {/* Three buttons do not fit a phone's row: two rows, each edge to edge. */}
+                            {/* The main button is the one that leaves no answer out, here and where the
+                                check cannot be handed in at all. Three buttons do not fit a phone's row:
+                                two rows, each edge to edge. */}
                             {nowOrLater && (
-                                <Button wrap className="max-sm:w-full" onClick={onClose} disabled={submitting}>
-                                    {t("Save for later")}
+                                <Button wrap className="max-sm:w-full" onClick={handleSubmit} busy={submitting}>
+                                    {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                 </Button>
                             )}
                             <div className={`ms-auto flex gap-2 ${nowOrLater ? 'max-sm:w-full' : ''}`}>
@@ -1392,12 +1394,12 @@ export default function MasteryGateModal({
                                     <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
-                                ) : nothingLeft || locked || (canWait && !canHandIn) ? (
-                                    <Button variant="primary" wrap onClick={onClose}>
+                                ) : nothingLeft || locked || canWait ? (
+                                    <Button variant="primary" wrap className={nowOrLater ? 'max-sm:flex-1' : ''} onClick={onClose} disabled={submitting && !locked}>
                                         {nothingLeft || locked ? t("Close") : t("Save for later")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" wrap className={nowOrLater ? 'max-sm:flex-1' : ''} onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
+                                    <Button variant="primary" wrap onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}
