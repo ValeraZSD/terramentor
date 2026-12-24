@@ -197,7 +197,8 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
                 }
                 card.media[side] = kept;
             }
-            if (card.covers && card.media.front.length) card.media = coverMedia(card.media.front[0]);
+            if (card.covers && card.media.front.length) card.media = coverMedia({ ...card.media.front[0], credit: card.credit });
+            delete card.credit;
         }
 
         // A side may be a picture with no words, never EMPTY: a media-only side

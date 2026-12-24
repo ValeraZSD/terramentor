@@ -173,7 +173,7 @@ const native = await parseApkg(pkg('native'));
     ok('a turned box stays a turned box', turned && Math.abs(turned.angle - 20) < 0.11, turned);
 
     const flower = native.cards.filter(c => c.media.front[0].name === 'tm_flower.png');
-    ok('the header is the heading', flower.every(c => c.front === 'Parts of a **flower**'), flower[0]);
+    ok('the header is the heading, in plain text', flower.every(c => c.front === 'Parts of a flower'), flower[0]);
     ok('the back extra is the note, line breaks kept', flower.every(c => c.extra === 'The anther carries the pollen.\nSecond line.'), flower[0]);
     ok('a card comes without a name: the answer is the uncovered part', native.cards.every(c => c.back === ''));
     ok('no coordinate and no private comment is on any card', native.cards.every(c => !/image-occlusion|left=|Private comment/.test(`${c.front}${c.back}${c.extra}`)));
@@ -359,6 +359,8 @@ section('other forms of the same notes');
     ok('a polygon of 300 points keeps its whole outline', at(round).points.length <= 100 && Math.abs(at(round).at[2] - 0.8) < 0.002 && Math.abs(at(round).at[1] - 0.2) < 0.002, at(round).at);
     const words = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}`, { fields: f => { f[2] = 'See <img src="tm_circuit.png">[sound:a.mp3]'; f[3] = '<script>alert(1)</script>Read <a href="https://example.org/x">this</a>'; return f; } }));
     ok('markup in the words is cleaned like any other card’s', words.cards[0].front === 'See' && words.cards[0].extra === 'Read [this](https://example.org/x)', words.cards[0]);
+    const marked = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}`, { fields: f => { f[2] = 'The <b>left</b> <a href="https://example.org/x">heart</a>'; f[3] = 'See the <b>valve</b>'; return f; } }));
+    same('a heading is plain text, a note keeps its emphasis', [marked.cards[0].front, marked.cards[0].extra], ['The left heart', 'See the **valve**']);
     ok('another picture or clip beside the words is said to be left out', words.warnings.some(w => /2 other pictures or clips/.test(w)), words.warnings);
 
     // A photo stored on its side: the browser stands it up, so covers are placed on the upright one.
@@ -474,7 +476,7 @@ const openExport = async (buffer) => {
     const models = JSON.parse(c.prepare('SELECT models FROM col').get().models);
     const notes = c.prepare('SELECT * FROM notes').all();
     const model = models[notes[0].mid];
-    same('the note type Anki opens in its mask editor', [model.type, model.originalStockKind, model.flds.map(f => f.tag), model.tmpls.length], [1, 6, [0, 1, 2, 3, 4], 1]);
+    same('the note type Anki opens in its mask editor', [model.type, model.originalStockKind, model.flds.map(f => f.tag), model.tmpls.length], [1, 6, [0, 1, 2, 3, 4, 5], 1]);
     ok('its template asks Anki to draw', /\{\{cloze:Occlusion\}\}/.test(model.tmpls[0].qfmt) && /id="image-occlusion-canvas"/.test(model.tmpls[0].qfmt) && /anki\.imageOcclusion\.setup\(\)/.test(model.tmpls[0].qfmt));
     ok('the picture is named in double quotes and is in the package', notes.every(n => { const m = /^<img src="([^"]+)">$/.exec(n.flds.split('\x1f')[1]); return m && Object.values(media).includes(m[1]); }));
     ok('a card row for every number, its place one below', notes.every(n => {
@@ -546,7 +548,32 @@ const openExport = async (buffer) => {
         [4, 'The {{c8::heart}}', 'Mitral valve', 'Two\nlines'],
     ]);
     ok('a turned box is the same box', Math.abs(back.cards[0].covers.shapes[0].angle - 33.3) < 0.11 && near(drawn(back.cards[0].covers.shapes[0], 1200, 500), drawn(shapes[0], 1200, 500), 1.2), back.cards[0].covers.shapes[0]);
+    same('a picture of the learner’s own names nobody', [note.flds.split('\x1f')[5], back.cards[0].media.front[0].credit], ['', undefined]);
     ok('and its names are said nowhere else', !back.warnings.some(w => /comment/i.test(w)), back.warnings);
+
+    // A picture found on the web leaves with its credit, and comes back with it.
+    const credit = { author: 'Ann "A" {{c7::Lee}} & Sons', licence: 'CC BY-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0', sourceUrl: 'https://commons.wikimedia.org/w/index.php?title=File:My_heart.png&oldid=7' };
+    const media = db.prepare('SELECT media FROM flashcards WHERE id = ?').pluck().get(made.cards[0].id);
+    const credited = (value) => db.prepare('UPDATE flashcards SET media = ? WHERE cover_set = ? AND deleted_at IS NULL').run(JSON.stringify({ front: [{ ...JSON.parse(media).front[0], ...value }], back: [] }), made.set);
+    credited({ credit });
+    const named = await out(project);
+    if (process.env.KEEP_CREDIT) writeFileSync(process.env.KEEP_CREDIT, named.buffer);
+    const { c: n } = await openExport(named.buffer);
+    const told = n.prepare('SELECT flds FROM notes').pluck().get();
+    const asked = Object.values(JSON.parse(n.prepare('SELECT models FROM col').pluck().get())).find(m => m.originalStockKind === 6).tmpls[0];
+    n.close();
+    ok('the credit names the author, the licence and the page', /Ann "A" &#123;/.test(told.split('\x1f')[5]) && told.includes('>CC BY-SA 4.0</a>') && told.includes('href="https://commons.wikimedia.org/w/index.php?title=File:My_heart.png&amp;oldid=7"'), told.split('\x1f')[5]);
+    ok('shown with the answer, never with the question', asked.afmt.includes('{{Picture credit}}') && !asked.qfmt.includes('Picture credit'));
+    ok('and no word of it makes a card', !/\{\{c7::/.test(told));
+    const known = await parseApkg(named.buffer);
+    same('every card comes back with it, and its note without it', known.cards.map(x => [x.media.front[0].credit, x.extra]), ['Two\nlines', 'Only this one', 'Two\nlines'].map(e => [credit, e]));
+    // Somebody else's file may say anything there.
+    const zip = await JSZip.loadAsync(named.buffer);
+    const bad = new Database(await zip.file('collection.anki2').async('nodebuffer'));
+    setFields(bad, f => { f[5] = '<a class="source" href="javascript:alert(1)">x</a><span class="author"></span>'; return f; });
+    zip.file('collection.anki2', bad.serialize());
+    bad.close();
+    same('a link that is no web page is no credit', (await parseApkg(await zip.generateAsync({ type: 'nodebuffer' }))).cards.map(x => x.media.front[0].credit), [undefined, undefined, undefined]);
 
     // A card deleted on its own: Anki would make it anew from its cover.
     db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?').run(new Date().toISOString(), made.cards[0].id);
@@ -562,6 +589,7 @@ const openExport = async (buffer) => {
     same('a copied topic leaves as a second note', [twice.stats.notes, twice.stats.cards, twice.stats.skipped], [2, 4, 0]);
     const { c: t } = await openExport(twice.buffer);
     same('with an id of its own', t.prepare('SELECT COUNT(DISTINCT guid) FROM notes').pluck().get(), 2);
+    same('two topics are two decks, not three with the course around them', twice.stats.decks, 2);
     same('and no card row twice', t.prepare('SELECT COUNT(*) FROM (SELECT DISTINCT nid, ord FROM cards)').pluck().get(), 4);
     t.close();
     same('all of them come back', (await parseApkg(twice.buffer)).cards.map(x => x.covers.ask).sort(), [2, 2, 4, 4]);

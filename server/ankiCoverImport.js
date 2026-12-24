@@ -13,7 +13,7 @@ import {
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { MAX_COVER_NUMBER } from './pictureCovers.js';
+import { MAX_COVER_NUMBER, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -25,8 +25,8 @@ const MAX_MASKS_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_MASKS_TOTAL_POINTS = 2_000_000;
 
 /**
- * Finish the covered cards of `cards`, in place: each gets `covers` and
- * `cover_set`, or leaves the list with a row in `skipped`.
+ * Finish the covered cards of `cards`, in place: each gets `covers`, `cover_set`
+ * and the picture's credit, or leaves the list with a row in `skipped`.
  *
  *   files  name -> what `extractMedia` stored
  *   read   `(name, cap) => bytes`, from `mediaReader`
@@ -75,6 +75,8 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
             seen.add(n);
             card.covers = { ask: n, hide: row.hide, w: picture.width ?? null, h: picture.height ?? null, shapes: drawingFor(drawing.list, n) };
             card.cover_set = set;
+            const credit = pictureCredit(row.credit);
+            if (credit) card.credit = credit;
         }
         if (!seen.size) continue;
         left.pictures++;

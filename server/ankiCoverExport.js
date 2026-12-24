@@ -9,14 +9,15 @@
 // the cover of a card that was deleted here stays here.
 
 import { coverEntries, partWords, quietBraces } from './ankiCovers.js';
-import { nameOfCover, parseCovers } from './pictureCovers.js';
+import { nameOfCover, parseCovers, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 
 /** The same note type on every export, so Anki does not collect one per file. */
 export const COVER_MODEL_ID = 1766188800006;
 /** Anki's own number for a note type of covered pictures: its mask editor asks for it. */
 const PICTURE_COVER_KIND = 6;
-const FIELDS = ['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments'];
+/** Anki's own five in its order, then the credit of a picture found on the web. */
+const FIELDS = ['Occlusion', 'Image', 'Header', 'Back Extra', 'Comments', 'Picture credit'];
 
 const QUESTION = `{{#Header}}<div class="heading">{{Header}}</div>{{/Header}}
 <div style="display: none">{{cloze:Occlusion}}</div>
@@ -34,11 +35,13 @@ const QUESTION = `{{#Header}}<div class="heading">{{Header}}</div>{{/Header}}
 const ANSWER = `${QUESTION}
 {{#Comments}}<div class="part">{{cloze-only:Comments}}</div>{{/Comments}}
 {{#Back Extra}}<div class="extra">{{Back Extra}}</div>{{/Back Extra}}
+{{#Picture credit}}<div class="credit">{{Picture credit}}</div>{{/Picture credit}}
 <div><button id="toggle">Show the whole picture</button></div>`;
 
 const CSS = `
 .heading { margin-bottom: 0.5em; }
 .part { font-weight: 600; margin-top: 0.75em; }
+.credit { font-size: 0.7em; opacity: 0.75; margin-top: 0.75em; }
 #image-occlusion-canvas {
   --inactive-shape-color: #cbd5e1;
   --active-shape-color: #f59e0b;
@@ -67,6 +70,18 @@ export function coveredCard(card) {
     try { media = typeof card.media === 'string' ? JSON.parse(card.media) : card.media; } catch { /* no picture, below */ }
     const picture = media?.front?.find?.(m => m?.kind === 'image' && m.hash);
     return picture ? { covers, picture: { ...picture, name: picture.name || 'picture.png' } } : null;
+}
+
+/** Who made the picture, under which licence and where it is, as the credit field holds it. Read back by `readCredit` (ankiCoverNotes.js). */
+function creditWords(picture, words) {
+    const credit = pictureCredit(picture.credit);
+    if (!credit) return '';
+    const link = (part, text, url) => (url ? `<a class="${part}" href="${words(url).replace(/"/g, '&quot;')}">${words(text)}</a>` : `<span class="${part}">${words(text)}</span>`);
+    return [
+        credit.author && link('author', credit.author),
+        credit.licence && link('licence', credit.licence, credit.licenceUrl),
+        credit.sourceUrl && link('source', new URL(credit.sourceUrl).hostname, credit.sourceUrl),
+    ].filter(Boolean).join(', ');
 }
 
 /**
@@ -116,6 +131,7 @@ export function coverNotes(cards, { html, nameFor }) {
                 partWords(own.map(({ card, n, shapes }) => ({
                     n, name: words(card.back || nameOfCover(shapes, n)), note: shared ? '' : words(card.extra),
                 }))),
+                creditWords(group.picture, words),
             ],
         });
     }

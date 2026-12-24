@@ -687,7 +687,8 @@ export async function buildProjectApkg(deps, projectId) {
             // A covered picture is one note with a card per cover.
             cards: written,
             skipped: cards.length - written,
-            decks: deckIds.size,
+            // The ones that hold cards: a course around two topics is no third deck to look for.
+            decks: new Set(cards.map(c => paths.get(c.node_id) || project.name)).size,
             mediaFiles: seen.size,
             missingMedia: missing,
         },

@@ -368,7 +368,7 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
                 picture = pictures.length;
                 pictures.push({
                     form: covered.form, image: covered.image, guid: note.guid ?? null, noteId: Number(note.id), batch: covered.batch ?? null,
-                    entries: covered.entries ?? null, hide: covered.hide ?? covered.entries.hide, masks: [], comments: 0, otherMedia: 0,
+                    entries: covered.entries ?? null, hide: covered.hide ?? covered.entries.hide, masks: [], comments: 0, otherMedia: 0, credit: covered.credit ?? null,
                 });
                 if (key) batches.set(key, picture);
             }

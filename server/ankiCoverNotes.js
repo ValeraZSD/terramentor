@@ -12,13 +12,26 @@
 
 import { holdsCovers, readCoverEntries, readPartWords } from './ankiCovers.js';
 
-const OCCLUSION = 0, IMAGE = 1, HEADER = 2, BACK_EXTRA = 3, COMMENTS = 4;
+const OCCLUSION = 0, IMAGE = 1, HEADER = 2, BACK_EXTRA = 3, COMMENTS = 4, CREDIT = 5;
 const BATCH = /^([0-9a-f]{32})-(ao|oa|aa)-(\d{1,4})$/i;
 const MASK_FILE = /-([QAO])\.svg$/i;
 /** A template Anki draws covers with, the beta's included. */
 const DRAWS_COVERS = /anki\.(?:imageOcclusion|setupImageCloze)|id=["']?image-occlusion-canvas/;
 /** Our own export shows each card its line of the comments field (ankiExport.js). */
 const SHOWS_PART_WORDS = /\{\{cloze-only:/;
+
+/** Emphasis and links: their words stay, no mark is made of them. A heading and a part's name are plain text here. */
+const INLINE_TAGS = /<\/?(?:b|strong|a)\b[^>]*>/gi;
+
+/** The credit our own export wrote beside a picture, unchecked: `pictureCredit` (pictureCovers.js) reads it. */
+function readCredit(raw, clean) {
+    const parts = {};
+    for (const [, , tag, part, inner] of String(raw ?? '').slice(0, 5000).matchAll(/<(a|span)\b([^>]*\bclass="(author|licence|source)"[^>]*)>([^<]*)<\/\1>/gi)) {
+        parts[part.toLowerCase()] = { text: clean(inner).text, url: clean(/\bhref="([^"]*)"/i.exec(tag)?.[1] ?? '').text || null };
+    }
+    const { author, licence, source } = parts;
+    return { author: author?.text, licence: licence?.text, licenceUrl: licence?.url, sourceUrl: source?.url };
+}
 
 const joined = (texts) => texts.filter(Boolean).join('\n');
 
@@ -27,10 +40,11 @@ const joined = (texts) => texts.filter(Boolean).join('\n');
  * no such note. `values` are the note's fields after `stripAnkiHtml`.
  */
 export function readCoverNote({ raw, values, model, templates, clean }) {
-    return enhancedNote(values) ?? nativeNote(raw, values, model, templates, clean);
+    const plain = (i) => clean(String(raw[i] ?? '').replace(INLINE_TAGS, '')).text;
+    return enhancedNote(values, plain) ?? nativeNote(raw, values, model, templates, clean, plain);
 }
 
-function nativeNote(raw, values, model, templates, clean) {
+function nativeNote(raw, values, model, templates, clean, plain) {
     const tags = model?.tags ?? [];
     const field = (tag) => { const i = tags.indexOf(tag); return i >= 0 ? i : tag; };
     let at = field(OCCLUSION);
@@ -49,7 +63,7 @@ function nativeNote(raw, values, model, templates, clean) {
     const words = new Map();
     if (own) {
         for (const [n, { name, note }] of readPartWords(raw[comments])) {
-            words.set(n, { name: clean(name).text.replace(/\s*\n\s*/g, ' '), note: clean(note).text });
+            words.set(n, { name: clean(name.replace(INLINE_TAGS, '')).text.replace(/\s*\n\s*/g, ' '), note: clean(note).text });
         }
     }
     const beside = [heading, extra].filter(i => i !== at && i !== image).map(i => values[i]);
@@ -57,13 +71,14 @@ function nativeNote(raw, values, model, templates, clean) {
         form: 'anki',
         image: values[image]?.images[0] ?? null,
         entries: readCoverEntries(raw[at]),
-        heading: text(heading), note: text(extra), words,
+        heading: text(heading) && plain(heading), note: text(extra), words,
+        credit: own ? readCredit(raw[field(CREDIT)], clean) : null,
         comments: !own && !!values[comments]?.text,
         otherMedia: beside.reduce((n, v) => n + (v ? v.images.length + v.sounds.length : 0), 0) + Math.max(0, (values[image]?.images.length ?? 0) - 1),
     };
 }
 
-function enhancedNote(values) {
+function enhancedNote(values, plain) {
     const idAt = values.findIndex(v => BATCH.test(v.text));
     if (idAt < 0) return null;
     const maskOf = (v) => v.images.map(r => ({ file: r.file, side: MASK_FILE.exec(r.file)?.[1].toUpperCase() })).find(m => m.side);
@@ -85,7 +100,7 @@ function enhancedNote(values) {
         number: Number(n),
         hide: mode.toLowerCase() === 'oa' ? 'one' : 'all',
         question: name('Q'), original: name('O'),
-        heading: joined(words.filter(({ i }) => i < split).map(({ v }) => v.text)),
+        heading: joined(words.filter(({ i }) => i < split).map(({ i }) => plain(i))),
         note: joined(words.filter(({ i }) => i > split).map(({ v }) => v.text)),
         otherMedia: words.reduce((sum, { v }) => sum + v.images.length + v.sounds.length, 0),
     };
