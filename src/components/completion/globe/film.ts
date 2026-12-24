@@ -127,8 +127,9 @@ export function captionAt({ from, to, cutIn, cutOut }: Caption, t: number): { sh
 /** The count, and the line that explains the picture while the walk has only begun. */
 export const countShown = ({ start, end, linger }: Plan, t: number) =>
     ease(start - 0.1, start + 0.15, t) * (1 - ease(end + linger - 0.11, end + linger - 0.01, t));
-export function hintShown({ start, others, brief, steps }: Plan, t: number): number {
+export function hintShown({ start, end, others, brief, steps }: Plan, t: number): number {
     if (brief || steps.length < 2) return 0;
-    const until = start + (others ? 3.9 : 2.9);
+    // Six seconds to read it in, or until the last topics have lit.
+    const until = Math.max(start + (others ? 3.9 : 2.9), Math.min(start + 6, end + 0.6));
     return ease(start - 0.05, start + 0.2, t) * (1 - ease(until, until + 0.3, t));
 }
