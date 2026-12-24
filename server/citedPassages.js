@@ -355,16 +355,37 @@ function grown(text, span) {
     return end - start <= SPAN_MAX ? { start, end } : span;
 }
 
+/** Does a sentence say a quote word for word that `findQuote` does not look for: one too short ("10 minutes"), or one that ends in a sign ("C++")? */
+function says(sentence, quote) {
+    if (findQuote(sentence, quote, null, { whole: true })) return true;
+    // The same words however they are set: a link, bold, curly quotes, 1,000 for 1000, \u00D7 for x.
+    const flat = (s) => s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*/g, '').normalize('NFKC')
+        .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u00D7/g, 'x').replace(/(?<=\d)[, ](?=\d{3}(?!\d))/g, '')
+        .replace(/\s+/g, ' ').trim().toLowerCase();
+    const there = flat(sentence), wanted = flat(quote);
+    for (let i = wanted ? there.indexOf(wanted) : -1; i !== -1; i = there.indexOf(wanted, i + 1)) {
+        const cut = /[\p{L}\p{N}]{2}$|\d[.,]\d$|([+\-*/=<>])\1$/u;
+        const end = i + wanted.length;
+        // Not inside a word, a number ("2" in "2.5") or a sign ("C+" in "C++").
+        if (!cut.test(there.slice(Math.max(0, i - 2), i + 1)) && !/^(?:[\p{L}\p{N}]{2}|\d[.,]\d|([+\-*/=<>])\1)/u.test(there.slice(end - 1, end + 2))) return true;
+    }
+    return false;
+}
+
 /**
  * The words of `text` a marker's quote was copied from, as the whole sentence
- * they stand in, or null: also for a marker that quoted nothing.
+ * they stand in, or null: also for a marker that quoted nothing. `close`: the
+ * sentence has most of the quote's words but not the quote, so it may say
+ * something else ("mild" for "severe") and is shown to be checked, never as proof.
  *
  * @param {string} text the source as it was handed over
  * @param {{quote?: string}} cited
- * @returns {{start: number, end: number}|null}
+ * @returns {{start: number, end: number, close?: boolean}|null}
  */
 export function locateSupport(text, { quote = '' } = {}) {
     const source = String(text ?? '');
-    const place = quote ? findQuote(source, quote) ?? matchSentence(source, quote) : null;
-    return place && place.end - place.start <= SUPPORT_MAX ? wholeSentence(source, place) : null;
+    const exact = quote ? findQuote(source, quote) : null;
+    const place = exact ?? (quote ? matchSentence(source, quote) : null);
+    if (!place || place.end - place.start > SUPPORT_MAX) return null;
+    return { ...wholeSentence(source, place), ...(exact || says(source.slice(place.start, place.end), quote) ? {} : { close: true }) };
 }

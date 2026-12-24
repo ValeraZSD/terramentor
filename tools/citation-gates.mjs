@@ -246,6 +246,12 @@ check('with no sources, text in double brackets stays', liftQuotes('See [[1 "one
     check('...and one that quoted nothing takes nobody else\'s', JSON.stringify(q) === '["","tank two holds 90 litres"]', JSON.stringify(q));
 }
 {
+    const one = 'Tank one holds water at the set level of the main tank. [[src:1 "tank one holds 40 litres"]]', two = ' Tank two holds water at the set level of the main tank. [[src:1 "tank two holds 90 litres"]]';
+    const d = liftQuotes(one + two, SOURCES);
+    const left = d.text.slice(d.text.indexOf(' Tank two'));
+    check('...and when the first was cut since, the second does not take its words', returnQuotes(resolveCitations(left, SOURCES).marks, d.quotes)[0]?.quote === '', JSON.stringify(left));
+}
+{
     const kept = ['Data:\n\n    m = [[1 "alpha beta"]]\n\nEnd.', '> ```\n> m = [[1 "alpha beta"]]\n> ```\n\nEnd.'];
     check('double brackets in indented and quoted code are data', kept.every(t => resolveCitations(t, SOURCES).text === t && stripCitationMarkers(t) === t), JSON.stringify(kept.map(t => [resolveCitations(t, SOURCES).text, stripCitationMarkers(t)])));
     const open = '> ```\n> code\n\nThe dose is five.[[1 "alpha beta"]]', inner = '```\ncode\n> ```\nm = [[1 "alpha beta"]]\n```\nThe dose is five.[[1 "alpha beta"]]';
