@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Loader2, Plus, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { cx, FOCUS_RING } from '../ui/vocabulary';
 import { hasPhysicalKeyboard } from '../../utils/platform';
@@ -32,19 +32,22 @@ type Press =
  * middle of what is on screen, the arrow keys move the focused cover, with
  * Shift they resize it, Delete takes it off.
  *
- * A label the app found is outlined: a press on it covers it.
+ * A label the app found is outlined: a press on it covers it. For the keyboard
+ * the outlines are one Tab stop: the arrow keys go from one to the next, Enter covers it.
  *
  * A cover shows the number its row carries: its place in the list, not the
  * number its card keeps for good. Never the name: a name printed on a cover
  * read as a label still to be covered. The chosen one is see-through, to read the label it lies on.
  */
-export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo, onChoose, onLabel, onAdd, onStart, onShape, onShaped, onRemove, onUndo, onName, className }: {
+export default function CoverStage({ src, w, h, shapes, labels, looking, chosen, canUndo, onChoose, onLabel, onAdd, onStart, onShape, onShaped, onRemove, onUndo, onName, className }: {
     src: string;
     w: number;
     h: number;
     shapes: Cover[];
     /** The labels found on the picture that no cover lies on yet. */
     labels: FoundLabel[];
+    /** They are being looked for, and nothing else on the screen says so. */
+    looking: boolean;
     /** The chosen cover's place in `shapes`. */
     chosen: number | null;
     canUndo: boolean;
@@ -229,6 +232,23 @@ export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo,
         focusNew.current = null;
     }, [shapes]);
 
+    /** The outlined label the arrow keys are on, while the outlines have the focus. */
+    const [on, setOn] = useState(0);
+    const [among, setAmong] = useState(false);
+    const onLabelNow = Math.min(on, labels.length - 1);
+    const labelKeys = (e: KeyboardEvent) => {
+        const to = { ArrowRight: onLabelNow + 1, ArrowDown: onLabelNow + 1, ArrowLeft: onLabelNow - 1, ArrowUp: onLabelNow - 1, Home: 0, End: labels.length - 1 }[e.key];
+        if (to != null) { e.preventDefault(); setOn(Math.min(labels.length - 1, Math.max(0, to))); }
+        else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            // A key held down covers one label, not all of them.
+            if (e.repeat) return;
+            // The outlines go with the last label: the cover it became takes the focus.
+            if (labels.length === 1) focusNew.current = shapes.length;
+            onLabel(labels[onLabelNow], false);
+        }
+    };
+
     const keys = (i: number) => (e: KeyboardEvent) => {
         const c = shapes[i];
         const dx = e.key === 'ArrowLeft' ? -STEP : e.key === 'ArrowRight' ? STEP : 0;
@@ -267,10 +287,27 @@ export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo,
                         style={{ width: fw, height: fh, left: (room.w - fw) / 2, top: (room.h - fh) / 2, transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})` }}
                     >
                         <img src={src} alt="" draggable={false} className="pointer-events-none block h-full w-full" />
-                        {labels.map(({ at: [x0, y0, x1, y1] }, i) => (
-                            <span key={i} aria-hidden="true" data-label-found className="absolute cursor-pointer rounded-sm can-hover:hover:bg-accent/25"
-                                style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), outline: `calc(1.5px / ${view.s}) dashed rgb(var(--accent-rgb))`, outlineOffset: `calc(2px / ${view.s})` }} />
-                        ))}
+                        {labels.length > 0 && (
+                            <div
+                                role="listbox"
+                                tabIndex={0}
+                                data-labels-found
+                                aria-label={t("Labels found on the picture")}
+                                aria-describedby="label-keys"
+                                aria-activedescendant={`label-found-${onLabelNow}`}
+                                onFocus={() => { setAmong(true); onChoose(null); }}
+                                onBlur={() => setAmong(false)}
+                                onKeyDown={labelKeys}
+                                // Focused with a key only: a press goes through to the picture.
+                                className="pointer-events-none absolute inset-0 outline-none"
+                            >
+                                {labels.map(({ name, at: [x0, y0, x1, y1] }, i) => (
+                                    <span key={i} id={`label-found-${i}`} role="option" aria-selected={i === onLabelNow} aria-label={name || t("Label {{number}}", { number: i + 1 })} data-label-found
+                                        className={cx('pointer-events-auto absolute cursor-pointer rounded-sm can-hover:hover:bg-accent/25', among && i === onLabelNow && 'bg-accent/25')}
+                                        style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), outline: `calc(${among && i === onLabelNow ? '3px' : '1.5px'} / ${view.s}) ${among && i === onLabelNow ? 'solid' : 'dashed'} rgb(var(--accent-rgb))`, outlineOffset: `calc(2px / ${view.s})` }} />
+                                ))}
+                            </div>
+                        )}
                         <svg aria-hidden="true" viewBox={`0 0 1000 ${1000 * h / w}`} preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full forced-color-adjust-none">
                             {shapes.map((s, i) => (
                                 <CoverShape key={i} shape={s} w={1000} h={1000 * h / w} vectorEffect="non-scaling-stroke"
@@ -327,11 +364,18 @@ export default function CoverStage({ src, w, h, shapes, labels, chosen, canUndo,
                 )}
             </div>
             <p id="cover-keys" className="sr-only">{t("Arrow keys move the cover. Shift and an arrow key resize it. Delete removes it. Enter goes to its name.")}</p>
+            {labels.length > 0 && <p id="label-keys" className="sr-only">{t("Arrow keys go from label to label. Enter covers one.")}</p>}
             <div className="flex shrink-0 items-center gap-2 border-t border-line px-4 py-2 [@media(max-height:30rem)]:py-1">
                 <Button size="sm" onClick={addInView} icon={<Plus className="h-4 w-4" />}>{t("Add a box")}</Button>
                 <IconButton size="sm" onClick={onUndo} disabled={!canUndo} label={t("Undo")} icon={<Undo2 className="h-4 w-4" />} />
-                <span className="min-w-0 flex-1 text-center text-xs text-muted">
-                    {view.s > 1 && <span className="hidden touch:inline">{t("Two fingers move the picture")}</span>}
+                <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5 text-center text-xs text-muted">
+                    {looking && (
+                        <span role="status" className="flex items-center gap-1.5">
+                            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+                            <span className="max-sm:sr-only">{t("Looking for labels…")}</span>
+                        </span>
+                    )}
+                    {!looking && view.s > 1 && <span className="hidden touch:inline">{t("Two fingers move the picture")}</span>}
                 </span>
                 <IconButton size="sm" onClick={() => zoomAbout(view.s / 1.5, 0, 0)} disabled={view.s <= 1} label={t("Zoom out")} icon={<ZoomOut className="h-4 w-4" />} />
                 <IconButton size="sm" onClick={() => zoomAbout(view.s * 1.5, 0, 0)} disabled={view.s >= ZOOM_MAX} label={t("Zoom in")} icon={<ZoomIn className="h-4 w-4" />} />

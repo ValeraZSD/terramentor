@@ -122,12 +122,12 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     }, [picture]);
 
     // The labels of a picture that has cards, to press for one more. The learner chose its parts, so none is
-    // offered with a button, and nothing says that they are looked for.
+    // offered with a button.
     const savedPicture = set?.picture.hash;
     useEffect(() => {
         if (!savedPicture) return;
         const gone = new AbortController();
-        api.savedLabels(savedPicture, gone.signal).then(all => { setDeclined(new Set(all)); setLabels(all); }, () => { /* covered by hand */ });
+        api.savedLabels(savedPicture, gone.signal).then(all => { setDeclined(new Set(all)); setLabels(all); }, () => { if (!gone.signal.aborted) setLabels([]); });
         return () => gone.abort();
     }, [savedPicture]);
 
@@ -472,6 +472,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                                         {...shown}
                                         shapes={shapes}
                                         labels={bare}
+                                        looking={!!set && labels === null}
                                         chosen={chosen}
                                         canUndo={past.length > 0}
                                         onChoose={setChosen}

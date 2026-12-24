@@ -715,8 +715,9 @@ section('the editor and the keyboard');
     });
     const drawn = { cardId: 1, nodeId: 1, picture: { hash: 'x', w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 2, shapes: [box(1, 0.1, 'Aorta'), box(2, 0.5, 'Septum')], cards: [{ id: 1, n: 1 }, { id: 2, n: 2 }] };
     const saves = [];
+    let found;
     globalThis.__api = {
-        getCoverSet: async () => drawn, getFlashcards: async () => [],
+        getCoverSet: async () => drawn, savedLabels: () => new Promise(r => { found = r; }), getFlashcards: async () => [],
         updateCoverSet: async (_id, data) => { saves.push(data); return { ...drawn, ...data }; },
     };
     require(outfile);
@@ -735,6 +736,22 @@ section('the editor and the keyboard');
         return at;
     };
     const cover = i => doc.querySelector(`[data-cover-at="${i}"]`);
+    const looking = () => !!doc.querySelector('[role="dialog"] [role="status"] .animate-spin');
+    const wasLooking = looking();
+    await act(async () => { found([{ at: [0.1, 0.5, 0.2, 0.55], name: 'Left ventricle', sure: true }, { at: [0.5, 0.5, 0.6, 0.55], name: 'Right ventricle', sure: true }]); });
+    const outlines = () => doc.querySelector('[role="listbox"]');
+    same('saved cards say that labels are looked for, until they are outlined', [wasLooking, looking(), outlines()?.children.length], [true, false, 2]);
+    await press(outlines(), { key: 'ArrowRight' });
+    const named = doc.getElementById(outlines().getAttribute('aria-activedescendant'))?.getAttribute('aria-label');
+    await press(outlines(), { key: 'Enter' });
+    same('the arrow keys go along the outlines and Enter covers the one they are on', [named, doc.querySelector('[data-cover-part="3"] textarea')?.value, outlines()?.children.length, doc.activeElement === outlines()], ['Right ventricle', 'Right ventricle', 1, true]);
+    await press(outlines(), { key: 'Enter', repeat: true });
+    const stillOne = outlines()?.children.length;
+    await press(outlines(), { key: 'Enter' });
+    same('…once for a key held down, and the last one\'s cover takes the focus', [stillOne, outlines(), doc.activeElement?.dataset.coverAt], [1, null, '3']);
+    await press(cover(3), { key: 'Delete' });
+    await press(cover(2), { key: 'Delete' });
+    await settle();
     const field = n => doc.querySelector(`[data-cover-part="${n}"] textarea`);
     const into = await press(cover(1), { key: 'l' });
     ok('a letter typed on a cover lands in its name, in place of the old one', into?.field === field(2) && into.typed && field(2).selectionStart === 0 && field(2).selectionEnd === 'Septum'.length, into?.field?.outerHTML?.slice(0, 120));
