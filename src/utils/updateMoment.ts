@@ -64,8 +64,8 @@ const looking = () => new Promise<void>((r) => {
     document.addEventListener('visibilitychange', seen);
     seen();
 });
-const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
+export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
     Promise.race([work.catch(() => null), pause(ms).then(() => null)]);
 
 let loading: Promise<UpdateFilm | null> | null = null;
@@ -97,13 +97,18 @@ let running = false;
 let gaveUp = false;
 const waiting = new Set<() => void>();
 
-/** Run `then` once no update is being installed in this page: at once, usually. */
+/** Run `then` once no update is being installed in this page, and it is not
+ *  behind the water of a reload (utils/reloadWater.ts): at once, usually. */
 export function afterUpdateMoment(then: () => void): void {
-    if (running || window.terramentorMoment?.active) waiting.add(then);
+    if (running || window.terramentorMoment?.active || window.terramentorReload?.active) waiting.add(then);
     else then();
 }
 function over(): void {
     running = false;
+    runWaiting();
+}
+/** What came in meanwhile, now. */
+export function runWaiting(): void {
     const all = [...waiting];
     waiting.clear();
     all.forEach((then) => then());
@@ -111,7 +116,8 @@ function over(): void {
 
 type Answer = 'away' | 'locked' | { version: string };
 
-async function ask(path: string): Promise<Response | null> {
+/** An answer, or null when there is no server to give one. */
+export async function ask(path: string): Promise<Response | null> {
     try {
         const res = await fetch(path, { cache: 'no-store', credentials: 'include', signal: AbortSignal.timeout(ANSWER_MS) });
         // A 5xx is a proxy in front answering for a server that is not there.
@@ -189,7 +195,7 @@ function stuckLine(): string {
 }
 
 /** Everything the new version's first screen needs, fetched behind the film. */
-async function fetchNewVersion(): Promise<void> {
+export async function fetchNewVersion(): Promise<void> {
     if (await takeOverNow(FETCH_MS)) return;
     // No service worker here (plain http on the network, or switched off): the
     // files go into the browser's own cache, where the page finds them.

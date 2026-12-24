@@ -1,0 +1,341 @@
+#!/usr/bin/env node
+/**
+ * "Reload" on the update card, behind water.
+ *
+ *   1. The water's own time runs on across the page change: no jump in how far
+ *      it has drifted, nor in how fast.
+ *   2. What lies over the page (src/reloadWater/film.ts), on the page that is
+ *      left and on the one that comes: what a long wait says and when, that a
+ *      line stays long enough to be read, who has the keys and the focus, and
+ *      that a record nobody finished covers nothing.
+ *   3. The decisions (src/utils/reloadWater.ts): ONE load, and only from a
+ *      server that is there. Away, answering 5xx or gone between two questions,
+ *      nothing is loaded, and the page comes back as it was.
+ *   4. `/reload-water.js` is one plain script that runs before the app does.
+ *
+ * The graphics are a stand-in (no WebGL here); times are the test's own clock.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { JSDOM } from 'jsdom';
+import { buildReloadWater } from './lib/reloadWater.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+let pass = 0, fail = 0;
+const ok = (name, good, detail = '') => {
+    if (good) { pass++; console.log(`  ok    ${name}`); } else { fail++; console.log(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
+};
+const check = (name, got, want) => ok(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+const scratch = mkdtempSync(join(tmpdir(), 'reload-water-gates-'));
+const realTimeout = globalThis.setTimeout, realNow = Date.now;
+/** Everything that needs no time. */
+const settle = async () => { for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); };
+
+/** A clock that stands still until it is moved, from one due timer to the next. */
+function handClock(at) {
+    let now = at, timers = [], id = 0;
+    return {
+        now: () => now,
+        setTimeout: (fn, ms = 0, ...a) => { timers.push({ id: ++id, at: now + Math.max(0, ms || 0), run: () => fn(...a) }); return id; },
+        clearTimeout: (which) => { timers = timers.filter((t) => t.id !== which); },
+        setInterval(fn, ms) {
+            const mine = ++id, again = () => { timers.push({ id: mine, at: now + ms, run: () => { again(); fn(); } }); };
+            again();
+            return mine;
+        },
+        async to(until, done = () => false) {
+            for (;;) {
+                await settle();
+                if (done()) return true;
+                const next = timers.reduce((a, b) => (!a || b.at < a.at ? b : a), null);
+                if (!next || next.at > until) { now = Math.max(now, until); return false; }
+                timers = timers.filter((t) => t !== next);
+                now = Math.max(now, next.at);
+                next.run();
+            }
+        },
+    };
+}
+
+console.log('--- 1. the water runs on across the page change ---');
+{
+    const outfile = join(scratch, 'clock.mjs');
+    await build({ entryPoints: [join(root, 'src/reloadWater/clock.ts')], outfile, bundle: true, format: 'esm', logLevel: 'silent' });
+    const { START, HELD, flowAt, rateAt, turn } = await import(pathToFileURL(outfile).href);
+    const held = turn(START, 1.1, HELD, .15), on = turn(held, 1.27, 1, .5);
+    const at = (t) => (t < 1.1 ? START : t < 1.27 ? held : on), near = (a, b) => Math.abs(a - b) < 1e-9;
+    ok('each page takes over at the same place and speed', near(flowAt(START, 1.1), flowAt(held, 1.1)) && near(rateAt(START, 1.1), rateAt(held, 1.1)) && near(flowAt(held, 1.27), flowAt(on, 1.27)) && near(rateAt(held, 1.27), rateAt(on, 1.27)));
+    let worst = 0, back = false;
+    for (let t = .5; t < 3; t += 1 / 60) {
+        const step = flowAt(at(t + 1 / 60), t + 1 / 60) - flowAt(at(t), t);
+        back ||= step <= 0;
+        worst = Math.max(worst, step * 60);
+    }
+    ok('it never stands, turns back or runs faster than it did', !back && worst < 1 + 1e-6, `fastest ${worst}`);
+    ok('what it says of its speed is how fast it goes', [1.15, 1.2, 1.4, 1.9].every((t) => Math.abs((flowAt(at(t), t + 1e-5) - flowAt(at(t), t - 1e-5)) / 2e-5 - rateAt(at(t), t)) < 1e-3));
+}
+
+console.log('\n--- 2. what lies over the page ---');
+const FILM = (await build({
+    entryPoints: [join(root, 'src/reloadWater/film.ts')], bundle: true, write: false, format: 'iife', target: 'es2020', logLevel: 'silent',
+    plugins: [{
+        name: 'no-webgl', setup(b) {
+            b.onResolve({ filter: /water\/scene$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({
+                contents: `export const Water = { in: (canvas) => window.__noWebGL ? null : ({ canvas, ready: () => !window.__lost, place() {}, resize() {}, colours() {}, dispose() {},
+                    cost: () => window.__cost ?? 1, draw: (m) => { window.__drawn.push({ ...m }); } }) };`,
+            }));
+        },
+    }],
+})).outputFiles[0].text;
+const KEY = 'terramentor:reload-water';
+const LINES = { still: 'Still updating', long: 'Taking longer.', again: 'Try again', label: 'Loading the new version' };
+const T0 = Date.UTC(2026, 0, 5, 9);
+/** A page with the film's script run in it. `kept`: what the page before left in this tab. */
+function page({ kept = null, at = T0, globals = {} } = {}) {
+    const dom = new JSDOM('<!doctype html><html style="font-family: Page Font"><head></head><body><div id="root"><button id="reload">Reload</button><input id="field"></div></body></html>', { url: 'http://app.test/', runScripts: 'outside-only', pretendToBeVisual: true });
+    const w = dom.window, clock = handClock(at);
+    Object.assign(w, { __drawn: [], setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, setInterval: clock.setInterval, clearInterval: clock.clearTimeout, requestAnimationFrame: (f) => clock.setTimeout(() => f(clock.now() - at), 1000 / 60), cancelAnimationFrame: clock.clearTimeout }, globals);
+    w.Date.now = clock.now;
+    w.console.warn = () => { };
+    Object.defineProperty(w.performance, 'timeOrigin', { value: at, configurable: true });
+    Object.defineProperty(w.performance, 'now', { value: () => clock.now() - at, configurable: true });
+    if (kept) w.sessionStorage.setItem(KEY, typeof kept === 'string' ? kept : JSON.stringify(kept));
+    w.eval(FILM);
+    const doc = w.document, film = w.terramentorReload, over = () => doc.querySelector('[data-reload-water]');
+    const shown = (el) => !!el && !el.hidden && el.style.opacity === '1';
+    return {
+        w, doc, film, over, clock,
+        /** Seconds from this page's start. */
+        to: (s, done) => clock.to(at + s * 1000, done),
+        line: () => { const o = over(), words = o?.querySelector('[role=status]'); return [shown(words) ? words.textContent : '', shown(o?.querySelector('button:not([aria-hidden])')) ? 'button' : ''].filter(Boolean).join(' + '); },
+        again: () => over().querySelector('button:not([aria-hidden])'),
+        record: () => JSON.parse(w.sessionStorage.getItem(KEY) || 'null'),
+        key(key) { const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); (doc.activeElement ?? doc.body).dispatchEvent(e); return e; },
+        close: () => w.close(),
+    };
+}
+/** The Reload button pressed on a page whose water is ready. */
+async function pressed(options) {
+    const p = page(options), heard = [];
+    p.film.ready(true, true);
+    await p.to(.2);
+    p.doc.getElementById('reload').focus();
+    let covered = 0;
+    const from = p.clock.now();
+    p.since = (s, done) => p.clock.to(from + s * 1000, done);
+    if (p.film.able) void p.film.start({ button: p.doc.getElementById('reload'), lines: LINES, again: () => heard.push('again'), stop: () => heard.push('stop') }).then(() => { covered = (p.clock.now() - from) / 1000; });
+    await settle();
+    return Object.assign(p, { heard, covered: () => covered });
+}
+{
+    const p = await pressed();
+    ok('the press covers the page, and says to a screen reader what it is', p.film.active && p.over()?.getAttribute('aria-label') === LINES.label && p.over().getAttribute('aria-modal') === 'true');
+    ok('the page underneath is out of reach, and the focus is on what covers it', p.doc.getElementById('root').inert === true && p.doc.activeElement === p.over());
+    await p.since(1.2);
+    ok('covered within the second', p.covered() > .8 && p.covered() < 1, String(p.covered()));
+    let through = 0;
+    p.doc.addEventListener('keydown', () => through++);
+    p.key('k'); const tab = p.key('Tab');
+    ok('a shortcut of the page does nothing under it, and Tab stays', through === 0 && tab.defaultPrevented);
+    await p.since(2.9 + .86);
+    check('three seconds are quiet', p.line(), '');
+    await p.since(3.2 + .86);
+    check('then it says it is still at it', p.line(), LINES.still);
+    await p.since(10.6 + .86);
+    check('after ten, that it takes longer, with something to press', p.line(), `${LINES.long} + button`);
+    ok('...which Tab reaches', !p.key('Tab').defaultPrevented);
+    p.again().focus();
+    p.again().click();
+    await p.since(10.6 + .86 + .4);
+    check('Try again asks again, under the same water', [p.heard, p.line(), p.film.active], [['again'], '', true]);
+    ok('...without losing the focus to the page', p.doc.activeElement === p.over());
+    await p.since(10.6 + .86 + 2.8);
+    check('...and the wait begins anew', p.line(), '');
+    await p.since(10.6 + .86 + 3.4);
+    check('......with the same words', p.line(), LINES.still);
+    p.key('Escape');
+    check('Escape is heard', p.heard, ['again', 'stop']);
+    void p.film.leave();
+    const lineWent = await p.since(20, () => p.line() === '');
+    ok('a line that has just come is not snatched away', lineWent && p.clock.now() - (T0 + 200) >= (10.6 + .86 + 3) * 1000 + 1000);
+    await p.since(20, () => !p.film.active);
+    ok('it leaves the page as it was, with the focus back on the button', !p.over() && p.doc.getElementById('root').inert === false && p.doc.activeElement?.id === 'reload' && p.record() === null);
+    p.close();
+}
+const loadedAfter = async (seconds, load = .15) => {
+    const before = await pressed();
+    await before.since(seconds);
+    await Promise.all([before.film.carry(), before.since(seconds + 1, () => before.record()?.loads === 1)]);
+    const wasSaying = before.line(), last = before.w.__drawn.at(-1), at = before.clock.now(), kept = before.w.sessionStorage.getItem(KEY);
+    before.close();
+    const after = page({ kept, at: at + load * 1000 });
+    return { after, wasSaying, last, kept: JSON.parse(kept), at };
+};
+{
+    const { after: p, last } = await loadedAfter(1.1);
+    ok('the page after is covered before anything else of it runs', p.film.active && !!p.over() && p.w.__drawn.length > 0);
+    ok('...by the same water, a moment on', p.w.__drawn[0].t > last.t && p.w.__drawn[0].t - last.t < .3 && p.w.__drawn[0].flow > last.flow && p.w.__drawn[0].flow - last.flow < .8 * (p.w.__drawn[0].t - last.t), JSON.stringify([last, p.w.__drawn[0]]));
+    ok('...in the font of the page before', /Page Font/.test(p.over().style.fontFamily));
+    ok('...and that page is out of reach', p.doc.getElementById('root').inert === true);
+    let left = false;
+    void p.film.leave().then(() => { left = true; });
+    await p.to(3, () => left);
+    ok('told the app is there, it goes and leaves nothing behind', left && !p.over() && !p.doc.getElementById('root').inert && p.record() === null);
+    const flows = p.w.__drawn.map((m) => m.flow), steps = flows.slice(1).map((f, i) => f - flows[i]);
+    ok('...without a jump on its way', steps.every((s) => s >= 0 && s < 1.05 / 60), String(Math.max(...steps)));
+    p.close();
+}
+{
+    const { after: p, wasSaying } = await loadedAfter(6);
+    check('a line goes on over the new page', [wasSaying, p.line()], [LINES.still, LINES.still]);
+    void p.film.leave();
+    await p.to(.1);
+    check('...and its second is not counted again there', p.line(), '');
+    p.close();
+}
+{
+    // the server came back while the line was on its way in
+    const { after: p, kept, at } = await loadedAfter(.86 + 3.1);
+    ok('no page is changed in the middle of words coming', at - kept.shown >= 350, String(at - kept.shown));
+    void p.film.leave();
+    await p.to(.5);
+    check('...and a line that came just before stays its second', p.line(), LINES.still);
+    p.close();
+}
+{
+    const { after, kept } = await loadedAfter(1.1);
+    after.close();
+    for (const [why, record] of [['six minutes old', { ...kept, time: T0 - 6 * 60_000 }], ['of a page that keeps loading', { ...kept, time: T0, loads: 5 }], ['that cannot be read', '{']]) {
+        const p = page({ kept: record });
+        ok(`a record ${why} covers nothing, and is dropped`, !p.film.active && !p.over() && p.record() === null);
+        p.close();
+    }
+    const p = page({ kept: { ...kept, time: T0 } });
+    await p.to(29);
+    const still = p.film.active;
+    await p.to(40, () => !p.film.active);
+    ok('an app that never says it is there gets its page back after half a minute', still && !p.film.active && !p.over());
+    p.close();
+}
+for (const [why, globals] of [['without WebGL', { __noWebGL: true }], ['on a graphics card too slow for it', { __cost: 40 }]]) {
+    const p = await pressed({ globals });
+    ok(`${why} there is no water to press`, !p.film.able && !p.film.active);
+    p.close();
+}
+{
+    const p = await pressed();
+    await p.since(2);
+    p.w.__lost = true;
+    await p.since(2.2);
+    ok('graphics that are taken away leave a plain sea, never the bare page', p.film.active && !p.over().querySelector('canvas') && /gradient/.test(p.over().style.background));
+    void p.film.leave();
+    await p.since(4, () => !p.film.active);
+    ok('...which still goes', !p.film.active && !p.over());
+    p.close();
+}
+
+console.log('\n--- 3. one load, and only from a server that is there ---');
+{
+    const outfile = join(scratch, 'decide.mjs');
+    await build({
+        entryPoints: [join(root, 'src/utils/reloadWater.ts')], outfile, bundle: true, format: 'esm', target: 'es2022', logLevel: 'silent',
+        define: { 'import.meta.env.DEV': 'false' },
+        plugins: [{
+            name: 'stubs', setup(b) {
+                b.onResolve({ filter: /(\/i18n|useDesktop|\/accessibility|\/installUpdate)$/ }, (a) => ({ path: a.path, namespace: 'stub' }));
+                b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export default { t: (s) => s }; export const pingNow = () => {}; export const motionReduced = () => globalThis.__reduced; export const installNewBuild = () => { globalThis.__plain++; };' }));
+            },
+        }],
+    });
+    let n = 0;
+    /** `server(k, seconds)`: the k-th answer to "are you there?": true, false (gone), or a status. `during`: what the person does, by second.
+     *  `answers`: whether the load the page asks for ever ends it. */
+    const reload = async ({ server = () => true, during = {}, answers = true, reduced = false, able = true, hidden = false, breaks = false, forced = false }) => {
+        const clock = handClock(T0), seen = { loads: 0, at: [], film: [], asked: 0, stopped: 0 };
+        let press, loaded = false;
+        const film = {
+            active: false, able,
+            ready: (on) => { seen.film.push(on ? 'made' : 'put away'); },
+            start: (p) => { if (breaks) throw new Error('x'); press = p; film.active = true; seen.film.push('start'); return new Promise((r) => clock.setTimeout(r, 860)); },
+            carry: async () => { seen.film.push('carry'); }, leave: async () => { film.active = false; seen.film.push('leave'); }, drop: () => { film.active = false; seen.film.push('drop'); },
+        };
+        const secs = () => (clock.now() - T0) / 1000;
+        globalThis.__plain = 0; globalThis.__reduced = reduced;
+        globalThis.window = { terramentorReload: film, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => { seen.loads++; seen.at.push(secs()); if (answers) loaded = true; } } };
+        globalThis.document = { visibilityState: hidden ? 'hidden' : 'visible', querySelector: () => null };
+        globalThis.location = { hostname: 'pc.example' };
+        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+        globalThis.fetch = async (path) => {
+            if (path !== '/api/build') return { ok: true, status: 200, text: async () => '<html></html>', json: async () => ({}) };
+            const there = server(++seen.asked, secs());
+            if (!there) throw new TypeError('Failed to fetch');
+            return { ok: there === true, status: there === true ? 200 : there, json: async () => ({ buildId: 'new' }) };
+        };
+        globalThis.setTimeout = clock.setTimeout; Date.now = clock.now;
+        try {
+            const { loadReloadWater, reloadThroughWater } = await import(`${pathToFileURL(outfile).href}?run=${++n}`);
+            await loadReloadWater(true);
+            seen.film.length = 0;
+            reloadThroughWater({});
+            // a page that is being replaced hears nothing more
+            for (const [s, what] of Object.entries(during)) { await clock.to(T0 + s * 1000, () => loaded); if (!loaded) press[what](); }
+            await clock.to(T0 + 90_000, () => loaded || seen.film.includes('leave'));
+            seen.end = secs();
+            await settle();
+            seen.plain = globalThis.__plain;
+        } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; delete globalThis.document; delete globalThis.window; }
+        return seen;
+    };
+    const plain = await reload({});
+    check('a server that is there: covered, then one load', [plain.loads, plain.film, plain.at[0] >= .86 && plain.at[0] < 1], [1, ['start', 'carry'], true]);
+    const away = await reload({ server: () => false });
+    check('a server that is gone: no load at all, and the page comes back with its card ready', [away.loads, away.film], [0, ['start', 'leave', 'made']]);
+    ok('...after half a minute', away.end >= 30 && away.end < 32, String(away.end));
+    const broken = await reload({ server: () => 500 });
+    check('...nor from one that answers 500', [broken.loads, broken.film], [0, ['start', 'leave', 'made']]);
+    const back = await reload({ server: (_, s) => s > 6 });
+    check('a server that comes back is loaded from once, soon after', [back.loads, back.at[0] >= 6 && back.at[0] < 7], [1, true]);
+    const between = await reload({ server: (k, s) => k === 1 || s > 6 });
+    check('one that goes while the files are fetched is not loaded from either', [between.loads, between.at[0] >= 6], [1, true]);
+    const again = await reload({ server: (_, s) => s > 41, during: { 20: 'again' } });
+    check('Try again gives it the whole time anew', [again.loads, again.film.includes('leave')], [1, false]);
+    const given = await reload({ server: () => false, during: { 4: 'stop' } });
+    check('Escape ends the wait at once', [given.loads, given.film, given.end < 4.1], [0, ['start', 'leave', 'made'], true]);
+    const hang = await reload({ answers: false });
+    check('a page that never comes is not asked for twice, and the wait has an end', [hang.loads, hang.stopped, hang.film, hang.end >= 30 && hang.end < 32], [1, 1, ['start', 'carry', 'leave', 'made'], true]);
+    const retry = await reload({ answers: false, during: { 12: 'again' } });
+    ok('...but is, once, when Try again is pressed', retry.loads === 2 && retry.at[1] >= 12 && retry.at[1] < 13, JSON.stringify(retry.at));
+    for (const [why, how] of [['motion switched off', { reduced: true }], ['forced colours', { forced: true }], ['water that is not ready', { able: false }], ['a tab nobody looks at', { hidden: true }]]) {
+        const p = await reload({ ...how, during: {} });
+        check(`${why}: the press reloads as before`, [p.plain, p.loads, p.film], [1, 0, []]);
+    }
+    const breaks = await reload({ breaks: true });
+    check('water that breaks at the press: the same', [breaks.plain, breaks.film], [1, ['drop']]);
+}
+
+console.log('\n--- 4. one plain script ---');
+{
+    const code = await buildReloadWater();
+    ok('it holds no import, and is small enough to wait for before the first paint', !/\bimport\s*[({'"]|\bexport\b/.test(code) && code.length < 45_000, `${code.length} bytes`);
+    const run = (kept) => {
+        const dom = new JSDOM('<!doctype html><html><head></head></html>', { url: 'http://app.test/', runScripts: 'outside-only' });
+        dom.window.console.warn = () => { };
+        dom.window.HTMLCanvasElement.prototype.getContext = () => null;
+        if (kept) dom.window.sessionStorage.setItem(KEY, kept);
+        dom.window.eval(code);
+        const out = { api: typeof dom.window.terramentorReload?.start, active: dom.window.terramentorReload?.active, over: !!dom.window.document.querySelector('[data-reload-water]') };
+        dom.window.close();
+        return out;
+    };
+    check('it runs with nothing of the app there, and covers nothing by itself', run(), { api: 'function', active: false, over: false });
+    const kept = JSON.stringify({ v: 1, time: Date.now(), zero: Date.now() - 1100, pace: { t: 0, flow: 0, from: 1, to: 1, over: 1 }, said: { on: false, t: 0, was: 0 }, from: { x: 0, y: 0, w: 9, h: 9, r: 0 }, page: { w: 390, h: 844 }, scale: 1, dark: true, accent: [0, .4, .6], detailedMark: true, lines: LINES, line: 0, shown: 0, since: Date.now(), font: 'x', dir: 'ltr', loads: 1 });
+    check('a page that can draw no water still stays covered until the app is there', run(kept), { api: 'function', active: true, over: true });
+}
+
+try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold a handle */ }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
