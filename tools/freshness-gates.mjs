@@ -1091,8 +1091,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
     // must say yes: which one the next start gets is not known.
     {
         const real = globalThis.setTimeout;
-        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none; `there`: the browser knows of a registration all the same. */
-        const ask = async (workers, { register = null, there = false } = {}) => {
+        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none; `there`: the browser knows of a registration all the same; `closed`: it does not even say. */
+        const ask = async (workers, { register = null, there = false, closed = false } = {}) => {
             const tab = openTab({ handoverWorks: true });
             await tab.load();
             const all = Object.fromEntries(Object.entries(workers).map(([slot, onKeep]) => {
@@ -1103,6 +1103,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
             Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
             let registered = 0;
             if (register) tab.container.getRegistration = async () => (there ? { installing: null, waiting: null, active: null } : undefined);
+            if (closed) tab.container.getRegistration = async () => { throw new DOMException('no', 'NotSupportedError'); };
             tab.container.register = async () => { registered++; await register?.(all); return tab.registration; };
             const waits = [];
             globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
@@ -1156,6 +1157,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('a browser that refuses one opens the app from nothing, and it says so', forbidden.said, null);
         check('...once it is sure that the worker is what was refused', forbidden.asked, [['/sw.js', 'manual', 'no-store']]);
         check('...as one does where the learner has forbidden it', (await refused('NotSupportedError', script)).said, null);
+        check('...or has closed the site off from all of them', (await ask({}, { closed: true })).said, null);
         // A sign-in page in front of the computer: refused with the same word, and gone once the learner has signed in.
         check('...a page that came instead of the worker is another matter', (await refused('SecurityError', () => new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }))).said, 'SecurityError');
         check('...as is being sent elsewhere', (await refused('SecurityError', () => ({ ok: false, status: 0, type: 'opaqueredirect', headers: new Headers() }))).said, 'SecurityError');

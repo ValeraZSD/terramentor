@@ -241,8 +241,8 @@ async function forbidden(e: unknown): Promise<boolean> {
  * there is: the next start may be the waiting one's. Where there is none (this
  * page has not registered it yet, its install failed, the boot guard dropped
  * it), one is registered: `null` when the browser allows none, so that the app
- * opens from nothing. Rejects when the computer did not answer. Development has
- * none, and no need of one.
+ * opens from nothing. Rejects when none came: the computer did not answer, or
+ * something else did. Development has none, and no need of one.
  */
 export async function keepApp(): Promise<boolean | null> {
     if (import.meta.env.DEV) return true;
@@ -332,8 +332,8 @@ function follow(reg: ServiceWorkerRegistration): void {
 
     // A worker gets the pages that are open as it takes over, and those asked
     // for from then on. One that was on its way has none: it would not open
-    // its other screens without the network, though the worker has them. (Nor
-    // has one that was reloaded past it: that one had its fresh files already.)
+    // its other screens without the network, though the worker has them.
+    // (One that was reloaded past the worker has none either, and gets it too.)
     if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'CLAIM' });
 
     const promote = async () => {
