@@ -113,17 +113,18 @@ export function collectServerKeys(serverDir) {
     return keys;
 }
 
-/** Every key the app uses: the interface's (`src/`) and the server's message keys (`server/`). */
+/** Every key the app uses: the interface's (`src/`), its views' inside a chat (`mcp/views/`) and the server's message keys (`server/`). */
 export function collectAppKeys(root) {
     const keys = collectKeys(join(root, 'src'));
-    // A fixture tree (tools/tsx-ast-gates.mjs) has no server; nothing to add.
-    const serverDir = join(root, 'server');
-    if (!existsSync(serverDir)) return keys;
-    for (const [key, entry] of collectServerKeys(serverDir)) {
-        const have = keys.get(key);
-        if (!have) { keys.set(key, entry); continue; }
-        have.plural = have.plural || entry.plural;
-        for (const f of entry.files) have.files.add(f);
+    // A fixture tree (tools/tsx-ast-gates.mjs) has neither; nothing to add.
+    const views = join(root, 'mcp', 'views'), serverDir = join(root, 'server');
+    for (const more of [existsSync(views) && collectKeys(views), existsSync(serverDir) && collectServerKeys(serverDir)]) {
+        for (const [key, entry] of more || []) {
+            const have = keys.get(key);
+            if (!have) { keys.set(key, entry); continue; }
+            have.plural = have.plural || entry.plural;
+            for (const f of entry.files) have.files.add(f);
+        }
     }
     return keys;
 }
