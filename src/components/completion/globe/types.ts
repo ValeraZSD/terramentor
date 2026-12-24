@@ -3,6 +3,9 @@ import type { Vec3 } from './sphere';
 /** Points on the sphere, flat: x, y, z, x, y, z… A closed outline ends where it starts. */
 export type Line = number[];
 
+/** A course of fewer topics is shown on a planet of its own, whatever the library's map says. */
+export const LEAST_ON_MAP = 4;
+
 /** One topic's land, or for a deck the land of a handful of cards. */
 export interface Field {
     topic: number;

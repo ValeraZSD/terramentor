@@ -10,7 +10,7 @@ import { mapScene, ownScene, type Outline } from './world';
 export interface Job {
     walk: Walk;
     outline: Outline;
-    /** The library's map; null when there is none or it took too long. */
+    /** The library's map; null when there is none, or none is needed. */
     regions: Region[] | null;
     brief: boolean;
 }

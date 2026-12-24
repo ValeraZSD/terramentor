@@ -8,7 +8,7 @@ import { buildTerrain, type SphereLine } from '../../atlas/globeTerritories';
 import { faceShare, joinHeadings, lensOver, needsOwnPlanet, through } from './lens';
 import { groupsOf, ownPlanet } from './ownPlanet';
 import type { Vec3 } from './sphere';
-import type { Line, Region, Scene, Walk, World } from './types';
+import { LEAST_ON_MAP, type Line, type Region, type Scene, type Walk, type World } from './types';
 
 /** Four decimals: neighbouring outlines share their points, and are compared by them. */
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
@@ -67,7 +67,7 @@ export function mapScene(walk: Walk, regions: Region[]): Scene | null {
     const spots = regions.flatMap(r => r.topics.filter(t => mine.has(t.id)).map(t => t.u));
     // Asked before any land is made: a library's fields are a second of work. A map
     // that is still being filled would show a piece of the course as the whole of it.
-    if (spots.length < 4 || spots.length < walk.steps.length * MOSTLY) return null;
+    if (spots.length < LEAST_ON_MAP || spots.length < walk.steps.length * MOSTLY) return null;
     const guess = lensOver(spots);
     const share = faceShare(guess, regions.map(r => ({
         cap: r.cap, fields: Math.max(1, r.topics.length), mine: r.topics.filter(t => mine.has(t.id)).map(t => t.u),

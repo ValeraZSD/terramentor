@@ -10,7 +10,7 @@ import { capPoint, tangentBasis, topicOffset, unit3 } from '../../atlas/globePro
 import { isDeck } from '../summary';
 import type { Built, Job } from './build';
 import { sum } from './sphere';
-import type { Region, Step, Walk } from './types';
+import { LEAST_ON_MAP, type Region, type Step, type Walk } from './types';
 import type { Outline } from './world';
 
 /** Fields small enough to count, few enough to see. */
@@ -78,15 +78,6 @@ export function regionsOf({ regions }: AtlasData, projectId: number): Region[] {
     });
 }
 
-/**
- * How long the library's map may take; a course that cannot wait for it gets a
- * planet of its own. Finishing a topic makes the server work the map out again:
- * 2.5 seconds for a library of 2,250 topics.
- */
-const MAP_MS = 4000;
-const soon = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
-    Promise.race([promise.catch(() => null), new Promise<null>(done => { setTimeout(done, ms, null); })]);
-
 export interface GlobeData extends Built { scene: CompletionScene }
 
 /** Everything the globe needs, or a rejection: then the plain summary is shown. */
@@ -103,7 +94,11 @@ export async function globeData(data: ProjectCompletion, brief: boolean, signal:
     });
     const gather = async (): Promise<GlobeData> => {
         const asked = api.getCompletionScene(id);
-        const mapped = isDeck(data.work) ? null : soon(api.getAtlas(), MAP_MS);
+        // Finishing a topic makes the server work the map out again, seconds for a
+        // large library. A map that is late or cannot be had is no reason to show
+        // another planet: the course would have a different one every time.
+        const mapped = isDeck(data.work) || data.work.topics.completed < LEAST_ON_MAP ? null : api.getAtlas();
+        mapped?.catch(() => { });
         const scene = await asked;
         const course = walkOf(scene);
         if (!course) throw new Error('nothing of this course was finished');

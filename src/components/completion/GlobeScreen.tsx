@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { RotateCcw, X } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
 import type { ProjectCompletion } from '../../types';
 import { motionReduced } from '../../utils/accessibility';
@@ -20,7 +20,9 @@ export const NOTE_ID = 'completion-note';
 export const SIDE_BY_SIDE = 'min-w-max flex-[1_1_48%]';
 
 /** A globe that is not up by then is not waited for: the plain summary comes instead. */
-export const GLOBE_DEADLINE_MS = 6500;
+export const GLOBE_DEADLINE_MS = 12_000;
+/** From here on the wait says what it is for. */
+const WAIT_SAID_MS = 2000;
 
 /**
  * The finished course as a walk over its own globe. This part is small and is in
@@ -54,6 +56,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     const [phase, setPhase] = useState<'opening' | 'film' | 'end'>('opening');
     const [showing, setShowing] = useState(0);
     const [skipped, setSkipped] = useState(false);
+    const [waiting, setWaiting] = useState(false);
 
     const dialogRef = useRef<HTMLDivElement>(null);
     const skipRef = useRef<HTMLButtonElement>(null);
@@ -74,11 +77,12 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
         const gone = new AbortController();
         const give = () => { if (!gone.signal.aborted) { gone.abort(); plain.current(); } };
         const late = setTimeout(give, GLOBE_DEADLINE_MS);
+        const said = setTimeout(setWaiting, WAIT_SAID_MS, true);
         import('./globe/FinishedGlobe')
             .then(async module => ({ Globe: module.default, globe: await module.globeData(course.current, brief, gone.signal) }))
             .then(it => { if (!gone.signal.aborted) { clearTimeout(late); setLoaded(it); } })
             .catch(give);
-        return () => { clearTimeout(late); gone.abort(); };
+        return () => { clearTimeout(late); clearTimeout(said); gone.abort(); };
     }, [id, brief]);
 
     // The Skip button goes away under the reader's focus; the summary's own action takes it.
@@ -117,6 +121,9 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                     <path d="M-8 0-2.7 5.2 8-6" />
                 </svg>
             )}
+            <p role="status" className="absolute inset-x-4 top-[calc(50%+2.5rem)] text-center text-sm text-secondary">
+                {phase === 'opening' && waiting && t('Drawing your atlas…')}
+            </p>
             {loaded && (
                 <ErrorBoundary componentName="FinishedGlobe" fallback={() => null} onError={onPlain}>
                     <loaded.Globe
@@ -154,7 +161,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
             )}
             {phase === 'end' && !still && (
                 <div className="safe-top-2 absolute start-[calc(0.5rem+var(--safe-start))]">
-                    <IconButton size="lg" label={t('Watch again')} icon={<RotateCcw className="h-5 w-5" />} onClick={again} />
+                    <IconButton size="lg" label={t('Watch again')} icon={<Play className="h-5 w-5" />} onClick={again} />
                 </div>
             )}
             <div className="safe-top-2 absolute end-[calc(0.5rem+var(--safe-end))]">
