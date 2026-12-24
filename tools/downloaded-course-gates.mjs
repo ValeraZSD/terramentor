@@ -107,6 +107,13 @@ const keeper = await bundle(`export { downloadCourse } from './src/offline/cours
 function phone() {
     const q = new URLSearchParams(location.search);
     globalThis.keepsNoApp = true;
+    // Five seconds after it opened a page asks about the courses that are here. A busy machine must not decide which
+    // step of a scenario that falls into, so it is left out, but where a scenario is about it (`?look`).
+    const later = window.setTimeout;
+    window.setTimeout = (f, ms, ...a) => {
+        if (ms !== 5_000 || q.has('look') || !String(f).includes('refreshCourses')) return later(f, ms, ...a);
+        globalThis.leftOut = 'its first look';
+    };
     if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
     addEventListener('DOMContentLoaded', () => {
         if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
@@ -488,6 +495,19 @@ scenario('answers given without the computer are in what the phone shows, before
     await c.off(g, tab);
     c.check('…and it shows the same', same(await due(), [mine.cards[3]]), await due());
     await c.back(g, tab);
+});
+
+scenario('a page that has just opened', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    c.check('fixture: elsewhere in this suite a page does not look by itself', await tab.run(() => globalThis.leftOut) === 'its first look');
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    const next = await c.open(g, 'look');
+    c.check('it asks about the course that is here by itself, and the newer copy comes', await until(async () => (await next.run(inPage.onDisk, 'copies'))[0]?.text.includes('Renamed'), 20_000));
+    const after = await next.run(() => performance.now());
+    c.check('…once its first screen has had the connection to itself', after >= 5_000, after);
 });
 
 scenario('an answer the computer takes while the course is on its way', async (c) => {
@@ -899,7 +919,7 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.stop, one.id);
     c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
 
-    // The page's own look at what is here must not be left waiting for it: the next would wait behind that.
+    // A look at what is here may be held on this one, and every later download would wait behind it.
     rest.open();
     rest = later();
     g.log.length = 0;
@@ -983,7 +1003,7 @@ scenario('a download, as the cards show it', async (c) => {
     // Stopped with all of it here, as it is being written down.
     const four = bigCourse(), five = bigCourse();
     for (const d of [four, five]) await watch(d);
-    // The page asks about the others too, five seconds after it started.
+    // Its own requests alone: the page asks about the courses that are here as well.
     const ofFive = (r) => r.path === `/api/projects/${five.id}/offline`, asked = () => g.log.filter(ofFive).length;
     await tab.run((id) => {
         ends.length = 0;
