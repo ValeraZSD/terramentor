@@ -138,9 +138,11 @@ const recall = (key) => {
 /**
  * A name without the mark beside it: a map's star, dot or cross is read as a
  * sign, as a nought before the name, or as one Chinese character at the end of
- * a name in Latin letters.
+ * a name in Latin letters. The sign of "°C" and "90°", and the star of a short
+ * symbol ("A*"), are part of the name.
  */
 export function withoutMarks(name) {
+    if (/^°[CFK]$|\d\s?°$|^\p{L}{1,2}\*$/u.test(name.trim())) return name.trim();
     const signs = /^[\p{So}•·*†\s]+|[\p{So}•·*†\s]+$/gu;
     let out = name.replace(signs, '').replace(/^0 (?=\p{Lu})/u, '');
     if (/\p{Script=Latin}{2}/u.test(out)) out = out.replace(/^\p{Script=Han}\s*(?=\p{Script=Latin})|(?<=\p{Script=Latin})\s*\p{Script=Han}$/gu, '').replace(signs, '');
