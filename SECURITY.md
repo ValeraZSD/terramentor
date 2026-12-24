@@ -1376,9 +1376,11 @@ look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
 - **Only when you press Search.** The field starts with the topic's title; nothing is sent before
   the press. No model writes the words or picks the picture.
 - **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
-  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. When the
-  archive's search is too busy to answer, the start of a file's name is looked up instead at the
-  same address, and the search is asked again only when that finds nothing. The pictures shown,
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. One press
+  asks the same address up to three times: for files named after your words, then the full search,
+  then the names once more, less strictly, and stops as soon as enough fit. When the archive is too
+  busy to answer, the start of a file's name is looked up instead, and the search is asked again
+  only when that finds nothing. The pictures shown,
   at most 12, are fetched one at a time without the pause a course's photos keep.
 - **What it sends.** The words in the field, with the archive's search operators taken out, at
   most 120 characters, and your IP, as a browser would.

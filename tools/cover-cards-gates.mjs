@@ -512,7 +512,7 @@ section('the page: moving, stretching, listing');
 section('a picture found in the archive');
 {
     const { setPhotoFetchForTest } = await import(`${B}topicPhotos.js`);
-    const { closestFirst, forgetFound, searchWords } = await import(`${B}pictureSources.js`);
+    const { closestFirst, forgetFound, nameSearches, searchWords } = await import(`${B}pictureSources.js`);
     const page = (index, title, licence = 'CC BY-SA 4.0', artist = 'A. Author') => ({
         index, title: `File:${title}`,
         imageinfo: [{
@@ -535,13 +535,16 @@ section('a picture found in the archive');
     const find = (words) => call('POST', '/api/covered-pictures/find', { nodeId: sectionNode, words });
     const hits = await find('heart "labels" -x');
     same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
-    ok('only the archive was asked, for its light ranking, and then by the names of its files, since few fit', asked.length === 2 && asked.every(u => new URL(u).hostname === 'commons.wikimedia.org') && new URL(asked[1]).searchParams.get('gpssearch') === 'heart labels x' && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x ') && new URL(asked[0]).searchParams.get('gsrqiprofile') === 'classic_noboostlinks', asked);
+    const searched = () => asked.map(u => new URL(u).searchParams.get('gsrsearch')?.replace(' filetype:bitmap|drawing', '') ?? `^${new URL(u).searchParams.get('gpssearch')}`);
+    ok('only the archive was asked, for its light ranking', asked.every(u => new URL(u).hostname === 'commons.wikimedia.org' && new URL(u).searchParams.get('gsrqiprofile') === 'classic_noboostlinks'), asked);
+    same('…for names that say the words, then, since few fit, for pages that do', searched(), ['intitle:heart intitle:x', 'heart labels x', 'intitle:heart* intitle:x -filemime:jpeg']);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
+    asked.length = 0;
     const file = await fetch(`${base}/api/covered-pictures/found/${first?.id}`);
     ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
     await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
-    ok('…and is fetched from the archive once', asked.length === 3, asked);
+    ok('…and is fetched from the archive once', asked.length === 1, asked);
 
     const drawing = { shapes: [box(1, 0.1, 'Aorta'), box(2, 0.4, 'Atrium')], heading: 'Heart' };
     const made = await send(topic, { ...drawing, credit: first?.credit });
@@ -576,6 +579,7 @@ section('a picture found in the archive');
     same('a name in a script without spaces is found inside a longer one', await said('心臓', [page(1, '脳の図.png'), page(2, '人間の心臓の図.png')]), ['人間の心臓の図', '~脳の図']);
     const order = (list, search, about) => closestFirst(list.map(([title, description = '']) => ({ title: `File:${title}.png`, description })), [search], about).map(c => (c.close ? '' : '~') + c.title.slice(5, -4));
     same('two of three words are close, one of two is not', order([['Left lung'], ['Lung']], 'left lung veins', []), ['Left lung', '~Lung']);
+    same('a name as long as a sentence that has the words somewhere goes after a short one', order([['Pump control panel, wiring diagram, water collection system, Hawaii Volcanoes National Park, Volcano, sheet 39'], ['Volcano']], 'volcano', []).map(t => t.slice(0, 7)), ['Volcano', 'Pump co']);
     same('close comes before a better name of fewer words', order([['Eye anatomy drawing', 'front'], ['Plate 9', 'human eye muscles']], 'human eye muscles', ['Anatomy']), ['Plate 9', '~Eye anatomy drawing']);
     same('arteries are the arteries of an artery', order([['Vein'], ['Arteries']], 'artery', []), ['Arteries', '~Vein']);
     same('the words in the name count more than the course\'s field', order([['Plate 4', 'eye, anatomy'], ['Eye']], 'eye', ['Human anatomy']), ['Eye', 'Plate 4']);
@@ -592,8 +596,24 @@ section('a picture found in the archive');
     const { authorOf } = await import(`${B}topicPhotos.js`);
     same('a script\'s empty value is nobody\'s name', [authorOf({ Artist: { value: 'undefined' } }), authorOf({ Artist: { value: 'Ann Null' } })], [null, 'Ann Null']);
 
-    const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
     const tooBusy = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    // By what is searched for: files by their names, or anything on their pages.
+    const archive = (byName, byPage) => () => { const q = searched().at(-1); return /intitle:/.test(q) ? byName(q) : byPage(q); };
+    const pages = (...names) => ({ query: { pages: names.map((n, i) => page(i + 1, n)) } });
+    asked.length = 0;
+    answer = archive(() => pages('Hand bones.png', 'Bones of a hand.png', 'Bony hand, bones.png', 'Hand, 27 bones.png'), () => pages('Glove.png'));
+    await find('The bones of the hand');
+    same('one word alone is looked for as a diagram, parts of a thing as such, a photo by its page', ['The heart', 'parts of a flower', 'heart diagram', 'heart photo', 'names'].map(w => nameSearches(w)).map(s => [s.strict, s.loose]), [
+        ['intitle:heart intitle:diagram', null], ['intitle:parts intitle:flower', 'intitle:flower intitle:diagram'], ['intitle:heart intitle:diagram', null], [null, null], [null, null]]);
+    same('names that say the words are enough: the archive is asked once', searched(), ['intitle:bones intitle:hand']);
+    asked.length = 0;
+    answer = archive(q => (/map/.test(q) ? pages() : pages('Provinces of the Netherlands.png', 'Netherlands, provinces.svg')), () => ({ query: { pages: [about(page(8, 'Mushroom.jpg'), 'Province Drenthe, the Netherlands')] } }));
+    same('a map whose name does not say "map" is found, and the photo of a mushroom there is not shown beside it', [(await find('Netherlands map with province names')).body?.pictures?.map(p => p.name), searched()],
+        [['Provinces of the Netherlands', 'Netherlands, provinces'], ['intitle:Netherlands intitle:map intitle:province', 'Netherlands map with province names', 'intitle:Netherland* intitle:province* -filemime:jpeg']]);
+    answer = archive(() => pages('Netherlands provinces.png'), () => tooBusy());
+    same('what was found stays when the full search is too busy', (await find('Netherlands provinces')).body?.pictures?.map(p => p.name), ['Netherlands provinces']);
+
+    const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
     asked.length = 0;
     answer = byLookup([page(1, 'Heart diagram.png')], tooBusy);
     same('a search too busy to answer finds files by the start of their name', [(await find('The heart diagram')).body?.pictures?.map(p => p.name), asked.length, new URL(asked[1]).searchParams.get('gpssearch')], [['Heart diagram'], 2, 'heart diagram']);
