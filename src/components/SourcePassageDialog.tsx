@@ -8,6 +8,7 @@ import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
+import { textDirection } from '../utils/direction';
 import { planLink } from '../utils/sameOrigin';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 
@@ -19,11 +20,53 @@ function clock(seconds: number): string {
     return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-const Runs = ({ runs }: { runs: PassageRun[] }) => (
+/** `filled`: what they stand in has the mark's colour already, and the dark one is see-through. */
+const Runs = ({ runs, filled = false }: { runs: PassageRun[]; filled?: boolean }) => (
     <>{runs.map((r, i) => (r.marked
-        ? <mark key={i} data-passage="" className="rounded-sm bg-marked text-strong">{r.text}</mark>
+        ? <mark key={i} data-passage="" className={cx('rounded-sm text-strong', filled ? 'bg-transparent' : 'bg-marked')}>{r.text}</mark>
         : <span key={i}>{r.text}</span>))}</>
 );
+
+/** A table of the source. `lined`: the rows of the part an answer was given have the line beside them, not a mark. */
+function PassageTable({ rows, head, lined }: { rows: PassageRun[][][]; head: boolean; lined: boolean }) {
+    const inPartAt = lined ? rows.findIndex(cells => cells.some(runs => runs.some(r => r.marked))) : -1;
+    // Opened at its headings where they are near the part: a value means little without them.
+    const fromTop = inPartAt >= 0 && inPartAt < 4;
+    // The table's own direction, whatever the app's: its columns are read in the order they were written.
+    const dir = textDirection(rows.flat(2).map(r => r.text).join(' ')) ?? 'ltr';
+    const line = (cells: PassageRun[][], i: number) => {
+        const Cell = head && i === 0 ? 'th' : 'td';
+        const inPart = lined && cells.some(runs => runs.some(r => r.marked));
+        const said = cells.filter(runs => runs.length);
+        const whole = !lined && said.length > 0 && said.every(runs => runs.every(r => r.marked));
+        return (
+            <tr key={i} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
+                {cells.map((runs, k) => (
+                    <Cell key={k} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
+                        'break-words px-2 py-2 text-start sm:px-3 align-top',
+                        i < rows.length - 1 && 'border-b border-line',
+                        // A number keeps its unit beside it.
+                        /\d/.test(runs.map(r => r.text).join('')) && runs.reduce((n, r) => n + r.text.length, 0) <= 14 && 'whitespace-nowrap',
+                        Cell === 'th' && 'font-semibold text-strong',
+                        inPart && k === 0 && 'border-s-4 border-s-accent',
+                        // Filled to the edges, empty cells too, so a marked row reads as one.
+                        whole && 'bg-marked',
+                    )}>
+                        {lined ? runs.map(r => r.text).join('') : <Runs runs={runs} filled={whole} />}
+                    </Cell>
+                ))}
+            </tr>
+        );
+    };
+    return (
+        <div dir={dir} {...(fromTop ? { 'data-passage': '' } : {})} className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full border-collapse text-sm">
+                {head && <thead className="bg-inset">{line(rows[0], 0)}</thead>}
+                <tbody>{rows.map((r, i) => (head && i === 0 ? null : line(r, i)))}</tbody>
+            </table>
+        </div>
+    );
+}
 
 const siteOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
@@ -56,6 +99,7 @@ function PassageBody({ passage, partTo }: { passage: OpenedDocument; partTo: num
                         </div>
                     );
                 }
+                if (b.kind === 'table') return <PassageTable key={i} rows={b.rows} head={b.head} lined={lined} />;
                 const inPart = lined && b.runs.some(r => r.marked);
                 const words = lined ? b.runs.map(r => r.text).join('') : <Runs runs={b.runs} />;
                 // The line stands on the side the text starts from, so the block takes the text's direction.

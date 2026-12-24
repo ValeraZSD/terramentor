@@ -283,6 +283,33 @@ check('a video: the line has its time beside it', said.blocks.some(b => b.time =
 const wrapped = 'The usual starting dose of the medicine is five\nhundred milligrams, taken twice a day with meals.\n-- 1 of 1 --';
 const re = layOutPassage(wrapped, wrapped.indexOf('five'), wrapped.indexOf(', taken'));
 check('a PDF\'s line breaks are read as spaces, the mark still on its words', markedOf(re) === 'five hundred milligrams' && re.blocks.some(b => b.runs?.map(r => r.text).join('').includes('five hundred milligrams, taken twice')));
+const tableOf = (text, words) => { const i = text.indexOf(words); return layOutPassage(text, i, i + words.length).blocks; };
+const cellsIn = (b) => b.rows.map(r => r.map(c => c.map(x => (x.marked ? `*${x.text}*` : x.text)).join('')).join(';')).join('/');
+const kinds = (bs) => bs.map(b => b.kind).join();
+{
+    const w = tableOf('Rules.\n\nAgent | Strength | Time\n\nChlorine | 1,000 ppm | 10 minutes\n\nAlcohol | 70 percent | 1 minute\n\nAfter it.', 'Chlorine | 1,000 ppm | 10 minutes');
+    check('a Word table is a table, its first row the headings, the row marked cell by cell', kinds(w) === 'text,table,text' && w[1].head && cellsIn(w[1]) === 'Agent;Strength;Time/*Chlorine*;*1,000 ppm*;*10 minutes*/Alcohol;70 percent;1 minute', JSON.stringify(w));
+    const s = tableOf('## Sheet: Doses\nDrug | Dose | Note\nA | 5 mg\n | 7 mg | night', '7 mg');
+    check('a sheet: short rows are filled, an empty first cell stays, only the words marked', kinds(s) === 'heading,table' && cellsIn(s[1]) === 'Drug;Dose;Note/A;5 mg;/;*7 mg*;night', JSON.stringify(s));
+    const m = tableOf('Before.\n| a | b |\n|---|:-:|\n| one | two |\n| | four |\nAfter.', 'two');
+    check('a markdown table: no bars, no rule, its headings', kinds(m) === 'text,table,text' && m[1].head && cellsIn(m[1]) === 'a;b/one;*two*/;four', JSON.stringify(m));
+    check('names beside values have no headings', tableOf('Name | Ann\nWard | North\nBed | 12', 'Ann')[0].head === false);
+    check('a table whose top is cut off has no headings', tableOf('Chlorine | 10 minutes\nAlcohol | 1 minute\nPeroxide | 15 minutes', 'Alcohol')[0].head === false);
+    for (const [name, text] of [['one line with a bar', 'Choose yes | no here.\n\nThen go on.'], ['a formula in two lines', 'So P(A | B) is high\nand P(B | A) is low.'],
+        ['piped code', '```\nThis is a.txt | sort\ncat b.txt | sort\n```'], ['a transcript', '[0:01] this | that\n[0:05] here | there'],
+        ['a list of types', 'type This = B | C;\ntype D = E | F;'], ['a rule with absolute values', '|this + y| <= |this| + |y|\n|x - y| >= |x| - |y|'], ['indented code', '    cat this | grep x\n    cat that | grep y'],
+        ['a row wider than any table', `${'this | '.repeat(300)}x\na | b`], ['code with a fence inside', '````\n```\nthis | b\nc | d\n````']])
+        check(`${name} is not a table`, !kinds(tableOf(text, 'is')).includes('table'));
+    check('a dash for no value is a row, not a rule', cellsIn(tableOf('A | 5\n- | -\nB | 6', 'A')[0]) === '*A*;5/-;-/B;6');
+    check('numbered steps are rows', cellsIn(tableOf('Step | Time\n\n1) Wash | 20 s\n\n2) Dry | 10 s', '20 s')[0]) === 'Step;Time/1) Wash;*20 s*/2) Dry;10 s');
+    check('a text cut at its ends keeps the empty first and last cell', cellsIn(tableOf('| Mon | Tue\nAnn | 5 | 6\nB | 6 |', 'Mon')[0]) === ';*Mon*;Tue/Ann;5;6/B;6;');
+    const group = tableOf('# | Dose | Unit\nAdults\n1 | 5 | mg\n2 | 7 | mg', '7');
+    check('a row that names the rows under it stays in the table, a # over numbers is a heading of it', kinds(group) === 'table' && group[0].head && cellsIn(group[0]) === '#;Dose;Unit/Adults;;/1;5;mg/2;*7*;mg', JSON.stringify(group));
+    check('a name and a value first, numbers under them: no headings', tableOf('Name | Ann\nBed | 12\nAge | 47', 'Ann')[0].head === false);
+    check('a short rule is a rule', cellsIn(tableOf('|a|b|\n|-|-|\n|c|d|', 'c')[0]) === 'a;b/*c*;d');
+    const two = tableOf('a | b\n\nc | d\n\ne | f | g\n\nh | i | j', 'c | d');
+    check('two tables of different widths stay two', kinds(two) === 'table,table', JSON.stringify(two));
+}
 check('a web link names the words, short ones whole', atWords('https://a.org/p', 'at most 2 g, a week') === 'https://a.org/p#:~:text=at%20most%202%20g%2C%20a%20week');
 const longLink = atWords('https://a.org/p', 'one two three four five six seven eight nine ten eleven twelve thirteen-b');
 check('...long ones by their two ends', longLink === 'https://a.org/p#:~:text=one%20two%20three%20four%20five,nine%20ten%20eleven%20twelve%20thirteen%2Db', longLink);
@@ -307,6 +334,21 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
     await press(chips[1]);
     check('the chip opens its source at the first of its sentences', dialog()?.querySelector('mark')?.textContent === 'It is contraindicated below an eGFR of 30.');
     await close(); m.unmount();
+}
+{
+    const sheet = 'Agents of the ward.\n\nAgent | Strength | Time\n\nChlorine |  | 10 minutes\n\nAlcohol | 70 percent | 1 minute';
+    const at = sheet.indexOf('Chlorine'), whole = { status: 'found', id: 1, title: 'Agents', content: sheet, start: at, end: sheet.indexOf('\n\nAlcohol'), cutBefore: false, cutAfter: false, firstPage: null, original: false, address: null, webPage: false };
+    const was = globalThis.__api.openPassage;
+    for (const status of ['found', 'part']) {
+        globalThis.__api.openPassage = async () => ({ ...whole, status });
+        const m = mount({ content: two.text, citations: two.citations }); await settle();
+        await press(m.host.querySelector('[data-cite] button'));
+        const table = dialog()?.querySelector('table'), rows = [...(table?.querySelectorAll('tr') ?? [])];
+        if (status === 'found') check('a cited row is a marked row of a table, its headings above it', table?.querySelectorAll('thead th[scope="col"]').length === 3 && rows.map(r => r.querySelectorAll('.bg-marked:not(mark)').length).join() === '0,3,0' && [...table.querySelectorAll('mark')].map(x => x.textContent).join() === 'Chlorine,10 minutes' && !table.textContent.includes('|'), table?.outerHTML);
+        else check('...words not found: a line beside the rows of the part, nothing marked', rows[1]?.querySelector('td').className.includes('border-s-4') && !rows[0].querySelector('.border-s-4') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
+        await close(); m.unmount();
+    }
+    globalThis.__api.openPassage = was;
 }
 {
     const m = mount({ content: two.text, citations: two.citations, streaming: true }); await settle();
