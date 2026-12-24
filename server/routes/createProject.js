@@ -11,6 +11,7 @@ import {
 } from '../ai.js';
 import { chainFor } from '../aiJobs.js';
 import { avgSettingKey, callAnnouncedBy, createCreationTracker, CREATION_OPS } from '../creationEta.js';
+import { LOW_MS } from '../timeLeft.js';
 import { longestCreationSilenceMs } from '../creationCalls.js';
 import { createSlotGate } from '../creationSlots.js';
 import {
@@ -343,10 +344,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             messageKey: data.messageKey,
             params: data.params,
             phase: typeof data.phase === 'string' ? data.phase : undefined,
-            // What the creation screen counts down from, so the dock says the
-            // same; at 0 it still says the least there is, not a guess from the
-            // percentage. null withdraws a stale one.
-            ...(track ? { etaMs: track.left ? Math.max(1, track.left.shownMs) : null } : {}),
+            // The number the creation screen counts down from, as of this frame.
+            // Never less than the screen's "under a minute", or the dock would
+            // promise "1 s" while a last call runs on. null withdraws a stale one.
+            ...(track ? { etaMs: track.left ? Math.max(LOW_MS, track.left.shownMs) : null } : {}),
         });
         if (res.writableEnded) return false;
         // The dock's task rides beside the run: a run carried on or sent again

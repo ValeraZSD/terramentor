@@ -141,7 +141,8 @@ material is too long for one level. For a
 full course the model drafts the whole curriculum; with files, the course follows their chapters
 and each lesson draws first on the pages its topic came from. Lessons are written in your language unless
 you pick another, and a course that teaches a language is explained in yours. The draft runs in the
-background: its screen shows each stage and the time left, closing it does not stop it, and the
+background: its screen shows the course growing topic by topic and the time left (**Outline** there
+lists every stage), closing it does not stop it, and the
 task bar at the bottom of every page shows how far it has got. You can start studying as soon as
 the first lesson is written (the draft's screen offers **Start Studying** then); Today and the course's Study show
 a lesson still being written in its place, and it appears there when it is ready. Up to three drafts run at once on a
