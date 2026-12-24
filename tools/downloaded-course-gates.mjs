@@ -1346,8 +1346,10 @@ scenario('a page that comes up while the boot guard repairs it', async (c) => {
     c.check('fixture: the guard drops its worker', await until(() => p.tab.run(gone), 20_000));
     answers();
     c.check('fixture: the page comes up meanwhile, without one', await until(async () => !await p.tab.run(empty), 20_000) && await p.tab.run(gone));
+    // Put back now, what it saves would go with the rest.
+    await sleep(1_500);
+    c.check('nothing is put back while the repair runs', await p.tab.run(gone));
     await p.tab.run(() => { window.mayDrop = true; });
-    // Put back before that, it would go with the rest.
     c.check('fixture: then the saved pages go', await until(() => p.tab.run(() => window.toDrop > 0 && window.dropped === window.toDrop), 20_000), await p.tab.run(() => [window.toDrop, window.dropped]));
     c.check('the page is left running, and has the app kept again', await until(() => p.tab.run(appKept), 60_000) && await p.tab.run(() => window.samePage === true), await p.tab.run(async () => ({ same: window.samePage, workers: (await navigator.serviceWorker.getRegistrations()).length, caches: await caches.keys() })));
     // Nobody says that it is gone this time.
