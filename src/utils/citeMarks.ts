@@ -52,12 +52,12 @@ function placeOf(text: string, end: number): { at: number; own?: boolean } {
     return { at };
 }
 
-/** Where each copy of `near` outside a block ends in `text`, counted as the server counts them (`countCopies`). */
-function copiesOf(text: string, near: string, blocks = spansOf(text)): number[] {
+/** Where each copy of `near` outside the blocks of `text` ends, or inside them, counted as the server counts them (`countCopies`). */
+function copiesOf(text: string, near: string, blocks = spansOf(text), inside = false): number[] {
     const out: number[] = [];
     for (let at = text.indexOf(near); at >= 0; at = text.indexOf(near, at + 1)) {
         const end = at + near.length;
-        if (!blocks.some(([from, to]) => end > from && end < to)) out.push(end);
+        if (blocks.some(([from, to]) => end > from && end < to) === inside) out.push(end);
     }
     return out;
 }
@@ -78,7 +78,11 @@ export function pieceCitations(citations: Citation[] | null | undefined, before:
     let list = known.get(key);
     if (!list) {
         list = citations.map(c => {
-            if (!c.near || c.nth === -1) return c;
+            if (!c.near) return c;
+            if ((c.nth ?? 0) < 0) {
+                const above = copiesOf(before, c.near, undefined, true).length;
+                return !above ? c : c.nth! + above < 0 ? { ...c, nth: c.nth! + above } : { ...c, near: '' };
+            }
             const nth = (c.nth ?? 0) - copiesOf(before, c.near).length;
             return nth < 0 ? { ...c, near: '' } : nth === (c.nth ?? 0) ? c : { ...c, nth };
         });
@@ -100,7 +104,7 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
     const placed: { at: number; own?: boolean; i: number }[] = [];
     citations.slice(0, MOST).forEach((c, i) => {
         if (!c.near) return;
-        const end = copiesOf(clean, c.near, blocks)[c.nth ?? 0];
+        const end = (c.nth ?? 0) < 0 ? undefined : copiesOf(clean, c.near, blocks)[c.nth ?? 0];
         if (end === undefined) return;
         const spot = placeOf(clean, end);
         // Two passages of one source under one sentence are one number, opening words that were found.
@@ -122,13 +126,25 @@ export function placeCiteMarks(text: string, citations: readonly Citation[] | nu
     return out + clean.slice(from);
 }
 
+/** The citations of `text` for one card in it: a sentence may stand in two cards and rest on another passage in each. */
+export function cardCitations(citations: readonly Citation[], text: string, card: string): readonly Citation[] {
+    const at = text.indexOf(card);
+    if (at < 0 || !citations.some(c => (c.nth ?? 0) < 0)) return citations;
+    const blocks = spansOf(text);
+    return citations.map(c => {
+        if (!c.near || !((c.nth ?? 0) < 0)) return c;
+        const end = copiesOf(text, c.near, blocks, true)[-c.nth! - 1];
+        return end > at && end <= at + card.length ? c : { ...c, near: '' };
+    });
+}
+
 /**
  * The citations for one side of a side-by-side card. The words before a mark
  * were kept from the card's source, where a side's name can stand on the same
  * line ("Wrong: ..."), so a side is also looked through without it.
  */
 export function sideCitations(side: string, citations: readonly Citation[]): Citation[] {
-    return citations.map(c => (c.nth !== -1 ? { ...c, near: '' } : { ...c, nth: 0, near: side.includes(c.near) ? c.near : c.near.replace(/^[^:\n]{1,40}:\s+/, '') }));
+    return citations.map(c => (!((c.nth ?? 0) < 0) ? { ...c, near: '' } : { ...c, nth: 0, near: side.includes(c.near) ? c.near : c.near.replace(/^[^:\n]{1,40}:\s+/, '') }));
 }
 
 interface HastNode {

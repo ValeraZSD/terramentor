@@ -252,6 +252,7 @@ check('with no sources, text in double brackets stays', liftQuotes('See [[1 "one
     check('...a quoted fence ends with its quotation, and closes no other', [open, inner].every(t => [resolveCitations(t, SOURCES).text.split('\n\n---\n')[0], stripCitationMarkers(t)].every(r => r === t.replace(/\[\[1 "alpha beta"\]\]$/, ''))), JSON.stringify([open, inner].map(t => [resolveCitations(t, SOURCES).text, stripCitationMarkers(t)])));
     const item = '1. Rest.\n\n    Drink water. [[1 "alpha beta"]]';
     check('...a paragraph of a list item is not', !resolveCitations(item, SOURCES).text.includes('[[') && !stripCitationMarkers(item).includes('[['));
+    check('double brackets still arriving in code show as they are, named ones do not', stripCitationMarkers('```\nm = [[1 "alpha beta') === '```\nm = [[1 "alpha beta' && stripCitationMarkers('```\nm = [[src:1 "alp') === '```\nm =');
     check('a finished [[1]] at the end of a text stays, one still arriving does not show', stripCitationMarkers('A = [[1]]') === 'A = [[1]]' && ['A [[1', 'A [[1]', 'A [[1] "al', 'A [[1 "al'].every(t => stripCitationMarkers(t) === 'A'));
 }
 {
@@ -381,7 +382,7 @@ check('the vault is searched on every turn, the open topic\'s documents first', 
 check('...and the whole library when the page\'s scope finds nothing', /searchDocuments\(message, null, null, limit\)/.test(indexSrc));
 check('the web is only searched when the setting allows it',
     /chatTools\(\{ web: webSearchEnabled\(\)/.test(indexSrc));
-check('the streaming turn resolves before it stores', /resolveCitations\(stripSendStamp\(placedText\.text\), ragSources, /.test(indexSrc));
+check('the streaming turn resolves before it stores', /withoutSendStamp\(placedText\.text, moved\);\s*const resolved = resolveCitations\(raw, ragSources, /.test(indexSrc));
 check('the resolved answer is handed back in the terminal frame', /content: finalContent \|\| null/.test(indexSrc));
 
 section('a source cannot write into the answer the app acts on');

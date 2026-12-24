@@ -732,7 +732,7 @@ export interface ChatMessage {
 export interface Citation {
     /** The last words before the mark, exactly as stored: where its number goes. */
     near: string;
-    /** Which copy of those words, from 0, where the text says them more than once; -1 for a mark inside a block (a side-by-side card). */
+    /** Which copy of those words, from 0, where the text says them more than once; for a mark inside a block (a side-by-side card), which copy inside one, from -1 down. */
     nth?: number;
     /** Which entry of the Sources line it is, from 0. The number shown is one more. */
     entry: number;

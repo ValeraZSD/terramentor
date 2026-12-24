@@ -67,8 +67,9 @@ function lettersOf(text) {
 }
 
 /** Reference numbers and list indices, `[2]`, and the signs that turn a statement round. A quotation's `>` opens its line. */
-const SIGNS = /\[\d{1,3}\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)/gu;
-const signsOf = (text) => (String(text).match(SIGNS) ?? []).map(x => ({ '<=': '\u2264', '>=': '\u2265', '\u2212': '-' }[x] ?? x));
+const SIGNS = /\[\d{1,3}\]|<=|>=|(?<!(?:^|\n)[ \t]*)>|[<\u2264\u2265=\u2260+\u00B1]|(?<!\p{N} ?)(?<!\p{L})[-\u2212](?=\d)|[\u00D7\u00F7]|(?<=\d ?)[xX](?!\p{L})|(?<=\d )\\?\*(?= \d)|(?<=[\p{L})] )\u2212(?= [\p{L}\p{N}(])|(?<=\p{N} )\u2212(?= [\p{L}(])/gu;
+const signNamed = (x) => ({ '<=': '\u2264', '>=': '\u2265', '\u2212': '-', x: '\u00D7', X: '\u00D7', '*': '\u00D7', '\\*': '\u00D7' }[x] ?? x);
+const signsOf = (text) => (String(text).match(SIGNS) ?? []).map(signNamed);
 
 /** A number as it is compared: "1,000" is 1000 and "1,5" is 1.5. */
 const plainNumber = (raw) => raw.replace(/,(?=\d{3}(?:\D|$))/g, '').replace(',', '.');
@@ -79,8 +80,17 @@ const BOUND_NUMBER = new RegExp(`(${BOUND})(\\d+(?:[.,]\\d+)*)`, 'gu');
 const BOUND_BEFORE = new RegExp(`(?:${BOUND})$`, 'u');
 /** `text` from `start` to `end`, a `>` it opens with still a sign where words stand before it on its line. */
 const inPlace = (text, start, end) => (/\S[ \t]*$/.test(text.slice(Math.max(0, start - 40), start)) ? '.' : '') + text.slice(start, end);
-/** A quote that opens `> 20` was copied from a limit, not from a quotation. */
-const quoted = (quote) => String(quote).replace(/^\s*(?=>=?\s?\d)/, '.');
+/**
+ * A quote as its signs are read: one that opens `> 20` was copied from a limit,
+ * not from a quotation, and its "a - b" is a minus where the source has one.
+ */
+const quoted = (quote, source = '') => {
+    const own = String(quote).replace(/^\s*(?=>=?\s?\d)/, '.');
+    if (!source.includes('\u2212')) return own;
+    const there = source.toLowerCase();
+    // Between the same two words: beside a minus, " - " may still be a dash.
+    return own.replace(/([\p{L}\p{N})]+) -(?= ([\p{L}\p{N}(]+))/gu, (as, a, b) => there.includes(`${a} \u2212 ${b}`.toLowerCase()) ? `${a} \u2212` : as);
+};
 /** The numbers of a text that carry such a sign, each with it. */
 const boundNumbers = (text) => [...String(text).matchAll(BOUND_NUMBER)].map(m => ({ n: plainNumber(m[2]), says: signsOf(`${m[1].trim()}1`).join('') + plainNumber(m[2]) }));
 
@@ -89,11 +99,19 @@ const boundNumbers = (text) => [...String(text).matchAll(BOUND_NUMBER)].map(m =>
  * A `[2]` only the source has is a footnote the quote left out.
  */
 function sameSigns(text, start, end, said) {
-    const wanted = signsOf(quoted(said)), there = signsOf(inPlace(text, start, end) + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
+    const says = inPlace(text, start, end), wanted = signsOf(quoted(said, says)), there = signsOf(says + (/^(?:\[\d{1,3}\])+/.exec(text.slice(end, end + 40))?.[0] ?? ''));
     const plain = (list) => list.filter(x => x[0] !== '[').join('');
     let from = 0;
     return plain(wanted) === plain(there)
         && wanted.filter(x => x[0] === '[').every(x => { const i = there.indexOf(x, from); from = i + 1; return i !== -1; });
+}
+
+/** Are the quote's numbers in the source in the order it gives them? "A 12, B 30" is not "A 30, B 12". */
+function sameOrder(says, quote) {
+    const list = (text) => (String(text).normalize('NFKC').match(/\d+(?:[.,]\d+)*/g) ?? []).map(plainNumber);
+    const there = list(says);
+    let from = 0;
+    return list(quote).every(n => { const i = there.indexOf(n, from); from = i + 1; return i !== -1; });
 }
 
 /** Does the source join two words of the quote with a sign the quote left out? "alpha + beta" is not "alpha beta". */
@@ -101,7 +119,7 @@ function joinsWithSign(says, quote) {
     const WORD = /[\p{L}\p{M}]+|\d+(?:[.,]\d+)*/gu;
     const plain = (text) => String(text).normalize('NFKC').toLowerCase();
     const words = new Set(plain(quote).match(WORD) ?? []);
-    const kept = signsOf(quoted(quote));
+    const kept = signsOf(quoted(quote, says));
     return [...says.matchAll(SIGNS)].some(m => {
         // A footnote, and the line drawn under a heading.
         if (m[0][0] === '[' || m[0] === '=' && (says[m.index - 1] === '=' || says[m.index + 1] === '=')) return false;
@@ -110,7 +128,7 @@ function joinsWithSign(says, quote) {
         // A script without spaces has no words to compare: its letters beside the sign.
         const has = (word, beside) => words.has(word) || UNSPACED.test(beside ?? '') && plain(quote).includes(beside);
         if (!has(before, before?.slice(-2)) || !has(after, after?.slice(0, 2))) return false;
-        const i = kept.indexOf(signsOf(`.${m[0]}1`)[0]);
+        const i = kept.indexOf(signNamed(m[0]));
         if (i !== -1) kept.splice(i, 1);
         return i === -1;
     });
@@ -264,7 +282,7 @@ export function matchSentence(text, quote) {
     const wanted = termsOf(quote);
     if (wanted.size < 2) return null;
     const numbers = [...wanted].filter(t => /^\d/.test(t));
-    const signs = signsOf(quoted(quote));
+    const signs = (says) => signsOf(quoted(quote, says));
     // Of the numbers the quote names, each has the sign it has there, or none: "> 20" is not "20".
     const bounds = (list) => [...new Set(list.filter(b => numbers.includes(b.n)).map(b => b.says))].sort().join();
     const bound = bounds(boundNumbers(quoted(quote)));
@@ -285,8 +303,8 @@ export function matchSentence(text, quote) {
         if (!numbers.every(t => terms.has(t))) return;
         const says = inPlace(text, list[0].start, list[list.length - 1].end);
         const there = signsOf(says);
-        if (!signs.every(x => there.includes(x))) return;
-        if (bound !== bounds(boundNumbers(says)) || joinsWithSign(says, quote)) return;
+        if (!signs(says).every(x => there.includes(x))) return;
+        if (bound !== bounds(boundNumbers(says)) || joinsWithSign(says, quote) || !sameOrder(says, quote)) return;
         let held = 0, words = 0;
         for (const [t, w] of weight) if (terms.has(t)) { held += w; words++; }
         if (words < 2) return;

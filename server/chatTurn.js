@@ -27,7 +27,7 @@ import { CLAIM_NOTE, NOT_CHANGED_ROW, BOXES_KEPT_NOTE, MARKS_KEPT_NOTE, MARKS_SA
 import * as tasks from './tasks.js';
 import { assistantSettingsBlock, changedFrom, markersUnclear, readSettable, readSettingsBefore, settingKeysIn, settingMarkersIn, settingsBefore } from './assistantSettings.js';
 import {
-    chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp,
+    chatNowBlock, createStampFilter, resolveTimeZone, stampHistory, stripSendStamp, withoutSendStamp,
 } from './chatContext.js';
 import { getGateConfig, getSetting } from './settingsStore.js';
 import { activeGenerations } from './creationRuns.js';
@@ -637,14 +637,15 @@ async function runChatTurn({ conversationId, message, page = {}, attachments = [
         const keptReasoning = thinkingText ? thinkingText.slice(0, REASONING_SAVE_CAP) : null;
         // The stored text and its lookup rows, measured in that same text.
         const stored = (placedText) => {
-            // The stamp goes first: a mark is placed by the stored words before it.
-            const resolved = resolveCitations(stripSendStamp(placedText.text), ragSources, ragItems.map(i => i.content));
-            const content = resolved.text;
-            const citations = citationsFor(resolved.marks, ragItems);
-            const calls = placedText.placed.length || placedText.text !== fullResponse
+            const moved = placedText.placed.length || placedText.text !== fullResponse
                 ? toolCalls.map(c => (c?.at && Number.isFinite(c.at.content) ? { ...c, at: { ...c.at, content: placedText.mapOffset(c.at.content) } } : c))
                 : toolCalls;
-            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw: placedText.text, stored: content, reasoning: keptReasoning || '', sources: ragSources, contents: ragItems.map(i => i.content) }) : null };
+            // The stamp goes first: a mark is placed by the stored words before it.
+            const { text: raw, calls } = withoutSendStamp(placedText.text, moved);
+            const resolved = resolveCitations(raw, ragSources, ragItems.map(i => i.content));
+            const content = resolved.text;
+            const citations = citationsFor(resolved.marks, ragItems);
+            return { content, citations: citations.length ? citations : null, actions: toolCalls.length ? storedActions(calls, { raw, stored: content, reasoning: keptReasoning || '', sources: ragSources, contents: ragItems.map(i => i.content) }) : null };
         };
         const whole = { append: !signal.aborted };
         const photos = photoTurn.place(fullResponse, whole);

@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import type { Citation } from '../types';
 import { FOCUS_RING, cx } from './ui/vocabulary';
 
-/** The citations of the text being drawn, and what a press on one does. */
+/** The citations of the text being drawn, that text, and what a press on one does. */
 export interface Cites {
+    text: string;
     list: readonly Citation[];
     open: (index: number) => void;
 }

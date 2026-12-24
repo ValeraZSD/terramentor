@@ -36,7 +36,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from './ui/Button';
 import { isInertOwnAddress, isSameOrigin, planLink } from '../utils/sameOrigin';
 import { splitSourcesTail } from '../utils/citations';
-import { CITE_TAG, placeCiteMarks, sideCitations } from '../utils/citeMarks';
+import { CITE_TAG, cardCitations, placeCiteMarks, sideCitations } from '../utils/citeMarks';
 import { stripPhotoMarkers } from '../utils/photoMarkers';
 import { listSide, numberRoom } from '../utils/listSide';
 import SourceList from './SourceList';
@@ -297,6 +297,13 @@ function parseCompareOnce(source: string) {
     return parsedCompares.get(source)!;
 }
 
+/** A card's own citations, for the numbers on its sides. */
+function CardCites({ card, children }: { card: string; children: ReactNode }) {
+    const cites = useContext(CiteContext);
+    const own = useMemo(() => cites && { ...cites, list: cardCitations(cites.list, cites.text, card) }, [cites, card]);
+    return <CiteContext.Provider value={own}>{children}</CiteContext.Provider>;
+}
+
 const renderSideText = (markdown: string) => <SideMarkdown content={markdown} />;
 // On the card's own background, lined up with the side's name: the side is
 // the code's box, so a second tint inside it would be a box in a box.
@@ -346,7 +353,7 @@ const htmlComponents: Components = {
         // answers are prepared for it, so elsewhere the fence stays code.
         if (isBlock && match?.[1] === 'compare' && origin.surface === 'assistant' && !inCompare) {
             const block = parseCompareOnce(value);
-            if (block) return <CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} />;
+            if (block) return <CardCites card={value}><CompareCard block={block} renderText={renderSideText} renderCode={renderSideCode} /></CardCites>;
             // One the preparation did not reach (inside a quote) and that is
             // no card: its words, never the fence's source.
             return renderSideText(compareAsProse(value));
@@ -558,7 +565,7 @@ const Markdown = memo(({ content, className = '', streaming = false, autoRepair 
     const numbered = useMemo(() => placeCiteMarks(readable, cited), [readable, cited]);
     const [shownCite, setShownCite] = useState<number | null>(null);
     const openCite = useCallback((index: number) => setShownCite(index), []);
-    const cites = useMemo(() => (cited?.length ? { list: cited, open: openCite } : null), [cited, openCite]);
+    const cites = useMemo(() => (cited?.length ? { text: readable, list: cited, open: openCite } : null), [readable, cited, openCite]);
     const shown = shownCite == null ? null : cited?.[shownCite] ?? null;
     // Repair layers, in order: unwrap a visual fence the model nested inside
     // another, find the assistant's side-by-side cards (before the layers

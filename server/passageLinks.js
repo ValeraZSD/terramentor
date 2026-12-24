@@ -12,7 +12,7 @@
 
 import db from './database.js';
 import { lazyStatement } from './statements.js';
-import { findQuote, locateSupport } from './citedPassages.js';
+import { findQuote, locateSupport, SUPPORT_MAX } from './citedPassages.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 
 /** Marked sentences kept for one answer or lesson part. */
@@ -62,6 +62,14 @@ function withEnds(content, { start, end }, text) {
 /** Where a mark's number goes, and which source it is. */
 const placeOf = (mark) => ({ near: mark.near, ...(mark.nth ? { nth: mark.nth } : {}), entry: mark.entry });
 
+/** How a passage begins: as its document has it, or as it was read when the document says something else by now. */
+function beginsAs(read, now) {
+    // A page is handed over under a `[Page 3]` line its document does not have.
+    const text = read.replace(/^\s*\[Page \d+\]\s*/, '').trimStart(), here = now.slice(0, BEGINS);
+    const own = text.length > BEGINS ? text.slice(0, BEGINS).replace(/\s+\S*$/, '') : text;
+    return here.includes(own) || findQuote(now.slice(0, BEGINS * 4), own, null, { whole: true }) ? here : own;
+}
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
@@ -76,7 +84,7 @@ function inDocument(mark, item) {
     const out = { ...placeOf(mark), doc: doc.uuid, from, to };
     const read = String(item.content ?? '') || content.slice(from, to);
     const support = locateSupport(read, mark);
-    if (!support) return { ...out, ...saidIn(mark), begins: content.slice(from, Math.min(to, from + BEGINS)) };
+    if (!support) return { ...out, ...saidIn(mark), begins: beginsAs(read, content.slice(from, to)) };
     const words = read.slice(support.start, support.end);
     const at = from + support.start;
     if (content.startsWith(words, at)) return { ...out, from: at, to: at + words.length, text: words };
@@ -86,6 +94,8 @@ function inDocument(mark, item) {
     // The words as they were handed over and no more: what the document says
     // around a passage cut inside a sentence, the model never read.
     const { start, end } = withEnds(content, { start: from + found.start, end: from + found.end }, words);
+    // Laid out so wide by now that no press could send it: the words as they were read.
+    if (end - start > SUPPORT_MAX) return { ...out, text: words };
     return { ...out, from: start, to: end, text: content.slice(start, end) };
 }
 
