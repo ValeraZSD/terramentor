@@ -497,8 +497,14 @@ section('the page: moving, stretching, listing');
         same('…and two letters alike say nothing', page.withTwins([said('Na', 0, 0)], [said('Na', 0.5, 0.5)]).length, 1);
         same('…while two signs of a script without letters do', page.withTwins([said('心臓', 0, 0)], [said('心臓', 0.5, 0.5)]).length, 2);
         same('a name printed twice is one part with two covers', page.coversOn(hand, hand, [], 4).map(s => [s.n, s.name]), [[4, 'Phalanges'], [5, 'Wrist'], [4, 'Phalanges'], [6, 'phalanges']]);
-        const renamed = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
-        same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, renamed, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
+        const fingers = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
+        same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, fingers, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
+        same('…and a part covered again has the name the learner gave it, not the one read there', page.coversOn([hand[1], hand[2]], hand, [], 4, [[{ n: 1, kind: 'box', at: hand[1].at, name: 'Carpus' }], fingers]).map(s => s.name), ['Carpus', 'PHALANGES']);
+        // A province in large letters, broken around the town between its halves.
+        const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];
+        const around = (...list) => page.withLabelsUnder([], list, lake, [], 1).shapes.map(s => s.name ?? '');
+        same('a smaller name between the halves of a large one gives it no word', around(large('FLEVO', 0.1, 0.1), said('LELYSTAD', 0.12, 0.2), large('LAND', 0.1, 0.3)), ['FLEVO', '', 'LAND']);
+        same('…and one beside them does', around(large('FLEVO', 0.1, 0.1), large('LAND', 0.1, 0.2), said('LELYSTAD', 0.12, 0.3)), ['FLEVO', 'LAND', 'LELYSTAD']);
         const words = [said('Left', 0.1, 0.1), said('Ventricle', 0.1, 0.14), said('Right', 0.7, 0.1), said('Ventricle', 0.7, 0.14)];
         const halves = page.coversOn(words, words, [], 1), overLeft = [0.09, 0.09, 0.21, 0.19];
         const joinLeft = (shapes, labels) => page.takeIn(page.leaveTwins(shapes, labels, overLeft, null, 9), overLeft, null, none)?.shapes.map(s => [s.n, s.name]);

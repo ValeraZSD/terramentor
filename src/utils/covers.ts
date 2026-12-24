@@ -63,11 +63,20 @@ export const labelsLeft = (labels: FoundLabel[], shapes: Cover[]) => labels.filt
 /**
  * The covers with the found labels a box lies over, each as a piece of its own
  * for `takeIn`: a box over "Left" and "Ventricle" is one part with both words.
+ * A smaller name between two in large letters (a town between the halves of its
+ * province's name) lies under the cover and gives it no word.
  * `before`: the covers as they were before the box, whose labels are theirs.
  */
 export function withLabelsUnder(shapes: Cover[], labels: FoundLabel[], box: Box, before: Cover[], n: number): { shapes: Cover[]; under: FoundLabel[] } {
-    const under = labelsLeft(labels, before).filter(l => shareUnder(l.at, box) >= TAKEN_IN);
+    const read = inReadingOrder(labelsLeft(labels, before).filter(l => shareUnder(l.at, box) >= TAKEN_IN));
+    const under = read.map((l, i) => (read.some((big, j) => j < i && smallerType(big, l)) && read.some((big, j) => j > i && smallerType(big, l)) ? { ...l, name: '' } : l));
     return { shapes: [...shapes, ...under.map((l, i): Cover => ({ n: n + i, kind: 'box', at: l.at, ...(l.name ? { name: l.name } : {}) }))], under };
+}
+
+/** `b` in plainly smaller type than `a`: lower, and narrower for each letter (as in server/labelBoxes.js). */
+function smallerType(a: FoundLabel, b: FoundLabel): boolean {
+    const letter = (l: FoundLabel) => (l.at[2] - l.at[0]) / (l.name.match(/[\p{L}\p{N}]/gu)?.length || 1);
+    return a.at[3] - a.at[1] > (b.at[3] - b.at[1]) * 1.15 && letter(a) > letter(b) * 1.2;
 }
 
 /** What a label's name is compared by, or null for one too short or too doubtful to say that two are the same. */
@@ -87,13 +96,14 @@ export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabe
 /**
  * Covers for `chosen` out of the found `labels`, one number for each name: two
  * that say the same are one part, and so is one whose twin already has a cover.
- * Numbers start at `n`.
+ * A part whose cover was taken off before (`before`, as in `nameThere`) has its
+ * own name again. Numbers start at `n`.
  */
-export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number): Cover[] {
+export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
     const partOf = new Map<string, { n: number; name: string }>();
     for (const s of shapes) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
     return chosen.map((l): Cover => {
-        const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: l.name };
+        const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
         if (said) partOf.set(said, part);
         return { n: part.n, kind: 'box', at: l.at, ...(part.name ? { name: part.name } : {}) };
     });

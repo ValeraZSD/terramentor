@@ -230,15 +230,16 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
     /** Undo gives a number free again, and a joined part drops one: the doubt about its old name goes with it. */
     const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
-    /** Found labels covered, each with the name read there, if one was. One pressed label takes the others that say the same with it. */
+    /** Found labels covered, each with the name its part had before, or the one read there. One pressed label takes the others that say the same with it. */
     const coverLabels = (pressed: FoundLabel[], typing: boolean) => {
         remember();
         const first = freeNumber();
         const found = withTwins(pressed, left);
-        const made = coversOn(found, labels ?? [], shapes, first);
+        const made = coversOn(found, labels ?? [], shapes, first, earlier());
         setShapes([...shapes, ...made]);
-        if (made.some(s => s.name)) setNamesRead(true);
-        doubt(made.map(s => s.n).filter(n => n >= first), made.filter((s, i) => s.name && !found[i].sure).map(s => s.n));
+        const read = made.filter((s, i) => s.name && s.name === found[i].name);
+        if (read.length) setNamesRead(true);
+        doubt(made.map(s => s.n).filter(n => n >= first), read.filter(s => !found[made.indexOf(s)].sure).map(s => s.n));
         setChosen(pressed.length === 1 ? shapes.length : null);
         if (typing && pressed.length === 1 && !made[0].name) setTypeIn(made[0].n);
     };
@@ -250,13 +251,17 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         const all = withLabelsUnder(shapes, words, at, before, free);
         const joined = takeIn(leaveTwins(all.shapes, labels ?? [], at, place, free + all.under.length), at, place, saved);
         if (!joined) return false;
-        const { n, name } = joined.shapes[joined.place];
+        const { n, at: whole, name: read } = joined.shapes[joined.place];
+        // Only found labels under it: a part covered again takes back its name, not what was read there.
+        const old = place == null && !shapes.some(s => s.n === n) ? nameThere(whole, shapes, earlier()) : '';
+        const name = old || read;
         const kept = new Set(joined.shapes.map(s => s.n)), gone = all.shapes.map(s => s.n).filter(x => x === n || !kept.has(x));
         remembered(n);
-        setShapes(joined.shapes);
+        setShapes(old ? joined.shapes.map(s => (s.n === n ? { ...s, name: old } : s)) : joined.shapes);
         setChosen(joined.place);
-        if (all.under.some(l => l.name)) setNamesRead(true);
-        doubt(gone, gone.some(x => unsure.has(x)) || all.under.some(l => l.name && !l.sure) ? [n] : []);
+        const asRead = name === read;
+        if (asRead && all.under.some(l => l.name)) setNamesRead(true);
+        doubt(gone, asRead && (gone.some(x => unsure.has(x)) || all.under.some(l => l.name && !l.sure)) ? [n] : []);
         if (typing && !name) setTypeIn(n);
         return true;
     };
