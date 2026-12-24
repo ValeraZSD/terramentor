@@ -137,8 +137,8 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         setAnswers(all => all.filter(a => a.id !== name));
         const ofCard = undoSteps.current.filter(s => s.index === index);
         for (const step of ofCard) if (step.given?.name === name) step.uncounted = true;
-        // Another answer of the card may count.
-        if (ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
+        // Another answer of the card may count. One of a run before this one is no card of this.
+        if (index >= 0 && ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
     });
 
     const handleRate = async (rating: ReviewRating) => {
@@ -276,6 +276,8 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         const list = answeredCards(answers, removed);
         const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
         const missed = list.filter(c => c.ratings.includes('again'));
+        // A deleted card stays out of it: the caller's list may still hold it.
+        const next = missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id));
         /** Another run of these cards, as they were saved: one rated in this run is not due again yet. */
         const again = (cards: Flashcard[]) => {
             undoSteps.current = [];
@@ -307,12 +309,12 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     </div>
 
                     <div className="flex gap-3 mt-8 justify-center">
-                        {/* An undo landing in the new run would open it on the old card. A deleted
-                            card stays out of it: the caller's list may still hold it. */}
-                        <Button disabled={undoing}
-                            onClick={() => again(missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id)))}>
-                            {missed.length ? t("Practise the {{count}} you missed", { count: missed.length }) : t("Study again")}
-                        </Button>
+                        {/* An undo landing in the new run would open it on the old card. */}
+                        {next.length > 0 && (
+                            <Button disabled={undoing} onClick={() => again(next)}>
+                                {missed.length ? t("Practise the {{count}} you missed", { count: missed.length }) : t("Study again")}
+                            </Button>
+                        )}
                         <Button variant="primary" onClick={onClose}>
                             {t("Done")}
                         </Button>

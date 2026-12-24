@@ -214,9 +214,16 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         if (!quiet || !listed.current[kind]) setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
     // The dashboard can stand beside this panel, with its own count of the course's cards.
+    // Once for a whole save: the cards of one picture come here one by one.
+    const recounting = useRef(false);
     const recountCourse = () => {
-        const s = useStore.getState();
-        if (s.currentProjectId != null && s.dashboardData) void s.loadDashboard(s.currentProjectId);
+        if (recounting.current) return;
+        recounting.current = true;
+        queueMicrotask(() => {
+            recounting.current = false;
+            const s = useStore.getState();
+            if (s.currentProjectId != null && s.dashboardData) void s.loadDashboard(s.currentProjectId);
+        });
     };
     const noteWrite = (kind: ListKind) => {
         writes.current[kind]++;
