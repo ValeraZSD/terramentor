@@ -529,6 +529,7 @@ scenario('whoever counts answers is told when those that waited are over', async
     await c.give(tab, six);
     await tab.run(() => { const own = fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); window.see = () => { window.fetch = own; dispatchEvent(new Event('online')); }; });
     c.check('fixture: this tab knows that it is gone', await until(() => tab.run(() => t.serverDown()), 10_000));
+    c.check('fixture: the other has read what waits', await until(async () => (await other.run(inPage.all)).includes(six.id), 10_000), await other.run(inPage.all));
     await c.back(g, other);
     c.check('fixture: the other sends what waits', await until(async () => six.held() === 1 && await none(), 10_000) && await tab.run(() => t.serverDown()) && (await over()).length === 3, await over());
     await tab.run(() => see());
@@ -693,6 +694,19 @@ scenario('two tabs giving answers in the same moment', async (c) => {
     await tabs[0].close();
     await c.back(g, tabs[1]);
     c.check('the tab that is left sends them all', await until(async () => (await tabs[1].run(inPage.all)).length === 0));
+});
+
+scenario('an answer given in another tab, which is closed before it could go', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), left = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    await tab.close();
+    g.rule = UP;
+    c.check('fixture: the tab that is left has read it, and has seen no sign of a connection lost or found', await until(async () => (await left.run(inPage.all)).includes(a.id)) && await left.run(() => !t.serverDown()));
+    c.check('it is sent from there all the same', await until(() => a.held() === 1, 15_000) && await until(async () => (await left.run(inPage.all)).length === 0), [a.held(), await left.run(inPage.all)]);
 });
 
 scenario('the page is left in the moment of the answer', async (c) => {

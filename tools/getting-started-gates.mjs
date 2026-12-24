@@ -111,6 +111,10 @@ const stubs = {
         useStore.getState = () => g.__st.state;`,
     'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });`,
     'navigate': `export const useAppNavigate = () => (...args) => { (globalThis.__calls ??= []).push(['navigate', ...args]); };`,
+    // Answers given without the computer, and the word that they are with it.
+    'sender': `const over = globalThis.__over = new Set();
+        export const answersToSend = () => false;
+        export const onWaitingSent = (fn) => { over.add(fn); return () => over.delete(fn); };`,
     // The plan dialog as its host loads it: counts its own loading, draws a
     // marker while the store says open, and fails on demand.
     'schedule': `import { createElement } from 'react';
@@ -128,6 +132,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /hooks\/useAppNavigate$/ }, () => ({ path: 'navigate', namespace: 'stub' }));
+        b.onResolve({ filter: /offline\/answerSender$/ }, () => ({ path: 'sender', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\/ScheduleModal$/ }, () => ({ path: 'schedule', namespace: 'stub' }));
         b.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js', resolveDir: root }));
     },
@@ -140,6 +145,7 @@ try {
             contents: `export { default as OnboardingCard } from './src/components/feed/OnboardingCard';
                 export { stepTargets, RECHECK_MS } from './src/components/feed/onboardingSteps';
                 export { default as HelpMark } from './src/components/ui/HelpMark';
+                export * as reach from './src/utils/serverReach';
                 export { default as ScheduleModalHost, preloadScheduleModal } from './src/components/ScheduleModalHost';`,
             resolveDir: root, loader: 'tsx',
         },
@@ -152,7 +158,7 @@ try {
 } catch (e) {
     console.log(`  (could not bundle: ${String(e.message).split('\n').slice(0, 3).join(' | ')})`);
 }
-const { OnboardingCard, stepTargets, HelpMark, ScheduleModalHost, preloadScheduleModal } = mod;
+const { OnboardingCard, stepTargets, HelpMark, ScheduleModalHost, preloadScheduleModal, reach } = mod;
 // Past the card's wait before it asks again (`RECHECK_MS`), with room for the
 // answer to be drawn.
 const RECHECK = (mod.RECHECK_MS ?? 400) + 300;
@@ -330,13 +336,17 @@ async function mountCard(targets, steps, extra = {}) {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const r = createRoot(host);
-    await act(() => r.render(h(OnboardingCard, { targets, onShow: (k) => shown.push(k) })));
+    let top = true;
+    const draw = (t) => act(() => r.render(h(OnboardingCard, { targets: t, onShow: (k) => shown.push(k), atTop: () => top })));
+    await draw(targets);
     await settle();
     return {
+        /** The reader has gone on down the page, or is at its top. */
+        reads: (down) => { top = !down; },
         host, r, shown,
         asked: () => asked,
         setAnswer: (s) => { answer = status(s); },
-        rerender: (t) => act(() => r.render(h(OnboardingCard, { targets: t, onShow: (k) => shown.push(k) }))),
+        rerender: draw,
         done: async () => { await act(() => r.unmount()); host.remove(); },
     };
 }
@@ -550,6 +560,45 @@ if (OnboardingCard) {
     ok('…and a tick elsewhere leaves focus on what has it', /3 of 5 done/.test(late.host.textContent) && document.activeElement === mark, document.activeElement?.outerHTML?.slice(0, 80));
     await late.done();
     globalThis.__set({ feedSavedByNode: {}, projects: [] });
+
+    // Opened without the computer: there is nothing to draw until it is back.
+    const lost = () => act(async () => { reach.noteSilence(); });
+    const back = async () => { await act(async () => { reach.noteAnswered(); }); await settle(); };
+    const sent = async () => { await act(async () => { for (const fn of globalThis.__over) fn(); }); await settle(); };
+    const away = async (steps, dismissed = false) => {
+        let here = false;
+        await lost();
+        const c = await mountCard(targetsAll, steps, { getOnboarding: () => (here ? Promise.resolve(status(steps, dismissed)) : Promise.reject(new Error('Failed to fetch'))) });
+        return { ...c, has: () => /Getting started/.test(c.host.textContent), says: () => c.host.textContent, comes: async () => { here = true; await back(); } };
+    };
+    const a = await away({ project: true });
+    ok('without the computer: no card', !a.has());
+    await a.comes();
+    ok('…and it is here once the computer is back', a.has() && /1 of 5 done/.test(a.says()), a.says().slice(0, 80));
+    await a.done();
+    const b = await away({ project: true });
+    b.reads(true);
+    await b.comes();
+    await sent();
+    ok('the computer is back with the reader further down the page: it does not push away what they read', !b.has());
+    await b.done();
+    const d = await away({ project: true }, true);
+    await d.comes();
+    ok('dismissed before: it does not come back with the computer', !d.has());
+    await d.done();
+    const e = await mountCard(targetsAll, { project: true });
+    e.setAnswer({ project: true, lesson: true, answer: true });
+    await lost();
+    await back();
+    const early = /1 of 5 done/.test(e.host.textContent);
+    await sent();
+    ok('what was read and answered meanwhile ticks once it is with the computer, and it is not asked before', early && /3 of 5 done/.test(e.host.textContent) && e.asked() === 2, `${e.asked()} ${e.host.textContent.slice(0, 60)}`);
+    await e.done();
+    const f = await mountCard(targetsAll, { project: true, schedule: true, lesson: true, answer: true, prove: true });
+    await sent();
+    ok('finished before: it asks nothing more', f.asked() === 1, `${f.asked()}`);
+    await f.done();
+    reach.resetServerReach();
 } else {
     ok('OnboardingCard bundles and mounts', false);
 }
