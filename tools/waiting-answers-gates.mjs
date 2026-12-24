@@ -84,7 +84,7 @@ const script = (await build({
             export { api } from './src/api';
             import { createElement } from 'react';
             import { createRoot } from 'react-dom/client';
-            import { onAnswerSettled, onAnswersStuck, onAnswerUnkept } from './src/offline/answerSender';
+            import { answersToSend, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent } from './src/offline/answerSender';
             import { isCardGone } from './src/utils/srs';
             import { useStudyClock, useStudyTimeToday } from './src/hooks/useStudyClock';
             /** A screen that teaches this topic and shows today's study time, in milliseconds. */
@@ -96,6 +96,9 @@ const script = (await build({
             onAnswersStuck(() => stuck.push(Date.now()));
             export const unkept = [];
             onAnswerUnkept((a) => unkept.push(a.id));
+            /** Each time what waited was said to be over: did anything still wait? */
+            export const over = [];
+            onWaitingSent(() => over.push(answersToSend()));
             export const settled = [];
             onAnswerSettled((s) => settled.push({ id: s.answer.id, outcome: s.outcome, watched: s.watched, said: s.error?.message, gone: isCardGone(s.error) }));`,
         resolveDir: ROOT, loader: 'ts',
@@ -493,6 +496,45 @@ scenario('a server that fails on one answer', async (c) => {
     c.check('…and it is sent like any other', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
 });
 
+scenario('whoever counts answers is told when those that waited are over', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), other = await c.open(g);
+    const over = (at = tab) => at.run(() => t.over);
+    const none = (at = tab) => until(async () => (await at.run(inPage.all)).length === 0);
+    const [one, two, three, four, five, six] = Array.from({ length: 6 }, () => feed());
+    const [first, second] = [minutes(), minutes()];
+    c.expect(one, two, three, four, five, six, first, second);
+    c.check('fixture: one given with a connection', (await c.give(tab, one)).saved === true);
+    c.check('…is no news', same(await over(), []), await over());
+    g.rule = GONE;
+    for (const a of [two, three, first]) await c.give(tab, a);
+    c.check('without one, nobody is told either', same(await over(), []), await over());
+    await c.back(g, tab);
+    c.check('back: told once, with nothing left to send', await none() && await until(async () => same(await over(), [false]), 5_000), await over());
+    c.check('…and so is the other tab', await until(async () => same(await over(other), [false]), 5_000), await over(other));
+    g.rule = GONE;
+    await c.give(tab, second);
+    await c.back(g, tab);
+    c.check('minutes studied are in no such number', await none() && same(await over(), [false]), await over());
+    // The computer is there, and fails on one of the two.
+    g.rule = GONE;
+    for (const a of [four, five]) await c.give(tab, a);
+    await c.back(g, tab, (r) => (r.id === four.id ? { status: 500 } : 'pass'));
+    c.check('one of two could not go: told all the same, after the other went', await until(async () => five.held() === 1 && (await over()).length === 2, 10_000) && same(await over(), [false, true]), [await over(), five.held()]);
+    g.rule = UP;
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…and again once it has', await none() && await until(async () => same(await over(), [false, true, false]), 5_000), await over());
+    // The other tab is the first to see that the computer is back.
+    g.rule = GONE;
+    await c.give(tab, six);
+    await tab.run(() => { const own = fetch; window.fetch = () => Promise.reject(new TypeError('Failed to fetch')); window.see = () => { window.fetch = own; dispatchEvent(new Event('online')); }; });
+    c.check('fixture: this tab knows that it is gone', await until(() => tab.run(() => t.serverDown()), 10_000));
+    await c.back(g, other);
+    c.check('fixture: the other sends what waits', await until(async () => six.held() === 1 && await none(), 10_000) && await tab.run(() => t.serverDown()) && (await over()).length === 3, await over());
+    await tab.run(() => see());
+    c.check('…and this one is told as soon as it sees it too', await until(async () => same(await over(), [false, true, false, false]), 2_000), await over());
+});
+
 scenario('a server that fails on what the learner is not told of', async (c) => {
     for (const [what, query, a] of [
         ['minutes studied', '', minutes()],
@@ -550,9 +592,11 @@ scenario('a password asked for first', async (c) => {
     c.expect(...all);
     g.rule = (r) => (r.path === '/api/build' ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' });
     for (const a of all) c.check('it waits', (await c.give(tab, a)).saved === false);
+    // What the answers themselves set off ends first, so that one round is counted and no part of another.
+    await tab.run(() => t.sendWaiting());
     const before = g.log.filter((r) => r.id).length;
     await tab.run(() => t.sendWaiting());
-    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before <= 2, g.log.filter((r) => r.id).length - before);
+    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before === 1, g.log.filter((r) => r.id).length - before);
     g.rule = UP;
     c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0, 90_000));
 });
@@ -1168,8 +1212,15 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     c.expect(early, fromTwo, fromOne);
     await c.give(one, early);
     await until(() => one.run(() => t.serverDown()));
-    // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
-    await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
+    // From now on this tab is slow to look: its timers rest, as a hidden tab's do, and for an hour, since a minute
+    // is a second here. A look set before that is over first.
+    await one.run(async () => {
+        const own = window.setTimeout;
+        window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 3_600_000 : ms, ...a);
+        await new Promise((ok) => own(ok, 60));
+        await t.sendWaiting();
+        await t.readAnswers();
+    });
     await c.give(two, fromTwo);
     await c.give(one, fromOne);
     const all = [early.id, fromTwo.id, fromOne.id];

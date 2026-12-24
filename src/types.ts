@@ -1609,6 +1609,8 @@ export interface FeedNoticeCard {
     key: string;
     kind: 'notice';
     message: string;
+    /** Said by this device of itself (`src/offline/engine/across.js`): no longer so once the computer is back. */
+    away?: true;
 }
 
 /**

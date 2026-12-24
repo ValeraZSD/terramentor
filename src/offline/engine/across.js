@@ -6,7 +6,7 @@
 
 /** In place of "AI is off" and "choose a model": what the stream is made of here. */
 const AWAY = 'Without your computer, the feed shows lessons already written, your notes, saved questions and reviews.';
-const spoken = (item) => (item.key === 'notice-ai' ? { ...item, message: AWAY }
+const spoken = (item) => (item.key === 'notice-ai' ? { ...item, message: AWAY, away: true }
     : item.kind === 'revisit' ? { ...item, needsComputer: true } : item);
 
 /** On every phone: study time is counted on topics since deleted too, and those stay on the computer. By route, the reply without it. */
@@ -19,9 +19,9 @@ export const NEVER_HERE = {
 /** In place of what says that nothing is left: here that is true of these courses only. */
 const NO_MORE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
 const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
-const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE } : item);
+const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE, away: true } : item);
 /** The stream of every course. With nothing on its first page, the page would say that there is no course to study. */
-const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE }]);
+const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE, away: true }]);
 
 const uncounted = header => ({ ...header, stats: null });
 /** On a phone that holds only some of the courses the learner studies. Null when nothing would be left. */
