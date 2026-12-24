@@ -233,6 +233,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     const shown = samples.length ? Math.min(sample, samples.length - 1) : 0;
     const coverCards = stats?.coverCards ?? 0;
     const cardCount = (stats?.cards ?? 0) - (includeMedia ? 0 : coverCards);
+    const decks = (includeMedia ? undefined : stats?.decksWithoutPictures) ?? stats?.decks ?? [];
     // Nothing would be left to import: the pictures are not a choice then.
     const mediaCount = stats && coverCards < stats.cards ? stats.mediaFiles ?? 0 : 0;
 
@@ -312,8 +313,8 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                 {phase === 'preview' && preview && stats && (
                     <div className="p-5 space-y-5">
                         <p className="text-sm text-slate-700 dark:text-slate-200">
-                            <span className="font-semibold text-slate-900 dark:text-white">{t("{{cards}} cards", { count: stats.cards, cards: num(stats.cards) })}</span>
-                            {' '}{t("from {{count}} decks", { count: stats.decks.length })}.
+                            <span className="font-semibold text-slate-900 dark:text-white">{t("{{cards}} cards", { count: cardCount, cards: num(cardCount) })}</span>
+                            {' '}{t("from {{count}} decks", { count: decks.length })}.
                             {/* Links are not an option to tick — they are part of
                                 the card, like its formatting. Saying so here is
                                 the point: a deck whose answers are half Khan
@@ -421,13 +422,13 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                     BEFORE the commit — the same rule the rest of
                                     this screen follows. */}
                                 <span className="min-w-0">
-                                    {stats.decks.length === 1
-                                        ? ((stats.decks[0]?.stages ?? 0) > 1 ? t("How this deck will be laid out") : t("1 deck becomes a topic"))
-                                        : t("{{length}} decks become topics", { count: stats.decks.length, length: stats.decks.length })}
+                                    {decks.length === 1
+                                        ? ((decks[0]?.stages ?? 0) > 1 ? t("How this deck will be laid out") : t("1 deck becomes a topic"))
+                                        : t("{{length}} decks become topics", { count: decks.length, length: decks.length })}
                                 </span>
                             </summary>
                             <ul className="px-3 pb-3 space-y-1 max-h-40 overflow-y-auto">
-                                {stats.decks.map(d => (
+                                {decks.map(d => (
                                     <li key={d.name} className="flex justify-between gap-3 text-xs text-slate-600 dark:text-slate-400">
                                         <span className="truncate">{d.name.replace(/::/g, ' › ')}</span>
                                         <span className="shrink-0 tabular-nums">

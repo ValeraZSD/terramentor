@@ -279,6 +279,8 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
                 links: allLinks.size,
                 cardsWithLinks,
                 decks: decksOf(deckCounts, out),
+                // The same without the pictures, where that leaves cards out.
+                ...(covered?.cards ? { decksWithoutPictures: decksWithout(out) } : {}),
                 noteTypes: [...typeCounts.entries()].map(([name, count]) => ({ name, count }))
                     .sort((a, b) => b.count - a.count),
                 skipReasons: countReasons(skipped),
@@ -314,18 +316,22 @@ function coverWarnings({ labels, colours, comments, otherMedia, unread }) {
     return out;
 }
 
+function decksWithout(cards) {
+    const left = cards.filter(c => !c.covers), counts = new Map();
+    for (const c of left) counts.set(c.deck || 'Imported', (counts.get(c.deck || 'Imported') ?? 0) + 1);
+    return decksOf(counts, left);
+}
+
 /** The deck as it comes without its pictures: a card about a covered part of one stays out. */
 function withoutPictures(parsed) {
     const cards = parsed.cards.filter(c => !c.covers);
     if (cards.length === parsed.cards.length) return parsed;
     const skipped = [...parsed.skipped, ...parsed.cards.filter(c => c.covers).map(c => ({ note: c.noteId, reason: SKIP_REASONS.COVER_UNSEEN }))];
-    const deckCounts = new Map();
-    for (const c of cards) deckCounts.set(c.deck || 'Imported', (deckCounts.get(c.deck || 'Imported') ?? 0) + 1);
     return {
         ...parsed, cards, skipped,
         stats: {
             ...parsed.stats, cards: cards.length, coverCards: 0, coverPictures: 0, mediaImages: 0, mediaSounds: 0,
-            decks: decksOf(deckCounts, cards), skipped: skipped.length, skipReasons: countReasons(skipped),
+            decks: decksWithout(cards), skipped: skipped.length, skipReasons: countReasons(skipped),
         },
     };
 }
