@@ -66,7 +66,8 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
         if (!picture) { dropAll(SKIP_REASONS.COVER_PICTURE); continue; }
         const drawing = row.batch ? await enhancedDrawing(row, picture, { read, budget }) : nativeDrawing(row, picture);
         const drawn = drawing ? JSON.stringify(drawing.list.map(s => s.cover)).length * new Set(own.map(c => c.ask)).size : 0;
-        if (!drawing || budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
+        if (!drawing) { dropAll(SKIP_REASONS.COVER_MANY); continue; }
+        if (budget.drawn + drawn > MAX_DRAWN_TOTAL_BYTES) { dropAll(SKIP_REASONS.COVER_DECK); continue; }
         budget.drawn += drawn;
 
         const set = setOf(row, sets);

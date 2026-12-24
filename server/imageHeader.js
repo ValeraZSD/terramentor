@@ -64,9 +64,11 @@ export function imageSize(buf) {
     return { width: null, height: null };
 }
 
+/** More boxes on one level than a real AVIF has: a file of empty ones must not hold up the server. */
+const MAX_BOXES = 10_000;
 /** The boxes of an AVIF file between two places: `{ type, from, to }`, `from` past the box's own header. */
 function* boxesOf(buf, from, to) {
-    for (let p = from; p + 8 <= to;) {
+    for (let p = from, left = MAX_BOXES; p + 8 <= to && left > 0; left--) {
         const long = buf.readUInt32BE(p) === 1, size = long ? Number(buf.readBigUInt64BE(p + 8)) : buf.readUInt32BE(p) || to - p;
         if (size < 8 || p + size > to) return;
         yield { type: buf.toString('latin1', p + 4, p + 8), from: p + (long ? 16 : 8), to: p + size };
@@ -80,7 +82,9 @@ function* boxesOf(buf, from, to) {
  * size: the main one's (`pitm`) is wanted.
  */
 function avifSize(buf) {
-    const inside = (box, type, skip = 0) => box && [...boxesOf(buf, box.from + skip, box.to)].find(b => b.type === type);
+    const inside = (box, type, skip = 0) => {
+        if (box) for (const b of boxesOf(buf, box.from + skip, box.to)) if (b.type === type) return b;
+    };
     try {
         const meta = inside({ from: 0, to: buf.length }, 'meta'), pitm = inside(meta, 'pitm', 4), iprp = inside(meta, 'iprp', 4), ipma = inside(iprp, 'ipma');
         const properties = [...boxesOf(buf, inside(iprp, 'ipco').from, inside(iprp, 'ipco').to)];
@@ -137,7 +141,8 @@ export function shownSize(buf) {
         // A negative height is a picture stored from the top down.
         return { width: Math.abs(buf.readInt32LE(18)), height: Math.abs(buf.readInt32LE(22)) };
     }
-    if (buf.toString('latin1', 4, 12) === 'ftypavif') return avifSize(buf);
+    // `avis` is an AVIF that moves; the store takes both (server/fileKinds.js).
+    if (/^ftypavi[fs]$/.test(buf.toString('latin1', 4, 12))) return avifSize(buf);
     const { width, height } = imageSize(buf);
     return buf[0] === 0xff && jpegOrientation(buf) >= 5 ? { width: height, height: width } : { width, height };
 }

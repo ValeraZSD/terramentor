@@ -25,6 +25,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { aiWrittenTag } from './ankiAiTag.js';
 import { parseStamp } from './stamp.js';
 import { COVER_MODEL_ID, coverModel, coverNotes, coveredCard } from './ankiCoverExport.js';
+import { parseCovers } from './pictureCovers.js';
 
 /** Schema version written into `col.ver`. See the header for why 11. */
 export const SCHEMA_VERSION = 11;
@@ -513,11 +514,11 @@ export function buildApkgZip({ collection, mediaFiles = [] }) {
  * one would invite a collision that overwrites an unrelated note. A covered
  * picture has a uuid of its own (`cover_set`), and its note is named by it.
  */
-export function buildNoteRows(cards, { deckIdFor, crtSec, timeZone, baseId = Date.now(), mediaName }) {
+export function buildNoteRows(cards, { deckIdFor, crtSec, timeZone, baseId = Date.now(), mediaName, gone }) {
     const rows = [];
     let nextId = baseId;
     let newPos = 1;
-    const covered = coverNotes(cards, { html: textToAnkiHtml, nameFor: mediaName ?? ankiMediaName });
+    const covered = coverNotes(cards, { html: textToAnkiHtml, nameFor: mediaName ?? ankiMediaName, gone });
     // Anki's own spelling: space-separated, a space either side.
     const tagsOf = (list) => {
         const tags = [...new Set(list.map((c) => aiWrittenTag(c.generated_by)).filter(Boolean))];
@@ -641,7 +642,17 @@ export async function buildProjectApkg(deps, projectId, { progress = true } = {}
     // may run in another zone, and a card due this evening would leave a day late.
     const crtSec = day ? Math.floor(day.startMs / 1000) : collectionCreationSec();
     const mediaName = exportMediaNamer();
+    const gone = new Map();
+    for (const row of db.prepare(`
+        SELECT f.cover_set, f.covers
+        FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+        WHERE n.project_id = ? AND f.cover_set IS NOT NULL AND f.id NOT IN (SELECT id FROM live_flashcards)
+    `).all(projectId)) {
+        const n = parseCovers(row.covers)?.ask;
+        if (n) gone.set(row.cover_set, [...gone.get(row.cover_set) ?? [], n]);
+    }
     const rows = buildNoteRows(cards, {
+        gone,
         crtSec,
         timeZone: day?.timeZone,
         deckIdFor: (c) => deckIds.get(paths.get(c.node_id) || project.name) || 1,

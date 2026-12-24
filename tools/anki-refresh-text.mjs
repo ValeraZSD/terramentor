@@ -28,7 +28,8 @@
 //
 // A card about a covered part of a picture has no question in words. It is
 // matched by its picture's set and its cover's number, and gets the deck's
-// drawing, heading and note. What the learner called the part stays, and a
+// drawing, heading and note. A part added here has a card no deck has: it gets
+// the drawing and the heading. What the learner called a part stays, and a
 // picture whose proportions changed is left alone: its covers would stand
 // somewhere else on the picture stored here.
 
@@ -51,7 +52,7 @@ if (!projectId || !deckPath) {
 
 const { default: db } = await import('../server/database.js');
 const { parseApkg } = await import('../server/ankiImport.js');
-const { ANKI_MAX_NUMBER, coversColumn, parseCovers, samePlace } = await import('../server/pictureCovers.js');
+const { ANKI_MAX_NUMBER, ankiNumber, coversColumn, parseCovers, samePlace } = await import('../server/pictureCovers.js');
 
 /** The words, with our two card conventions removed — see src/utils/cardText.ts. */
 const bare = (s) => String(s ?? '')
@@ -165,23 +166,52 @@ const coverKey = (set, covers) => (set && covers ? `${set}:${covers.ask}` : '');
 const freshCovers = new Map(), storedCovers = new Map();
 for (const card of parsed.cards) index(freshCovers, coverKey(card.cover_set, card.covers), card);
 for (const row of existing) index(storedCovers, coverKey(row.cover_set, parseCovers(row.covers)), row);
-/** The deck's drawing with what the learner did here: the names of its parts, and the parts added since, which no deck has. */
-const named = (shapes, old) => {
+/** A picture's set -> the numbers its cards here ask for, and the deck's card of any part of it. */
+const heldBy = new Map(), deckBySet = new Map(), headingWas = new Map();
+for (const row of existing) {
+    const covers = row.cover_set ? parseCovers(row.covers) : null;
+    if (!covers) continue;
+    heldBy.set(row.cover_set, (heldBy.get(row.cover_set) ?? new Set()).add(covers.ask));
+    if (covers.ask <= ANKI_MAX_NUMBER && !headingWas.has(row.cover_set)) headingWas.set(row.cover_set, row.front);
+}
+for (const card of parsed.cards) if (card.covers && !deckBySet.has(card.cover_set)) deckBySet.set(card.cover_set, card);
+
+/**
+ * The deck's drawing with what the learner did here: the names of its parts, and
+ * the parts added since. A part that went to Anki from here comes back under
+ * another number (`ankiNumber`): with its name, it is that part, where Anki has
+ * it now. One the deck has drawn on the very place of an added one is left out,
+ * unless a card here asks for nothing else.
+ */
+const named = (set, shapes, old) => {
+    const held = heldBy.get(set) ?? new Set();
+    const own = new Map();   // the deck's number -> the added part it is
+    for (const s of old) {
+        const as = ankiNumber(s.n);
+        if (s.n > ANKI_MAX_NUMBER && s.name && !held.has(as) && freshCovers.get(`${set}:${as}`)?.back === s.name) own.set(as, s.n);
+    }
+    const added = old.filter(s => s.n > ANKI_MAX_NUMBER && ![...own.values()].includes(s.n));
+    const only = (s) => held.has(s.n) && shapes.filter(x => x.n === s.n).length === 1;
+    shapes = shapes.filter(s => own.has(s.n) || only(s) || !added.some(x => samePlace(x, s))).map(s => (own.has(s.n) ? { ...s, n: own.get(s.n) } : s));
     const names = new Map(old.filter(s => s.name).map(s => [s.n, s.name]));
     return [...shapes.map((s) => {
         const name = names.get(s.n);
         names.delete(s.n);
         return name ? { ...s, name } : s;
-    }), ...old.filter(s => s.n > ANKI_MAX_NUMBER && !shapes.some(x => samePlace(x, s)))];
+    }), ...added];
 };
 let otherPicture = 0;
 for (const [key, row] of storedCovers) {
-    const fresh = row && freshCovers.get(key);
-    if (row === null || fresh === null) { ambiguous++; continue; }
-    if (!fresh) { unmatched++; continue; }
-    const old = parseCovers(row.covers), now = fresh.covers;
+    const matched = row && freshCovers.get(key);
+    if (row === null || matched === null) { ambiguous++; continue; }
+    const old = parseCovers(row.covers), addedHere = old.ask > ANKI_MAX_NUMBER;
+    const near = matched ?? (addedHere ? deckBySet.get(row.cover_set) : undefined);
+    if (!near) { unmatched++; continue; }
+    // The card of an added part keeps its own note, and its heading if that was not the picture's.
+    const fresh = matched ?? { front: row.front === headingWas.get(row.cover_set) ? near.front : row.front, extra: row.extra };
+    const now = near.covers;
     if (old.w && old.h && now.w && now.h && Math.abs((old.w / old.h) / (now.w / now.h) - 1) > 0.01) { otherPicture++; continue; }
-    const covers = coversColumn({ ...now, shapes: named(now.shapes, old.shapes) });
+    const covers = coversColumn({ ...now, ask: old.ask, shapes: named(row.cover_set, now.shapes, old.shapes) });
     if (covers === row.covers && fresh.front === row.front && (fresh.extra || '') === (row.extra || '')) { unchanged++; continue; }
     changes.push({ id: row.id, before: row, after: { ...row, front: fresh.front, extra: fresh.extra || null, covers } });
 }

@@ -90,11 +90,16 @@ function creditWords(picture, words) {
  * export, or Anki would put one part's reviews on another: a high number says
  * its own (`ankiNumber`), and a new part is given none whose number there is
  * taken (`addedNumber`, coverCards.js). Two devices apart can still give two
- * that meet: the lower one keeps its own, on both of them.
+ * that meet: the lower one keeps its own, on both of them, and `gone` (the
+ * numbers of deleted parts) still count, or the other one would move to a
+ * number whose reviews are not its own. `cards`: at most ANKI_MAX_NUMBER.
  */
-function ankiNumbers(cards) {
+function ankiNumbers(cards, gone = []) {
     const out = new Map(), taken = new Set();
-    for (const { n } of [...cards].sort((a, b) => a.n - b.n)) {
+    const every = [...new Set([...cards.map(c => c.n), ...gone])].sort((a, b) => a - b);
+    // Too many with the deleted ones: those that are left must still have one each.
+    if (every.length > ANKI_MAX_NUMBER) return ankiNumbers(cards);
+    for (const n of every) {
         let as = ankiNumber(n);
         while (taken.has(as)) as = as % ANKI_MAX_NUMBER + 1;
         taken.add(as);
@@ -114,12 +119,13 @@ function mostSaid(texts) {
  * The covered cards of a list as notes: `{ guid, cards, fields }`, each at the
  * place of its first card. One picture of one set is a note, so that every card
  * covers the parts the others ask. Where the course holds a number twice (a
- * copied topic), the rest is another note.
+ * copied topic), or more parts than Anki can number, the rest is another note.
  *
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
+ *   gone     a set -> the numbers of its deleted parts
  */
-export function coverNotes(cards, { html, nameFor }) {
+export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();
     const notes = new Map();   // first card -> its note
     for (const card of cards) {
@@ -128,7 +134,7 @@ export function coverNotes(cards, { html, nameFor }) {
         const { covers, picture } = own;
         const key = JSON.stringify([card.cover_set, picture.hash, covers.hide]);
         if (!groups.has(key)) groups.set(key, []);
-        let group = groups.get(key).find(g => !g.cards.some(c => c.n === covers.ask));
+        let group = groups.get(key).find(g => g.cards.length < ANKI_MAX_NUMBER && !g.cards.some(c => c.n === covers.ask));
         if (!group) {
             group = { set: card.cover_set, first: card, picture, covers, cards: [] };
             groups.get(key).push(group);
@@ -141,7 +147,7 @@ export function coverNotes(cards, { html, nameFor }) {
         let guid = group.set;
         for (let i = 2; guids.has(guid); i++) guid = derivedUuid(['anki-note', group.set, i]);
         guids.add(guid);
-        const numbers = ankiNumbers(group.cards);
+        const numbers = ankiNumbers(group.cards, gone.get(group.set));
         const own = group.cards.map(({ card, n, shapes }) => ({ card, n: numbers.get(n), shapes: shapes.map(s => ({ ...s, n: numbers.get(n) })) }))
             .sort((a, b) => a.n - b.n);
         const words = (text) => quietBraces(html(text ?? ''));

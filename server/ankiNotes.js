@@ -30,6 +30,7 @@ export const SKIP_REASONS = {
     COVER_FILE: 'covers file missing or unreadable',
     COVER_TWICE: 'a second card for the same cover',
     COVER_MANY: 'more covers on one picture than the app can hold',
+    COVER_DECK: 'more covers in one deck than the app can hold',
     COVER_UNSEEN: 'picture left out, and the card asks about it',
 };
 
@@ -383,7 +384,7 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
                 deckCounts.set(deck, (deckCounts.get(deck) ?? 0) + 1);
                 const words = covered.words?.get(n);
                 out.push({
-                    front: covered.heading, back: words?.name ?? '', extra: words?.note || covered.note, deck, tags, generated_by: generatedBy, cloze: false,
+                    front: covered.heading, back: words?.name ?? '', extra: [words?.note, covered.note].filter(Boolean).join('\n'), deck, tags, generated_by: generatedBy, cloze: false,
                     noteType: typeName, images: 1, sched: schedOfRow(c),
                     order: c && Number(c.type) === 0 && Number.isFinite(Number(c.due)) ? Number(c.due) : null, noteId: Number(note.id),
                     media: { front: covered.image ? [covered.image] : [], back: [] },

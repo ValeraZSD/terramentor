@@ -102,7 +102,7 @@ const pairOff = (covers, shapes, W, H, tol) => {
 
 /** A legacy package opened: `edit(db)` on the collection, `files` replaces, adds or (null) drops media by name. */
 async function variant(name, { edit, files = {} } = {}) {
-    const zip = await JSZip.loadAsync(pkg(name));
+    const zip = await JSZip.loadAsync(Buffer.isBuffer(name) ? name : pkg(name));
     const entry = zip.file('collection.anki21') ? 'collection.anki21' : 'collection.anki2';
     const c = new Database(await zip.file(entry).async('nodebuffer'));
     edit?.(c);
@@ -384,6 +384,13 @@ section('other forms of the same notes');
     const file = (turn) => Buffer.concat([box('ftyp', ...Buffer.from('avif'), 0, 0, 0, 0), box('meta', 0, 0, 0, 0, ...box('pitm', 0, 0, 0, 0, 0, 2), ...box('iprp', ...box('ipco', ...sized(64, 64), ...sized(1000, 500), ...box('irot', turn)), ...box('ipma', 0, 0, 0, 0, ...u32(2), 0, 1, 1, 0x81, 0, 2, 2, 0x82, 0x83)))]);
     same('…the main picture’s, not a tile’s, and a turned one stands up', [0, 1, 2, 3].map(t => Object.values(shownSize(file(t)))), [[1000, 500], [500, 1000], [1000, 500], [500, 1000]]);
     same('…and one cut short has none', shownSize(file(0).subarray(0, 60)), { width: null, height: null });
+    const moving = file(0); moving.write('avis', 8, 'latin1');
+    same('…one that moves is read the same way', Object.values(shownSize(moving)), [1000, 500]);
+    // 40 MB of empty boxes pack into almost nothing.
+    const hollow = Buffer.alloc(40 * 1024 * 1024); hollow.write('\0\0\0\x10ftypavif', 0, 'latin1');
+    for (let p = 16; p < hollow.length; p += 8) { hollow[p + 3] = 8; hollow[p + 4] = 120; }
+    const began = performance.now();
+    ok('…and a file of empty boxes holds nothing up', shownSize(hollow).width === null && performance.now() - began < 500, performance.now() - began);
 
     // Anki makes no card above 500, so such a shape is one that could not come, not a text label.
     const above = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c501::image-occlusion:rect:left=.5:top=.5:width=.1:height=.1}}`));
@@ -454,7 +461,7 @@ section('mask files are data, and may be hostile');
         for (let i = 10; i < 500; i++) add.run(cols.map(k => (k === 'id' ? card.id + i : k === 'ord' ? i : card[k])));
     } }));
     const held = swollen.cards.reduce((n, x) => n + JSON.stringify(x.covers).length, 0);
-    ok('a small file cannot unfold into hundreds of megabytes of drawings', held < 70 * 1024 * 1024 && swollen.stats.skipped > 400 && reasons(swollen).some(r => /covers/.test(r)), [held, swollen.cards.length, swollen.stats.skipReasons]);
+    ok('a small file cannot unfold into hundreds of megabytes of drawings', held < 70 * 1024 * 1024 && swollen.stats.skipped > 400 && reasons(swollen).some(r => /covers in one deck/.test(r)), [held, swollen.cards.length, swollen.stats.skipReasons]);
 
     const plain = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(`<image id="${ID}-2" href="http://127.0.0.1:1/a.png" width="9" height="9"/><script>x</script><use href="http://127.0.0.1:1/#a"/><rect id="${ID}-1" x="100" y="100" width="90" height="70"/>`), ...Object.fromEntries([2, 3, 4, 5].map(n => [`${ID}-${n}-Q.svg`, null])) } }));
     ok('links, scripts and pictures in it are no masks', plain.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png').length === 1, plain.stats.skipReasons);
@@ -646,7 +653,28 @@ const openExport = async (buffer) => {
         db.prepare('DELETE FROM flashcards WHERE id = ?').run(given[1].id);
         const left = await numbered();
         same('…also when an older part is deleted', [apart.words.Septum, apart.words.Apex, left.words.Septum, left.words.Apex], [406, 401, 406, undefined]);
+        // Two that do ask for one place: with the lower one deleted here, its reviews are still on its number there.
+        for (const id of [...grown.cards.map(x => x.id)].filter(id => ![given[1].id, given[2].id].includes(id))) {
+            const v = parseCovers(row.get(id)), as = (n) => ({ 1_000_705: 1_000_700 })[n] ?? n;
+            db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...v, ask: as(v.ask), shapes: v.shapes.map(s => ({ ...s, n: as(s.n) })) }), id);
+        }
+        db.prepare('INSERT INTO flashcards (node_id, front, back, covers, cover_set, media, deleted_at) SELECT node_id, front, ?, ?, cover_set, media, ? FROM flashcards WHERE id = ?')
+            .run('Apex', JSON.stringify({ ask: 1_000_300, hide: 'all', w: 1200, h: 500, shapes: [{ n: 1_000_300, kind: 'box', at: [0.3, 0.8, 0.4, 0.9] }] }), '2026-12-01T10:00:00.000Z', given[0].id);
+        const alone = await numbered();
+        same('…and one that made room keeps its number when the other goes to Recently deleted', [alone.words.Septum, 'Apex' in alone.words], [402, false]);
+        db.prepare("DELETE FROM flashcards WHERE back = 'Apex'").run();
         db.prepare(`DELETE FROM flashcards WHERE id IN (${given.map(x => x.id).join()})`).run();
+    }
+
+    // More parts than Anki has numbers (a course file can say so): a second note, and an end.
+    {
+        const { coverNotes } = await import(`${B}ankiCoverExport.js`);
+        const media = JSON.stringify({ front: [{ kind: 'image', hash: 'h', name: 'a.png' }], back: [] });
+        const cards = Array.from({ length: 501 }, (_, i) => ({ front: '', back: `p${i + 1}`, extra: '', cover_set: 'set', media, covers: JSON.stringify({ ask: i + 1, hide: 'all', w: 10, h: 10, shapes: [{ n: i + 1, kind: 'box', at: [0.1, 0.1, 0.2, 0.2] }] }) }));
+        const notes = [...coverNotes(cards, { html: String, nameFor: () => 'a.png' }).values()];
+        same('501 parts of one picture leave as two notes, none under a number twice', notes.map(n => [n.cards.length, new Set(n.cards.map(c => c.n)).size]), [[500, 500], [1, 1]]);
+        const gone = new Map([['set', Array.from({ length: 499 }, (_, i) => 2_000_000 + i)]]);
+        same('…and 499 deleted ones take no number from those that are left', [...coverNotes(cards.slice(0, 3), { html: String, nameFor: () => 'a.png', gone }).values()][0].cards.map(c => c.n), [1, 2, 3]);
     }
 
     // One card with a heading of its own is still a card of this picture: as a note
@@ -660,6 +688,11 @@ const openExport = async (buffer) => {
         const cards = (await parseApkg(file)).cards;
         ok('…every card with every cover', cards.every(x => x.covers.shapes.length === 3), cards.map(x => x.covers.shapes.length));
         same('…the common heading on the note, the other beside its own card', cards.map(x => [x.front, x.extra]), [['The {{c8::heart}}', 'The valves\nTwo\nlines'], ['The {{c8::heart}}', 'Only this one'], ['The {{c8::heart}}', 'Two\nlines']]);
+        // The note they all share is Anki's for the whole picture; with the heading beside its card, both come back.
+        const extras = db.prepare('SELECT id, extra FROM flashcards WHERE cover_set = ?').all(made.set), say = db.prepare('UPDATE flashcards SET extra = ? WHERE id = ?');
+        for (const x of extras) say.run('Source: p. 12', x.id);
+        same('…and a note all of them have is lost on none', (await parseApkg((await out(project)).buffer)).cards.map(x => x.extra), ['The valves\nSource: p. 12', 'Source: p. 12', 'Source: p. 12']);
+        for (const x of extras) say.run(x.extra, x.id);
         heading.run(was, made.cards[0].id);
     }
 
@@ -749,9 +782,15 @@ section('the refresh tool');
     updateCoverSet(after[0].id, { ...page, shapes: [...page.shapes, { n: page.highest + 1, kind: 'box', at: [0.8, 0.8, 0.9, 0.9], name: 'Added' }, { n: page.highest + 2, kind: 'box', at: [0.1, 0.8, 0.2, 0.9], name: 'Twin' }] });
     writeFileSync(deck, await variant('handmade', { edit: c => setFields(c, f => { f[0] = `${f[0].replace('left=.69', 'left=.61')}<br>{{c1::image-occlusion:rect:left=.1:top=.8:width=.1:height=.1}}`; f[2] = 'New header'; return f; }) }));
     const added = run('--write');
-    const grown = cardsOf(projectId).slice(0, 3).map(r => parseCovers(r.covers).shapes);
+    const all = cardsOf(projectId), grown = all.map(r => parseCovers(r.covers).shapes);
+    ok('the card of a part added here is on the new drawing too', all.length === 5 && all.every(r => parseCovers(r.covers).shapes.some(s => s.n === parseCovers(r.covers).ask)), grown);
     ok('a part added here stays on the refreshed drawing', grown.every(s => s.find(x => x.n === 2).at[0] === 0.61 && s.some(x => x.name === 'Added')), added.stdout + added.stderr);
     ok('…once where the deck has the same one now', grown.every(s => s.filter(x => x.at[0] === 0.1 && x.at[1] === 0.8).length === 1), grown[0]);
+    // Out to Anki, moved there and read back: the same part, where Anki has it now, not a second one beside it.
+    const place = (r, name) => parseCovers(r.covers).shapes.filter(s => s.name === name).map(s => s.at);
+    writeFileSync(deck, await variant((await out(projectId)).buffer, { edit: c => setFields(c, f => { f[0] = f[0].replaceAll('left=0.8:top=0.8', 'left=0.7:top=0.8'); return f; }) }));
+    const home = run('--write');
+    ok('a part added here and moved in Anki moves here, once, on every card', cardsOf(projectId).every(r => { const at = place(r, 'Added'); return at.length === 1 && at[0][0] === 0.7; }), [home.stdout + home.stderr, cardsOf(projectId).map(r => place(r, 'Added'))]);
     db.prepare(`DELETE FROM flashcards WHERE id IN (${cardsOf(projectId).slice(3).map(r => r.id).join()})`).run();
     after.splice(0, 3, ...cardsOf(projectId));
 
