@@ -518,8 +518,9 @@ scenario('an answer the computer takes while the course is on its way', async (c
     const given = await tab.run(inPage.rate, second.node, second.cards[0], 'easy');
     c.expect(first.name, given.name);
     await c.back(g, tab);
-    await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    c.check('…so the next look at the page asks again', await until(async () => (await at(second.id)) > 0, 20_000), await at(second.id));
+    // A look that is under way may be past this course, so the page is looked at until one begins.
+    const look = () => tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    c.check('…so the next look at the page asks again', await until(async () => { await look(); return (await at(second.id)) > 0; }, 20_000), await at(second.id));
 
     // A course is as old as the question it answers: what was done on the computer meanwhile may not be in it.
     await tab.run(() => t.refreshCourses());
