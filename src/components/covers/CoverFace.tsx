@@ -190,6 +190,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                             alt, covers: layer,
                         }}
                     >
+                        {/* In the feed a tall window gives the picture what the card's other parts leave of it. */}
                         <img
                             ref={setImg}
                             src={`/api/media/${picture.hash}`}
@@ -198,7 +199,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                             height={covers.h ?? undefined}
                             draggable={false}
                             onError={() => setFailed(true)}
-                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : inList ? 'max-h-48' : low ? 'max-h-[45dvh]' : 'max-h-80'}`}
+                            className={`block h-auto w-auto max-w-full rounded-lg bg-[rgb(var(--picture-page))] ${review ? (beside ? '' : 'max-h-[60vh]') : inList ? 'max-h-48' : low ? 'max-h-[45dvh]' : 'max-h-[clamp(20rem,100dvh-30rem,34rem)]'}`}
                         />
                     </PhotoOpener>
                     <CoverLayer {...layer} onLift={n => setLifted(was => (was === 'all' ? was : new Set([...was, n])))} />
