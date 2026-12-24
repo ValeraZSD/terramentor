@@ -211,8 +211,9 @@ function isBypassed(url) {
 
 // The cache is a copy, never a gate. A profile whose cache storage fails or
 // hangs (a browser killed in the middle of a write) once held the window on a
-// blank page: the page was asked for only after the cache had opened. So no
-// answer waits on the cache for long, and storing is never awaited.
+// blank page: the page was asked for only after the cache had opened. So where
+// the computer may still answer, nothing waits on the cache for long, and
+// storing is never awaited.
 // `undefined` means "no copy".
 // `ignoreVary`: the server's files say `Vary: Origin`, and what install stored
 // was asked for without the headers a page's own request carries. Compared, not
@@ -220,13 +221,15 @@ function isBypassed(url) {
 // The cache of the courses is asked by name, never opened: opening makes it, and
 // its being there is what says that this device keeps one.
 const CACHE_WAIT_MS = 2000;
-function fromCache(key, ofCourses = false) {
-    return Promise.race([
-        ofCourses ? caches.match(key, { cacheName: OFFLINE, ignoreVary: true })
-            : caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true })),
-        new Promise((resolve) => setTimeout(resolve, CACHE_WAIT_MS)),
-    ]).catch(() => undefined);
-}
+// With the computer away the copy is all there is, and a phone that has just
+// woken can need seconds to open its cache: given up on, it left the browser's
+// own error page in place of an app that was there.
+const ONLY_COPY_WAIT_MS = 15_000;
+const fromCache = (key, ofCourses = false) => (
+    ofCourses ? caches.match(key, { cacheName: OFFLINE, ignoreVary: true })
+        : caches.open(CACHE).then((cache) => cache.match(key, { ignoreVary: true }))
+).catch(() => undefined);
+const within = (ms, copy) => Promise.race([copy, new Promise((resolve) => setTimeout(resolve, ms))]);
 function keep(key, res) {
     caches.open(CACHE).then((cache) => cache.put(key, res)).catch(() => { });
 }
@@ -245,7 +248,7 @@ async function isOwnPage(res) {
 // The kept page says that it is one: the app then does not spend a screen's
 // patience on a computer that has just not answered (src/offline/deviceReplies.ts).
 async function keptPage() {
-    const page = await fromCache('/');
+    const page = await within(ONLY_COPY_WAIT_MS, fromCache('/'));
     if (!page) return undefined;
     const headers = new Headers(page.headers);
     headers.delete('content-encoding');
@@ -327,23 +330,31 @@ self.addEventListener('fetch', (event) => {
     const hashed = film || url.pathname.startsWith('/assets/');
     // The study engine has its own cache, which the page fills with a course.
     const engine = isEngine(url.pathname);
+    const copyFirst = hashed || Date.now() - silentAt < SILENT_MS;
+    const copy = copyFirst ? fromCache(req, engine) : null;
+    const lastCopy = () => within(film ? CACHE_WAIT_MS : ONLY_COPY_WAIT_MS, copy ?? fromCache(req, engine));
+    const fromNetwork = async () => {
+        try {
+            const res = hashed && !film ? await fetch(req) : await fetchWithTimeout(req, 3500);
+            silentAt = -Infinity;
+            if (res && res.ok && res.type === 'basic' && !isPage(res) && !engine) keep(req, res.clone());
+            // A proxy's 5xx: the copy. The server's own "not here" (404) stands.
+            if (res && res.status >= 500) return (await lastCopy()) || res;
+            return res;
+        } catch {
+            silentAt = Date.now();
+            return (await lastCopy()) || Response.error();
+        }
+    };
     event.respondWith(
         (async () => {
-            if (hashed || Date.now() - silentAt < SILENT_MS) {
-                const cached = await fromCache(req, engine);
-                if (cached) return cached;
-            }
-            try {
-                const res = hashed && !film ? await fetch(req) : await fetchWithTimeout(req, 3500);
-                silentAt = -Infinity;
-                if (res && res.ok && res.type === 'basic' && !isPage(res) && !engine) keep(req, res.clone());
-                // A proxy's 5xx: the copy. The server's own "not here" (404) stands.
-                if (!hashed && res && res.status >= 500) return (await fromCache(req)) || res;
-                return res;
-            } catch {
-                silentAt = Date.now();
-                return (!hashed && (await fromCache(req))) || Response.error();
-            }
+            if (!copyFirst) return fromNetwork();
+            const cached = await within(CACHE_WAIT_MS, copy);
+            if (cached) return cached;
+            // The cache is slow, or has none: the network is asked too, and a copy
+            // that comes before its answer is taken. A computer that is silent
+            // would keep `fetch` waiting for long.
+            return Promise.race([fromNetwork(), copy.then((late) => late ?? new Promise(() => { }))]);
         })()
     );
 });
