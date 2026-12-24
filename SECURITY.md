@@ -1382,7 +1382,7 @@ look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
 - **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
   "Photos for topics learned by sight": the same code, through `server/netSafety.js`. For each
   search the same address is asked up to three times: for files named after the words, then the
-  full search, then the names once more, less strictly, and no more once enough fit. When the
+  names once more, less strictly, then the full search, and no more once enough fit. When the
   archive is too busy to answer, the start of a file's name is looked up instead, and the search is
   asked again only when that finds nothing. The pictures shown, at most 12, are fetched one at a
   time without the pause a course's photos keep.

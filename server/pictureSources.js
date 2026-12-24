@@ -33,8 +33,8 @@ import { findLabels } from './labelFinder.js';
 /**
  * Commons for a few searches. First the files whose names say the words, in any
  * order: a diagram's name says what it shows, and the archive answers this even
- * when its full search is too busy. With few such names, the full search, which
- * also reads the pictures' pages, then names once more, less strictly. The
+ * when its full search is too busy. With few such names, names once more, less
+ * strictly, then the full search, which also reads the pictures' pages. The
  * searches' answers are taken in turn, the best of each first. An archive that
  * refuses or fails on the way keeps what it gave. Refused with nothing found,
  * files are looked up by the start of their name, and last it waits and asks again.
@@ -64,9 +64,11 @@ async function searchNamesFirst(phrases, ask) {
         return failed != null || enough();
     };
     const names = phrases.map(nameSearches);
-    const done = await round(names.map(n => n.strict))
+    let done = false;
+    for (const searches of [names.map(n => n.strict), names.map(n => n.loose), phrases]) {
         // Refused already: the lookup below is the one thing that may still be answered.
-        || (!refused && (await round(phrases) || (!refused && await round(names.map(n => n.loose)))));
+        if (!done && !refused) done = await round(searches);
+    }
     if (!done && refused && !all.length) await round(phrases.map(titleWords), { titles: true });
     if (all.length) return all;
     if (failed) throw failed;
@@ -133,7 +135,8 @@ const PARTS = /^(parts?|structure)$/i;
  * Two searches for files by the words in their names. `strict`: every word that
  * tells something; one word alone gets "diagram" beside it. `loose`: only what
  * is on the picture, in any ending and not as a photo, so "Netherlands map with
- * province names" finds "Provinces of the Netherlands". A search for a photo has neither.
+ * province names" finds "Provinces of the Netherlands", and "volcano" finds
+ * "Volcano scheme". A search for a photo has neither.
  */
 export function nameSearches(words) {
     if (PHOTO.test(words)) return { strict: null, loose: null };
@@ -142,8 +145,9 @@ export function nameSearches(words) {
     const things = telling.filter(w => !PICTURE_WORD.test(w) && !PARTS.test(w));
     if (!things.length) return { strict: null, loose: null };
     const strict = inNames(telling.length > 1 ? telling : [...telling, 'diagram']);
-    const loose = things.length > 1 ? `${inNames(things.map(w => (/^[\p{Script=Latin}\p{M}]{5,}$/u.test(w) ? `${w.replace(/s$/i, '')}*` : w)))} -filemime:jpeg` : inNames([...things, 'diagram']);
-    return { strict, loose: loose === strict ? null : loose };
+    if (things.length > 1) return { strict, loose: `${inNames(things.map(w => (/^[\p{Script=Latin}\p{M}]{5,}$/u.test(w) ? `${w.replace(/s$/i, '')}*` : w)))} -filemime:jpeg` };
+    const drawn = inNames([...things, 'diagram']);
+    return { strict, loose: drawn === strict ? `${inNames(things)} -filemime:jpeg` : drawn };
 }
 
 /** A name of more words than this describes a page or a scene. */
