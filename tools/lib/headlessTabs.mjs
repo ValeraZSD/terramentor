@@ -89,13 +89,20 @@ export async function startTabs(exe, profile, { more = [], timeZone = null, trie
         };
         /** Go to `to` and wait until the new page has loaded. */
         const go = async (to) => {
-            const { loaderId } = await send('Page.navigate', { url: to }, sessionId);
-            for (let i = 0; i < 1200; i++) {
-                const at = await send('Page.getFrameTree', {}, sessionId);
-                if (at.frameTree.frame.loaderId === loaderId && await run(() => document.readyState).catch(() => '') === 'complete') return;
+            let { loaderId } = await send('Page.navigate', { url: to }, sessionId), at;
+            for (let i = 1; i <= 1200; i++) {
+                at = (await send('Page.getFrameTree', {}, sessionId)).frameTree.frame;
+                if (at.loaderId === loaderId) {
+                    if (await run(() => document.readyState).catch(() => '') === 'complete') return;
+                } else if (i % 100 === 0) {
+                    // The page being left may step back in its history a moment later, as when a dialog closes.
+                    // Where that comes just as the new page takes over, the tab returns to the old one.
+                    console.log(`  (went to ${to} again: the tab was at ${at.url})`);
+                    ({ loaderId } = await send('Page.navigate', { url: to }, sessionId));
+                }
                 await sleep(25);
             }
-            throw new Error(`${to} did not load`);
+            throw new Error(`${to} did not load: the tab is at ${at.url}`);
         };
         /** Give the page a window of this size, in CSS pixels. */
         const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
