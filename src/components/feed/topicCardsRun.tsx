@@ -3,13 +3,11 @@ import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import type { Flashcard, TopicCards } from '../../types';
+import { cardsAsRated, owed } from '../../offline/ratings';
 import { isReportedCard } from '../../utils/srs';
 import { lostWithServer } from '../../utils/serverReach';
 import PictureRun from '../covers/PictureRun';
 import FlashcardView from '../FlashcardView';
-
-/** New, or due now: what `waiting` counts (`topicCardsLeft`, server/feed.js). */
-const owed = (c: Flashcard) => !c.next_review || Date.parse(c.next_review) <= Date.now();
 
 /**
  * The run behind a topic's own page: its waiting cards, or all of them when
@@ -28,7 +26,7 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
     const start = async (pick: (all: Flashcard[]) => Flashcard[]) => {
         setBusy(true);
         try {
-            const all = (await Promise.all(cards.nodeIds.map(api.getFlashcards))).flat().filter(c => !isReportedCard(c));
+            const all = (await cardsAsRated(async () => (await Promise.all(cards.nodeIds.map(api.getFlashcards))).flat())).filter(c => !isReportedCard(c));
             const list = pick(all);
             if (list.length) setRun(list);
         } catch (e: any) {
@@ -44,6 +42,7 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
     };
     return {
         label: cards.waiting ? t("Study them now") : t("Practise all"),
+        // Owed is what `waiting` counts (`topicCardsLeft`, server/feed.js).
         open: () => start(all => { const waiting = all.filter(owed); return cards.waiting && waiting.length ? waiting : all; }),
         missed: cards.missed.length ? () => start(all => all.filter(c => cards.missed.includes(c.id))) : null,
         busy,

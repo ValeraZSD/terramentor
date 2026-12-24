@@ -108,8 +108,7 @@ export interface ReviewQueue {
     drop: (...cards: number[]) => void;
     /**
      * Forget the newest step without taking it back: its rating stands. For an
-     * undo the server refused because the card was rated since (another tab or
-     * device) — the step before it can still be undone.
+     * undo the server refused for good: the step before it can still be undone.
      */
     forgetLast: () => void;
 }

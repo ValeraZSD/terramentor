@@ -426,7 +426,11 @@ try {
     // its own record and the marker, never an answer, a log or a consumed card.
     const client = (() => { try { return readFileSync(join(ROOT, 'src', 'components', 'feed', 'LessonPrompts.tsx'), 'utf8'); } catch { return ''; } })();
     const apiCalls = [...new Set([...client.matchAll(/\bapi\.(\w+)/g)].map(m => m[1]))].sort();
-    check('the client screen calls only its own two endpoints', JSON.stringify(apiCalls) === JSON.stringify(['explainBack', 'recordPreQuestions']), JSON.stringify(apiCalls));
+    // What it gives to the answer store, by the route each is sent to.
+    const given = [...client.matchAll(/giveAnswer\(\{\s*kind: '([\w-]+)', method: '(\w+)', path: `([^`]+)`/g)].map(m => m.slice(1).join(' '));
+    check('the client screen calls only its own two endpoints', JSON.stringify(apiCalls) === JSON.stringify(['explainBack'])
+        && JSON.stringify(given) === JSON.stringify(['pre-questions POST /feed/nodes/${card.nodeId}/pre-questions'])
+        && (client.match(/giveAnswer\(/g) ?? []).length === 1, JSON.stringify({ apiCalls, given }));
     check('…and never records an answer or consumes a card', !!client && !/consumeFeedCard|recordOnce|newAttemptId|useStore/.test(client));
 } finally {
     server.close(); stub.close();
