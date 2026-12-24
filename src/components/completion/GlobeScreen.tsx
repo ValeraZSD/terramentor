@@ -130,7 +130,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
             <p
                 ref={titleRef}
                 aria-hidden="true"
-                className="safe-top-2 pointer-events-none absolute inset-x-[calc(3.75rem+max(var(--safe-start),var(--safe-end)))] z-10 flex h-11 items-center justify-center text-sm font-medium text-secondary landscape:start-[calc(1rem+var(--safe-start))] landscape:justify-start"
+                className="safe-top-2 pointer-events-none absolute inset-x-[calc(3.75rem+max(var(--safe-start),var(--safe-end)))] z-10 flex h-11 items-center justify-center text-sm font-medium text-secondary landscape:start-[calc(1rem+var(--safe-start))] landscape:justify-start lg:landscape:max-w-[36%]"
             >
                 <span className="truncate">{completionEyebrow(data, text)} · <bdi>{data.project.name}</bdi></span>
             </p>

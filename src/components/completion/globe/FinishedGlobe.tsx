@@ -219,7 +219,7 @@ export default function FinishedGlobe({
         show(count.current, still ? 0 : countShown(plan, t) * now.sky);
         if (count.current) count.current.style.transform = `translateY(${(top(rows) - (rows > 1 ? 4 : 0)).toFixed(2)}px)`;
         show(hint.current, still || !parts.current.hinted ? 0 : hintShown(plan, t) * now.sky);
-        if (hint.current && wide) hint.current.style.transform = `translateY(${(top(rows + 1) - 4).toFixed(2)}px)`;
+        if (hint.current) hint.current.style.transform = wide ? `translateY(${(top(rows + 1) - 4).toFixed(2)}px)` : '';
         return now.words;
     }, [still, tale, sky, plan, walk, text, rows, title]);
 
@@ -353,7 +353,7 @@ export default function FinishedGlobe({
         <p
             key={i}
             ref={el => { if (el) captions.current.set(caption, el); else captions.current.delete(caption); }}
-            className={cx('invisible absolute top-0 whitespace-nowrap font-semibold', beside, className)}
+            className={cx('invisible absolute top-0 whitespace-nowrap font-semibold', beside, short && 'overflow-hidden text-ellipsis', className)}
         >
             {caption.pieces.map((piece, j) => (
                 <span key={j} className={piece.quiet ? 'text-[0.8em] font-medium text-secondary' : undefined}>{piece.text}</span>
@@ -372,7 +372,7 @@ export default function FinishedGlobe({
                         <div ref={names}>
                             {line(sky.names, wide ? 'text-xl' : 'text-heading')}
                         </div>
-                        <p ref={count} className={cx('invisible absolute top-0 text-base font-medium tabular-nums text-secondary', beside)} />
+                        <p ref={count} className={cx('invisible absolute top-0 whitespace-nowrap text-base font-medium tabular-nums text-secondary', beside)} />
                         <p
                             ref={hint}
                             className={cx('invisible absolute font-medium leading-snug text-secondary',

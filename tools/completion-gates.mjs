@@ -822,6 +822,13 @@ section('the film of any course');
     eq('the count over the globe ends at the topics there are', counted(course(40)), '40 of 40 topics');
     eq('…and leaves the skipped ones open', counted(course(40, { skip: 5 })), '35 of 40 topics finished');
 
+    // One day is one bar, so its ring is closed, however many hours were studied.
+    {
+        const id = mkProject('one evening');
+        [18, 20, 22].forEach((hour, i) => mkTime(mkNode(id, `part ${i}`, { position: i, status: 'completed', completedAt: `2026-06-10T${hour}:30:00Z` }), `2026-06-10T${hour}`, 20 + i));
+        eq('three hours of one evening are one bar', globe.ringOf(completionScene(id)).bars.join(), '1');
+    }
+
     // What the lines under the numbers say is what the picture shows.
     {
         const built = (scene, regions = null) => globe.buildGlobe({ ...globe.walkOf(scene), regions, brief: false });
