@@ -150,8 +150,11 @@ export class Water {
         return { x: (x + w / 2 - page.w / 2) / page.h, y: 1 - (y + h / 2) / page.h, w: w / 2 / page.h, h: h / 2 / page.h, r: r / page.h };
     }
 
+    /** On a wide page the button is small, and the body that wells out of it stands alone for longer: it foams from the first moment. */
+    private get wide() { return this.asp > .8; }
+
     /** How the water comes to the button: two ways, by the shape of the page (landing.ts). */
-    private get landing() { return this.asp > .8 ? DRAIN : PULL; }
+    private get landing() { return this.wide ? DRAIN : PULL; }
 
     /** Seconds from letting go until the button has its water, which is when its label may show. */
     landsAfter(home: Box): number { return this.landing.marks(this.vessel(home)).label * TIMES.gather; }
@@ -167,7 +170,7 @@ export class Water {
         // a button that is not in the accent does not turn into water: it wells up from under the finger
         if (plain) { f.stand = -1; f.size += .02 * ease(0, .12, t); }
         f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
-        f.fa = ease(0, .12, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * ease(.16, .55, i); f.li = .34 * ease(.55, 1.2, i); f.dp = 1 - ease(.55, 1.25, i);
+        f.fa = ease(0, .12, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * (this.wide ? ease(0, .22, i) : ease(.16, .55, i)); f.li = .34 * ease(.55, 1.2, i); f.dp = 1 - ease(.55, 1.25, i);
         f.far = ease(.05, .9, f.size / mean);
         return f;
     }

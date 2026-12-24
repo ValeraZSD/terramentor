@@ -73,7 +73,7 @@ export const DRAIN: Landing = {
         const i = min(1, j), { first, own } = this.marks(b);
         f.P = [level(j), 1, 1]; f.kept = 1 - ease(own - .06, own + .08, j); f.re = ease(first - .1, first, j);
         f.stand = .004 * ease(0, .5, i) * (1 - ease(own, own + .25, j));
-        f.film = .11 * ease(.12, .4, i) * (1 - ease(.8, .95, j));
+        f.film = .05 * ease(.12, .4, i) * (1 - ease(.8, .95, j));
         f.squeeze = 1 + 1.1 * ease(first - .1, .92, j); f.gs = 1 - .35 * f.kept;
         f.D[1] += .82 * (f.squeeze - 1);
     },
