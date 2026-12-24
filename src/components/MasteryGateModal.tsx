@@ -16,6 +16,8 @@ import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useArrivalFocus } from '../hooks/useArrivalFocus';
 import { focusIsLost } from '../utils/a11y';
+import { isTextEntry } from '../utils/escapeKey';
+import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
@@ -784,7 +786,8 @@ export default function MasteryGateModal({
     // All answered, and the computer would mark more of it than this device can:
     // the answers are kept, so "later" is a choice with a button of its own.
     const canWait = down && onDisk && allAnswered && (!canHandIn || countsThere > 0);
-    const nowOrLater = canWait && canHandIn && !locked && currentQ === questions.length - 1;
+    const atLast = currentQ === questions.length - 1;
+    const nowOrLater = canWait && canHandIn && !locked && atLast;
     const currentReport = (() => {
         const ref = questions[currentQ] ? questionRef(questions[currentQ]) : null;
         return ref ? reports[ref] ?? null : null;
@@ -892,6 +895,13 @@ export default function MasteryGateModal({
     }, [typeOn, currentQ]);
     // The footer's buttons move without the keyboard's promise of a box to type in.
     const goTo = (n: number) => { setTypeOn(false); setCurrentQ(n); };
+    // The note about waiting takes most of a phone's height at a large text size:
+    // the buttons it speaks of are brought into view with it, both of them. Not
+    // from under an answer that is being typed: that one keeps its place.
+    const footButtons = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        if (canWait && atLast && !isTextEntry(document.activeElement)) scrollIntoViewWithin(footButtons.current, { boundary: dialogRef.current, padding: 12 });
+    }, [canWait, atLast]);
     const resultFocus = useArrivalFocus<HTMLDivElement>(submitted && shownResult && !submitting ? 'result' : '');
 
     if (!isOpen) return null;
@@ -1369,7 +1379,7 @@ export default function MasteryGateModal({
                             they take its START at the row's own size, and
                             Previous / Next hold the end. A smaller button
                             tucked under the row reads as an afterthought. */}
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div ref={footButtons} className="flex flex-wrap items-center gap-2">
                             {offerSkip && (
                                 <Button variant="quiet" onClick={onSkip} disabled={submitting}>
                                     {t("Skip topic")}

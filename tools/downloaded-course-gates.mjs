@@ -2261,13 +2261,14 @@ const dialogText = (p) => p.tab.run(() => (document.querySelector('[role="dialog
 const saysThere = (p, words, ms = 15_000) => until(async () => (await dialogText(p)).includes(words), ms);
 /** The computer answers again, and the page asks it. */
 const isBack = async (p) => { p.g.rule = UP; await p.tab.run(() => { dispatchEvent(new Event('online')); }); };
-/** The check is on the screen: each question answered, the closed ones as `pick` says; how many there were. */
-async function answerAll(p, pick = () => RIGHT) {
+/** The check is on the screen: each question answered, the closed ones as `pick` says, the last `but` of them left; how many it answered. */
+async function answerAll(p, pick = () => RIGHT, but = 0) {
     const seen = () => p.tab.run(() => /(Closed|Open) question \d+\?/.exec(document.querySelector('[role="dialog"]')?.innerText ?? '')?.[0] ?? null);
     for (let n = 0, last = null; ; n++) {
         if (n > 0 && !await p.tab.run(onScreen.press, 'Next', DIALOG)) return n;
         if (!await until(async () => { const q = await seen(); return q && q !== last; }, 15_000)) return `stuck after ${n}, on ${last}`;
         last = await seen();
+        if (but && await p.tab.run((but) => { const m = /Question (\d+) of (\d+)/.exec(document.querySelector('[role="dialog"]').innerText); return m[2] - m[1] < but; }, but)) return n;
         if (last.startsWith('Closed')) await p.press(pick(n), DIALOG);
         else await p.tab.run(() => { const e = document.querySelector('[role="dialog"] textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, 'Because of the interval'); e.dispatchEvent(new Event('input', { bubbles: true })); });
         await sleep(80);
@@ -2334,6 +2335,18 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or submit later: your answers are kept on this device.'), await dialogText(p));
     await footFits(c, p, 'Submit mastery check', 'Save for later');
+    // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
+    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
+    await p.press('Previous', DIALOG);
+    // From the top, and pressed where it is: `press` would bring the button into view itself.
+    await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
+    await sleep(200);
+    const inView = await p.tab.run(() => {
+        const box = document.querySelector('[role="dialog"]'), b = box.getBoundingClientRect();
+        return ['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; });
+    });
+    c.check('at the largest text both ways on are in view without a scroll of the learner\'s', same(inView, [true, true]), inView);
+    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
     c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
@@ -2377,6 +2390,31 @@ async function footFits(c, p, ...buttons) {
     await p.tab.size(390, 844);
     await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
 }
+scenario('the last answer of a mastery check is typed at the largest text, with the computer off', async (c) => {
+    const mine = await withCheck(some(8, open), 0);
+    const p = await realPhone(c, 'typed');
+    await p.keep(mine.id);
+    await p.tab.size(390, 844);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await until(async () => (await answersWaiting(p)).length === 0);
+    await p.press('Take the mastery check');
+    await saysThere(p, 'Question 1 of 8');
+    p.g.close();
+    const before8 = await answerAll(p, undefined, 1);
+    c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
+    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
+    const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
+    const before = await at();
+    await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
+    const kept = await saysThere(p, '8/8 answered') && await saysThere(p, 'Your answers are kept on this device');
+    await sleep(200);
+    const after = await at();
+    c.check('its first letter completes the check, and the box being typed in stays where it is', kept && before.scrolls && after.typed === 'B' && after.from === before.from, { kept, before, after });
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
 scenario('a mastery check begun at the computer, left without it, and handed in on another day', async (c) => {
     const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
     const p = await realPhone(c, 'begun');
