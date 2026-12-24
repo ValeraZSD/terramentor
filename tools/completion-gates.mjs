@@ -1189,6 +1189,7 @@ section('the screen');
             { const before = writes; await view.act(async () => { fileButton().click(); }); await settle(); check('…nor does a tap where Skip stood', writes === before && !fileButton().disabled); }
             await view.act(async () => come()); await pause(300);
             check('the summary someone is using stays when the globe is there, and offers it', card() && !doc.getElementById('globe') && !says() && !!toGlobe());
+            { const box = doc.getElementById(fileButton().getAttribute('aria-describedby')).parentElement; check('…apart from the note, which stands with the two buttons it speaks of', box.querySelectorAll('button').length === 2 && box.contains(fileButton()) && !box.contains(toGlobe())); }
             await pause(700);
             await view.act(async () => { toGlobe().click(); });
             check('…covered while it leaves', !!doc.querySelector('[role="dialog"]').nextElementSibling);

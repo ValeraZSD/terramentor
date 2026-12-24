@@ -231,7 +231,7 @@ export default function CompletionSummary() {
                 aria-modal="true"
                 aria-label={t("{{name}} is finished", { name: project.name })}
                 aria-describedby={line ? LINE_ID : undefined}
-                className={`relative flex w-full flex-col overflow-hidden bg-surface shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl ${FILL_PANEL}`}
+                className={`relative flex w-full flex-col overflow-hidden bg-surface shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl [@media(max-height:480px)_and_(min-width:500px)]:max-w-2xl ${FILL_PANEL}`}
             >
                 <div className="h-1.5 shrink-0 bg-accent" />
 
@@ -262,7 +262,7 @@ export default function CompletionSummary() {
                     <div className="flex min-h-full flex-col justify-center">
                     <div className="[@media(max-height:480px)]:hidden"><Crest icon={project.icon} /></div>
 
-                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(max-width:499px)]:mt-10">
+                    <p className="mt-3.5 text-2xs font-semibold text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(max-width:499px)]:mt-10 [@media(max-height:480px)_and_(min-width:500px)]:mt-0">
                         {eyebrow}
                     </p>
                     <h2 className="mt-1.5 text-2xl font-semibold leading-tight text-slate-900 dark:text-white">
@@ -290,7 +290,7 @@ export default function CompletionSummary() {
                     )}
 
                     {timeline && span && (
-                        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
+                        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800 [@media(max-height:480px)_and_(min-width:500px)]:order-1">
                             <ActivityBars
                                 buckets={timeline.buckets}
                                 name={dateRangeLabel(new Date(`${span.firstDay}T00:00:00Z`), new Date(`${span.lastDay}T00:00:00Z`))}
@@ -318,40 +318,43 @@ export default function CompletionSummary() {
                         </div>
                     )}
 
-                    {timeline && <p className="mt-2.5 text-xs text-muted">{chartLine(timeline, text)}</p>}
+                    {timeline && <p className="mt-2.5 text-xs text-muted [@media(max-height:480px)_and_(min-width:500px)]:order-1">{chartLine(timeline, text)}</p>}
                     {caption.map((says, i) => (
-                        <p key={says} className={`text-balance text-xs text-muted ${timeline || i ? 'mt-0.5' : 'mt-2.5'}`}>{says}</p>
+                        <p key={says} className={`text-balance text-xs text-muted [@media(max-height:480px)_and_(min-width:500px)]:order-1 ${timeline || i ? 'mt-0.5' : 'mt-2.5'}`}>{says}</p>
                     ))}
                     {story && (
                         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{story}</p>
                     )}
                     {footnote && (
-                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{footnote}</p>
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 [@media(max-height:480px)_and_(min-width:500px)]:order-1">{footnote}</p>
                     )}
                     </div>
                 </ScrollShade>
 
-                <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
-                    {/* On a phone on its side the line stands beside the note, the buttons share a row and the crest is left out: the numbers need the height. */}
-                    <div className="[@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:items-center [@media(max-height:480px)_and_(min-width:500px)]:justify-center [@media(max-height:480px)_and_(min-width:500px)]:gap-3">
+                {/* On a phone on its side the line stands apart at the start, a set
+                    width so nothing moves when it turns into the button; the note
+                    stays over the two buttons it speaks of; the sentence comes
+                    before the chart, and the crest is left out. */}
+                <div className="shrink-0 border-t border-line bg-surface px-5 py-3 [@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:items-end [@media(max-height:480px)_and_(min-width:500px)]:gap-5">
                     {/* As high as the button it turns into, also when no globe comes: nothing moves under a finger. */}
                     {line && (
-                        <div id={LINE_ID} role="status" className="mb-1.5 flex min-h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-secondary touch:min-h-11">
+                        <div id={LINE_ID} role="status" className="mb-1.5 flex min-h-8 shrink-0 items-center justify-center gap-1.5 text-xs text-secondary touch:min-h-11 [@media(max-height:480px)_and_(min-width:500px)]:mb-0 [@media(max-height:480px)_and_(min-width:500px)]:w-[28%] [@media(max-height:480px)_and_(min-width:500px)]:justify-start">
                             {stage !== 'missed' && (loaded
-                                ? <Button size="sm" variant="subtle" icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />} disabled={filing} onClick={open}>{t("See it on your atlas")}</Button>
+                                ? <Button size="sm" variant="subtle" wrap icon={<Play className="h-3.5 w-3.5" aria-hidden="true" />} disabled={filing} onClick={open}>{t("See it on your atlas")}</Button>
                                 : <><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("Drawing your atlas…")}</>)}
                         </div>
                     )}
-                    {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
-                    </div>
-                    {/* The same size and width: a smaller one tucked under a
-                        big one reads as an afterthought. */}
-                    <div className="flex flex-wrap gap-2.5">
-                    {actions.map(({ label, run, busy }, i) => (
-                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)_and_(min-width:500px)]:min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
-                            {label}
-                        </Button>
-                    ))}
+                    <div className="min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1">
+                        {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
+                        {/* The same size and width: a smaller one tucked under a
+                            big one reads as an afterthought. */}
+                        <div className="flex flex-wrap gap-2.5">
+                            {actions.map(({ label, run, busy }, i) => (
+                                <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" wrap className={`${SIDE_BY_SIDE} [@media(max-height:480px)_and_(min-width:500px)]:min-w-0 [@media(max-height:480px)_and_(min-width:500px)]:flex-1`} busy={busy} onClick={() => settled(run)} aria-describedby={!i && note ? NOTE_ID : undefined}>
+                                    {label}
+                                </Button>
+                            ))}
+                        </div>
                     </div>
                 </div>
             </div>
