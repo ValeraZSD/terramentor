@@ -119,13 +119,18 @@ function sameCopy(read, at, words, now) {
 
 /**
  * A stretch of a document from its first whole word to its last. A passage is cut
- * by length, so the words at its ends may be the halves of longer ones.
+ * by length, so the words at its ends may be the halves of longer ones. Null when
+ * it has no whole word.
  */
 function wholeWords(content, from, to) {
-    const text = content.slice(from, to);
-    const head = /^\S+\s+/.exec(text)?.[0].length ?? 0, tail = text.length - text.replace(/\s+\S+\s*$/, '').length;
-    const cut = [[0, 0], [head, 0], [0, tail], [head, tail]].find(([a, b]) => from + a < to - b && standsAlone(content, from + a, to - b)) ?? [0, 0];
-    return { from: from + cut[0], to: to - cut[1] };
+    let a = from, b = to;
+    // Only the half word goes, never the line: some scripts have no spaces to go to.
+    while (a < b && !standsAlone(content, a, content.length)) a++;
+    while (b > a && !standsAlone(content, 0, b)) b--;
+    if (a === from && b === to) return { from, to };
+    if (a > from) a += /^[\s,.;:!?)\]，。、；：！？）」』]*/.exec(content.slice(a, b))[0].length;
+    if (b < to) b -= /[\s(\[（「『]*$/.exec(content.slice(a, b))[0].length;
+    return /[\p{L}\p{N}]/u.test(content.slice(a, b)) && standsAlone(content, a, b) ? { from: a, to: b } : null;
 }
 
 /** The words of one marked sentence in a library document. */
@@ -133,11 +138,13 @@ function inDocument(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
     if (!doc?.uuid) return null;
     const content = String(doc.content ?? ''), kept = placeIn(mark, item, doc.uuid, content);
-    // Kept to its end, a part is told from a changed one by whole words (`partAt`).
-    const all = kept?.close ? kept.text : kept?.begins?.length === kept?.to - kept?.from ? kept.begins : null;
-    if (all && content.startsWith(all, kept.from)) {
-        const { from, to } = wholeWords(content, kept.from, kept.from + all.length);
-        Object.assign(kept, { from, to, [kept.close ? 'text' : 'begins']: content.slice(from, to) });
+    // Kept to their end, words are told from changed ones by whole words (`standing`, `partAt`).
+    const key = kept?.text ? 'text' : 'begins', all = kept?.[key];
+    if (all && all.length === kept.to - kept.from && content.startsWith(all, kept.from)) {
+        const whole = wholeWords(content, kept.from, kept.to);
+        // Half a word says nothing to open at: the sentence keeps its Sources entry.
+        if (!whole) return null;
+        Object.assign(kept, whole, { [key]: content.slice(whole.from, whole.to) });
     }
     if (!kept?.close) return kept;
     // The sentence closest to the quote is the part to check, not words that were found.
@@ -273,7 +280,8 @@ function pageAddress(doc, content, start) {
 
 /** Where the kept words stand in `content` now, or null. */
 function standing(content, { from, text }) {
-    if (content.slice(from, from + text.length) === text) return { start: from, end: from + text.length };
+    // In their old place too: a minus put before "20 mg" moves nothing and turns it round.
+    if (content.startsWith(text, from) && standsAlone(content, from, from + text.length)) return { start: from, end: from + text.length };
     const left = Math.max(0, from - NEARBY);
     // The same words may stand twice: the copy nearest the place they had.
     const near = findQuote(content.slice(left, from + text.length + NEARBY), text, from - left, { whole: true });
@@ -285,7 +293,7 @@ function standing(content, { from, text }) {
 /** The copy of `words` in `text` closest to `from`, or null. `placeAt`: where a stretch of `text` is in the document, or null for one that will not do. */
 function closest(text, words, from, placeAt) {
     let best = null;
-    for (let i = text.indexOf(words); i !== -1; i = text.indexOf(words, i + words.length)) {
+    for (let i = text.indexOf(words); i !== -1; i = text.indexOf(words, i + 1)) {
         const at = placeAt(i, i + words.length);
         if (!at) continue;
         if (best && Math.abs(at.start - from) >= Math.abs(best.start - from)) break;
