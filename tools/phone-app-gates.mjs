@@ -536,6 +536,25 @@ section('signed out');
         const sends = () => gone.p.fetched.filter(([u]) => /feed\/consume/.test(u)).length, sent = sends();
         await gone.p.g.act(() => gone.p.g.session.signOutOfApp({ accountGone: true }));
         check('  nor is anything asked or sent once the account is deleted', [asking(gone.p), sends() - sent, gone.p.named('signOut').length], [false, 0, 1]);
+        // With no way to the site the app cannot sign out at all, so it does not ask what to lose for it.
+        const cut = await reads(() => ({}));
+        cut.p.w.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+        await cut.read();
+        const offline = cut.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code);
+        await cut.p.settle();
+        check('  without a connection it says so instead, and the answer stays', [asking(cut.p), asking(cut.p) || await offline, cut.p.named('signOut').length, kept(cut.p)], [false, 'offline', 0, ['lesson:12']]);
+        // One just given, its first send still under way.
+        const slow = await reads(() => ({}));
+        let arrive;
+        slow.p.w.fetch = ((was) => async (url, init) => { if (/feed\/consume/.test(String(url))) await new Promise((r) => { arrive = r; }); return was(url, init); })(slow.p.w.fetch);
+        await slow.p.g.act(async () => { void slow.p.g.useStore.getState().consumeFeedCard(...LESSON); });
+        await slow.p.settle();
+        const goesOn = slow.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code);
+        await slow.p.settle();
+        const early = [asking(slow.p), slow.p.named('signOut').length];
+        arrive();
+        await slow.p.settle();
+        check('  an answer on its way is waited for, and then there is nothing to ask', [early, asking(slow.p), asking(slow.p) || await goesOn], [[false, 0], false, 'left']);
         let back = false;
         const ends = await reads(() => SIGNED_OUT);
         ends.p.w.fetch = ((was) => (url, init) => (back || !/feed\/consume/.test(String(url)) ? was(url, init) : Promise.reject(new TypeError('Failed to fetch'))))(ends.p.w.fetch);

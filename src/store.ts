@@ -6,7 +6,7 @@ import { api, newAttemptId } from './api';
 import { dueChanged, onPlanChanged } from './utils/dueChanged';
 import { isCancelledRefusal } from './cancelledRefusal';
 import { phoneApp } from './phoneApp';
-import { beforeSignOut } from './phoneApp';
+import { beforeSignOut, PhoneError } from './phoneApp';
 import { phoneSignedOut, takeSignedOut } from './phoneSession';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
@@ -35,7 +35,7 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow } from './offline/answerSender';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, firstSendsOver, sendNow } from './offline/answerSender';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -4116,6 +4116,7 @@ onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your 
 // The phone app empties the page's storage at a sign-out, so they go first.
 beforeSignOut(async () => {
     await answersKnown();
+    await firstSendsOver();
     if (!waitingAnswers().length) return;
     if (serverDown()) await confirmUnreachable();
     await sendNow();
@@ -4124,6 +4125,8 @@ beforeSignOut(async () => {
     if (!allAnswers().some(a => a.refused === undefined && !QUIET.has(a.kind))) return true;
     // The session ran out meanwhile: the start screen is up, no question can be seen, and the answers go after the next sign-in.
     if (phoneSignedOut()) return false;
+    // The app cannot sign out without the site, so there is nothing to choose.
+    if (serverDown()) throw new PhoneError('offline', 'signOut');
     return useStore.getState().showConfirm({
         title: i18n.t("Sign out and lose answers?"),
         message: i18n.t("Some of your answers couldn't be saved yet. Signing out deletes them from this phone. If you stay signed in, they are saved as soon as possible."),

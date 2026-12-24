@@ -126,9 +126,13 @@ let mayLeave: (() => Promise<boolean>) | null = null;
 export const beforeSignOut = (send: () => Promise<void>, leave: () => Promise<boolean>): void => { sendFirst = send; mayLeave = leave; };
 /** A site that is slow to take it does not keep anybody signed in. */
 const SEND_FIRST_MS = 10_000;
-/** False when what is still kept is worth staying signed in for, in the learner's own word. */
-export async function sendBeforeSignOut(): Promise<boolean> {
+/** Try to send what is kept, for a moment. Also before an account is marked for deletion, which ends its session. */
+export async function sendKept(): Promise<void> {
     if (sendFirst) await Promise.race([sendFirst().catch(() => { }), new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS); })]);
+}
+/** False when what is still kept is worth staying signed in for, in the learner's own word. Throws `offline` when the app could not sign out anyway. */
+export async function sendBeforeSignOut(): Promise<boolean> {
+    await sendKept();
     return mayLeave ? mayLeave() : true;
 }
 

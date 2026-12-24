@@ -167,6 +167,13 @@ const keyOf = (e: unknown) => (e as { data?: { messageKey?: string } } | null)?.
 /** Answers this page is sending now, so that a pass leaves them alone. */
 const sending = new Set<string>();
 
+/** First sends under way (`giveAnswer`): a pass skips those. */
+const firstSends = new Set<Promise<unknown>>();
+/** Ends when none is. */
+export async function firstSendsOver(): Promise<void> {
+    while (firstSends.size) await Promise.allSettled([...firstSends]);
+}
+
 /** What `work` comes to, or `late` when that takes longer than a screen waits. */
 const inTime = <T, L>(work: Promise<T>, late: () => L): Promise<T | L> =>
     Promise.race([work, new Promise<L>(ok => setTimeout(() => ok(late()), PATIENCE_MS))]);
@@ -208,7 +215,8 @@ export async function giveAnswer<T>(given: NewAnswer, { keepalive = false } = {}
         // This one was lost on its way, or it went, and so may those that wait.
         if (waitingAnswers().length) void sendWaiting();
         return sent;
-    });
+    }).finally(() => { firstSends.delete(whole); });
+    firstSends.add(whole);
     const sent = await inTime(whole, () => null);
     watched = false;
     if (sent?.outcome === 'recorded') return { saved: true, reply: sent.reply as T };
