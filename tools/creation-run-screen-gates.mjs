@@ -324,6 +324,10 @@ section('the islands show the run the page counts: one tree, one moment');
     let end = fold(m, run({ tree: course(3) }), 100);
     end = fold(end, run({ status: 'complete', tree: course(4) }), 120);
     check('the page says ready once the last topic has landed, not before', at(end, 120.1).said === false && at(end, 121).said === true && end.active === null && end.done === 4);
+    const part = (key, title, topics) => node(key, title, 1, 'created', topics.map((x, i) => node(`${key}-se-${i}`, x, 2, 'created')));
+    const gap = (status) => run({ status, tree: [node('cat-0', 'Rhythm', 0, 'created', [part('a', 'Empty', []), part('b', 'Full', ['Beat', 'Tempo'])])] });
+    const closed = fold(fold(null, gap('live'), 10, 'create'), gap('complete'), 50);
+    check('a part without topics goes at the end, and what stands after it does not rise again', closed.tree[0].sections.length === 1 && topicsOf(closed).every(x => x.doneAt < 50), JSON.stringify(topicsOf(closed).map(x => x.doneAt)));
     const away = fold(null, run({ status: 'complete', tree: course(4) }), 0, 'return');
     check('a course finished while away opens finished', at(away, 0).said === true && at(away, 0).endAge > 10 && topicsOf(away).every(x => x.doneAt < -900));
 
@@ -355,6 +359,7 @@ if (!HEAD) {
     const doc = window.document;
     let clock = 1000;
     let waiting = [];
+    let contexts = 0;
     let id = 0;
     const later = (fn, ms, frame) => { waiting.push({ id: ++id, at: clock + ms, fn, frame }); return id; };
     const drop = (i) => { waiting = waiting.filter(w => w.id !== i); };
@@ -377,7 +382,11 @@ if (!HEAD) {
     window.Element.prototype.getBoundingClientRect = () => ({ left: 0, top: globalThis.__top, right: 0, bottom: 0, width: 0, height: 0 });
     window.Element.prototype.scrollIntoView = () => { };
     window.Element.prototype.animate = () => ({ finished: Promise.resolve() });
-    window.HTMLCanvasElement.prototype.getContext = () => (globalThis.__webgl ? { isContextLost: () => false, getExtension: () => null } : null);
+    window.HTMLCanvasElement.prototype.getContext = () => {
+        if (!globalThis.__webgl) return null;
+        contexts++;
+        return { isContextLost: () => false, getExtension: () => ({ loseContext: () => { contexts--; } }) };
+    };
 
     const mountStubs = {
         'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
@@ -389,7 +398,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas) => { g.__scene.made++; g.__scene.canvas = canvas; return { draw() { g.__scene.draws++; }, landed: () => g.__scene.landed, dispose() {} }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw() { g.__scene.draws++; }, landed: () => g.__scene.landed, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -504,11 +513,28 @@ if (!HEAD) {
     await elapse(100);
     check('...and has only the new one after', pictures() === 1 && scene.made === 2, `${pictures()} picture(s), ${scene.made} scene(s)`);
 
+    await patchRun({ name: 'Music theory' });
+    const { seed } = scene;
+    globalThis.__width = 1000;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(500);
+    check('a course named meanwhile keeps its sea when the picture is made again', scene.made === 3 && scene.seed === seed, `${scene.made} scene(s), ${scene.seed}`);
+
+    globalThis.__slow = true;
+    await show({ tree: course(3) }, { width: 900 });
+    globalThis.__slow = false;
+    await show({ tree: course(3) }, { top: 60 });
+    await act(async () => screen.useCreationRuns.setState({ viewing: null }));
+    await elapse(2000);
+    check('closed while the programs were being made, and with no room for a picture: no graphics context is left', contexts === 0, `${contexts} left`);
+
     section('opening, and standing still');
     let covered = 0;
     await show({ covered: () => { covered++; } });
+    await elapse(500);
     check('the form under the screen stays until the sea has covered it', covered === 0);
-    await elapse(1200);
+    check('...and the scene that comes in over it is made once', scene.made === 1, `${scene.made} scene(s)`);
+    await elapse(700);
     check('...and is let go once', covered === 1, String(covered));
     doc.documentElement.setAttribute('data-motion', 'reduce');
     await show({ tree: course(3) }, { landed: 2 });

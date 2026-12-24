@@ -1,6 +1,6 @@
 // Where the islands stand on a sea of this size, and how their names are broken
 // into lines in any script.
-import { clamp, hash, lab, mix } from './kit.js';
+import { clamp, hash, mix } from './kit.js';
 
 // ---- where things stand: the order one reads in. A tall screen is read from the top down, by turns on the left and on the right; a wide one from left to right, then the next row.
 // The islands are made as large as they can be with all their names and counts under them. lab: [width, height] of what stands under each island; ext: how far each one reaches up, down, left and right, in half widths

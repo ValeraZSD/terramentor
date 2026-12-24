@@ -122,12 +122,12 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     // The outline in the scene's own three levels. A short course has only its
     // topics; they stand on one island.
     const plain = run.shape === 'short' || run.tree.some(n => n.depth === 1);
-    const outline: { title: string; sections: { title: string; topics: LiveNode[] }[] }[] = !run.tree.length ? []
-        : plain ? [{ title: run.name, sections: [{ title: run.name, topics: run.tree }] }]
+    const outline: { title: string; sections: { si: number; title: string; topics: LiveNode[] }[] }[] = !run.tree.length ? []
+        : plain ? [{ title: run.name, sections: [{ si: 0, title: run.name, topics: run.tree }] }]
             : run.tree.map(p => ({
                 title: p.title,
                 sections: p.children
-                    .map(s => ({ title: s.title, topics: s.children }))
+                    .map((s, si) => ({ si, title: s.title, topics: s.children }))
                     // A finished course has no place still waiting for topics.
                     .filter(s => end !== 'complete' || s.topics.length > 0),
             }));
@@ -137,7 +137,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     const written = (n: LiveNode) => n.status === 'created';
     let landing = 0;
     let lastDone = LONG_AGO;
-    outline.forEach((p, pi) => p.sections.forEach((s, si) => s.topics.forEach((x, ti) => {
+    outline.forEach((p, pi) => p.sections.forEach(({ si, ...s }) => s.topics.forEach((x, ti) => {
         const was = known.get(`p${pi}s${si}t${ti}`)?.doneAt ?? null;
         if (was !== null) lastDone = Math.max(lastDone, was);
         else if (written(x)) landing++;
@@ -151,8 +151,8 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     };
     const tree: ScenePhase[] = outline.map((p, pi) => ({
         ...arrive(`p${pi}`), i: pi, title: p.title, plain,
-        sections: p.sections.map((s, si) => ({
-            ...arrive(`p${pi}s${si}`), i: si, title: s.title,
+        sections: p.sections.map(({ si, ...s }, i) => ({
+            ...arrive(`p${pi}s${si}`), i, title: s.title,
             topics: s.topics.map((x, ti) => {
                 const id = `p${pi}s${si}t${ti}`;
                 const was = known.get(id);

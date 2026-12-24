@@ -97,7 +97,7 @@ export function createIslands(canvas, env) {
         ch = canvas.height,
         DK = dark ? 1 : 0;
     // ---- what makes this course's sea its own: side of the first island, light, land, buildings
-    const cs = (k) => hid(env.courseName || '', k),
+    const cs = (k) => hid(env.seed || '', k),
         flip = cs(9) > 0.5,
         mood = (cs(10) * 3) | 0,
         style = (cs(3) * 3) | 0,
@@ -832,7 +832,7 @@ export function createIslands(canvas, env) {
         const n = tree.length,
             key = tree.map((p) => p.id + p.title).join('|');
         if (harb.key === key) return harb.list;
-        const own = tree.map((p) => [hid(p.id + env.courseName, 1) * 6.283, (hid(p.id + env.courseName, 2) - 0.5) * 0.44]),
+        const own = tree.map((p) => [hid(p.id + env.seed, 1) * 6.283, (hid(p.id + env.seed, 2) - 0.5) * 0.44]),
             foot = floor - (h > 760 ? 14 : 6),
             fld = tall && field.y < 60 ? { ...field, y: 60, h: field.h + field.y - 60 } : field; // a corner button never lies on an island
         const mirror = (L) => (rtl ? L.map((p) => [2 * field.x + field.w - p[0], p[1], p[2], 2 * field.x + field.w - p[3]]) : L),
@@ -1182,14 +1182,14 @@ export function createIslands(canvas, env) {
                 box(K.h ? dH : dL, K.b);
             }
     }
-    // what stands on a topic's ground: its house (the first of the course: the lighthouse), and the green that comes with it
+    // what stands on a topic's ground: its house, and the green that comes with it
     const gardens = new Map();
-    const sizeOf = (f, x, rad) => clamp(rad * 0.98, 0.165, 0.44) * (0.88 + 0.24 * pick(x.id + env.courseName, 11));
+    const sizeOf = (f, x, rad) => clamp(rad * 0.98, 0.165, 0.44) * (0.88 + 0.24 * pick(x.id + env.seed, 11));
     function garden(f, x, x0, z0, rad, geo, sz) {
         let g = gardens.get(x.id);
         if (g && g.geo === geo) return g.list;
         const list = [],
-            me = x.id + env.courseName,
+            me = x.id + env.seed,
             H = (k) => pick(me, k);
         list.push({ k: HOUSE + (f.i % 5) * 8 + ((H(12) * 8) | 0), x: x0, z: z0, s: sz, d: 0, main: 1 });
         // a grove behind the house and at its sides, close together; before the door the ground stays open
@@ -1221,9 +1221,8 @@ export function createIslands(canvas, env) {
         return list;
     }
     const sigs = new Map();
-    let things = [],
-        stands = {};
-    const swift = (d) => (still ? 0.4 : d < 1 ? 0.34 : Math.min(1.7, d)); // in a time lapse things take less time, they never queue // things: to draw into the still picture; where each topic's ground is
+    let things = [];
+    const swift = (d) => (still ? 0.4 : d < 1 ? 0.34 : Math.min(1.7, d)); // in a time lapse things take less time, they never queue // things: to draw into the still picture
     // where one house stands: as near its wish as the neighbours that were there first and the coast allow
     const rise = (f, x, z) => {
         const k0 = clamp(((f.x - X0) / texel) | 0, 0, mw - 1) + clamp(((f.z - Z0) / texel) | 0, 0, mh - 1) * mw,
@@ -1552,7 +1551,7 @@ export function createIslands(canvas, env) {
             // when the last topic of a phase is written its landmark goes up: each phase has its own, and its own colour of roof. Its place is kept from the start, and its hill grows with every topic
             const every = p.sections.flatMap((s) => s.topics),
                 whole = p.sections.length > 0 && p.sections.every((s) => s.topics.length) && every.every((x) => x.doneAt != null),
-                [lx, lz, ls] = spire(f, (pick(p.id + env.courseName, 5) - 0.5) * 0.36, clamp(f.rx * 0.78, 0.4, 1.05)),
+                [lx, lz, ls] = spire(f, (pick(p.id + env.seed, 5) - 0.5) * 0.36, clamp(f.rx * 0.78, 0.4, 1.05)),
                 lastOne = whole ? every.reduce((a, x) => (va[x.id] > va[a.id] ? x : a)) : null,
                 lAge = whole ? (t - va[lastOne.id]) / paceOf(lastOne, solo) : -1,
                 lUp = !whole ? 0 : still ? ss(0, 1, lAge) : Math.max(sk, ss(0.35, 0.8, lAge)),
@@ -1667,7 +1666,6 @@ export function createIslands(canvas, env) {
                         plot,
                     );
                     if (hang > 0) lay.push({ x: x0, z: z0, s: zs, a: hang, ox: -0.36 * mir, oy: 0.215 });
-                    stands[x.id] = [x0, z0, M.s, X, Z];
                     homes.push([x0, z0, zs, Math.max(mass, work > 0.5 ? 1 : 0), false]);
                     const bl = Math.round(120 * (age >= 0 ? mix(0.97 * far, 1, ss(0, 0.34, age)) : 0.97 * far)) / 120,
                         fin = age >= 0 ? Math.round(20 * ss(0.28, 0.5, age)) / 20 : 0;
@@ -2753,10 +2751,8 @@ export function createIslands(canvas, env) {
         return n > 40;
     }; // a course of many small things: 20 changes a second are plenty
     function draw(state) {
-        draw.says = null;
-        const real = state.clock ?? state.t,
-            now = state.open === 'mid' ? real : state.t,
-            st = { ...state, now }; // events count in the same seconds as `at`; the water may run on another clock
+        const now = state.t,
+            st = { ...state, now };
         const lv = st.leave < 0 ? -1 : st.leave,
             going = lv >= 0 && !still,
             inn = st.open !== 'mid' && now < ENTER && !going && !still,
@@ -2797,7 +2793,6 @@ export function createIslands(canvas, env) {
 
         const here = inWork,
             hereAt = L.find((l) => l.pi === here)?.t ?? 0;
-        draw.now = inWork;
         const by = (0.01 * Math.sin(T * 1.25) - 0.006) * bob,
             roll = 0.055 * Math.sin(T * 0.93 + 1) * bob - 0.05 * b.mv,
             pit = 0.035 * Math.sin(T * 1.13) * bob;
@@ -2978,10 +2973,9 @@ export function createIslands(canvas, env) {
         // the coasts that are still to come
         {
             const rd = (env.phone ? 1.35 : 1.55) * (env.dark ? 1 : 1.55);
-            draw.dots = [];
             ph.forEach((f, i) => {
                 const k = still ? ss(0, 0.4, now - f.at) : clamp((now - f.at - i * 0.12 * f.pop) / (f.pop * 1.5)),
-                    a0 = (draw.dots[i] = k * (1 - ss(0.15, 0.7, f.up)) * (i === inWork && !over ? 1 - ss(0.0, 0.3, now - hereAt) : 1));
+                    a0 = k * (1 - ss(0.15, 0.7, f.up)) * (i === inWork && !over ? 1 - ss(0.0, 0.3, now - hereAt) : 1);
                 if (a0 <= 0.01) return;
                 const C = coast(f, env.phone ? 8 : 10),
                     nC = C.length,
@@ -2994,19 +2988,6 @@ export function createIslands(canvas, env) {
             flush(3, 5);
         }
         // the boat itself, only its own small square
-        {
-            const k = boatS[2] * ls;
-            draw.boat = {
-                x: boatS[0],
-                y: boatS[1],
-                a: la,
-                on: !going && b.vis > 0.5,
-                names: names.list
-                    .filter((o) => here2(o) > 0.2)
-                    .flatMap((o) => (o.i === inWork ? o.ways : [o.box]).map((box) => ({ box, lines: o.lines }))),
-                box: [boatS[0] - 0.42 * k, project(b.x, 0.93 * ls, b.z)[1], boatS[0] + 0.42 * k, boatS[1] + 0.1 * k],
-            };
-        }
         if (b.vis > 0.01) {
             const r = 0.62 * ls * boatS[2] * 1.15,
                 q = cw / w,
@@ -3041,7 +3022,6 @@ export function createIslands(canvas, env) {
             flush(1, 5);
         }
         const lines2 = cnt.map((c, i) => says(c, i === inWork, over));
-        draw.says = lines2.map((l) => l.text);
         draw.landed = cnt.reduce((a, c) => a + c.n, 0);
         const words = (m) => {
             const L = names.list.map((o) => [o, here2(o) * m]).filter((v) => v[1] > 0),
@@ -3147,7 +3127,8 @@ export function createIslands(canvas, env) {
             screen();
             bind(7, cardT.T);
             gl.generateMipmap(gl.TEXTURE_2D);
-            const P = ph.flatMap((f) => coast(f, env.phone ? 8 : 10)),
+            const mid = [field.x + field.w / 2, field.y + field.h / 2],
+                P = ph.length ? ph.flatMap((f) => coast(f, env.phone ? 8 : 10)) : [-60, 60].map((d) => mid.map((v) => v + d)), // a sea without an island closes round its middle
                 xs = P.map((v) => v[0]),
                 ys = P.map((v) => v[1]),
                 gx0 = Math.min(...xs),
@@ -3254,7 +3235,7 @@ export function createIslands(canvas, env) {
                 o('w' + i, i, { at: 0.1, sections: i ? [] : [o('w0s0', 0, { topics: [tp(0, 0), tp(1, 2), tp(2, null)] })] }),
             ),
             a = tree[0].sections[0].topics[2],
-            s = { tree, active: a, done: 2, known: 3, progress: 0, stage: 'build', end: null, endAge: -1, open: 'create', leave: -1 };
+            s = { tree, active: a, done: 2, end: null, endAge: -1, open: 'create', leave: -1 };
         for (const q of [
             { t: 0.5, tree: [] },
             { t: 0.8 },
@@ -3270,16 +3251,12 @@ export function createIslands(canvas, env) {
         ways.clear();
         gardens.clear();
         sigs.clear();
-        stands = {};
         gl.finish();
     }
     return {
         draw,
         /** How many topics the islands show as written: what the page's line says too. */
         landed: () => draw.landed ?? 0,
-        /** The words under each island, and which one is in work (for the checks). */
-        counts: () => draw.says ?? [],
-        current: () => draw.now ?? -1,
         /** Gives the graphics memory back at once instead of when the page is swept. */
         dispose() {
             gl.getExtension('WEBGL_lose_context')?.loseContext();

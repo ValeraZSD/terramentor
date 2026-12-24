@@ -68,6 +68,8 @@ export interface CreationRun {
     taskId: string | null;
     input: CreationInput;
     name: string;
+    /** What this run's picture is drawn from: `name` may still change. */
+    seed: string;
     color: string;
     projectId: number | null;
     status: CreationStatus;
@@ -196,7 +198,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
     const firstFile = input.documents.find(d => d.ok);
     const name = input.name.trim() || (firstFile?.ok ? firstFile.suggestedTitle : '') || input.name;
     return {
-        key, runId: null, taskId: null, input, name, color: input.color, projectId: null,
+        key, runId: null, taskId: null, input, name, seed: name || key, color: input.color, projectId: null,
         status: 'starting', phase: '', messageKey: null, params: null,
         currentCategory: null, currentElement: null, currentSubElement: null,
         queuePosition: null, track: null, trackAt: Date.now(),
@@ -483,12 +485,13 @@ export const canRetry = (run: CreationRun | undefined): run is CreationRun =>
  * What the run screen's foot holds. `firstLesson`: the topic the course's Study
  * opens on has a written lesson (GET /api/feed/projects/:id/first-lesson).
  *
- *  - `live`: Stop creating, and Close, which says the creation carries on.
- *  - `live-study`: Stop creating, and Start Studying in Close's place (the
- *    head's ✕ closes then): the course can be studied while it is written.
+ * Stop creating and Close stand in the corners of the picture, not here.
+ *
+ *  - `live`: no button, only the line that says closing stops nothing.
+ *  - `live-study`: Start Studying: the course can be studied while it is written.
  *  - `continue`: stopped with a course; carrying on comes first, and the
  *    course as it is can be opened. Not Study as well: a third button.
- *  - `finished` / `finished-study`: Go to Project, with Start Studying as the
+ *  - `finished` / `finished-study`: Go to Course, with Start Studying as the
  *    way on once the lesson is there, so a button offered mid-run stays put
  *    when the run ends.
  *  - `setup`: failed before it made a course; `close`: nothing more to do.

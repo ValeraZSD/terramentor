@@ -37,8 +37,8 @@ export interface IslandsEnv {
     edge: [number, number];
     /** The pressed button the sea comes out of. */
     origin: Box & { r: number };
-    /** Gives this course's sea its own light, land and roofs. */
-    courseName: string;
+    /** Gives this course's sea its own light, land and roofs; the same for every scene of one run. */
+    seed: string;
     words: IslandWords;
     /** Where the page keeps the course, once it is there; `beside`: a name, never covered. */
     home: () => (Box & { beside: boolean }) | null;
@@ -47,8 +47,6 @@ export interface IslandsEnv {
 export interface Islands {
     draw(state: Omit<SceneMoment, 'open'> & { open: SceneMoment['open'] | 'mid'; t: number; leave: number }): void;
     landed(): number;
-    counts(): string[];
-    current(): number;
     dispose(): void;
 }
 

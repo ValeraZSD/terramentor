@@ -343,9 +343,10 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
             messageKey: data.messageKey,
             params: data.params,
             phase: typeof data.phase === 'string' ? data.phase : undefined,
-            // The number the creation screen shows, so the dock says the same;
-            // null withdraws a stale one.
-            ...(track ? { etaMs: track.left?.shownMs ?? null } : {}),
+            // What the creation screen counts down from, so the dock says the
+            // same; at 0 it still says the least there is, not a guess from the
+            // percentage. null withdraws a stale one.
+            ...(track ? { etaMs: track.left ? Math.max(1, track.left.shownMs) : null } : {}),
         });
         if (res.writableEnded) return false;
         // The dock's task rides beside the run: a run carried on or sent again

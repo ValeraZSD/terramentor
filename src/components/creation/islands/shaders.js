@@ -1,4 +1,4 @@
-// The islands' programs. Every one is written for WebGL 1 and mediump phones.
+// The islands' programs. Every one is written for WebGL 1, with highp fragments: a device without them gets the list.
 
 // ---- shaders
 const LOD = `#ifdef GL_EXT_shader_texture_lod\n#extension GL_EXT_shader_texture_lod:enable\n#define at(s,p) texture2DLodEXT(s,p,0.)\n#else\n#define at(s,p) texture2D(s,p)\n#endif\n`;

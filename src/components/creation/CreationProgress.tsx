@@ -1,9 +1,9 @@
 /**
  * Where one AI project creation is, in words, and how long it has left.
  *
- * Two pieces, drawn in two places on the run screen:
+ * Two pieces, drawn in two places in the Outline of a run:
  *
- *  - `RunStatus`, the screen's fixed head: what it is doing (the current
+ *  - `RunStatus`, its fixed head: what it is doing (the current
  *    stage, by name), the count and the time left, and ONE bar. It never
  *    scrolls, so the answer to "how far is it, how long is left" is on screen
  *    whatever the reader is looking at underneath.
@@ -128,7 +128,7 @@ export function useRunProgress(run: CreationRun) {
 }
 
 /**
- * The screen's fixed head: what, how far, how long, one bar — nothing more.
+ * The Outline's fixed head: what, how far, how long, one bar — nothing more.
  * The topic in hand is the highlighted row of the Outline and the running line
  * of the Activity log, so it is not said a third time here, and how long the
  * run has gone on is in the log's steps: on a phone each extra line here was

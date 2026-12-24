@@ -52,12 +52,23 @@ export function prepareScene(): () => void {
         ready = newCanvas();
         if (ready) prepareIslands(ready.gl);
     }
-    return () => {
-        dropTimer = window.setTimeout(() => {
-            ready?.gl.getExtension('WEBGL_lose_context')?.loseContext();
-            ready = null;
-        }, 1500);
-    };
+    return dropSoon;
+}
+
+const giveBack = ({ gl }: Ready) => gl.getExtension('WEBGL_lose_context')?.loseContext();
+
+function dropSoon() {
+    window.clearTimeout(dropTimer);
+    dropTimer = window.setTimeout(() => {
+        if (ready) giveBack(ready);
+        ready = null;
+    }, 1500);
+}
+
+/** Taken and not drawn in: the next scene may take it, or it is given back. */
+function keepCanvas(got: Ready) {
+    if (ready) giveBack(got); else ready = got;
+    dropSoon();
 }
 
 function takeCanvas(): Ready | null {
@@ -127,9 +138,11 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
         let frame = 0;
         let scene: Islands | null = null;
         let canvas: HTMLCanvasElement | null = null;
+        /** Taken, and nothing drawn in it yet. */
+        let empty: Ready | null = null;
 
         const start = () => {
-            const got = takeCanvas();
+            const got = empty = takeCanvas();
             if (!got) { live.current.onNone(); return; }
             prepareIslands(got.gl);
             // Where the browser has never met the programs, making them takes a
@@ -139,11 +152,12 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 if (islandsReady(got.gl) || performance.now() - from > WAIT_MS) begin(got);
                 else frame = requestAnimationFrame(wait);
             };
-            wait();
+            frame = requestAnimationFrame(wait);
         };
         const begin = (got: Ready) => {
+            if (got.gl.isContextLost()) { empty = null; again(); return; }
             const env = live.current.look();
-            if (!env) { live.current.onNoRoom(); return; }
+            if (!env) { keepCanvas(got); empty = null; live.current.onNoRoom(); return; }
             canvas = got.canvas;
             const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MOST_PIXELS / (env.w * env.h)));
             canvas.width = Math.round(env.w * dpr);
@@ -158,6 +172,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 live.current.onNone();
                 return;
             }
+            empty = null;
             // Its second 0 is its first frame, not the press: making it took a moment.
             const first = made.current++ === 0;
             const fades = first ? live.current.late : !standing.current.length;
@@ -199,20 +214,24 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             cancelAnimationFrame(frame);
             canvas?.removeEventListener('webglcontextlost', onLost);
             scene?.dispose();
+            if (empty) giveBack(empty);
             canvas?.remove();
+            empty = null;
             scene = null;
             canvas = null;
         };
         const onLost = (e: Event) => {
             e.preventDefault();
             stop();
-            if (lost.current++ === 0) start(); else live.current.onNone();
+            again();
         };
+        const again = () => { if (lost.current++ === 0) start(); else live.current.onNone(); };
         start();
         // The last picture stays over the scene that is made next, and goes once
         // that one is drawn: gone before, the page under both showed through.
         return () => {
             cancelAnimationFrame(frame);
+            if (empty) { keepCanvas(empty); return; }
             if (!canvas || !scene) return;
             canvas.removeEventListener('webglcontextlost', onLost);
             canvas.style.zIndex = '1';

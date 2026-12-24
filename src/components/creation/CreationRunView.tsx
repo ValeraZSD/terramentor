@@ -103,6 +103,15 @@ function useSettled(value: string, ms: number): string {
     return settled;
 }
 
+/** The size in one word; the first one there is counts at once. */
+function useSettledSize(width: number, height: number): string {
+    const now = [width, height].join('x');
+    const settled = useSettled(now, RESIZE_MS);
+    const measured = useRef(false);
+    if (settled === now && width > 0 && height > 0) measured.current = true;
+    return measured.current ? settled : now;
+}
+
 export default function CreationRunView() {
     const viewing = useCreationRuns(s => s.viewing);
     const run = useCreationRuns(s => (s.viewing ? s.runs[s.viewing] : undefined));
@@ -150,7 +159,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     // A long failure needs more room than the block keeps: the sea gives it in
     // steps, so a word more or less changes nothing.
     const [extra, setExtra] = useState(0);
-    const sized = useSettled([width, height].join('x'), RESIZE_MS);
+    const sized = useSettledSize(width, height);
     const envKey = [sized, phone, tight, beside, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], em, i18n.language].join('|');
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
@@ -179,7 +188,16 @@ function RunScreen({ run }: { run: CreationRun }) {
         return () => window.clearTimeout(id);
     }, [covered, frame.begun]);
     useEffect(() => { if (covered) opening.current?.covered?.(); }, [covered]);
-    useEffect(() => () => opening.current?.covered?.(), []);
+    const gone = useRef(false);
+    useEffect(() => {
+        gone.current = false;
+        return () => {
+            gone.current = true;
+            // Not when React only takes the screen down to put it up again (StrictMode).
+            const { covered: letGo } = opening.current ?? {};
+            window.setTimeout(() => { if (gone.current) letGo?.(); });
+        };
+    }, []);
 
     // ---- leaving
     const [going, setGoing] = useState<Going>('open');
@@ -271,7 +289,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                 : { x: rtl ? at.right : 0, y: fieldTop, w: rtl ? w - at.right : at.left, h: room },
             edge: [left.width ? left.right : 0, right.width ? w - right.left : 0],
             origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10 },
-            courseName: run.name,
+            seed: run.seed,
             words: phrases(),
             home: () => homeOnPage(phone),
         };
@@ -532,7 +550,7 @@ function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => I
         <ol
             aria-label={t("Phases")}
             className={shown
-                ? 'list-scroll mx-auto mb-3 mt-2 min-h-0 w-full max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
+                ? 'list-scroll mx-auto mb-3 mt-2 min-h-0 w-full self-stretch max-w-xl flex-1 divide-y divide-hairline overflow-y-auto px-1'
                 : 'sr-only'}
         >
             {stands.map(p => (
