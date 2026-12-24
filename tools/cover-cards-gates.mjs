@@ -324,6 +324,16 @@ section('two pages on one picture');
     const page = await open();
     db.prepare('UPDATE flashcards SET review_count = 5 WHERE id = ?').run(id);
     same('…nor for a page already open', (await put(page)).status, 200);
+    // A course update brings another file under the same covers while the editor shows the first one.
+    const onFirst = await open(), rows = all('SELECT id, media, covers FROM flashcards WHERE cover_set = ?', own);
+    const kept = live().length, moved = { shapes: [...onFirst.shapes, box(onFirst.highest + 1, 0.75, 'Bronchus')] };
+    const swapped = [];
+    for (const change of ["media = json_set(media, '$.front[0].hash', 'another')", "covers = json_set(covers, '$.w', 320)"]) {
+        db.prepare(`UPDATE flashcards SET ${change} WHERE cover_set = ?`).run(own);
+        swapped.push((await put(onFirst, moved)).status, live().length - kept);
+        for (const r of rows) db.prepare('UPDATE flashcards SET media = ?, covers = ? WHERE id = ?').run(r.media, r.covers, r.id);
+    }
+    same('a cover drawn on a picture that was replaced or resized since is refused', swapped, [409, 0, 409, 0]);
 
     // A save whose answer never came, pressed again.
     const old = await open();

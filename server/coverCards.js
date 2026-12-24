@@ -125,9 +125,9 @@ export const picturesUsedIn = (nodeId) => new Set(stmt('SELECT DISTINCT media FR
 const deletedOfSet = (set, projectId) => stmt(`SELECT f.* FROM flashcards f /* with deleted */ JOIN live_nodes n ON n.id = f.node_id
     WHERE f.cover_set = ? AND n.project_id = ? AND f.deleted_at IS NOT NULL AND f.deleted_by IS NULL ORDER BY f.deleted_at DESC, f.id DESC`).all(set, projectId);
 
-/** What an edit is made on. A save made on another one would delete the cards added since. */
-const revisionOf = ({ heading, note, hide, shapes, cards }) => createHash('sha256')
-    .update(JSON.stringify([heading, note, hide, shapes, cards.map(c => [c.id, c.n])])).digest('hex').slice(0, 16);
+/** What an edit is made on. A save made on another one would delete the cards added since, or put a cover drawn on the picture of before on today's. */
+const revisionOf = ({ heading, note, hide, picture: { hash, w, h }, shapes, cards }) => createHash('sha256')
+    .update(JSON.stringify([heading, note, hide, hash, w, h, shapes, cards.map(c => [c.id, c.n])])).digest('hex').slice(0, 16);
 
 /** The picture's bytes checked and kept in the store: `{ hash, w, h, name }`. */
 export function keepCoverPicture(projectId, buf, { filename = null, description = null, describedBy = null } = {}) {
