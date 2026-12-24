@@ -232,8 +232,10 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
     // where the whole point of this screen is that something is visible.
     const shown = samples.length ? Math.min(sample, samples.length - 1) : 0;
     const coverCards = stats?.coverCards ?? 0;
-    const cardCount = (stats?.cards ?? 0) - (includeMedia ? 0 : coverCards);
-    const decks = (includeMedia ? undefined : stats?.decksWithoutPictures) ?? stats?.decks ?? [];
+    // What the button brings in, with the pictures or without them.
+    const coming = (includeMedia ? undefined : stats?.withoutPictures) ?? stats;
+    const cardCount = coming?.cards ?? 0;
+    const decks = coming?.decks ?? [];
     // Nothing would be left to import: the pictures are not a choice then.
     const mediaCount = stats && coverCards < stats.cards ? stats.mediaFiles ?? 0 : 0;
 
@@ -310,7 +312,7 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                 )}
 
                 {/* ---- 3. preview: decide against something visible ---- */}
-                {phase === 'preview' && preview && stats && (
+                {phase === 'preview' && preview && stats && coming && (
                     <div className="p-5 space-y-5">
                         <p className="text-sm text-slate-700 dark:text-slate-200">
                             <span className="font-semibold text-slate-900 dark:text-white">{t("{{cards}} cards", { count: cardCount, cards: num(cardCount) })}</span>
@@ -321,8 +323,8 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                                 Academy links is a deck whose value would be
                                 halved by dropping them, and the previous
                                 importer dropped every one. */}
-                            {(stats.links ?? 0) > 0 && (
-                                <> {t("{{value}} links come across — on the cards, and gathered under their topics.", { count: stats.links ?? 0, value: num(stats.links ?? 0) })}</>
+                            {(coming.links ?? 0) > 0 && (
+                                <> {t("{{value}} links come across — on the cards, and gathered under their topics.", { count: coming.links ?? 0, value: num(coming.links ?? 0) })}</>
                             )}
                         </p>
 
@@ -444,16 +446,16 @@ export default function AnkiImportModal({ open, onClose }: { open: boolean; onCl
                         </details>
 
                         {/* What is NOT coming — always visible, never behind a click. */}
-                        {(stats.skipped > 0 || preview.warnings.length > 0) && (
+                        {(coming.skipped > 0 || preview.warnings.length > 0) && (
                             <div className="rounded-lg bg-slate-50 dark:bg-slate-900/40 p-3 space-y-1.5">
-                                {stats.skipped > 0 && (
+                                {coming.skipped > 0 && (
                                     <p className="text-sm text-slate-600 dark:text-slate-300">
                                         <span className="font-medium">
-                                            {stats.skipped === 1
+                                            {coming.skipped === 1
                                                 ? t("1 note will not become a card:")
-                                                : t("{{skipped}} notes will not become cards:", { count: stats.skipped, skipped: stats.skipped })}
+                                                : t("{{skipped}} notes will not become cards:", { count: coming.skipped, skipped: coming.skipped })}
                                         </span>{' '}
-                                        {Object.entries(stats.skipReasons)
+                                        {Object.entries(coming.skipReasons)
                                             .map(([reason, n]) => `${n} ${reason}`)
                                             .join(', ')}.
                                     </p>

@@ -219,14 +219,6 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
         for (const [name, n] of [...deckCounts]) if (n <= 0) deckCounts.delete(name);
 
         const withMediaCards = out.filter(c => c.media.front.length || c.media.back.length).length;
-        // Counted here so the preview can promise it; UNIQUE URLs, since one page
-        // is often linked from every card in a unit.
-        const allLinks = new Set();
-        let cardsWithLinks = 0;
-        for (const c of out) {
-            if (c.links.length) cardsWithLinks++;
-            for (const l of c.links) allLinks.add(l.url);
-        }
         const images = [...seenHashes.values()].filter(f => f.kind === 'image').length;
         const sounds = [...seenHashes.values()].filter(f => f.kind === 'audio').length;
 
@@ -247,7 +239,7 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
 
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
-        return {
+        const parsed = {
             stagingId,
             cards: out,
             revlog,
@@ -276,17 +268,20 @@ export async function parseApkg(buffer, { importMedia = true, coverSizes = false
                 // Cards that ask for a covered part, and the pictures they stand on.
                 coverCards: covered?.cards ?? 0,
                 coverPictures: covered?.pictures ?? 0,
-                links: allLinks.size,
-                cardsWithLinks,
+                ...linksIn(out),
                 decks: decksOf(deckCounts, out),
-                // The same without the pictures, where that leaves cards out.
-                ...(covered?.cards ? { decksWithoutPictures: decksWithout(out) } : {}),
                 noteTypes: [...typeCounts.entries()].map(([name, count]) => ({ name, count }))
                     .sort((a, b) => b.count - a.count),
                 skipReasons: countReasons(skipped),
             },
             warnings,
         };
+        // What the preview says once the pictures are unticked, where that leaves cards out.
+        if (covered?.cards) {
+            const { cards, decks, links, skipped: left, skipReasons } = withoutPictures(parsed).stats;
+            parsed.stats.withoutPictures = { cards, decks, links, skipped: left, skipReasons };
+        }
+        return parsed;
     } catch (err) {
         if (stagingId) releaseStaged(stagingId);
         throw err;
@@ -302,6 +297,12 @@ const decksOf = (deckCounts, cards) => [...deckCounts.entries()].map(([name, cou
     stages: planStages(cards.filter(c => (c.deck || 'Imported') === name), { deckName: name }).length,
 })).sort((a, b) => a.name.localeCompare(b.name));
 
+/** Counted so the preview can promise it: UNIQUE addresses, since one page is often linked from every card in a unit. */
+const linksIn = (cards) => ({
+    links: new Set(cards.flatMap(c => c.links.map(l => l.url))).size,
+    cardsWithLinks: cards.filter(c => c.links.length).length,
+});
+
 const countReasons = (skipped) => skipped.reduce((acc, s) => { acc[s.reason] = (acc[s.reason] ?? 0) + 1; return acc; }, {});
 
 /** What the covered pictures of a deck held that no card here shows. */
@@ -316,22 +317,18 @@ function coverWarnings({ labels, colours, comments, otherMedia, unread }) {
     return out;
 }
 
-function decksWithout(cards) {
-    const left = cards.filter(c => !c.covers), counts = new Map();
-    for (const c of left) counts.set(c.deck || 'Imported', (counts.get(c.deck || 'Imported') ?? 0) + 1);
-    return decksOf(counts, left);
-}
-
 /** The deck as it comes without its pictures: a card about a covered part of one stays out. */
 function withoutPictures(parsed) {
     const cards = parsed.cards.filter(c => !c.covers);
     if (cards.length === parsed.cards.length) return parsed;
+    const perDeck = new Map();
+    for (const c of cards) perDeck.set(c.deck || 'Imported', (perDeck.get(c.deck || 'Imported') ?? 0) + 1);
     const skipped = [...parsed.skipped, ...parsed.cards.filter(c => c.covers).map(c => ({ note: c.noteId, reason: SKIP_REASONS.COVER_UNSEEN }))];
     return {
         ...parsed, cards, skipped,
         stats: {
             ...parsed.stats, cards: cards.length, coverCards: 0, coverPictures: 0, mediaImages: 0, mediaSounds: 0,
-            decks: decksWithout(cards), skipped: skipped.length, skipReasons: countReasons(skipped),
+            ...linksIn(cards), decks: decksOf(perDeck, cards), skipped: skipped.length, skipReasons: countReasons(skipped),
         },
     };
 }

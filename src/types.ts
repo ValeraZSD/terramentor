@@ -1567,8 +1567,8 @@ export interface AnkiStats {
      *  server with the same function that will do the cutting — the client must
      *  never carry a second copy of that rule. 0 or 1 = the deck stays whole. */
     decks: { name: string; count: number; stages?: number }[];
-    /** The decks when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
-    decksWithoutPictures?: AnkiStats['decks'];
+    /** What comes when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
+    withoutPictures?: Pick<AnkiStats, 'cards' | 'decks' | 'links' | 'skipped' | 'skipReasons'>;
     noteTypes: { name: string; count: number }[];
     /** reason -> how many notes were dropped for it. Never hidden. */
     skipReasons: Record<string, number>;
