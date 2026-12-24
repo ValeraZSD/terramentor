@@ -24,7 +24,7 @@ import i18n from '../../i18n';
 import { storedError } from '../../utils/serverText';
 import { useStore } from '../../store';
 import {
-    type LiveNode, addCategories, addElements, addSubElements, markSubElementDone,
+    type LiveNode, addCategories, addElements, addSubElements, markSubElementDone, markSubElementGenerating,
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
     buildLiveTreeFromDB, resumeTreeFromDB, stoppedTreeFromDB,
 } from './liveTree';
@@ -267,6 +267,11 @@ function applyFrame(key: string, f: AIProjectProgress) {
             case 'sub_elements_generated':
                 if (f.categoryIndex !== undefined && f.elementIndex !== undefined && f.subElements?.length) {
                     tree = addSubElements(tree, f.categoryIndex, f.elementIndex, f.subElements);
+                }
+                break;
+            case 'finding_resources':
+                if (f.categoryIndex !== undefined && f.elementIndex !== undefined && f.subElementIndex !== undefined) {
+                    tree = markSubElementGenerating(tree, f.categoryIndex, f.elementIndex, f.subElementIndex);
                 }
                 break;
             case 'resources_saved': {

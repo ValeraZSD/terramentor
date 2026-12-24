@@ -179,6 +179,13 @@ export function markElementGenerating(
     });
 }
 
+/** Links are looked for one topic at a time: that topic is the one in hand. */
+export function markSubElementGenerating(tree: LiveNode[], categoryIndex: number, elementIndex: number, subElementIndex: number): LiveNode[] {
+    const at = (nodes: LiveNode[], [i, ...rest]: number[]): LiveNode[] => nodes.map((n, ni) => ni !== i || n.status === 'created' ? n
+        : { ...n, status: 'generating' as const, children: rest.length ? at(n.children, rest) : n.children });
+    return at(tree, [categoryIndex, elementIndex, subElementIndex]);
+}
+
 /**
  * A run that was stopped: whatever was being written when it stopped reads as
  * stopped. Topics it never started stay pending, so only the one it stopped on
