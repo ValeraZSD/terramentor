@@ -23,6 +23,9 @@ console.log('--- the mastery check: handed in with no reply, it keeps its sittin
 const DRAW = '/api/nodes/3/mastery-check/draw';
 const CHECK = '/api/projects/1/mastery/mastery-check';
 const drawn = (questions, more = {}) => ({ size: questions.length, bankSize: questions.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions, ...more });
+/** In a notice a topic's name keeps its own direction (U+2068 .. U+2069), or an English one takes the full stop of an Arabic sentence with it. */
+const DONE_SAID = /^"\u2068Word order\u2069" completed$/;
+const NOT_AFTER_ALL = /^You have not passed the mastery check of "\u2068Word order\u2069" after all: its questions or the pass mark have changed on your computer since this course was downloaded\./;
 /** One more than a check needs, so one can be reported. */
 const FIVE = [0, 1, 2, 3, 4].map(MCQ);
 /** The check open on `questions`, each choice answered. */
@@ -71,12 +74,12 @@ async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4
     // `told`: what the learner was told of it when it was handed in.
     for (const [what, reply, told, says] of [
         ['passed, as the learner was told', PASSED, { topic: 'Word order', passed: true }, null],
-        ['passed, of which the learner knew nothing', PASSED, { topic: 'Word order' }, /"Word order" completed/],
-        ['passed, and kept by an earlier build', PASSED, undefined, /"Word order" completed/],
-        ['passed, where the learner was told that it was not', PASSED, { topic: 'Word order', passed: false }, /"Word order" completed/],
+        ['passed, of which the learner knew nothing', PASSED, { topic: 'Word order' }, DONE_SAID],
+        ['passed, and kept by an earlier build', PASSED, undefined, DONE_SAID],
+        ['passed, where the learner was told that it was not', PASSED, { topic: 'Word order', passed: false }, DONE_SAID],
         ['not passed, as the learner was told', FAILED, { topic: 'Word order', passed: false }, null],
-        ['not passed, of which the learner knew nothing', FAILED, { topic: 'Word order' }, /mastery check of "Word order" is not passed yet: 2 of 4 right/],
-        ['not passed, where the learner was told that it was', FAILED, { topic: 'Word order', passed: true }, /mastery check of "Word order" is not passed after all/],
+        ['not passed, of which the learner knew nothing', FAILED, { topic: 'Word order' }, /^You have not passed the mastery check of "\u2068Word order\u2069" yet: 2 of 4 right\.$/],
+        ['not passed, where the learner was told that it was', FAILED, { topic: 'Word order', passed: true }, NOT_AFTER_ALL],
         ['no check after all', { passed: false, unproven: true, proven_total: 0, pass_threshold: 0.8 }, undefined, /Too few of this topic's questions/],
     ]) {
         const p = page({ storage: { 'terramentor.answer.check1': JSON.stringify({ ...check1, ...(told ? { shown: told } : {}) }) }, mode: 'gone', routes: { [CHECK]: () => json(reply), '/api/projects/1/nodes': () => json([]) } });
@@ -99,7 +102,7 @@ async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4
     await p.wait(200);
     await p.comeBack(900);
     const said = p.g.useStore.getState().toasts.map(t => t.message);
-    check('a check kept by an earlier page, whose reply is lost: asked for again under its name, and said', calls === 2 && p.sent(CHECK).every(r => r.body.attemptId === 'check1') && p.kept().length === 0 && said.length === 1 && /is not passed after all/.test(said[0]), `${calls} calls, ${p.kept().length} kept :: ${said.join(' | ')}`);
+    check('a check kept by an earlier page, whose reply is lost: asked for again under its name, and said', calls === 2 && p.sent(CHECK).every(r => r.body.attemptId === 'check1') && p.kept().length === 0 && said.length === 1 && NOT_AFTER_ALL.test(said[0]), `${calls} calls, ${p.kept().length} kept :: ${said.join(' | ')}`);
     p.close();
 }
 
@@ -110,7 +113,8 @@ const NOT_HERE = { passed: false, pass_threshold: 0.8, completed: false, proven_
 const THERE_NOT = { passed: false, pass_threshold: 0.8, completed: false, proven_score: 2, proven_total: 3 };
 const THERE = { passed: true, pass_threshold: 0.5, completed: true, proven_score: 2, proven_total: 4 };
 const NO_CHECK = { passed: false, unproven: true, proven_total: 2, pass_threshold: 0.8 };
-const DIFFERENT = /scored this check differently/;
+/** Which of the two results counts, and why, beside the score this device had shown. */
+const DIFFERENT = /This device counted \d+ of \d+ right\. Your computer's result counts: the questions or the pass mark have changed there since this course was downloaded\./;
 const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };
 const FACTS = '/api/feed/nodes/3/checkpoint';
 /** A page whose check has been handed in with the connection cut, judged here as `here`; the computer's reply is `there`. The topic's end card is beside it. */
@@ -129,8 +133,8 @@ async function judgedHere(here, there, { routes = {}, pick, storage, take, ...wa
 }
 const says = (reply) => () => json(reply);
 for (const [what, here, there, shows, hides] of [
-    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not Yet Mastered/, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
-    ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passed/, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not Yet Mastered/, /Skip topic/]],
+    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not Yet MasteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
+    ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not Yet Mastered/, /Skip topic/]],
     ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/], [/Mastery check passed/, /marked completed/]],
     ['passed here and by the computer', HERE, says(HERE), [/Mastery check passed/, /You scored 4\/4/, /marked completed/, SAVED], [DIFFERENT]],
 ]) {
@@ -264,6 +268,26 @@ for (const [what, here, there, shows, hides] of [
     check('a check refused once and taken later: the computer\'s word is shown', /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
+{
+    // Drawn from the course kept here, which has too few questions that can be marked without the computer.
+    const p = page({ mode: 'gone', routes: { [DRAW]: () => json(drawn([0, 1, 2, 3].map(MCQ))) } });
+    p.g.setDeviceReplies((url, init, ask) => (p.net.mode === 'gone' && new URL(url, 'http://localhost/').pathname === DRAW
+        ? Promise.resolve(new Response(JSON.stringify(drawn([0, 1].map(MCQ), { needsComputer: 6 })), { status: 200, headers: { 'Content-Type': 'application/json', 'x-study-engine': '1' } }))
+        : ask()));
+    await p.goAway();
+    let closed = 0;
+    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { closed++; }, onPassed() { } }));
+    await p.wait(300);
+    const body = p.w.document.body;
+    check('a check with too few questions for this device says that it needs the computer', /so this check needs it\. It loads by itself once your computer can be reached\./.test(body.textContent), body.textContent.slice(0, 300));
+    check('...and offers to close it, not to try what cannot work yet', p.buttons(body, 'Try again').length === 0 && p.buttons(body, 'Close').some(b => b.textContent.trim() === 'Close'), p.buttons(body).map(b => b.textContent).join(' | '));
+    await p.click(p.buttons(body, 'Close').find(b => b.textContent.trim() === 'Close'));
+    check('...which it does', closed === 1, closed);
+    await p.comeBack(700);
+    check('...with the computer back it loads by itself', /Question 1 of 4/.test(body.textContent), body.textContent.slice(0, 300));
+    m.done();
+    p.close();
+}
 const TO_PROVE = 'The mastery check is optional: a short test that shows if you know this topic.';
 {
     // The computer says that it is not passed, and is gone again before the course here is a newer one.
@@ -277,7 +301,7 @@ const TO_PROVE = 'The mastery check is optional: a short test that shows if you 
     let now = Date.now();
     c.p.w.Date.now = () => ++now;
     await c.p.comeBack(700);
-    check('fixture: sent, and not passed there', c.p.kept().length === 0 && c.said().some(m => /is not passed after all/.test(m)) && !c.done(), c.said().join(' | '));
+    check('fixture: sent, and not passed there', c.p.kept().length === 0 && c.said().some(m => NOT_AFTER_ALL.test(m)) && !c.done(), c.said().join(' | '));
     await c.p.goAway();
     const card = c.p.mount(c.p.h(function End() {
         return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
@@ -301,11 +325,11 @@ const TO_PROVE = 'The mastery check is optional: a short test that shows if you 
     p.close();
 }
 for (const [what, there, says_, done, facts, ends] of [
-    ['not by the computer', says(THERE_NOT), /mastery check of "Word order" is not passed after all/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
+    ['not by the computer', says(THERE_NOT), NOT_AFTER_ALL, false, { nodeStatus: 'in_progress' }, TO_PROVE],
     ['and no check for the computer', says(NO_CHECK), /Too few of this topic's questions.*Word order/, false, { nodeStatus: 'in_progress' }, TO_PROVE],
     ['and refused', () => json({ error: 'That topic no longer exists.' }, 404), /Failed to save your progress.*no longer exists/, false, null, 'This topic is closed.'],
     ['and by the computer', says(HERE), null, true, { nodeStatus: 'completed', eligible: true }, 'Topic completed: your answers prove you know it.'],
-    ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), /mastery check of "Word order" is not passed after all/, true, { nodeStatus: 'completed', eligible: false }, 'Completed, but not proven yet: pass the mastery check to prove it.'],
+    ['not by the computer, of a topic that is completed there', says({ ...THERE_NOT, completed: true }), NOT_AFTER_ALL, true, { nodeStatus: 'completed', eligible: false }, 'Completed, but not proven yet: pass the mastery check to prove it.'],
 ]) {
     const c = await judgedHere(HERE, there, { routes: { [FACTS]: () => (facts ? json(facts) : json({ error: 'Topic not found' }, 404)) } });
     await c.p.click(c.p.buttons(c.body, 'Continue')[0]);

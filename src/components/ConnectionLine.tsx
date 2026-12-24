@@ -103,8 +103,9 @@ export function UncheckedNote({ why, many = false, brief = false, className = ''
             <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {text}
-                {/* A whole set of answers waits behind one Submit: say it is safe. */}
-                {many && <> {t("Your answers are still here.")}</>}
+                {/* A whole set of answers waits behind one Submit: say what
+                    keeps it. They live in the dialog that asked for them. */}
+                {many && <> {why === 'down' ? t("Keep this check open, or your answers are lost.") : t("Your answers are still here.")}</>}
             </span>
         </p>
     );

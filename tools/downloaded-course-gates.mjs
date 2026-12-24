@@ -1374,7 +1374,7 @@ scenario('a lesson, a review and a mastery check in the app, from a cold start w
     await p.press('Take the mastery check');
     c.check('the check asks its eight questions', await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT)) === 8, await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
-    c.check('passed, and the screen says that it is kept here and not at the computer yet', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'Kept on this device'), await dialogText(p));
+    c.check('passed, and the screen says that it is kept here and not at the computer yet', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'Saved on this device'), await dialogText(p));
     const waiting = ['check', 'feed', 'feed', 'rating', 'rating'];
     c.check('everything waits on the phone', await until(async () => same(await answersWaiting(p), waiting), 10_000), await answersWaiting(p));
     c.check('nothing of the check is at the computer', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
@@ -1416,11 +1416,11 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     p.g.close();
     const asked = await answerAll(p);
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
-    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. If you submit now, they\'re left out of the score.'), await dialogText(p));
+    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or keep this check open until your computer can be reached.'), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
-    c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Kept on this device'), await dialogText(p));
+    c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Saved on this device'), await dialogText(p));
     const said = await dialogText(p);
-    c.check('…and the two are said to be the computer\'s to mark, in the result and on their rows, not a model\'s that is out of reach', said.includes('2 answers can only be marked on your computer, so they are left out of the score.') && said.split('This answer can only be marked on your computer, so it is left out of the score.').length === 3 && !/could not be reached/.test(said), said);
+    c.check('…and the two are said to be the computer\'s to mark, in the result and on their rows, not a model\'s that is out of reach', said.includes('2 answers could not be marked without your computer, so they are left out of the score.') && said.split('This answer could not be marked without your computer, so it is left out of the score.').length === 3 && !/could not be reached/.test(said), said);
     await p.g.back();
     await isBack(p);
     c.check('sent with the dialog open: it says that it is saved', await saysThere(p, 'Saved on your computer'), await dialogText(p));
@@ -1448,7 +1448,7 @@ scenario('a mastery check passed in the app, of a topic that is gone from the co
     await isBack(p);
     c.check('the computer has no such topic: the result says that it does not count, and why', await saysThere(p, 'Your computer did not save this check, so it does not count. That topic no longer exists.'), await dialogText(p));
     const said = await dialogText(p);
-    c.check('…and neither that the topic is completed nor that the check is kept or saved', !/marked completed|Kept on this device|Saved on your computer/.test(said), said);
+    c.check('…and neither that the topic is completed nor that the check is kept or saved', !/marked completed|Saved on this device|Saved on your computer/.test(said), said);
     await p.press('Continue', DIALOG);
     await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000);
     await sleep(1_000);
@@ -1478,7 +1478,7 @@ const fewerLeft = (right) => (mine, asked) => {
     const stay = new Set([asked.find((a) => !a.correct), ...asked.filter((a) => a.correct).slice(0, right)].map((a) => a.uuid));
     db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(JSON.parse(questions).filter((q) => stay.has(q.uuid))), id);
 };
-const DIFFERENTLY = 'scored this check differently';
+const DIFFERENTLY = 'Your computer\'s result counts';
 /** The end card of the topic on the screen says that it is completed. */
 const topicDone = (p) => p.tab.run(onScreen.says, 'Topic completed');
 const closeDialog = async (p, button) => { await p.press(button, DIALOG); await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000); };
@@ -1489,7 +1489,7 @@ scenario('a mastery check passed in the app that the computer does not pass, wit
     await isBack(p);
     c.check('the computer has judged it on the four questions it still has: its result is the one shown', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 3/4 (75%)'), await dialogText(p));
     const said = await dialogText(p);
-    c.check('…with why it is another, and nothing left of the first', said.includes(DIFFERENTLY) && !/Mastery check passed|marked completed|Kept on this device/.test(said), said);
+    c.check('…with why it is another, straight under it, and nothing left of the first', /Not Yet Mastered\s+This device counted 7 of 8 right\. Your computer's result counts/.test(said) && !/Mastery check passed|marked completed|Saved on this device/.test(said), said);
     const held = checksOf(mine.topic);
     given++; heldOnce += held.evidence === 1 && held.attempts === 1;
     c.check('the computer holds it once, not passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'not_started' }) || same(held, { evidence: 1, attempts: 1, answers: 8, status: 'in_progress' }), held);
@@ -1501,7 +1501,7 @@ scenario('a mastery check passed in the app that the computer does not pass, wit
 });
 
 for (const [what, name, change, says] of [
-    ['does not pass', 'after', fewerLeft(3), 'is not passed after all'],
+    ['does not pass', 'after', fewerLeft(3), 'after all: its questions or the pass mark have changed'],
     ['cannot take for a check', 'less', fewerLeft(2), 'Too few of this topic\'s questions have been checked yet'],
     ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), 'Failed to save your progress'],
 ]) scenario(`a mastery check passed and closed in the app that the computer ${what}`, async (c) => {
@@ -1576,7 +1576,7 @@ scenario('a mastery check with questions this phone\'s copy has not', async (c) 
     p.g.close();
     await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000);
     await p.press('Submit mastery check', DIALOG);
-    c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Kept on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
+    c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Saved on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
     await p.g.back();
     await isBack(p);
     c.check('the computer is on: its result comes by itself', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 5/10 (50%)'), await dialogText(p));

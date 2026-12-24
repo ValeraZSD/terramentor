@@ -98,9 +98,9 @@ export default function MasteryGateModal({
     // drawn, so nothing here has to finish it.
     // `score` and `total` are the ones it was judged on, `sent` the number of
     // questions handed in, `counted` those it was judged on, by uuid. `here`:
-    // judged on this device, and the computer has yet to say; `changed`: it
-    // has, and said otherwise.
-    const [result, setResult] = useState<{ score: number; total: number; sent: number; counted?: string[]; passed: boolean; passThreshold: number; completed: boolean; here: boolean; changed: boolean } | null>(null);
+    // judged on this device, and the computer has yet to say; `shownBefore`: it
+    // has, and said otherwise than this device had, which counted these.
+    const [result, setResult] = useState<{ score: number; total: number; sent: number; counted?: string[]; passed: boolean; passThreshold: number; completed: boolean; here: boolean; shownBefore?: { score: number; total: number } } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -553,7 +553,7 @@ export default function MasteryGateModal({
             score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, counted: outcome.counted, passed,
             passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
             completed: outcome.completed === true,
-            here, changed: was?.here ? was.passed !== passed : !!was?.changed,
+            here, shownBefore: !was?.here ? was?.shownBefore : was.passed !== passed ? { score: was.score, total: was.total } : undefined,
         }));
         // A pass is already a completed topic on the server. Leaving the
         // result (Continue, the X, Escape) still goes through onPassed,
@@ -988,7 +988,19 @@ export default function MasteryGateModal({
                         </div>
                     )}
 
-                    {submitted && shownResult && (() => { const result = shownResult; return (
+                    {submitted && shownResult && (() => {
+                        const result = shownResult;
+                        // The learner has seen another result of this same
+                        // check: this device's, from the course as it was
+                        // downloaded. Straight under the heading that has
+                        // changed, before the score that counts.
+                        const otherThanShown = result.shownBefore && !checkRefused && (
+                            <p role="alert" className="text-sm font-medium text-warning text-balance mb-3">
+                                <AlertTriangle className="w-4 h-4 inline-block me-1.5 -mt-0.5" aria-hidden="true" />
+                                {t("This device counted {{score}} of {{total}} right. Your computer's result counts: the questions or the pass mark have changed there since this course was downloaded.", result.shownBefore)}
+                            </p>
+                        );
+                        return (
                         <div ref={resultFocus.ref} tabIndex={-1} className="py-6 outline-none">
                             <div className="text-center">
                                 {result.tooFew ? (
@@ -1016,6 +1028,7 @@ export default function MasteryGateModal({
                                         <h3 className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mb-2">
                                             {t("Mastery check passed")}
                                         </h3>
+                                        {otherThanShown}
                                         <p className="text-slate-600 dark:text-slate-300">
                                             {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
                                         </p>
@@ -1035,6 +1048,7 @@ export default function MasteryGateModal({
                                         <h3 className="text-xl font-bold text-red-600 dark:text-red-400 mb-2">
                                             {t("Not Yet Mastered")}
                                         </h3>
+                                        {otherThanShown}
                                         <p className="text-slate-600 dark:text-slate-300">
                                             {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
                                         </p>
@@ -1058,20 +1072,11 @@ export default function MasteryGateModal({
                                         {t("Your computer did not save this check, so it does not count.")} {checkRefused}
                                     </p>
                                 )}
-                                {/* The learner has seen another result of this
-                                    same check: this device's, from the course as
-                                    it was downloaded. */}
-                                {result.changed && !checkRefused && (
-                                    <p role="alert" className="text-sm font-medium text-warning text-balance mt-3">
-                                        <AlertTriangle className="w-4 h-4 inline-block me-1.5 -mt-0.5" aria-hidden="true" />
-                                        {t("Your computer scored this check differently than this device did: its questions or the pass mark have changed there since this course was downloaded.")}
-                                    </p>
-                                )}
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
                                         {computerMarks
-                                            ? t("{{count}} answers can only be marked on your computer, so they are left out of the score.", { count: unmarkedCount })
+                                            ? t("{{count}} answers could not be marked without your computer, so they are left out of the score.", { count: unmarkedCount })
                                             : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
@@ -1130,7 +1135,8 @@ export default function MasteryGateModal({
                                 );
                             })()}
                         </div>
-                    ); })()}
+                        );
+                    })()}
                 </div>
 
                 {/* Every phase's way on sits in the foot, outside the scroll: a
@@ -1206,9 +1212,11 @@ export default function MasteryGateModal({
                                 {t("Skip topic")}
                             </Button>
                         )}
+                        {/* Trying again gets nowhere before the computer is
+                            back, and then the check loads by itself. */}
                         {!uncheckedOnly && !notTopic && (
-                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
-                                {t("Try again")}
+                            <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={tooFewHere && down ? onClose : () => setDrawSeq(s => s + 1)}>
+                                {tooFewHere && down ? t("Close") : t("Try again")}
                             </Button>
                         )}
                     </DialogFooter>
@@ -1234,7 +1242,7 @@ export default function MasteryGateModal({
                             : down && onlyThere > 0 ? (
                                 <p role="status" className="mb-2 flex items-start gap-1.5 text-sm text-pretty text-secondary">
                                     <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-                                    <span className="min-w-0">{t("{{count}} of these answers can only be marked on your computer. If you submit now, they're left out of the score.", { count: onlyThere })}</span>
+                                    <span className="min-w-0">{t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
                                 </p>
                             )
                             : !down && unreached ? <UncheckedNote why={unreached} many className="mb-2" />
@@ -1271,7 +1279,7 @@ export default function MasteryGateModal({
                                         {t("Close")}
                                     </Button>
                                 ) : (
-                                    <Button variant="primary" onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
+                                    <Button variant="primary" wrap onClick={handleSubmit} disabled={!allAnswered || !canHandIn} busy={submitting}>
                                         {submitting ? t("Checking the answer…") : t("Submit mastery check")}
                                     </Button>
                                 )}

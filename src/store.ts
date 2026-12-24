@@ -17,6 +17,7 @@ import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dra
 import { dropFlashStart, endDropFlashIf } from './utils/dropFlash';
 import { deepReplaceStrings } from './utils/deepReplace';
 import { failureText } from './utils/failureText';
+import { isolate } from './utils/direction';
 import { deliverAhead, frontIn, heldKeys, placeCheckpoints, placeSaved, pulledLessonWrite, pulledLessonWrites, pullGate, pullSlots, replacedKeys, streamWait, unseenAfterMerge } from './utils/feedPlacement';
 import { blockEnd, heldCourses } from './components/feed/courseBlocks';
 import { accentSolidTriplet, accentFgTriplet, isFormerDefaultAccent, parseCssColor } from './utils/color';
@@ -4149,12 +4150,13 @@ onCheckJudged(({ projectId, nodeId, outcome, told, onScreen }) => {
     if (feedOpen && !fromHere.feed && !serverDown() && feedCards.some(c => c.kind === 'revisit' && c.needsComputer && c.nodeId === nodeId)) void continueFeed();
     // The dialog says it itself, and closing it asks for the rest (`resolveMasteryGate`). A refusal is said like any other, below.
     if (onScreen || !outcome) return;
-    const title = told.topic ?? nodes.find(n => n.id === nodeId)?.title ?? feedCards.flatMap(c => ('nodeTitle' in c && c.nodeId === nodeId ? [c.nodeTitle] : []))[0];
+    const topic = told.topic ?? nodes.find(n => n.id === nodeId)?.title ?? feedCards.flatMap(c => ('nodeTitle' in c && c.nodeId === nodeId ? [c.nodeTitle] : []))[0];
+    const title = isolate(topic);
     // Taken, and no check after all: its questions have changed on the computer since.
-    if (outcome.unproven) sayOfAnswers('info', i18n.t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later."), title);
+    if (outcome.unproven) sayOfAnswers('info', i18n.t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later."), topic);
     else if (title && outcome.passed && !told.passed) addToast('success', i18n.t('"{{title}}" completed', { title }));
-    else if (title && !outcome.passed && told.passed) sayOfAnswers('info', i18n.t('The mastery check of "{{title}}" is not passed after all: its questions or the pass mark have changed on your computer since this course was downloaded.', { title }));
-    else if (title && !outcome.passed && told.passed === undefined) sayOfAnswers('info', i18n.t('The mastery check of "{{title}}" is not passed yet: {{score}} of {{total}} right.', { title, score: outcome.proven_score, total: outcome.proven_total }));
+    else if (title && !outcome.passed && told.passed) sayOfAnswers('info', i18n.t('You have not passed the mastery check of "{{title}}" after all: its questions or the pass mark have changed on your computer since this course was downloaded.', { title }));
+    else if (title && !outcome.passed && told.passed === undefined) sayOfAnswers('info', i18n.t('You have not passed the mastery check of "{{title}}" yet: {{score}} of {{total}} right.', { title, score: outcome.proven_score, total: outcome.proven_total }));
     if (outcome.passed && !masteryGate.isOpen) void checkProjectCompletion(projectId);
 });
 
