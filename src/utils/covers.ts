@@ -59,6 +59,9 @@ const MIN_DRAWN_PX = 8;
 /** What a drag along a line of text covers at the least: a small label's height. */
 const LINE_PX = 18;
 
+/** The least a cover fills of the picture, each way: the server keeps none under `MIN_COVER_SIDE`, and rounds. */
+export const LEAST_SIDE = 0.005;
+
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
 
 /** The cover moved by a part of the picture, never past its edge. */
@@ -85,14 +88,16 @@ export function fitCover(c: Cover, [a, b, d, e]: Box): Cover {
  * What a drag covers, from corner to corner, or null when it was a press. `w`
  * and `h`: the picture's size on the screen. A flat swipe along a word, as with
  * a highlighter, covers the word: the side too thin to have been meant grows to
- * a line of text around the swipe.
+ * a line of text around the swipe. Far zoomed in a line is less than the picture
+ * can hold (`LEAST_SIDE`), and that is the least then.
  */
 export function drawnBox(drag: Box, w: number, h: number): Box | null {
     const [a, b, c, d] = fitCover({ n: 1, kind: 'box', at: [0, 0, 1, 1] }, drag).at;
     if ((c - a) * w < MIN_DRAWN_PX && (d - b) * h < MIN_DRAWN_PX) return null;
     const grown = (from: number, to: number, side: number): [number, number] => {
-        const least = Math.min(1, LINE_PX / side);
-        if ((to - from) * side >= MIN_DRAWN_PX) return [from, to];
+        const meant = (to - from) * side >= MIN_DRAWN_PX;
+        if (meant && to - from >= LEAST_SIDE) return [from, to];
+        const least = meant ? LEAST_SIDE : clamp(LINE_PX / side, LEAST_SIDE, 1);
         const start = clamp((from + to - least) / 2, 0, 1 - least);
         return [start, start + least];
     };
