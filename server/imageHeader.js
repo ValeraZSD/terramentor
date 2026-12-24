@@ -64,6 +64,43 @@ export function imageSize(buf) {
     return { width: null, height: null };
 }
 
+/** The boxes of an AVIF file between two places: `{ type, from, to }`, `from` past the box's own header. */
+function* boxesOf(buf, from, to) {
+    for (let p = from; p + 8 <= to;) {
+        const long = buf.readUInt32BE(p) === 1, size = long ? Number(buf.readBigUInt64BE(p + 8)) : buf.readUInt32BE(p) || to - p;
+        if (size < 8 || p + size > to) return;
+        yield { type: buf.toString('latin1', p + 4, p + 8), from: p + (long ? 16 : 8), to: p + size };
+        p += size;
+    }
+}
+
+/**
+ * An AVIF's sides as it is shown, a quarter turn (`irot`) included. A file holds
+ * several pictures (the tiles of a large one, a mask, a thumbnail), each with a
+ * size: the main one's (`pitm`) is wanted.
+ */
+function avifSize(buf) {
+    const inside = (box, type, skip = 0) => box && [...boxesOf(buf, box.from + skip, box.to)].find(b => b.type === type);
+    try {
+        const meta = inside({ from: 0, to: buf.length }, 'meta'), pitm = inside(meta, 'pitm', 4), iprp = inside(meta, 'iprp', 4), ipma = inside(iprp, 'ipma');
+        const properties = [...boxesOf(buf, inside(iprp, 'ipco').from, inside(iprp, 'ipco').to)];
+        const main = buf[pitm.from] ? buf.readUInt32BE(pitm.from + 4) : buf.readUInt16BE(pitm.from + 4);
+        const wideIds = buf[ipma.from] > 0, wide = buf[ipma.from + 3] & 1;
+        let p = ipma.from + 8;
+        for (let left = buf.readUInt32BE(ipma.from + 4); left > 0 && p < ipma.to; left--) {
+            const id = wideIds ? buf.readUInt32BE(p) : buf.readUInt16BE(p), held = buf[p + (wideIds ? 4 : 2)];
+            p += wideIds ? 5 : 3;
+            const own = Array.from({ length: held }, (_, i) => properties[(wide ? buf.readUInt16BE(p + i * 2) & 0x7fff : buf[p + i] & 0x7f) - 1]).filter(Boolean);
+            p += held * (wide ? 2 : 1);
+            if (id !== main) continue;
+            const size = own.find(b => b.type === 'ispe'), turn = own.find(b => b.type === 'irot');
+            const width = buf.readUInt32BE(size.from + 4), height = buf.readUInt32BE(size.from + 8);
+            return turn && buf[turn.from] & 1 ? { width: height, height: width } : { width, height };
+        }
+    } catch { /* a header we cannot read is a size we do not know */ }
+    return { width: null, height: null };
+}
+
 /** A JPEG's EXIF orientation, 1 to 8; 1 when it says none. */
 function jpegOrientation(buf) {
     try {
@@ -100,6 +137,7 @@ export function shownSize(buf) {
         // A negative height is a picture stored from the top down.
         return { width: Math.abs(buf.readInt32LE(18)), height: Math.abs(buf.readInt32LE(22)) };
     }
+    if (buf.toString('latin1', 4, 12) === 'ftypavif') return avifSize(buf);
     const { width, height } = imageSize(buf);
     return buf[0] === 0xff && jpegOrientation(buf) >= 5 ? { width: height, height: width } : { width, height };
 }
