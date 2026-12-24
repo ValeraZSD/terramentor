@@ -2527,7 +2527,9 @@ async function passedAway(c, name, change) {
     await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
     await p.press('Submit mastery check', DIALOG);
     c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
-    const asked = await p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check').body.asked); }; }; }));
+    // A disk that was silent is left alone for a minute, and the check is written there after it.
+    const asked = await until(() => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check')?.body.asked); }; }; })), 75_000);
+    if (!asked) throw new Error('the check did not reach the disk');
     change(mine, asked);
     return { mine, p };
 }
