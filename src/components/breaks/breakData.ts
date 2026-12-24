@@ -19,8 +19,8 @@ export interface DaysOffEffect {
     after: number | null;
     /** How many in the learner's best weeks, what `fits` is judged by. */
     best: number | null;
-    /** Does the learner's own pace still reach the date? */
-    fits: boolean;
+    /** Does the learner's own pace still reach the date? Null: too early to tell. */
+    fits: boolean | null;
     deadline: string;
     /** The date itself is one of the days off: the day its last topic is planned for. */
     lastDay?: string;

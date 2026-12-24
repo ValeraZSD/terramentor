@@ -431,6 +431,83 @@ section('the usual day, where the learner is');
     for (const id of pile) db.prepare('UPDATE flashcards SET next_review = ? WHERE id = ?').run(at('2026-08-20'), id);
 }
 
+section('studied on a day off, a day off beside a chosen pace, more than a share done');
+{
+    const logs = db.prepare('SELECT * FROM review_log').all();
+    const cards = db.prepare('SELECT id, next_review, last_reviewed, stability, review_count FROM flashcards').all();
+    const kept = [getSetting('days_off', ''), getSetting('catch_up', '')];
+    const back = db.prepare('INSERT INTO review_log (card_id, reviewed_at, rating, state_before) VALUES (?, ?, ?, ?)');
+    const put = db.prepare('UPDATE flashcards SET next_review = ?, last_reviewed = ?, stability = ?, review_count = ? WHERE id = ?');
+    const due = (n, day) => pile.forEach((id, i) => put.run(i < n ? at(day, i / 10) : at('2026-12-20'), at('2026-06-01'), 5, 3, id));
+    const plan = () => JSON.parse(getSetting('catch_up', '') || 'null');
+    const start = (n, day) => {
+        db.prepare('DELETE FROM review_log').run();
+        for (const c of cards) put.run(at('2026-12-20'), at('2026-06-01'), 5, 3, c.id);
+        due(n, day);
+        setSettingValue('days_off', '[]'); setSettingValue('catch_up', '');
+        // A plan starts once a day, on the first look: each case gets its own.
+        goTo('2026-07-30'); cu.reviewGate();
+    };
+    // Days off 1 to 10 August, one card reviewed on the last of them, 70 waiting on the 11th.
+    start(70, '2026-08-05');
+    goTo('2026-07-31');
+    insLog.run(pile[75], at('2026-07-31'));
+    off.addDaysOff('2026-08-01', '2026-08-10', '2026-07-31');
+    insLog.run(pile[75], at('2026-08-10'));
+    goTo('2026-08-11');
+    check('one card done on the last day off: the pile is still shared out', cu.catchUpView()?.total === 70 && cu.catchUpView().todayLeft < 70, cu.catchUpView());
+
+    // 70 waiting, a pace of 7 a day chosen on the 11th and kept; the 13th is a day off.
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-01'));
+    goTo('2026-08-11');
+    cu.catchUpView(); cu.spreadReviews(10);
+    const chosen = plan();
+    const share = (day) => { for (const r of dueList()) reviewed(r.id, at(day, 11), at('2026-12-20')); };
+    share('2026-08-11'); goTo('2026-08-12'); share('2026-08-12');
+    off.addDaysOff('2026-08-13', '2026-08-13', '2026-08-12');
+    const ahead = new Map();
+    for (const day of cu.askedOn(5).values()) ahead.set(day, (ahead.get(day) ?? 0) + 1);
+    goTo('2026-08-14');
+    check('one day off keeps the pace the learner chose', chosen.perDay === 7 && cu.catchUpView()?.todayLeft === 7 && plan().perDay === 7 && plan().chosen === true, [chosen, plan()]);
+    check('…and the forecast said so', !ahead.get(0) && !ahead.get(1) && ahead.get(2) === 7 && ahead.get(3) === 7, [...ahead]);
+    // Eight days off are days away: what waits after them is shared out anew.
+    share('2026-08-14');
+    off.addDaysOff('2026-08-15', '2026-08-22', '2026-08-14');
+    goTo('2026-08-23');
+    check('a holiday is an absence: a new plan, for the learner to choose again', cu.catchUpView()?.total === 49 && plan().from === '2026-08-23' && !plan().chosen, plan());
+
+    // 70 waiting; 30 done today, then the slowest speed: today asks for nothing more.
+    for (const [done, perDay, least] of [[30, 3, 2], [30, 20, 10], [20, 20, 20]]) {
+        start(70, '2026-08-05');
+        insLog.run(pile[75], at('2026-08-01'));
+        goTo('2026-08-11');
+        cu.spreadReviews(1);
+        for (const r of dueList().slice(0, done)) reviewed(r.id, at('2026-08-11', 11), at('2026-12-20'));
+        setSettingValue('catch_up', JSON.stringify({ ...plan(), perDay }));
+        const none = cu.catchUpView().todayLeft;
+        const said = cu.moreToday();
+        const left = cu.catchUpView().todayLeft;
+        check(`${done} done at ${perDay} a day: one press of "Do more today" gives about a day more`, none === 0 && said && left >= least && left <= perDay * 1.5, [none, said, left]);
+    }
+
+    // Away from 1 August, back on this computer's sibling on the 11th and catching up there since.
+    // This one, opened on the 15th before its reviews came, wrote a plan of its own.
+    start(70, '2026-08-05');
+    insLog.run(pile[75], at('2026-08-01'));
+    goTo('2026-08-15');
+    setSettingValue('catch_up', '');
+    check('opened first here: a catch-up of its own', cu.catchUpView()?.total === 70 && plan().gap === '2026-08-01', plan());
+    for (const d of [11, 12, 13, 14]) insLog.run(pile[76], at(`2026-08-${d}`));
+    check('the other computer\'s reviews arrive, and there were days away: the pile stays shared out', cu.catchUpView()?.total === 70 && cu.catchUpView().todayLeft < 70, [plan(), dueList().length]);
+
+    db.prepare('DELETE FROM review_log').run();
+    for (const r of logs) back.run(r.card_id, r.reviewed_at, r.rating, r.state_before);
+    for (const c of cards) put.run(c.next_review, c.last_reviewed, c.stability, c.review_count, c.id);
+    setSettingValue('days_off', kept[0]); setSettingValue('catch_up', kept[1]);
+    goTo('2026-06-28');
+}
+
 // ===========================================================================
 section('the plan around days off');
 {
@@ -497,6 +574,11 @@ section('the pace verdict');
     check('three a week right through days off is not counted as if only the open day had them', worked.recent >= 3 && worked.recent < 4 && Math.abs(worked.best - 3) < 1e-9, [worked.recent, worked.best]);
     const target = (daysOff) => weeklyTarget({ open: 28, doneThisWeek: 0, deadline: '2026-07-06', weekStart: '2026-06-08', daysOff });
     check('this week\'s goal: 7; none when all of it is off', target([]) === 7 && target([{ first: '2026-06-08', last: '2026-06-14' }]) === null, [target([]), target([{ first: '2026-06-08', last: '2026-06-14' }])]);
+    // 14 topics by Thursday: Friday to Sunday are after it. By Tuesday next week, with Thursday to Sunday off: three open days now, one then.
+    const near = (deadline, daysOff) => weeklyTarget({ open: 14, doneThisWeek: 0, deadline, weekStart: '2026-06-08', daysOff });
+    check('days off after the date leave this week\'s goal alone', near('2026-06-11', []) === 14 && near('2026-06-11', [{ first: '2026-06-12', last: '2026-06-14' }]) === 14
+        && near('2026-06-08', [{ first: '2026-06-09', last: '2026-06-14' }]) === 14, near('2026-06-11', [{ first: '2026-06-12', last: '2026-06-14' }]));
+    check('…and days off before it put their part on the open days: 14 x 3 / 4', near('2026-06-16', [{ first: '2026-06-11', last: '2026-06-14' }]) === 11, near('2026-06-16', [{ first: '2026-06-11', last: '2026-06-14' }]));
 }
 
 // ===========================================================================
@@ -519,6 +601,7 @@ section('the routes');
     check('preview of wrong days: a refusal in words', (await call('GET', '/api/breaks/preview?first=2026-07-20&last=2026-07-01')).status === 400);
     const none = await call('GET', `/api/breaks/preview?first=${TODAY}&last=2026-07-31`);
     check('no study day left before the date: it does not fit', none.body.effects.find(x => x.projectId === pid)?.fits === false, none.body);
+    check('a learner with too little behind them: whether the date holds is not known', e.fits === null, e);
     const added = await call('POST', '/api/breaks', { first: TODAY, last: '2026-06-12' });
     check('POST adds them and answers with the plan', added.status === 200 && added.body.current?.first === TODAY && added.body.breaks.length === 1, added.body);
     const twice = await call('POST', '/api/breaks', { first: '2026-06-12', last: '2026-06-13' });

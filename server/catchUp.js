@@ -69,6 +69,21 @@ function lastStudied(day) {
     return at == null ? null : localDate(Math.round((at - 2440587.5) * 86_400_000), day.timeZone);
 }
 
+/** Were there days away between these two: `MISSED_DAYS` or more in a row without study? */
+function awayBetween(gap, from, timeZone) {
+    const start = dayBounds(gap, timeZone).start, end = dayBounds(from, timeZone).start;
+    const dayOf = minuteDates(timeZone);
+    const days = new Set([gap, from]);
+    for (const { at } of stmt(`
+        SELECT DISTINCT strftime('%Y-%m-%dT%H:%M', at) AS at FROM (
+            SELECT reviewed_at AS at FROM review_log WHERE source = 'app'
+            UNION ALL SELECT created_at FROM mastery_evidence
+            UNION ALL SELECT consumed_at FROM feed_items WHERE status = 'consumed')
+        WHERE julianday(at) >= julianday(?) AND julianday(at) < julianday(?)
+    `).all(start, end)) days.add(dayOf(at));
+    return [...days].sort().some((day, i, all) => i > 0 && daysBetween(all[i - 1], day) - 1 >= MISSED_DAYS);
+}
+
 /** Reviews on an ordinary day of study, from the weeks before `date`. */
 function usualReviews(date, timeZone) {
     const to = dayBounds(date, timeZone).end;
@@ -103,20 +118,22 @@ function comingDue(nowIso, day, off) {
 
 /**
  * Was the learner studying in the days this plan takes for days away? Another
- * computer's reviews can arrive after it started. One the learner chose stays.
+ * computer's reviews can arrive after it started. One the learner chose stays,
+ * and so does one with days away in between: the other computer was catching up.
  * A day of slack: a move to another time zone can shift the last evening.
  */
 function neverAway(plan, timeZone) {
     if (!plan || plan.done || plan.chosen) return false;
     const last = lastStudied({ start: dayBounds(plan.from, timeZone).start, timeZone });
-    return last != null && last > addDays(plan.gap, 1);
+    return last != null && last > addDays(plan.gap, 1) && !awayBetween(plan.gap, plan.from, timeZone);
 }
 
 /**
  * Start, renew or leave the plan, once a day: after three days or more without
  * study, or once planned days off are over, when more is waiting than one
  * sitting holds. The same absence never starts a second one, and a plan nobody
- * has begun follows the pile as it grows.
+ * has begun follows the pile as it grows. A pace the learner chose outlasts a
+ * day or two off: only days away start anew.
  */
 function startPlan(plan, nowIso, day) {
     const last = lastStudied(day);
@@ -124,9 +141,10 @@ function startPlan(plan, nowIso, day) {
     const today = day.date;
     const wrong = neverAway(plan, day.timeZone);
     if (wrong) plan = { ...plan, done: true };
-    if (plan && last >= plan.from && daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
+    const back = daysBetween(last, today) - 1 >= MISSED_DAYS || (endedDaysOff(last, today) && !(plan?.chosen && !plan.done));
+    if (plan && last >= plan.from && !back) return plan;
     if (plan && !wrong && last < plan.from && (plan.from === today || (plan.chosen && daysBetween(plan.from, today) <= MISSED_DAYS))) return plan;
-    if (daysBetween(last, today) - 1 < MISSED_DAYS && !endedDaysOff(last, today)) return plan;
+    if (!back) return plan;
     const done = reviewedOn(day);
     const owed = waitingNow(nowIso, day) + done;
     const usual = usualReviews(last, day.timeZone);
@@ -136,7 +154,8 @@ function startPlan(plan, nowIso, day) {
 }
 /** The cards a day a pile starts with. */
 const suggestedShare = (owed, usual, coming, off, done = 0) => perDayFor(spanOf(suggestedDays(owed, usual), off), owed, coming, off, done);
-const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last > last && b.last < today);
+/** Did planned days off end since the last study? Something studied on their last day does not undo them. */
+const endedDaysOff = (last, today) => storedDaysOff().some(b => b.last >= last && b.last < today);
 /** Is the day `k` days after `today` a day off? */
 export const offFrom = (today, ranges = daysOffRanges()) => (k) => ranges.length > 0 && isDayOff(addDays(today, k), ranges);
 
@@ -250,6 +269,9 @@ export function askedOn(days, { now = new Date(), ranges = daysOffRanges() } = {
     const queue = [];
     // A stored day off that `ranges` takes out makes today the first day back.
     let next = 0, cap = gate.off ? 0 : gate.plan?.perDay ?? Infinity;
+    // A pace the learner chose goes on after a day or two off, as in `startPlan`.
+    let chosen = gate.plan?.chosen === true;
+    let missed = gate.off ? daysBetween(lastStudied(gate.day) ?? gate.day.date, gate.day.date) - 1 : 0;
     for (let k = 0; k < days; k++) {
         const until = dayBounds(addDays(gate.day.date, k), gate.day.timeZone).end;
         while (next < rows.length && rows[next].at < until) {
@@ -257,16 +279,19 @@ export function askedOn(days, { now = new Date(), ranges = daysOffRanges() } = {
             if (k === 0 && r.again && !off(0)) out.set(r.id, 0);
             else queue.push(r.id);
         }
-        if (off(k)) { cap = 0; continue; }
+        if (off(k)) { cap = 0; missed++; continue; }
+        if (cap === 0 && chosen && missed < MISSED_DAYS) cap = gate.plan.perDay ?? Infinity;
+        missed = 0;
         // The first day back: what waits is shared out anew, as `startPlan` will then.
         if (cap === 0) {
+            chosen = false;
             const usual = usualReviews(gate.day.date, gate.day.timeZone);
             const later = comingDue(now.toISOString(), gate.day, off).slice(k);
             cap = isPile(queue.length, usual) ? suggestedShare(queue.length, usual, later, (n) => off(k + n)) : Infinity;
         }
         const room = k === 0 && !gate.off && gate.plan?.perDay != null ? gate.left : cap;
         for (const id of queue.splice(0, room)) out.set(id, k);
-        if (queue.length === 0) cap = Infinity;
+        if (queue.length === 0) { cap = Infinity; chosen = false; }
     }
     for (const id of queue) out.set(id, days);
     return out;
@@ -340,12 +365,18 @@ export function restorePlan(from, to, { now = new Date() } = {}) {
     return true;
 }
 
-/** Another day's share, today: the days after stay as they are, and the end comes sooner. */
+/**
+ * Another day's share, today: the days after stay as they are, and the end comes
+ * sooner. Counted from what is done already, which can be several shares: a
+ * press always gives about one more, never nothing.
+ */
 export function moreToday({ now = new Date() } = {}) {
     const gate = reviewGate({ now });
     if (!gate.plan || gate.off || gate.plan.perDay == null) return false;
     const today = gate.day.date;
-    savePlan({ ...gate.plan, more: { day: today, shares: sharesToday(gate.plan, today) } });
+    const shares = Math.max(sharesToday(gate.plan, today), Math.round(gate.done / gate.plan.perDay));
+    // `isCatchUpPlan` takes no more than a thousand.
+    savePlan({ ...gate.plan, more: { day: today, shares: Math.min(shares, 1000) } });
     return true;
 }
 

@@ -52,7 +52,8 @@ export function previewDaysOff(first, last, { now = new Date(), without = [] } =
         effects.push({
             projectId: c.id, name: c.name, unit: will.unit, deadline: c.deadline,
             before: was.needed, after: will.needed, best: will.best,
-            fits: left > 0 && will.band !== 'out_of_reach',
+            // Null: too little behind the learner to say.
+            fits: left <= 0 || will.band === 'out_of_reach' ? false : will.band === 'learning' ? null : true,
             ...(inside && left > 0 ? { lastDay: getValidStudyDates(today, c.deadline, studyDays, after).at(-1) } : {}),
         });
     }
