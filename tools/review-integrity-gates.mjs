@@ -230,6 +230,9 @@ console.log('\n--- FlashcardView: a refused rating stays on the card ---');
     check('rated again and taken: sent once more, and the session moves on', ratingCalls().length === 2 && text(doc.body).includes('Question 2'),
         `${ratingCalls().length} calls`);
     check('and only now offers its undo', !!undoButton(doc));
+    // A new card rated Good comes round again too, so the number is no count of mistakes.
+    const again = [...doc.querySelectorAll('span[title]')].find(e => /will come round again/.test(e.title));
+    check('the card that comes round again is said in words, in no rating\'s colour', /1 coming back/.test(again?.textContent ?? '') && !/red|danger/.test(again.className), again?.outerHTML ?? 'nothing');
     m.unmount();
 }
 

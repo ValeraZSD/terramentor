@@ -1116,6 +1116,39 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     p.close();
 }
 {
+    // The topic's panel stays open while its card is rated in a session over it, edited, and rated on a phone.
+    let now = { ...FC, front: 'card 9' };
+    const p = page({ routes: { '/api/ai/flashcards/5': () => json([now]), '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/9': (_, body) => { now = { ...now, ...body, front: 'card 9 rated' }; return json(now); } } });
+    const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+    await p.wait(300);
+    const session = p.mount(p.h(p.g.M.FlashcardView, { flashcards: [now], onClose() { }, onDelete() { } }));
+    await p.click(p.buttons(session.host, 'Reveal answer')[0]);
+    await p.wait();
+    await p.click(ratingButtons(session.host)[3]);
+    await p.wait(700);
+    check('a card rated in a session over the open topic: the topic lists it as it is now', /card 9 rated/.test(m.host.textContent), m.host.textContent.slice(-200));
+    const offered = async () => {
+        await p.click(p.buttons(m.host, 'Practise all')[0]);
+        await p.click(p.buttons(m.host, 'Reveal answer')[0]);
+        await p.wait();
+        const said = ratingButtons(m.host).map(b => b.textContent).join(' | ');
+        await p.click(p.buttons(m.host, 'Exit')[0]);
+        await p.wait(300);
+        return said;
+    };
+    const then = await offered();
+    check('...and its Practise all rates it from there: not due, so to know it writes nothing', /Knew it/.test(then), then);
+    now = { ...now, front: 'card 9 from the phone' };
+    p.g.act(() => { p.w.dispatchEvent(new p.w.Event('focus')); });
+    await p.wait(700);
+    check('back in this window, the topic has what was done on another device', /from the phone/.test(m.host.textContent), m.host.textContent.slice(-200));
+    await p.goAway();
+    p.g.act(() => { p.w.dispatchEvent(new p.w.Event('focus')); });
+    await p.wait(700);
+    check('...and with the computer gone it keeps the list it has', /from the phone/.test(m.host.textContent) && !/Waiting for these cards|Couldn't load/.test(m.host.textContent), m.host.textContent.slice(-200));
+    p.close();
+}
+{
     // A topic's cards practised with the computer gone, and practised again. The
     // list cannot be read in between: it is the one this device has rated.
     const FCS = [{ ...FC, front: 'card 9' }];

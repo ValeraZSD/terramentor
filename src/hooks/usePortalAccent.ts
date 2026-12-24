@@ -1,4 +1,4 @@
-import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
+import { CSSProperties, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 /**
  * Carry the workspace's accent across a portal.
@@ -14,20 +14,32 @@ import { CSSProperties, useLayoutEffect, useRef, useState } from 'react';
  * the portalled element's `style`. The anchor is `display: none`, so it costs
  * no layout — it exists only as a place to read inherited custom properties
  * from, which is why it cannot be replaced by reading `document.documentElement`.
+ * Read again when the page turns dark or light under an open dialog (a system
+ * that does so at sunset): the accent's text colour is another one there.
  */
 export function usePortalAccent(active: boolean) {
     const anchor = useRef<HTMLSpanElement>(null);
-    const [accent, setAccent] = useState<CSSProperties>();
+    /** The two variables in one string, so an unchanged colour sets no state. */
+    const [read, setRead] = useState('');
 
     useLayoutEffect(() => {
-        if (!active || !anchor.current) { setAccent(undefined); return; }
-        const cs = getComputedStyle(anchor.current);
-        const rgb = cs.getPropertyValue('--accent-rgb').trim();
-        const fg = cs.getPropertyValue('--accent-fg-rgb').trim();
-        setAccent(rgb || fg
-            ? ({ '--accent-rgb': rgb, '--accent-fg-rgb': fg } as CSSProperties)
-            : undefined);
+        if (!active || !anchor.current) { setRead(''); return; }
+        let frame = 0;
+        const look = () => {
+            if (!anchor.current) return;
+            const cs = getComputedStyle(anchor.current);
+            setRead(`${cs.getPropertyValue('--accent-rgb').trim()}|${cs.getPropertyValue('--accent-fg-rgb').trim()}`);
+        };
+        look();
+        // The next frame: the workspace writes its own accent after the page has its theme.
+        const themed = new window.MutationObserver(() => { window.cancelAnimationFrame(frame); frame = window.requestAnimationFrame(look); });
+        themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'style'] });
+        return () => { window.cancelAnimationFrame(frame); themed.disconnect(); };
     }, [active]);
+    const accent = useMemo(() => {
+        const [rgb, fg] = read.split('|');
+        return rgb || fg ? ({ '--accent-rgb': rgb, '--accent-fg-rgb': fg } as CSSProperties) : undefined;
+    }, [read]);
 
     return { anchor, accent };
 }
