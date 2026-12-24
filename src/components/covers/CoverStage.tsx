@@ -241,11 +241,12 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const onLabelNow = Math.min(on, labels.length - 1);
     const labelKeys = (e: KeyboardEvent) => {
         const to = { ArrowRight: onLabelNow + 1, ArrowDown: onLabelNow + 1, ArrowLeft: onLabelNow - 1, ArrowUp: onLabelNow - 1, Home: 0, End: labels.length - 1 }[e.key];
-        if (to != null) { e.preventDefault(); setOn(Math.min(labels.length - 1, Math.max(0, to))); }
+        if (to != null) { e.preventDefault(); setAmong(true); setOn(Math.min(labels.length - 1, Math.max(0, to))); }
         else if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            // A key held down covers one label, not all of them.
+            // A key held down covers one label, not all of them; after a press with the mouse, the first shows which.
             if (e.repeat) return;
+            if (!among) return setAmong(true);
             // The outlines go with the last label: the cover it became takes the focus.
             if (labels.length === 1) focusNew.current = shapes.length;
             onLabel(labels[onLabelNow], false);
@@ -298,10 +299,10 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
                                 aria-label={t("Labels found on the picture")}
                                 aria-describedby="label-keys"
                                 aria-activedescendant={`label-found-${onLabelNow}`}
-                                onFocus={() => { setAmong(true); onChoose(null); }}
+                                onFocus={() => { if (!press.current) { setAmong(true); onChoose(null); } }}
                                 onBlur={() => setAmong(false)}
                                 onKeyDown={labelKeys}
-                                // Focused with a key only: a press goes through to the picture.
+                                // A press covers a label; only a key marks where the arrows are.
                                 className="pointer-events-none absolute inset-0 outline-none"
                             >
                                 {labels.map(({ name, at: [x0, y0, x1, y1] }, i) => (
