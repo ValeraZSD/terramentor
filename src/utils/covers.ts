@@ -68,8 +68,10 @@ export const labelsLeft = (labels: FoundLabel[], shapes: Cover[]) => labels.filt
  * `before`: the covers as they were before the box, whose labels are theirs.
  */
 export function withLabelsUnder(shapes: Cover[], labels: FoundLabel[], box: Box, before: Cover[], n: number): { shapes: Cover[]; under: FoundLabel[] } {
-    const read = inReadingOrder(labelsLeft(labels, before).filter(l => shareUnder(l.at, box) >= TAKEN_IN));
-    const under = read.map((l, i) => (read.some((big, j) => j < i && smallerType(big, l)) && read.some((big, j) => j > i && smallerType(big, l)) ? { ...l, name: '' } : l));
+    // One already covered is no piece of its own here, but it still shows which name the others stand between.
+    const read = inReadingOrder(labels.filter(l => shareUnder(l.at, box) >= TAKEN_IN)), left = labelsLeft(read, before);
+    const between = (l: FoundLabel, i: number) => read.some((big, j) => j < i && smallerType(big, l)) && read.some((big, j) => j > i && smallerType(big, l));
+    const under = read.flatMap((l, i) => (!left.includes(l) ? [] : [between(l, i) ? { ...l, name: '' } : l]));
     return { shapes: [...shapes, ...under.map((l, i): Cover => ({ n: n + i, kind: 'box', at: l.at, ...(l.name ? { name: l.name } : {}) }))], under };
 }
 

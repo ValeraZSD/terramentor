@@ -504,6 +504,8 @@ section('the page: moving, stretching, listing');
         const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];
         const around = (...list) => page.withLabelsUnder([], list, lake, [], 1).shapes.map(s => s.name ?? '');
         same('a smaller name between the halves of a large one gives it no word', around(large('FLEVO', 0.1, 0.1), said('LELYSTAD', 0.12, 0.2), large('LAND', 0.1, 0.3)), ['FLEVO', '', 'LAND']);
+        const flevo = large('FLEVO', 0.1, 0.1), lies = [{ n: 1, kind: 'box', at: flevo.at, name: 'FLEVO' }];
+        same('…also when one of its halves is covered already', page.takeIn(page.withLabelsUnder(lies, [flevo, said('LELYSTAD', 0.12, 0.2), large('LAND', 0.1, 0.3)], lake, lies, 2).shapes, lake, null, none).shapes.map(s => s.name), ['FLEVO LAND']);
         same('…and one beside them does', around(large('FLEVO', 0.1, 0.1), large('LAND', 0.1, 0.2), said('LELYSTAD', 0.12, 0.3)), ['FLEVO', 'LAND', 'LELYSTAD']);
         const words = [said('Left', 0.1, 0.1), said('Ventricle', 0.1, 0.14), said('Right', 0.7, 0.1), said('Ventricle', 0.7, 0.14)];
         const halves = page.coversOn(words, words, [], 1), overLeft = [0.09, 0.09, 0.21, 0.19];
