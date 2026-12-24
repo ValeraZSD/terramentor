@@ -786,6 +786,13 @@ section('a picture found in the archive');
     same('words in another language are searched for in the archive\'s', [viaModel.body?.searches, viaModel.body?.written, inFull()], [['human heart diagram', 'heart valves diagram'], true, ['human heart diagram', 'heart valves diagram']]);
     const told = JSON.stringify(prompts[0] ?? '');
     ok('the model is told the words and where they stand in the course', prompts.length === 1 && told.includes('Het hart') && told.includes(one('SELECT title FROM nodes WHERE id = ?', sectionNode).title), told.slice(-400));
+    const plainReply = reply, plainAnswer = answer;
+    reply = '{"searches": ["naked heart", "nude_woman anatomy", "human heart diagram"]}';
+    answer = () => ({ query: { pages: [about(page(1, 'Heart study.png'), '', 'Nude women'), page(2, 'Heart.png')] } });
+    const kept = await find('Het hart');
+    same('a model\'s searches cannot ask for explicit pictures', [kept.body?.searches, kept.body?.pictures?.map(p => p.name)], [['human heart diagram'], ['Heart']]);
+    same('…only the learner\'s own words can', (await find('nude heart')).body?.searches, ['naked heart', 'nude_woman anatomy', 'human heart diagram']);
+    [reply, answer] = [plainReply, plainAnswer];
     asked.length = 0;
     reply = 'I cannot help with that.';
     same('an answer that is no list of searches leaves the learner\'s own words', [(await find('Het hart')).body?.written, inFull()], [false, ['Het hart diagram', 'Het hart']]);
@@ -822,9 +829,14 @@ section('the editor and the keyboard');
     const outfile = join(scratch, 'editor.cjs');
     await require('esbuild').build({
         stdin: {
-            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor';
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import CoverStage from '../src/components/covers/CoverStage';
+                const draw = (el, root = createRoot(document.body.appendChild(document.createElement('div')))) => { root.render(el); return () => root.unmount(); };
+                // A new picture with one name on it three times: a press on one covers them all.
+                const petals = [0.1, 0.4, 0.7].map(x => ({ at: [x, 0.5, x + 0.1, 0.55], name: 'Petal', sure: true })), none = () => { };
+                const Twins = () => { const [shapes, cover] = React.useState([]); return <CoverStage src="x" w={800} h={600} shapes={shapes} labels={shapes.length ? [] : petals} looking={false} chosen={null} canUndo={false} onChoose={none} onLabel={() => cover(petals.map(l => ({ n: 1, kind: 'box', ...l })))} onAdd={none} onStart={none} onShape={none} onShaped={none} onRemove={none} onUndo={none} onName={none} />; };
+                globalThis.__twins = () => draw(<Twins />);
                 globalThis.__act = React.act;
-                globalThis.__open = props => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(React.createElement(CoverEditor, props)); return () => root.unmount(); };`,
+                globalThis.__open = props => draw(<CoverEditor {...props} />);`,
             resolveDir: here, loader: 'tsx',
         },
         bundle: true, format: 'cjs', platform: 'browser', jsx: 'automatic', outfile, logLevel: 'silent',
@@ -895,6 +907,12 @@ section('the editor and the keyboard');
     const kept = await press(field(1), { key: 'Enter', ctrlKey: true });
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
+    await act(async () => { close(); });
+    await act(async () => { close = globalThis.__twins(); });
+    await press(outlines(), { key: 'Home' });
+    const three = outlines()?.children.length;
+    await press(outlines(), { key: 'Enter' });
+    same('one press that covers every label left, as they say the same, puts the focus on the first of their covers', [three, outlines()?.children.length ?? 0, doc.activeElement?.dataset.coverAt], [3, 0, '0']);
     await act(async () => { close(); });
     mouse = true;
     await act(async () => { close = globalThis.__open({ card: { id: 2 }, onSaved() { }, onClose() { } }); });

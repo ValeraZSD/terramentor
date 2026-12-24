@@ -82,6 +82,12 @@ section('lines become labels');
     same('two lines with a pointer each are two labels', names([line('Aorta', 100, 100, 60, { pointers: [null, 0] }), line('Vein', 100, 126, 50, { pointers: [null, 0.4] })]), ['Aorta', 'Vein']);
     same('a word broken over two lines is one word', nameOf([{ text: 'Photo-' }, { text: 'synthesis' }]), 'Photosynthesis');
     same('…and a double name keeps its dash', nameOf([{ text: 'Austria-' }, { text: 'Hungary' }]), 'Austria-Hungary');
+    const read = (text) => nameOf([{ text }]);
+    const ions = ['Cl-', 'OH-', 'HCO3-', 'H₂PO₄-', 'CH3COO-', 'SO42-', 'SO4 2-', 'CO₃²-', 'PO₄3-', '2Cl-', 'Na+ / Cl-'];
+    same('the dash after an ion is its charge', ions.map(read), ions);
+    same('…and after another name it is a pointer', ['DNA-', 'ATP-', 'I-', 'e-', 'Aorta-', 'NaOH-', 'Cl -', 'SO4-', 'Lung —'].map(read), ['DNA', 'ATP', 'I', 'e', 'Aorta', 'NaOH', 'Cl', 'SO4', 'Lung']);
+    same('…nor is an ion half of a broken word', nameOf([{ text: 'Cl-' }, { text: 'channel' }]), 'Cl- channel');
+    same('…or joined to the ion under it', names([line('Cl-', 100, 100, 30), line('HCO3-', 160, 124, 60), line('Lumen', 100, 300, 60)]), ['Cl-', 'HCO3-', 'Lumen']);
 
     // Set on their left edge, close together, with nothing above or below.
     same('two lines close together and alone are one name', names([line('Left', 100, 100, 40), line('Ventricle', 100, 122, 90)]), ['Left Ventricle']);
@@ -439,11 +445,17 @@ section('the route');
     same('a file past the limit', (await ask(Buffer.concat([plantPng, Buffer.alloc(12 * 1024 * 1024)]))).status, 413);
 
     forgetLabels();
+    await stopLabelFinder();
     const gone = new AbortController();
     const left = ask(plantPng, gone.signal).catch(e => e.name);
-    setTimeout(() => gone.abort(), 80);
+    // Not before the finder has the picture: only then is there something to stop.
+    while (!labelFinderLoaded()) await new Promise(r => setTimeout(r, 5));
+    gone.abort();
     same('a page that left', await left, 'AbortError');
-    same('…does not hold up the next', (await ask(plantPng)).status, 200);
+    // One picture at a time: this one is answered once the finder is done with the one before it.
+    same('…does not hold up the next', (await ask(createCanvas(50, 40).toBuffer('image/png'))).status, 200);
+    await stopLabelFinder();
+    same('…and what was looked for on it was stopped, not finished and kept', [(await ask(plantPng)).status, labelFinderLoaded()], [200, true]);
     same('finding keeps nothing', ['media_files', 'flashcards'].map(t => db.prepare(`SELECT COUNT(*) FROM ${t}`).pluck().get()), [0, 0]);
 
     same('a map\'s mark is no part of the name', ['☆capital city', 'Leeuwarden 十', '0 Cocos (Keeling)', '• Breda', 'O antigen', '100 km', '−20 °C', '北京', 'IJsselmeer 湖泊', '☆', '°Breda', 'Paris*'].map(withoutMarks),

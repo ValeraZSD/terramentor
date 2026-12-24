@@ -77,7 +77,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const press = useRef<Press | null>(null);
     const fingers = useRef(new Map<number, [number, number]>());
     /** The place in `shapes` of a box made with a key, which takes the focus once it is drawn. */
-    const focusNew = useRef<number | null>(null);
+    const focusNew = useRef<{ at: number; fromLabels: boolean } | null>(null);
     const pinch = useRef<{ gap: number; mid: [number, number]; was: View } | null>(null);
 
     useLayoutEffect(() => {
@@ -228,14 +228,16 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
         const hw = Math.min(0.45, 40 / (fw * view.s)), hh = Math.min(0.45, 12 / (fh * view.s));
         const x = Math.min(1 - hw, Math.max(hw, cx)), y = Math.min(1 - hh, Math.max(hh, cy));
         const byKey = e.detail === 0;
-        if (byKey) focusNew.current = shapes.length;
+        if (byKey) focusNew.current = { at: shapes.length, fromLabels: false };
         onAdd([x - hw, y - hh, x + hw, y + hh], !byKey && hasPhysicalKeyboard(), false);
     };
     useEffect(() => {
-        if (focusNew.current == null || !shapes[focusNew.current]) return;
-        frame.current?.querySelector<HTMLElement>(`[data-cover-at="${focusNew.current}"]`)?.focus();
+        const to = focusNew.current;
+        if (!to || !shapes[to.at]) return;
         focusNew.current = null;
-    }, [shapes]);
+        // The outlines keep the focus while a label is left to cover.
+        if (!to.fromLabels || !labels.length) frame.current?.querySelector<HTMLElement>(`[data-cover-at="${to.at}"]`)?.focus();
+    }, [shapes, labels]);
 
     /** The outlined label the arrow keys are on, while the outlines have the focus. */
     const [on, setOn] = useState(0);
@@ -251,8 +253,8 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
             // A key held down covers one label, not all of them; after a press with the mouse, the first shows which.
             if (e.repeat) return;
             if (!among) return setAmong(true);
-            // The outlines go with the last label: the cover it became takes the focus.
-            if (labels.length === 1) focusNew.current = shapes.length;
+            // The outlines go with the last label, and one press covers all that say the same: the cover it became takes the focus.
+            focusNew.current = { at: shapes.length, fromLabels: true };
             onLabel(labels[onLabelNow], false);
         }
     };
