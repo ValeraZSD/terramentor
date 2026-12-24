@@ -4125,8 +4125,8 @@ beforeSignOut(async () => {
     if (!allAnswers().some(a => a.refused === undefined && !QUIET.has(a.kind))) return true;
     // The session ran out meanwhile: the start screen is up, no question can be seen, and the answers go after the next sign-in.
     if (phoneSignedOut()) return false;
-    // The app cannot sign out without the site, so there is nothing to choose.
-    if (serverDown()) throw new PhoneError('offline', 'signOut');
+    // The app cannot sign out without the site, so there is nothing to choose. Asked now: a connection just lost may not be known yet.
+    if (await confirmUnreachable()) throw new PhoneError('offline', 'signOut');
     return useStore.getState().showConfirm({
         title: i18n.t("Sign out and lose answers?"),
         message: i18n.t("Some of your answers couldn't be saved yet. Signing out deletes them from this phone. If you stay signed in, they are saved as soon as possible."),

@@ -543,6 +543,18 @@ section('signed out');
         const offline = cut.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code);
         await cut.p.settle();
         check('  without a connection it says so instead, and the answer stays', [asking(cut.p), asking(cut.p) || await offline, cut.p.named('signOut').length, kept(cut.p)], [false, 'offline', 0, ['lesson:12']]);
+        // The connection went a moment ago and nothing has noticed: the last send hangs, and only then is it known.
+        const fades = await reads(() => ({ status: 500, body: { error: 'disk full' } }));
+        await fades.read();
+        await fades.p.settle();
+        const ticks = fades.p.w.setTimeout.bind(fades.p.w), due = [];
+        fades.p.w.setTimeout = (run, ms = 0) => (ms >= 1000 ? due.push(run) : ticks(run, ms));
+        fades.p.w.fetch = (url) => (/feed\/consume/.test(String(url)) ? new Promise(() => { }) : Promise.reject(new TypeError('Failed to fetch')));
+        const fading = fades.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code);
+        await fades.p.settle();
+        due.forEach((run) => run());
+        await fades.p.settle();
+        check('  nor when the connection was lost without the app knowing yet', [asking(fades.p), asking(fades.p) || await fading, fades.p.named('signOut').length, kept(fades.p)], [false, 'offline', 0, ['lesson:12']]);
         // One just given, its first send still under way.
         const slow = await reads(() => ({}));
         let arrive;
