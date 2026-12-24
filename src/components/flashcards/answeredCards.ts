@@ -3,8 +3,8 @@ import { RATING_ORDER } from './ratingStyles';
 
 /** One answer given in a session: which card (its place in the queue) and what was pressed. */
 export interface SessionAnswer {
-    /** Names this answer, so an undo takes back this one and no other. */
-    id: number;
+    /** The name it was given under, so an undo takes back this one and no other. */
+    id: string;
     index: number;
     rating: ReviewRating;
     /** "Knew it" on a card not due yet: a Good that kept the card's date. */

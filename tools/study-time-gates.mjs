@@ -192,6 +192,30 @@ section('1. the clock: what counts');
     eq('no claim at all: nothing is studied, nothing counts', credited(c), {});
 }
 {
+    // An older library put back can give a topic's number to another topic.
+    const named = (c) => c.pending().map(e => [e.uuid ?? null, e.ms]);
+    const c = studying({ ...A, uuid: 'first' });
+    c.act(T0 + 30 * S);
+    c.name(() => 'second');
+    c.act(T0 + 60 * S);
+    eq('time is counted under the identity its topic had when the screen claimed the clock', named(c), [['first', 60 * S]]);
+    c.claim(1, { ...A, uuid: 'second' }, 'page', T0 + 60 * S);
+    c.act(T0 + 90 * S);
+    eq('…and kept apart from another topic that has the number now', named(c), [['first', 60 * S], ['second', 30 * S]]);
+
+    const own = { ...A };
+    const late = studying(own);
+    late.act(T0 + 30 * S);
+    late.name(() => undefined);
+    eq('a topic no reply has named yet counts without an identity', named(late), [[null, 30 * S]]);
+    late.name(() => 'first');
+    late.act(T0 + 60 * S);
+    late.name(() => 'second');
+    late.act(T0 + 90 * S);
+    eq('…and takes the first one it learns, for what is counted already too', named(late), [['first', 90 * S]]);
+    eq('…without writing on what the screen handed in', own, A);
+}
+{
     const c = studying(A, Date.parse('2026-10-04T10:59:30Z'));
     c.act(Date.parse('2026-10-04T11:00:30Z'));
     eq('a span across an hour boundary is split into both hours', c.pending().map(e => [e.hour, e.ms]),
@@ -208,9 +232,7 @@ section('1. the clock: what counts');
     const taken = c.take();
     eq('take() hands the entries over and empties the clock', [taken.length, c.pending().length], [1, 0]);
     c.act(T0 + 90 * S);
-    c.restore(taken);
-    eq('restore() merges a failed batch back with what came since', c.pending().map(e => e.ms), [90 * S]);
-    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 90 * S);
+    eq('sumForDay counts one day', sumForDay(c.pending(), '2026-10-04'), 30 * S);
     eq('…and not another', sumForDay(c.pending(), '2026-10-05'), 0);
 }
 {
@@ -407,6 +429,19 @@ const t3 = mkNode(P, 'Waves');
     }
     const empty = recordStudyTime({ flushId: 'empty-flush-01', entries: [] }, { now: NOW });
     eq('an EMPTY flush is how the page asks for today\'s total', [empty.written, empty.todayMs > 0], [0, true]);
+}
+{
+    // A page keeps minutes it could not send, and says which topic each number
+    // meant: a restored backup may have handed the number to another topic.
+    const uuidOf = (id) => db.prepare('SELECT uuid FROM nodes WHERE id = ?').get(id).uuid;
+    const kept = mkNode(P, 'Kept minutes');
+    const r = flush([
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 2 * M, uuid: uuidOf(kept) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 4 * M, uuid: uuidOf(t1) },
+        { nodeId: kept, activity: 'reading', hour: '2026-10-04T08', ms: 8 * M },
+    ]);
+    eq('minutes of a topic whose number is another topic\'s by now are dropped', [r.written, r.dropped, rowMs(kept)], [2, 1, 10 * M]);
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(kept); // the totals below are of the topics above
 }
 {
     const q = mkNode(P, 'Temporary');
