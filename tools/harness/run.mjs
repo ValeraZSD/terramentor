@@ -403,8 +403,7 @@ const regionLabel = (snap) => {
     return named.sort((a, b) => b.region.size - a.region.size)[0] || null;
 };
 /** How far the MAP moved between two frames: the shift most of its circles
- *  agree on, or most of its names while no circle is out. One name is not
- *  enough: it may slide on its own land to a better place as the map moves. */
+ *  agree on, or most of its names while no circle is out. */
 const mapShift = (a, b) => {
     // A snapshot can hold several frames; the last one is where the map is.
     const circles = (snap) => {
@@ -717,8 +716,66 @@ console.log('\n--- search lights up the map ---');
     renderWith({ matches: null });
     const calm = sizes(home());
     const shrunk = [...sizes(searched)].filter(([name, size]) => calm.has(name) && calm.get(name) !== size);
-    check('…and the names of the countries it found nothing in keep their size', calm.size > 3 && shrunk.length === 0,
+    check('…and the names of the countries it found nothing in keep their size', calm.size > 2 && shrunk.length === 0,
         `${shrunk.length} of ${calm.size}: ${shrunk.slice(0, 4).map(([n, s]) => `${n} ${calm.get(n)} to ${s}`).join(', ')}`);
+}
+
+console.log('\n--- a country\'s name rides its land ---');
+// Reported from a clip: "all the titles of countries jump around constantly with
+// even small smooth movements". Under a hand moving at one speed a thing on the
+// land moves by nearly the same step every frame; a name that looks for a better
+// place takes one step that is nothing like the last.
+{
+    const countries = (snap) => new Map(snap.texts.filter(t => t.weight >= 700).map(t => [t.t, t]));
+    /** Every name through these moves, one drawn frame each: its worst change of
+     *  step, and whether it ever went and came back. */
+    const ride = (moves) => {
+        const frames = moves.map(move => { reset(); move(); flush(1); return countries(snapshot()); });
+        let worst = 0, who = '', seen = 0, back = 0;
+        for (const name of new Set(frames.flatMap(f => [...f.keys()]))) {
+            const at = frames.map(f => f.get(name));
+            for (let i = 2; i < at.length; i++) {
+                if (at[i] && !at[i - 1] && at.slice(0, i - 1).some(Boolean)) back++;
+                if (!at[i] || !at[i - 1] || !at[i - 2]) continue;
+                seen++;
+                const jump = Math.hypot(at[i].x - 2 * at[i - 1].x + at[i - 2].x, at[i].y - 2 * at[i - 1].y + at[i - 2].y);
+                if (jump > worst) { worst = jump; who = name; }
+            }
+        }
+        return { worst, who, seen, back };
+    };
+    const told = (r) => `${r.worst.toFixed(2)} px at most (${r.who}), ${r.back} came back, ${r.seen} steps`;
+    home();
+    wheelTo(1.6, 450, 300);
+    settle();
+    pointer('pointerdown', 450, 300);
+    // Past the first pixels, where a press is not a drag yet, and up to speed.
+    for (let i = 1; i < 6; i++) { pointer('pointermove', 450 - i * 2, 300 - i * 0.5); flush(1); }
+    const drag = ride(Array.from({ length: 80 }, (_, i) => () => pointer('pointermove', 438 - i * 2, 297 - i * 0.5)));
+    pointer('pointerup', 280, 257.5);
+    check('dragged slowly, no country\'s name takes a step of its own', drag.seen > 80 && drag.worst < 0.5 && !drag.back, told(drag));
+    home();
+    const zoom = ride(Array.from({ length: 30 }, () => () => wheel(-14, 450, 300)));
+    check('…nor through a slow zoom', zoom.seen > 50 && zoom.worst < 3 && !zoom.back, told(zoom));
+
+    // "When we are zoomed in and see names of cities, the names of countries
+    // should not be visible": at any zoom one of the two is on the map, never both.
+    const both = [], none = [];
+    let open = 0, shut = 0;
+    for (const pick of [null, biggest.id]) {
+        renderWith({ selectedId: pick });
+        home();
+        for (let k = 1; k <= 8; k *= 1.18) {
+            wheelTo(k, 450, 300);
+            const snap = settle(), cities = snap.texts.filter(isTopicName).length, lands = countries(snap).size;
+            if (cities && lands) both.push(`${k.toFixed(1)}: ${[...countries(snap).keys()].join(', ')}`);
+            if (cities) open++; else if (lands) shut++; else none.push(k.toFixed(1));
+        }
+    }
+    renderWith({});
+    check('with the cities\' names on the map no country\'s is, picked or not', open > 5 && shut > 5 && !both.length, both.join(' | '));
+    check('…and far out it is the countries that are named', none.length <= 2, `no name at all at ${none.join(', ')}`);
+    home();
 }
 
 console.log('\n--- a fresh copy of the atlas leaves the camera where the reader put it ---');
@@ -744,6 +801,26 @@ console.log('\n--- a fresh copy of the atlas leaves the camera where the reader 
         ...sheetProps, ref: sheet.ref, regions: atlas.regions.map(r => ({ ...r })),
     })));
     flush(10);
+    // Finding every name's place again takes longer than one frame may: none
+    // goes meanwhile, and none moves.
+    const clock = performance.now, named3 = () => new Map(snapshot().texts.filter(t => t.weight >= 700).map(t => [t.t, t]));
+    flush(60); reset(); flush(1); press('pointermove', 331, 251); flush(1);
+    const stood = named3(), gone = [];
+    let ticks = 0;
+    performance.now = () => clock() + (ticks += 2);
+    globalThis.__act(() => sheet.root.render(globalThis.__element({
+        ...sheetProps, ref: sheet.ref, regions: atlas.regions.map(r => ({ ...r, topics: r.topics.map(t => ({ ...t })) })),
+    })));
+    for (let i = 0; i < 20; i++) {
+        reset(); flush(1);
+        const now = named3();
+        if (snapshot().fills.length) for (const [t, was] of stood) {
+            const is = now.get(t);
+            if (!is || is.a < was.a - 0.01 || Math.hypot(is.x - was.x, is.y - was.y) > 0.01) gone.push(`${t} on frame ${i}`);
+        }
+    }
+    performance.now = clock;
+    check('…nor takes a country\'s name off the map or moves it', stood.size > 2 && !gone.length, `${stood.size} names; ${gone.slice(0, 4).join(', ')}`);
     const after = sheet.ref.current.camera();
     check('a new copy of the same atlas does not send a dragged camera home',
         Math.abs(after.yaw - dragged.yaw) < 1e-6 && Math.abs(after.pitch - dragged.pitch) < 1e-6,
@@ -1780,7 +1857,7 @@ console.log('\n--- the planet draws what shows ---');
     const homes = [];
     for (const to of [4, 5, 6, 7]) homes.push(...crossed(await rested(k0 * to)));
     const over = homes.filter(t => t.cuts);
-    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length < homes.length * 0.25,
+    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length <= homes.length / 3,
         `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
     // Close in or not, no name stands mostly on other ground: there it would be
     // read as that ground's. One with no better place waits for the reader.

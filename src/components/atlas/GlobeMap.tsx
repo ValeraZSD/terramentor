@@ -11,7 +11,7 @@ import {
 } from './globeFlight';
 import { spring } from './cameraSpring';
 import {
-    createLabeller, VISIBLE_ALPHA, labelPx, refreshRootFontScale, labelOrder,
+    createLabeller, VISIBLE_ALPHA, labelPx, labelScale, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
     type LabelClaim, type Box,
 } from './mapLabels';
@@ -35,7 +35,7 @@ import { CityMap, CityRegion, citiesFor, citiesReady, cityKey } from './cityBuil
 import { cityAt } from './globeCities';
 import { cityLines, waterlines, type CityLines } from './cityLines';
 import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofColor, topicShare, type Ground, type Opening } from './cityLook';
-import { newNameSpots, spotFor } from './countryNames';
+import { nameSpot, type NameSpot } from './countryNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
 import { landView, flatHomeYaw } from './homeView';
@@ -270,8 +270,6 @@ const FLICK_MIN_PX = 900;
 const NAME_GROUND_PX = 3;
 /** How long the map holds still before the names look for better places. */
 const SETTLE_MS = 90;
-/** Longer than this without a move, and the hand is not carrying the map. */
-const NEXT_MOVE_MS = 60;
 /**
  * …and a release is only a throw if the planet was still moving when the hand
  * came off. A hand that stops on the thing it was looking for sends no further
@@ -287,11 +285,24 @@ const SPIN_FLOOR = 0.012;
 const WATERLINE_DETAIL = 0.45;
 /** Cities that arrive on a map already drawn fade in over this long, ms. */
 const CITIES_FADE_MS = 400;
-/** How much smaller a country's largest name is once its circles are out. */
-const OPEN_NAME_LESS = 3;
-/** And how much of that it takes back among its topics' names, where it has to
- *  read as the country and not as one of them. */
-const CLOSE_NAME_MORE = 2;
+/** A country's place for its name is found for the zoom at which its cities are
+ *  this half-wide on screen, px: its circles are out, their names not yet. */
+const NAMED_AT_CITY_PX = 14;
+/** What finding places may take of one frame, ms: the rest wait for the next. */
+const NAMING_MS = 5;
+/** A name needs this much more room to come in than it needs to stay, px, so
+ *  one at the edge of having room does not blink. */
+const NAME_ROOM_IN = 5;
+/** …and has to have had it this long, seconds: a gap that opens between two names
+ *  for a few frames of a drag is not a place. */
+const NAME_WAIT = 0.2;
+/** How long a map just opened keeps its names back for the cities they stand
+ *  among, seconds: placed before them, a name would have to be placed again. */
+const NAMES_HOLD = 1.2;
+/** A name wider than this at 100% goes in more lines, or a phone never has room for it. */
+const NAME_WIDE_PX = 260;
+/** How far round the planet a name goes before it fades: gone, and at full strength. */
+const NAME_LIMB: [number, number] = [0.14, 0.42];
 /** Half the box the replay's head keeps clear of names, px: its marker and glow. */
 const HEAD_CLEAR = 12;
 /** The margin kept clear round a panel floating over the map, px. */
@@ -465,8 +476,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     const settleTimer = useRef(0);
     const settledRef = useRef(false);
     const nameFrame = useRef(0);
-    /** The camera the last frame was drawn from, and when it last changed. */
-    const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN, at: 0 });
+    /** The camera the last frame was drawn from. */
+    const drawnFrom = useRef({ yaw: NaN, pitch: NaN, k: NaN });
     useEffect(() => () => window.clearTimeout(settleTimer.current), []);
     const lastFrame = useRef(0);
     const nameAlphaRef = useRef(new Map<number, number>());
@@ -477,8 +488,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  looked for and there is no place for it. */
     const topicSpotsRef = useRef(new Map<number, { view: string; at: NamePlace | null; inside: boolean; none?: boolean }>());
     const lookedAtRef = useRef<{ of: unknown[]; turn: number }>({ of: [], turn: 0 });
-    /** Where each country's name stands on its land (`countryNames.ts`). */
-    const nameSpotsRef = useRef(newNameSpots());
+    /** Each country's name: its one place (`countryNames.ts`), what that was
+     *  worked out from, how far it has faded in and since when it has had room.
+     *  `next` is a better place found since, taken once nobody is looking. */
+    const countryNamesRef = useRef(new Map<number, { of: unknown[]; spot: NameSpot | null; next: NameSpot | null; at: number; on: boolean; room: number; frame: number }>());
+    const namesHeldRef = useRef(0);
+    /** The map is close enough for its cities' names, so no country's is on it. */
+    const cityNamesInRef = useRef(false);
     /**
      * The replay, integrated in `coursePaths.ts` — the same arithmetic the flat
      * map flies, because a replay must mean the same thing on both surfaces.
@@ -1580,7 +1596,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         let arriving = false;
         const step = reduceMotion ? 0 : dt;
         for (const { region: { id }, roomAngle } of all) {
-            if (tracedIn && !tracedIn.has(id)) continue;
+            if (tracedIn && !tracedIn.has(id)) { arrivingRef.current.delete(id); continue; }
             // A country without cities still opens: its circles and names say
             // which topics are there, and only the lines between them are missing.
             const country = cityMap?.get(id);
@@ -2126,29 +2142,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 { size: 13, weight: 700, alpha: label.alpha }, Math.min(w * 0.6, 260), 2, 'bottom');
         }
 
-        // ---- the countries' names, biggest and most relevant first. A country's
-        // name stays when its topics' names arrive, smaller and bolder than far
-        // out, so the reader who came close still knows where they are.
-        let sliding = false, waiting = false;
+        // ---- the countries' names, biggest and most relevant first. Each has one
+        // place on its land and never leaves it: with no room it fades there. Once
+        // the cities carry names of their own the countries' are gone, all of
+        // them at one zoom, whatever part of the map is in view.
+        let waiting = false, nameSoon = false;
         const settled = settledRef.current;
         settledRef.current = false;
         nameFrame.current++;
         window.clearTimeout(settleTimer.current);
         const circleR = circleRadius(usualCity * R * seenAt, !!tracedIn) / seenAt;
-        const placesOf = (p: Placed, topics = p.topics) => topics.map(t => {
-            const tv = turn(t.u);
-            return { x: cx + tv[0] * R, y: cy - tv[1] * R, z: tv[2] };
-        });
-        let circlesNow: { x: number; y: number; z: number }[] | null = null;
-        const circles = () => (circlesNow ??= visible.filter(f => circlesOf(f.p.region) > 0.01)
-            // A closed country shows the circles a search found and no others.
-            .flatMap(f => placesOf(f.p, (opened.get(f.p.region.id)?.circles ?? 0) > 0.01 ? undefined : f.p.topics.filter(t => matched?.has(t.topic.id))))
-            .filter(c => c.z > 0));
-        const circlesOf = (region: AtlasRegion) => (matched && regionMatches(region) ? 1 : opened.get(region.id)?.circles ?? 0);
         const landNames: { x0: number; y0: number; x1: number; y1: number; a: number }[] = [];
-        /** A country is often called after the topic at its heart: that name is
-         *  on the map once, as the country's. */
-        const landNamed = new Map<number, string>();
         const regionClaim = (p: Placed) => ({
             selected: p.region.id === selected,
             focus: p.region.id === pinnedRef.current?.region.id,
@@ -2159,61 +2163,77 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // Off means the measure-and-wrap pass does not happen, not that it
         // happens and paints nothing. The selected cap keeps its name: it is
         // the one place the reader pointed at.
-        for (const { p, v } of named) {
-            if (!showNames && p.region.id !== selected) continue;
+        const widest = all.reduce((most, { region: { id }, roomAngle }) => tracedIn && !tracedIn.has(id) ? most
+            : Math.max(most, cityMap?.get(id)?.cityAngle ?? roomAngle), 0);
+        cityNamesInRef.current = arrive(0, cityNamesInRef.current, openingOf(detail, widest * R * seenAt).names, 0).on;
+        const countryNames = countryNamesRef.current;
+        const holding = !cityMap && !capture && citiesRef.current.pending && !countryNames.size && namesHeldRef.current < NAMES_HOLD;
+        const firstNames = !countryNames.size && !namesHeldRef.current;
+        if (holding) { namesHeldRef.current += Math.max(dt, 1e-3); fading = true; }
+        const namingFrom = performance.now(), frame = nameFrame.current;
+        for (const { p, v } of holding ? [] : named) {
+            const id = p.region.id, isSelected = id === selected;
+            if (!showNames && !isSelected) continue;
+            // Its size follows the zoom and nothing else: a name that shrank as
+            // its country turned away was set anew on every frame of the turn.
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
-            if (flat && (e.x < -e.ry || e.x > w + e.ry || e.y < -e.ry || e.y > h + e.ry)) continue;
-            if (e.facing <= 0) continue;
-            // How big the cap is AS DRAWN — the geometric mean of the two
-            // axes, which is the radius of a circle with the same area. Taking
-            // the tangential axis alone (the one that never foreshortens) gave
-            // a full-size name to every sliver at the limb, so the rim of the
-            // planet carried a ring of text belonging to shapes two pixels
-            // wide.
-            const on = Math.sqrt(Math.max(e.rx, 0.2) * e.ry);
-            if (on < MIN_NAMED_RADIUS && p.region.id !== selected) continue;
-            const isSelected = p.region.id === selected;
-            // Smaller once the circles are out: they are what is being read now,
-            // and a name that kept its size stood on half of them.
-            const sizeAt = (circles: number, names: number) => labelPx(clamp(Math.round(on * 0.34), MIN_LABEL_PX, MAX_NAME_PX - OPEN_NAME_LESS * circles + CLOSE_NAME_MORE * names))
-                + (isSelected ? 2 : 0);
+            const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
+            const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.34, MIN_LABEL_PX, MAX_NAME_PX) * scale;
+            const of = [p.region.label, p.topics, scale, terrain];
+            let name = countryNames.get(id);
+            const stale = !cityNamesInRef.current && (!name || of.some((x, i) => x !== name!.of[i]));
+            if (stale && !capture && performance.now() - namingFrom > NAMING_MS) fading = true;
+            else if (stale) {
+                const fit = NAMED_AT_CITY_PX / Math.max(1e-4, cityMap?.get(id)?.cityAngle ?? p.roomAngle);
+                const spot = nameSpot({
+                    id, u: p.u, cap: p.cap, circles: p.topics.map(t => t.u), circle: circleRadius(NAMED_AT_CITY_PX) / fit, scale: fit,
+                    layouts: labeller.layouts(p.region.label, { size: sizeOf(p.cap * fit), weight: 700 })
+                        .filter((l, i, every) => l.w <= NAME_WIDE_PX * scale || i === every.length - 1),
+                    ownerAt: at => terrain.ownerNear(at, NAME_GROUND_PX / fit), ocean: OCEAN,
+                });
+                const lost = !name?.spot || !spot || terrain.ownerNear(name.spot.u, NAME_GROUND_PX / fit) !== id;
+                if (!name || lost) name = { of, spot, next: null, at: 0, on: false, room: 0, frame: -1 };
+                else {
+                    // The library changed under a name that is on the map: it stays
+                    // where it is, with its new words if it was renamed.
+                    if (name.of[0] !== of[0]) name.spot = { u: name.spot!.u, layout: spot!.layout };
+                    name.of = of;
+                    name.next = spot;
+                }
+                countryNames.set(id, name);
+            }
+            if (!name?.spot) continue;
+            // Back from out of sight: it comes in anew.
+            if (name.frame !== frame - 1) { name.at = 0; name.on = false; name.room = 0; }
+            if (name.next && !name.on && !name.at) { name.spot = name.next; name.next = null; }
+            name.frame = frame;
+            const at = turn(name.spot.u), facing = flat ? 1 : at[2];
+            const x = cx + at[0] * R, y = cy - at[1] * R;
+            const size = sizeOf(on) + (isSelected ? 2 * scale : 0);
+            const box = labeller.nameBox(name.spot.layout, x, y, size);
+            const more = name.on ? 0 : NAME_ROOM_IN;
+            const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
+            const fits = !cityNamesInRef.current && facing > NAME_LIMB[0]
+                && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
+                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free(roomy);
+            name.room = fits ? name.room || now : 0;
+            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || now - name.room >= NAME_WAIT * 1000) ? 1 : 0, step);
+            name.at = next.at; name.on = next.on;
+            if (name.at !== +name.on) fading = true;
+            if (fits && !name.on) nameSoon = true;
+            // The place is its own while it waits, or a smaller name would take it meanwhile.
+            if (fits && !name.on) labeller.reserve(box.x0, box.y0, box.x1, box.y1);
             // A traced course dims the region NAMES with the regions they
             // belong to. Without it the picture is the one thing the reader
             // asked for — one line across the library — under a hundred place
             // names at full strength, all of them about somewhere else. The
             // course's own regions stay bright, which is what makes the route
             // legible as a route.
-            const alpha = (regionMatches(p.region) ? 1 : 0.3)
-                * ramped(e.facing, 0, 0.3)
-                * (tracedIn && !tracedIn.has(p.region.id) ? TRACE_REGION_DIM : 1);
-            if (alpha < 0.04) continue;
-            const names = opened.get(p.region.id)?.names ?? 0;
-            const style = { size: sizeAt(circlesOf(p.region), names), weight: isSelected ? 800 : 700, alpha };
-            const atRest = { ...style, size: sizeAt(circlesOf(p.region) > 0.01 ? 1 : 0, names > 0.01 ? 1 : 0) };
-            const maxLines = on > 26 ? 3 : 2;
-            let boxes: ReturnType<typeof labeller.regionBox> | null = null;
-            const spot = spotFor(nameSpotsRef.current, {
-                id: p.region.id, x: e.x, y: e.y, on, facing: flat ? 1 : e.facing, w, h,
-                turn: flat ? 0 : Math.round(v[0] * 25) * 100 + Math.round(v[1] * 25),
-                circle: circlesOf(p.region) > 0.01 ? circleR : 0,
-                about: [p.region.label, labelPx(100), matched, all],
-                places: () => placesOf(p),
-                circles,
-                ownerAt: (x, y) => {
-                    const at = worldAt(x, y);
-                    return at ? terrain.ownerNear(at, NAME_GROUND_PX / R) : OCEAN;
-                },
-                boxAt: (x, y) => (boxes ??= labeller.regionBox(p.region.label, on, atRest, maxLines))(x, y),
-                free: labeller.free,
-                instant: reduceMotion, settled, frame: nameFrame.current,
-            });
-            if (!spot) continue;
-            if (spot.moving) sliding = true;
-            if (spot.waiting) waiting = true;
-            if (spot.nowhere) continue;
-            const box = labeller.placeRegion(p.region.label, spot.x, spot.y, on, style, { maxLines, fits: spot.fits });
-            spot.tried(!!box);
-            if (box) { landNames.push({ ...box, a: alpha }); landNamed.set(p.region.id, p.region.label); }
+            const alpha = name.at * (regionMatches(p.region) ? 1 : 0.3) * ramped(facing, ...NAME_LIMB)
+                * (tracedIn && !tracedIn.has(id) ? TRACE_REGION_DIM : 1);
+            // One on its way out has given its ground up already.
+            labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
+            if (alpha > VISIBLE_ALPHA) landNames.push({ ...box, a: alpha });
         }
         // ---- the circles, one in every city of an open country. The ground is
         // quiet, so this is where "how far am I" is said, at full strength: an
@@ -2223,7 +2243,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             type Ring = { x: number; y: number; rx: number; ry: number; rotation: number; a: number };
             /** Every circle there is to see, faint or named or neither: no topic's name stands on one. */
             const drawn: { id: number; x: number; y: number; r: number }[] = [];
-            const wanted: { topic: AtlasTopic; region: number; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; said: boolean; claim?: LabelClaim }[] = [];
+            const wanted: { topic: AtlasTopic; region: number; x: number; y: number; slot: number; dot: number; ring: Ring | null; dotReach: number | null; claim?: LabelClaim }[] = [];
             for (const { p, v: cv } of visible) {
                 if (cv[2] < -0.02) continue;
                 const its = cities.get(p.region.id);
@@ -2293,8 +2313,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     }
                     if (nameable && edge > 0.5 && onCourse) {
                         wanted.push({ topic, region: p.region.id, x: sx, y: sy, slot: slot++, dot: edge * its!.open.names,
-                            ring: shown ? { x: sx, y: sy, ...shape, a: alpha } : null, dotReach: shown ? Math.max(shape.rx, shape.ry) + 1 : null,
-                            said: landNamed.get(p.region.id) === topic.title });
+                            ring: shown ? { x: sx, y: sy, ...shape, a: alpha } : null, dotReach: shown ? Math.max(shape.rx, shape.ry) + 1 : null });
                     }
                 }
             }
@@ -2352,8 +2371,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             };
             /** Names with no room in their own city, placed once every name that has it is. */
             const over: (() => void)[] = [];
-            for (const { topic, region, x, y, dot, ring, dotReach, said } of wanted) {
-                if (said) continue;
+            for (const { topic, region, x, y, dot, ring, dotReach } of wanted) {
                 onScreen.add(topic.id);
                 const want = dot * (matched && !matched.has(topic.id) ? 0.3 : 1)
                     // While the planet is TURNING it carries no topic names.
@@ -2528,27 +2546,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // is still going away.
         const citiesArriving = !!cityMap && cityFadeRef.current < 1;
         const busy = moving || fading || arriving || citiesArriving || flying || !!flown?.cut;
-        stillRef.current = !busy && !sliding && !waiting;
-        // A hand on the map brings its own frames: names slide on those, and
-        // only once it rests do they ask for more. A name that put its look off
-        // needs one frame then, not every frame until then. A film draws every
-        // frame anyway.
-        const { yaw, pitch, k } = camRef.current, from = drawnFrom.current;
-        const at = yaw !== from.yaw || pitch !== from.pitch || k !== from.k ? now : from.at;
-        drawnFrom.current = { yaw, pitch, k, at };
-        // By the clock, not by the last frame: a card following the pointer
-        // draws the map in between two moves of the hand.
-        const carried = now - at < NEXT_MOVE_MS;
-        if (busy || (sliding && !carried) || ((sliding || waiting) && capture)) {
-            if (capture && waiting && !busy) settledRef.current = true;
+        stillRef.current = !busy && !waiting && !nameSoon;
+        // A topic's name that put its look off needs one frame once the map
+        // rests, not every frame until then. A film draws every frame anyway.
+        const { yaw, pitch, k } = camRef.current;
+        drawnFrom.current = { yaw, pitch, k };
+        if (busy || ((waiting || nameSoon) && capture)) {
+            if (waiting && capture && !busy) settledRef.current = true;
             requestDraw();
         } else {
             lastFrame.current = 0;
-            // A slide only waits to see whether the hand brings the next frame.
-            if (sliding || waiting) settleTimer.current = window.setTimeout(() => {
-                settledRef.current = !sliding;
+            if (waiting || nameSoon) settleTimer.current = window.setTimeout(() => {
+                settledRef.current = waiting;
                 requestDraw();
-            }, sliding ? NEXT_MOVE_MS : SETTLE_MS);
+            }, waiting ? SETTLE_MS : NAME_WAIT * 1000);
         }
     };
 
