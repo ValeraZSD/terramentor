@@ -95,9 +95,9 @@ from Wikimedia Commons, each with its author and licence, shown in its lessons. 
 flashcards. A course made
 before photos existed offers **Find photos** among its tools.
 
-## Projects and the tree
+## Courses and the tree
 
-A **project** is one learning goal: a course, an exam, a skill. Open one from the Projects tab.
+A **course** is one learning goal: a subject, an exam, a skill. Open one from the Courses tab.
 
 Inside, topics form a tree. Two rules are worth knowing:
 
@@ -110,8 +110,24 @@ Inside, topics form a tree. Two rules are worth knowing:
 Deleting a course, a topic, a note, a card, a quiz or a link moves it to Settings → Library &
 about → *Recently deleted*, from where it comes back with everything you studied in it.
 
-Projects shows every course on one grid of cards, whatever its shape, each counting its topics,
-and its phases where it has any.
+**Courses** shows every course you are studying as a card: its name, how many topics you have
+finished and how many of its flashcards you have met (a deck shows only its cards), how far along it
+is, and **Study**. The **⋮** menu on a card holds the rest, such as its plan and its export. One line
+above the cards says how many courses are behind schedule; open it to see which. Finished and
+archived courses have their own views.
+
+The percentage on a card is how much of the course is done, so it can differ from the share of
+topics you have finished:
+
+- A finished or skipped topic counts in full.
+- An open topic counts by the share of its flashcards you have reviewed at least once. Without
+  flashcards it counts once you finish it.
+- A topic with a full overview, a note or questions weighs one. A topic that is only flashcards
+  weighs as many as it has cards, so 50 cards weigh as much as 50 other topics.
+
+For example, 6 of 41 topics finished is about 15%. The card can say 13% when one of the open topics
+is six flashcards you have not reviewed yet, and more than 15% once you have reviewed cards in the
+open topics.
 
 **New course** first asks whether to create a course or import one. **Create a course** asks for
 a name, what you want to learn, and optionally its material: any number of files and links (a web
@@ -134,8 +150,8 @@ hosted model; on a model running on your own computer the next one waits its tur
 
 ## Scheduling and pace
 
-Set a start date and a deadline with **Set dates** on the project's card in Projects (or **Set
-Schedule** at the top of the project), and the app lays the open topics out over your study days.
+Set a start date and a deadline with **Set dates** in the menu of the course's card (or **Set
+Schedule** at the top of the course, **Plan** on a phone), and the app lays the open topics out over your study days.
 
 The app then judges the date against **your own pace**: the topics (in a card deck, the new cards)
 you closed each week across all your courses, your recent weeks and your best month. One word
@@ -149,13 +165,16 @@ takes no share.
 
 **Open plan** shows that verdict with a chart of your weeks and what you can do about it:
 
-- **Plan N a week**: lay the open topics out from today to the date.
-- **Check what you already know**: a quick check; a topic you pass is closed without studying it.
-- **Study the N topics that fit**: when the rest cannot fit, choose in the outline what to study.
+- **Study only the topics that fit**: when they cannot all fit, choose in the outline what to study
+  and skip the rest.
+- **Plan your weeks**: lay the open topics out on your study days, up to the date.
+- **Check what you already know**: a quick check across the course. A topic you already know gets a
+  head start: a short review, then its mastery check.
 - **Move the date**: only for a date you set yourself.
 
-Tick **Exam date, cannot move** for a date that is not yours to change. The app then never offers
-to move it, and neither the card nor Remove schedule can change it until the tick is taken off.
+Tick **Exam date, cannot move** for a date that is not yours to change, and save. The app then never offers
+to move it, the date is locked, and there is no **Remove schedule**. Take the tick off to change the
+date; **Remove schedule** is back once you save.
 
 ## Proving it: the mastery gate
 
@@ -209,8 +228,8 @@ This is what makes the plan cumulative instead of a checklist you sweep once and
 
 Ways to bring things in, and to ask about them:
 
-- **The Vault**: upload PDFs, notes and documents to a project. They are indexed and searched when
-  the AI answers questions about that project, so the assistant and the lessons work from *your* material, not only
+- **The Vault**: upload PDFs, notes and documents to a course. They are indexed and searched when
+  the AI answers questions about that course, so the assistant and the lessons work from *your* material, not only
   its own knowledge.
 - **Short courses**: when **New course** is given a small source (an article, a video, a short
   document) and a plain goal, the model may judge it a short course: three to twelve topics on one level, written
@@ -219,7 +238,7 @@ Ways to bring things in, and to ask about them:
   keep goes in as a card on the topic it belongs to: ask the assistant for one.
 - **The assistant** (the speech-bubble icon, at the bottom right on a phone and the top right on a wider
   screen, press **a**, or **Ask the assistant** in a topic): it
-  sees every project at once. Ask what to do today, what to drop when you are behind, or about
+  sees every course at once. Ask what to do today, what to drop when you are behind, or about
   whatever is on screen; with a topic open it knows that topic, your notes on it and its
   documents, and teaches it. It can look up a course's progress for itself and read the documents
   in your library page by page. It can prepare a mastery check, a flashcard, a short course
@@ -251,7 +270,7 @@ All of it is written by the model you connected on the welcome screen; change it
 
 ## What to do next
 
-1. Go to **Projects**, press **New course** and describe what you want to learn.
+1. Go to **Courses**, press **New course** and describe what you want to learn.
 2. Give it a deadline: **Set Schedule** at the top of the course.
 3. Come back to the feed tomorrow.
 
@@ -259,8 +278,9 @@ All of it is written by the model you connected on the welcome screen; change it
 
 The words the app and these documents use, each in one place.
 
-- **Project** (also *course*): one learning goal, such as an exam, a subject or a deck.
-- **Phase**: a top-level part of a project's tree, planned as one block of the schedule.
+- **Course**: one learning goal, such as an exam, a subject or a deck. The technical documents and
+  the course files call it a *project*.
+- **Phase**: a top-level part of a course's tree, planned as one block of the schedule.
 - **Section**: any entry in the tree that has topics under it. A deck's rows are sections too.
 - **Topic**: an entry with no topics under it; the unit that is taught, scheduled and proved.
   The technical documents call it a *leaf* (a *work leaf* when the distinction from a deck's
@@ -283,9 +303,9 @@ The words the app and these documents use, each in one place.
   have not practised for a while, brought back so you remember it. The code and the
   technical documents call them *ghost questions*.
 - **Flashcard**: a card reviewed on the FSRS-7 schedule; "Again" brings it back in minutes.
-- **Head start**: a topic the placement check or another project suggests you already know. It
+- **Head start**: a topic the placement check or another course suggests you already know. It
   is taught as a shorter review and offers the mastery check first; it never counts as proof.
 - **Pace**: the topics (or new cards) you close each week, across all your courses; a date is judged against it.
 - **Short course**: a course of three to twelve topics on one level, made when the model judges the input small, never scheduled.
-- **Vault**: the documents you upload, to a project or to the whole library, which the assistant
-  can read; a project's own documents also feed its lessons.
+- **Vault**: the documents you upload, to a course or to the whole library, which the assistant
+  can read; a course's own documents also feed its lessons.
