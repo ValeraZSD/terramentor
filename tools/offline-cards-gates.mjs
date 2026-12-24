@@ -19,9 +19,9 @@ import {
 } from './lib/answerPage.mjs';
 
 // Our own words for the states.
-const RATINGS_KEPT = /ratings kept on this device\. you can close this page\. they're sent once your computer is on and this page is open/i;
+const RATINGS_KEPT = /ratings saved on this device\. they're sent when the app is open and your computer is on/i;
 const RATINGS_SAVED = /ratings saved on your computer/i;
-// The note's colour and icon. "You can close this page" and "keep it open" ask
+// The note's colour and icon. "Sent when the app is open" and "keep this page open" ask
 // for opposite things, so one may not look like the other.
 const noteLook = (host) => {
     const note = host.querySelector('[data-kept-note]');
@@ -555,7 +555,7 @@ for (const [view, surface, again] of [['full-screen', 'GlobalFlashcardReview', '
     await p.wait();
     await p.click(ratingButtons(body)[2]);
     await p.wait(2_900);
-    check('fixture: a rating the computer is slow with is kept', p.kept().length === 1 && /ratings kept on this device/i.test(words()) && /de stoel/.test(words()), words().slice(-200));
+    check('fixture: a rating the computer is slow with is kept', p.kept().length === 1 && /ratings saved on this device/i.test(words()) && /de stoel/.test(words()), words().slice(-200));
     await p.click(p.buttons(body, 'Undo the last rating')[0]);
     await p.wait(300);
     free();
@@ -605,7 +605,7 @@ for (const last of ['taken back', 'taken at once']) {
     await rate();
     await rate();
     if (!busy) { await p.click(p.buttons(body, 'Undo the last rating')[0]); await p.wait(200); }
-    check(`fixture: the first of two ratings waits, the last was ${last}`, p.kept().filter(a => a.kind === 'rating').length === 1 && /ratings kept on this device/i.test(words()), `${JSON.stringify(p.kept().map(a => a.kind))}; ${words().slice(-200)}`);
+    check(`fixture: the first of two ratings waits, the last was ${last}`, p.kept().filter(a => a.kind === 'rating').length === 1 && /ratings saved on this device/i.test(words()), `${JSON.stringify(p.kept().map(a => a.kind))}; ${words().slice(-200)}`);
     busy = false;
     await p.comeBack(600);
     check('...the review says when it is saved', p.kept().length === 0 && RATINGS_SAVED.test(words()) && !KEPT.test(words()), words().slice(-200));
@@ -633,7 +633,7 @@ for (const last of ['taken back', 'taken at once']) {
     await p.wait(200);
     check('...it brings the card back, and is kept to be sent', /de fiets/.test(p.w.document.body.textContent) && p.kept().length === 1
         && p.kept()[0].body.undo_answer === given?.name && p.toasts().length === 0, `${JSON.stringify(p.kept().map(a => a.body))}; ${p.toasts().join(' | ')}`);
-    check('...the card is asked again, with no word on what is saved', /How well did you know this/.test(p.w.document.body.textContent) && !/kept on this device|saved yet/i.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
+    check('...the card is asked again, with no word on what is saved', /How well did you know this/.test(p.w.document.body.textContent) && !/saved on this device|saved yet/i.test(p.w.document.body.textContent), p.w.document.body.textContent.slice(-200));
     await p.comeBack();
     const puts = p.sent('/api/ai/flashcards/9', 'PUT');
     check('...and goes once, naming the rating, when the computer answers', puts.length === 2 && puts[1].body?.undo_answer === given?.name && p.kept().length === 0,
