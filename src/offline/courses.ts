@@ -54,7 +54,7 @@ const SHUT = 'terramentor.coursesClosed';
 /** Changed with every write to the journal, so that another tab knows to read it again. */
 const STAMP = 'terramentor.courseJournal';
 /** The service worker knows it by this name (src/sw-template.js), as do the two places that clear caches. */
-const FILES = 'terramentor-offline';
+export const FILES = 'terramentor-offline';
 /** The newest kind of copy this build opens (server/offlineCopy.js). */
 const COPY_VERSION = 1;
 const LOOK_AGAIN_MS = 10 * 60_000;
@@ -237,15 +237,15 @@ function alone<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
 
 let asking: Promise<void> | null = null;
 /**
- * The list is as the disk has it. Never rejects, and a page may wait for it: a
- * disk that takes longer than LIST_MS leaves the mirror to go by.
+ * Is the list as the disk has it? Never rejects, and a page may wait for it: a
+ * disk that takes longer than `ms` leaves the mirror to go by, for now.
  */
-export function listKnown(): Promise<void> {
-    if (mended) return Promise.resolve();
-    return asking ??= Promise.race([
-        alone(async () => { }).catch((e) => { console.error('[courses] their list could not be read:', e); }),
-        new Promise<void>(ok => setTimeout(ok, LIST_MS)),
-    ]).finally(() => { asking = null; });
+export async function listKnown(ms = LIST_MS): Promise<boolean> {
+    if (!mended) {
+        asking ??= alone(async () => { }).catch((e) => { console.error('[courses] their list could not be read:', e); }).finally(() => { asking = null; });
+        await Promise.race([asking, new Promise(ok => setTimeout(ok, ms))]);
+    }
+    return mended;
 }
 
 /** What the computer last told this page. */

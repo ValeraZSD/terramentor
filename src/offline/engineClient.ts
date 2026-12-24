@@ -9,7 +9,7 @@
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
 import { engineFiles } from '../sw-register';
-import { courseTexts, coursesOpen, heldCourses, journalAnswers } from './courses';
+import { courseTexts, coursesOpen, FILES, heldCourses, journalAnswers } from './courses';
 import { MARK } from './fromDevice';
 
 export interface DeviceRequest {
@@ -24,8 +24,6 @@ const START_MS = 60_000;
 const REPLY_MS = 30_000;
 /** Its files are on this device. One the browser has cleared may still come from the computer, unless that is silent. */
 const FILE_MS = 10_000;
-/** Nobody waits through a second start after one that took this long to fail. */
-const LONG_MS = 5_000;
 /** How long it stays after the computer is back, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
 
@@ -39,8 +37,6 @@ interface Engine {
 }
 
 let engine: Engine | null = null;
-/** When a start last failed that took long. */
-let failedAt = -Infinity;
 /** Started twice with this, it failed twice. Until the computer has been back: what was missing may have come from it. */
 let hopeless = '';
 let failures = 0;
@@ -55,14 +51,23 @@ const within = <T>(work: Promise<T>, ms: number, what: string): Promise<T> => ne
     work.then(ok, bad).finally(() => clearTimeout(timer));
 });
 
+/** From this device, which may be long about it. The computer is asked only for one that is not here. */
+async function fileOf(url: string): Promise<ArrayBuffer | null> {
+    const kept = await within(caches.match(url, { cacheName: FILES, ignoreVary: true }), START_MS, 'find its file');
+    const res = kept ?? await fetch(url, { signal: AbortSignal.timeout(FILE_MS) }).catch(() => null);
+    return res?.ok ? res.arrayBuffer() : null;
+}
+
 async function start(key: string): Promise<Engine | null> {
     const files = engineFiles();
     if (!files) return null;
     const [texts, wasm] = await Promise.all([
-        courseTexts(heldCourses()),
-        fetch(files[1], { signal: AbortSignal.timeout(FILE_MS) }).then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`${files[1]}: ${res.status}`)))),
+        // Read twice already (disk.ts): the disk's failure, not the engine's.
+        courseTexts(heldCourses()).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
+        fileOf(files[1]),
     ]);
-    if (!texts) return null;
+    if (!wasm) hopeless = key;
+    if (!texts || !wasm) return null;
     const worker = new Worker(files[0]);
     const waiting = new Map<number, { ok: (reply: DeviceReply | null) => void; bad: (e: Error) => void }>();
     let last = 0;
@@ -99,11 +104,13 @@ const asRequest = (a: WaitingAnswer): DeviceRequest => ({
     headers: { 'X-Answer': JSON.stringify({ id: a.id, at: a.at, sent: Date.now(), node: a.node, card: a.card }), ...(a.zone ? { 'X-Time-Zone': a.zone } : {}) },
 });
 
+const keyOf = () => heldCourses().map(c => `${c.uuid} ${c.tag}`).join();
+
 /** An engine that knows all this device knows. */
 async function upToDate(): Promise<Engine | null> {
     await answersKnown();
     if (!coursesOpen()) { stop(); return null; }
-    const key = heldCourses().map(c => `${c.uuid} ${c.tag}`).join();
+    const key = keyOf();
     const journal = await journalAnswers();
     const waiting = allAnswers().filter(a => a.refused === undefined);
     const waits = new Set(waiting.map(a => a.id));
@@ -112,12 +119,7 @@ async function upToDate(): Promise<Engine | null> {
     if (engine && (engine.key !== key || [...engine.given.keys()].some(id => !known.has(id)))) stop();
     if (!engine) {
         if (key === hopeless) return null;
-        const from = performance.now();
-        engine = await start(key).catch((e) => {
-            const now = performance.now();
-            if (now - from > LONG_MS) failedAt = now;
-            throw e;
-        });
+        engine = await start(key);
     }
     for (const a of all) {
         if (!engine) return null;
@@ -132,25 +134,23 @@ async function upToDate(): Promise<Engine | null> {
 }
 
 let turn: Promise<unknown> = Promise.resolve();
+/** What fails is tried once more before the next has its turn: a screen gets all it asked for, or nothing. */
 function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
-    const mine = turn.then(work).catch((e) => {
+    const failed = (e: unknown) => {
         console.error('[study engine]', e);
         stop();
-        if (++failures >= 2) hopeless = heldCourses().map(c => `${c.uuid} ${c.tag}`).join();
+        if (++failures >= 2) hopeless = keyOf();
         return null;
-    });
+    };
+    const mine = turn.then(work).catch((e) => { failed(e); return work(); }).catch(failed);
     turn = mine;
     return mine;
 }
 
-/** What was asked before a long start failed gets null with it. */
-function ofEngine(ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> {
-    const asked = performance.now();
-    return inTurn(async () => {
-        const e = asked < failedAt ? null : await upToDate();
-        return (e && await ask(e)) ?? null;
-    });
-}
+const ofEngine = (ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> => inTurn(async () => {
+    const e = await upToDate();
+    return (e && await ask(e)) ?? null;
+});
 
 /** What this device can say to a request, or null. */
 export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> => ofEngine(e => e.ask(request));
