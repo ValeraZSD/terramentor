@@ -184,10 +184,10 @@ export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {
 }
 
 // Our own words for the states.
-export const KEPT = /kept on this device/i;
+export const KEPT = /saved on this device/i;
 // A computer that is there and does not save is not to be switched on: the note says so of one that is gone alone.
-export const MAY_CLOSE_GONE = /kept on this device\. you can close this page\. it's sent once your computer is on and this page is open/i;
-export const MAY_CLOSE = /kept on this device\. you can close this page\. it's sent once your computer can save it and this page is open/i;
+export const MAY_CLOSE_GONE = /saved on this device\. it's sent when the app is open and your computer is on/i;
+export const MAY_CLOSE = /saved on this device\. it's sent when the app is open and your computer can save it/i;
 export const KEEP_OPEN = /not saved yet.*keep this page open.*or it will be lost/i;
 /** The note's last word: only of an answer that had waited. */
 export const SAVED = /saved on your computer/i;

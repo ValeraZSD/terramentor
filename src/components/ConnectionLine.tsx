@@ -42,9 +42,10 @@ export function ConnectionLine({ atTop = false }: { atTop?: boolean }) {
  * card and in both review sessions. It waits (`offline/answerStore.ts`) and is
  * sent by itself (`offline/answerSender.ts`), when this goes: once the computer
  * can be reached, or at the next try of one that is there and slow or failing.
- * It says where the answer is, that the page can be closed and what has to be
- * so for it to be sent: this page open, here and not on the computer, and the
- * computer on. One that is on and does not save is not told to be switched on.
+ * It says where the answer is and what has to be so for it to be sent: the app
+ * open here, and the computer on. One that is on and does not save is not told
+ * to be switched on. That the page may be closed is in the first sentence:
+ * said beside "sent when the app is open", the two read as a contradiction.
  * For as long as any answer of this page is in no storage of
  * the device the page must stay open, and that is a warning: another colour
  * and another icon, not the same line with other words. Its last word is that
@@ -69,8 +70,8 @@ export function KeptNote({ saved = false, many = false, centred = false, classNa
             <span className="min-w-0">
                 {saved ? (many ? t("Ratings saved on your computer.") : t("Saved on your computer."))
                     : mustStay ? (many ? t("Your ratings aren't saved yet. Keep this page open until your computer saves them, or they will be lost.") : t("Not saved yet. Keep this page open until your computer saves it, or it will be lost."))
-                    : many ? (down ? t("Ratings kept on this device. You can close this page. They're sent once your computer is on and this page is open.") : t("Ratings kept on this device. You can close this page. They're sent once your computer can save them and this page is open."))
-                        : down ? t("Kept on this device. You can close this page. It's sent once your computer is on and this page is open.") : t("Kept on this device. You can close this page. It's sent once your computer can save it and this page is open.")}
+                    : many ? (down ? t("Ratings saved on this device. They're sent when the app is open and your computer is on.") : t("Ratings saved on this device. They're sent when the app is open and your computer can save them."))
+                        : down ? t("Saved on this device. It's sent when the app is open and your computer is on.") : t("Saved on this device. It's sent when the app is open and your computer can save it.")}
             </span>
         </p>
     );
