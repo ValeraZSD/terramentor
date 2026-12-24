@@ -128,7 +128,7 @@ function desktop(name) {
         backupDir: dir,
         computerName: name,
         // The app puts right there what rows arriving one by one leave; it failing must not fail the round.
-        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; if (d.appFails) throw new Error('of the app'); },
+        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; if (d.appFails) throw new Error('of the app'); return d.putRight ?? 0; },
     });
     const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -457,6 +457,22 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('the app is told that rows arrived, again after its own failure, which stops nothing, and then no more', A.arrived - arrivedBefore, 2);
+    // The rows arrive, and then the round cannot be written down: what they leave is still owed, and the screens hear of it when it is done.
+    Bd.run("UPDATE flashcards SET back = 'changed on B once more' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const owedBefore = A.arrived, toldBefore = A.status().changes;
+    A.run("CREATE TRIGGER full_disk BEFORE UPDATE ON sync_meta WHEN NEW.name = 'last_round_at' BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    A.driver.syncNow();
+    await A.idle();
+    const cameIn = [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.arrived - owedBefore];
+    A.run('DROP TRIGGER full_disk');
+    A.putRight = 1;
+    A.driver.syncNow();
+    await A.idle();
+    A.putRight = 0;
+    check('rows of a round that failed after them are put right by the next one, and the screens reload', [...cameIn, A.arrived - owedBefore, A.status().changes - toldBefore], ['changed on B once more', 0, 1, 1]);
+    const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
     Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");
@@ -472,7 +488,7 @@ console.log('--- "anything new?" ---');
     A.net.hook = null;
     check('…(the file step did fail)', fileAsks > 0, true);
     check('rows applied before the file step failed still move the change count',
-        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesBefore], ['changed on B again', 2]);
+        [A.one("SELECT back FROM flashcards WHERE front = 'Chemistry front 0.0'").back, A.status().changes - changesNow], ['changed on B again', 2]);
     A.driver.syncNow();
     await A.idle();
     const quiet = A.net.requests.length;

@@ -235,7 +235,7 @@ export function createSyncDriver(deps) {
         return round(master);
     }
 
-    /** From the start: the app may have closed between the last rows and what follows them. */
+    /** From the start, and while a round is on its way: the app may close, or the round fail, between the last rows and what follows them. */
     let owesAfterRows = true;
 
     async function round(master) {
@@ -246,16 +246,24 @@ export function createSyncDriver(deps) {
         s.notices.delete('library_full');
         // The backup is taken once the whole of the account's library is
         // here, just before the two change places.
+        const owed = owesAfterRows;
+        owesAfterRows = true;
         const rows = firstCopyOf(db) === 'replace'
             ? await replaceRound(db, master, { now: now(), beforeSwap: backupHere })
             : await syncRound(db, master, { now: now(), askOnNewMaster: true });
         // Counted before the file step: rows already applied stay applied
         // when the files fail, and the screens must still reload.
         // A replace changes this library also when the account's is empty.
-        if (rows.applied > 0 || rows.swapped) { s.changes++; owesAfterRows = true; }
+        const came = rows.applied > 0 || rows.swapped;
+        if (came) s.changes++;
         // What rows that came one by one leave to put right here. Never what fails a round.
-        if (owesAfterRows) {
-            try { afterRows(); owesAfterRows = false; } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
+        if (!came && !owed) owesAfterRows = false;
+        else {
+            try {
+                // Put right after the round that brought them: the screens hear of it now.
+                if (afterRows() > 0 && !came) s.changes++;
+                owesAfterRows = false;
+            } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
         }
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
