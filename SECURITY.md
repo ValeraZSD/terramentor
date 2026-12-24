@@ -810,12 +810,14 @@ These are the edges of what the app can promise, and what to do at each one.
 - **A course downloaded to a device can be read on that device.** Its text, cards, questions
   and what you have answered in it are kept in that browser's storage, not encrypted, so that
   they open while the computer cannot be reached. Your files, chats, keys and model
-  connections are not part of a download (`server/offlineCopy.js` lists what is). With a
+  connections are not part of a download (`server/offlineCopy.js` lists what is). The app on a
+  phone's Home Screen downloads every active course by itself, unless **Automatic downloads** is
+  off in Settings → Library & about → Downloads on that phone. With a
   password set, a device that signs out deletes its downloaded courses. One that is signed out
   from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
   it when it next reaches the computer: from then on its courses stay shut until someone signs
-  in there, and until then they open without the password. So lock the phone, and remove a
-  downloaded course from a device you lend or sell.
+  in there, and until then they open without the password. So lock the phone. Before you lend or
+  sell a device, turn **Automatic downloads** off on it and remove its downloaded courses.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
