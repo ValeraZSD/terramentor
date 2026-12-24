@@ -695,6 +695,51 @@ scenario('a course that is no longer there', async (c) => {
     c.check('deleted there, or another course under its number: it leaves the phone, and the third stays', same(await tab.run(inPage.held), [stays.id]), await tab.run(inPage.held));
 });
 
+scenario('a course taken off the phone while the computer is asked for one', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), other = await c.open(g);
+    const mine = course(), next = course(), last = course();
+    const remove = (on, { id }) => on.run((id) => Promise.race([t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid).then(() => 'gone'), new Promise((ok) => setTimeout(() => ok('still waiting'), 4_000))]), id);
+    const kept = async () => [await tab.run(inPage.held), (await tab.run(inPage.onDisk, 'copies')).map((x) => JSON.parse(x.text).course.id)];
+    const files = () => tab.run(inPage.caches);
+    const holding = () => { let open; const held = new Promise((ok) => { open = ok; }); c.atEnd(() => open()); return { held, open }; };
+    await tab.run(inPage.keep, mine.id);
+
+    // Another is on its way, as when room is made for it.
+    let wait = holding();
+    g.log.length = 0;
+    g.rule = (r) => (isCopy(r) ? { hold: wait.held } : 'pass');
+    const coming = tab.run(inPage.keep, next.id);
+    await until(() => g.log.some(isCopy));
+    c.check('another is on its way: it goes at once', await remove(tab, mine) === 'gone' && same(await kept(), [[], []]), await kept());
+    c.check('…and the files that the other counts on stay', same(await files(), { 'terramentor-offline': 2 }), await files());
+    wait.open();
+    c.check('…which comes, alone', (await coming).id === next.id && same(await kept(), [[next.id], [next.id]]) && same(await files(), { 'terramentor-offline': 2 }), [await kept(), await files()]);
+
+    // It is itself being asked about, and there is a newer copy of it.
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', next.node);
+    wait = holding();
+    g.log.length = 0;
+    const looking = tab.run(inPage.refresh);
+    await until(() => g.log.some(isCopy));
+    c.check('it is being asked about: it goes at once', await remove(tab, next) === 'gone' && same(await kept(), [[], []]), await kept());
+    wait.open();
+    await looking;
+    c.check('…and does not come back with the reply', same(await kept(), [[], []]), await kept());
+    c.check('…nor does anything of it stay', await until(async () => same(await files(), {}), 5_000), await files());
+
+    // It has just arrived, and is asked about once more; another tab shows it as kept.
+    wait = holding();
+    g.log.length = 0;
+    g.rule = (r) => (isCopy(r) && g.log.filter(isCopy).length ? { hold: wait.held } : 'pass');
+    const ending = tab.run(inPage.keep, last.id);
+    await until(() => g.log.filter(isCopy).length === 2);
+    c.check('taken off in another tab at the very end of its download', await remove(other, last) === 'gone' && same(await kept(), [[], []]), await kept());
+    wait.open();
+    const end = await ending;
+    c.check('…it stays off, and its download does not say that it is here', !end.id && same(await kept(), [[], []]) && await until(async () => same(await files(), {}), 5_000), [end, await kept(), await files()]);
+});
+
 scenario('a phone that cannot keep one', async (c) => {
     const g = await c.device();
     const mine = course();
@@ -946,6 +991,44 @@ scenario('two tabs', async (c) => {
     for (const [tab, card, n] of [[b, two.cards[1], 6], [a, one.cards[1], 7]]) { c.expect((await tab.run(inPage.rate, card === one.cards[1] ? one.node : two.node, card, 'good')).name); await until(async () => (await rows()) === n, 10_000); }
     c.check('…and with no room for a mark, once it has written itself', await until(async () => (await a.run(inPage.journal)) === 7, 5_000), [await a.run(inPage.journal), await rows()]);
     await c.back(g, a);
+});
+
+scenario('two tabs, and no room in localStorage for a word between them', async (c) => {
+    const full = (tab) => tab.run(() => { Storage.prototype.setItem = () => { throw new DOMException('no room', 'QuotaExceededError'); }; });
+    /** Rate its first card; done once the computer has it and this phone has noted it. */
+    const rate = async (tab, { node, cards }) => {
+        const { name } = await tab.run(inPage.rate, node, cards[0], 'easy');
+        c.expect(name);
+        await until(async () => ratingHeld(name) === 1 && !(await tab.run(inPage.waiting)));
+    };
+    {
+        const g = await c.device();
+        const a = await c.open(g), b = await c.open(g);
+        const mine = course(2);
+        await a.run(inPage.keep, mine.id);
+        for (const tab of [a, b]) { await tab.run(inPage.journal); await full(tab); }
+        g.rule = NO_COPY;
+        await rate(b, mine);
+        c.check('a card rated in one: the other knows of it', await a.run(inPage.journal) === 1, await a.run(inPage.journal));
+        await c.off(g, a);
+        c.check('…and does not ask it again without the computer', same(await a.run(inPage.due, mine.id), [mine.cards[1]]), await a.run(inPage.due, mine.id));
+        await c.back(g, a);
+    }
+    {
+        const g = await c.device();
+        const a = await c.open(g), b = await c.open(g);
+        const mine = course(2);
+        for (const tab of [a, b]) { await tab.run(() => t.listKnown()); await full(tab); }
+        await b.run(inPage.keep, mine.id);
+        c.check('the first course kept in one: the other knows of it', await until(async () => same(await a.run(inPage.held), [mine.id]), 5_000), await a.run(inPage.held));
+        g.rule = NO_COPY;
+        await rate(a, mine);
+        await c.off(g, b);
+        c.check('…and what is rated there is not asked again here', same(await b.run(inPage.due, mine.id), [mine.cards[1]]), await b.run(inPage.due, mine.id));
+        await c.back(g, b);
+        await b.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), mine.id);
+        c.check('taken off in one: it is off in the other', await until(async () => same(await a.run(inPage.held), []), 5_000), await a.run(inPage.held));
+    }
 });
 
 scenario('two tabs, and the one that sent cannot note it', async (c) => {
