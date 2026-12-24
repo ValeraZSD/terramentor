@@ -28,6 +28,7 @@ import { useDropFlash } from '../hooks/useDropFlash';
 import { useTranslation } from 'react-i18next';
 import { countsInCards } from '../utils/projectShape';
 import { sourceOf } from './projects/madeFrom';
+import { changedOf } from '../utils/changedOf';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 
@@ -68,10 +69,11 @@ export default function ProjectCard({ project }: { project: Project }) {
     const [editIcon, setEditIcon] = useState(project.icon);
     const [editLanguage, setEditLanguage] = useState(project.content_language || '');
     const [editSearchWords, setEditSearchWords] = useState(project.search_words ?? '');
-    // What the field held when the dialog opened: the model may write the
-    // words while it is open, and an untouched field must not then be sent as
-    // the learner's '' over them.
-    const [openedSearchWords, setOpenedSearchWords] = useState(project.search_words ?? '');
+    // The course as it was when the dialog opened: only what was changed since
+    // is sent. Another device may have renamed it meanwhile, and the model may
+    // have written its search words, which an untouched field must neither
+    // empty nor stamp as the learner's.
+    const editFrom = useRef(project);
 
     // A card just moved in Reorder mode lights up once it is back in the grid.
     const flash = useDropFlash(`project:${project.id}`);
@@ -116,7 +118,7 @@ export default function ProjectCard({ project }: { project: Project }) {
         setEditIcon(project.icon);
         setEditLanguage(project.content_language || '');
         setEditSearchWords(project.search_words ?? '');
-        setOpenedSearchWords(project.search_words ?? '');
+        editFrom.current = project;
         setShowEdit(true);
         setShowMenu(false);
     };
@@ -175,16 +177,14 @@ export default function ProjectCard({ project }: { project: Project }) {
     const handleSaveEdit = async () => {
         // A refused edit (search words with markup, an empty name) keeps the
         // dialog open: closing it threw away every field the learner had typed.
-        const saved = await updateProject(project.id, {
+        const saved = await updateProject(project.id, changedOf(editFrom.current, {
             name: editName,
             description: editDescription,
             color: editColor,
             icon: editIcon,
             content_language: editLanguage,
-            // Sent only when changed: an untouched field must not stamp the
-            // model's words as the learner's, and a new name gets new ones.
-            ...(editSearchWords.trim() !== openedSearchWords.trim() ? { search_words: editSearchWords.trim() } : {}),
-        });
+            search_words: editSearchWords.trim(),
+        }));
         if (saved) setShowEdit(false);
     };
 
