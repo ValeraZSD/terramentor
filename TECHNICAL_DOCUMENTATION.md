@@ -1218,8 +1218,11 @@ power diagram), built for the whole library in a worker (`cityBuild.ts`,
 each distance is `cityLook.ts`: one colour, the average of its topics, until it
 opens into borders, city grounds, a circle per topic (empty, half, full) and
 names; the colour key and the lists beside the map take their colours from the
-same place. `countryNames.ts` places the country names. Where each surface opens is
-`homeView.ts`. The dot products, the power iteration and the neighbour lists
+same place. `countryNames.ts` gives each country's name one
+place on its land, which it keeps through every turn and zoom until the topics'
+names take over. The place is chosen again only when the cities arrive or the
+library or the text size changes, and a name moves to it while it is hidden.
+From far out a replay names the topic it has reached beside the countries. Where each surface opens is `homeView.ts`. The dot products, the power iteration and the neighbour lists
 both layouts use live in `server/vectors.js`. Guards: `tools/globe-gates.mjs`,
 `tools/atlas-world-gates.mjs` (the sheet's shape, the cities, the home view,
 labels, study next) and the jsdom harness `tools/harness/run.mjs`.
