@@ -858,7 +858,7 @@ scenario('a download that is stopped', async (c) => {
     const of = (d) => tab.run(inPage.follow, d.id);
     const ended = async (d) => { await until(async () => (await of(d)).ended, 10_000); return (await of(d)).ended; };
     const left = async () => [await tab.run(inPage.held), await tab.run(inPage.caches), (await tab.run(inPage.onDisk, 'copies')).length];
-    /** This course's requests alone: one that is here is also asked about by itself. */
+    /** This course's requests alone. */
     const asked = (d) => g.log.filter((r) => isCopy(r) && r.path.includes(`/${d.id}/`));
     let rest = later();
     c.atEnd(() => rest.open());
@@ -919,7 +919,7 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.stop, one.id);
     c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
 
-    // A look at what is here may be held on this one, and every later download would wait behind it.
+    // Let go before it is replaced: whatever is still held by it would hold up every later download.
     rest.open();
     rest = later();
     g.log.length = 0;
@@ -1003,7 +1003,6 @@ scenario('a download, as the cards show it', async (c) => {
     // Stopped with all of it here, as it is being written down.
     const four = bigCourse(), five = bigCourse();
     for (const d of [four, five]) await watch(d);
-    // Its own requests alone: the page asks about the courses that are here as well.
     const ofFive = (r) => r.path === `/api/projects/${five.id}/offline`, asked = () => g.log.filter(ofFive).length;
     await tab.run((id) => {
         ends.length = 0;
@@ -1990,7 +1989,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     // One that fails while it is looked at.
     const fails = later();
     c.atEnd(() => fails.open());
-    g.rule = (r) => (isCopy(r) ? { status: 500, after: fails } : 'pass');
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${a.id}/`) ? { status: 500, after: fails } : 'pass');
     await p.tab.go(`${g.url}/projects`);
     await start(a);
     await settings();
