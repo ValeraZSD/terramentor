@@ -221,6 +221,8 @@ section('editing keeps the reviews');
     const elsewhere = await save(await now(), renumbered(await now(), s => ({ ...s, at: [0.7, 0.8, 0.8, 0.9] })));
     same('…but one with that name on another part of the picture is a new card', [elsewhere.body?.added, elsewhere.body?.removed, live().some(r => r.id === a.id)], [1, 1, false]);
     const twin = live().find(r => r.back === 'The aorta').id;
+    // What is deleted at one moment comes back as one: this is a delete of its own.
+    await new Promise(r => setTimeout(r, 40));
     await call('DELETE', `/api/ai/flashcards/${twin}`);
     await call('POST', `/api/deleted/flashcards/${a.id}/restore`);
 
