@@ -1536,7 +1536,7 @@ scenario('a course is downloaded from its card', async (c) => {
     c.check('…the bar and its number stay the course\'s own', Number(half.percent) > 55 && same(half.learned, before.learned), [before, half]);
     c.check('…with one button, that has a word and an edge', same(half.buttons, [`Stop: ${one.name}`]) && same(half.words, ['Stop']) && half.edged, half);
     c.check('…in the colour of the counts: nothing is wrong', half.colour === before.colour, [before.colour, half.colour]);
-    // A Linux runner has no mouse, and nothing can give it one: the button is as high there as a finger needs.
+    // A browser on a Linux runner has no mouse: the button is as high there as a finger needs.
     const mouse = await p.tab.run(() => matchMedia('(hover: hover)').matches);
     c.check(mouse ? '…and with a mouse the card is as high as before' : '…and for a finger it grows by what the button needs', half.high === before.high + (mouse ? 0 : 44 - before.line), [before.high, half.high, before.line]);
     const meanwhile = await menu(one);
