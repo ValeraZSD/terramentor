@@ -18,6 +18,6 @@
         "firstScreenHome-phone": { "label": "Home screen, phone on slow 4G", "unit": "ms", "budget": 5700, "measured": { "value": 3790, "on": "CI windows-latest (the slower runner), 2026-12-22, Markdown and KaTeX out of the first load" } },
         "package-win32-x64": { "label": "Windows package", "unit": "bytes", "budget": 176000000, "measured": { "value": 159941283, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } },
         "package-linux-x64": { "label": "Linux package", "unit": "bytes", "budget": 200000000, "measured": { "value": 181853379, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } },
-        "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 178500000, "measured": { "value": 162110000, "on": "release workflow, 2026-12-24, 137189339 without the label finder plus the 24.9 MB it adds on Windows and Linux" } }
+        "package-darwin-arm64": { "label": "macOS package", "unit": "bytes", "budget": 178500000, "measured": { "value": 162138717, "on": "release workflow, 2026-12-24, with the label finder's models and engine (24.9 MB)" } }
     }
 }
