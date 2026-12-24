@@ -172,7 +172,12 @@ export function completionFootnote(data: ProjectCompletion, text: SummaryText): 
     return parts.join(' ');
 }
 
+/** What was finished is the cards: every topic was skipped, or one topic holds them all (server/completionScene.js). */
+export const isDeck = ({ topics, cards }: ProjectCompletion['work']): boolean =>
+    cards.met > 0 && !topics.completed && (topics.total < 2 || topics.skipped === topics.total);
+
 /** "Course complete" or "Deck complete" — a collection of cards is not a course. */
-export function completionEyebrow(data: ProjectCompletion, text: SummaryText): string {
-    return data.work.topics.total > 0 ? text.t('Course complete') : text.t('Deck complete');
+export function completionEyebrow({ work }: ProjectCompletion, text: SummaryText): string {
+    const { total } = work.topics;
+    return !total || (total < 2 && isDeck(work)) ? text.t('Deck complete') : text.t('Course complete');
 }

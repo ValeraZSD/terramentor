@@ -3,10 +3,11 @@
  * it: the walk in finishing order, the outline, and the library's map.
  */
 import { api } from '../../../api';
-import type { AtlasData, CompletionScene } from '../../../types';
+import type { AtlasData, CompletionScene, ProjectCompletion } from '../../../types';
 import { courseHues } from '../../atlas/atlasColors';
 import { countryColor } from '../../atlas/cityLook';
 import { capPoint, tangentBasis, topicOffset, unit3 } from '../../atlas/globeProjection';
+import { isDeck } from '../summary';
 import type { Built, Job } from './build';
 import { sum } from './sphere';
 import type { Region, Step, Walk } from './types';
@@ -77,14 +78,6 @@ export function regionsOf({ regions }: AtlasData, projectId: number): Region[] {
     });
 }
 
-const worked = (worker: Worker, job: Job, signal: AbortSignal) => new Promise<Built>((resolve, reject) => {
-    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    worker.onerror = () => reject(new Error('the globe could not be worked out'));
-    worker.onmessage = ({ data }: MessageEvent<{ built?: Built; error?: string }>) =>
-        (data.built ? resolve(data.built) : reject(new Error(data.error)));
-    worker.postMessage(job);
-});
-
 /**
  * How long the library's map may take; a course that cannot wait for it gets a
  * planet of its own. Finishing a topic makes the server work the map out again:
@@ -97,20 +90,34 @@ const soon = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
 export interface GlobeData extends Built { scene: CompletionScene }
 
 /** Everything the globe needs, or a rejection: then the plain summary is shown. */
-export async function globeData(projectId: number, brief: boolean, signal: AbortSignal): Promise<GlobeData> {
+export async function globeData(data: ProjectCompletion, brief: boolean, signal: AbortSignal): Promise<GlobeData> {
+    signal.throwIfAborted();
+    const id = data.project.id;
     // The three things it waits for start together: the map is not asked for only
     // after the course has answered, nor the worker's code only after the map.
     const worker = new Worker(new URL('./globeWorker.ts', import.meta.url), { type: 'module' });
-    try {
-        const asked = api.getCompletionScene(projectId);
-        const mapped = soon(api.getAtlas(), MAP_MS);
+    // Nothing is waited for once the worker is broken or the screen is gone.
+    const over = new Promise<never>((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        worker.onerror = () => reject(new Error('the globe could not be worked out'));
+    });
+    const gather = async (): Promise<GlobeData> => {
+        const asked = api.getCompletionScene(id);
+        const mapped = isDeck(data.work) ? null : soon(api.getAtlas(), MAP_MS);
         const scene = await asked;
         const course = walkOf(scene);
         if (!course) throw new Error('nothing of this course was finished');
         const map = course.walk.deck ? null : await mapped;
-        signal.throwIfAborted();
-        const regions = map?.available ? regionsOf(map, projectId) : null;
-        return { scene, ...await worked(worker, { ...course, regions, brief }, signal) };
+        const regions = map?.available ? regionsOf(map, id) : null;
+        const built = await new Promise<Built>((resolve, reject) => {
+            worker.onmessage = ({ data: said }: MessageEvent<{ built?: Built; error?: string }>) =>
+                (said.built ? resolve(said.built) : reject(new Error(said.error)));
+            worker.postMessage({ ...course, regions, brief } satisfies Job);
+        });
+        return { scene, ...built };
+    };
+    try {
+        return await Promise.race([over, gather()]);
     } finally {
         worker.terminate();
     }

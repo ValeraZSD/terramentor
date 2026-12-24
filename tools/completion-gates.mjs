@@ -515,7 +515,7 @@ clockSince(clockWas);
 section('the tiles and the sentence');
 
 const stub = join(scratch, 'stub.js');
-writeFileSync(stub, 'export const api = {};\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
+writeFileSync(stub, 'export const api = { getCompletionScene: (id) => globalThis.__ask.scene(id), getAtlas: () => globalThis.__ask.atlas() };\nexport const k = (s) => s;\nexport const currentLocale = () => "en";\nexport default {};\n');
 async function bundleClient(entry) {
     const outfile = join(scratch, entry.replace(/[\\/]/g, '_').replace(/\.tsx?$/, '.mjs'));
     await esbuild.build({
@@ -561,6 +561,10 @@ const text = {
 
     const eyebrow = summary.completionEyebrow(projectCompletion(deckOnly), text);
     check('a collection of cards is not called a course', /Deck/.test(eyebrow), eyebrow);
+    const called = (topics, met) => summary.completionEyebrow({ work: { topics, cards: { total: met, met } } }, text);
+    check('…nor is one topic that holds them all', /Deck/.test(called({ total: 1, completed: 0, skipped: 0 }, 195)));
+    check('a course of one proven topic is a course, whatever its cards', /Course/.test(called({ total: 1, completed: 1, skipped: 0 }, 195)));
+    check('a course whose topics were all skipped is still a course', /Course/.test(called({ total: 4, completed: 0, skipped: 4 }, 9)));
 
     const story = summary.completionStory(rich, text);
     check('the sentence names both ends of the span', story.includes('2026-06-01') && story.includes('2026-06-10'), story);
@@ -599,7 +603,7 @@ const text = {
             for (const need of needs) if (!(need in words)) missing.push(`${file} ${need}`);
         }
     }
-    check('every label on the screen is said in every language', asked.size >= 8 && missing.length === 0, `${asked.size} asked; ${missing.slice(0, 6).join(', ')}`);
+    check('every number and footnote on the screen is said in every language', asked.size >= 8 && missing.length === 0, `${asked.size} asked; ${missing.slice(0, 6).join(', ')}`);
     eq('…and nothing is said when nothing was skipped', summary.completionFootnote(rich, text), '');
 }
 
@@ -796,6 +800,50 @@ section('the film of any course');
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
         if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
+    }
+
+    const counted = (scene) => {
+        const { walk, plan } = globe.buildGlobe({ ...globe.walkOf(scene), regions: null, brief: false });
+        return globe.countText(plan, walk, said, plan.whole);
+    };
+    eq('the count over the globe ends at the topics there are', counted(course(40)), '40 of 40 topics');
+    eq('…and leaves the skipped ones open', counted(course(40, { skip: 5 })), '35 of 40 topics finished');
+
+    // What the globe waits for, and what ends the wait.
+    {
+        const never = () => new Promise(() => { });
+        const made = [];
+        globalThis.Worker = class {
+            constructor() { made.push(this); this.stopped = false; }
+            postMessage(job) { this.job = job; setTimeout(() => this.onmessage?.({ data: { built: { walk: job.walk } } }), 0); }
+            terminate() { this.stopped = true; }
+        };
+        const topics = { total: 3, completed: 3, skipped: 0 };
+        const about = (work) => ({ project: { id: 1 }, work: { topics, cards: { total: 0, met: 0 }, ...work } });
+        const ended = (promise) => Promise.race([promise.then(() => 'drawn', () => 'given up'), new Promise(r => setTimeout(r, 300, 'still waiting'))]);
+        let maps = 0;
+        const ask = (scene, atlas = async () => { maps++; return { available: false }; }) => { globalThis.__ask = { scene, atlas }; };
+        try {
+            ask(async () => course(3));
+            eq('a course and its map: the globe', await ended(globe.globeData(about({}), false, new AbortController().signal)), 'drawn');
+            eq('…with the map asked for once', maps, 1);
+            ask(async () => deck([4]));
+            eq('a deck gets its globe', await ended(globe.globeData(about({ topics: { total: 0, completed: 0, skipped: 0 }, cards: { total: 4, met: 4 } }), false, new AbortController().signal)), 'drawn');
+            eq('…and the library is not mapped for it', maps, 1);
+
+            ask(never, never);
+            const broken = globe.globeData(about({}), false, new AbortController().signal);
+            made.at(-1).onerror();
+            eq('a worker that cannot load ends the wait at once', await ended(broken), 'given up');
+            const gone = new AbortController();
+            const left = globe.globeData(about({}), false, gone.signal);
+            gone.abort();
+            eq('so does leaving the screen', await ended(left), 'given up');
+            check('and no worker is left running', made.length === 4 && made.every(w => w.stopped));
+        } finally {
+            delete globalThis.Worker;
+            delete globalThis.__ask;
+        }
     }
 
     // Every word of the saved picture, in the frame and clear of the globe.

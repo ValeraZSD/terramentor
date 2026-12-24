@@ -316,7 +316,10 @@ export function countText(plan: Plan, walk: Walk, text: SummaryText, done: numbe
     if (plan.whole < 2) return null;
     const values = { count: plan.whole, done: text.num(done), total: text.num(plan.whole) };
     if (walk.deck) return text.t('{{done}} of {{total}} cards', values);
-    return walk.skipped.length ? text.t('{{proven}} of {{count}} topics proven', { count: plan.whole, proven: values.done }) : text.t('{{done}} of {{total}} topics', values);
+    const { length } = walk.skipped;
+    return length
+        ? text.t('{{completed}} of {{count}} topics finished', { count: plan.whole + length, completed: values.done })
+        : text.t('{{done}} of {{total}} topics', values);
 }
 
 /** What the coloured land and the line are. */

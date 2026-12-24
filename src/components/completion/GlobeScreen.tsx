@@ -52,6 +52,8 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     const primaryRef = useRef<HTMLButtonElement>(null);
     const plain = useRef(onPlain);
     plain.current = onPlain;
+    const course = useRef(data);
+    course.current = data;
 
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
@@ -65,7 +67,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
         const give = () => { if (!gone.signal.aborted) { gone.abort(); plain.current(); } };
         const late = setTimeout(give, GLOBE_DEADLINE_MS);
         import('./globe/FinishedGlobe')
-            .then(async module => ({ Globe: module.default, globe: await module.globeData(id, brief, gone.signal) }))
+            .then(async module => ({ Globe: module.default, globe: await module.globeData(course.current, brief, gone.signal) }))
             .then(it => { if (!gone.signal.aborted) { clearTimeout(late); setLoaded(it); } })
             .catch(give);
         return () => { clearTimeout(late); gone.abort(); };
