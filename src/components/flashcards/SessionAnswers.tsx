@@ -6,7 +6,7 @@ import AnsweredCardsDialog, { type ListedCard } from './AnsweredCardsDialog';
 import { cardsRated, type AnsweredCard } from './answeredCards';
 import { RATING_ORDER, RATING_STYLES } from './ratingStyles';
 
-/** Four counts where four do not fit (16.25rem, with the wider gap) stand two and two, not three and one. */
+/** Four counts where four do not fit (16.25rem) stand two and two, not three and one. */
 const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((16.25rem-100%)*999),calc(50%-0.375rem))]';
 
 /**
@@ -35,7 +35,7 @@ export default function SessionAnswers({ answered, cardAt, projectId, goodSays, 
             {/* Named: a card asked again can have two answers and is counted under
                 both, so these can add up to more than the cards above. */}
             <p id="session-answers" className="mb-2 text-sm text-muted">{t("Your answers")}</p>
-            <div role="group" aria-labelledby="session-answers" className="flex flex-wrap justify-center gap-2 sm:gap-3">
+            <div role="group" aria-labelledby="session-answers" className="flex flex-wrap justify-center gap-3">
                 {tiles.map(({ rating, count }) => {
                     const config = RATING_STYLES[rating];
                     return (
