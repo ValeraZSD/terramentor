@@ -65,8 +65,8 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     // Ended from here, with the assistant closed: what was lost is said here too, until it is put away.
     if (phase === 'idle') {
         return (
-            <div data-talk-line="lost" className="shrink-0 border-b border-line bg-inset safe-px-3 py-2">
-                <LostWords>{open}</LostWords>
+            <div data-talk-line="lost" className="shrink-0 border-b border-line">
+                <LostWords className="safe-px-3">{open}</LostWords>
             </div>
         );
     }
