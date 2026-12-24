@@ -23,7 +23,7 @@ import { imageSize } from './imageHeader.js';
 import { sniffMediaType } from './fileKinds.js';
 import { keepFile } from './storageRoom.js';
 import { statementCache } from './statements.js';
-import { MAX_COVERS, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
+import { MAX_COVERS, ankiNumber, cleanCovers, coverMedia, coverName, coverNumbers, coveredAgain, coversColumn, nameOfCover, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
 
@@ -52,10 +52,15 @@ const coverCardUuid = (projectId, set, n) => derivedUuid(['cover-card', stmt('SE
  * would both take the next one, and their two parts would be one card. The next
  * one up can also be that of a part deleted for good, whose reviews other copies
  * still hold.
+ *
+ * Nor one that would be another part's in Anki (`ankiNumber`): its reviews would
+ * go to that card. `taken` holds the deleted parts too, whose cards a deck made
+ * before may still have. Only a picture that used up Anki's numbers shares one.
  */
 function addedNumber(taken) {
-    let n;
-    do n = randomInt(1_000_000, 2_000_000_000); while (taken.has(n));
+    const inAnki = new Set([...taken].map(ankiNumber));
+    let n, tries = 0;
+    do n = randomInt(1_000_000, 2_000_000_000); while (taken.has(n) || (inAnki.has(ankiNumber(n)) && ++tries < 10_000));
     return n;
 }
 

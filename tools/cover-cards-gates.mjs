@@ -55,7 +55,7 @@ const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(`${B}database.js`);
 db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false'), ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 const { createApp } = await import(`${B}app.js`);
-const { cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
+const { ankiNumber, cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
 
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -161,6 +161,40 @@ const set = made.body?.set;
     same('a picture with no words at all is a card too', [again.status, again.body?.heading, again.body?.cards?.[0]?.name, again.body?.hide], [200, '', '', 'one']);
     const queue = await call('GET', `/api/projects/${project}/deck/queue`);
     ok('they are in the review queue like any card', JSON.stringify(queue.body).includes('"covers"'), queue.body);
+}
+
+// ---------------------------------------------------------------------------
+section('the size of a GIF');
+{
+    const { imageSize } = await import(`${B}imageHeader.js`);
+    const u16 = (n) => [n & 255, n >> 8];
+    /** A canvas of 10 by 10 with one frame, after `before`. */
+    const gif = (left, top, w, h, before = []) => Buffer.from([...Buffer.from('GIF89a'), ...u16(10), ...u16(10), 0x80, 0, 0, 0, 0, 0, 255, 255, 255, ...before, 0x2c, ...u16(left), ...u16(top), ...u16(w), ...u16(h), 0, 2, 2, 0x44, 0x01, 0, 0x3b]);
+    const sides = (b) => Object.values(imageSize(b));
+    same('is its canvas, whatever part of it the first frame fills', sides(gif(2, 2, 4, 4)), [10, 10]);
+    same('…or that frame, when it reaches past the canvas', [sides(gif(0, 0, 16000, 12000)), sides(gif(5, 0, 8, 8, [0x21, 0xf9, 4, 0, 0, 0, 0, 0, 0x21, 0xfe, 2, 0x2c, 0x2c, 0]))], [[16000, 12000], [13, 10]]);
+    same('…and a file cut short is no endless read', sides(gif(0, 0, 9, 9, [0x21, 0xfe, 200]).subarray(0, 24)), [10, 10]);
+    const refused = await send(other, { shapes: [box(1, 0.2)], hide: 'all' }, gif(0, 0, 16000, 12000), 'wide.gif');
+    same('a picture whose frame is past the limit is refused', refused.status, 400);
+}
+
+// ---------------------------------------------------------------------------
+section('parts added later');
+{
+    // Ninety in one save, taken off again for ninety others: no two may be one card in Anki.
+    const drawn = await send(other, { shapes: [box(1, 0.86, 'First')], hide: 'all' }, picture(800, 600, '#393'));
+    const numbers = new Set([1]);
+    for (const [first, shift] of [[1000, 0], [2000, 0.05]]) {
+        const parts = Array.from({ length: 90 }, (_, i) => {
+            const x = 0.02 + (i % 10) * 0.08 + shift / 2, y = 0.25 + Math.floor(i / 10) * 0.08 + shift / 2;
+            return { n: first + i, kind: 'box', at: [x, y, x + 0.02, y + 0.02], name: `Part ${first + i}` };
+        });
+        const saved = await call('PUT', `/api/covered-pictures/${drawn.body.cardId}`, { heading: '', note: '', hide: 'all', shapes: [box(1, 0.86, 'First'), ...parts] });
+        for (const c of saved.body?.cards ?? []) numbers.add(c.n);
+    }
+    same('each has a number of its own in Anki too, and none that a deleted one had', [numbers.size, new Set([...numbers].map(ankiNumber)).size], [181, 181]);
+    await call('DELETE', `/api/covered-pictures/${drawn.body.cardId}`);
+    db.prepare('DELETE FROM flashcards WHERE cover_set = ?').run(drawn.body.set);
 }
 
 // ---------------------------------------------------------------------------

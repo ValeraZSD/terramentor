@@ -155,6 +155,14 @@ export function coversFromFile(raw, isUuid) {
     return { set: isUuid(raw.set) ? String(raw.set).toLowerCase() : null, ...covers, credit: pictureCredit(raw.credit) };
 }
 
+/** The highest number a cover can have in Anki, which makes no card for one above it. */
+export const ANKI_MAX_NUMBER = 500;
+/** From here on up are the places for parts added later: a picture's first parts count from 1. */
+const ANKI_LATER_FROM = 101;
+
+/** The number a cover has in an Anki deck. The same on every export and every device, so it is worked out from `n` alone. */
+export const ankiNumber = (n) => (n <= ANKI_MAX_NUMBER ? n : ANKI_LATER_FROM + n % (ANKI_MAX_NUMBER - ANKI_LATER_FROM + 1));
+
 /** The numbers a drawing asks, in order: one card each. */
 export const coverNumbers = (shapes) => [...new Set(shapes.map(s => s.n))].sort((a, b) => a - b);
 
