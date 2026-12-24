@@ -119,7 +119,9 @@ function mostSaid(texts) {
  * The covered cards of a list as notes: `{ guid, cards, fields }`, each at the
  * place of its first card. One picture of one set is a note, so that every card
  * covers the parts the others ask. Where the course holds a number twice (a
- * copied topic), or more parts than Anki can number, the rest is another note.
+ * copied topic) each topic's cards are a note of their own, or a part missing
+ * in one would be filled in from the other; what still does not fit, or is more
+ * than Anki can number, is another note.
  *
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
@@ -128,11 +130,15 @@ function mostSaid(texts) {
 export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();
     const notes = new Map();   // first card -> its note
-    for (const card of cards) {
-        const own = coveredCard(card);
-        if (!own) continue;
-        const { covers, picture } = own;
-        const key = JSON.stringify([card.cover_set, picture.hash, covers.hide]);
+    const covered = cards.map(card => ({ card, ...coveredCard(card) })).filter(c => c.covers);
+    const seen = new Set(), twice = new Set();
+    for (const { card, covers } of covered) {
+        const part = `${card.cover_set} ${covers.ask}`;
+        if (seen.has(part)) twice.add(card.cover_set);
+        seen.add(part);
+    }
+    for (const { card, covers, picture } of covered) {
+        const key = JSON.stringify([card.cover_set, picture.hash, covers.hide, twice.has(card.cover_set) ? card.node_id : null]);
         if (!groups.has(key)) groups.set(key, []);
         let group = groups.get(key).find(g => g.cards.length < ANKI_MAX_NUMBER && !g.cards.some(c => c.n === covers.ask));
         if (!group) {
