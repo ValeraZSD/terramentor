@@ -308,7 +308,7 @@ export function registerSW(): void {
     window.addEventListener('terramentor:repaired', keepIfPossible);
 }
 
-/** Where nobody waits for it: a course that is downloaded asks again, and says so when it cannot be. */
+/** Where nobody waits for it. Downloading a course asks again, and shows the reason when it fails. */
 function keepIfPossible(): void {
     keepApp().catch(() => { /* the computer did not answer */ });
 }
