@@ -547,6 +547,10 @@ section('plot — a typed number is answered on every curve');
     const unseen = [above(31, 2, -5, 5), above(31, 2, 0, 10), above(47.589, 1.0001, -0.685, 5.767), above(18.125, 1.4242, -6.929, 7.539), ['exp(-x^2)', -30000, 30000, Math.sqrt(Math.PI)], ['1/(1+x^2)', -1e6, 1e6, 2 * Math.atan(1e6)], ['1/sqrt(abs(x))', -1, 2, 2 + 2 * Math.SQRT2]]
         .map(([fn, a, b, want]) => [fn, areaUnder({ fn }, a, b, evaluate)?.integral ?? null, want]);
     check('a wave above the axis, and a bell in a very wide window, have their own area', unseen.every(([, got, want]) => near(got, want, 1e-5)), JSON.stringify(unseen));
+    // The extra samples of a wide window must not land on a hole, nor loosen the sum by a steep end. The amounts are the antiderivatives'.
+    const wide = [['x/x', -60, 60, 120], ['(x^2-1)/(x-1)', 0, 101, 5201.5], ['(x^2-1)/(x+1)', -200, 0, -20200], ['1/sqrt(abs(x))', -1000, 1000, 4 * Math.sqrt(1000)], ['1/x', 1e-6, 1e6, Math.log(1e12)], ['1/x^2', 0.1, 1e6, 10 - 1e-6], ['1/x^2', 1, 1e7, 1 - 1e-7], ['log(x)', 0, 1000, 1000 * Math.log(1000) - 1000]]
+        .map(([fn, a, b, want]) => [fn, areaUnder({ fn }, a, b, evaluate)?.integral ?? null, want]);
+    check('a hole or a steep end in a very wide window keeps its area', wide.every(([, got, want]) => near(got, want, 5e-5)), JSON.stringify(wide));
     const stairs = [[-171, 171, 29241], [-166, 166, 27556]].map(([a, b, area]) => [areaUnder({ fn: 'floor(x)+0.5' }, a, b, evaluate), area]);
     check('...and a long staircase', stairs.every(([got, area]) => got && near(got.area, area, 1e-6) && Math.abs(got.integral) < 1e-3), JSON.stringify(stairs));
     const edge = [[0, 1, 0], [0.5, 1, 0], [0, 3, 3], [1, 2, 1], [1, 0, 0]].map(([a, b, want]) => [areaUnder({ fn: 'floor(x)' }, a, b, evaluate), want]);

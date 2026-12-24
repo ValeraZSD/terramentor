@@ -448,25 +448,33 @@ function integrate(datum: Datum, a: number, b: number, evaluate: PlotEvaluator, 
         // inner edges are set off the even grid, each by its own fraction, so
         // a wave whose period divides the grid (cos 128πx from 0 to 1) is not
         // sampled at the same phase everywhere and taken for a constant.
-        let total = 0, above = 0, below = 0;
+        let above = 0, below = 0;
         const even = 16, inner = Array.from({ length: even - 1 }, (_, i) => lo + (hi - lo) * (i + 1 + 0.3 * Math.sin(2.39996 * (i + 1))) / even);
         // Zoomed far out, what a curve does it does near small numbers: the
         // bell e^(−x²) lies between two samples of a window 60 000 wide.
-        if (hi - lo > 100) {
-            for (let p = 1; p < Math.max(-lo, hi); p *= 10) inner.push(p, -p);
-            inner.push(0);
-        }
+        // Never at a round number or its mirror: a hole or a pole sits there
+        // (x/x at 0), and one sample on it leaves the whole area without a value.
+        if (hi - lo > 100) for (let p = 1; p < Math.max(-lo, hi); p *= 10) inner.push(0.7312 * p, -0.5871 * p);
         const xs = [lo, ...[...new Set(inner)].filter(x => x > lo && x < hi).sort((p, q) => p - q), hi], PANELS = xs.length - 1;
         const ys = xs.map((x, i) => (i === 0 ? L[1] : i === PANELS ? H[1] : f(x)));
         for (const y of ys) scale = Math.max(scale, Math.abs(y));
-        const tol = 1e-10 * Math.max(1, scale) * (hi - lo);
-        for (let i = 0; i < PANELS; i++) {
-            const mid = (xs[i] + xs[i + 1]) / 2, fm = f(mid);
-            for (const y of i ? [ys[i], fm] : [fm]) { above = Math.max(above, y); below = Math.max(below, -y); }
-            total += step(xs[i], xs[i + 1], ys[i], fm, ys[i + 1], simpson(xs[i], xs[i + 1], ys[i], fm, ys[i + 1]), tol / PANELS, 40);
-        }
+        const mids = xs.slice(1).map((x, i) => f((xs[i] + x) / 2));
+        for (const y of [...ys.slice(1, -1), ...mids]) { above = Math.max(above, y); below = Math.max(below, -y); }
+        const mixed = Math.min(above, below) > 1e-9 * scale;
+        // Each panel may be off by its share of the width: an equal share let the
+        // short ones by a steep end be far off (1/x from 10⁻⁶ to 10⁶ by 1%).
+        const sum = (tol: number) => {
+            noise = 0;
+            return mids.reduce((all, fm, i) => all + step(xs[i], xs[i + 1], ys[i], fm, ys[i + 1], simpson(xs[i], xs[i + 1], ys[i], fm, ys[i + 1]), tol * (xs[i + 1] - xs[i]) / (hi - lo), 40), 0);
+        };
+        const box = Math.max(1, scale) * (hi - lo);
+        let total = sum(1e-10 * box);
+        // Under a peak far higher than the rest, what is small beside peak times
+        // width is not small beside the area: summed again to that.
+        const fine = Math.max(1e-7 * Math.abs(total), 1e-15 * box);
+        if (!mixed && fine < 1e-10 * box) total = sum(fine);
         total += slivers;
-        return Number.isFinite(total) ? { value: sign * total, noise, mixed: Math.min(above, below) > 1e-9 * scale } : null;
+        return Number.isFinite(total) ? { value: sign * total, noise, mixed } : null;
     } catch {
         return null;
     }
@@ -544,10 +552,12 @@ export function areaUnder(datum: Datum, a: number, b: number, evaluate: PlotEval
             if (c.l > start) {
                 const piece = integrate(datum, start, c.l, evaluate, [jumped, c.jump], budget, (hi - lo) / AREA_SAMPLES);
                 if (piece === null) return false;
-                // Crossings closer together than the search looks: the piece is
-                // searched again by itself, or there is no number, never a wrong one.
+                // Crossings closer together than the search looks, or before its
+                // first sample (ln x from 0 to 1000): the piece is searched again
+                // in two, or there is no number, never a wrong one.
                 if (piece.mixed) {
-                    if (!finer || !add(start, c.l, [jumped, c.jump], finer - 1)) return false;
+                    const part = start + OFF_GRID * (c.l - start);
+                    if (!finer || !add(start, part, [jumped, false], finer - 1) || !add(part, c.l, [false, c.jump], finer - 1)) return false;
                 } else {
                     area += Math.abs(piece.value);
                     integral += piece.value;
