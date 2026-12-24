@@ -90,6 +90,35 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         p.close();
     }
     {
+        // A course that is kept here: this device marks five of six, and the computer all of them.
+        const OPEN = { ...MCQ(8), type: 'short_answer', question: 'Why four?', options: undefined, correct_answer: 'Two and two.' };
+        const FILL = { ...MCQ(9), type: 'fill_in', question: 'Two and two is ___.', options: undefined };
+        const p = page({ disk: memoryDisk(), routes: routes({ [DRAW]: () => json(drawn([OPEN, ...FIVE.slice(0, 4), FILL])) }) });
+        p.deviceSays({ ...PASSED, proven_score: 5, proven_total: 5 });
+        shut = 0;
+        const c = await openCheck(p, { questions: [], onClose() { shut++; } });
+        // Not before: as it starts, the page goes by the courses on its disk.
+        p.w.localStorage.setItem('terramentor.courses', JSON.stringify([{ uuid: 'c1', id: 1, tag: 't' }]));
+        const box = () => c.body.querySelector('[role="dialog"] textarea, [role="dialog"] input:not([type="radio"])');
+        p.typeInto(box(), 'Both are two.');
+        for (let i = 0; i < 4; i++) { await p.click(p.buttons(c.body, 'Next')[0]); await p.click(p.buttons(c.body, '4')[0]); }
+        await p.goAway();
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        p.typeInto(box(), '4');
+        await p.wait();
+        const both = () => ['Submit mastery check', 'Save for later'].map(l => p.buttons(c.body, l).map(b => (/bg-accent|bg-primary/.test(b.className) ? 'main' : 'plain')).join('+') || 'none').join();
+        check('one answer only the computer marks: now or later, and the main button is the one that leaves none out', both() === 'plain,main' && /1 of these answers can only be marked on your computer/.test(c.text()), `${both()} ${c.text().slice(-300)}`);
+        await p.g.act(async () => { box().dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+        await p.wait(300);
+        check('...Enter in the last answer does not choose', !/Mastery check passed/.test(c.text()) && p.sent(CHECK).length === 0 && shut === 0, c.text().slice(0, 300));
+        await p.click(p.buttons(c.body, 'Previous')[0]);
+        for (let i = 0; i < 4; i++) await p.click(p.buttons(c.body, 'Previous')[0]);
+        await p.g.act(async () => { c.body.querySelector('[data-explain-item]').dispatchEvent(new p.w.CustomEvent(p.g.EXPLAIN_HELP_EVENT, { bubbles: true })); });
+        for (let i = 0; i < 5; i++) await p.click(p.buttons(c.body, 'Next')[0]);
+        check('...and with Explain on that one waiting adds nothing: it is Submit alone', both() === 'main,none' && !/only be marked on your computer/.test(c.text()), `${both()} ${c.text().slice(-300)}`);
+        p.close();
+    }
+    {
         // Closed, the end of its topic says that it is there: the button alone reads like a new one.
         const disk = memoryDisk();
         const { p, c } = await leave(disk);
