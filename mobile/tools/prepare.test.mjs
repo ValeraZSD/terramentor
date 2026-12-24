@@ -200,3 +200,11 @@ test('a build that cannot be served as it is stops the work and leaves the last 
     await assert.rejects(prepare({ dist, out, screens: ['/', '/:any'] }), /screen/);
     await assert.rejects(prepare({ dist, out, screens: ['/', '/api/x'] }), /screen/);
 });
+
+test('the Android plugin has every method the page may call', () => {
+    const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+    const names = [.../METHODS[^=]*= \[([\s\S]*?)\]/.exec(read('../../src/phoneApp.ts'))[1].matchAll(/'(\w+)'/g)].map((m) => m[1]);
+    const has = [...read('../android/app/src/main/java/com/terramentor/app/PhonePlugin.java').matchAll(/@PluginMethod[^\n]*\s+public void (\w+)\(PluginCall/g)].map((m) => m[1]);
+    // A form with files goes the browser's own way here (takesForms in src/phoneApp.ts).
+    assert.deepEqual(has.toSorted(), names.filter((name) => !name.startsWith('upload')).toSorted());
+});

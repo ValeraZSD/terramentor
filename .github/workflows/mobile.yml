@@ -16,7 +16,9 @@ on:
       - 'mobile/**'
       - src/phoneApp.ts
       - src/appRoutes.json
+      - tools/vite-plugin-start-screen.mjs
       - server/buildId.js
+      - server/iconRaster.js
       - server/iconArt.js
       - server/pageHeaders.js
       - server/runnerFrame.js

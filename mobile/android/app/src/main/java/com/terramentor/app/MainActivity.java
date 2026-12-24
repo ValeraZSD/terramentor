@@ -380,6 +380,8 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void open(String path) {
+        // A change of accounts waits for the empty page; what follows it opens the next one.
+        if (afterPage != null) return;
         screenGone();
         startHistoryHere = true;
         web.loadUrl(SiteClient.ORIGIN + path);
