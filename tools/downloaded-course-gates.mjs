@@ -1215,6 +1215,26 @@ scenario('two tabs', async (c) => {
     await c.back(g, a);
 });
 
+scenario('two tabs, and the one that sent cannot note it', async (c) => {
+    const g = await c.device();
+    const a = await c.open(g), b = await c.open(g);
+    const { id, node, cards } = course(2);
+    await a.run(inPage.keep, id);
+    await c.off(g, a);
+    // The second finds no way to the computer until the end, so the first sends.
+    await b.run(async () => { const all = fetch; globalThis.fetch = (url, init) => (String(url.url ?? url).includes('/api/') ? Promise.reject(new TypeError('Failed to fetch')) : all(url, init)); await t.api.getBuild().catch(() => { }); });
+    await until(() => b.run(inPage.down));
+    const { name } = await a.run(inPage.rate, node, cards[0], 'easy');
+    c.expect(name);
+    await until(async () => (await b.run(inPage.waiting)) === 1);
+    c.check('fixture: the rating waits in the second tab too', (await b.run(inPage.waiting)) === 1, await b.run(inPage.waiting));
+    await a.run(() => { const put = IDBObjectStore.prototype.put; IDBObjectStore.prototype.put = function (...args) { if (this.name === 'journal') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, args); }; });
+    await c.back(g, a, NO_COPY);
+    await until(() => ratingHeld(name) === 1);
+    c.check('sent by the first: it waits in neither', await until(async () => (await a.run(inPage.waiting)) + (await b.run(inPage.waiting)) === 0, 10_000), [await a.run(inPage.waiting), await b.run(inPage.waiting)]);
+    c.check('…and the second keeps showing it', same(await b.run(inPage.due, id), [cards[1]]), await b.run(inPage.due, id));
+});
+
 // ----------------------------------------------------------------------------
 // The built app.
 

@@ -402,7 +402,7 @@ for (const [what, theirs, left] of [
     [', where the topic is open', [{ ...LCARD, key: 'fi-13', feedItemId: 13, partIndex: 2 }], ['fi-12', 'fi-13']],
 ]) {
     const MINE = [{ ...LCARD, key: 'fi-12', saved: true }, { ...COMMON, key: 'revisit-5', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true }];
-    const p = page({ routes: { '/api/feed': () => json({ items: theirs, header: null, exhausted: true, lessonWrites: {}, courseNext: {} }) } });
+    const p = page({ routes: { '/api/feed': () => json({ items: theirs, header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} }) } });
     p.g.act(() => p.g.useStore.setState({ feedCards: MINE, feedScope: { kind: 'node', id: 5 } }));
     await p.g.act(async () => { await p.g.useStore.getState().continueFeed(); });
     await p.wait();
@@ -425,7 +425,7 @@ for (const [what, before, after, whose] of [
     // The reader's screen ends elsewhere when the computer's page comes than when it was asked for.
     const end = { ...ENDCARD, nodeId: 5, key: 'checkpoint-5' }, more = { ...LCARD, key: 'fi-20', feedItemId: 20, partIndex: 2 };
     let reply = null, held = null, front = before;
-    const p = page({ routes: { '/api/feed': () => new Promise((ok) => { reply = () => ok(json({ items: [{ ...end, feedTotal: 9 }, more].filter(c => !held.includes(c.key)), header: null, exhausted: true, lessonWrites: {}, courseNext: {} })); }) } });
+    const p = page({ routes: { '/api/feed': () => new Promise((ok) => { reply = () => ok(json({ items: [{ ...end, feedTotal: 9 }, more].filter(c => !held.includes(c.key)), header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} })); }) } });
     const ask = p.w.fetch;
     p.w.fetch = (url, init) => { if (/\/api\/feed\?/.test(url)) held = (new URL(url, 'http://localhost/').searchParams.get('exclude') ?? '').split(','); return ask(url, init); };
     p.g.setFeedReaderFront(() => front);
@@ -444,7 +444,7 @@ for (const [what, verdict, theirs, left] of [
     ['passed there too', HERE, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: true, writing: false }, ['fi-12', 'revisit-3']],
     ['not passed there', THERE_NOT, { ...LCARD, nodeId: 3, key: 'fi-13', feedItemId: 13, partIndex: 2 }, ['fi-12', 'fi-13']],
 ]) {
-    const feedOf = (items) => ({ items, header: null, exhausted: true, lessonWrites: {}, courseNext: {} });
+    const feedOf = (items) => ({ items, header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} });
     const MINE = [{ ...LCARD, nodeId: 3, key: 'fi-12', saved: true }, { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true }];
     let judged = false;
     const p = page({ routes: {
@@ -476,7 +476,7 @@ for (const [what, verdict, theirs, left] of [
 }
 {
     // The computer is back, and cannot save the check at once.
-    const feedOf = (items) => ({ items, header: null, exhausted: true, lessonWrites: {}, courseNext: {} });
+    const feedOf = (items) => ({ items, header: { stats: null }, exhausted: true, lessonWrites: {}, courseNext: {} });
     const mine = { ...COMMON, nodeId: 3, key: 'revisit-3', kind: 'revisit', saved: 1, practice: 0, canWrite: false, writing: false, needsComputer: true };
     let busy = true, judged = false;
     const p = page({ routes: {

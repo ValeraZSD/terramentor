@@ -119,8 +119,11 @@ for (const second of ['refused', 'slow']) {
     p.close();
 }
 {
-    // Another tab of the app sends what was answered in this one.
-    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }) } });
+    // Another tab of the app sends what was answered in this one: the last card
+    // its topic teaches, so the topic's checkpoint is there to be had.
+    const COUNTED = { ...STATS, itemsDoneToday: 7 };
+    const p = page({ routes: { [CONSUME]: () => json({ ok: true, stats: STATS }), '/api/feed/header': () => json({ stats: COUNTED }) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: [QCARD], feedHeader: { stats: { ...STATS, itemsDoneToday: 0 } } }));
     await p.goAway();
     const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
     await p.wait();
@@ -134,13 +137,37 @@ for (const second of ['refused', 'slow']) {
     proto.removeItem = function (key) { remove.call(this, key); told.push([key, null]); };
     await other.wait(400);
     check('fixture: the other tab sends the answer', other.sent(CONSUME).length === 1 && other.kept().length === 0 && told.length > 0, `${other.sent(CONSUME).length} sent`);
+    // It is there for this tab too, which has not asked again yet.
+    p.net.mode = 'up';
     for (const [key, value] of told) {
         if (value === null) p.w.localStorage.removeItem(key); else p.w.localStorage.setItem(key, value);
         await p.g.act(async () => { p.w.dispatchEvent(new p.w.StorageEvent('storage', { key, newValue: value })); });
     }
     await p.wait(300);
     check('sent by another tab: the card here says that it is saved', SAVED.test(c.host.textContent) && !KEPT.test(c.host.textContent) && p.sent(CONSUME).length === 0, c.host.textContent.slice(-200));
+    await p.g.act(async () => { p.w.dispatchEvent(new p.w.Event('online')); });
+    await p.wait(300);
+    check('...its topic hears of it here as well, and the topic\'s next card is asked for', p.g.useStore.getState().feedSavedByNode[QCARD.nodeId] === 1 && p.sent('/api/feed', 'GET').length === 1,
+        `${p.g.useStore.getState().feedSavedByNode[QCARD.nodeId]} told, ${p.sent('/api/feed', 'GET').length} asked`);
+    check('...and what was done today is counted here too', p.g.useStore.getState().feedHeader.stats.itemsDoneToday === 7, JSON.stringify(p.g.useStore.getState().feedHeader.stats));
     other.close();
+    p.close();
+}
+{
+    // The app is locked while an answer waits, and unlocked on the same page.
+    let locked = true;
+    const p = page({ routes: { [CONSUME]: () => (locked ? json({ error: 'Sign in', authRequired: true }, 401) : json({ ok: true, stats: STATS })), '/api/auth/login': () => { locked = false; return json({ ok: true }); } } });
+    p.g.act(() => p.g.useStore.setState({ authEnabled: true }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(c.host, '4')[0]);
+    await p.wait(300);
+    const before = p.sent(CONSUME).length;
+    p.g.act(() => p.g.useStore.setState({ authenticated: false }));
+    check('fixture: an answer met by the lock waits', before > 0 && p.kept().length === 1, `${before} sent, ${p.kept().length} kept`);
+    await p.g.act(async () => { await p.g.useStore.getState().login('open'); });
+    await p.wait(300);
+    check('unlocked: it is sent at once, not at the end of its pause', p.sent(CONSUME).length === before + 1 && p.kept().length === 0 && SAVED.test(c.host.textContent), `${p.sent(CONSUME).length - before} sent, ${p.kept().length} kept`);
     p.close();
 }
 {
@@ -489,6 +516,33 @@ async function playRound(p, host) {
     check('a round whose save was lost in a blip is sent again at once, with the same id',
         posts.length === 2 && !!posts[0].body?.attemptId && posts[1].body?.attemptId === posts[0].body.attemptId && p.kept().length === 0,
         `${posts.map(r => r.body?.attemptId).join(' vs ')}; ${p.kept().length} kept`);
+    p.close();
+}
+
+// ---------------------------------------------------------------------------
+console.log('--- each kind of answer says which topic its number stood for ---');
+{
+    // Only the reply that brought the stream says it (`topics`): a number alone
+    // can stand for another topic once an older copy of the library is put back.
+    const asking = { ...LCARD, preQuestions: [{ feedItemId: 21, question: MCQ(1) }] };
+    const p = page({ routes: { '/api/feed': () => json({ date: '2026-12-02', header: { stats: STATS }, items: [QCARD, asking], exhausted: true, topics: { [SPEC.nodeId]: 'topic-5' } }) } });
+    await p.g.act(async () => { await p.g.useStore.getState().loadFeed(); });
+    await p.wait(30);
+    await p.goAway();
+    const question = p.mount(p.h(feedCard(p, p.g.M.QuestionCard, QCARD)));
+    await p.wait();
+    await p.click(p.buttons(question.host, '4')[0]);
+    await p.wait(300);
+    const part = p.mount(p.h(feedCard(p, p.g.M.LessonCard, asking)));
+    await p.wait();
+    await p.click(p.buttons(part.host, 'Skip to the part')[0]);
+    await p.wait(300);
+    const drill = p.mount(p.h(p.g.M.DrillModal, { spec: SPEC, onClose() { } }));
+    await p.wait();
+    await playRound(p, drill.host);
+    const named = (kind) => p.kept().filter(a => a.kind === kind).map(a => a.node);
+    for (const [kind, what] of [['feed', 'a question of the stream'], ['pre-questions', 'the opening questions of a part'], ['drill', 'a drill round']])
+        check(`${what}: kept with the topic's own name`, JSON.stringify(named(kind)) === '[[5,"topic-5"]]', `${JSON.stringify(named(kind))} of ${p.kept().map(a => a.kind).join(' ')}`);
     p.close();
 }
 

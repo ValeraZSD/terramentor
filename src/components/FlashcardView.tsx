@@ -14,7 +14,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, keepsItsDate, ReviewRating } from '../utils/srs';
 import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
-import { rateCard, stillWaiting, unrateCard, useDeletedMeanwhile, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
@@ -25,17 +25,18 @@ import { KeptNote } from './AnswerNotes';
 
 interface Props {
     flashcards: Flashcard[];
-    onClose: () => void;
+    /** `seen`: the cards this run rated, took back or edited, as it leaves them. */
+    onClose: (seen: Record<number, Flashcard>) => void;
     onDelete: (id: number) => void;
 }
 
-export default function FlashcardView({ flashcards: given, onClose, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose: close, onDelete }: Props) {
     // The run's cards, fixed as it opens: the queue counts by position, and the
     // caller takes a deleted card out of its own list, which would move every
     // card after it up one and skip the next.
     const [flashcards, setFlashcards] = useState(given);
-    /** Deleted on the way: they stay in the run's list and are not counted as reviewed. */
-    const [deleted, setDeleted] = useState(0);
+    /** Deleted on the way, or their rating refused: they stay in the run's list and are not counted as reviewed. */
+    const [uncounted, setUncounted] = useState<number[]>([]);
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -48,7 +49,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
      */
     // `given: null` = a rating that wrote nothing (a card you knew before its
     // day), so undoing it only steps back.
-    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean }[]>([]);
+    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean; uncounted?: boolean }[]>([]);
     const [undoing, setUndoing] = useState(false);
     const addToast = useStore(s => s.addToast);
     /**
@@ -63,6 +64,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
     const waits = useRatingsWait(ratingsGiven);
     const [editing, setEditing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
+    const onClose = () => close(edits);
     const stored = flashcards[queue.index];
     // A card edited in this session is shown as edited without a reload —
     // `flashcards` is owned by the caller and only refetched when the session
@@ -97,13 +99,17 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         if (dropped.current.has(id)) return;
         dropped.current.add(id);
         onDelete(id);
-        setDeleted(n => n + 1);
+        setUncounted(prev => [...prev.filter(other => other !== id), id]);
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
     };
-    useDeletedMeanwhile(saving || undoing || editing, (id) => {
-        const index = flashcards.findIndex(c => c.id === id);
-        if (index >= 0) dropCard(index);
+    useRefusedMeanwhile(saving || undoing || editing, ({ cardId, name, gone }) => {
+        const index = flashcards.findIndex(c => c.id === cardId);
+        if (gone && index >= 0) return dropCard(index);
+        const ofCard = undoSteps.current.filter(s => s.index === index);
+        for (const step of ofCard) if (step.given?.name === name) step.uncounted = true;
+        // Another answer of the card may count.
+        if (ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
     });
 
     const handleRate = async (rating: ReviewRating) => {
@@ -113,6 +119,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
         // its "Knew it" is then a Good like any other.
         if (keepsItsDate(currentCard, rating)) {
             undoSteps.current.push({ index: queue.index, given: null });
+            setUncounted(prev => prev.filter(id => id !== currentCard.id));
             queue.advance(null);
             return;
         }
@@ -127,6 +134,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
             // `edits` is already the local-override layer `currentCard` reads.
             setEdits(prev => ({ ...prev, [currentCard.id]: rated.card }));
             setRatingsGiven(prev => [...prev, rated.given.name]);
+            setUncounted(prev => prev.filter(id => id !== currentCard.id));
             // A rating the server refuses throws above and does not move the
             // session, or it could end "all reviewed" over ratings that count
             // nowhere; the card stays on screen, as in the full session.
@@ -218,7 +226,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
 
     if (queue.isComplete) {
         // The run's own cards: the caller's list can grow meanwhile, when more are being made.
-        const reviewed = flashcards.length - deleted;
+        const reviewed = flashcards.length - uncounted.length;
         return (
             <div className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
@@ -237,7 +245,7 @@ export default function FlashcardView({ flashcards: given, onClose, onDelete }: 
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); setFlashcards(given); setDeleted(0); setRatingsGiven(stillWaiting); queue.reset(); }}>
+                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); undoSteps.current = []; setFlashcards(given); setUncounted([]); setRatingsGiven(stillWaiting); queue.reset(); }}>
                             {t("Study again")}
                         </Button>
                         <Button variant="primary" onClick={onClose}>

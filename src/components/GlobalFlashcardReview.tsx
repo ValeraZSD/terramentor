@@ -18,7 +18,7 @@ import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
 import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
 import { fromDevice } from '../offline/fromDevice';
-import { cardsAsRated, rateCard, stillWaiting, unrateCard, useDeletedMeanwhile, useRatingsWait, type GivenRating } from '../offline/ratings';
+import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { whyRatingStays } from './flashcards/ratingStays';
 import {
     ArrowLeft, RotateCcw, Brain,
@@ -271,6 +271,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const [removed, setRemoved] = useState<number[]>([]);
     /** Reported cards moved past, and cards reviewed elsewhere meanwhile: out of the session, but not reviewed in it. */
     const [passed, setPassed] = useState<number[]>([]);
+    /** Cards the server refused a rating of, once it was reached: not reviewed, unless another answer of theirs counts. */
+    const [refused, setRefused] = useState<number[]>([]);
     /** Cards reported while they were on screen: not counted while the report holds. */
     const [flagged, setFlagged] = useState<number[]>([]);
     const reports = useItemReports(s => s.byRef);
@@ -453,12 +455,13 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         undoSteps.current = undoSteps.current.filter(s => s.index !== index);
         queue.drop(index);
     }, [queue, cards]);
-    useDeletedMeanwhile(loading || loadError !== null || saving || undoing || editing || moreOpen || listed !== null, (id, name) => {
+    useRefusedMeanwhile(loading || loadError !== null || saving || undoing || editing || moreOpen || listed !== null, ({ cardId, name, gone }) => {
         // That answer counts nowhere.
         uncount(name);
+        const index = cards.findIndex(c => c.id === cardId);
+        setRefused(prev => [...prev.filter(i => i !== index), index]);
         // A reported card is gone with its report, and leaves by its own button.
-        const index = cards.findIndex(c => c.id === id);
-        if (!holds(useItemReports.getState().byRef[flashcardRef(cards[index]) ?? ''])) dropCard(index);
+        if (gone && !holds(useItemReports.getState().byRef[flashcardRef(cards[index]) ?? ''])) dropCard(index);
     });
     const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
 
@@ -697,10 +700,12 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // Cards finished, not buttons pressed. With a (re)learning ladder one
         // card can take three or four answers, and "you reviewed 92 flashcards"
         // out of a deck of 88 is a number that cannot be true. A card deleted
-        // or reported on the way was not reviewed. One whole sentence and no
-        // more: fragments glued after it ("(9 answers), skipped 1") fit no
-        // other language, and the answers are counted in the tiles below.
-        const finished = Math.max(0, queue.reviewedCount - removed.length - passed.length);
+        // or reported on the way was not reviewed, nor one whose rating the
+        // server refused. One whole sentence and no more: fragments glued after
+        // it ("(9 answers), skipped 1") fit no other language, and the answers
+        // are counted in the tiles below.
+        const unrated = refused.filter(i => queue.isReviewed(i) && !answers.some(a => a.index === i) && !removed.includes(i) && !passed.includes(i));
+        const finished = Math.max(0, queue.reviewedCount - removed.length - passed.length - unrated.length);
         const reviewedLine = finished > 0 ? t("You reviewed {{count}} flashcards", { count: finished }) : null;
         // Nothing came, or everything that came was deleted or reported unanswered.
         const nothingDue = cards.length === 0 || (!stoppedShort && finished === 0 && totalReviewed === 0);
@@ -800,6 +805,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     setSkipped(0);
                                     setRemoved([]);
                                     setPassed([]);
+                                    setRefused([]);
                                     setFlagged([]);
                                     setEndedEarly(false);
                                     setAnswers([]);

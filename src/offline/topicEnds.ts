@@ -11,7 +11,7 @@ import { EVIDENCE_CHANGED, type EvidenceWrite } from '../api';
 import type { FeedCheckpointCard } from '../types';
 import { passedHere } from '../utils/keptAnswers';
 import { onAnswerSettled } from './answerSender';
-import { allAnswers, onSavedElsewhere, type WaitingAnswer } from './answerStore';
+import { allAnswers, type WaitingAnswer } from './answerStore';
 import { heldCourses } from './courses';
 
 type End = Partial<Pick<FeedCheckpointCard, 'nodeStatus' | 'eligible'>>;
@@ -41,7 +41,6 @@ if (typeof window !== 'undefined') window.addEventListener(EVIDENCE_CHANGED, (e)
 // Nothing is said there of an answer whose reply was lost, nor of one that another tab sent.
 const took = ({ path, body }: WaitingAnswer) => { const topic = topicOf(path, body); if (topic !== ANY) taken.set(topic, Date.now()); };
 onAnswerSettled(({ answer, outcome }) => { if (outcome === 'recorded') took(answer); });
-onSavedElsewhere(took);
 
 /** How far a topic is closed: completed is further than skipped. */
 const closedBy = (status: End['nodeStatus']) => (status === 'completed' ? 2 : status === 'skipped' ? 1 : 0);

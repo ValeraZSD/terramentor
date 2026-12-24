@@ -464,6 +464,25 @@ section('6. a log that does not explain the card: the schedule stands, the ratin
     await rateLate(setAhead, GOOD, Date.now() - HOUR);
     check('…and so is one whose schedule was set next month', logOf(setAhead)[0]?.stability_after > 0, JSON.stringify(logOf(setAhead)[0]));
 
+    // Reviewed, or given its due date, by a computer whose clock is ten minutes
+    // ahead of this one: what the learner says now is the newest all the same.
+    const fast = card({ ...grown, last_reviewed: iso(Date.now() + 10 * MIN), next_review: iso(Date.now() + 12 * DAY) });
+    const setFast = card({ ...grown, next_review: iso(Date.now() + 12 * DAY) });
+    db.prepare("INSERT INTO schedule_events (card_id, kind, created_at) VALUES (?, 'set', ?)").run(setFast, iso(Date.now() + 10 * MIN));
+    for (const [id, how] of [[fast, 'reviewed'], [setFast, 'given a due date']]) {
+        const was = cardOf(id), name = randomUUID();
+        const res = await rateLate(id, AGAIN, Date.now(), name);
+        const now = cardOf(id);
+        check(`a card ${how} by a clock ten minutes ahead comes back in minutes when it is rated Again now`, res.outcome === 'recorded' && now.state === 3 && Date.parse(now.next_review) - Date.now() < HOUR && now.review_count === was.review_count + 1,
+            JSON.stringify([now.state, now.next_review, now.review_count]));
+        await takeBack(id, name);
+        check('…and is as it was once that is taken back', FIELDS.every(f => cardOf(id)[f] === was[f]) && logOf(id).length === 0, JSON.stringify(FIELDS.filter(f => cardOf(id)[f] !== was[f])));
+    }
+    const before = card({ ...grown, last_reviewed: iso(Date.now() + 10 * MIN), next_review: iso(Date.now() + 12 * DAY) });
+    const due12 = cardOf(before).next_review;
+    await rateLate(before, AGAIN, Date.now() - HOUR);
+    check('control: given an hour ago it may be the older of the two, and the date stands', cardOf(before).next_review === due12 && logOf(before).length === 1, cardOf(before).next_review);
+
     // The newest of two, taken back where the older one never found its place.
     const pair = card(grown);
     const start = cardOf(pair);

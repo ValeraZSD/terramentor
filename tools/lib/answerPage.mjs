@@ -48,6 +48,7 @@ const bundle = (await esbuild.build({
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
             import GlobalFlashcardReview from './src/components/GlobalFlashcardReview';
             import FlashcardView from './src/components/FlashcardView';
+            import StudyTools from './src/components/StudyTools';
             import DrillModal from './src/components/drills/DrillModal';
             import MasteryGateModal from './src/components/MasteryGateModal';
             import InlineQuestion from './src/components/feed/InlineQuestion';
@@ -68,7 +69,7 @@ const bundle = (await esbuild.build({
             import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
             window.__gate = { React, act, createRoot, MemoryRouter, useStore, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, setDeviceReplies, reach, checks, i18n, M: {
-                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, DrillModal, MasteryGateModal,
+                QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
                 InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
