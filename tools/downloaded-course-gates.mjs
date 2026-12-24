@@ -835,17 +835,17 @@ scenario('a download that is stopped', async (c) => {
     const of = (d) => tab.run(inPage.follow, d.id);
     const ended = async (d) => { await until(async () => (await of(d)).ended, 10_000); return (await of(d)).ended; };
     const left = async () => [await tab.run(inPage.held), await tab.run(inPage.caches), (await tab.run(inPage.onDisk, 'copies')).length];
-    const asked = () => g.log.filter(isCopy);
+    /** This course's requests alone: one that is here is also asked about by itself. */
+    const asked = (d) => g.log.filter((r) => isCopy(r) && r.path.includes(`/${d.id}/`));
     let rest = later();
     c.atEnd(() => rest.open());
-    const HALF = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
-    g.rule = HALF;
+    g.rule = halfOf(one, rest);
     await tab.run(inPage.start, one.id);
     await until(async () => (await of(one)).shares.at(-1) > 0.6, 10_000);
     await tab.run(inPage.stop, one.id);
     c.check('at half: it ends at once', same(await ended(one), { why: 'AbortError' }), await of(one));
     c.check('…nothing of it is left, nor of what came with it', same(await left(), [[], {}, 0]), await left());
-    c.check('…and the rest of it is not sent any more', await until(() => { rest.open(); return asked()[0].left === true; }, 5_000), asked());
+    c.check('…and the rest of it is not sent any more', await until(() => { rest.open(); return asked(one)[0].left === true; }, 5_000), asked(one));
 
     // The engine itself is still on its way.
     const engine = Object.keys(FILES)[1];
@@ -854,7 +854,7 @@ scenario('a download that is stopped', async (c) => {
     await tab.run(inPage.start, one.id);
     await until(async () => (await of(one)).shares.at(-1) > 0, 10_000);
     await tab.run(inPage.stop, one.id);
-    c.check('before the engine is here: it ends at once', same([await ended(one), (await left())[1], asked().length], [{ why: 'AbortError' }, {}, 1]), [await of(one), await left()]);
+    c.check('before the engine is here: it ends at once', same([await ended(one), (await left())[1], asked(one).length], [{ why: 'AbortError' }, {}, 1]), [await of(one), await left()]);
     rest.open();
     g.files[engine] = FILES[engine];
 
@@ -869,18 +869,18 @@ scenario('a download that is stopped', async (c) => {
     // It is here, and is being asked about once more.
     rest = later();
     g.log.length = 0;
-    g.rule = (r) => (isCopy(r) && asked().length ? { hold: rest } : 'pass');
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${one.id}/`) && asked(one).length ? { hold: rest } : 'pass');
     await tab.run(inPage.start, one.id);
-    await until(() => asked().length === 2, 10_000);
+    await until(() => asked(one).length === 2, 10_000);
     await tab.run(inPage.stop, one.id);
     c.check('at the very end of it: it goes again, whatever the computer is still busy with', same([await ended(one), await left()], [{ why: 'AbortError' }, [[], {}, 0]]), [await of(one), await left()]);
-    c.check('…and the computer is not asked any more', await until(() => { rest.open(); return asked()[1].left === true; }, 5_000), asked());
+    c.check('…and the computer is not asked any more', await until(() => { rest.open(); return asked(one)[1].left === true; }, 5_000), asked(one));
 
     g.rule = UP;
     const before = await tab.run(inPage.keep, one.id);
     db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', one.node);
     rest = later();
-    g.rule = HALF;
+    g.rule = halfOf(one, rest);
     await tab.run(inPage.start, one.id);
     await until(async () => (await of(one)).shares.at(-1) > 0.3, 10_000);
     await tab.run(inPage.stop, one.id);
@@ -890,25 +890,25 @@ scenario('a download that is stopped', async (c) => {
     rest.open();
     rest = later();
     g.log.length = 0;
-    g.rule = (r) => (isCopy(r) && asked().length ? { hold: rest } : 'pass');
+    g.rule = (r) => (isCopy(r) && r.path.includes(`/${one.id}/`) && asked(one).length ? { hold: rest } : 'pass');
     await tab.run(inPage.start, one.id);
-    await until(() => asked().length === 2, 10_000);
+    await until(() => asked(one).length === 2, 10_000);
     await tab.run(inPage.stop, one.id);
     c.check('…and at the very end: it stays', (await ended(one)).why === 'AbortError' && same((await left()).slice(0, 2), [[one.id], { 'terramentor-offline': 2 }]), [await of(one), await left()]);
 
     rest = later();
     g.log.length = 0;
-    g.rule = HALF;
+    g.rule = halfOf(two, rest);
     await tab.run(inPage.start, two.id);
     await until(async () => (await of(two)).shares.at(-1) > 0.3, 10_000);
     await tab.run(inPage.start, three.id);
     await tab.run(inPage.stop, three.id);
-    c.check('one that waits for its turn: it ends at once, and never began', same([await ended(three), (await of(three)).shares, asked().length], [{ why: 'AbortError' }, [], 1]), [await of(three), asked()]);
+    c.check('one that waits for its turn: it ends at once, and never began', same([await ended(three), (await of(three)).shares, asked(two).length, asked(three).length], [{ why: 'AbortError' }, [], 1, 0]), [await of(three), asked(two), asked(three)]);
     rest.open();
     c.check('…and the one before it goes on', (await ended(two)).id === two.id, await of(two));
     g.log.length = 0;
     await tab.run(inPage.start, three.id, 2);
-    c.check('before the computer was asked: it is not asked, and nothing is kept', (await ended(three)).why === 'AbortError' && !asked().length && same((await tab.run(inPage.held)).sort(), [one.id, two.id].sort()), [await of(three), await tab.run(inPage.held), asked()]);
+    c.check('before the computer was asked: it is not asked, and nothing is kept', (await ended(three)).why === 'AbortError' && !asked(three).length && same((await tab.run(inPage.held)).sort(), [one.id, two.id].sort()), [await of(three), await tab.run(inPage.held), asked(three)]);
 });
 
 scenario('a download, as the cards show it', async (c) => {
