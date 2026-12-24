@@ -206,6 +206,24 @@ const docText = (d) => db.prepare('SELECT content FROM documents WHERE id = ?').
     const cuts = [cutOut('ammation', 'adults.', 'ammation in joints when taken with food twice daily by children'), cutOut('Then', 'after', 'Then the patient must rest quietly for seven consecutive weeks after'),
         cutOut('ammation', 'food twi', 'ammation in joints if taken with food twi'), cutOut('ammation', 'joints', 'nothing like it')];
     check('a part cut inside a word is kept from its whole words, and opens', cuts.join('|') === ['in joints when taken with food twice daily by adults.', 'Then the patient must rest quietly for seven consecutive days', 'in joints when taken with food', 'in joints'].join('|'), cuts.join(' | '));
+    const bones = addDoc('Cut', 'He committed to it.');
+    check('...and a part without one whole word keeps no place', citationsFor([{ n: 1, entry: 0, near: 'So.', sentence: 'So.', quote: '' }], [{ documentId: bones.id, from: 6, to: 12, content: 'mitted' }]).length === 0);
+    const foundIn = (then, now, from, quote) => {
+        const d = addDoc('Found', then), [c] = citationsFor([{ n: 1, entry: 0, near: 'So.', sentence: 'So.', quote }], [{ documentId: d.id, from, to: then.length, content: then.slice(from) }]);
+        setTo(d, now);
+        const p = openPassage(c);
+        return p.status === 'found' ? p.content.slice(p.start, p.end) : p.status;
+    };
+    const taken = 'He is committed to resting for seven days.', dose = 'Give  20 mg to prevent cell damage.';
+    check('...nor do words found in such a part start inside one', foundIn(taken, taken, 9, 'to resting for seven days') === 'to resting for seven days.', foundIn(taken, taken, 9, 'to resting for seven days'));
+    const daily = '该药于2024年上市，成人每日最大剂量为10 mg。请遵医嘱。', half = '使用API接口，每日更新一次数据。';
+    const spaceless = [foundIn(daily, daily, 4, '成人每日最大剂量为10 mg'), foundIn(half, half, 3, '每日更新一次数据')];
+    check('...and without spaces only the cut number or word is left out, not the line', spaceless.join('|') === '年上市，成人每日最大剂量为10 mg。|接口，每日更新一次数据。', spaceless.join('|'));
+    check('a decimal mark that gains a digit in front is a change', foundIn('Dose  .5 mg every single day.', 'Dose 1.5 mg every single day.', 6, '.5 mg every single day') === 'changed');
+    check('a sign or a digit put in front of a found number is a change, though the words stand where they stood', [' -', ' 1'].every(x => foundIn(dose, dose.replace('  ', x), 6, '20 mg to prevent cell damage') === 'changed')
+        && foundIn(dose, dose, 6, '20 mg to prevent cell damage') === '20 mg to prevent cell damage.');
+    const rests = ['XRest. Rest. Rest.', 'XRest. Rest.\nRest.'].map(now => openPassage({ doc: addDoc('Rests', now).uuid, from: 6, to: 17, begins: 'Rest. Rest.' }));
+    check('a copy that begins inside one that will not do is found', rests.every(p => p.status === 'part' && p.start === 7), JSON.stringify(rests.map(p => [p.status, p.start])));
     check('...but not a space that is lost or a hyphen that is a minus', again('Give 10 5 ml doses.', 'Give 105 ml doses.') === 'changed' && again('It is 5 below.', 'It is -5 below.') === 'changed');
     const slow = [['a '.repeat(999) + 'b', 'a '.repeat(250_000)], ['中'.repeat(1999) + '文', '中'.repeat(500_000)]].map(([b, text]) => openPassage({ doc: addDoc('Long', text).uuid, begins: b }).status);
     check('...and words that nearly stand in a long text are not found there', slow.join() === 'changed,changed', slow.join());

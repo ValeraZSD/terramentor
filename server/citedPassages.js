@@ -148,7 +148,7 @@ function splits(before, after, beyondBefore, beyondAfter) {
  * "-20", nor the "unit" of "united"?
  */
 export function standsAlone(text, start, end) {
-    if (splits(text[start - 1], text[start], text[start - 2])) return false;
+    if (splits(text[start - 1], text[start], text[start - 2], text[start + 1])) return false;
     if (/\d/.test(text[start] ?? '') && BOUND_BEFORE.test(text.slice(Math.max(0, start - 40), start))) return false;
     return !splits(text[end - 1], text[end], null, text[end + 1]);
 }
