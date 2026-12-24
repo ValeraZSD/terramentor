@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, X, Check } from 'lucide-react';
+import { Download, X, Check, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useStore, themeKeyOf } from '../../store';
 import { useTapGuard } from '../../hooks/useTapGuard';
@@ -17,7 +17,7 @@ import ScrollShade from '../ui/ScrollShade';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
-import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, type SummaryAction } from './GlobeScreen';
+import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, useGlobe, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
     chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote, withYears,
@@ -32,8 +32,9 @@ const RIGHT_AFTER_MS = 10_000;
  * The screen a course only ever shows once.
  *
  * A finished course is a walk over its own globe (`GlobeScreen`). The card below
- * is what there is without one: no graphics card, a course still under way that
- * was opened from its menu, or a globe that did not come in time.
+ * stands while a slow globe is on its way, so that nobody waits for the words or
+ * the buttons, and stays where there is none: no graphics card, a course still
+ * under way that was opened from its menu, or a globe that did not come in time.
  *
  * Everything else in this app is built to be come back to. This is not: it
  * appears the moment the last unit of work is done, and after it is dismissed
@@ -74,12 +75,14 @@ export default function CompletionSummary() {
     // thing to decide, and a keyboard reader should not have to walk the
     // statistics to reach it.
     const dialogRef = useRef<HTMLDivElement>(null);
-    const [plainFor, setPlainFor] = useState<typeof data>(null);
-    const globe = !!data?.complete && plainFor !== data && canPaint();
     const brief = useMemo(() => !!data && (data.again || performance.now() - closedAt < RIGHT_AFTER_MS), [data]);
     useEffect(() => {
         if (data) return () => { closedAt = performance.now(); };
     }, [data]);
+    const able = !!data?.complete && canPaint();
+    const { stage, loaded, toPlain } = useGlobe(able ? data : null, brief && !kept, saving || filing);
+    const globe = able && (stage === 'opening' || stage === 'globe');
+    const waiting = able && stage === 'waiting';
     useDialogFocus(!!data && !globe, dialogRef, { initialFocus: primaryRef, onEscape: () => closeCompletion() });
 
     const text: SummaryText = useMemo(() => ({
@@ -197,17 +200,17 @@ export default function CompletionSummary() {
             <GlobeScreen
                 key={project.id}
                 data={data}
+                loaded={loaded}
                 text={text}
                 themeKey={themeKey}
                 style={accentStyle}
-                brief={brief && !kept}
                 kept={kept}
                 actions={actions}
                 note={note}
                 saving={saving}
                 onSave={savePicture}
                 onClose={() => closeCompletion()}
-                onPlain={() => setPlainFor(data)}
+                onPlain={toPlain}
             />
         );
     }
@@ -322,6 +325,12 @@ export default function CompletionSummary() {
                 </ScrollShade>
 
                 <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
+                    {/* The line keeps its place when it has nothing more to say: no button moves under a finger. */}
+                    {able && (
+                        <p role="status" className="flex min-h-5 items-center justify-center gap-1.5 pb-1.5 text-xs text-secondary">
+                            {waiting && <><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />{t("Drawing your atlas…")}</>}
+                        </p>
+                    )}
                     {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
                     {/* The same size and width: a smaller one tucked under a
                         big one reads as an afterthought. */}
@@ -334,6 +343,7 @@ export default function CompletionSummary() {
                     </div>
                 </div>
             </div>
+            {stage === 'leaving' && <div className="animate-fade-in absolute inset-0 z-20 bg-canvas" aria-hidden="true" />}
         </div>
     ), document.body);
 }

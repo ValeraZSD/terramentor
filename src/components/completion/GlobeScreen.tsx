@@ -19,26 +19,85 @@ export const NOTE_ID = 'completion-note';
 /** Side by side in a wrapping row when both labels fit on one line, one under the other when they do not. */
 export const SIDE_BY_SIDE = 'min-w-max flex-[1_1_48%]';
 
-/** A globe that is not up by then is not waited for: the plain summary comes instead. */
-export const GLOBE_DEADLINE_MS = 12_000;
-/** From here on the wait says what it is for. */
-const WAIT_SAID_MS = 2000;
+/** A globe that is not up by then is not waited for: the plain summary stays. */
+const GLOBE_DEADLINE_MS = 12_000;
+/** A globe that takes longer than this is waited for on the summary, with its buttons at hand. */
+const CARD_AFTER_MS = 1200;
+/** Once the summary is up it can be read for at least this long. */
+const CARD_LEAST_MS = 3000;
+/** The summary's way out, as long as `animate-fade-in`. */
+const LEAVING_MS = 200;
+
+interface Loaded { Globe: Globe['default']; globe: GlobeData }
+
+/** `opening`: the globe's own first moment. `waiting`: the summary, until the globe is there. */
+export type EndingStage = 'opening' | 'waiting' | 'leaving' | 'globe' | 'plain';
+
+/**
+ * Fetches the globe of a finished course and says what stands on the screen
+ * meanwhile. The map can take the server seconds, and nobody is held for it: the
+ * summary comes first, and the globe takes over from it. `busy` keeps the
+ * summary while one of its buttons is at work.
+ */
+export function useGlobe(data: ProjectCompletion | null, brief: boolean, busy: boolean) {
+    const id = data?.project.id ?? null;
+    const [at, setAt] = useState<{ of: number | null; stage: EndingStage; loaded: Loaded | null }>({ of: null, stage: 'opening', loaded: null });
+    const course = useRef(data);
+    course.current = data;
+
+    useEffect(() => {
+        if (id == null) return;
+        const gone = new AbortController();
+        const plain = () => { if (!gone.signal.aborted) { gone.abort(); setAt(was => ({ ...was, stage: 'plain' })); } };
+        setAt({ of: id, stage: 'opening', loaded: null });
+        const card = setTimeout(() => setAt(was => (was.stage === 'opening' ? { ...was, stage: 'waiting' } : was)), CARD_AFTER_MS);
+        const late = setTimeout(plain, GLOBE_DEADLINE_MS);
+        import('./globe/FinishedGlobe')
+            .then(async module => ({ Globe: module.default, globe: await module.globeData(course.current!, brief, gone.signal) }))
+            .then(loaded => {
+                if (gone.signal.aborted) return;
+                clearTimeout(late);
+                setAt(was => ({ ...was, loaded, stage: was.stage === 'opening' ? 'globe' : was.stage }));
+            })
+            .catch(plain);
+        return () => {
+            clearTimeout(late);
+            clearTimeout(card);
+            gone.abort();
+            setAt({ of: null, stage: 'opening', loaded: null });
+        };
+    }, [id, brief]);
+
+    const mine = at.of === id;
+    const stage = mine ? at.stage : 'opening';
+    const there = mine && !!at.loaded;
+    const shownAt = useRef(0);
+    useEffect(() => { if (stage === 'waiting') shownAt.current = performance.now(); }, [stage]);
+    useEffect(() => {
+        if (!there || busy || (stage !== 'waiting' && stage !== 'leaving')) return;
+        const next = stage === 'waiting' ? 'leaving' : 'globe';
+        const wait = stage === 'waiting' ? Math.max(0, shownAt.current + CARD_LEAST_MS - performance.now()) : LEAVING_MS;
+        const timer = setTimeout(() => setAt(was => ({ ...was, stage: next })), wait);
+        return () => clearTimeout(timer);
+    }, [there, busy, stage]);
+
+    return { stage, loaded: mine ? at.loaded : null, toPlain: () => setAt(was => ({ ...was, stage: 'plain' })) };
+}
 
 /**
  * The finished course as a walk over its own globe. This part is small and is in
- * the first load; the globe itself is fetched when a course ends. Until it is
- * there a tick stands in the middle, and that tick's ring becomes the globe.
+ * the first load; the globe itself is fetched when a course ends (`useGlobe`).
+ * Until it is there a tick stands in the middle, and that tick's ring becomes the globe.
  *
  * Whatever goes wrong on the way, a missing chunk, a slow server, a graphics
  * card that gives up, `onPlain` puts the plain summary in its place.
  */
-export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions, note, saving, onSave, onClose, onPlain }: {
+export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions, note, saving, onSave, onClose, onPlain }: {
     data: ProjectCompletion;
+    loaded: Loaded | null;
     text: SummaryText;
     themeKey: string;
     style: CSSProperties;
-    /** A shorter film: it finished before, or right after another one. */
-    brief: boolean;
     /** Opened from the course's menu: the finished picture at once. */
     kept: boolean;
     /** The first is the primary one. */
@@ -52,39 +111,20 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
 }) {
     const { t } = text;
     const [still] = useState(motionReduced);
-    const [loaded, setLoaded] = useState<{ Globe: Globe['default']; globe: GlobeData } | null>(null);
     const [phase, setPhase] = useState<'opening' | 'film' | 'end'>('opening');
     const [showing, setShowing] = useState(0);
     const [skipped, setSkipped] = useState(false);
-    const [waiting, setWaiting] = useState(false);
 
     const dialogRef = useRef<HTMLDivElement>(null);
     const skipRef = useRef<HTMLButtonElement>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
     const titleRef = useRef<HTMLParagraphElement>(null);
-    const plain = useRef(onPlain);
-    plain.current = onPlain;
-    const course = useRef(data);
-    course.current = data;
 
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
         initialFocus: skipRef,
         onEscape: () => (phase === 'end' || (still && phase === 'film') || (kept && !showing) ? onClose() : skip()),
     });
-
-    const id = data.project.id;
-    useEffect(() => {
-        const gone = new AbortController();
-        const give = () => { if (!gone.signal.aborted) { gone.abort(); plain.current(); } };
-        const late = setTimeout(give, GLOBE_DEADLINE_MS);
-        const said = setTimeout(setWaiting, WAIT_SAID_MS, true);
-        import('./globe/FinishedGlobe')
-            .then(async module => ({ Globe: module.default, globe: await module.globeData(course.current, brief, gone.signal) }))
-            .then(it => { if (!gone.signal.aborted) { clearTimeout(late); setLoaded(it); } })
-            .catch(give);
-        return () => { clearTimeout(late); clearTimeout(said); gone.abort(); };
-    }, [id, brief]);
 
     // The Skip button goes away under the reader's focus; the summary's own action takes it.
     useEffect(() => {
@@ -100,8 +140,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
         dialogRef.current?.focus({ preventScroll: true });
     };
 
-    // A long wait can be left by everyone, a film only by who is shown one.
-    const skippable = (phase === 'opening' && waiting) || (phase !== 'end' && !still && (!kept || showing > 0));
+    const skippable = phase !== 'end' && !still && (!kept || showing > 0);
     return createPortal(
         <div
             ref={dialogRef}
@@ -123,9 +162,6 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                     <path d="M-8 0-2.7 5.2 8-6" />
                 </svg>
             )}
-            <p role="status" className="absolute inset-x-4 top-[calc(50%+2.5rem)] text-center text-sm text-secondary">
-                {phase === 'opening' && waiting && t('Drawing your atlas…')}
-            </p>
             {/* What was finished, from the first moment; the dialog's own name says it to a screen reader. */}
             <p
                 ref={titleRef}
