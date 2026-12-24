@@ -1495,10 +1495,8 @@ const MENU = '[role="menu"]';
 scenario('a course is downloaded from its card', async (c) => {
     const one = bigCourse(), two = bigCourse(), three = bigCourse(), done = bigCourse();
     db.prepare("UPDATE projects SET status = 'completed' WHERE id = ?").run(done.id);
-    // One topic of the first is done, and nothing of it is missing without the computer: both its topics have a lesson.
-    const known = insert('nodes', { project_id: one.id, title: 'Known already', status: 'completed' });
-    for (const node_id of [one.node, known]) insert('feed_items', { node_id, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
-    // The last one has a lesson for one of its two.
+    // One topic of the first is done.
+    insert('nodes', { project_id: one.id, title: 'Known already', status: 'completed' });
     const p = await realPhone(c, 'card', true);
     const { g } = p;
     const card = (d) => p.tab.run(onCard.read, d.name);
@@ -1894,7 +1892,6 @@ scenario('the downloads are listed in Settings', async (c) => {
     // Named against the order they are made in.
     const named = (name) => { const d = bigCourse(); db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, d.id); return { ...d, name }; };
     const z = named('Zoology for the list'), a = named('Algebra for the list');
-    insert('feed_items', { node_id: a.node, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
     const p = await realPhone(c, 'settings', true);
     const { g } = p;
     const page = () => p.tab.run(inSettings.page);
@@ -1979,7 +1976,6 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('nothing of it needs the computer: nothing more is said', !row(await page(), a).says.includes('connection'), row(await page(), a));
 
     // It arrives with Settings open and this page of it shut: nothing on the screen shows that.
-    insert('feed_items', { node_id: z.node, kind: 'lesson', seq: 10, status: 'ready', content: 'All of it', meta: '{}' });
     await p.tab.run(inSettings.press, z.name, 'Remove');
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
