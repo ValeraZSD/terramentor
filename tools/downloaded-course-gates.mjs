@@ -1128,7 +1128,7 @@ async function realPhone(c, name) {
     };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
-        await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000);
+        if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
         const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
         // Every row after it would be about a phone without the course.
         if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
@@ -1435,6 +1435,8 @@ async function withCheck(questions, cards = 2) {
 const dialogText = (p) => p.tab.run(() => (document.querySelector('[role="dialog"]')?.innerText ?? '(no dialog)').replace(/\s+/g, ' '));
 const saysThere = (p, words, ms = 15_000) => until(async () => (await dialogText(p)).includes(words), ms);
 /** The computer answers again, and the page asks it. */
+/** The app has noticed that the computer is gone. Its line says so in other words once the page knows of a course here. */
+const isGone = async (p) => { if (!await until(() => p.tab.run(() => !!document.querySelector('[data-connection-line]')), 20_000)) throw new Error('the app did not notice that the computer is gone'); };
 const isBack = async (p) => { p.g.rule = UP; await p.tab.run(() => { dispatchEvent(new Event('online')); }); };
 /** The check is on the screen: each question answered, the closed ones as `pick` says, the last `but` of them left; how many it answered. */
 async function answerAll(p, pick = () => RIGHT, but = 0) {
@@ -1620,7 +1622,7 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     p.g.log.length = 0;
     await p.g.back();
     p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
     c.check('started again with the computer on, the end of the topic says that a check is kept', await until(() => p.tab.run(onScreen.says, 'not submitted yet'), 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…and its button goes on with it', await p.press('Continue the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
@@ -1779,7 +1781,7 @@ scenario('a mastery check with questions this phone\'s copy has not', async (c) 
         await sleep(80);
     }
     p.g.close();
-    await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000);
+    await isGone(p);
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Saved on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
     await p.g.back();
@@ -1805,7 +1807,7 @@ for (const off of [false, true]) scenario(`a mastery check the computer took aft
     await studyTopic(p);
     await p.press('Take the mastery check');
     c.check('ten questions, five of them written since the download', await answerAll(p) === 10, await dialogText(p));
-    if (off) { p.g.close(); await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000); }
+    if (off) { p.g.close(); await isGone(p); }
     await p.press('Submit mastery check', DIALOG);
     if (off) {
         c.check('kept, and no result yet', await saysThere(p, 'You get the result once your computer has the check'), await dialogText(p));
@@ -1820,9 +1822,9 @@ for (const off of [false, true]) scenario(`a mastery check the computer took aft
     p.g.close();
     // Within the same page the engine goes on that left this check to the computer.
     if (off) {
-        await until(() => p.tab.run(onScreen.says, 'Can\'t reach'), 20_000);
-        await p.tab.run(() => { history.pushState(null, '', '/'); dispatchEvent(new PopStateEvent('popstate')); });
-        await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000);
+        await isGone(p);
+        await p.tab.run(() => { history.pushState(null, '', '/projects'); dispatchEvent(new PopStateEvent('popstate')); });
+        if (!await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000)) throw new Error('the lesson is still on the screen');
         await p.tab.run(() => { history.back(); });
         await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
     } else await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
