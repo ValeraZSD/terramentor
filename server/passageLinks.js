@@ -12,13 +12,11 @@
 
 import db from './database.js';
 import { lazyStatement } from './statements.js';
-import { findQuote, locateSupport, wholeSentence } from './citedPassages.js';
+import { findQuote, locateSupport } from './citedPassages.js';
 import { pageAt, pageSpans } from './sourceMap.js';
 
 /** Marked sentences kept for one answer or lesson part. */
 const CITATIONS_MAX = 60;
-/** A source's text around the passage it handed over, to finish a sentence its cut broke. */
-const AROUND = 400;
 /** A document longer than this opens as the part around its passage. */
 const WHOLE_TEXT_MAX = 300_000;
 const WINDOW_EACH_WAY = 100_000;
@@ -52,6 +50,15 @@ function saidIn(mark) {
     return said ? { said } : {};
 }
 
+/** `at` with the marks `text` opens and ends with, where they stand there too: `findQuote` reads letters alone. */
+function withEnds(content, { start, end }, text) {
+    const head = /^[^\p{L}\p{N}\p{M}]*/u.exec(text)[0], tail = /[^\p{L}\p{N}\p{M}]*$/u.exec(text)[0];
+    return {
+        start: head && content.slice(0, start).endsWith(head) ? start - head.length : start,
+        end: tail && content.startsWith(tail, end) ? end + tail.length : end,
+    };
+}
+
 /** Where a mark's number goes, and which source it is. */
 const placeOf = (mark) => ({ near: mark.near, ...(mark.nth ? { nth: mark.nth } : {}), entry: mark.entry });
 
@@ -71,12 +78,14 @@ function inDocument(mark, item) {
     const support = locateSupport(read, mark);
     if (!support) return { ...out, ...saidIn(mark), begins: content.slice(from, Math.min(to, from + BEGINS)) };
     const words = read.slice(support.start, support.end);
+    const at = from + support.start;
+    if (content.startsWith(words, at)) return { ...out, from: at, to: at + words.length, text: words };
     const found = findQuote(content.slice(from, to), words, null, { whole: true });
     // Kept as they were read, so opening them says the document has changed.
     if (!found) return { ...out, text: words };
-    const left = Math.max(0, from - AROUND);
-    const whole = wholeSentence(content.slice(left, to + AROUND), { start: from - left + found.start, end: from - left + found.end });
-    const start = left + whole.start, end = left + whole.end;
+    // The words as they were handed over and no more: what the document says
+    // around a passage cut inside a sentence, the model never read.
+    const { start, end } = withEnds(content, { start: from + found.start, end: from + found.end }, words);
     return { ...out, from: start, to: end, text: content.slice(start, end) };
 }
 
@@ -168,10 +177,7 @@ function standing(content, { from, text }) {
     const near = findQuote(content.slice(left, from + text.length + NEARBY), text, from - left, { whole: true });
     const at = near ? { start: left + near.start, end: left + near.end } : findQuote(content, text, from, { whole: true });
     if (!at) return null;
-    // `findQuote` reads letters alone, so a dose is never found inside a longer
-    // number; the full stop after them is the sentence's too.
-    const tail = /[^\p{L}\p{N}\p{M}]*$/u.exec(text)[0];
-    return tail && content.startsWith(tail, at.end) ? { start: at.start, end: at.end + tail.length } : at;
+    return withEnds(content, at, text);
 }
 
 /** Where `begins` stands closest to `from`, or -1. */
