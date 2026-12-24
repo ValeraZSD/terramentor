@@ -632,6 +632,7 @@ check('a bank of three unstamped questions is too small too (3/3 is not a pass)'
 const four = mkNode('Four plain questions', 6);
 const fourBank = mkBank(four, [mc('U1'), mc('U2'), mc('U3'), mc('U4')]);
 r = await submit(four, 4, 4, uuidsOf(fourBank).map((uuid, i) => ({ quizId: fourBank, index: i, uuid, correct: true })));
+check('...and the reply names the answers it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
 check('control: four proven answers, all right, pass', r.body?.passed === true && JSON.stringify(evidenceOf(four)) === '[{"score":4,"total":4}]', JSON.stringify(r.body));
 
 // ---- 1c. a veto between the draw and the submission -------------------------

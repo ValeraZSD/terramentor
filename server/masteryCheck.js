@@ -159,11 +159,12 @@ export function recordMasteryCheck({ nodeId, score, total, questions, asked, att
         catch (e) { console.error('[mastery-check] failed to look the topic up on the Atlas:', e.message); }
         // pass_threshold lets the UI show the configured bar. proven_score /
         // proven_total are the counts judged (a question the bank no longer
-        // holds is left out). `completed` is the topic's state after this
+        // holds is left out), `counted` their places in `asked`. `completed` is the topic's state after this
         // check.
         return {
             ...result, passed, raw_score_pct: Math.round((proven.score / proven.total) * 100), pass_threshold: checkPass,
             proven_score: proven.score, proven_total: proven.total,
+            ...(proven.counted ? { counted: proven.counted } : {}),
             completed, filled_on_atlas: filled,
         };
     }, `node:${Number(nodeId)}`);

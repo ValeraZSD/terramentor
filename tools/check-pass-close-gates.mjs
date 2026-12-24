@@ -395,6 +395,23 @@ const asked = (host) => [...host.textContent.matchAll(/Question (\d)\?/g)].map(m
     check('...counted as the server judged the check', /1 more/.test(m.host.textContent), m.host.textContent.slice(0, 300));
     m.done();
 }
+{
+    // The same check on a server that names the ones it counted: the ring and the score hold those alone.
+    const getContext = window.HTMLCanvasElement.prototype.getContext;
+    const pieces = async (opts) => {
+        let corners = 0;
+        window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, { get: (_, k) => (k === 'clearRect' ? () => { corners = 0; } : k === 'arcTo' ? () => { corners++; } : k === 'createLinearGradient' ? () => ({ addColorStop() { } }) : () => { }), set: () => true });
+        const m = await sitCheck({ passed: false, ...opts });
+        const text = m.host.textContent;
+        m.done();
+        return { corners, text };
+    };
+    const [seven, eight] = [await pieces({ size: 7, answer: ['4', '4', '4', '4', '4', '3', '3'] }), await pieces({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '3', '3'] })];
+    const judged = await pieces({ size: 8, answer: ['4', '4', '4', '4', '4', '3', '3', '3'], reply: { proven_score: 5, proven_total: 7, counted: [0, 1, 2, 3, 4, 5, 7] } });
+    window.HTMLCanvasElement.prototype.getContext = getContext;
+    check('...the ring has a piece only for a question the server counted', seven.corners > 0 && seven.corners !== eight.corners && judged.corners === seven.corners, `${judged.corners}, 7: ${seven.corners}, 8: ${eight.corners}`);
+    check('...and the score under it is out of the same questions', /You scored 5\/7/.test(judged.text) && /1 more/.test(judged.text), judged.text.slice(0, 300));
+}
 // Two buttons under a result that did not pass, and no way out lost: one way
 // past the topic where there is one, else back to study; the X always leaves.
 for (const [name, opts, want, pressed] of [
@@ -557,6 +574,12 @@ console.log('--- the Atlas line opens the map on the topic ---');
         await p.go('/atlas?topic=56');
         await lost('gone');
         check('the fresh map could not be read: the drawn one stays, plain, and the address is free for the next press', p.at() === '/atlas' && p.w.__flights.join() === '3' && /Region 3/.test(p.text()), `${p.at()} ${p.w.__flights}`);
+        // The kept map has the topic, in a region the fresh one has grown: the link is spent by then.
+        const grown = p.hold();
+        await p.again(['/atlas?topic=10'], MAP);
+        const early = `${p.w.__flights} ${p.map()}`;
+        await grown({ ...MAP, regions: [region(0, [1, 2]), { ...region(1, [3, 10, 4, 5]), id: 4, signature: 's1+5' }, region(3, [88])] });
+        check('a region that gained a topic keeps the linked one selected', early === '1 1' && p.map() === '4' && p.w.__flights.join() === '1', `${early} -> ${p.map()} ${p.w.__flights}`);
         p.close();
     }
     {
@@ -586,22 +609,25 @@ console.log('--- the ring ---');
     // A length that is not a number draws nothing, and the canvas says nothing about it.
     // Points and paint are counted apart from the rest: clearing the canvas passes numbers too.
     const seen = [];
-    let points = 0, painted = 0;
+    let points = 0, painted = 0, ctxArc = () => { };
     const ctx = new Proxy({}, { get: (_, k) => (...a) => {
         seen.push(...a);
         if (k === 'lineTo' || k === 'arc') points++;
+        if (k === 'arc') ctxArc(a[3], a[4], a[5]);
         if ((k === 'fill' || k === 'stroke') && points) painted++;
         return k === 'createLinearGradient' ? { addColorStop() { } } : undefined;
     }, set: () => true });
-    const bad = [];
-    for (let n = 1; n <= 20; n++) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
-        const scene = ring.createRing(ctx, { width: 366, centre: 183, phone: true, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
+    const bad = [], wrapped = [];
+    ctxArc = (from, to, back) => { if (back && to > from + 1e-9) wrapped.push(`${from.toFixed(3)} to ${to.toFixed(3)}`); };
+    for (let n = 1; n <= 30; n++) for (const phone of [true, false]) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
+        const scene = ring.createRing(ctx, { width: 366, centre: 183, phone, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
         for (let t = 0; t <= ring.RING_END; t += 1 / 30) {
             seen.length = points = painted = 0; scene.draw(t);
             if (!painted || seen.some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
         }
     }
-    check('every size of check from 1 to 20 draws real numbers at every moment', !bad.length, bad.join(' '));
+    check('every size of check from 1 to 30 draws real numbers at every moment', !bad.length, bad.join(' '));
+    check('...and no piece so narrow that its inner edge runs the long way round', !wrapped.length, `${wrapped.length}: ${wrapped.slice(0, 3).join(', ')}`);
 }
 {
     // Mounted, with the frames handed out by hand: how often it draws at once,

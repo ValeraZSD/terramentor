@@ -39,7 +39,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; /** The server left its question out: its bank no longer holds it. */ uncounted?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -620,10 +620,16 @@ export default function MasteryGateModal({
             }
 
             const passed = !!result.passed;
+            // The score and the ring hold the questions the server counted.
+            // Without the list (an answer recorded before it was sent), all sent.
+            const places = questions.flatMap((q, i) => (!left(i) && askedEntry(q, false).quizId != null ? [i] : []));
+            const counted = Array.isArray(result.counted) && result.counted.length === Number(result.proven_total)
+                ? new Set<number>(result.counted.map((k: number) => places[k])) : null;
+            if (counted) setAnswerResults(Object.fromEntries(Object.entries(results).map(([i, r]) => [i, left(Number(i)) || counted.has(Number(i)) ? r : { ...r, uncounted: true }])));
 
             setResult({
-                score: correct,
-                total,
+                score: counted ? Number(result.proven_score) || 0 : correct,
+                total: counted ? counted.size : total,
                 judged: Number(result.proven_total) > 0
                     ? { score: Number(result.proven_score) || 0, total: Number(result.proven_total) }
                     : { score: correct, total },
@@ -690,9 +696,12 @@ export default function MasteryGateModal({
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
+    const graded = questions.flatMap((_, i) => {
+        const r = answerResults[i];
+        return r && !r.unmarked && !r.helped && !r.uncounted && !isReported(i) ? [i] : [];
+    });
     const shownResult = (() => {
         if (!result) return null;
-        const graded = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [i] : []));
         if (graded.length === result.total) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
@@ -703,7 +712,7 @@ export default function MasteryGateModal({
         };
     })();
     // The ring's pieces: every question the score counts, in the order asked.
-    const ringResults = questions.flatMap((_, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i) ? [answerResults[i].correct] : []));
+    const ringResults = graded.map(i => answerResults[i].correct);
     // Counted as the server judged it (it leaves out a question its bank no longer
     // holds), until a report made here changes the check.
     const moreToPass = (r: NonNullable<typeof shownResult>) => {
