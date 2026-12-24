@@ -13,6 +13,8 @@ const STEP = 0.01;
 const REACH_PX = 14;
 interface View { s: number; x: number; y: number }
 const FITTED: View = { s: 1, x: 0, y: 0 };
+/** By its place on the picture, not in the list: a screen reader speaks when the id it is on changes. */
+const labelId = (l: FoundLabel) => `label-found-${l.at.map(v => Math.round(v * 10_000)).join('-')}`;
 type Corner = 0 | 1 | 2 | 3;
 
 /** What the pointer that is down is doing. */
@@ -240,6 +242,8 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
     const [among, setAmong] = useState(false);
     const onLabelNow = Math.min(on, labels.length - 1);
     const labelKeys = (e: KeyboardEvent) => {
+        // Ctrl+Enter saves the dialog: a label covered by the same press would be lost with it.
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
         const to = { ArrowRight: onLabelNow + 1, ArrowDown: onLabelNow + 1, ArrowLeft: onLabelNow - 1, ArrowUp: onLabelNow - 1, Home: 0, End: labels.length - 1 }[e.key];
         if (to != null) { e.preventDefault(); setAmong(true); setOn(Math.min(labels.length - 1, Math.max(0, to))); }
         else if (e.key === 'Enter' || e.key === ' ') {
@@ -298,7 +302,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
                                 data-labels-found
                                 aria-label={t("Labels found on the picture")}
                                 aria-describedby="label-keys"
-                                aria-activedescendant={`label-found-${onLabelNow}`}
+                                aria-activedescendant={labelId(labels[onLabelNow])}
                                 onFocus={() => { if (!press.current) { setAmong(true); onChoose(null); } }}
                                 onBlur={() => setAmong(false)}
                                 onKeyDown={labelKeys}
@@ -306,7 +310,7 @@ export default function CoverStage({ src, w, h, shapes, labels, looking, chosen,
                                 className="pointer-events-none absolute inset-0 outline-none"
                             >
                                 {labels.map(({ name, at: [x0, y0, x1, y1] }, i) => (
-                                    <span key={i} id={`label-found-${i}`} role="option" aria-selected={i === onLabelNow} aria-label={name || t("Label {{number}}", { number: i + 1 })} data-label-found
+                                    <span key={i} id={labelId(labels[i])} role="option" aria-selected={i === onLabelNow} aria-label={name || t("Label {{number}}", { number: i + 1 })} data-label-found
                                         className={cx('pointer-events-auto absolute cursor-pointer rounded-sm can-hover:hover:bg-accent/25', among && i === onLabelNow && 'bg-accent/25')}
                                         style={{ left: pct(x0), top: pct(y0), width: pct(x1 - x0), height: pct(y1 - y0), outline: `calc(${among && i === onLabelNow ? '3px' : '1.5px'} / ${view.s}) ${among && i === onLabelNow ? 'solid' : 'dashed'} rgb(var(--accent-rgb))`, outlineOffset: `calc(2px / ${view.s})` }} />
                                 ))}

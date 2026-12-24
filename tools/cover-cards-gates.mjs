@@ -536,6 +536,8 @@ section('the page: moving, stretching, listing');
         const joinLeft = (shapes, labels) => page.takeIn(page.leaveTwins(shapes, labels, overLeft, null, 9), overLeft, null, none)?.shapes.map(s => [s.n, s.name]);
         same('a box over one of two that say the same leaves the other its name and its own card', joinLeft(halves, words), [[1, 'Left Ventricle'], [3, 'Right'], [9, 'Ventricle']]);
         same('…and a part of several covers with nothing printed under them stays one part', joinLeft(halves, []), [[1, 'Left Ventricle'], [3, 'Right'], [1, 'Left Ventricle']]);
+        const joinedLeft = page.takeIn(page.withLabelsUnder([], words, overLeft, [], 1).shapes, overLeft, null, none).shapes;
+        same('…and the other, covered after the join, is a part of its own', [joinedLeft.map(s => s.name), page.coversOn([words[2], words[3]], words, joinedLeft, 9).map(s => [s.n, s.name])], [['Left Ventricle'], [[9, 'Right'], [10, 'Ventricle']]]);
         same('a box over both of them keeps them one part', page.leaveTwins(halves, words, [0, 0, 1, 1], null, 9).map(s => s.n), halves.map(s => s.n));
         same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.25, 0.12, [0.02, 0.02])], ['Aorta', 'Vein', null]);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
@@ -574,7 +576,9 @@ section('the page: moving, stretching, listing');
         const shifted = two.map(s => ({ ...s, at: s.n === 1 ? [0.1, 0.4, 0.3, 0.44] : s.at, ...(s.n === 1 ? { name: 'Vena cava' } : {}) }));
         same('Undo of a moved cover keeps the name typed since', names(page.stepBack([{ shapes: two }], shifted).shapes), ['Vena cava', 'Aorta', 'Superior']);
         const first = [two[0]];
-        same('Undo passes a step that changed nothing', [page.stepBack([{ shapes: first }, { shapes: two }], two), page.stepBack([{ shapes: two }], two)], [{ past: [], shapes: first }, { past: [], shapes: null }]);
+        same('Undo passes a step that changed nothing', [page.stepBack([{ shapes: first }, { shapes: two }], two), page.stepBack([{ shapes: two }], two)].map(s => [s.past, s.shapes]), [[[], first], [[], null]]);
+        const doubted = (now, unsure, joined) => [...page.stepBack([{ shapes: two, unsure: new Set([1, 2]), joined }], now, new Set(unsure)).unsure];
+        same('Undo brings a doubt about a name back with its part, not one that was looked at since', [doubted(over.shapes, [2], 1), doubted(over.shapes, [], 1), doubted(two.slice(1).map(s => ({ ...s, at: [0, 0, 0.1, 0.1] })), [2])], [[1, 2], [1], [1, 2]]);
     }
 }
 
@@ -824,9 +828,14 @@ section('the editor and the keyboard');
     await act(async () => { found([{ at: [0.1, 0.5, 0.2, 0.55], name: 'Left ventricle', sure: true }, { at: [0.5, 0.5, 0.6, 0.55], name: 'Right ventricle', sure: true }]); });
     const outlines = () => doc.querySelector('[role="listbox"]');
     same('saved cards say that labels are looked for, until they are outlined', [wasLooking, looking(), outlines()?.children.length], [true, false, 2]);
+    const activeId = () => outlines()?.getAttribute('aria-activedescendant');
+    await press(outlines(), { key: 'Home' });
+    await press(outlines(), { key: 'Enter', ctrlKey: true });
+    same('Ctrl+Enter on the outlines is the dialog\'s: it covers none', outlines()?.children.length, 2);
     await press(outlines(), { key: 'ArrowRight' });
-    const named = doc.getElementById(outlines().getAttribute('aria-activedescendant'))?.getAttribute('aria-label');
+    const onRight = activeId(), named = doc.getElementById(onRight)?.getAttribute('aria-label');
     await press(outlines(), { key: 'Enter' });
+    ok('…and the label the arrows are on then has an id of its own, so a screen reader says it', activeId() && activeId() !== onRight && doc.getElementById(activeId())?.getAttribute('aria-label') === 'Left ventricle', [onRight, activeId()]);
     same('the arrow keys go along the outlines and Enter covers the one they are on', [named, doc.querySelector('[data-cover-part="3"] textarea')?.value, outlines()?.children.length, doc.activeElement === outlines()], ['Right ventricle', 'Right ventricle', 1, true]);
     await press(outlines(), { key: 'Enter', repeat: true });
     const stillOne = outlines()?.children.length;

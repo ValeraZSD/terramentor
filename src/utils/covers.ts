@@ -86,8 +86,9 @@ const spoken = (l: FoundLabel) => {
     const said = l.sure ? l.name.normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/g, ' ').trim() : '';
     return /(\p{L}\P{L}*){3}|[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}]{2}/u.test(said) ? said : null;
 };
+const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5);
 /** The sure names of the found labels under a cover. */
-const spokenUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5).flatMap(l => spoken(l) ?? []);
+const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
 
 /** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */
 export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabel[] {
@@ -97,13 +98,14 @@ export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabe
 
 /**
  * Covers for `chosen` out of the found `labels`, one number for each name: two
- * that say the same are one part, and so is one whose twin already has a cover.
+ * that say the same are one part, and so is one whose twin already has a cover
+ * of its own: under "Left ventricle" in one cover, "ventricle" is only a piece.
  * A part whose cover was taken off before (`before`, as in `nameThere`) has its
  * own name again. Numbers start at `n`.
  */
 export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
     const partOf = new Map<string, { n: number; name: string }>();
-    for (const s of shapes) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    for (const s of shapes) if (labelsUnder(labels, s).length === 1) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
     return chosen.map((l): Cover => {
         const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
         if (said) partOf.set(said, part);
@@ -241,24 +243,29 @@ export function takeIn(shapes: Cover[], at: Box, place: number | null, saved: Re
     return { shapes: out, place: out.indexOf(joined) };
 }
 
-/** The drawing before a change. `joined`: the number the change gave to a part made of several. */
-export interface CoverStep { shapes: Cover[]; joined?: number }
+/** The drawing before a change, and the parts whose name was in doubt then. `joined`: the number the change gave to a part made of several. */
+export interface CoverStep { shapes: Cover[]; unsure?: ReadonlySet<number>; joined?: number }
 
 /**
  * Undo: the last step that differs from the drawing now, and the steps before it.
  * It takes back covers, not typing: a part keeps the name it has now, except a
  * joined one, whose name was made by the join. A drag given up halfway (a second
  * finger, a corner that became a new box) left a step that changes nothing.
+ * A name is in doubt again as it was then, unless its part has been checked since.
  */
-export function stepBack(past: CoverStep[], now: Cover[]): { past: CoverStep[]; shapes: Cover[] | null } {
+export function stepBack(past: CoverStep[], now: Cover[], unsure: ReadonlySet<number> = new Set()): { past: CoverStep[]; shapes: Cover[] | null; unsure: Set<number> } {
     const drawn = (all: Cover[]) => JSON.stringify(all.map(s => ({ ...s, name: undefined })));
     let at = past.length - 1;
     while (at >= 0 && drawn(past[at].shapes) === drawn(now)) at--;
-    if (at < 0) return { past: [], shapes: null };
-    const { shapes, joined } = past[at];
+    if (at < 0) return { past: [], shapes: null, unsure: new Set(unsure) };
+    const { shapes, joined, unsure: then } = past[at];
     // By part, not by cover: two covers can be one part, and only one of them may carry its name.
     const names = new Map(coverParts(now).filter(p => p.n !== joined).map(p => [p.n, p.name]));
-    return { past: past.slice(0, at), shapes: shapes.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s)) };
+    return {
+        past: past.slice(0, at),
+        shapes: shapes.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s)),
+        unsure: new Set([...then ?? []].filter(n => !names.has(n) || unsure.has(n))),
+    };
 }
 
 /** Each part's place in the list, from 1: what the learner sees as its number. */

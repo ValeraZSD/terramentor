@@ -213,15 +213,18 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
 
     /** The numbers that have a card, with its reviews. */
     const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
-    const remember = () => setPast(p => [...p.slice(-99), { shapes }]);
+    const remember = () => setPast(p => [...p.slice(-99), { shapes, unsure }]);
     const remembered = (joined: number) => setPast(p => p.map((step, i) => (i === p.length - 1 ? { ...step, joined } : step)));
     /** The drawings before this one, the latest first: a part covered again takes its name from them. */
     const earlier = () => [...past.map(step => step.shapes).reverse(), set?.shapes ?? []];
     const undo = () => {
-        const back = stepBack(past, shapes);
+        const back = stepBack(past, shapes, unsure), drawn = back.shapes;
         setPast(back.past);
-        if (!back.shapes) return;
-        setShapes(back.shapes);
+        if (!drawn) return;
+        setShapes(drawn);
+        setUnsure(back.unsure);
+        // A cover that is back was not taken away: its label is offered again if the cover goes another way.
+        setDeclined(was => new Set([...was].filter(l => labelsLeft([l], drawn).length)));
         setChosen(null);
     };
     const bare = useMemo(() => labelsLeft(labels ?? [], shapes), [labels, shapes]);
