@@ -626,6 +626,29 @@ console.log('--- a check begun, and not handed in when the computer went ---');
         q.close();
     }
     {
+        // Closed, the end of its topic says that it is there: the button alone reads like a new one.
+        const disk = memoryDisk();
+        const { p, c } = await leave(disk);
+        const gate = (isOpen) => p.g.act(async () => { p.g.useStore.setState(s => ({ masteryGate: { ...s.masteryGate, isOpen, nodeId: 3 } })); });
+        await gate(true);
+        const ends = (card) => p.mount(p.h(p.g.M.CheckpointCard, { card, done: false, onDone() { } }));
+        const mine = ends(ENDCARD), other = ends({ ...ENDCARD, key: 'checkpoint-4', nodeId: 4 });
+        await p.click(p.buttons(c.body, 'Next')[0]);
+        c.m.done();
+        await gate(false);
+        await p.wait();
+        check('the check closed: the end of its topic says from when the answers are, and that of another topic does not', FROM_BEFORE.test(mine.host.textContent) && !FROM_BEFORE.test(other.host.textContent), JSON.stringify([mine, other].map(m => m.host.textContent)));
+        await p.comeBack(100);
+        await gate(true);
+        const again = await reopen(p);
+        await p.click(p.buttons(again.body, '4')[0]);
+        await again.submit();
+        await gate(false);
+        await p.wait();
+        check('...and no longer once it is handed in', p.sent(CHECK).length === 1 && !FROM_BEFORE.test(mine.host.textContent), mine.host.textContent);
+        p.close();
+    }
+    {
         const disk = memoryDisk();
         disk.broken = true;
         const { p, c, atOnce } = await leave(disk);

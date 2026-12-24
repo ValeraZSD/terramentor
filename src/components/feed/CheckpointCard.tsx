@@ -13,6 +13,7 @@ import { useServerDown } from '../../hooks/useServerDown';
 import { keptHere } from '../../offline/courses';
 import { fromDevice } from '../../offline/fromDevice';
 import { sendWaiting } from '../../offline/answerSender';
+import { begunCheck, begunDay } from '../../offline/begunChecks';
 import { computerSaid, isClosed, passedOnItsWay, withTheComputersWord } from '../../offline/topicEnds';
 import { useReloadOnReturn } from '../LoadFailed';
 import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
@@ -100,6 +101,14 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         if (gateOnHere) gateWasOnHere.current = true;
         else if (gateWasOnHere.current) { gateWasOnHere.current = false; askAgain(); }
     }, [gateOnHere]);
+    // A check begun here and not handed in: "Take the mastery check" goes on with it.
+    const [begunAt, setBegunAt] = useState<number | null>(null);
+    useEffect(() => {
+        if (gateOnHere) return;
+        let stale = false;
+        begunCheck(composed.nodeId, composed.projectId).then((left) => { if (!stale) setBegunAt(left?.at ?? null); }, () => { /* it is there when the check is opened */ });
+        return () => { stale = true; };
+    }, [gateOnHere, composed.nodeId, composed.projectId]);
     // Asking again while the evidence dialog is open could take its button away
     // (a report in it can void the last answer), and the dialog's Undo with it.
     const evidenceOpen = useRef(false);
@@ -332,6 +341,9 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                     {waits && state !== 'unproven' ? t("You can finish this topic once your computer can be reached.") : t(end.line)}
                 </span>
             </p>
+            {begunAt !== null && end.main === 'check' && (
+                <p className="text-caption text-normal">{t("Your answers from {{date}}, not submitted yet", { date: begunDay(begunAt) })}</p>
+            )}
 
             {buttons.length > 0 && (
                 <div className={`flex gap-2 ${stack ? 'flex-col' : 'flex-wrap items-center justify-end'}`}>{buttons}</div>

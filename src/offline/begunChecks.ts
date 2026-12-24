@@ -11,6 +11,7 @@
 // again after the next sign-in.
 import type { DrawnQuestion } from '../types';
 import type { AnswerTiming } from '../utils/answerClock';
+import { dayLabel } from '../utils/locale';
 import { allAnswers, answersKnown, hasFirstCopy, isStored } from './answerStore';
 import { diskOf } from './disk';
 import { topicName } from './topicNames';
@@ -82,6 +83,9 @@ export const keepBegun = (check: BegunCheck): Promise<boolean> => want(check.id,
 export const dropBegun = (id: string): void => { known.add(id); gone.add(id); void want(id, null); };
 /** It waits to be sent. It goes once that answer is on the disk: with localStorage alone a killed browser has lost it. */
 export const begunWaits = (id: string): void => { if (isStored(id) && !hasFirstCopy(id)) dropBegun(id); };
+
+/** The day it was last answered, for a line that never ends inside it. */
+export const begunDay = (at: number): string => dayLabel(new Date(at).toISOString()).replace(/ /g, '\u00a0');
 
 /** The check of this topic that was begun last and not handed in. Rejects when the disk does not say. */
 export async function begunCheck(node: number, projectId: number): Promise<BegunCheck | null> {

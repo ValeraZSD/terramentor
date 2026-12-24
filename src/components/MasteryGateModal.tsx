@@ -24,7 +24,7 @@ import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './ConnectionLine';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
-import { begunCheck, begunWaits, dropBegun, keepBegun, type BegunCheck } from '../offline/begunChecks';
+import { begunCheck, begunDay, begunWaits, dropBegun, keepBegun, type BegunCheck } from '../offline/begunChecks';
 import { giveCheck, useCheckRefused, useCheckSaid, useCheckWaits, type CheckGiven, type CheckOutcome } from '../offline/checks';
 import { keptHere } from '../offline/courses';
 import { fromDevice } from '../offline/fromDevice';
@@ -33,7 +33,6 @@ import { holdReload } from '../utils/freshness';
 import { questionRef } from '../utils/itemReports';
 import { useItemReports } from '../utils/itemReportStore';
 import { explainRegion } from '../utils/lessonSelection';
-import { dayLabel } from '../utils/locale';
 import { questionTopic } from '../utils/questionTopic';
 import { useExplainHelp } from '../hooks/useExplainHelp';
 import { useAnswerClocks } from '../hooks/useAnswerClock';
@@ -903,9 +902,9 @@ export default function MasteryGateModal({
                 tabIndex={-1}
                 className={`${DIALOG_SHELL} bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl border border-slate-200 dark:border-slate-700 outline-none ${questionPhase ? 'modal-frame-stable' : ''}`}
             >
-                <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
+                <div className="flex [container-type:inline-size] items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
                     <div className="flex items-center gap-3">
-                        <div className="p-2 rounded-lg bg-accent/10">
+                        <div className="[@container_(max-width:18rem)]:hidden p-2 rounded-lg bg-accent/10">
                             <ShieldCheck className="w-5 h-5 text-accent-fg" />
                         </div>
                         <div>
@@ -922,7 +921,7 @@ export default function MasteryGateModal({
                             )}
                             {questionPhase && begun && !locked && (
                                 <p className="text-xs text-balance text-slate-500 dark:text-slate-400">
-                                    {t("Your answers from {{date}}, not submitted yet", { date: dayLabel(new Date(begun.at).toISOString()).replace(/ /g, '\u00a0') })}
+                                    {t("Your answers from {{date}}, not submitted yet", { date: begunDay(begun.at) })}
                                 </p>
                             )}
                         </div>
@@ -964,7 +963,10 @@ export default function MasteryGateModal({
                     and the input and the report flag cannot change them. Lower
                     than DIALOG_BODY before the frame scrolls instead: a phone
                     on its side leaves it less room than that. */}
-                <div inert={submitting} className="flex-1 min-h-16 overflow-auto px-6 py-4">
+                {/* A question keeps room to be read and answered in: where the
+                    rest leaves too little of it (large text, a phone on its
+                    side), the whole dialog scrolls. */}
+                <div inert={submitting} className={`flex-1 ${questionPhase ? 'min-h-[min(14rem,40dvh)]' : 'min-h-16'} overflow-auto px-6 py-4`}>
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
                             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
