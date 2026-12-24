@@ -13,9 +13,11 @@ const FLAGS = ['--headless=new', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--lang=en-US', '--edge-skip-compat-layer-relaunch',
     '--remote-debugging-port=0'];
+/** What Chromium ends with when another one has the profile. */
+const PROFILE_IN_USE = 21;
 
 /** Start `exe` on `profile`, a folder of the caller's. `timeZone`: the zone every tab is in, instead of this computer's. */
-export async function startTabs(exe, profile, { timeZone = null } = {}) {
+export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = {}) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
     // A Linux CI runner refuses Chromium's own process sandbox.
@@ -24,16 +26,21 @@ export async function startTabs(exe, profile, { timeZone = null } = {}) {
     const { __COMPAT_LAYER: _, ...env } = process.env;
     const proc = spawn(exe, [...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
     const exited = new Promise((r) => proc.once('exit', r));
-    let gone = null;
+    let gone = null, inUse = false;
     proc.once('error', (err) => { gone = err; });
-    proc.once('exit', (code) => { gone ??= new Error(`the browser exited (${code})`); });
+    proc.once('exit', (code) => { inUse = code === PROFILE_IN_USE; gone ??= new Error(`the browser exited (${code})`); });
     let address = null;
     for (let i = 0; i < 600 && !address && !gone; i++) {
         const [port, path] = existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n') : [];
         if (port && path) address = `ws://127.0.0.1:${port}${path}`;
         else await sleep(100);
     }
-    if (!address) { proc.kill(); throw gone ?? new Error(`${exe} did not open a DevTools port`); }
+    if (!address) {
+        proc.kill();
+        // One that was killed a moment ago may not have let go of it.
+        if (inUse && tries > 0) { await sleep(500); return startTabs(exe, profile, { timeZone, tries: tries - 1 }); }
+        throw gone ?? new Error(`${exe} did not open a DevTools port`);
+    }
 
     const ws = new WebSocket(address);
     await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = () => bad(new Error('the DevTools socket did not open')); });
