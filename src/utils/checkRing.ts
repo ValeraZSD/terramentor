@@ -126,6 +126,8 @@ export function createRing(x: CanvasRenderingContext2D, spec: RingSpec): { draw:
     const band = (from: number, to: number, r: number, h: number, g: number, c: number, d: number) => {
         const ro = r + h / 2 - d, ri = r - h / 2 + d;
         const eo = Math.asin((g + d) / ro), ei = Math.asin((g + d) / ri), m = c * 1.15;
+        // A narrow piece (26 questions on) has less room on its inner edge than two full corners take.
+        const ci = Math.min(c, 0.78 * ri * ((to - from) / 2 - ei)), mi = ci * 1.15;
         const a = from - Math.PI / 2, b = to - Math.PI / 2;
         const at = (rad: number, t: number): [number, number] => [cx + rad * Math.cos(t), cy + rad * Math.sin(t)];
         if (c < 0.05) {
@@ -133,13 +135,13 @@ export function createRing(x: CanvasRenderingContext2D, spec: RingSpec): { draw:
             x.arc(cx, cy, ro, a + eo, b - eo);
             x.arc(cx, cy, ri, b - ei, a + ei, true);
         } else {
-            const e = at(ri, b - ei - m / ri), f = at(ro, a + eo + m / ro);
+            const e = at(ri, b - ei - mi / ri), f = at(ro, a + eo + m / ro);
             x.moveTo(...f);
             x.arc(cx, cy, ro, a + eo + m / ro, b - eo - m / ro);
             x.arcTo(...at(ro, b - eo), ...at((ro + ri) / 2, b - (eo + ei) / 2), c);
-            x.arcTo(...at(ri, b - ei), ...e, c);
-            x.arc(cx, cy, ri, b - ei - m / ri, a + ei + m / ri, true);
-            x.arcTo(...at(ri, a + ei), ...at((ro + ri) / 2, a + (eo + ei) / 2), c);
+            x.arcTo(...at(ri, b - ei), ...e, ci);
+            x.arc(cx, cy, ri, b - ei - mi / ri, a + ei + mi / ri, true);
+            x.arcTo(...at(ri, a + ei), ...at((ro + ri) / 2, a + (eo + ei) / 2), ci);
             x.arcTo(...at(ro, a + eo), ...f, c);
         }
         x.closePath();
