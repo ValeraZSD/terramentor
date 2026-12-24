@@ -779,9 +779,11 @@ export default function MasteryGateModal({
     const onlyThere = questions.filter((q, i) => !isReported(i) && needsComputer(q)).length;
     const markedHere = questions.filter((q, i) => !isReported(i) && !needsComputer(q) && !helped.has(i)).length;
     const canHandIn = !down || (keptHere(projectId) && (onlyThere === 0 || markedHere >= minQ));
+    // What waiting for the computer adds to the score: one Explain helped with is left out there too.
+    const countsThere = questions.filter((q, i) => !isReported(i) && needsComputer(q) && !helped.has(i)).length;
     // All answered, and the computer would mark more of it than this device can:
     // the answers are kept, so "later" is a choice with a button of its own.
-    const canWait = down && onDisk && allAnswered && (!canHandIn || onlyThere > 0);
+    const canWait = down && onDisk && allAnswered && (!canHandIn || countsThere > 0);
     const nowOrLater = canWait && canHandIn && !locked && currentQ === questions.length - 1;
     const currentReport = (() => {
         const ref = questions[currentQ] ? questionRef(questions[currentQ]) : null;
@@ -1345,7 +1347,7 @@ export default function MasteryGateModal({
                         )
                             // A warning only where something would be lost: answers this device could not write down.
                             : down && !canHandIn && onDisk === false ? <UncheckedNote why="down" many className="mb-2" />
-                            : down && (!canHandIn || onlyThere > 0) ? (
+                            : down && (!canHandIn || countsThere > 0) ? (
                                 <p role="status" className="mb-2 flex items-start gap-1.5 text-sm text-pretty text-secondary">
                                     <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
                                     <span className="min-w-0">{!canHandIn
@@ -1353,8 +1355,8 @@ export default function MasteryGateModal({
                                             ? t("Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.")
                                             : t("Answers can't be checked while your computer can't be reached.")
                                         : onDisk
-                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: onlyThere })
-                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: onlyThere })}</span>
+                                        ? t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or submit later: your answers are kept on this device.", { count: countsThere })
+                                        : t("{{count}} of these answers can only be marked on your computer. Submit now and they're left out of the score, or keep this check open until your computer can be reached.", { count: countsThere })}</span>
                                 </p>
                             )
                             : !down && unreached ? <UncheckedNote why={unreached} many className="mb-2" />
@@ -1394,7 +1396,7 @@ export default function MasteryGateModal({
                                     <Button variant="primary" onClick={() => goTo(currentQ + 1)} disabled={submitting}>
                                         {t("Next")}
                                     </Button>
-                                ) : nothingLeft || locked || canWait ? (
+                                ) : nothingLeft || locked || nowOrLater || (canWait && !submitting) ? (
                                     <Button variant="primary" wrap className={nowOrLater ? 'max-sm:flex-1' : ''} onClick={onClose} disabled={submitting && !locked}>
                                         {nothingLeft || locked ? t("Close") : t("Save for later")}
                                     </Button>

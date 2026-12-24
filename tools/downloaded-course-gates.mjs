@@ -2333,6 +2333,7 @@ scenario('a mastery check drawn at the computer, and handed in without it', asyn
     const asked = await answerAll(p);
     c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
     c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score, or submit later: your answers are kept on this device.'), await dialogText(p));
+    await footFits(c, p, 'Submit mastery check', 'Save for later');
     const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
     c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
@@ -2361,6 +2362,21 @@ const inReach = (p, words) => p.tab.run((words) => {
     it.scrollIntoView({ block: 'nearest' });
     return seen();
 }, words);
+/** On a phone, upright and on its side, with the usual text and the largest: the check's heading and these buttons are in reach, and its question has room. */
+async function footFits(c, p, ...buttons) {
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+        await p.tab.size(...size);
+        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await sleep(200);
+        const there = [];
+        for (const it of [null, ...buttons]) there.push(await inReach(p, it));
+        c.check(`${name}, text at ${text}: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
+        const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
+        c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
+    }
+    await p.tab.size(390, 844);
+    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+}
 scenario('a mastery check begun at the computer, left without it, and handed in on another day', async (c) => {
     const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
     const p = await realPhone(c, 'begun');
@@ -2375,15 +2391,7 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     p.g.close();
     const asked = await answerAll(p);
     c.check('the computer goes, and too few are left that this phone can mark: the answers are kept, and it says so', asked === 9 && await saysThere(p, 'Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.'), [asked, await dialogText(p)]);
-    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
-        await p.tab.size(...size);
-        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
-        await sleep(200);
-        const there = [await inReach(p, null), await inReach(p, 'Save for later')];
-        c.check(`${name}, text at ${text}: the check's heading and the button that saves it for later are in reach`, same(there, [true, true]), there);
-        const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
-        c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
-    }
+    await footFits(c, p, 'Save for later');
 
     // The browser is killed with the check on the screen: nothing more is written.
     p.g.log.length = 0;
