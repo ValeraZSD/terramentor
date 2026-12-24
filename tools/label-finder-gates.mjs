@@ -92,10 +92,22 @@ section('lines become labels');
     const town = (h, w) => names([line('Gelderland', 100, 100, 150, { h: 26 }), line('Arnhem', 145, 122, w, { h })]);
     same('a name in plainly smaller type under another is a name of its own', town(18, 60), ['Gelderland', 'Arnhem']);
     same('…and one only a little lower, or as wide in its letters, goes on with it', [town(24, 60), town(18, 90)], [['Gelderland Arnhem'], ['Gelderland Arnhem']]);
+    same('…and so is a town over its province', names([line('Middelburg', 100, 100, 73, { h: 15 }), line('Zealand', 114, 120, 104)]), ['Middelburg', 'Zealand']);
+    same('…and a town with its dot under another', names([line('Katwijk', 100, 100, 46), line('●Leiden', 102, 122, 42)]).length, 2);
+    same('a ring read as an O three times is no part of the names', names([line('O Breda', 100, 100, 60), line('O Almere', 100, 200, 70), line('Enschede O', 100, 300, 80), line('Utrecht', 100, 400, 60)]), ['Breda', 'Almere', 'Enschede', 'Utrecht']);
+    same('…and once it may be one', names([line('O Positive', 100, 100, 60), line('A Positive', 100, 200, 70)]), ['O Positive', 'A Positive']);
     same('a line that starts with a hyphen is joined with doubt', labelsOf([line('Lelystad', 100, 100, 80), line('-land', 120, 122, 45), line('Zwolle', 600, 500, 60)], 1000, 1000).map(l => l.sure), [false, true]);
 
     const one = (text) => names([line(text, 100, 100, 200)])[0];
     same('a name set wide is closed up', ['F R I E S L A N D', 'N O O R D - B R A B A N T', 'D R E NT HE', 'LIM BUR G', 'D r e n t he'].map(one), ['FRIESLAND', 'NOORD-BRABANT', 'DRENTHE', 'LIMBURG', 'Drenthe']);
+    // A map's province, its letters 14 apart in a line 17 high, read in pieces; plain writing takes 8.
+    const set = (text, wide = true) => nameOf([{ text, h: 17, w: text.match(/\p{L}/gu).length * (wide ? 14 : 8) }]);
+    same('…also in longer pieces, when the line is measured to be set wide', ['G R ONING EN', 'O VERIJ SSE L', 'Nun avu t'].map(t => set(t)), ['GRONINGEN', 'OVERIJSSEL', 'Nunavut']);
+    same('…and not in plain writing', ['G R ONING EN', 'Nun avu t'].map(t => set(t, false)), ['G R ONING EN', 'Nun avu t']);
+    const wide = (text, x, cy, w) => line(text, x, cy, w, { h: 17 });
+    same('a name set wide goes on after a dash on the next line', names([wide('N O O R D', 310, 100, 77), wide('- H O L L A N D', 317, 122, 105)]), ['NOORD-HOLLAND']);
+    same('…and elsewhere a dash before a word is its pointer', names([line('Lung', 310, 100, 40), line('- Heart', 317, 126, 60)]), ['Lung', 'Heart']);
+    same('a letter that still stands alone in a name set wide is a doubt', labelsOf([wide('G RONINGEN', 100, 100, 130), line('Emmen', 100, 300, 50), line('Assen', 300, 300, 50)], 1000, 1000).map(l => l.sure), [false, true, true]);
     same('…and words, short ones and Roman numbers too, stay apart', ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV'].map(one), ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV']);
     same('a quotation mark without its other half is no part of the name', ['"Aorta', 'Aorta”', '"Aorta"'].map(one), ['Aorta', 'Aorta', '"Aorta"']);
     same('a scrap inside a line belongs to it', names([line('Friesland', 100, 100, 200), line('ie', 130, 101, 20)]), ['Friesland']);
@@ -109,6 +121,7 @@ section('lines become labels');
     same('the title, far larger than the rest, is left out', names([line('The human body', 300, 60, 400, { h: 50 }), ...parts]), ['Heart', 'Lung', 'Liver', 'Kidney']);
     same('a line read with doubt is offered, not trusted', labelsOf([...parts, line('Splcen', 700, 600, 60, { conf: 0.7 })], 1000, 1000).map(l => l.sure), [true, true, true, true, false]);
 
+    same('a dash alone is nothing read', labelsOf([line('—', 300, 300, 200), ...['', '', ''].map((t, i) => line(t, 100, 100 + i * 100, 90, { conf: 0 }))], 1000, 1000).length, 4);
     const unread = parts.map(l => ({ ...l, conf: 0.3 }));
     same('letters the reader does not know leave places without names', labelsOf(unread, 1000, 1000).map(l => [l.name, l.sure]), Array(4).fill(['', false]));
 
@@ -276,6 +289,14 @@ const checkPlaces = (what, found, drawn) => {
     m.fillStyle = '#223'; m.font = `400 26px "${FONT_FAMILY}"`;
     ['Amsterdam', 'Utrecht', 'Rotterdam', 'Den Haag'].forEach((n, i) => m.fillText(n, 720, 60 + i * 90));
     m.letterSpacing = '46px'; m.fillText('FRIESLAND', 60, 60);
+    // Two of its provinces with a town each, the letters spaced as a printed map has them.
+    const lands = createCanvas(900, 420), q2 = lands.getContext('2d');
+    q2.fillStyle = '#fff'; q2.fillRect(0, 0, 900, 420); q2.fillStyle = '#111'; q2.textAlign = 'left';
+    q2.font = `400 20px "${FONT_FAMILY}"`; q2.letterSpacing = '9px'; q2.fillText('GRONINGEN', 60, 120); q2.fillText('OVERIJSSEL', 500, 120); q2.fillText('GELDERLAND', 60, 300);
+    q2.letterSpacing = '0px'; q2.font = `400 16px "${FONT_FAMILY}"`; ['Groningen', 'Zwolle', 'Arnhem'].forEach((n, i) => q2.fillText(n, 60 + (i % 2) * 440, 200 + (i >> 1) * 170));
+    const both = (await findLabels(lands.toBuffer('image/png'))).labels.map(l => [l.name, l.sure]);
+    same('names set a little wide are read whole and without a doubt', both.slice(0, 2), [['GRONINGEN', true], ['OVERIJSSEL', true]]);
+    ok('…so the town of the same name can be covered with its province', both.some(([n, sure]) => n === 'Groningen' && sure), both);
     const wide = (await findLabels(map.toBuffer('image/png'))).labels.filter(l => l.at[0] < 0.65);
     same('a name set wide on a map is one label, whole', wide.map(l => l.name), ['FRIESLAND']);
 

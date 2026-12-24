@@ -443,7 +443,8 @@ const CLOSE_ALONE = 1.2;
 const firstLetter = (t) => (t || '').match(/\p{L}/u)?.[0] || '';
 const isSmall = (c) => c !== '' && c !== c.toUpperCase();
 const isBig = (c) => c !== '' && c !== c.toLowerCase();
-const ENTRY = /^\s*(?:\d{1,3}|[a-zA-Z])\s*[.):]\s*\S/;
+/** "2. Aorta", or a map's dot before a town: a name of its own begins. */
+const ENTRY = /^\s*(?:(?:\d{1,3}|[a-zA-Z])\s*[.):]|[●•])\s*\S/;
 
 /** Two pointers at different heights: each line has its own. */
 function eachPointed(a, b, across) {
@@ -460,8 +461,8 @@ function sayTheSame(at, bt) {
     return words(bt).some(w => said.has(w));
 }
 
-/** `b` in plainly smaller type than `a`, lower and narrower: a town printed under its
- *  province, not the second half of one name. A height alone says little, as letters
+/** `b` in plainly smaller type than `a`, lower and narrower: a town printed under or over
+ *  its province, not the other half of one name. A height alone says little, as letters
  *  that reach up or down change it. */
 function smallerType(a, b) {
     const pitch = (l) => l.w / ((l.text || '').match(/[\p{L}\p{N}]/gu)?.length || 1);
@@ -487,7 +488,7 @@ function goesOn(top, { a, b, see }, run, centred, alone) {
     const sure = a.sure && b.sure;
     if (sure && ENTRY.test(bt)) return false;
     if (sure && /^\(/.test(bt)) return true;
-    if (sure && /\p{L}[-‐]$/u.test(at) && see.across < CLOSE) return true;
+    if (sure && (/\p{L}[-‐]$/u.test(at) || dashBetween(a, b)) && see.across < CLOSE) return true;
     const from = firstLetter(top.text), to = firstLetter(bt);
     if (sure && isBig(from) && isSmall(to)) return true;
     if (see.across > CLOSE || eachPointed(a, b, see.across)) return false;
@@ -496,7 +497,7 @@ function goesOn(top, { a, b, see }, run, centred, alone) {
     const middle = how === 'middle' || (how === 'either' && centred && run < 3);
     // Two capitals, or a script without them: only the setting can tell, or
     // that the two stand together and apart from every other line.
-    if (sure && !isSmall(to)) return !(isBig(to) && smallerType(a, b)) && (middle || (alone && see.across < CLOSE_ALONE));
+    if (sure && !isSmall(to)) return !(isBig(to) && (smallerType(a, b) || smallerType(b, a))) && (middle || (alone && see.across < CLOSE_ALONE));
     return middle || run < 3;
 }
 
@@ -544,27 +545,37 @@ export function joinLines(lines) {
 // ── Names, and what is not a label ──────────────────────────────────────────
 
 /** A pointer line or a map dot beside a word reads as a dash or a full stop. */
-function tidyLine(text) {
+function tidyLine(text, wide = false) {
     let t = (text || '').replace(/\s+/g, ' ').trim();
     t = t.replace(/^[\s.,·•_'’`|~–—-]+(?=\p{L})/u, '');
     t = t.replace(/[\s,·•_`|~–—-]+$/u, '');
     // A quotation mark without its other half is a mark beside the word.
     if ((t.match(/["“”„«»]/gu) || []).length === 1) t = t.replace(/^["“”„«»]\s*|\s*["“”„«»]$/gu, '');
-    t = closedUp(t);
+    t = closedUp(t, wide);
     // "Septum." is a dot beside the word; "Renal v." is how the word is written.
     return t.replace(/(\p{L}{4,})\.$/u, '$1');
 }
 
+/** A letter of a line set wide takes this much of the line's height and more; of a plain one 0.35 to 0.6. */
+const WIDE = 0.64;
+const setWide = ({ w, h, text }) => w / h / ((text || '').match(/[\p{L}\p{N}]/gu)?.length || 1) > WIDE;
+
+/** "N O O R D" over "- H O L L A N D". Only of names set wide: elsewhere a dash before a word is its pointer. */
+const dashBetween = (a, b) => /^[-‐–]\s*\p{Lu}/u.test((b.text || '').trim()) && setWide(a) && setWide(b);
+
 /** "F R I E S L A N D" is Friesland's name set wide: letters that stand alone,
- *  three and more, are one word, a dash among them its own. */
-function closedUp(text) {
+ *  three and more, are one word, a dash among them its own. `wide`: the line
+ *  is measured to be set so, and "G R ONING EN" and "Nun avu t" are a word too. */
+function closedUp(text, wide) {
     const parts = text.split(' ');
     const lone = parts.filter(p => /^\p{L}$/u.test(p)).length;
     const short = (n) => parts.every(p => new RegExp(`^(?:\\p{L}{1,${n}}|[-‐–])$`, 'u').test(p));
     if (short(3) && lone >= 3 && lone * 2 >= parts.length) return parts.join('');
     // Some of its letters read together, "LIM BUR G": in capitals only, and no row of Roman numbers.
     const letters = parts.join('').length;
-    return short(4) && lone >= 1 && parts.length >= 3 && letters <= parts.length * 2.4 && text === text.toUpperCase() && text !== text.toLowerCase()
+    const few = short(4) && lone >= 1 && letters <= parts.length * 2.4;
+    if (wide && parts.length >= 3 && (few || (short(5) && lone >= 2)) && !parts.every(p => /^[IVX]+$/.test(p))) return parts.join('');
+    return few && parts.length >= 3 && text === text.toUpperCase() && text !== text.toLowerCase()
         && !parts.every(p => /^[IVX]+$/.test(p)) ? parts.join('') : text;
 }
 
@@ -574,9 +585,10 @@ export function nameOf(lines) {
     let out = '';
     lines.forEach((line, i) => {
         const raw = (line.text || '').trim();
-        const t = tidyLine(raw);
+        const t = tidyLine(raw, setWide(line));
         if (!t) return;
         if (!out) { out = t; }
+        else if (dashBetween(lines[i - 1], line)) out += `-${t}`;
         else if (/\p{L}[-‐]$/u.test((lines[i - 1].text || '').trim())) out += isSmall(firstLetter(t)) ? t : `-${t}`;
         else out += ` ${t}`;
     });
@@ -608,6 +620,14 @@ function inItsScript(labels) {
     });
 }
 
+/** A map's ring beside a town is read as the letter O: "O Breda", "O Almere". Three
+ *  such names and more in one picture, and the O is no part of any. */
+function withoutRings(labels) {
+    const bare = (name) => name.replace(/^O (?=\p{Lu}\p{L}{2})|(?<=\p{L}{3}) O$/u, '');
+    const ringed = labels.filter(l => bare(l.name) !== l.name);
+    if (ringed.length > 2) for (const l of ringed) l.name = bare(l.name);
+}
+
 /** `short` is `long` with one letter lost inside it. */
 function lostOne(short, long) {
     if (long.length !== short.length + 1 || short[0] !== long[0] || short.at(-1) !== long.at(-1)) return false;
@@ -632,7 +652,7 @@ export const NAME_SURE = 0.86;
  * @returns {{ box: number[], name: string, sure: boolean, lines: object[], size: number }[]} `size` is its tallest line
  */
 export function labelsOf(lines, width, height, { sureAt = NAME_SURE } = {}) {
-    const read = lines.map(l => ({ ...l, sure: !!l.text && (l.conf ?? 0) >= sureAt }));
+    const read = lines.map(l => ({ ...l, sure: /[\p{L}\p{N}]/u.test(l.text || '') && (l.conf ?? 0) >= sureAt }));
     // A picture the reader can read has little it cannot: what is left over is
     // hatching and arrows. In a script it does not know, everything is unsure.
     const words = read.filter(l => l.w > l.h * 1.5);
@@ -654,9 +674,13 @@ export function labelsOf(lines, width, height, { sureAt = NAME_SURE } = {}) {
         // Letters of a script the reader does not know come out as other letters.
         // A line that starts with a hyphen may go on from the one above it, or from a word further off.
         const loose = ls.slice(1).some(l => /^[^\p{L}\p{N}]*[-‐]\p{Ll}/u.test(l.text || ''));
-        return { box, name: readable ? nameOf(ls) : '', sure: readable && !loose && ls.every(l => l.sure), lines: ls, size: Math.max(...ls.map(l => l.h)) };
+        const name = readable ? nameOf(ls) : '';
+        // A letter that still stands alone beside a word set wide: that word may be in pieces.
+        const inPieces = ls.some(setWide) && /(?:^| )\p{L} \p{L}{2}|\p{L}{2} \p{L}(?: |$)/u.test(name);
+        return { box, name, sure: readable && !loose && !inPieces && ls.every(l => l.sure), lines: ls, size: Math.max(...ls.map(l => l.h)) };
     }).filter(l => !readable || (/[\p{L}\p{N}]/u.test(l.name) && !isNoLabel(l.name)));
     if (readable) labels = inItsScript(labels);
+    withoutRings(labels);
     doubtLostLetters(labels);
     // The title: one text far larger than the rest, and alone in being so.
     const bySize = labels.filter(l => Math.abs(l.lines[0].angle) < UPRIGHT).sort((a, b) => b.size - a.size);

@@ -82,7 +82,8 @@ async function findLines(finder, img, sheet) {
     return linesOf(map.data, w, h, sheet.width / w, sheet.height / h);
 }
 
-/** What one line says: its letters, and how sure the reader is of them on average. */
+/** What one line says, and how sure the reader is of its letters on average: not of
+ *  the spaces between them, which it doubts in a name set wide. */
 async function readLine({ reader, characters }, sheet, line, turn = 0) {
     const k = LINE_HEIGHT / line.h;
     const w = Math.max(LINE_HEIGHT, Math.min(LINE_MAX, Math.ceil(line.w * k / 8) * 8));
@@ -106,8 +107,8 @@ async function readLine({ reader, characters }, sheet, line, turn = 0) {
             if (v > sure) { sure = v; best = c; }
         }
         if (best && best !== last) {
-            text += best === kinds - 1 ? ' ' : characters[best - 1] ?? '';
-            sum += sure; count++;
+            if (best === kinds - 1) text += ' ';
+            else { text += characters[best - 1] ?? ''; sum += sure; count++; }
         }
         last = best;
     }
