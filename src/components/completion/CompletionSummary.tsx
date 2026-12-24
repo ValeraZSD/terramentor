@@ -273,16 +273,16 @@ export default function CompletionSummary() {
                     )}
 
                     {stats.length > 0 && (
-                        <div className="mt-4 grid grid-cols-2 [@media(max-height:480px)_and_(min-width:500px)]:grid-cols-3 gap-x-3 gap-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                        <div className="mt-4 grid grid-cols-2 [@media(max-height:480px)_and_(min-width:500px)]:flex [@media(max-height:480px)_and_(min-width:500px)]:flex-wrap [@media(max-height:480px)_and_(min-width:500px)]:justify-center gap-x-3 gap-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                             {stats.map((stat, i) => (
                                 <div
                                     key={stat.key}
                                     // An odd last tile takes the whole row and centres, rather
                                     // than sitting alone against the left margin looking
                                     // like a tile whose neighbour failed to load.
-                                    className={i === stats.length - 1 && stats.length % 2 === 1 ? 'col-span-2 [@media(max-height:480px)_and_(min-width:500px)]:col-span-1' : ''}
+                                    className={`[@media(max-height:480px)_and_(min-width:500px)]:w-[30%] ${i === stats.length - 1 && stats.length % 2 === 1 ? 'col-span-2' : ''}`}
                                 >
-                                    <p className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">{stat.value}</p>
+                                    <p className="text-2xl font-semibold tabular-nums text-slate-900 dark:text-white [@media(max-height:480px)_and_(min-width:500px)]:text-xl">{stat.value}</p>
                                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{stat.label}</p>
                                 </div>
                             ))}

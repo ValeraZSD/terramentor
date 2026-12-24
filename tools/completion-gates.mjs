@@ -1140,7 +1140,13 @@ section('the screen');
             await view.act(async () => globe.props.onEnd()); await settle();
             await press('Escape');
             eq('an Escape meant for the film does not close the end', closed, 0);
+            let painted = 0;
+            const paint = async () => { painted++; throw new Error('no picture here'); };
+            await view.act(async () => globe.props.onSave(paint));
+            eq('…and a tap meant for Skip saves no picture', painted, 0);
             await view.act(async () => { await new Promise(r => later(r, 700)); });
+            await view.act(async () => g.__globe.props.onSave(paint)); await settle();
+            eq('…which a press a moment later does', painted, 1);
             await press('Escape');
             eq('Escape at the end closes', closed, 1);
 
@@ -1209,8 +1215,13 @@ section('the screen');
             await view.act(async () => { fileButton().click(); });
             await open(slow, { project: { ...data.project, id: data.project.id + 1, status: 'active' } }); await pause(30);
             check('the next course is not busy with the one before', card() && !fileButton().disabled);
-            await view.act(async () => filed(true)); await settle();
+            const first = filed;
+            await pause(700);
+            await view.act(async () => { fileButton().click(); });
+            await view.act(async () => first(true)); await settle();
             check('…and is not closed when that one is filed', card() && closed === 0);
+            check('…and stays busy with its own filing', fileButton().disabled);
+            await view.act(async () => filed(false)); await settle();
 
             quick(5, 100);
             await open(slow); await pause(200);
