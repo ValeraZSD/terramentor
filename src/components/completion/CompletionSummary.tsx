@@ -148,7 +148,7 @@ export default function CompletionSummary() {
             subtitle: charted ? '' : finishedOn,
             stats: stats.map(s => ({ value: s.value, label: s.label })),
             story: [story, footnote].filter(Boolean).join(' '),
-            caption,
+            caption: caption.join(' · '),
             chart: timeline
                 ? {
                     buckets: timeline.buckets.map(b => b.count),
@@ -309,9 +309,9 @@ export default function CompletionSummary() {
                     )}
 
                     {timeline && <p className="mt-2.5 text-xs text-muted">{chartLine(timeline, text)}</p>}
-                    {caption && (
-                        <p className={`text-balance text-xs text-muted ${timeline ? 'mt-0.5' : 'mt-2.5'}`}>{caption}</p>
-                    )}
+                    {caption.map((says, i) => (
+                        <p key={says} className={`text-balance text-xs text-muted ${timeline || i ? 'mt-0.5' : 'mt-2.5'}`}>{says}</p>
+                    ))}
                     {story && (
                         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{story}</p>
                     )}

@@ -122,11 +122,11 @@ export function chartLine({ days, measure }: NonNullable<ProjectCompletion['time
     return days > 1 ? t('Each bar is {{days}} days, longer when you did more.', { count: days, days: num(days) }) : t('Each bar is a day, longer when you did more.');
 }
 
-/** The line under the chart: the busiest day, the longest run, or both. */
-export function completionCaption(data: ProjectCompletion, text: SummaryText): string {
+/** Under the chart: the busiest day, the longest run, or both. */
+export function completionCaption(data: ProjectCompletion, text: SummaryText): string[] {
     const { t, num, shortDate } = text;
     const span = data.span;
-    if (!span) return '';
+    if (!span) return [];
     const parts: string[] = [];
     // The longest day in TIME, which is not always the busiest in things done:
     // an afternoon on one hard chapter is a long day with three things in it.
@@ -155,7 +155,7 @@ export function completionCaption(data: ProjectCompletion, text: SummaryText): s
         parts.push(t('{{days}} days in a row at the longest', { count: span.longestStreak, days: num(span.longestStreak) }));
     }
     if (!timeChart && longest) parts.push(longest);
-    return parts.join(' · ');
+    return parts;
 }
 
 /**

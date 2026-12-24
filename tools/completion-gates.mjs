@@ -594,7 +594,7 @@ const text = {
     const keysOf = (patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, text).map(s => s.key);
     const everyDay = { ...rich.span, calendarDays: 41, studyDays: 41, longestStreak: 41 };
     check('a run of every day is in the sentence, not in a tile or the caption too',
-        !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text)));
+        !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text).join()));
     check('…a shorter run is news', keysOf({ span: { ...everyDay, longestStreak: 12 } }).includes('streak'));
     const labelOf = (key, patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, { ...text, duration: () => '3 hr' }).find(s => s.key === key)?.label;
     eq('two dates carry their year unless both are of this one', [[2026, 2026], [2025, 2026], [2025, 2025]].map(([a, b]) => summary.withYears(`${a}-02-01`, `${b}-03-01`, 2026)).join(), 'false,true,true');
@@ -846,11 +846,6 @@ section('the film of any course');
     const old = JSON.parse(JSON.stringify(course(3)).replaceAll('"2026-', '"2001-'));
     const tale = globe.taleOf(projectCompletion(mkProject('of an earlier year')), old, globe.buildGlobe({ ...globe.walkOf(old), regions: null, brief: false }), said);
     check('a course of an earlier year has the year at both ends of its ring', /2001/.test(tale.from) && /2001/.test(tale.to), `${tale.from} to ${tale.to}`);
-    {
-        const { plan } = globe.buildGlobe({ ...globe.walkOf(course(10)), regions: null, brief: false });
-        const early = globe.leftUnread(plan, plan.start + 1, false);
-        eq('a film left before its line could be read says it again, whatever jumps later', [early, globe.leftUnread(plan, plan.secs, early), globe.leftUnread(plan, plan.secs, false)].join(), 'true,true,false');
-    }
 
     const counted = (scene) => {
         const { walk, plan } = globe.buildGlobe({ ...globe.walkOf(scene), regions: null, brief: false });
@@ -1207,6 +1202,7 @@ section('the screen');
             await open({ data: () => new Promise(() => { }) });
             await view.act(async () => { await new Promise(r => later(r, 30)); });
             check('a globe that takes long says what it is waiting for, with a way past it', /Drawing your atlas/.test(doc.querySelector('[role="status"]')?.textContent ?? '') && !!buttonNamed('Skip') && !card());
+            check('…and which course was finished', /^Course complete · ./.test(doc.querySelector('[role="dialog"] > p[aria-hidden]')?.textContent ?? ''), doc.querySelector('[role="dialog"]')?.textContent);
             g.setTimeout = later;
 
             await open({ data: ready }, { complete: false });

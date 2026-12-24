@@ -7,7 +7,7 @@ import { motionReduced } from '../../utils/accessibility';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { Button, IconButton } from '../ui/Button';
 import type { GlobeData } from './globe/data';
-import type { SummaryText } from './summary';
+import { completionEyebrow, type SummaryText } from './summary';
 
 type Globe = typeof import('./globe/FinishedGlobe');
 
@@ -61,6 +61,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     const dialogRef = useRef<HTMLDivElement>(null);
     const skipRef = useRef<HTMLButtonElement>(null);
     const primaryRef = useRef<HTMLButtonElement>(null);
+    const titleRef = useRef<HTMLParagraphElement>(null);
     const plain = useRef(onPlain);
     plain.current = onPlain;
     const course = useRef(data);
@@ -125,6 +126,14 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
             <p role="status" className="absolute inset-x-4 top-[calc(50%+2.5rem)] text-center text-sm text-secondary">
                 {phase === 'opening' && waiting && t('Drawing your atlas…')}
             </p>
+            {/* What was finished, from the first moment; the dialog's own name says it to a screen reader. */}
+            <p
+                ref={titleRef}
+                aria-hidden="true"
+                className="safe-top-2 pointer-events-none absolute inset-x-[calc(3.75rem+max(var(--safe-start),var(--safe-end)))] z-10 flex h-11 items-center justify-center text-sm font-medium text-secondary landscape:start-[calc(1rem+var(--safe-start))] landscape:justify-start"
+            >
+                <span className="truncate">{completionEyebrow(data, text)} · <bdi>{data.project.name}</bdi></span>
+            </p>
             {loaded && (
                 <ErrorBoundary componentName="FinishedGlobe" fallback={() => null} onError={onPlain}>
                     <loaded.Globe
@@ -136,6 +145,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                         showing={showing}
                         atEnd={kept}
                         skipped={skipped}
+                        title={titleRef}
                         onBegin={() => setPhase('film')}
                         onEnd={() => setPhase('end')}
                         onFail={onPlain}

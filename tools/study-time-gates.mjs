@@ -583,7 +583,7 @@ section('3b. the screen says it');
     const fewTiles = { ...withTime, effort: { ...withTime.effort, answers: 0, correct: 0, accuracy: null }, mastery: { ...withTime.mastery, proven: 0 } };
     for (const [label, d] of [['six tiles, no streak tile', withTime], ['four tiles, one of them the streak', fewTiles]]) {
         const tiles = sum.completionStats(d, text).map(s => s.key);
-        const caption = sum.completionCaption(d, text);
+        const caption = sum.completionCaption(d, text).join(' · ');
         check(`the caption says "in a row" only when no tile does (${label})`,
             /in a row/.test(caption) === !tiles.includes('streak'), `${tiles.join(',')} | ${caption}`);
     }

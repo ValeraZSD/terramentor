@@ -6,7 +6,7 @@
  * measured and the last camera is aimed at it, so any language, text size or
  * window shape gets a globe that fits what is left.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Download } from 'lucide-react';
 import type { ProjectCompletion } from '../../../types';
 import { accentSolidTriplet } from '../../../utils/color';
@@ -19,7 +19,7 @@ import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
 import type { GlobeData } from './data';
-import { atRest, captionAt, countShown, explains, filmOf, hintShown, leftUnread, SKIPPING, type Film } from './film';
+import { atRest, captionAt, countShown, filmOf, hintShown, SKIPPING, type Film } from './film';
 import { paintGlobe, type Painter } from './paint';
 import { scenePalette, type ScenePalette } from './palette';
 import { poster } from './poster';
@@ -41,6 +41,8 @@ interface Props {
     showing: number;
     atEnd: boolean;
     skipped: boolean;
+    /** The screen's line with the course's name: it leaves as the summary comes. */
+    title: RefObject<HTMLElement | null>;
     /** The first frame is up; the summary is up; it cannot be drawn. */
     onBegin: () => void;
     onEnd: () => void;
@@ -100,7 +102,7 @@ function homeIn(slot: DOMRect, stage: Stage): Home {
 }
 
 export default function FinishedGlobe({
-    data, globe, text, themeKey, still, showing, atEnd, skipped, onBegin, onEnd, onFail, actions, note, saving, onSave,
+    data, globe, text, themeKey, still, showing, atEnd, skipped, title, onBegin, onEnd, onFail, actions, note, saving, onSave,
 }: Props) {
     const { plan, walk, world, scene } = globe;
     const { project } = data;
@@ -127,10 +129,6 @@ export default function FinishedGlobe({
 
     const [stage, setStage] = useState<Stage | null>(null);
     const [home, setHome] = useState<Home | null>(null);
-    /** The film was left before its line about the land could be read. */
-    const [unread, setUnread] = useState(false);
-    /** The film has explained the land: under the figures it is said again only to a screen reader. */
-    const filmed = explains(plan) && !still && !(atEnd && showing === 0) && !unread;
     const parts = useRef<{ film?: Film; painter?: Painter | null; colours?: ScenePalette; stage?: Stage; home?: Home; count: number }>({ count: -1 });
     const clock = useRef({ t: 0, skip: -1 });
 
@@ -213,12 +211,14 @@ export default function FinishedGlobe({
             parts.current.count = counted;
             count.current.textContent = countText(plan, walk, text, counted);
         }
+        // The summary says it from here on, in its own place.
+        if (title.current) title.current.style.opacity = still ? '0' : (1 - clamp(now.words * 4, 0, 1)).toFixed(3);
         show(count.current, still ? 0 : countShown(plan, t) * now.sky);
         if (count.current) count.current.style.transform = `translateY(${(top(rows) - (rows > 1 ? 4 : 0)).toFixed(2)}px)`;
         show(hint.current, still ? 0 : hintShown(plan, t) * now.sky);
         if (hint.current && wide) hint.current.style.transform = `translateY(${(top(rows + 1) - 4).toFixed(2)}px)`;
         return now.words;
-    }, [still, tale, sky, plan, walk, text, rows]);
+    }, [still, tale, sky, plan, walk, text, rows, title]);
 
     const drawNow = useRef(draw);
     drawNow.current = draw;
@@ -239,7 +239,7 @@ export default function FinishedGlobe({
         const film = filmOf(plan, direct(plan, stage, rest, { x: stage.w / 2, y: stage.h / 2 }), stage, rest, words);
         Object.assign(parts.current, { stage, home: rest, film });
         setHome(rest);
-    }, [stage, tale, sky, plan, filmed]);
+    }, [stage, tale, sky, plan]);
 
     useEffect(() => {
         if (!ready) return;
@@ -281,7 +281,6 @@ export default function FinishedGlobe({
         clock.current = { t: straightToEnd ? plan.secs : 0, skip: -1 };
         drawNow.current();
         listeners.current.onBegin();
-        setUnread(false);
         let ended = straightToEnd;
         if (ended) listeners.current.onEnd();
         if (still) return;
@@ -301,10 +300,7 @@ export default function FinishedGlobe({
             if (!straightToEnd && seen < FRAMES_JUDGED && ms) {
                 seen++;
                 spent += ms;
-                if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) {
-                    setUnread(before => leftUnread(plan, c.t, before));
-                    c.t = Math.max(c.t, plan.secs);
-                }
+                if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) c.t = Math.max(c.t, plan.secs);
             }
             if (c.skip > SKIPPING) { c.t = Math.max(c.t, plan.secs); c.skip = -1; }
             let words = 0;
@@ -322,9 +318,7 @@ export default function FinishedGlobe({
 
     useEffect(() => {
         const c = clock.current;
-        if (!skipped || c.skip >= 0 || c.t >= plan.secs) return;
-        c.skip = 0;
-        setUnread(before => leftUnread(plan, c.t, before));
+        if (skipped && c.skip < 0 && c.t < plan.secs) c.skip = 0;
     }, [skipped, plan]);
 
     const wide = stage?.wide ?? false;
@@ -438,7 +432,7 @@ export default function FinishedGlobe({
                         <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, short ? 0.9375 : 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
                         {tale.footnote && <p className="mt-1 text-balance leading-snug text-normal" style={size(0.875, 0.875)}>{tale.footnote}</p>}
                         {tale.lines.map((says, i) => (
-                            <p key={i} className={filmed && !i ? 'sr-only' : 'text-balance leading-snug text-muted'} style={{ ...size(0.8125, 0.875), ...gap(i && !filmed ? 0.3 : 0.5, i && !filmed ? 0.35 : 0.75) }}>{says}</p>
+                            <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
                         ))}
                     </ScrollShade>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>
