@@ -1735,12 +1735,15 @@ section('the words a talk could not save');
     await p.act(async () => { root = mountTalk(header); await settle(); });
     await open(true);
 
+    const newChat = () => p.text().includes('Ask about your day') || p.text().includes('What should I do today?');
     await set({ over, lost: [] });
+    check('a talk that left no words leaves the new chat as it was', newChat(), p.text());
     check('a talk that kept everything ends with its tick and no warning', !!tick() && !panel() && !line());
     const lost = [turn(2, null, 'user', 'Why green?'), turn(3, null, 'assistant', 'Chlorophyll.')];
     await set({ lost, turns: lost });
     const said = p.text().split('The last words could not be saved').length - 1;
     check('words lost: the open panel says so, once, and no tick stands beside it', said === 1 && !!panel() && !line() && !!notice() && !tick(), p.text());
+    check('...and the words do not stand in a chat that calls itself new', !newChat(), p.text());
     await set({ lost: lost.map(x => ({ ...x, sure: false })) });
     check('...which it does not claim before the server has said so', p.text().includes('The last words may not have been saved') && !p.text().includes('could not be saved'), p.text());
     await set({ lost });

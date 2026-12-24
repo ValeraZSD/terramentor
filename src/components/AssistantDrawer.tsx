@@ -2224,6 +2224,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const talkTitle = useTalk(s => s.title);
     /** From the first word until the line saying what it cost is put away. */
     const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
+    /** Words of a talk stand in the log: what a new chat says of itself does not belong around them. */
+    const talkWords = useTalk(s => s.turns.length > 0) && talkOnScreen;
     const talkSeenRef = useRef<{ begun: number; kept: number; conversation: number | null }>({ begun: 0, kept: 0, conversation: null });
     /** The reader is at the end of the log, so the talk keeps the newest words in sight; scrolled up, it leaves them where they are. */
     const followTalkRef = useRef(true);
@@ -2635,7 +2637,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     </div>
                 )}
 
-                {!loadingHistory && messages.length === 0 && !streaming && !talking && (
+                {!loadingHistory && messages.length === 0 && !streaming && !talking && !talkWords && (
                     <div className="text-sm text-slate-500 dark:text-slate-400 space-y-3">
                         <p>
                             {tr("Ask about your day, your backlog, whatever is on screen, or anything you are studying. With a topic open it knows that topic, its notes and its documents.")}
@@ -3057,7 +3059,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 )}
                 {/* Not with files attached: a starter pressed then would send
                     the files with a question about something else. */}
-                {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
+                {messages.length === 0 && !talkWords && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
                             <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
