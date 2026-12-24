@@ -932,6 +932,8 @@ export interface FoundPicture {
     credit: PhotoCreditFields;
     /** False when it only mentions the words that were searched for. */
     close: boolean;
+    /** The topic has cards from it already. */
+    used: boolean;
 }
 
 export const api = {
