@@ -289,17 +289,14 @@ export function isCategoryActive(cat: LiveNode): boolean {
  *  - topics after the front, and every later category, are pending;
  *  - with no activity front (shell/phases stages) everything that exists is
  *    pending.
+ *
+ * The front is the category index alone, never the phase name: a model that
+ * reasons sends `thinking` frames between two topics, and the snapshot then
+ * names that as its phase while the front stands where it was.
  */
-export const BUILD_LOOP_PHASES = new Set([
-    'generating_elements', 'elements_generated',
-    'generating_sub_elements', 'sub_elements_batched', 'sub_elements_generated',
-    'finding_resources', 'resources_saved',
-]);
-
 export function buildLiveTreeFromDB(
     rows: Array<{ id: number; parent_id: number | null; title: string; description?: string; is_note?: number }>,
     status: {
-        phase?: string;
         currentCategoryIndex?: number | null;
         currentElementIndex?: number | null;
         currentSubElementIndex?: number | null;
@@ -317,8 +314,8 @@ export function buildLiveTreeFromDB(
     }
     const kidsOf = (parentId: number) => kids.get(parentId) ?? [];
 
-    const inBuild = BUILD_LOOP_PHASES.has(status.phase || '');
-    const catIdx = inBuild ? (status.currentCategoryIndex ?? null) : null;
+    const catIdx = status.currentCategoryIndex ?? null;
+    const inBuild = catIdx !== null;
     const elIdx = inBuild ? (status.currentElementIndex ?? null) : null;
     const seIdx = inBuild ? (status.currentSubElementIndex ?? null) : null;
     const counts = status.resourceCounts || {};
@@ -379,11 +376,31 @@ export function buildLiveTreeFromDB(
  * changes nothing but its count. The frames that follow address the same
  * positions, so new sections and topics land where they belong.
  */
-export function resumeTreeFromDB(rows: Parameters<typeof buildLiveTreeFromDB>[0]): LiveNode[] {
+export function resumeTreeFromDB(rows: Parameters<typeof buildLiveTreeFromDB>[0], resourceCounts?: Record<string, number>): LiveNode[] {
     const settle = (node: LiveNode): LiveNode => {
         const children = node.children.map(settle);
         const done = node.depth === 2 || allCreated(children);
         return { ...node, children, status: done ? 'created' : 'pending' };
     };
-    return buildLiveTreeFromDB(rows, {}).map(settle);
+    return buildLiveTreeFromDB(rows, { resourceCounts }).map(settle);
+}
+
+/**
+ * The outline of a run that ended while this page was away, or only polled it:
+ * what is in the database is written, and the place the run had reached, where
+ * that is still missing something, is where it stopped. The snapshot of such a
+ * run names no phase of the build any more, only the front it ended on.
+ */
+export function stoppedTreeFromDB(
+    rows: Parameters<typeof buildLiveTreeFromDB>[0],
+    status: Parameters<typeof buildLiveTreeFromDB>[1],
+    as: 'cancelled' | 'error',
+): LiveNode[] {
+    const join = (kept: LiveNode, front: LiveNode): LiveNode => ({
+        ...kept,
+        status: kept.status !== 'created' && front.status === 'generating' ? as : kept.status,
+        children: kept.children.map((c, i) => join(c, front.children[i])),
+    });
+    const front = buildLiveTreeFromDB(rows, status);
+    return resumeTreeFromDB(rows, status.resourceCounts).map((n, i) => join(n, front[i]));
 }

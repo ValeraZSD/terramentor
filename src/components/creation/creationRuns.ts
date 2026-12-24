@@ -26,7 +26,7 @@ import { useStore } from '../../store';
 import {
     type LiveNode, addCategories, addElements, addSubElements, markSubElementDone,
     markAllCreated, markCategoryGenerating, markElementGenerating, markStoppedAsCancelled, markStoppedAsFailed,
-    buildLiveTreeFromDB, resumeTreeFromDB,
+    buildLiveTreeFromDB, resumeTreeFromDB, stoppedTreeFromDB,
 } from './liveTree';
 import { type LogEntry, eventToLogEntry } from './creationLog';
 
@@ -695,7 +695,10 @@ function applySnapshot(key: string, g: Snapshot) {
         const load = (triesLeft: number) => {
             api.getNodeTitles(projectId).then(nodes => {
                 if (treeSig.get(key) !== sig) return; // a newer tick won
-                const built = buildLiveTreeFromDB(nodes, g);
+                // Before the build has a front, what is there was written by the
+                // attempt this one carries on.
+                const built = g.outcome === 'cancelled' || g.outcome === 'error' ? stoppedTreeFromDB(nodes, g, g.outcome)
+                    : g.currentCategoryIndex == null ? resumeTreeFromDB(nodes, g.resourceCounts) : buildLiveTreeFromDB(nodes, g);
                 // A short course's top-level rows are topics, drawn as on its stream.
                 const tree = g.shape === 'short' ? built.map(node => ({ ...node, depth: 1 })) : built;
                 patch(key, () => ({ tree: g.outcome === 'complete' ? markAllCreated(tree) : tree }));
