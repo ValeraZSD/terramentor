@@ -2,6 +2,8 @@ import { useCallback, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { create } from 'zustand';
 import { api } from '../../api';
+import { onAnswerSettled } from '../../offline/answerSender';
+import { QUIET } from '../../offline/answerStore';
 import { useStore } from '../../store';
 import type { BreaksData } from './breakData';
 
@@ -15,6 +17,16 @@ const load = () => {
     // Refused, the screen goes on without it.
     api.getBreaks().then(data => { if (mine === newest) useData.setState({ data, asked: true }); }, () => useData.setState({ asked: true }));
 };
+
+// An answer that waited for the computer was counted on screen when it was given:
+// `stamp` does not move again when it arrives. Several arrive one after another,
+// and are asked about once.
+let soon: ReturnType<typeof setTimeout> | undefined;
+onAnswerSettled(({ answer, watched }) => {
+    if (watched || QUIET.has(answer.kind) || !useData.getState().asked) return;
+    clearTimeout(soon);
+    soon = setTimeout(load, 300);
+});
 
 /**
  * The learner's days off and the plan for coming back, with the writes on them.

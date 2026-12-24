@@ -43,9 +43,11 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import { DaysOffSettings } from './src/components/breaks/DaysOffSection';
             import { BreakProposals } from './src/components/breaks/BreakProposals';
+            import { rateCard } from './src/offline/ratings';
+            import { sendNow } from './src/offline/answerSender';
             const TodayCard = () => createElement(BreakCard, { breaks: useBreaks(true) });
             const parts = { TodayCard, ScheduleModal, CatchUpCard, DayOffCard, DaysOffSettings, BreakProposals };
-            window.__gate = { act, useStore, mount: (el, name, props) => {
+            window.__gate = { act, useStore, rateCard, sendNow, mount: (el, name, props) => {
                 const r = createRoot(el);
                 act(() => r.render(createElement(MemoryRouter, null, createElement(parts[name], props))));
             } };`,
@@ -83,6 +85,12 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         const [path, method] = [String(url).replace(/^.*\/api/, ''), init.method ?? 'GET'];
         const answer = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
         calls.push(`${method} ${path}`);
+        if (path === '/build') return answer({ buildId: 'x', answerTimes: 2 });
+        if (method === 'PUT' && path.startsWith('/ai/flashcards/')) {
+            if (state.away) throw new TypeError('Failed to fetch');
+            state.catchUp.total--;
+            return new Response('{}', { headers: { 'content-type': 'application/json', 'x-answer-outcome': 'recorded' } });
+        }
         if (method === 'GET') reads.push(path);
         if (method !== 'GET') writes.push(`${method} ${path}${init.body ? ` ${init.body}` : ''}`);
         if (path.startsWith('/breaks/preview')) return refuse && (refuse !== 'taken' || state.breaks.length) ? answer({ error: refuse }, 400) : answer(preview ?? { effects: [], waiting: { back: day(12), cards: 195, days: 10 } });
@@ -94,7 +102,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         return answer(path.startsWith('/breaks') ? state : []);
     };
     w.eval(bundle);
-    const { act, mount, useStore } = w.__gate;
+    const { act, mount, useStore, rateCard, sendNow } = w.__gate;
     if (store) act(() => useStore.setState(store));
     const el = w.document.getElementById('root');
     const settle = () => act(async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); });
@@ -107,7 +115,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         await settle();
     };
     return {
-        el, state, writes, reads, calls, named, act, body: w.document.body,
+        el, state, writes, reads, calls, named, act, rateCard, sendNow, body: w.document.body,
         text: () => el.textContent.replace(/\s+/g, ' '),
         press: async (words) => { const b = named(words); if (!b) throw new Error(`no "${words}" in ${el.textContent}`); act(() => b.dispatchEvent(new w.MouseEvent('click', { bubbles: true, detail: 1 }))); await settle(); },
         fill,
@@ -147,6 +155,14 @@ section('1. Today, after days away');
     await today.act(async () => { leave?.click(); for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); });
     check('after the session Today is read again: a card reviewed there is not asked twice', !!leave && today.reads.filter(r => r.startsWith('/feed')).length > before, [leave?.textContent, today.reads, today.body.textContent.slice(0, 300)]);
     today.close();
+    const kept = await page('TodayCard', {}, { data: { breaks: [], current: null, catchUp: plan({ begun: true }), away: true } });
+    await kept.act(async () => { for (const id of [1, 2]) await kept.rateCard({ id, node_id: 1, review_count: 0 }, 'good', 0.9); });
+    const asked = () => kept.reads.filter(r => r === '/breaks').length;
+    const [waited, askedBefore] = [kept.text(), asked()];
+    kept.state.away = false;
+    await kept.act(async () => { kept.sendNow(); for (let i = 0; i < 40 && !kept.text().includes('140 cards'); i++) await new Promise(r => setTimeout(r, 50)); });
+    check('cards rated while the computer was gone leave the count once it has them, asked for once', waited.includes('142 cards are still waiting') && kept.text().includes('140 cards are still waiting') && asked() === askedBefore + 1, [waited, kept.text(), askedBefore, asked()]);
+    kept.close();
     const off = await page('CatchUpCard', { ...props, plan: plan({ days: 14, options: [{ days: 14, studyDays: 4, perDay: 40, until: day(13), coming: 15 }] }) });
     check('days off in between: named by its days of study, and it says so', !!off.named('4 days') && off.text().includes('Your days off are not counted'), off.text());
     off.close();
