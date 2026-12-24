@@ -88,6 +88,12 @@ section('lines become labels');
     same('…further apart they are two', names([line('Left', 100, 100, 40), line('Ventricle', 100, 126, 90)]), ['Left', 'Ventricle']);
     same('…and so are two that say a word twice', names([line('Primary Wall', 100, 100, 110), line('Secondary Wall', 90, 122, 130)]), ['Primary Wall', 'Secondary Wall']);
 
+    // A province in large letters, and its town in smaller ones right under it.
+    const town = (h, w) => names([line('Gelderland', 100, 100, 150, { h: 26 }), line('Arnhem', 145, 122, w, { h })]);
+    same('a name in plainly smaller type under another is a name of its own', town(18, 60), ['Gelderland', 'Arnhem']);
+    same('…and one only a little lower, or as wide in its letters, goes on with it', [town(24, 60), town(18, 90)], [['Gelderland Arnhem'], ['Gelderland Arnhem']]);
+    same('a line that starts with a hyphen is joined with doubt', labelsOf([line('Lelystad', 100, 100, 80), line('-land', 120, 122, 45), line('Zwolle', 600, 500, 60)], 1000, 1000).map(l => l.sure), [false, true]);
+
     const one = (text) => names([line(text, 100, 100, 200)])[0];
     same('a name set wide is closed up', ['F R I E S L A N D', 'N O O R D - B R A B A N T', 'D R E NT HE', 'LIM BUR G', 'D r e n t he'].map(one), ['FRIESLAND', 'NOORD-BRABANT', 'DRENTHE', 'LIMBURG', 'Drenthe']);
     same('…and words, short ones and Roman numbers too, stay apart', ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV'].map(one), ['Vena cava', 'Lobe of the ear', 'VITAMIN B C', 'TYPE A CELL', 'I II IV']);

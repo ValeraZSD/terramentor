@@ -460,6 +460,14 @@ function sayTheSame(at, bt) {
     return words(bt).some(w => said.has(w));
 }
 
+/** `b` in plainly smaller type than `a`, lower and narrower: a town printed under its
+ *  province, not the second half of one name. A height alone says little, as letters
+ *  that reach up or down change it. */
+function smallerType(a, b) {
+    const pitch = (l) => l.w / ((l.text || '').match(/[\p{L}\p{N}]/gu)?.length || 1);
+    return a.h > b.h * 1.15 && pitch(a) > pitch(b) * 1.2;
+}
+
 /** How the line under another lines up with it: on its middle, on an edge, or
  *  (two lines equally long) on both, which says nothing by itself. */
 function setting({ start, end, middle }) {
@@ -488,7 +496,7 @@ function goesOn(top, { a, b, see }, run, centred, alone) {
     const middle = how === 'middle' || (how === 'either' && centred && run < 3);
     // Two capitals, or a script without them: only the setting can tell, or
     // that the two stand together and apart from every other line.
-    if (sure && !isSmall(to)) return middle || (alone && see.across < CLOSE_ALONE);
+    if (sure && !isSmall(to)) return !(isBig(to) && smallerType(a, b)) && (middle || (alone && see.across < CLOSE_ALONE));
     return middle || run < 3;
 }
 
@@ -644,7 +652,9 @@ export function labelsOf(lines, width, height, { sureAt = NAME_SURE } = {}) {
         const box = [Math.max(0, Math.min(...boxes.map(b => b[0]))), Math.max(0, Math.min(...boxes.map(b => b[1]))),
             Math.min(width, Math.max(...boxes.map(b => b[2]))), Math.min(height, Math.max(...boxes.map(b => b[3])))];
         // Letters of a script the reader does not know come out as other letters.
-        return { box, name: readable ? nameOf(ls) : '', sure: readable && ls.every(l => l.sure), lines: ls, size: Math.max(...ls.map(l => l.h)) };
+        // A line that starts with a hyphen may go on from the one above it, or from a word further off.
+        const loose = ls.slice(1).some(l => /^[^\p{L}\p{N}]*[-‐]\p{Ll}/u.test(l.text || ''));
+        return { box, name: readable ? nameOf(ls) : '', sure: readable && !loose && ls.every(l => l.sure), lines: ls, size: Math.max(...ls.map(l => l.h)) };
     }).filter(l => !readable || (/[\p{L}\p{N}]/u.test(l.name) && !isNoLabel(l.name)));
     if (readable) labels = inItsScript(labels);
     doubtLostLetters(labels);
