@@ -25,6 +25,8 @@ export const still = () => ({
 export type Frame = ReturnType<typeof still>;
 
 export interface Landing {
+    /** How high the water in the button rocks when the rest of it arrives. */
+    rock: number;
     /** Parts of the gathering: when the button's water is on its own and begins to rock, and when its label may come. */
     marks(b: Vessel): { own: number; label: number };
     /** `j`: how far through the gathering, past 1 at the end; `y`: seconds since the rocking began. */
@@ -41,6 +43,7 @@ const passes = ({ y, h }: { y: number; h: number }) => downAt(y - 1.6 * h);
 
 /** A tall page: the sea draws together, from above and from below, into the button. */
 export const PULL: Landing = {
+    rock: 1,
     marks({ y, h }) {
         const own = passes({ y, h }) + .15 + .21 * max(0, y - h);
         return { own, label: own };
@@ -65,7 +68,8 @@ const edge = (button: number, page: number, share: number) => mix(button, page +
 
 /** A wide page: all four edges start together and go to the edges of the button, each by the same share of its own way. */
 export const CLOSE: Landing = {
-    marks: () => ({ own: .8, label: .8 }),
+    rock: .5,
+    marks: () => ({ own: .8, label: .77 }),
     shape(f, b, j, y, asp) {
         // slow, then faster, and softly in; the sides run a little ahead, or it would end as a long bar
         const { own } = this.marks(b), k = min(1, j / own), p = pow(k * k * (3 - 2 * k), 1.12), up = 1 - p, across = pow(up, 1.22);
@@ -75,7 +79,9 @@ export const CLOSE: Landing = {
         // the page's corners go early, the button's come last
         f.K = [mix(5, 2.05, ease(0, .42, p)) + 4 * ease(.93, 1, p), Math.sin(lean), Math.cos(lean), pow(max(f.size, .02), -.24)];
         f.pu = .95 * ease(.55, .97, p); f.re = ease(own - .06, own + .01, j);
-        f.stand = -.07 * (1 - ease(own - .05, own, j)) + .008 * ease(own - .03, own, j) * (1 - ease(own, own + .25, j));
+        f.stand = -.07 * (1 - ease(own - .05, own, j)) + .002 * ease(own - .03, own, j) * (1 - ease(own, own + .25, j));
+        // the two are of one size when they meet: a neck between them would swell the button
+        f.neck *= 1 - .95 * ease(own - .2, own - .06, j);
         f.film = .09 * ease(.12, .4, min(1, j)) * (1 - ease(own - .12, own, j));
         f.ff = f.fa * (1 - ease(own - .13, own - .01, j));
         f.squeeze = 1 + 1.5 * ease(.05, own, j); f.gs = f.squeeze / 2.5;
