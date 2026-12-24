@@ -303,6 +303,10 @@ console.log('\n--- the CSS half: parts never move ---');
     // length of the arrival and then dropped them back, which from the outside
     // is an axis that gets bright and then changes colour.
     check('a part fades to its own opacity, not to 1', /opacity:\s*var\(--vb-op,\s*1\)/.test(part), part.trim().replace(/\s+/g, ' '));
+    // The stylesheet draws the origin lines stronger than the library's 0.2, so
+    // it says what they fade to as well: they jumped to 0.6 when the drawing was done.
+    const line = /\.function-plot \.origin\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    check('an axis line fades in to the strength it stays at', /[\s;]opacity:\s*([\d.]+);/.exec(line)?.[1] === /--vb-op:\s*([\d.]+) !important/.exec(line)?.[1] && /--vb-op/.test(line), line.trim());
     const pale = dom.window.document.createElement('div');
     pale.innerHTML = '<svg class="function-plot"><g class="canvas"><g class="x axis"/><g class="content"><path class="y origin" opacity="0.2" d="M5,0L5,9"/><g class="graph"><path d="M0,0L1,1L2,2"/></g></g></g></svg>';
     stampArrivalOrder(pale, 'plot');
