@@ -161,6 +161,7 @@ const EXPLICIT = /\b(nudes?|nudity|naked|topless|erotic\w*|porn\w*|hentai|fetish
 /** A name with one of these goes last, unless the search or the course is about them. */
 const INTIMATE = /\b(vulva\w*|vagina\w*|penis\w*|penile|clitor\w*|labia\w*|scrot\w*|testic\w*|genital\w*|breasts?|nipples?)\b/i;
 const INTIMATE_FIELD = /\b(reproduct\w*|sex\w*|gyn[ae]\w*|urolog\w*|urogenital|uter\w*|ovar\w*|cervi\w*|pelvi\w*|birth|pregnan\w*|mammary|lactation)\b/i;
+const saidIn = (re, texts) => texts.some(t => re.test(String(t ?? '').replace(/_/g, ' ')));
 /** A sign for a thing, not a drawing of it. */
 const SIGN = /\b(icons?|logos?|symbols?|emojis?|noun project|clip ?art|awesome)\b/i;
 const SMALL_WORDS = new Set(('the an of in on at by to for from with and or its how what parts structure names named de het een van en der die das den dem und im am le la les du des et un une el los las '
@@ -203,7 +204,6 @@ export function closestFirst(list, searches, about = []) {
     const asked = new Set(searches.flatMap(wordsOf));
     const photo = searches.some(s => PHOTO.test(s));
     const field = about.flatMap(wordsOf).filter(w => w.length > 3 && !SMALL_WORDS.has(w) && !asked.has(w));
-    const saidIn = (re, texts) => texts.some(t => re.test(String(t ?? '').replace(/_/g, ' ')));
     const explicit = saidIn(EXPLICIT, searches), intimate = saidIn(INTIMATE, [...searches, ...about]) || saidIn(INTIMATE_FIELD, [...searches, ...about]);
     // A painting the learner names is shown whatever its page is filed under.
     const fits = (c) => explicit || !saidIn(EXPLICIT, [c.title, ...(fitOf(c, searches).named === 1 ? [] : [c.description, ...(c.categories ?? [])])]);
@@ -314,7 +314,8 @@ export async function findPictures(raw, { language = 'en', nodeId = null, about 
     const words = searchWords(raw);
     if (!words) throw statusError(400, 'Type what the picture should show.');
     sweep();
-    const written = (await writePictureSearches(words, { nodeId, signal })).map(searchWords).filter(Boolean);
+    // Only the learner's own words may ask for an explicit picture, never a model's.
+    const written = (await writePictureSearches(words, { nodeId, signal })).map(searchWords).filter(s => s && (saidIn(EXPLICIT, [words]) || !saidIn(EXPLICIT, [s])));
     const searches = written.length ? written : plainSearches(words);
     const lists = await Promise.allSettled(SOURCES.map(s => s.search(searches, { ...ask(signal), language }).then(list => list.map(c => ({ ...c, from: s })))));
     const good = lists.filter(l => l.status === 'fulfilled').flatMap(l => l.value);
