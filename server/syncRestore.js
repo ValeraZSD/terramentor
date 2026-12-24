@@ -43,6 +43,7 @@ import { deviceId } from './syncChanges.js';
 import { columnGroup, ensureKept, isoOf, keepVersion } from './syncProtocol.js';
 import { CONTENT_TABLES, NEW_LINE } from './syncTables.js';
 import { sanitizeUrl } from './urlSafety.js';
+import { parseCovers } from './pictureCovers.js';
 
 /** The reason of an entry a Restore made: the text it replaced. */
 export const REPLACED = 'replaced';
@@ -168,12 +169,14 @@ export function textNow(db, entry) {
 export const topicWaitedFor = (db, entry) =>
     topicOnList(db, entry.tbl === 'nodes' ? entry.data?.parent_id : entry.data?.node_id);
 
+/** A covered picture asks with the picture: its heading and its part's name may both be empty. */
+const asksWithPicture = (table, data) => table === 'flashcards' && !!parseCovers(data?.covers);
+
 /** The row an entry of a removed one makes again, or why it cannot. */
 function madeAgain(db, table, key, data, ask) {
     const decl = MADE_AGAIN[table];
     if (!decl) return { state: 'no_place' };
-    // A covered picture asks with the picture: its heading and its parts' names may be empty.
-    if (!data.covers && decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
+    if (!asksWithPicture(table, data) && decl.needs.some(c => !isText(data[c]))) return { state: 'by_hand' };
     // An entry of a few fields (what a Restore replaced) does not say where its row stood.
     const homeKey = table === 'nodes' ? data.project_id : data.node_id;
     if (homeKey == null) return { state: 'by_hand' };
@@ -206,7 +209,7 @@ function planOf(db, entry, ask) {
     if (table === 'settings') return { state: settingText(entry) === null ? 'no_text' : 'by_hand' };
     const text = textOf(table, data);
     if (text === null) return { state: 'by_hand' };
-    if (!Object.keys(text).length) return { state: WRITTEN[table] || !hasWords(data) ? 'no_text' : 'by_hand' };
+    if (!Object.keys(text).length && !(asksWithPicture(table, data) && whereIs(db, table, key).at !== 'live')) return { state: WRITTEN[table] || !hasWords(data) ? 'no_text' : 'by_hand' };
     const { row, at } = whereIs(db, table, key);
     if (at === 'deleted') return { state: 'deleted' };
     if (at === 'withdrawn') return { state: 'by_hand' };
