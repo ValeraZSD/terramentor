@@ -43,10 +43,10 @@ void main(){
  // where we look in the water: it is squeezed towards the button together with its body
  vec2 y=G.xy+D+q*H.z;
  // the button as a vessel, whose water can stand over the rim and rock
- float cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4))*ss(1.06,.72,abs(X1));
- vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.2:p+q*(K.w-1.)+vec2(0.,K.z-1.),ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
+ float dr=K.x>0.?0.:K.z-1.,cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4))*ss(1.06,.72,abs(X1));
+ vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.2:p+q*(K.w-1.)+vec2(0.,dr),ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
  float box=length(max(b,0.))+min(max(b.x,b.y),0.)-cr,l=length(e)+1e-4,am=.25*(E.x+E.y+E.z+E.w),gd=mix(1.,am*length(e/ax)/l,ss(.15,.75,l*am/max(O.x,.01))),
- wb=(K.x>0.?1.6:1.6-K.y)*N(wp*.55+t*vec2(.05,.09)+.3)+(K.x>0.?.35:.7+K.y)*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km;
+ wb=(K.x>0.?1.6:1.6-K.y)*N(wp*.55+t*vec2(.05,.09)+.3)+(K.x>0.?.35:.7+K.y)*N(wp*1.35-t*vec2(.11,.07)+dr*vec2(.5,1.3)),kv=H.y-box+V*wb,km;
  // a body between a square and a round one: its own distance, and which way its edge faces
  if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
  // the mass of the water: a body that grows or shrinks
@@ -60,7 +60,7 @@ void main(){
  if(s>-.05-O.z){
   // foam: on the edge that moves, and for a moment on what it has left behind
   vec2 f=K.x>0.?m*K.w:p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
-  float fi=ff*mix(.35,1.,fast)*(K.x>0.?1.:1.-K.y*ss(-.3,.9,nb.y));
+  float fi=ff*mix(.35,1.,fast)*(K.x>0.?1.:max(0.,1.-K.y*(ss(-.3,.9,nb.y)+.8*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
   float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
   s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
   float S=max(s,0.)*z0,z=S/fw/(.4+.9*b0*b0),w=(S+li)/(.95+N(vec2(y.x*1.3+.3,s*.4-t*.2)))+g.x*.08*fa*exp(-S*9.),

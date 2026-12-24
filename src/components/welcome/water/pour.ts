@@ -23,20 +23,23 @@ export function pourIn(t: number, b: Vessel, asp: number): Frame {
     // how far it has to go from here; it runs on past an edge that is near
     const [left, right, down, up] = [b.x + asp / 2, asp / 2 - b.x, b.y, 1 - b.y], big = max(left, right, down, up);
     f.E = [max(left, big * .6), max(right, big * .6), max(down, big * .55), max(up, big * .4)];
+    // it falls before it spreads
+    const thin = mix(.62, 1, ease(.1, .75, i));
     const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4;
+    f.E[0] *= thin; f.E[1] *= thin; f.E[3] *= thin;
     f.B = [b.x, b.y]; f.stand = -1; f.size = mean * 1.55 * min(run, 1.4) + .03 * ease(0, .1, t);
     f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
     // as dark as it gets by the time a page can change
     f.deep = 1.6 * ease(.25, 1.2, i); f.li = .34 * ease(.55, 1.2, i);
     // waves as small as it is at first, and its lower edge in more than one tongue
     const wide = asp > .8;
-    f.wo = mix(.46, wide ? .3 : .32, ease(.1, .7, i));
+    f.wo = mix(.46, wide ? .3 : .32, ease(.1, .7, i)) * (1 - (wide ? .5 : .2) * ease(.5, .8, i));
     // they run down faster than it grows, or it would be one shape that gets larger
-    f.K = [0, .7, 1 + .55 * i, max(1, pow((wide ? .6 : .85) / (f.size + .04), .8))];
+    f.K = [0, .7, 1 + .8 * i, max(1, pow((wide ? .6 : .85) / (f.size + .04), .55))];
     f.fa = ease(0, .05, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * (1 + 1.4 * (1 - ease(.1, .6, i)));
     f.far = max(.75, ease(.05, .9, f.size / mean));
     // the mark comes up from under the page's middle
-    f.dp = 1 - ease(.4, .95, i); f.sink = -.2 * f.dp * f.dp;
+    f.dp = 1 - ease(.36, 1.1, i); f.sink = -.45 * f.dp * f.dp;
     f.sd = mix(.35, 1, ease(.9, 1.3, i));
     return f;
 }
