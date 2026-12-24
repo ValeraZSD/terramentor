@@ -44,10 +44,10 @@ mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
 const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-run-screen-'));
 const srcDir = join(scratch, 'creation');
 mkdirSync(srcDir);
-for (const f of ['creationRuns.ts', 'liveTree.ts', 'creationLog.ts']) {
+for (const f of ['creationRuns.ts', 'liveTree.ts', 'creationLog.ts', 'sceneState.ts']) {
     writeFileSync(join(srcDir, f), read(`src/components/creation/${f}`));
 }
-writeFileSync(join(srcDir, 'entry.ts'), "export * from './creationRuns';\nexport * from './liveTree';\n");
+writeFileSync(join(srcDir, 'entry.ts'), "export * from './creationRuns';\nexport * from './liveTree';\nexport * from './sceneState';\n");
 
 const stubDir = join(scratch, 'stubs');
 mkdirSync(stubDir);
@@ -272,6 +272,79 @@ section("Start Studying is offered once the course's first lesson is written");
     const drawn = (view.match(/t\("Start Studying"\)/g) || []).length;
     check('Start Studying is drawn in exactly the two feet that offer it', drawn === 2, String(drawn));
     check("...and opens the course's Study", /studyProject\(/.test(view));
+}
+
+section('the islands show the run the page counts: one tree, one moment');
+{
+    // A run as the store holds it, built by hand: two phases, the first with
+    // two sections of two topics. `done` = how many topics are written.
+    const node = (key, title, depth, status, children = []) => ({ key, title, description: '', depth, status, resourceCount: 0, children });
+    const TOPICS = ['Beat', 'Tempo', 'Pitch', 'Scale'];
+    const course = (done, front = 'generating') => {
+        const topic = (n) => node(`cat-0-el-${n >> 1}-se-${n & 1}`, TOPICS[n], 2, n < done ? 'created' : 'pending');
+        const part = (i) => node(`cat-0-el-${i}`, `Part ${i}`, 1, done >= 2 * i + 2 ? 'created' : done >= 2 * i ? front : 'pending', [topic(2 * i), topic(2 * i + 1)]);
+        return [node('cat-0', 'Rhythm', 0, done >= 4 ? 'created' : front, [part(0), part(1)]), node('cat-1', 'Melody', 0, 'pending')];
+    };
+    const about = (n, exact, topicsDone) => ({ topicsAbout: { n, exact }, topicsDone });
+    const run = (o) => ({ key: 'k', name: 'Music', status: 'live', shape: 'phased', projectId: 7, attempt: 0, startedAt: 1000, tree: [], track: null, ...o });
+    const topicsOf = (s) => s.tree.flatMap(p => p.sections.flatMap(x => x.topics));
+    const fold = client.foldScene ?? (() => ({ tree: [], total: null, done: -1 })), at = client.sceneAt ?? (() => ({ tree: [] }));
+
+    check('a run just started opens from its button; one met later opens as it is',
+        client.openingOf?.(run({}), 1500) === 'create' && client.openingOf?.(run({ tree: course(1) }), 1500) === 'return'
+        && client.openingOf?.(run({}), 60_000) === 'return' && client.openingOf?.(run({ status: 'cancelled' }), 1500) === 'return');
+
+    let m = fold(null, run({}), 0, 'create');
+    check('before the plan there is no island and no count', m.tree.length === 0 && m.total === null && m.done === 0);
+    m = fold(m, run({ tree: course(0), track: about(18, false, 0) }), 40);
+    check('what the plan brings is stamped with the moment it came', topicsOf(m).every(x => x.at === 40 && x.doneAt === null) && m.tree[1].at === 40, JSON.stringify(m.tree[0]?.at));
+    check('the first unwritten topic is the one in work', m.active?.title === 'Beat', String(m.active?.title));
+    m = fold(m, run({ tree: course(1), track: about(18, false, 1) }), 60);
+    m = fold(m, run({ tree: course(2), track: about(18, false, 2) }), 85);
+    const [beat, tempo, pitch] = topicsOf(m);
+    check('a written topic keeps its own moment when the next one is written', beat.at === 40 && beat.doneAt === 60 && tempo.doneAt === 85 && pitch.doneAt === null,
+        JSON.stringify([beat, tempo].map(x => x?.doneAt)));
+    check('the work has moved to the next section', m.active?.title === 'Pitch' && m.active.n === 2, String(m.active?.title));
+
+    // The reported number and the drawn tree come at different moments after a
+    // reload: the count has to be the tree's own.
+    const early = fold(null, run({ status: 'reattached', tree: course(1), track: about(18, false, 3) }), 0, 'return');
+    check('the count is the topics the islands show, not a number that came earlier', early.done === 1 && early.done === topicsOf(early).filter(x => x.doneAt !== null).length, String(early.done));
+    check('the total is what the run expects, and never less than what is there',
+        early.total?.n === 18 && early.total.exact === false && fold(null, run({ tree: course(1), track: about(3, true, 1) }), 0, 'return').total?.n === 4);
+    check('what was there when the screen opened does not arrive again', topicsOf(early).every(x => x.at < -900) && topicsOf(early)[0].doneAt < -900);
+    let late = fold(null, run({ status: 'reattached', phase: 'resources_saved' }), 0, 'return');
+    late = fold(late, run({ status: 'reattached', tree: course(2) }), 1.2);
+    check('...nor when its outline is read a moment after', topicsOf(late).length === 4 && topicsOf(late).every(x => x.at < -900));
+    late = fold(late, run({ status: 'reattached', tree: course(3) }), 9);
+    check('...but a topic written after that does', topicsOf(late)[2].doneAt === 9 && late.done === 3);
+
+    // Stopped inside a topic, then carried on.
+    const stopped = fold(m, run({ status: 'cancelled', tree: course(2, 'cancelled') }), 100);
+    check('a stop keeps the topic it stopped in', stopped.end === 'cancelled' && stopped.active?.title === 'Pitch' && stopped.done === 2);
+    check('its age counts from the stop, also when nothing changes any more',
+        at(fold(stopped, run({ status: 'cancelled', tree: course(2, 'cancelled') }), 130), 131).endAge === 31, String(at(stopped, 131).endAge));
+    const on = fold(stopped, run({ status: 'starting', attempt: 1, tree: course(2, 'pending') }), 140);
+    check('carried on, nothing that stood there rises again', on.end === null && at(on, 141).endAge === -1 && topicsOf(on)[0].doneAt === 60 && topicsOf(on)[2].at === 40);
+    check('a failure is told from a stop', fold(m, run({ status: 'error', tree: course(2, 'error') }), 100).end === 'error');
+    let fresh = fold(null, run({ status: 'error', projectId: null }), 0, 'return');
+    fresh = fold(fresh, run({ projectId: null, startedAt: 9000 }), 20);
+    fresh = fold(fresh, run({ tree: course(0) }), 60);
+    check('tried again from nothing, its plan arrives like a first one', fresh.end === null && fresh.tree[0].at === 60, String(fresh.tree[0]?.at));
+
+    // The end.
+    let end = fold(m, run({ tree: course(3) }), 100);
+    end = fold(end, run({ status: 'complete', tree: course(4) }), 120);
+    check('the page says ready once the last topic has landed, not before', at(end, 120.1).said === false && at(end, 121).said === true && end.active === null && end.done === 4);
+    const away = fold(null, run({ status: 'complete', tree: course(4) }), 0, 'return');
+    check('a course finished while away opens finished', at(away, 0).said === true && at(away, 0).endAge > 10 && topicsOf(away).every(x => x.doneAt < -900));
+
+    // A short course has one level of topics and no phases.
+    const flat = (status) => ['Starter', 'Dough', 'Baking'].map((title, i) => node(`cat-${i}`, title, 1, status));
+    const short = fold(fold(null, run({ shape: 'short', name: 'Sourdough' }), 0, 'create'), run({ shape: 'short', name: 'Sourdough', status: 'complete', tree: flat('created') }), 41);
+    check('a short course is one island with all its topics, and no phase name', short.tree.length === 1 && short.tree[0].plain === true && topicsOf(short).length === 3 && short.done === 3);
+    check('...and its topics land before the page says ready', topicsOf(short).every(x => x.at === 41 && x.doneAt === 41) && at(short, 42).said === false && at(short, 43).said === true);
+    check('the phases of a full course have names', m.tree.every(p => p.plain === false));
 }
 
 console.log(`\ncreation run screen gates: ${pass} passed, ${fail} failed${HEAD ? ' (against HEAD)' : ''}`);
