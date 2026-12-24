@@ -633,6 +633,10 @@ const four = mkNode('Four plain questions', 6);
 const fourBank = mkBank(four, [mc('U1'), mc('U2'), mc('U3'), mc('U4')]);
 r = await submit(four, 4, 4, uuidsOf(fourBank).map((uuid, i) => ({ quizId: fourBank, index: i, uuid, correct: true })));
 check('...and the reply names the answers it counted', JSON.stringify(r.body?.counted) === '[0,1,2,3]', JSON.stringify(r.body?.counted));
+const fifth = mkNode('A stamped question, then four plain ones', 8);
+const fifthBank = mkBank(fifth, [stamp(mc('W0')), mc('W1'), mc('W2'), mc('W3'), mc('W4')]);
+const fifthReply = await submit(fifth, 5, 5, uuidsOf(fifthBank).map((uuid, i) => ({ quizId: fifthBank, index: i, uuid, correct: true })));
+check('...by their places in what was sent, not among the counted ones', JSON.stringify(fifthReply.body?.counted) === '[1,2,3,4]' && fifthReply.body?.proven_total === 4, JSON.stringify(fifthReply.body));
 check('control: four proven answers, all right, pass', r.body?.passed === true && JSON.stringify(evidenceOf(four)) === '[{"score":4,"total":4}]', JSON.stringify(r.body));
 
 // ---- 1c. a veto between the draw and the submission -------------------------

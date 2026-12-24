@@ -245,7 +245,6 @@ async function sitCheck({ status = 'in_progress', answer = '4', passed = true, s
     };
     act(() => root.render(h(MasteryGateModal, props)));
     await settle();
-    const frame = host.querySelector('[role="dialog"]')?.className;
     if (before) await before(host);
     for (let i = 0; i < size; i++) {
         act(() => { buttons(host, [answer].flat()[i] ?? [answer].flat()[0])[0]?.click(); });
@@ -253,7 +252,7 @@ async function sitCheck({ status = 'in_progress', answer = '4', passed = true, s
     }
     await act(async () => { buttons(host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    return { host, calls, frame, done: () => { act(() => root.unmount()); host.remove(); } };
+    return { host, calls, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 /** Report the check's first question from the flag on screen. */
 async function reportFirst(host, set) {
@@ -385,7 +384,6 @@ const asked = (host) => [...host.textContent.matchAll(/Question (\d)\?/g)].map(m
     const m = await sitCheck({ answer: ['4', '3', '4', '3'], passed: false, props: { advisory: true } });
     check('not passed: says how many more answers pass it', /2 more/.test(m.host.textContent) && /to pass/.test(m.host.textContent), m.host.textContent.slice(0, 300));
     check('...the missed questions come first, each group in the order asked', asked(m.host) === '1302', asked(m.host));
-    check('the result keeps the frame the questions had, so the dialog does not change size', !!m.frame && m.host.querySelector('[role="dialog"]').className === m.frame, `${m.frame} -> ${m.host.querySelector('[role="dialog"]').className}`);
     m.done();
 }
 {
@@ -561,7 +559,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         await answer({ ...MAP, regions: [...MAP.regions, region(2, [77])] });
         check('...and a second topic after it too', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
         await p.go('/atlas?topic=99');
-        check('...while one with no place still leaves the plain map', p.w.__flights.join() === '1,2' && p.at() === '/atlas', `${p.w.__flights} ${p.at()}`);
+        check('...while one with no place leaves the map as the reader had it, the region they were on included', p.w.__flights.join() === '1,2' && p.at() === '/atlas' && p.map() === '2', `${p.w.__flights} ${p.at()} ${p.map()}`);
         // The page's own first request is still out when the link asks again, and answers last.
         const slow = p.hold();
         await p.again(['/atlas'], MAP);

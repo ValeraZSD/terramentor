@@ -509,9 +509,10 @@ export default function AtlasView() {
      * reader and is open in the list. A finished mastery check links here.
      *
      * Used once and taken out of the address, so Back and a reload open the
-     * map plain. A topic with no place on the map leaves the plain map too,
-     * but only once the server has answered: the copy kept from the last visit
-     * can be older than the topic's place.
+     * map plain. A topic with no place on the map changes nothing on it (a
+     * region the reader has open stays open), but only once the server has
+     * answered: the copy kept from the last visit can be older than the
+     * topic's place.
      */
     const followed = useRef<string | null>(null);
     useEffect(() => {
