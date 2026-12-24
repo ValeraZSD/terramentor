@@ -13,6 +13,8 @@ const FLAGS = ['--headless=new', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--lang=en-US', '--edge-skip-compat-layer-relaunch',
     '--remote-debugging-port=0'];
+/** Longer than any command takes on a slow runner. A promise the page never settles then fails where it stands, and does not hold up the whole suite. */
+const LIMIT_MS = 120_000;
 /** What Chromium ends with when another one has the profile. */
 const PROFILE_IN_USE = 21;
 
@@ -47,22 +49,25 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
     let next = 0;
     const pending = new Map();
     const tabs = new Map();
-    ws.onclose = () => { for (const p of pending.values()) p.bad(new Error('the browser is gone')); pending.clear(); };
+    /** The command with this number, which waits no longer. */
+    const settle = (id) => { const p = pending.get(id); clearTimeout(p?.late); pending.delete(id); return p; };
+    ws.onclose = () => { for (const id of [...pending.keys()]) settle(id).bad(new Error('the browser is gone')); };
     ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
         if (m.method === 'Runtime.exceptionThrown') {
             const d = m.params.exceptionDetails;
             tabs.get(m.sessionId)?.errors.push(d.exception?.description ?? d.text);
         }
-        const p = m.id === undefined ? null : pending.get(m.id);
+        const p = m.id === undefined ? null : settle(m.id);
         if (!p) return;
-        pending.delete(m.id);
         if (m.error) p.bad(new Error(`${m.error.message} (${p.method})`)); else p.ok(m.result);
     };
     const send = (method, params = {}, sessionId = undefined) => new Promise((ok, bad) => {
         if (ws.readyState !== WebSocket.OPEN) return bad(new Error(`the browser is gone (${method})`));
-        pending.set(++next, { ok, bad, method });
-        ws.send(JSON.stringify({ id: next, method, params, sessionId }));
+        const id = ++next;
+        const late = setTimeout(() => settle(id)?.bad(new Error(`no reply in ${LIMIT_MS / 1000} s: ${method} ${(params.expression ?? params.url ?? '').slice(0, 300)}`)), LIMIT_MS);
+        pending.set(id, { ok, bad, method, sessionId, late });
+        ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
 
     async function open(url) {
@@ -89,7 +94,8 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
             }
             throw new Error(`${to} did not load`);
         };
-        const close = () => send('Target.closeTarget', { targetId }).catch(() => { });
+        /** What it is still asked by then never gets a reply. */
+        const close = async () => { await send('Target.closeTarget', { targetId }).catch(() => { }); for (const [id, p] of pending) if (p.sessionId === sessionId) settle(id); };
         /** Run `fn` in every page of this tab from now on, before the page's own scripts. */
         const first = (fn) => send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn})()` }, sessionId);
         await go(url);
