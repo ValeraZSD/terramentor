@@ -2,18 +2,22 @@
 //
 // Not in localStorage, which Chromium writes up to a minute late
 // (`answerStore.ts`): the dialog says that the answers are kept and that it may
-// be closed, so they have to be on the disk by then. One a topic, the last.
-import type { CheckResult } from '../components/MasteryGateModal';
+// be closed, so they have to be on the disk by then.
+//
+// A check is kept under the attempt id it will be handed in under, so however
+// often that happens, from a second tab or after a page that died, the
+// computer counts it once. Like the answers that wait to be sent it stays when
+// its course is taken off this device or the learner signs out: it is there
+// again after the next sign-in.
 import type { DrawnQuestion } from '../types';
 import type { AnswerTiming } from '../utils/answerClock';
-import { allAnswers } from './answerStore';
+import { allAnswers, answersKnown } from './answerStore';
 import { diskOf } from './disk';
 import { topicName } from './topicNames';
 
-/** A check as it was sent: its answers as they were compared, how they were marked, and its attempt id. */
-export interface SentCheck { answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[] }
-
 export interface BegunCheck {
+    /** Its attempt id. */
+    id: string;
     node: number;
     /** The topic's identity: its number can be another's by the time it is read (`topicNames.ts`). */
     uuid?: string;
@@ -26,48 +30,62 @@ export interface BegunCheck {
     timings: AnswerTiming[];
     minQ: number;
     retake: boolean;
-    /** It was sent, and the page was gone before it knew what became of it. */
-    sent?: SentCheck;
 }
 
 const STORE = 'checks';
-const disk = diskOf('terramentor-checks', { [STORE]: 'node' }, 4_000);
-/** A disk that is silent for longer does not hold up a check. */
-const PATIENCE_MS = 3_000;
+/** A check waits for this one to be read, twice as long at worst: shorter than the answers' own. */
+const disk = diskOf('terramentor-checks', { [STORE]: 'id' }, 2_000);
 
-/** What each topic's row is to be, null for none. Written one after the other, and of several for one topic only the last. */
-const wanted = new Map<number, BegunCheck | null>();
+/** Those this page has found or put there. One that is gone since was handed in or passed by in another tab, and is not put back. */
+const known = new Set<string>();
+/** What each row is to be, null for none. Written one after the other, and of several for one check only the last. */
+const wanted = new Map<string, BegunCheck | null>();
 let writing: Promise<boolean> | null = null;
+
+async function put(check: BegunCheck): Promise<boolean> {
+    const again = known.has(check.id);
+    const found = await disk!('readwrite', [STORE], (s) => {
+        const asked = s(STORE).getKey(check.id);
+        asked.onsuccess = () => { if (asked.result !== undefined || !again) s(STORE).put(check); };
+        return asked;
+    });
+    known.add(check.id);
+    return found !== undefined || !again;
+}
 
 async function write(): Promise<boolean> {
     let there = true;
-    for (const [node, check] of wanted) {
-        wanted.delete(node);
-        there = await disk!('readwrite', [STORE], s => (check ? s(STORE).put(check) : s(STORE).delete(node)) as IDBRequest<unknown>).then(() => true, () => false);
+    for (const [id, check] of wanted) {
+        wanted.delete(id);
+        there = await (check ? put(check) : disk!('readwrite', [STORE], s => s(STORE).delete(id)).then(() => true)).catch(() => false);
     }
     writing = null;
     return there;
 }
 
-function want(node: number, check: BegunCheck | null): Promise<boolean> {
+function want(id: string, check: BegunCheck | null): Promise<boolean> {
     if (!disk) return Promise.resolve(false);
-    wanted.set(node, check);
+    wanted.set(id, check);
     return writing ??= write();
 }
 
 /** Resolves once it is on the disk: false when it is not. */
-export const keepBegun = (check: BegunCheck): Promise<boolean> => want(check.node, { ...check, uuid: topicName(check.node)?.[1] });
-/** Handed in, or no check can be made of it. */
-export const dropBegun = (node: number): void => { void want(node, null); };
+export const keepBegun = (check: BegunCheck): Promise<boolean> => want(check.id, { ...check, uuid: topicName(check.node)?.[1] });
+/** Handed in, passed by, or no check can be made of it. */
+export const dropBegun = (id: string): void => { known.add(id); void want(id, null); };
 
-/** The check of this topic that was begun and not handed in. */
+/** The check of this topic that was begun last and not handed in. Rejects when the disk does not say. */
 export async function begunCheck(node: number, projectId: number): Promise<BegunCheck | null> {
     if (!disk) return null;
-    const read = Promise.resolve(writing).then(() => disk('readonly', [STORE], s => s(STORE).get(node) as IDBRequest<BegunCheck | undefined>)).catch(() => undefined);
-    const found = await Promise.race([read, new Promise<undefined>(ok => setTimeout(ok, PATIENCE_MS))]);
+    await writing;
+    const [rows] = await Promise.all([disk('readonly', [STORE], s => s(STORE).getAll() as IDBRequest<BegunCheck[]>), answersKnown()]);
     const uuid = topicName(node)?.[1];
-    if (!found || found.projectId !== projectId || (uuid && found.uuid && found.uuid !== uuid) || !Object.keys(found.answers).length) return null;
-    // It was handed in after all: only its row here had not gone yet.
-    if (found.sent && allAnswers().some(a => a.id === found.sent!.id)) { dropBegun(node); return null; }
-    return found;
+    const mine = rows.filter(c => (uuid && c.uuid ? c.uuid === uuid : c.node === node && c.projectId === projectId)).sort((a, b) => b.at - a.at);
+    for (const check of mine) {
+        known.add(check.id);
+        // Handed in after all: only its row here had not gone yet.
+        if (!allAnswers().some(a => a.id === check.id && a.refused === undefined)) return check;
+        dropBegun(check.id);
+    }
+    return null;
 }

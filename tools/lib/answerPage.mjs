@@ -107,9 +107,10 @@ export function diskOf(answers, ms, writes = 0) {
 
 /**
  * An IndexedDB in memory, with what src/offline/disk.ts asks of one. Handed to
- * a second page it is the same browser after a reload. `rows` is what a store
- * holds, `put` writes a row as an earlier page would have, and with `broken`
- * nothing can be written.
+ * a second page it is the same browser after a reload, or another tab. `rows`
+ * is what a store holds, `put` writes a row as an earlier page would have. With
+ * `broken` nothing can be written (a name: to that database), with `unreadable` nothing be read, and with
+ * `silent` neither is done and nobody is told.
  */
 export function memoryDisk() {
     const names = new Map();
@@ -117,6 +118,8 @@ export function memoryDisk() {
     const held = (name, store) => names.get(name)?.get(store);
     const disk = {
         broken: false,
+        unreadable: false,
+        silent: false,
         rows: (name, store) => [...(held(name, store)?.rows.values() ?? [])],
         put: (name, store, key, row) => {
             if (!names.has(name)) names.set(name, new Map());
@@ -124,7 +127,7 @@ export function memoryDisk() {
             held(name, store).rows.set(row[key], copy(row));
         },
         open(name) {
-            const asked = {};
+            const asked = {}, broken = () => disk.broken === true || disk.broken === name;
             setTimeout(() => {
                 const isNew = !names.has(name);
                 if (isNew) names.set(name, new Map());
@@ -134,15 +137,16 @@ export function memoryDisk() {
                     transaction: (_, mode) => {
                         const tx = { error: null, objectStore: (store) => {
                             const { key, rows } = held(name, store);
-                            const found = (v) => ({ result: copy(v) });
+                            const found = (v) => { const asked = { result: copy(v) }; void Promise.resolve().then(() => asked.onsuccess?.()); return asked; };
+                            const may = () => !broken() && !disk.silent;
                             return {
                                 get: (k) => found(rows.get(k)), getKey: (k) => found(rows.has(k) ? k : undefined), count: () => found(rows.size),
                                 getAll: () => found([...rows.values()]), getAllKeys: () => found([...rows.keys()]),
-                                put: (row) => { if (!disk.broken) rows.set(row[key], copy(row)); return found(row[key]); },
-                                delete: (k) => { rows.delete(k); return found(undefined); },
+                                put: (row) => { if (may()) rows.set(row[key], copy(row)); return found(row[key]); },
+                                delete: (k) => { if (may()) rows.delete(k); return found(undefined); },
                             };
                         } };
-                        setTimeout(() => (disk.broken && mode === 'readwrite' ? tx.onabort?.() : tx.oncomplete?.()), 0);
+                        setTimeout(() => (disk.silent ? undefined : (mode === 'readwrite' ? broken() : disk.unreadable) ? tx.onabort?.() : tx.oncomplete?.()), 0);
                         return tx;
                     },
                 };

@@ -12,6 +12,7 @@ import { api } from '../api';
 import { confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
 import { giveAnswer, onAnswerSettled, takenMeanwhile } from './answerSender';
 import { allAnswers, onAnswersChange, useWaiting, writeAnswer, type WaitingAnswer } from './answerStore';
+import { dropBegun } from './begunChecks';
 import { keptHere } from './courses';
 import { deviceTake } from './engineClient';
 // First in line to hear of an answer (`onAnswerSettled`): what the computer makes of a check is its word from after it took it.
@@ -146,6 +147,8 @@ async function ask(id: string, check: Check, tries = 0): Promise<void> {
 }
 
 onAnswerSettled(({ answer, outcome, watched, reply }) => {
+    // The page it was handed in on may have died before it let go of it.
+    if (answer.kind === 'check' && outcome === 'recorded') dropBegun(answer.id);
     // While the screen that handed it in waits, `giveCheck` has the reply, or asks for it.
     if (answer.kind !== 'check' || watched || heard.has(answer.id)) return;
     const check = unheard.get(answer.id) ?? { given: asGiven(answer), told: (answer.shown ?? {}) as Told };
