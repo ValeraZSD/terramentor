@@ -20,7 +20,8 @@
 //     remember it tried (its storage refused: it would reload forever), it
 //     shows a line and a Reload button.
 //   - a page that does come up after a repair reports that it recovered; one
-//     that comes up while the repair runs is left running.
+//     that comes up while the repair runs is left running, and told that its
+//     service worker and saved pages are gone.
 //
 // The build id is stamped first in <head> (server/buildId.js), so it is
 // already there when this runs; a page without one is the dev server's, and
@@ -153,6 +154,12 @@
             }, STEP_MS);
         });
     }
+    /** The app came up while the repair ran (it can take seconds): it is left
+     *  running, and told that its worker and its saved pages are gone, which
+     *  it puts back itself (src/sw-register.ts). */
+    function leaveRunning() {
+        try { dispatchEvent(new Event('terramentor:repaired')); } catch (e) { /* the next load has them again */ }
+    }
     function showPanel() {
         if (panel) return;
         // An update's film would lie over the one thing to press.
@@ -230,11 +237,12 @@
             // The server is asked again: the panel can stay up a long time,
             // and one that is gone now (offline) leaves the cached copy as
             // all there is, so nothing is dropped.
+            var dropped = false;
             probe().then(function (serverBuild) {
-                return serverBuild !== null ? repair() : null;
+                dropped = serverBuild !== null;
+                return dropped ? repair() : null;
             }).then(function () {
-                // The app came up while it repaired: leave it running.
-                if (stopped || mounted()) return;
+                if (stopped || mounted()) { if (dropped) leaveRunning(); return; }
                 location.reload();
             });
         });
@@ -271,9 +279,7 @@
             // it already tried.
             if (online && !again && remember(true)) {
                 repair().then(function () {
-                    // The app came up while the repair ran (it can take
-                    // seconds): leave it running, and forget the attempt.
-                    if (stopped || mounted()) { remember(false); return; }
+                    if (stopped || mounted()) { remember(false); leaveRunning(); return; }
                     location.reload();
                 });
             } else {

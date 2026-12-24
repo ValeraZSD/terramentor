@@ -1331,6 +1331,64 @@ scenario('the app, from a cold start with a computer that is silent', async (c) 
     c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 25_000, p.afterThePage);
 });
 
+/** Is there a worker in charge, and the app's page with it? Runs in the page. */
+const appKept = async () => !!(await navigator.serviceWorker.getRegistration())?.active && !!await caches.match('/', { ignoreVary: true });
+
+scenario('a page that comes up while the boot guard repairs it', async (c) => {
+    const mine = await imported();
+    const p = await realPhone(c, 'late');
+    c.check('fixture: the first visit leaves the app on the phone', await until(() => p.tab.run(appKept), 60_000));
+    // Without that answer the page stays empty; and the guard's clock is this scenario's.
+    let answers;
+    const silence = new Promise((ok) => { answers = ok; });
+    c.atEnd(() => answers());
+    p.g.rule = ({ path }) => (path === '/api/auth/status' ? { hold: silence } : 'pass');
+    const guard = readFileSync(join(ROOT, 'public/boot-guard.js'), 'utf8');
+    if (!/DEADLINE_MS = 15000/.test(guard) || !/PROBE_MS = 4000/.test(guard) || !/STEP_MS = 3000/.test(guard)) throw new Error('the guard has other times now');
+    await p.tab.first(() => {
+        const wait = window.setTimeout, now = Date.now, drop = CacheStorage.prototype.delete;
+        window.setTimeout = (f, ms, ...a) => wait(f, ms === 4_000 || ms === 3_000 ? 60_000 : ms, ...a);
+        window.ahead = 0;
+        Date.now = () => now() + window.ahead;
+        CacheStorage.prototype.delete = async function (name) { while (!window.mayDrop) await new Promise((r) => { wait(r, 50); }); return drop.call(this, name); };
+    });
+    const empty = () => !document.getElementById('root').firstElementChild;
+    void p.tab.go(`${p.g.url}/`).catch(() => { });
+    c.check('fixture: the page has loaded, and shows nothing yet', await until(() => p.tab.run(() => window.ahead === 0 && document.readyState === 'complete').catch(() => false), 30_000) && await p.tab.run(empty));
+    await p.tab.run(() => { window.ahead = 20_000; window.samePage = true; });
+    const gone = async () => !(await navigator.serviceWorker.getRegistrations()).length;
+    c.check('fixture: the guard drops its worker', await until(() => p.tab.run(gone), 20_000));
+    answers();
+    c.check('fixture: the page comes up meanwhile, without one', await until(async () => !await p.tab.run(empty), 20_000) && await p.tab.run(gone));
+    await p.tab.run(() => { window.mayDrop = true; });
+    c.check('the page is left running, and has the app kept again', await until(() => p.tab.run(appKept), 60_000) && await p.tab.run(() => window.samePage === true), await p.tab.run(async () => ({ same: window.samePage, workers: (await navigator.serviceWorker.getRegistrations()).length, caches: await caches.keys() })));
+    // Nobody says that it is gone this time.
+    await p.tab.run(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); });
+    const kept = await p.keep(mine.id);
+    c.check('a course is downloaded where the worker is gone', kept === mine.id, kept);
+    p.g.close();
+    c.check('…and opens from a cold start without the computer', await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus') !== null, await p.tab.run(() => document.body?.innerText.slice(0, 400)).catch((e) => e.message));
+});
+
+scenario('a page that was on its way as the worker took over', async (c) => {
+    const g = await gateway(appPort);
+    const on = await startTabs(exe, join(scratch, 'on-its-way'));
+    let worker, page;
+    const held = { '/sw.js': new Promise((ok) => { worker = ok; }), '/settings': new Promise((ok) => { page = ok; }) };
+    c.atEnd(async () => { worker(); page(); await on.close(); g.close(); });
+    g.rule = ({ path }) => (held[path] ? { hold: held[path] } : 'pass');
+    const asked = (path) => until(() => g.log.some((r) => r.path === path), 30_000);
+    const inCharge = () => !!navigator.serviceWorker.controller;
+    const first = await on.open(`${g.url}/`), tab = await on.open('about:blank');
+    await asked('/sw.js');
+    void tab.go(`${g.url}/settings`).catch(() => { });
+    await asked('/settings');
+    worker();
+    c.check('fixture: the worker takes over the page that is open', await until(() => first.run(inCharge), 60_000));
+    page();
+    c.check('the page that was asked for before has it too', await until(() => tab.run(inCharge).catch(() => false), 20_000), await tab.run(async () => [location.pathname, document.readyState, (await navigator.serviceWorker.getRegistration())?.active?.state]));
+});
+
 scenario('a code question in the app, without the computer', async (c) => {
     const p = await realPhone(c, 'code');
     // Its home would show the question, and fetch the editor.
