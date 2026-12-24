@@ -69,7 +69,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
         initialFocus: skipRef,
-        onEscape: () => (phase === 'end' || still || (kept && !showing) ? onClose() : skip()),
+        onEscape: () => (phase === 'end' || (still && phase === 'film') || (kept && !showing) ? onClose() : skip()),
     });
 
     const id = data.project.id;
@@ -99,7 +99,8 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
         dialogRef.current?.focus({ preventScroll: true });
     };
 
-    const skippable = phase !== 'end' && !still && (!kept || showing > 0);
+    // A long wait can be left by everyone, a film only by who is shown one.
+    const skippable = (phase === 'opening' && waiting) || (phase !== 'end' && !still && (!kept || showing > 0));
     return createPortal(
         <div
             ref={dialogRef}

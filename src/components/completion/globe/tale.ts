@@ -4,7 +4,7 @@
  */
 import type { CompletionScene, ProjectCompletion } from '../../../types';
 import { uiLocale } from '../../../utils/locale';
-import { completionEyebrow, completionFootnote, completionStats, completionStory, type SummaryStat, type SummaryText } from '../summary';
+import { completionEyebrow, completionFootnote, completionStats, completionStory, withYears, type SummaryStat, type SummaryText } from '../summary';
 import type { Built } from './build';
 import { ringOf, type Ring } from './ring';
 import { explain } from './words';
@@ -38,7 +38,7 @@ export function clockTime(time: string): string {
         .format(new Date(Date.UTC(2000, 0, 1, h % 24, m)));
 }
 
-/** A day beside the ring, with its year when the course ran over a New Year. */
+/** A day beside the ring, with its year when that is not plain. */
 function ringDay(day: string, years: boolean): string {
     return new Intl.DateTimeFormat(uiLocale(), {
         day: 'numeric', month: 'short', ...(years && { year: 'numeric' }), timeZone: 'UTC',
@@ -47,7 +47,7 @@ function ringDay(day: string, years: boolean): string {
 
 export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, plan }: Built, text: SummaryText): Tale {
     const ring = ringOf(scene);
-    const years = ring.from.slice(0, 4) !== ring.to.slice(0, 4);
+    const years = withYears(ring.from, ring.to);
     const end = (v: string, year: boolean) => (ring.bars.length < 2 || !v ? '' : ring.unit === 'day' ? ringDay(v, year) : clockTime(v));
     return {
         eyebrow: completionEyebrow(data, text),

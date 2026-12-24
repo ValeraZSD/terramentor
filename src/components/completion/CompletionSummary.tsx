@@ -20,7 +20,7 @@ import { renderCertificate } from './certificate';
 import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
-    chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote,
+    chartLine, completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote, withYears,
     type SummaryText,
 } from './summary';
 
@@ -114,7 +114,7 @@ export default function CompletionSummary() {
     const finishedOn = span ? text.date(span.lastDay) : '';
     // The chart ends on the day it was finished: then no other line says it.
     const charted = !!timeline && !!span;
-    const years = !!span && span.firstDay.slice(0, 4) !== span.lastDay.slice(0, 4);
+    const years = !!span && withYears(span.firstDay, span.lastDay);
     const alreadyFiled = project.status !== 'active';
 
     const savePicture = async (paint: () => Promise<Blob>) => {

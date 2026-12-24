@@ -19,7 +19,7 @@ import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
 import type { GlobeData } from './data';
-import { atRest, captionAt, countShown, explains, filmOf, hintShown, SKIPPING, type Film } from './film';
+import { atRest, captionAt, countShown, explains, filmOf, hintRead, hintShown, SKIPPING, type Film } from './film';
 import { paintGlobe, type Painter } from './paint';
 import { scenePalette, type ScenePalette } from './palette';
 import { poster } from './poster';
@@ -127,6 +127,10 @@ export default function FinishedGlobe({
 
     const [stage, setStage] = useState<Stage | null>(null);
     const [home, setHome] = useState<Home | null>(null);
+    /** The film was left before its line about the land could be read. */
+    const [unread, setUnread] = useState(false);
+    /** The film has explained the land: under the figures it is said again only to a screen reader. */
+    const filmed = explains(plan) && !still && !(atEnd && showing === 0) && !unread;
     const parts = useRef<{ film?: Film; painter?: Painter | null; colours?: ScenePalette; stage?: Stage; home?: Home; count: number }>({ count: -1 });
     const clock = useRef({ t: 0, skip: -1 });
 
@@ -235,7 +239,7 @@ export default function FinishedGlobe({
         const film = filmOf(plan, direct(plan, stage, rest, { x: stage.w / 2, y: stage.h / 2 }), stage, rest, words);
         Object.assign(parts.current, { stage, home: rest, film });
         setHome(rest);
-    }, [stage, tale, sky, plan]);
+    }, [stage, tale, sky, plan, filmed]);
 
     useEffect(() => {
         if (!ready) return;
@@ -277,6 +281,7 @@ export default function FinishedGlobe({
         clock.current = { t: straightToEnd ? plan.secs : 0, skip: -1 };
         drawNow.current();
         listeners.current.onBegin();
+        setUnread(false);
         let ended = straightToEnd;
         if (ended) listeners.current.onEnd();
         if (still) return;
@@ -296,7 +301,10 @@ export default function FinishedGlobe({
             if (!straightToEnd && seen < FRAMES_JUDGED && ms) {
                 seen++;
                 spent += ms;
-                if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) c.t = Math.max(c.t, plan.secs);
+                if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) {
+                    setUnread(!hintRead(plan, c.t));
+                    c.t = Math.max(c.t, plan.secs);
+                }
             }
             if (c.skip > SKIPPING) { c.t = Math.max(c.t, plan.secs); c.skip = -1; }
             let words = 0;
@@ -314,14 +322,14 @@ export default function FinishedGlobe({
 
     useEffect(() => {
         const c = clock.current;
-        if (skipped && c.skip < 0 && c.t < plan.secs) c.skip = 0;
+        if (!skipped || c.skip >= 0 || c.t >= plan.secs) return;
+        c.skip = 0;
+        setUnread(!hintRead(plan, c.t));
     }, [skipped, plan]);
 
     const wide = stage?.wide ?? false;
     const low = !!stage && !wide && stage.h < 760;
     const short = isShort(stage);
-    /** The film has explained the land: under the figures it is said again only to a screen reader. */
-    const filmed = explains(plan) && !still && !(atEnd && showing === 0);
     const s = short ? 0.66 : stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
     // Sizes follow the interface scale, and beside the globe the window too.
     const size = (phone: number, beside: number, least = 0.8125) =>

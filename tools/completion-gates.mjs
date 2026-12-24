@@ -597,6 +597,8 @@ const text = {
         !keysOf({ span: everyDay }).includes('streak') && !/in a row/.test(summary.completionCaption({ ...rich, span: everyDay }, text)));
     check('…a shorter run is news', keysOf({ span: { ...everyDay, longestStreak: 12 } }).includes('streak'));
     const labelOf = (key, patch) => summary.completionStats({ ...rich, effort: { ...rich.effort, reviews: 0, answers: 0, accuracy: null }, ...patch }, { ...text, duration: () => '3 hr' }).find(s => s.key === key)?.label;
+    const now = new Date().getFullYear();
+    eq('two dates carry their year unless both are of this one', [[now, now], [now - 1, now], [now - 1, now - 1]].map(([a, b]) => summary.withYears(`${a}-02-01`, `${b}-03-01`)).join(), 'false,true,true');
     eq('the run is the longest there was, not one still going', labelOf('streak', { span: { ...everyDay, longestStreak: 12 } }), 'most days in a row');
     eq('time the clock saw only a part of is "timed since", not "studied since"', labelOf('time', { time: { totalMs: 9e6, partial: true, since: '2026-06-03' } }), 'timed since 2026-06-03');
     const provenOf = (proven) => keysOf({ work: { ...rich.work, topics: { total: 5, completed: 5, skipped: 0 } }, mastery: { ...rich.mastery, proven } }).includes('proven');
@@ -896,6 +898,9 @@ section('the film of any course');
             eq('a course too small for the map gets its globe', await ended(globe.globeData(about({ topics: { total: 3, completed: 3, skipped: 0 } }), false, new AbortController().signal)), 'drawn');
             eq('…and the library is not mapped for that either', maps, 1);
 
+            const byCards = await ended(globe.globeData(about({ topics: { total: 5, completed: 0, skipped: 0 }, cards: { total: 9, met: 9 } }), false, new AbortController().signal));
+            check('a course whose topics were all closed by their cards is looked for on the map', byCards === 'drawn' && maps === 2, `${byCards}, ${maps} asked`);
+
             // The library's map stands for the course or nothing does: a slow
             // computer must not show another planet than a fast one.
             const slowly = async (atlas) => {
@@ -921,7 +926,7 @@ section('the film of any course');
             const left = globe.globeData(about({}), false, gone.signal);
             gone.abort();
             eq('so does leaving the screen', await ended(left), 'given up');
-            check('and no worker is left running', made.length === 7 && made.every(w => w.stopped));
+            check('and no worker is left running', made.length === 8 && made.every(w => w.stopped));
         } finally {
             delete globalThis.Worker;
             delete globalThis.__ask;
@@ -1180,6 +1185,17 @@ section('the screen');
             await view.act(async () => { await new Promise(r => later(r, 30)); });
             check('a globe that never comes is not waited for', card());
             g.setTimeout = (f, ms, ...a) => later(f, ms > 1000 && ms < 5000 ? 5 : ms, ...a);
+            await open({ data: () => new Promise(() => { }) });
+            await view.act(async () => { await new Promise(r => later(r, 30)); });
+            for (const [who, kept, motion] of [['with reduced motion', false, 'reduce'], ['opened from the menu', true, '']]) {
+                if (motion) doc.documentElement.setAttribute('data-motion', motion);
+                await open({ data: () => new Promise(() => { }) }, {}, kept);
+                await view.act(async () => { await new Promise(r => later(r, 30)); });
+                const way = !!buttonNamed('Skip');
+                if (motion) await press('Escape'); else await view.act(async () => { buttonNamed('Skip')?.click(); });
+                check(`a long wait ${who} can be skipped to the summary`, way && card() && closed === 0, `skip ${way}, card ${card()}, closed ${closed}`);
+                doc.documentElement.removeAttribute('data-motion');
+            }
             await open({ data: () => new Promise(() => { }) });
             await view.act(async () => { await new Promise(r => later(r, 30)); });
             check('a globe that takes long says what it is waiting for, with a way past it', /Drawing your atlas/.test(doc.querySelector('[role="status"]')?.textContent ?? '') && !!buttonNamed('Skip') && !card());

@@ -97,7 +97,9 @@ export async function globeData(data: ProjectCompletion, brief: boolean, signal:
         // Finishing a topic makes the server work the map out again, seconds for a
         // large library. A map that is late or cannot be had is no reason to show
         // another planet: the course would have a different one every time.
-        const mapped = isDeck(data.work) || data.work.topics.completed < LEAST_ON_MAP ? null : api.getAtlas();
+        // A topic closed by its cards is walked, and is not among the completed ones.
+        const { total, skipped } = data.work.topics;
+        const mapped = isDeck(data.work) || total - skipped < LEAST_ON_MAP ? null : api.getAtlas();
         mapped?.catch(() => { });
         const scene = await asked;
         const course = walkOf(scene);

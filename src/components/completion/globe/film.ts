@@ -132,6 +132,8 @@ export const countShown = ({ start, end, linger }: Plan, t: number) =>
     ease(start - 0.1, start + 0.15, t) * (1 - ease(end + linger - 0.11, end + linger - 0.01, t));
 /** A short film, or one with nothing to walk, does not stop to explain itself. */
 export const explains = ({ brief, steps }: Plan): boolean => !brief && steps.length > 1;
+/** By now it has been up long enough to be read. */
+export const hintRead = ({ start }: Plan, t: number): boolean => t >= start + 2.4;
 export function hintShown(plan: Plan, t: number): number {
     if (!explains(plan)) return 0;
     const { start, end, others } = plan;

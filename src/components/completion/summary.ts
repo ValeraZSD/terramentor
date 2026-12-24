@@ -107,6 +107,10 @@ export function completionStory({ span, schedule }: Pick<ProjectCompletion, 'spa
     return glued(out.join(' '));
 }
 
+/** Two dates need their year when they are not both of this one. */
+export const withYears = (first: string, last: string): boolean =>
+    first.slice(0, 4) !== last.slice(0, 4) || Number(last.slice(0, 4)) !== new Date().getFullYear();
+
 /** A number stays on the line of the word it counts. */
 export const glued = (says: string) => says.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
 
