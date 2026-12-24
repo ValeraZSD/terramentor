@@ -196,13 +196,14 @@ section('editing keeps the reviews');
     const bin = (await call('GET', '/api/deleted')).body.items;
     ok('the removed cover\'s card is in Recently deleted', bin.some(i => i.table === 'flashcards' && i.id === b.id && i.title), bin);
     const read = (await call('GET', `/api/covered-pictures/${a.id}`)).body;
-    ok('a number a removed cover had is not given out again', read.highest >= next && !read.shapes.some(s => s.n === 2), read);
+    const added = read.cards.find(c => c.name === 'Vena cava').n;
+    ok('a part added later has a number by chance, not the next one another device would take too', added !== next && added > 1000 && read.highest === added && !read.shapes.some(s => s.n === 2), read);
 
     // A page that still shows cover 2 saves it: that is a new card, never a clash with the deleted one.
     ok('Restore brings it back', (await call('POST', `/api/deleted/flashcards/${b.id}/restore`)).status === 200);
     const back = all('SELECT id, covers, review_count FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
     ok('…with its review', back.find(r => r.id === b.id)?.review_count === 1);
-    ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort().join() === `1,2,3,${next}`; }), back);
+    ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort((x, y) => x - y).join() === `1,2,3,${added}`; }), back);
 
     // The part covered again instead of brought back: the new cover has a number of its own.
     const now = async () => (await call('GET', `/api/covered-pictures/${a.id}`)).body;
@@ -226,8 +227,25 @@ section('editing keeps the reviews');
     await call('DELETE', `/api/ai/flashcards/${twin}`);
     await call('POST', `/api/deleted/flashcards/${a.id}/restore`);
 
+    // As on a second device, or after "Delete for good": the same picture, another part added, and no row of the first.
+    const partOf = (name) => { const r = all('SELECT id, uuid, covers FROM live_flashcards WHERE cover_set = ? AND back = ?', set, name)[0]; return { id: r.id, uuid: r.uuid, n: parseCovers(r.covers).ask }; };
+    const start = await now();
+    await save(start, [...start.shapes, box(start.highest + 1, 0.3, 'Added here')]);
+    const here = partOf('Added here');
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(here.id);
+    await save(await now(), start.shapes);
+    await save(await now(), [...start.shapes, box(start.highest + 1, 0.35, 'Added there')]);
+    const there = partOf('Added there');
+    ok('two parts added to one picture apart are two cards wherever they meet', here.uuid !== there.uuid && here.n !== there.n, { here, there });
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(there.id);
+    await save(await now(), start.shapes);
     const none = await call('PUT', `/api/covered-pictures/${a.id}`, { shapes: [] });
     ok('an edit that covers nothing is refused and changes nothing', none.status === 400 && all('SELECT id FROM live_flashcards WHERE cover_set = ?', set).length === 4, none);
+    const { addAssistantCard } = await import(`${B}assistantWrites.js`);
+    const heading = one('SELECT front, node_id FROM flashcards WHERE id = ?', a.id);
+    const proposed = addAssistantCard({ nodeId: heading.node_id, front: heading.front, back: 'A muscle', byLearner: true });
+    ok('a card that asks with the picture\'s heading can still be added', !!heading.front && proposed.existed === false, proposed);
+    db.prepare('DELETE FROM flashcards WHERE id = ?').run(proposed.id);
     const plain = Number(db.prepare("INSERT INTO flashcards (node_id, front, back) VALUES (?, 'What pumps blood?', 'The heart')").run(topic).lastInsertRowid);
     same('an ordinary card is not one of these', [(await call('GET', `/api/covered-pictures/${plain}`)).status, (await call('PUT', `/api/covered-pictures/${plain}`, { shapes: [box(1, 0.1)] })).status], [404, 404]);
 }
@@ -241,7 +259,7 @@ section('two pages on one picture');
     const put = (page, change = {}) => call('PUT', `/api/covered-pictures/${id}`, { shapes: page.shapes, hide: page.hide, heading: page.heading, note: page.note, revision: page.revision, ...change });
     const live = () => all('SELECT id, back, extra, covers FROM live_flashcards WHERE cover_set = ? ORDER BY id', own);
     const [a, b] = [await open(), await open()];
-    const third = (await put(a, { shapes: [...a.shapes, box(3, 0.5, 'Trachea')] })).body.cards.find(c => c.n === 3).id;
+    const { id: third, n: part } = (await put(a, { shapes: [...a.shapes, box(3, 0.5, 'Trachea')] })).body.cards.find(c => c.name === 'Trachea');
     const late = await put(b, { shapes: [...b.shapes, box(3, 0.7, 'Diaphragm')] });
     same('a save on an older drawing is refused with a sentence', [late.status, typeof late.body?.error], [409, 'string']);
     same('…and the card added meanwhile stays what it is', live().find(c => c.id === third)?.back, 'Trachea');
@@ -254,7 +272,7 @@ section('two pages on one picture');
     const long = `The main airway ${'x'.repeat(150)}`;
     db.prepare('UPDATE flashcards SET back = ?, extra = ? WHERE id = ?').run(long, 'Its own note', third);
     const told = await open();
-    ok('the editor shows what the answer says now', told.cards.find(c => c.n === 3).name === long && told.shapes.find(s => s.n === 3).name === long.slice(0, 120), told.shapes);
+    ok('the editor shows what the answer says now', told.cards.find(c => c.n === part).name === long && told.shapes.find(s => s.n === part).name === long.slice(0, 120), told.shapes);
     await put(told, { note: 'For every card' });
     same('a save keeps the answer it did not change and a card\'s own note', live().map(c => [c.back, c.extra]),
         [['Left lung', 'For every card'], ['Right lung', 'For every card'], [long, 'Its own note']]);
@@ -270,7 +288,7 @@ section('two pages on one picture');
     same('…also when another course has a card for it', (await open()).shapes.map(s => s.n), held.shapes.map(s => s.n));
     // Deleted alone, a card's part is gone from the drawing the editor opens.
     await call('DELETE', `/api/ai/flashcards/${third}`);
-    ok('…and one whose card was deleted is not', !(await open()).shapes.some(s => s.n === 3), await open());
+    ok('…and one whose card was deleted is not', !(await open()).shapes.some(s => s.n === part), await open());
 
     await call('DELETE', `/api/covered-pictures/${id}`);
 }
@@ -326,8 +344,8 @@ section('a course file');
     const added = [];
     for (const p of [project, copy]) {
         const page = (await call('GET', `/api/covered-pictures/${cardsOf(p)[0].id}`)).body;
-        await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, shapes: [...page.shapes, box(77, 0.6)] });
-        const row = cardsOf(p).find(c => parseCovers(c.covers).ask === 77);
+        await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, shapes: [...page.shapes, box(77, 0.6, 'Added to both')] });
+        const row = cardsOf(p).find(c => c.back === 'Added to both');
         added.push(row.uuid);
         // As if it had been made where the other is not: nothing here to tell them apart by.
         db.prepare('DELETE FROM flashcards WHERE id = ?').run(row.id);
@@ -362,6 +380,12 @@ section('a course file');
     const target = cardsIn(move.nodes ?? move.project?.nodes ?? move.curriculum?.nodes).filter(c => c.covers);
     ok('the plain file still names the covered cards, so an update can tell they were not taken out', target.length === cardsOf(freshId).length, target.length);
     for (const c of target) for (const s of c.covers.shapes) if (s.n === 1 && s.kind === 'box') s.at = [0.01, 0.01, 0.2, 0.2];
+    // A card the learner's copy has no base of keeps the learner's drawing with the learner's words.
+    const orphan = installed.entities.find(e => e.kind === 'card' && e.fields.covers);
+    const lacking = readBase(freshId);
+    lacking.entities.delete(`card:${orphan.uuid}`);
+    const asked = planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(move).nodes, { withMedia: false }), local: installed, base: lacking });
+    ok('covers of a card with no base are a question to the learner, never taken over', asked.conflicts.some(c => c.uuid === orphan.uuid && c.field === 'covers'), asked.conflicts);
     applyCourseUpdate(freshId, plan(move));
     ok('covers the author moved move here, the picture stays', cardsOf(freshId).every(c => parseCovers(c.covers).shapes.filter(s => s.n === 1).every(s => s.at[0] === 0.01) && JSON.parse(c.media).front.length === 1), shape(cardsOf(freshId)));
 

@@ -787,7 +787,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 </div>
                 {missedRun && (
                     <PictureRun onClose={() => setMissedRun(null)}>
+                        {/* A second run starts from what this one left, or its ratings would undo these. */}
                         <FlashcardView flashcards={missedRun} onClose={() => setMissedRun(null)}
+                            onSeen={seen => setCards(prev => prev.map(c => (seen[c.id] ? { ...c, ...seen[c.id] } : c)))}
                             onDelete={id => dropCard(cards.findIndex(c => c.id === id))} />
                     </PictureRun>
                 )}

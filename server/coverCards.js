@@ -10,7 +10,7 @@
 // Recently deleted; a new one makes a new card. A part covered again gets the
 // card it had back, reviews and all, and never a second one beside it.
 
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import db from './database.js';
 import { now, revive, softDelete } from './softDelete.js';
 import { writeCard } from './cardWrite.js';
@@ -45,6 +45,19 @@ const block = (raw, max) => (typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n
  * or file added twice holds one set in two courses.
  */
 const coverCardUuid = (projectId, set, n) => derivedUuid(['cover-card', stmt('SELECT uuid FROM live_projects projects WHERE id = ?').pluck().get(projectId), set, n]);
+
+/**
+ * The number of a part added to a picture that has cards. By chance, not the
+ * next one up: two devices apart, or an author and a learner of the course,
+ * would both take the next one, and their two parts would be one card. The next
+ * one up can also be that of a part deleted for good, whose reviews other copies
+ * still hold.
+ */
+function addedNumber(taken) {
+    let n;
+    do n = randomInt(1_000_000, 2_000_000_000); while (taken.has(n));
+    return n;
+}
 
 function topicFor(nodeId) {
     const node = stmt(`SELECT n.id, n.project_id, n.is_note, (${LEAF_NODE}) AS leaf FROM live_nodes n WHERE n.id = ?`).get(Number(nodeId));
@@ -100,7 +113,7 @@ export function readCoverSet(cardId) {
         heading: card.front, note: card.extra ?? '', hide: covers.hide,
         picture: { ...pictureOf(card), w: covers.w, h: covers.h },
         shapes, cards,
-        // A new cover's number starts past every number the set ever gave out.
+        // The page numbers a new cover past these, until it is saved.
         highest: Math.max(...covers.shapes.map(s => s.n), ...known),
     };
     return { ...read, revision: revisionOf(read) };
@@ -194,20 +207,24 @@ export function updateCoverSet(cardId, body) {
         const old = coveredAgain(drawn, fresh, gone);
         const back = new Set([...old.values()].filter(n => !kept.has(n)).map(n => gone.find(g => g.n === n).card.id));
         added += revive('flashcards', [...back]);
-        const shapes = drawn.map(s => (old.has(s.n) ? { ...s, n: old.get(s.n) } : s));
+        const taken = new Set([...numbers, ...numbersOf(set, projectId)]);
+        const renumbered = new Map(fresh.map(n => {
+            const as = old.get(n) ?? addedNumber(taken);
+            taken.add(as);
+            return [n, as];
+        }));
+        const shapes = drawn.map(s => (renumbered.has(s.n) ? { ...s, n: renumbered.get(s.n) } : s));
         const live = byNumber();
         const first = live.values().next().value;
-        for (const n of coverNumbers(shapes)) {
+        // In the page's order, so new cards are asked in the order their parts were covered.
+        for (const drawnAs of coverNumbers(drawn)) {
+            const n = renumbered.get(drawnAs) ?? drawnAs;
             const covers = coversColumn({ ask: n, hide, w: picture.w, h: picture.h, shapes });
             const card = live.get(n);
             if (!card) {
-                // Its uuid is taken when the card stands deleted (an edit made on a
-                // page that still showed it): then the row's own trigger names it.
-                const uuid = coverCardUuid(projectId, set, n);
-                const taken = stmt('SELECT 1 FROM flashcards /* with deleted */ WHERE uuid = ?').get(uuid);
                 stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, heading, nameOfCover(shapes, n), note || null,
-                    first.media, null, covers, set, taken ? null : uuid);
+                    first.media, null, covers, set, coverCardUuid(projectId, set, n));
                 added++;
                 continue;
             }

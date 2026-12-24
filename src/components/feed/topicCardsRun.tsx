@@ -6,8 +6,7 @@ import type { Flashcard, TopicCards } from '../../types';
 import { cardsAsRated, owed } from '../../offline/ratings';
 import { isReportedCard } from '../../utils/srs';
 import { lostWithServer } from '../../utils/serverReach';
-import PictureRun from '../covers/PictureRun';
-import FlashcardView from '../FlashcardView';
+import { CardsOverPage } from '../overlays';
 
 /**
  * The run behind a topic's own page: its waiting cards, or all of them when
@@ -46,6 +45,6 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
         open: () => start(all => { const waiting = all.filter(owed); return cards.waiting && waiting.length ? waiting : all; }),
         missed: cards.missed.length ? () => start(all => all.filter(c => cards.missed.includes(c.id))) : null,
         busy,
-        run: run && <PictureRun onClose={close}><FlashcardView flashcards={run} onClose={close} onDelete={() => {}} /></PictureRun>,
+        run: run && <CardsOverPage cards={run} onClose={close} />,
     };
 }
