@@ -14,6 +14,7 @@ import { uiLocale } from '../../../utils/locale';
 import { parseColour } from '../../atlas/globeSea';
 import { ProjectIcon } from '../../ProjectIcon';
 import { Button } from '../../ui/Button';
+import ScrollShade from '../../ui/ScrollShade';
 import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
@@ -311,6 +312,8 @@ export default function FinishedGlobe({
 
     const wide = stage?.wide ?? false;
     const low = !!stage && !wide && stage.h < 760;
+    /** A phone on its side: the text takes the width its two buttons need to stand on one line. */
+    const short = !!stage && wide && stage.h < 480;
     const s = stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
     // Sizes follow the interface scale, and beside the globe the window too.
     const size = (phone: number, beside: number, least = 0.8125) =>
@@ -376,12 +379,12 @@ export default function FinishedGlobe({
             </div>
 
             <div className={cx('safe-px-4 absolute inset-0 flex', wide ? 'safe-py-4 items-center' : 'safe-pb-2 safe-pt-2 flex-col')}>
-                <div ref={slot} className={wide ? 'h-full w-[57%] shrink-0' : 'min-h-[min(13rem,30vh)] w-full flex-1'} />
+                <div ref={slot} className={wide ? cx('h-full shrink-0', short ? 'w-[50%]' : 'w-[57%]') : 'min-h-[min(13rem,30vh)] w-full flex-1'} />
                 <div
                     ref={column}
-                    className={cx('flex min-h-0 flex-col opacity-0', wide ? 'max-h-full w-[35%] text-start' : 'mx-auto w-full max-w-[30rem] text-center')}
+                    className={cx('flex min-h-0 flex-col opacity-0', wide ? cx('max-h-full text-start', short ? 'w-[45%]' : 'w-[35%]') : 'mx-auto w-full max-w-[30rem] text-center')}
                 >
-                    <div className="min-h-0 overflow-y-auto overscroll-contain">
+                    <ScrollShade frameClassName="flex min-h-0 flex-col" className="min-h-0 overscroll-contain" surface="from-canvas">
                         <p className="font-semibold text-accent-fg" style={size(0.875, 1)}>{tale.eyebrow}</p>
                         <h2
                             ref={name}
@@ -402,7 +405,7 @@ export default function FinishedGlobe({
                                 className={cx('grid', wide ? 'justify-start' : 'justify-between')}
                                 style={{
                                     ...gap(low ? 0.625 : 1.125, 1.75),
-                                    gap: wide ? `${1.2 * s}rem ${1.6 * s}rem` : low ? '0.45rem 0.25rem' : '0.875rem 0.375rem',
+                                    gap: wide ? `${1.2 * s}rem ${1.6 * s}rem` : low ? '0.45rem 0.625rem' : '0.875rem 0.75rem',
                                     gridTemplateColumns: n === 5 && !wide ? 'repeat(6, minmax(0, 1fr))'
                                         : columns < 3 ? `repeat(${columns}, minmax(0, 1fr))` : 'repeat(3, auto)',
                                 }}
@@ -410,7 +413,7 @@ export default function FinishedGlobe({
                                 {tale.stats.map((stat, i) => (
                                     <div key={stat.key} className={cx('min-w-0', n === 5 && !wide && (i < 3 ? 'col-span-2' : 'col-span-3'))}>
                                         <p data-value className="whitespace-nowrap font-semibold leading-tight tabular-nums text-strong" style={size(1.4375, 1.75)}>{stat.value}</p>
-                                        <p className="mt-0.5 leading-tight text-muted" style={size(0.8125, 0.875)}>{stat.label}</p>
+                                        <p className="mt-0.5 text-balance leading-tight text-muted" style={size(0.8125, 0.875)}>{stat.label}</p>
                                     </div>
                                 ))}
                             </div>
@@ -420,7 +423,7 @@ export default function FinishedGlobe({
                         {tale.lines.map((says, i) => (
                             <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
                         ))}
-                    </div>
+                    </ScrollShade>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>
                         {/* Side by side when both labels fit on one line, one under the other when they do not. */}
                         <div className="flex flex-wrap gap-2.5">{actions}</div>
