@@ -463,10 +463,21 @@ section('mask files are data, and may be hostile');
     const long = readCoverEntries(`{{c1::image-occlusion:polygon:points=${Array.from({ length: 6000 }, (_, i) => `${(i % 100) / 100},${(i % 97) / 97}`).join(' ')}}}`);
     ok('an outline of thousands of points in a note is thinned as it is read', JSON.stringify(long.shapes).match(/\[[\d.]+,[\d.]+\]/g)?.length === 2000, JSON.stringify(long).slice(0, 200));
     refused('not an SVG', '<html><body>no</body></html>', /not an SVG/);
-    for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['transforms of nothing but letters', svg(`<g transform="${'a'.repeat(1000)}"/>`.repeat(4900))], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
+    for (const [label, text] of [['a tag never closed', `<svg ${'a'.repeat(1_000_000)}`], ['a million quotes', svg(`<rect ${'"'.repeat(1_000_000)}/>`)], ['a million spaces', svg(`<rect${' '.repeat(1_000_000)}`)], ['a path of numbers', svg(`<path id="x" d="m${'1,1 '.repeat(400_000)}"/>`)]]) {
         const t0 = Date.now(); try { readMasks(text); } catch { /* refusing is fine */ }
         // Read in one pass this is under a second anywhere; tried from every letter it takes many minutes.
         ok(`${label}: over in one pass`, Date.now() - t0 < 30_000, `${Date.now() - t0} ms`);
+    }
+    {
+        // Under the size a file may have, and against the same file with digits, so a slow machine is slow at both.
+        const took = (/** @type {string} */ c) => {
+            const text = svg(`<g transform="${c.repeat(1000)}"/>`.repeat(1900)), t0 = performance.now();
+            let refusal = '';
+            try { readMasks(text); } catch (err) { refusal = err.message; }
+            return { ms: performance.now() - t0, refusal };
+        };
+        const digits = took('1'), letters = took('a');
+        ok('transforms of nothing but letters: read as fast as digits', letters.ms < digits.ms * 5 + 600 && !/too large/.test(letters.refusal), { digits, letters });
     }
     // One long outline drawing asked by 500 numbers is a small file and 500 copies.
     const loop = (k) => Array.from({ length: 100 }, (_, i) => `${(0.5 + 0.3 * Math.cos(i / 100 * 6.283) + k / 100000).toFixed(4)},${(0.5 + 0.3 * Math.sin(i / 100 * 6.283)).toFixed(4)}`).join(' ');
@@ -514,8 +525,10 @@ section('the preview, and the picture refused');
         models[77] = m;
         c.prepare('UPDATE col SET models = ?').run(JSON.stringify(models));
         const did = c.prepare('SELECT did FROM cards LIMIT 1').get().did;
+        const covered = c.prepare('SELECT id, flds FROM notes LIMIT 1').get();
+        c.prepare('UPDATE notes SET flds = ? WHERE id = ?').run(covered.flds.split('\x1f').map((f, i) => (i === 3 ? '<a href="https://example.org/picture">more</a>' : f)).join('\x1f'), covered.id);
         for (let i = 0; i < 40; i++) {
-            c.prepare("INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES (?, ?, 77, 0, 0, '', ?, '', 0, 0, '')").run(i + 1, `b${i}`, `word ${i}\x1fanswer ${i}`);
+            c.prepare("INSERT INTO notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) VALUES (?, ?, 77, 0, 0, '', ?, '', 0, 0, '')").run(i + 1, `b${i}`, `word ${i}\x1fanswer ${i}${i ? '' : ' <a href="https://example.org/word">more</a>'}`);
             c.prepare("INSERT INTO cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data) VALUES (?, ?, ?, 0, 0, 0, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '')").run(i + 1, i + 1, did, i);
         }
     } }));
@@ -523,8 +536,8 @@ section('the preview, and the picture refused');
     ok('three covered cards among forty others: one of them is a sample', view.samples.length === 3 && view.samples.some(s => s.covers) && view.samples.some(s => !s.covers), view.samples.map(s => !!s.covers));
     same('the counts say how many ask about a picture', [view.stats.cards, view.stats.coverCards], [43, 3]);
     const bare = commitImport(mixed, { projectName: 'No media', includeMedia: false });
-    same('…and what each deck holds with the pictures and without', [view.stats.decks, view.stats.decksWithoutPictures].map(d => d.reduce((n, x) => n + x.count, 0)), [43, bare.imported]);
-    same('…which is nothing new for a deck without such cards', buildPreview(await parseApkg(pkg('native'), { importMedia: false })).stats.decksWithoutPictures, undefined);
+    same('…and what each deck holds with the pictures and without', [view.stats.decks, view.stats.withoutPictures.decks].map(d => d.reduce((n, x) => n + x.count, 0)), [43, bare.imported]);
+    same('…which is nothing new for a deck without such cards', buildPreview(await parseApkg(pkg('native'), { importMedia: false })).stats.withoutPictures, undefined);
     same('without the pictures the covered cards stay out, and are counted', [bare.imported, bare.skipped], [40, 3]);
     ok('with the reason', Object.keys(bare.skipReasons).some(r => /picture/.test(r)), bare.skipReasons);
     ok('and none is in the library without its picture', cardsOf(bare.projectId).every(c => !c.covers && !c.cover_set));
@@ -562,15 +575,18 @@ section('the preview, and the picture refused');
         const close = globalThis.__importer();
         await settle(); await settle();
         const dialog = () => window.document.querySelector('[role="dialog"]');
+        const line = (/** @type {RegExp} */ re) => Number([...dialog().querySelectorAll('p')].map(p => re.exec(p.textContent.trim())?.[1]).find(Boolean) ?? 0);
         const said = () => ({
             top: Number(/(\d+) cards/.exec(dialog().textContent)?.[1]),
             decks: [...dialog().querySelectorAll('details li span:last-child')].reduce((n, x) => n + Number.parseInt(x.textContent, 10), 0),
             button: Number(/Import (\d+) cards/.exec(dialog().textContent)?.[1]),
+            links: line(/(\d+) links? c[ao]me across/),
+            left: line(/^(\d+) notes? will not become/),
         });
         const withThem = said();
         const box = [...dialog().querySelectorAll('input[type="checkbox"]')].find(x => /pictures and audio/.test(x.closest('label')?.textContent ?? ''));
         await globalThis.__act(async () => { box.click(); });
-        same('the top line, the deck rows and the button say one number, with the pictures and without', [withThem, said()], [43, 40].map(n => ({ top: n, decks: n, button: n })));
+        same('the top line, the deck rows and the button say one number, with the pictures and without', [withThem, said()], [{ top: 43, decks: 43, button: 43, links: 2, left: 0 }, { top: 40, decks: 40, button: 40, links: 1, left: bare.skipped }]);
         await globalThis.__act(async () => { close(); });
     }
     const noMedia = await parseApkg(pkg('handmade'), { importMedia: false });
