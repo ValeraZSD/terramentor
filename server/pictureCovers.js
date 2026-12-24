@@ -30,6 +30,8 @@ export const HIDE_MODES = Object.freeze(['all', 'one']);
 /** More covers than this on one picture is a broken file, not a drawing. */
 export const MAX_COVERS = 200;
 export const MAX_COVER_POINTS = 100;
+/** All outlines of one picture together: every card holds them, and one longer than a synced text would stay on this device. */
+const MAX_PICTURE_POINTS = 7000;
 /** The highest cover number kept. */
 export const MAX_COVER_NUMBER = 2 ** 31 - 1;
 export const COVER_NAME_MAX = 120;
@@ -58,16 +60,18 @@ export function boundsOfPoints(points) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
 
+/** An outline with too many points keeps its form with fewer: a cut end would leave its part half covered. */
+const thinned = (points, max) => (points.length <= max ? points : Array.from({ length: max }, (_, i) => points[Math.floor(i * points.length / max)]));
+
 /** One stored or sent shape in the form above, or null when it covers nothing. */
-export function cleanCover(raw) {
+export function cleanCover(raw, maxPoints = MAX_COVER_POINTS) {
     if (!raw || typeof raw !== 'object' || !COVER_KINDS.includes(raw.kind)) return null;
     const n = Number(raw.n);
     if (!Number.isInteger(n) || n < 1 || n > MAX_COVER_NUMBER) return null;
     const out = { n, kind: raw.kind };
     if (raw.kind === 'polygon') {
         if (!Array.isArray(raw.points)) return null;
-        const points = raw.points.slice(0, MAX_COVER_POINTS)
-            .filter(p => Array.isArray(p) && finite(p[0]) && finite(p[1]))
+        const points = thinned(raw.points.filter(p => Array.isArray(p) && finite(p[0]) && finite(p[1])), maxPoints)
             .map(p => [round(clamp01(p[0])), round(clamp01(p[1]))]);
         if (points.length < 3) return null;
         out.at = boundsOfPoints(points);
@@ -86,7 +90,12 @@ export function cleanCover(raw) {
 }
 
 /** Every usable shape of a list, in its order. */
-export const cleanCovers = (list) => (Array.isArray(list) ? list.slice(0, MAX_COVERS) : []).map(cleanCover).filter(Boolean);
+export function cleanCovers(list) {
+    const shapes = Array.isArray(list) ? list.slice(0, MAX_COVERS) : [];
+    const outlines = shapes.filter(s => s?.kind === 'polygon').length;
+    const maxPoints = Math.min(MAX_COVER_POINTS, Math.floor(MAX_PICTURE_POINTS / Math.max(1, outlines)));
+    return shapes.map(s => cleanCover(s, maxPoints)).filter(Boolean);
+}
 
 const side = (v) => (Number.isInteger(v) && v > 0 && v <= 100_000 ? v : null);
 

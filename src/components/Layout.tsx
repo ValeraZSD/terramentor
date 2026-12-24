@@ -35,6 +35,7 @@ import { scrolledFromStart } from '../utils/direction';
 import { scrollRailTo } from '../utils/scrollWithin';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useElementWidth } from '../hooks/useElementWidth';
+import { useFinishedProjects } from '../hooks/useFinishedProjects';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useTranslation } from 'react-i18next';
 import { ContentLang } from '../utils/contentLang';
@@ -176,44 +177,8 @@ export default function Layout({ children }: { children: ReactNode }) {
     // surface (Today, projects grid, workspace, settings). Idempotent.
     useEffect(() => { startAiTaskFeed(); }, [startAiTaskFeed]);
 
-    // A project can reach its end down paths nothing here knows about — the last
-    // card of a deck rated in the feed, an import that arrives already met, a
-    // topic closed on another device. The store's own triggers catch the common
-    // ones the instant they happen; this is the backstop, and it costs one
-    // comparison per project over a list the app already has in hand. The float
-    // is only a TRIGGER — `complete` is decided exactly, on the server.
-    //
-    // One at a time, and each one asked about ONCE. Taking only the first
-    // candidate would be wrong: a finished project that is dismissed but left
-    // in Active stays first in that list forever, so a second project
-    // finishing behind it would never get its screen at all. The key carries the
-    // progress with the id, so a project that drops below 100% and climbs back
-    // is a new question rather than one already answered.
-    const askedAbout = useRef(new Set<string>());
-    const candidates = projects
-        .filter(p => (p.status ?? 'active') === 'active' && (p.progress_fraction ?? 0) >= 0.999)
-        .map(p => `${p.id}:${Math.round((p.progress_fraction ?? 0) * 1000)}`);
-    const candidateKey = candidates.join(',');
-    const completionOpen = useStore(s => s.completion != null);
-    useEffect(() => {
-        // Asking while one is on screen would waste the answer; the effect runs
-        // again when this closes, and picks up the next.
-        if (completionOpen) return;
-        const next = candidates.find(key => !askedAbout.current.has(key));
-        if (!next) return;
-        askedAbout.current.add(next);
-        useStore.getState().checkProjectCompletion(Number(next.split(':')[0]));
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [candidateKey, completionOpen]);
-
-    // …and if that landed mid review session, try again when it is over rather
-    // than dropping the ending on the floor.
-    const completionPending = useStore(s => s.completionPending);
-    useEffect(() => {
-        if (completionPending == null) return;
-        const timer = setInterval(() => useStore.getState().checkProjectCompletion(completionPending), 1500);
-        return () => clearInterval(timer);
-    }, [completionPending]);
+    // The finished screen, once for every project that reached its end.
+    useFinishedProjects();
 
     // Keep the current destination visible in the scrolling tab rail. Without
     // this, arriving at Atlas on a narrow phone leaves the rail parked at

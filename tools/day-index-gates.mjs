@@ -55,13 +55,14 @@ const dayOf = (sql) => {
     return m ? m[1] : null;
 };
 // Keyed by the server line that prepared it, so two call sites with the same
-// text are two.
+// text are two. One given to a statement cache (server/statements.js) is keyed
+// by the line that gave it.
 const prepared = new Map();
 let earliestCard = null;
 const realPrepare = db.prepare.bind(db);
 db.prepare = (sql) => {
     if (dayOf(sql)) {
-        const frame = new Error().stack.split('\n').slice(2).find(l => /[\\/]server[\\/]/.test(l)) ?? '';
+        const frame = new Error().stack.split('\n').slice(2).find(l => /[\\/]server[\\/](?!statements\.js)/.test(l)) ?? '';
         const at = /[\\/](server[\\/](?:routes[\\/])?\w+\.js):(\d+):/.exec(frame);
         prepared.set(at ? `${at[1].replace(/\\/g, '/')}:${at[2]}` : `unknown ${prepared.size}`, sql);
     }
@@ -119,7 +120,8 @@ for (const path of ['/api/today', '/api/today/activity', '/api/feed', `/api/feed
 }
 deckCounts(deck);
 
-// Each IN_DAY call site in server/, as the line of the prepare() it sits in,
+// Each IN_DAY call site in server/, as the line of the prepare() (or the cached
+// statement's `…Stmt(`) it sits in,
 // so a new counter has to be driven here too.
 const sites = [];
 for (const dir of ['server', 'server/routes']) {
@@ -128,7 +130,7 @@ for (const dir of ['server', 'server/routes']) {
         lines.forEach((line, i) => {
             if (!/\$\{IN_DAY\(/.test(line)) return;
             let j = i;
-            while (j >= 0 && !/\bprepare\(/.test(lines[j])) j--;
+            while (j >= 0 && !/\b(?:prepare|\w+Stmt)\(/.test(lines[j])) j--;
             sites.push(`${dir}/${f}:${j + 1}`);
         });
     }

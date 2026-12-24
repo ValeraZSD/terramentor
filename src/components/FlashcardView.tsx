@@ -16,6 +16,7 @@ import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
 import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
+import { ContentLang } from '../utils/contentLang';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
@@ -90,8 +91,9 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     // `flashcards` is owned by the caller and only refetched when the session
     // closes, so the local override is what keeps the card on screen honest.
     const currentCard = stored ? { ...stored, ...(edits[stored.id] ?? {}) } : stored;
-    // A topic's cards belong to the course open in the panel.
-    const projectId = useStore(s => s.currentProjectId);
+    // A topic's cards belong to the course open in the panel; those of a session over several name theirs.
+    const openProject = useStore(s => s.currentProjectId);
+    const projectId = currentCard?.project_id ?? openProject;
     const retention = useProjectRetention(projectId);
     const media = parseCardMedia(currentCard?.media);
     const confirmRate = useConfirmPress<ReviewRating>(`${currentCard?.id}:${queue.flipped}`);
@@ -399,6 +401,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                             region reads each new card, and its answer on the
                             flip, once. */}
                         <div aria-live="polite" className="w-full">
+                            <ContentLang projectId={projectId}>
                             <CardFace
                                 front={currentCard.front}
                                 back={currentCard.back}
@@ -411,6 +414,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                                 autoPlay
                                 size="review"
                             />
+                            </ContentLang>
                         </div>
                     </div>
                 </div>

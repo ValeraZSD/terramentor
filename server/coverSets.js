@@ -1,0 +1,84 @@
+// server/coverSets.js — one drawing on every card of a picture.
+//
+// Each card of a picture holds the whole drawing (server/pictureCovers.js), and
+// an edit writes it to all of them. A course update and a sync bring cards one
+// by one: the drawings part, and a card that does not know of a part shows it
+// uncovered. Each card is right about its own part, so the drawing is put
+// together again from those.
+
+import db from './database.js';
+import { statementCache } from './statements.js';
+import { MAX_COVERS, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
+
+const stmt = statementCache();
+
+/**
+ * One set in one course. The course is asked too: a course added twice from
+ * one file holds the same set twice, and an edit of one is not an edit of the
+ * other.
+ */
+export const cardsOfSet = (set, projectId) => stmt(`SELECT f.* FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+    WHERE f.cover_set = ? AND n.project_id = ? ORDER BY f.id`).all(set, projectId);
+
+/** Every number the picture's cards ever had in this course, deleted cards included. A copy of the course has its own. */
+export const numbersOf = (set, projectId) => stmt(`SELECT f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+    WHERE f.cover_set = ? AND n.project_id = ?`).all(set, projectId)
+    .map(r => parseCovers(r.covers)?.ask ?? 0);
+
+/**
+ * The shapes a card asks for, called what its answer says: an imported deck, a
+ * connected app and a version put back from sync write there and not on the drawing.
+ */
+export function ownShapes(card, covers) {
+    const name = coverName(card.back);
+    return covers.shapes.filter(s => s.n === covers.ask).map(({ name: _, ...s }, i) => (name && !i ? { ...s, name } : s));
+}
+
+/**
+ * Put one drawing on every card of the set. The order and what is no card's own
+ * (the mode, a cover that never had a card) are the lowest number's among the
+ * cards not in `last`. Worked out from the cards' contents alone, so two devices
+ * with the same cards write the same drawing and have nothing more to tell each
+ * other. Returns how many cards changed.
+ */
+export function settleCoverSet(set, projectId, { last = [] } = {}) {
+    const cards = [];
+    for (const card of cardsOfSet(set, projectId)) {
+        const covers = parseCovers(card.covers);
+        if (covers) cards.push({ card, covers, late: last.includes(card.id) });
+    }
+    cards.sort((a, b) => a.late - b.late || a.covers.ask - b.covers.ask || (a.card.uuid < b.card.uuid ? -1 : 1));
+    if (cards.length < 2 || cards[0].late) return 0;
+    const own = new Map();
+    for (const { card, covers } of cards) if (!own.has(covers.ask)) own.set(covers.ask, ownShapes(card, covers));
+    const known = new Set(numbersOf(set, projectId));
+    const shapes = [], placed = new Set();
+    const place = (n) => { if (!placed.has(n)) { placed.add(n); shapes.push(...own.get(n)); } };
+    for (const s of cards[0].covers.shapes) {
+        if (own.has(s.n)) place(s.n);
+        else if (!known.has(s.n)) shapes.push(s);
+    }
+    for (const n of own.keys()) place(n);
+    const kept = shapes.filter(s => own.has(s.n) || !shapes.some(x => own.has(x.n) && samePlace(x, s)));
+    // Past the limit the last ones would be cut off, and with them what a card asks.
+    if (kept.length > MAX_COVERS) return 0;
+    let changed = 0;
+    db.transaction(() => {
+        for (const { card, covers } of cards) {
+            const column = coversColumn({ ...covers, hide: cards[0].covers.hide, shapes: kept });
+            changed += stmt('UPDATE flashcards SET covers = ? WHERE id = ? AND covers IS NOT ?').run(column, card.id, column).changes;
+        }
+    })();
+    return changed;
+}
+
+/** Every picture whose cards hold drawings that differ: in one course, or in the library after a sync brought rows. */
+export function settleCoverSets(projectId = null) {
+    let changed = 0;
+    for (const r of stmt(`SELECT f.cover_set AS cover_set, n.project_id AS project_id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        WHERE f.cover_set IS NOT NULL AND (? IS NULL OR n.project_id = ?)
+        GROUP BY f.cover_set, n.project_id HAVING COUNT(DISTINCT CASE WHEN json_valid(f.covers) THEN json_remove(f.covers, '$.ask') END) > 1`).all(projectId, projectId)) {
+        changed += settleCoverSet(r.cover_set, r.project_id);
+    }
+    return changed;
+}

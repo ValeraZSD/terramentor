@@ -2266,7 +2266,8 @@ export const api = {
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
 
     // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
-    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit): Promise<CoverSet & { added: number }> => {
+    /** `attempt` names the picture on the page, so a save sent again makes no second set. */
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { added: number }> => {
         const form = new FormData();
         form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
         form.append('picture', picture.blob, picture.name);

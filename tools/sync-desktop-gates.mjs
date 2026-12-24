@@ -127,6 +127,8 @@ function desktop(name) {
         now: () => clock,
         backupDir: dir,
         computerName: name,
+        // The app puts right there what rows arriving one by one leave; it failing must not fail the round.
+        afterRows: () => { d.arrived = (d.arrived ?? 0) + 1; throw new Error('of the app'); },
     });
     const d = { name, db, secrets, faults, net, dir, opened, stores, driver: make(), restart() { d.driver = make(); return d; } };
     d.one = (sql, ...a) => db.prepare(sql).get(...a);
@@ -435,7 +437,7 @@ console.log('--- "anything new?" ---');
     Bd.driver.syncNow();
     await Bd.idle();
     const before = A.net.requests.length;
-    const changesBefore = A.status().changes;
+    const changesBefore = A.status().changes, arrivedBefore = A.arrived ?? 0;
     clock += NEWS_EVERY_MS + 1000;
     // A slow answer: idle() waits for the question too, not only for a round.
     A.net.hook = async (url) => { if (url.includes('/api/sync/news')) await new Promise(r => setTimeout(r, 100)); return null; };
@@ -450,6 +452,7 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     check('…an empty round does not', A.status().changes - changesBefore, 1);
+    check('the app is told once that rows arrived, and its own failure there stops nothing', A.arrived - arrivedBefore, 1);
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
     Bd.run("UPDATE flashcards SET back = 'changed on B again' WHERE front = 'Chemistry front 0.0'");

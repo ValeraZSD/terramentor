@@ -52,6 +52,7 @@ import { backupName, emptyLibrary, libraryBytes, librarySummary, savedLibraryRea
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
 import { restoreHooks } from '../restoreHooks.js';
+import { settleCoverSets } from '../coverSets.js';
 import { isUuid } from '../syncWire.js';
 
 const app = routeTable('sync');
@@ -463,6 +464,7 @@ export function startSync({ port = null, proto = 'http' } = {}) {
         computerName: hostname(),
         log: (line) => console.log(line),
         restoreHooks,
+        afterRows: () => settleCoverSets(),
     });
     driver.start();
     return driver;

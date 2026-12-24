@@ -3,6 +3,7 @@ import { answerIsKept, answerIso } from './answerTime.js';
 import { calculatePace, daysUntil } from './scheduling.js';
 import { libraryCapacity, paceStatusOf, severityOf } from './capacity.js';
 import { parseJsonText } from './jsonRepair.js';
+import { statementCache } from './statements.js';
 
 /** Capacity statuses that get no new work this week (server/capacity.js). */
 const HELD = new Set(['paused', 'waiting']);
@@ -558,6 +559,9 @@ function cardBase(f) {
     };
 }
 
+/** Asked once for each topic of a course until one has cards left. */
+const cardsLeftStmt = statementCache();
+
 /** Cards there that are new or due now. */
 const cardsOwed = (where, ids) => db.prepare(`
     SELECT COUNT(*) AS c FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
@@ -573,7 +577,7 @@ const cardsOwed = (where, ids) => db.prepare(`
  */
 function topicCardsLeft(nodeIds, onPage) {
     const day = studyDay();
-    const rows = db.prepare(`
+    const rows = cardsLeftStmt(`
         SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed,
                EXISTS(SELECT 1 FROM review_log r WHERE r.card_id = f.id AND r.rating = 1 AND r.source = 'app' AND ${IN_DAY('r.reviewed_at')}) AS missed
         FROM live_flashcards f

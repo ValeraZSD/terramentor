@@ -13,7 +13,7 @@
 //      deleted and comes back with its cover on every card of the picture; a
 //      new cover never takes a number that was used before;
 //   3. an edit in one copy of a course leaves the other copy alone;
-//   4. what reads cards as text (drills, the connected-app review, the
+//   4. what reads cards as text (the connected-app review, the
 //      assistant's view of the screen, the bulk card count) is not handed a
 //      card whose question is a picture, or the covered part's name;
 //   5. a course file carries the picture, the covers and the credit, and a file
@@ -55,7 +55,7 @@ const B = new URL('../server/', import.meta.url).href;
 const { default: db } = await import(`${B}database.js`);
 db.prepare("INSERT INTO settings (key, value) VALUES ('ai_enabled', 'false'), ('ui_language', 'en') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
 const { createApp } = await import(`${B}app.js`);
-const { ankiNumber, cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
+const { ankiNumber, coversColumn, cleanCovers, coverBounds, coverState, nextCoverNumber, parseCovers } = await import(`${B}pictureCovers.js`);
 
 const server = createServer(createApp());
 await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -115,6 +115,13 @@ section('the shapes');
     same('hide one: only the asked part is covered', [[1, false], [2, false], [1, true]].map(([n, f]) => coverState({ n }, { ask: 2, hide: 'one' }, f)), [null, 'asked', null]);
     const twice = { ask: 2, hide: 'all', shapes: [box(1, 0.1), box(2, 0.1), box(3, 0.5)] };
     same('a part two cards ask is not left covered by the other card\'s cover', [false, true].map(f => twice.shapes.map(s => coverState(s, twice, f))), [[null, 'asked', 'covered'], [null, 'answer', 'covered']]);
+    const wheel = Array.from({ length: 160 }, (_, i) => [0.5 + 0.4 * Math.cos(i / 80 * Math.PI), 0.5 + 0.4 * Math.sin(i / 80 * Math.PI)]);
+    const [thin] = cleanCovers([{ n: 1, kind: 'polygon', points: wheel }]);
+    ok('an outline with too many points keeps its form with fewer', thin.points.length === 100 && thin.at[0] < 0.11 && thin.at[1] < 0.11 && thin.at[2] > 0.89 && thin.at[3] > 0.89, thin.at);
+    const full = cleanCovers(Array.from({ length: 200 }, (_, i) => ({ n: 2 ** 31 - 201 + i, kind: 'polygon', points: wheel, name: '"'.repeat(120) })));
+    const held = coversColumn({ ask: full[0].n, hide: 'all', w: 12_000, h: 12_000, shapes: full });
+    ok('the fullest picture there can be still fits one synced text (200,000)', full.length === 200 && held.length < 200_000, held.length);
+    same('…and read back it is the same picture', cleanCovers(full), full);
     ok('a new cover takes a number past every one used', nextCoverNumber([{ n: 1 }, { n: 4 }], [6]) === 7);
 }
 
@@ -237,6 +244,16 @@ section('editing keeps the reviews');
     ok('…with its review', back.find(r => r.id === b.id)?.review_count === 1);
     ok('…and every card of the picture covers the part again, in today\'s mode', back.length === 4 && back.every(r => { const v = parseCovers(r.covers); return v.hide === 'one' && v.shapes.map(s => s.n).sort((x, y) => x - y).join() === `1,2,3,${added}`; }), back);
 
+    // Deleted, the heading changed meanwhile, and brought back.
+    await new Promise(r => setTimeout(r, 40));
+    await call('DELETE', `/api/ai/flashcards/${b.id}`);
+    const renamed = (await call('GET', `/api/covered-pictures/${a.id}`)).body;
+    await call('PUT', `/api/covered-pictures/${a.id}`, { ...renamed, heading: 'Heart, from the front' });
+    await call('POST', `/api/deleted/flashcards/${b.id}/restore`);
+    same('a card brought back stands under the picture\'s heading of today', all('SELECT DISTINCT front FROM live_flashcards WHERE cover_set = ?', set), [{ front: 'Heart, from the front' }]);
+    const opened = (await call('GET', `/api/covered-pictures/${b.id}`)).body;
+    await call('PUT', `/api/covered-pictures/${b.id}`, { ...opened, heading: 'The heart' });
+
     // The part covered again instead of brought back: the new cover has a number of its own.
     const now = async () => (await call('GET', `/api/covered-pictures/${a.id}`)).body;
     const save = (page, shapes) => call('PUT', `/api/covered-pictures/${a.id}`, { ...page, shapes });
@@ -300,6 +317,19 @@ section('two pages on one picture');
     db.prepare('UPDATE flashcards SET review_count = 5 WHERE id = ?').run(id);
     same('…nor for a page already open', (await put(page)).status, 200);
 
+    // A save whose answer never came, pressed again.
+    const old = await open();
+    const more = { shapes: [...old.shapes, box(old.highest + 1, 0.75, 'Bronchus')] };
+    const first = await put(old, more), repeat = await put(old, more);
+    same('the same save sent twice is one save, and no clash with itself', [first.status, first.body.added, repeat.status, repeat.body?.added, live().length], [200, 1, 200, 0, 4]);
+    await put(await open(), { shapes: old.shapes });
+    const fresh = { attempt: 'c0'.repeat(16), hide: 'all', shapes: [box(1, 0.1, 'Bronchiole')] };
+    const made = await send(other, fresh), again = await send(other, { ...fresh, shapes: [box(1, 0.1, 'Bronchiole'), box(2, 0.4, 'Alveolus')] });
+    same('a new picture sent again is the same picture, as drawn now', [again.status, again.body?.set, again.body?.cards.map(c => c.name), again.body?.cards[0].id], [200, made.body.set, ['Bronchiole', 'Alveolus'], made.body.cards[0].id]);
+    await call('DELETE', `/api/covered-pictures/${made.body.cards[0].id}`);
+    ok('…and once its cards are deleted, a set of its own', (await send(other, fresh)).body?.set !== made.body.set);
+    db.prepare("DELETE FROM flashcards WHERE back IN ('Bronchiole', 'Alveolus')").run();
+
     // Names and notes written on the cards and not on the drawing: an imported deck, a connected app, a version put back.
     const long = `The main airway ${'x'.repeat(150)}`;
     db.prepare('UPDATE flashcards SET back = ?, extra = ? WHERE id = ?').run(long, 'Its own note', third);
@@ -336,6 +366,11 @@ section('what reads cards as text');
     const id = one('SELECT id FROM live_flashcards WHERE cover_set = ? AND back = ?', set, 'Apex').id;
     const seen = (answered) => JSON.stringify(buildPageContext({ page: 'review', projectId: project, items: [{ ref: `card:${id}`, answered, revealed: answered, turned: answered }] }));
     ok('the assistant is told the card asks with a picture, and not the part before the card is turned', /part covered/.test(seen(false)) && !/Apex/.test(seen(false)), seen(false));
+    const { projectStateText } = await import(`${B}projectState.js`);
+    db.prepare('UPDATE flashcards SET lapses = 30, front = ? WHERE id = ?').run('', id);
+    const told = projectStateText(project);
+    ok('the course summary for the assistant says a hard card asks for a part of a picture, not which', /one covered part of a picture/.test(told) && !/Apex/.test(told), told.slice(told.indexOf('forgotten most'), told.indexOf('forgotten most') + 300));
+    db.prepare('UPDATE flashcards SET lapses = 0, front = ? WHERE id = ?').run('The heart', id);
     const { bulkCandidates } = await import(`${B}bulkGen.js`);
     same('a topic with only covered pictures counts as having no cards on its text', bulkCandidates(project).find(n => n.nodeId === other)?.flashcards, 0);
 }
@@ -421,6 +456,27 @@ section('a course file');
     applyCourseUpdate(freshId, plan(move));
     ok('covers the author moved move here, the picture stays', cardsOf(freshId).every(c => parseCovers(c.covers).shapes.filter(s => s.n === 1).every(s => s.at[0] === 0.01) && JSON.parse(c.media).front.length === 1), shape(cardsOf(freshId)));
 
+    // A part of the learner's and a part of the author's, each added since the last edition.
+    const third = await upload('/api/import/bundle', 'bundle', bundle, 'anatomy.zip');
+    const mine = third.body?.projectId ?? third.body?.project?.id ?? third.body?.id;
+    const theirZip = await JSZip.loadAsync(Buffer.from(await (await fetch(`${base}/api/export/${mine}/bundle`)).arrayBuffer()));
+    const courseName = Object.keys(theirZip.files).find(n => /\.json$/.test(n) && /flashcards/.test(n) === false && !/media\//.test(n));
+    const newer = JSON.parse(await theirZip.file(courseName).async('string'));
+    const theirCards = cardsIn(newer.nodes ?? newer.project?.nodes ?? newer.curriculum?.nodes).filter(c => c.covers);
+    const theirSet = theirCards[0].covers.set, ofSet = theirCards.filter(c => c.covers.set === theirSet);
+    const authorPart = box(1_234_567, 0.85, 'Of the author');
+    for (const c of ofSet) c.covers.shapes.push(authorPart);
+    const holder = (nodes) => { for (const n of nodes) { if (n.flashcards?.includes(ofSet[0])) return n; const f = holder(n.children ?? []); if (f) return f; } return null; };
+    holder(newer.nodes ?? newer.project?.nodes ?? newer.curriculum?.nodes).flashcards.push({ ...structuredClone(ofSet[0]), uuid: '5b1f0a52-7c1e-4d3b-9a55-0d6f2f1b7c11', back: 'Of the author', covers: { ...structuredClone(ofSet[0].covers), ask: authorPart.n } });
+    theirZip.file(courseName, JSON.stringify(newer));
+    const mySet = () => cardsOf(mine).filter(c => c.cover_set === theirSet);
+    const myPage = (await call('GET', `/api/covered-pictures/${mySet()[0].id}`)).body;
+    await call('PUT', `/api/covered-pictures/${myPage.cardId}`, { ...myPage, shapes: [...myPage.shapes, box(myPage.highest + 1, 0.65, 'Of the learner')] });
+    const updated = await upload('/api/course-updates/commit', 'file', await theirZip.generateAsync({ type: 'nodebuffer' }), 'anatomy.zip', { projectId: String(mine) });
+    const names = mySet().map(c => c.back);
+    ok('an update keeps the learner\'s part and brings the author\'s', updated.status === 200 && names.includes('Of the author') && names.includes('Of the learner'), { updated: updated.body, names });
+    ok('…and every card of the picture covers both', mySet().every(c => { const v = parseCovers(c.covers); return ['Of the author', 'Of the learner'].every(n => v.shapes.some(s => s.name === n)) && v.shapes.length === mySet().length; }), mySet().map(c => parseCovers(c.covers).shapes.length));
+
     // An update made before cards could hold covers, undone by this version. The stored
     // fingerprint named the card columns of that time, so it is worked out here from those.
     const undo = JSON.parse(one('SELECT undo FROM course_upstream WHERE project_id = ?', freshId).undo);
@@ -469,6 +525,18 @@ section('sync');
     const sent = encodeByKey(ctx, 'flashcards', card.uuid);
     same('a card travels with its covers and its set', [JSON.stringify(parseCovers(sent?.v?.covers)), sent?.v?.cover_set], [JSON.stringify(parseCovers(card.covers)), card.cover_set]);
     ok('…and is taken back in', readRow(ctx, structuredClone(sent)).ok === true, readRow(ctx, structuredClone(sent)));
+    // Two computers that each added a part: the rows meet, every card with the drawing of the one that wrote it.
+    const { settleCoverSets } = await import(`${B}coverSets.js`);
+    const rows = () => all('SELECT f.id, f.uuid, f.covers FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id WHERE f.cover_set = ? AND n.project_id = ? ORDER BY f.uuid', set, project);
+    const tidy = rows();
+    same('drawings that agree are left alone', settleCoverSets(), 0);
+    const apart = (turn) => tidy.forEach((r, i) => {
+        const v = parseCovers(r.covers), unknown = tidy.map(x => parseCovers(x.covers).ask).filter((n, j) => n !== v.ask && (i + j + turn) % 2);
+        db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(coversColumn({ ...v, shapes: v.shapes.filter(s => !unknown.includes(s.n)) }), r.id);
+    });
+    const ends = [0, 1].map(turn => { apart(turn); const n = settleCoverSets(); return { n, rows: rows(), left: settleCoverSets() }; });
+    ok('…and put together again when they part: each card covers every part', ends.every(e => e.n > 0 && e.rows.every(r => parseCovers(r.covers).shapes.length === tidy.length)), ends.map(e => e.n));
+    ok('…with nothing left to change after it', ends.every(e => e.left === 0), ends.map(e => e.left));
     ok('covers that are no drawing are refused at the door', readRow(ctx, { ...sent, v: { ...sent.v, covers: '[1]' } }).ok === false);
 }
 
@@ -718,8 +786,12 @@ section('the editor and the keyboard');
     const outfile = join(scratch, 'editor.cjs');
     await require('esbuild').build({
         stdin: {
-            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor';
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun';
                 globalThis.__act = React.act;
+                const mount = node => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(node); return { el, root }; };
+                globalThis.__find = props => { const m = mount(React.createElement(FindPictures, props)); return { el: m.el, close: () => m.root.unmount() }; };
+                const Topic = ({ cards }) => { const { offer, run } = useTopicCardsRun(cards); globalThis.__offer = offer; return React.createElement('div', null, run); };
+                globalThis.__topic = cards => { const m = mount(React.createElement(Topic, { cards })); return { el: m.el, show: c => m.root.render(React.createElement(Topic, { cards: c })) }; };
                 globalThis.__open = props => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(React.createElement(CoverEditor, props)); return () => root.unmount(); };`,
             resolveDir: here, loader: 'tsx',
         },
@@ -727,6 +799,8 @@ section('the editor and the keyboard');
         define: { 'process.env.NODE_ENV': '"development"' },
         loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
         plugins: [{ name: 'stubs', setup(b) {
+            b.onResolve({ filter: /\/overlays$/ }, () => ({ path: 'overlays', namespace: 'stub' }));
+            b.onLoad({ filter: /^overlays$/, namespace: 'stub' }, () => ({ contents: 'import * as React from "react"; export const CardsOverPage = () => { const [id] = React.useState(() => String(Math.random())); return React.createElement("p", { "data-run": id }); };', resolveDir: here }));
             b.onResolve({ filter: /\/(store|api)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
             b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: 'const s = { addToast() {}, showConfirm: async () => true, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });' }));
             b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: `export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => '0123456789abcdef';` }));
@@ -770,6 +844,34 @@ section('the editor and the keyboard');
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
     await act(async () => { close(); });
+
+    // Ctrl+Z where that key types a letter of another alphabet.
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    const place = () => cover(0)?.getAttribute('style');
+    const at = place();
+    await press(cover(0), { key: 'ArrowRight' });
+    const moved = place();
+    await press(cover(0), { key: 'я', code: 'KeyZ', ctrlKey: true });
+    ok('Ctrl+Z takes a move back on a Russian keyboard too', moved !== at && place() === at, { at, moved, now: place() });
+    await act(async () => { close(); });
+
+    // The picture search left while it looks.
+    let search = { words: 'heart', state: 'looking', kept: [], pictures: [], picked: [] }, finder;
+    await act(async () => { finder = globalThis.__find({ nodeId: 1, search, onSearch: change => { search = change(search); } }); });
+    await act(async () => { finder.close(); });
+    same('a search left behind is not found still looking on the way back', search.state, 'idle');
+
+    // A run through a topic's cards, while the page behind it runs out of cards to offer.
+    const cards = { nodeIds: [1], total: 2, waiting: 1, missed: [], title: 'The heart' };
+    globalThis.__api.getFlashcards = async () => [{ id: 1, front: 'a', back: 'b' }];
+    let topicPage;
+    await act(async () => { topicPage = globalThis.__topic(cards); });
+    await act(async () => { await globalThis.__offer.open(); });
+    const run = () => topicPage.el.querySelector('[data-run]')?.dataset.run;
+    const running = run();
+    await act(async () => { topicPage.show(null); });
+    ok('a run through the cards stays as it is when the page has none left to offer', running && run() === running && globalThis.__offer === null, { running, now: run() });
     mouse = true;
     await act(async () => { close = globalThis.__open({ card: { id: 2 }, onSaved() { }, onClose() { } }); });
     await settle();

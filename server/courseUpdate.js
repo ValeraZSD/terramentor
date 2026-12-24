@@ -14,6 +14,7 @@ import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
 import { coveredPicture, coversColumn, parseCovers } from './pictureCovers.js';
+import { settleCoverSets } from './coverSets.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -581,6 +582,8 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             writeBase('card', uuid, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
         for (const o of byKind('delete', 'card')) softDelete('flashcards', o.id, { by: BY_APP });
+        // The learner's parts and the file's in one drawing: a card that kept its own knows no new part.
+        settleCoverSets(projectId);
 
         for (const o of byKind('update', 'resource')) {
             const sets = [];

@@ -13,19 +13,23 @@ import { CardsOverPage } from '../overlays';
  * none wait. The day's limits spread cards over days, which is right for most
  * of them and wrong before an exam, so the page offers to go on now. `missed`
  * runs the ones answered Again today, which the stream itself never lists.
+ *
+ * `run` is drawn in one place, whatever the page behind it shows: that page
+ * changes while the cards are answered, and a run drawn inside one of its
+ * states would start again or go with it.
  */
-export function useTopicCardsRun(cards: TopicCards | null): { label: string; open: () => Promise<void>; missed: (() => Promise<void>) | null; busy: boolean; run: ReactNode } | null {
+export interface TopicCardsRun { label: string; open: () => Promise<void>; missed: (() => Promise<void>) | null; busy: boolean }
+
+export function useTopicCardsRun(cards: TopicCards | null): { offer: TopicCardsRun | null; run: ReactNode } {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
     const loadFeed = useStore(s => s.loadFeed);
     const [run, setRun] = useState<Flashcard[] | null>(null);
     const [busy, setBusy] = useState(false);
-    if (!cards || (!cards.total && !run)) return null;
-
-    const start = async (pick: (all: Flashcard[]) => Flashcard[]) => {
+    const start = async (nodeIds: number[], pick: (all: Flashcard[]) => Flashcard[]) => {
         setBusy(true);
         try {
-            const all = (await cardsAsRated(async () => (await Promise.all(cards.nodeIds.map(api.getFlashcards))).flat())).filter(c => !isReportedCard(c));
+            const all = (await cardsAsRated(async () => (await Promise.all(nodeIds.map(api.getFlashcards))).flat())).filter(c => !isReportedCard(c));
             const list = pick(all);
             if (list.length) setRun(list);
         } catch (e: any) {
@@ -39,12 +43,13 @@ export function useTopicCardsRun(cards: TopicCards | null): { label: string; ope
         // What was rated is no longer waiting.
         void loadFeed(useStore.getState().feedScope);
     };
-    return {
+    const over = run && <CardsOverPage cards={run} onClose={close} />;
+    if (!cards?.total) return { offer: null, run: over };
+    return { run: over, offer: {
         label: cards.waiting ? t("Study them now") : t("Practise all"),
         // Owed is what `waiting` counts (`topicCardsLeft`, server/feed.js).
-        open: () => start(all => { const waiting = all.filter(owed); return cards.waiting && waiting.length ? waiting : all; }),
-        missed: cards.missed.length ? () => start(all => all.filter(c => cards.missed.includes(c.id))) : null,
+        open: () => start(cards.nodeIds, all => { const waiting = all.filter(owed); return cards.waiting && waiting.length ? waiting : all; }),
+        missed: cards.missed.length ? () => start(cards.nodeIds, all => all.filter(c => cards.missed.includes(c.id))) : null,
         busy,
-        run: run && <CardsOverPage cards={run} onClose={close} />,
-    };
+    } };
 }
