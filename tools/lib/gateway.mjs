@@ -75,6 +75,7 @@ export async function gateway(appPort, own = () => false, alias = null) {
                 reply.on('data', (c) => parts.push(c));
                 reply.on('end', async () => {
                     const body = Buffer.concat(parts);
+                    seen.status = reply.statusCode;
                     seen.outcome = reply.headers['x-answer-outcome'] ?? null;
                     if (how?.reply) await how.reply;
                     if (how === 'lose') return req.socket.destroy();
