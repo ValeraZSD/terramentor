@@ -13,8 +13,9 @@ export const FRAGMENT = `precision highp float;
 // H: its corner, how high its water stands over its rim, how much the water in it is squeezed. V: how broken a falling edge is
 // B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
 // P: the sea as a level: its height, how pointed its lower side is, on or off. Z: its lower edge, that edge's lean, its waves, half its width
+// K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it
 // R: the waves on the level and its tilt. S: the waves in the button. D: how far what lies in the water is moved
-uniform vec3 C,H,O,S,P;uniform vec4 G,E,Q,X,Z;uniform vec2 B,R,D;uniform float V,deep,kept,pu,gs,sd,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
+uniform vec3 C,H,O,S,P;uniform vec4 G,E,Q,X,Z,K;uniform vec2 B,R,D;uniform float V,deep,pu,gs,sd,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;
 uniform vec3 cDeep,cMid,cDark,cSky,cSun,cGlow,cMark,cBtn,uFade,uFadeW;uniform sampler2D W,L,M,T;
 #define A(p) texture2D(W,p)
 #define N(p) (texture2D(W,p).b-.5)
@@ -42,25 +43,27 @@ void main(){
  vec2 y=G.xy+D+q*H.z;
  // the button as a vessel, whose water can stand over the rim and rock
  float cr=min(H.x,G.z),X1=q.x/G.z,hs=(S.x*sin(X1*1.35)+S.y*cos(X1*2.7+.4)+S.z)*ss(1.06,.72,abs(X1));
- vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=p-B,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
+ vec2 q2=vec2(q.x,q.y-max(hs,0.)*step(0.,q.y)),b=abs(q2)-G.zw+cr,m=K.x>0.?mat2(K.z,-K.y,K.y,K.z)*(p-B):p-B,nb=m*inversesqrt(dot(m,m)+1e-5),wp=K.x>0.?y*1.5:p,ax=mix(E.xz,E.yw,.5+.5*m*inversesqrt(m*m+.35*dot(m.yx,m.yx)+1e-5)),e=m/ax;
  float box=length(max(b,0.))+min(max(b.x,b.y),0.)-cr,l=length(e)+1e-4,am=.25*(E.x+E.y+E.z+E.w),gd=mix(1.,am*length(e/ax)/l,ss(.15,.75,l*am/max(O.x,.01))),
- wb=1.6*N(p*.55+t*vec2(.05,.09)+.3)+.7*N(p*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,
- // the mass of the water: a round body that grows, or a sea with a level that falls
- km=(O.x-l*am+wo*wb)/max(gd,.4),lo=0.;
+ wb=1.6*N(wp*.55+t*vec2(.05,.09)+.3)+.7*N(wp*1.35-t*vec2(.11,.07)),kv=H.y-box+V*wb,km,lo=0.;
+ // a body between a square and a round one: its own distance, and which way its edge faces
+ if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
+ // the mass of the water: a body that grows or shrinks, or a sea with a level that falls
+ km=(O.x-l*am+wo*wb)/max(gd,.4);
  if(P.z>0.){km=P.x+R.y*p.x+R.x*(1.3*N(vec2(p.x*.5+t*.07,.3))+.5*N(vec2(p.x*1.3-t*.13,.7)))-p.y+.012*wb;
   // on a tall page its lower side rises too, and the two draw together into the button
   if(Z.w>0.){float ze=Z.w*(1.+.16*wb*min(Z.z*12.,1.)),za=min(abs(q.x)/ze,1.),ta=max(P.x-Z.x,0.)*.5*(1.-sqrt(1.-pow(za,P.y)))+2.6*max(abs(q.x)-ze,0.),kl=p.y-Z.x-Z.y*q.x/(abs(q.x)+.25)+Z.z*(1.1*N(vec2(p.x*.6-t*.1,.8))+.7*N(vec2(p.x*1.6+t*.2,.15)))+.02*wb*min(Z.z*20.,1.)-ta,h,a,b,e;
    km-=ta;lo=ss(-1.,1.,(km-kl)/(abs(km)+abs(kl)+.002));h=max(.05-abs(kl-km),0.)/.05;a=max(km,0.);b=max(kl,0.);e=min(km,kl);km=mix(e-h*h*.0125,a*b*inversesqrt(a*a+b*b+1e-9)+min(e,0.),min(pu*4.,1.));}}
  // the two hang together by a neck
- float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=P.z>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
- vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(m*inversesqrt(dot(m,m)+1e-5),qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
+ float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=P.z+K.x>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
+ vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(nb,qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
  if(P.z>0.)n=mix(vec2(0.,1.-1.7*lo),n,inV);
  float s=k;vec4 o=vec4(0.);
  // it stands on the page and throws a shade there
  float sh=.3*sd*(1.-.8*lt)*fa*exp(min(k,0.)*75.)*ss(-.05,0.,k);
  if(s>-.05-O.z){
   // foam: on the edge that moves, and for a moment on what it has left behind
-  vec2 f=P.z>0.?p-vec2(0.,P.x*.8):p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
+  vec2 f=K.x>0.?m*K.w:P.z>0.?p-vec2(0.,P.x*.8):p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
   float fi=ff*mix(.35,1.,fast)*(1.-(Z.w>0.?.75:1.)*P.z*ss(-.02,.03,kv-km));
   float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
   s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
@@ -92,12 +95,10 @@ void main(){
    float n1=A(g1*.115+t*vec2(.014,.009)).a,n2=A(g1*mat2(.77,.64,-.64,.77)*.09-t*vec2(.011,.015)+.37).a,calm=1.-.6*ss(1.5,.35,length(vec2(q.x/G.w*.42,q.y/G.w))),web=(ss(0.,.8,n1*.6+n2*.6)*.7+ss(.05,.9,sqrt(n1*n2))*.6)*calm,
    sw=N(g1*.09+t*vec2(.03,-.012))+.6*N(g1*.16-t*vec2(.04,.02)+.6),top=(G.w+hs-q.y)/cp-3.6-1.1*sin(q.x/G.w*1.2+t*1.3)-.7*sin(q.x/G.w*2.3-t*1.8+1.);
    vec3 h=cBtn*(.8+.55*sw)+mix(cBtn,cGlow,.35)*web*.5;
-   // left behind by the sea: still its colour and its light
-   if(kept>0.)h=mix(h,mix(cMid,mix(cGlow,cSky,.5),clamp(.5+.9*sw+.22*q.y/G.w,0.,1.))+cSky*web*web*1.5,kept);
    // on its way in, the sea turns into the water of the button
    c=mix(c,mix(cBtn*(.55+1.5*dot(c,vec3(.33))),h*min(1.,.19/dot(h,vec3(.2126,.7152,.0722))),.8*pu*pu),pu*(1.-fk));
-   float ed=exp(-top*top*.45)*rh*rh*ss(-1.,1.,(G.w+max(hs,0.)-q.y)/cp-.5);h=mix(h,cBtn*mix(1.12,.62,ss(3.,9.,(G.w-q.y)/cp)),ss(.7,-.7,top)*(1.-kept));
-   float hy=dot(h,vec3(.2126,.7152,.0722));h*=min(1.,mix(.17,.6,kept)/hy);h=mix(h,cSky,ed*.3*(1.-kept));
+   float ed=exp(-top*top*.45)*rh*rh*ss(-1.,1.,(G.w+max(hs,0.)-q.y)/cp-.5);h=mix(h,cBtn*mix(1.12,.62,ss(3.,9.,(G.w-q.y)/cp)),ss(.7,-.7,top));
+   float hy=dot(h,vec3(.2126,.7152,.0722));h*=min(1.,.17/hy);h=mix(h,cSky,ed*.3);
    c=mix(c,h,rh*(1.-fk*(1.-rh)));}
   float al=ss(-.6*px,.6*px,s);
   o=vec4(tone(c)*al,al);
