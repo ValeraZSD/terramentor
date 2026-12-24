@@ -1365,7 +1365,7 @@ if (names && sphere) {
         const seen = (v) => { const [x, y] = rotate(v, face.yaw, face.pitch); return { x: x * SCALE, y: -y * SCALE }; };
         const spotOn = (px, py) => { const x = px / SCALE, y = -py / SCALE; return unrotate([x, y, Math.sqrt(1 - x * x - y * y)], face.yaw, face.pitch); };
         const ask = (over = {}) => ({
-            id: 1, u, cap: 0.2, circles: [], circle: 0.006, scale: SCALE, layouts, ocean: OCEAN,
+            id: 1, u, cap: 0.2, circles: [], circle: 0.006, close: SCALE, scale: SCALE, layouts, ocean: OCEAN,
             ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 200 && Math.abs(y) < 200 ? 1 : OCEAN; }, ...over,
         });
         const boxOf = (s) => { const { x, y } = seen(s.u); return { x0: x - s.layout.w / 2, x1: x + s.layout.w / 2, y0: y - s.layout.h / 2, y1: y + s.layout.h / 2 }; };
@@ -1379,12 +1379,16 @@ if (names && sphere) {
         const marks = [[0, 0], [-60, 30], [70, -20]], covers = (b, [x, y]) => x > b.x0 - 6 && x < b.x1 + 6 && y > b.y0 - 6 && y < b.y1 + 6;
         const aside = nameSpot(ask({ circles: marks.map(m => spotOn(...m)) }));
         check('…one with room beside its circles covers none of them', marks.every(m => !covers(boxOf(aside), m)), JSON.stringify(boxOf(aside)));
+        // Circles all over it: they nudge the name, they do not send it to the coast.
+        const dotted = []; for (let px = -180; px <= 180; px += 45) for (let py = -180; py <= 180; py += 30) dotted.push(spotOn(px, py));
+        const amid = seen(nameSpot(ask({ circles: dotted })).u);
+        check('…one full of circles keeps it near its middle', Math.hypot(amid.x, amid.y) < 60, JSON.stringify(amid));
         const narrow = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 38 && Math.abs(y) < 200 ? 1 : 2; } }));
         check('…a tall narrow one takes two lines', narrow.layout === layouts[1] && Math.abs(seen(narrow.u).x) < 12, JSON.stringify(boxOf(narrow)));
     }
-    const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
+    const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
     check('a country too thin to be found on the grid is named at its middle', thin.u.join() === '0,1,0');
-    check('…and a country with no name has no place for one', nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, scale: SCALE, layouts: [], ocean: OCEAN, ownerAt: () => 1 }) === null);
+    check('…and a country with no name has no place for one', nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts: [], ocean: OCEAN, ownerAt: () => 1 }) === null);
 }
 const CHAR = 7;              // stub: every glyph is 7px wide at any size
 const stubCtx = () => {

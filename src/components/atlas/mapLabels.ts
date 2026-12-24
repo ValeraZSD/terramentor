@@ -361,6 +361,7 @@ export function createLabeller(
             on.scale(density, density);
             setFont(size, style.weight);
             on.font = font;
+            on.direction = ctx.direction;
             write(on, layout.lines, canvas.width / density / 2, STAMP_EDGE, size);
             art = { canvas, w: canvas.width / density, h: canvas.height / density };
         }

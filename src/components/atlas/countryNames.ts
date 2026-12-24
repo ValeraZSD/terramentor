@@ -18,10 +18,13 @@ export interface Land {
     u: Vec3;
     /** The country's angular radius. */
     cap: number;
-    /** Its circles, and how much room each takes, as an angle. */
+    /** Its circles, how much room each takes, as an angle, and the px in one
+     *  radian once they are drawn: the name is smaller on its land by then. */
     circles: readonly Vec3[];
     circle: number;
-    /** Screen px in one radian, at the zoom the name is fitted for. */
+    close: number;
+    /** Screen px in one radian with the whole world in view: what the name is
+     *  fitted for. A place with room there has room at every closer zoom. */
     scale: number;
     /** The name in one line, two and three, at its size there. */
     layouts: readonly NameLayout[];
@@ -31,26 +34,26 @@ export interface Land {
 
 /** Ground is read on a grid this many steps from the middle to each side… */
 const STEPS = 11;
-/** …which reaches this many of the country's radii: a name may run past its coast. */
-const REACH = 1.5;
 const SIDE = STEPS * 2 + 1;
 /** A name wholly over a neighbour; over water it costs a fifth of that. */
-const NEXT_DOOR = 14;
+const NEXT_DOOR = 22;
 const WATER = 0.2;
-/** A circle under the name is a topic whose progress cannot be seen. */
-const COVERED = 3;
+/** A circle under the name, in the short stretch of the zoom that shows both: a
+ *  reason to step aside, none to leave the middle of the country for its coast. */
+const COVERED = 0.4;
 /** The middle of the country is where its name is looked for. */
-const ASTRAY = 1.5;
+const ASTRAY = 2;
 const LINES_COST = [0, 0.4, 1.4];
 
 /** The place on its own land where the name covers least of what is not its own. */
-export function nameSpot({ id, u, cap, circles, circle, scale, layouts, ownerAt, ocean }: Land): NameSpot | null {
+export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, ownerAt, ocean }: Land): NameSpot | null {
     if (!layouts.length) return null;
     // East and north as the screen has them.
     const flat = Math.hypot(u[0], u[1]);
     const east: Vec3 = flat > 1e-6 ? [u[1] / flat, -u[0] / flat, 0] : [1, 0, 0];
     const north: Vec3 = [east[1] * u[2] - east[2] * u[1], east[2] * u[0] - east[0] * u[2], east[0] * u[1] - east[1] * u[0]];
-    const step = (cap * REACH) / STEPS;
+    // A name may run past its country's coast, and a long one past a small country altogether.
+    const step = Math.max(cap * 1.5, cap * 0.5 + Math.min(...layouts.map(l => l.w)) / 2 / scale) / STEPS;
     const at = (x: number, y: number): Vec3 => {
         const v = [0, 1, 2].map(i => u[i] + east[i] * x + north[i] * y), n = Math.hypot(v[0], v[1], v[2]);
         return [v[0] / n, v[1] / n, v[2] / n];
@@ -74,6 +77,7 @@ export function nameSpot({ id, u, cap, circles, circle, scale, layouts, ownerAt,
     let best: NameSpot | null = null, least = Infinity;
     for (const layout of layouts) {
         const hw = layout.w / 2 / scale, hh = layout.h / 2 / scale;
+        const nearW = layout.w / 2 / close + circle, nearH = layout.h / 2 / close + circle;
         for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) {
             if (!own[j * SIDE + i]) continue;
             const x = (i - STEPS) * step, y = (j - STEPS) * step;
@@ -83,7 +87,7 @@ export function nameSpot({ id, u, cap, circles, circle, scale, layouts, ownerAt,
             const ground = sum[y1 * (SIDE + 1) + x1] - sum[y0 * (SIDE + 1) + x1] - sum[y1 * (SIDE + 1) + x0] + sum[y0 * (SIDE + 1) + x0];
             cost += (ground / ((x1 - x0) * (y1 - y0))) * NEXT_DOOR;
             if (cost >= least) continue;
-            for (const [mx, my] of marks) if (Math.abs(mx - x) < hw + circle && Math.abs(my - y) < hh + circle) cost += COVERED;
+            for (const [mx, my] of marks) if (Math.abs(mx - x) < nearW && Math.abs(my - y) < nearH) cost += COVERED;
             if (cost >= least) continue;
             least = cost;
             best = { u: at(x, y), layout };

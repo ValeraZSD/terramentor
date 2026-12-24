@@ -758,6 +758,10 @@ console.log('\n--- a country\'s name rides its land ---');
     const zoom = ride(Array.from({ length: 30 }, () => () => wheel(-14, 450, 300)));
     check('…nor through a slow zoom', zoom.seen > 50 && zoom.worst < 3 && !zoom.back, told(zoom));
 
+    home();
+    const opening = countries(settle()).size;
+    check('the opening view names its countries', opening >= 5, `${opening} names`);
+
     // "When we are zoomed in and see names of cities, the names of countries
     // should not be visible": at any zoom one of the two is on the map, never both.
     const both = [], none = [];
@@ -2050,11 +2054,22 @@ for (const flat of [false, true]) {
         new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true, buttons: 1 })));
     at('pointerdown', 300, 300);
     let drew = 0;
-    const moves = 40;
+    const moves = 40, seenAt = [];
     for (let i = 1; i <= moves; i++) {
+        reset();
         at('pointermove', 300 + i * 5, 300);
-        for (let f = 0; f < 5; f++) { if (rafQueue.length) drew++; flush(1); }
+        for (let f = 0; f < 5; f++) { if (rafQueue.length) { drew++; reset(); } flush(1); }
+        seenAt.push(new Map(snapshot().texts.filter(t => t.weight >= 700).map(t => [t.t, t])));
     }
+    // On both surfaces a name turns with its land: its step hardly changes.
+    let worst = 0, steps = 0;
+    for (let i = 4; i < moves; i++) for (const [name, c] of seenAt[i]) {
+        const a = seenAt[i - 2].get(name), b = seenAt[i - 1].get(name);
+        if (!a || !b) continue;
+        steps++;
+        worst = Math.max(worst, Math.hypot(c.x - 2 * b.x + a.x, c.y - 2 * b.y + a.y));
+    }
+    check('…and no country\'s name takes a step of its own', steps > 40 && worst < 1, `${worst.toFixed(2)} px at most, ${steps} steps`);
     check(`${flat ? 'the sheet' : 'the planet'} is drawn about once for every move of the hand`, drew >= moves * 0.9 && drew <= moves * 1.5, `${drew} frames for ${moves} moves`);
     at('pointerup', 500, 300);
     globalThis.__act(() => g.root.unmount());
