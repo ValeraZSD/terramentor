@@ -19,7 +19,8 @@ import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { COVER_NAME_MAX, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { cardChange, COVER_NAME_MAX, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { hasPhysicalKeyboard } from '../../utils/platform';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
@@ -96,6 +97,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             setHideOthers(found.hide === 'all');
             const own = found.cards.find(c => c.id === cardId)?.n;
             setChosen(found.shapes.findIndex(s => s.n === own));
+            // "Edit" on a card is most often about its words. On a touch screen the keyboard would cover the picture.
+            if (own != null && hasPhysicalKeyboard()) setTypeIn(own);
         } catch (e) { setLoadError(e); }
     }, [cardId]);
     useEffect(() => { void load(); }, [load]);
@@ -147,10 +150,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     }, [found, open]);
 
     const parts = useMemo(() => coverParts(shapes), [shapes]);
-    const change = useMemo(() => {
-        const before = new Set(set?.cards.map(c => c.n)), after = new Set(parts.map(p => p.n));
-        return { added: [...after].filter(n => !before.has(n)).length, removed: [...before].filter(n => !after.has(n)).length };
-    }, [set, parts]);
+    const change = useMemo(() => cardChange(shapes, set), [set, shapes]);
     const dirty = set
         ? heading !== set.heading || note !== set.note || hideOthers !== (set.hide === 'all') || JSON.stringify(shapes) !== JSON.stringify(set.shapes)
         : shapes.length > 0;

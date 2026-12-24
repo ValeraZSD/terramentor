@@ -1097,6 +1097,25 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     p.close();
 }
 {
+    // A topic's cards practised beside the dashboard, and stopped half way.
+    const FCS = [{ ...FC, front: 'card 9' }, { ...FC, id: 10, front: 'card 10' }];
+    const p = page({ routes: { '/api/ai/flashcards/5': () => json(FCS), '/api/ai/quizzes/5': () => json([]), '/api/ai/flashcards/9': () => json(FC) } });
+    let counted = 0;
+    p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, dashboardData: {}, loadDashboard: async () => { counted++; return { success: true }; } }));
+    const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+    await p.wait(300);
+    await p.click(p.buttons(m.host, 'Practise all')[0]);
+    await p.click(p.buttons(m.host, 'Reveal answer')[0]);
+    await p.wait();
+    await p.click(ratingButtons(m.host)[2]);
+    await p.wait(400);
+    const before = counted;
+    await p.click(p.buttons(m.host, 'Exit')[0]);
+    await p.wait(300);
+    check('practice stopped half way: the dashboard beside it counts the cards again', p.buttons(m.host, 'Practise all').length === 1 && counted > before, `${before} before, ${counted} after; ${m.host.textContent.slice(-200)}`);
+    p.close();
+}
+{
     // A topic's cards practised with the computer gone, and practised again. The
     // list cannot be read in between: it is the one this device has rated.
     const FCS = [{ ...FC, front: 'card 9' }];

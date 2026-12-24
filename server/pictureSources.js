@@ -31,38 +31,46 @@ import { writePictureSearches } from './pictureSearches.js';
 import { findLabels } from './labelFinder.js';
 
 /**
- * Commons for a few searches, its answers in turn: the best of each first, ranked
- * by the words, as a diagram's file name and description say what it shows. The
- * full search can still be too busy to answer, its title lookup hardly ever is:
- * the lookup answers then, and the full search is asked again only when nothing
- * at all was found. It is asked as well when the full search found few that fit:
- * "Netherlands map" can bring photos that only name the country on their page.
- * An archive that stops answering halfway keeps what it gave.
+ * Commons for a few searches. First the files whose names say the words, in any
+ * order: a diagram's name says what it shows, and the archive answers this even
+ * when its full search is too busy. With few such names, the full search, which
+ * also reads the pictures' pages, then names once more, less strictly. The
+ * searches' answers are taken in turn, the best of each first. An archive that
+ * refuses or fails on the way keeps what it gave. Refused with nothing found,
+ * files are looked up by the start of their name, and last it waits and asks again.
  */
-async function searchTitlesToo(phrases, ask) {
+async function searchNamesFirst(phrases, ask) {
     const many = { ...ask, results: 20, shown: 20, byText: true };
-    const lists = [];
-    let refused = null, failed = null;
-    for (const phrase of phrases) {
-        try {
-            lists.push(await searchCommons(phrase, { ...many, patient: false }).catch(err => {
-                if (err?.name !== 'ArchiveBusy') throw err;
-                refused ??= phrase;
-                return searchCommons(titleWords(phrase), { ...many, titles: true });
-            }));
-        } catch (err) { failed = err; break; }
-    }
-    let all = inTurn(lists);
-    if (!failed && !refused && closestFirst(all, phrases).filter(c => c.close).length < ENOUGH) {
-        const named = [];
-        for (const phrase of phrases) {
-            named.push(await searchCommons(titleWords(phrase), { ...many, titles: true }).catch(err => { if (err?.name === 'AbortError') throw err; return []; }));
+    const unfit = lessUseful(phrases.join(' '), ask.language);
+    const asked = new Set();
+    let all = [], refused = false, failed = null;
+    const enough = () => oneOfEach(closestFirst(all, phrases).filter(c => c.close && !unfit(c) && fitOf(c, phrases).named === 1)).length >= ENOUGH;
+    /** One search for each phrase; after the first round no more of them than it takes. */
+    const round = async (searches, how) => {
+        const lists = [], before = all;
+        for (const search of searches) {
+            if (!search || asked.has(search)) continue;
+            asked.add(search);
+            try {
+                lists.push(await searchCommons(search, { ...many, patient: false, ...how }));
+            } catch (err) {
+                if (err?.name === 'AbortError') throw err;
+                if (err?.name === 'ArchiveBusy') refused = true; else failed = err;
+                break;
+            }
+            all = inTurn([[...before, ...inTurn(lists)]]);
+            if (before.length && enough()) break;
         }
-        all = inTurn([all, ...named]);
-    }
+        return failed != null || enough();
+    };
+    const names = phrases.map(nameSearches);
+    const done = await round(names.map(n => n.strict))
+        // Refused already: the lookup below is the one thing that may still be answered.
+        || (!refused && (await round(phrases) || (!refused && await round(names.map(n => n.loose)))));
+    if (!done && refused && !all.length) await round(phrases.map(titleWords), { titles: true });
     if (all.length) return all;
     if (failed) throw failed;
-    return refused ? searchCommons(refused, many) : all;
+    return refused ? searchCommons(phrases[0], many) : all;
 }
 
 /** The first of each list, then the second of each; a file met twice stays where it was met first. */
@@ -77,7 +85,7 @@ const commons = {
     name: 'Wikimedia Commons',
     host: 'commons.wikimedia.org',
     // Diagrams come in many sizes of label; twenty asked leave about a dozen after the licence rules.
-    search: searchTitlesToo,
+    search: searchNamesFirst,
     download: (candidate, ask) => downloadPhoto(candidate, { ...ask, onScreen: true }),
 };
 
@@ -117,8 +125,33 @@ export function searchWords(raw) {
 /** The words a file's name would start with: "The heart diagram" to "heart diagram". */
 const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|le|la|les|el|los|las|il)\s+(?=\S)|^l['’]/iu, '') || words;
 
+/** Words for the writing on a picture: hardly any file's name says it has some. */
+const WRITING = /^(labell?ed|labels?|names?|named)$/i;
+/** "Parts of a flower" is a drawing, "flower" alone any photo of one. */
+const PARTS = /^(parts?|structure)$/i;
+/**
+ * Two searches for files by the words in their names. `strict`: every word that
+ * tells something; one word alone gets "diagram" beside it. `loose`: only what
+ * is on the picture, in any ending and not as a photo, so "Netherlands map with
+ * province names" finds "Provinces of the Netherlands". A search for a photo has neither.
+ */
+export function nameSearches(words) {
+    if (PHOTO.test(words)) return { strict: null, loose: null };
+    const inNames = (list) => list.map(w => `intitle:${w}`).join(' ');
+    const telling = (words.match(/[\p{L}\p{M}\p{N}]+/gu) || []).filter(w => (PARTS.test(w) || !SMALL_WORDS.has(w.toLowerCase())) && !WRITING.test(w));
+    const things = telling.filter(w => !PICTURE_WORD.test(w) && !PARTS.test(w));
+    if (!things.length) return { strict: null, loose: null };
+    const strict = inNames(telling.length > 1 ? telling : [...telling, 'diagram']);
+    const loose = things.length > 1 ? `${inNames(things.map(w => (/^[\p{Script=Latin}\p{M}]{5,}$/u.test(w) ? `${w.replace(/s$/i, '')}*` : w)))} -filemime:jpeg` : inNames([...things, 'diagram']);
+    return { strict, loose: loose === strict ? null : loose };
+}
+
+/** A name of more words than this describes a page or a scene. */
+const LONG_NAME = 12;
 /** Words that say what kind of picture is meant, not what is on it. */
 const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
+/** A photo or a painting is what the learner wants, not a drawing. */
+const PHOTO = /\b(photo\w*|paintings?)\b/i;
 /** Not shown to a learner who did not ask for it: archives file such pictures under everyday words. */
 const EXPLICIT = /\b(nudes?|nudity|naked|topless|erotic\w*|porn\w*|hentai|fetish\w*|masturbat\w*|ejaculat\w*|sex(?:ual)? (?:acts?|intercourse|positions?|toys?))\b/i;
 /** A name with one of these goes last, unless the search or the course is about them. */
@@ -126,7 +159,7 @@ const INTIMATE = /\b(vulva\w*|vagina\w*|penis\w*|penile|clitor\w*|labia\w*|scrot
 const INTIMATE_FIELD = /\b(reproduct\w*|sex\w*|gyn[ae]\w*|urolog\w*|urogenital|uter\w*|ovar\w*|cervi\w*|pelvi\w*|birth|pregnan\w*|mammary|lactation)\b/i;
 /** A sign for a thing, not a drawing of it. */
 const SIGN = /\b(icons?|logos?|symbols?|emojis?|noun project|clip ?art|awesome)\b/i;
-const SMALL_WORDS = new Set(('the an of in on at by to for from with and or its how what parts structure de het een van en der die das den dem und im am le la les du des et un une el los las '
+const SMALL_WORDS = new Set(('the an of in on at by to for from with and or its how what parts structure names named de het een van en der die das den dem und im am le la les du des et un une el los las '
     + 'il lo gli di del della e y o i a').split(' '));
 /** The words of a text, small and without their accents: "Het Oog" to het, oog. */
 const wordsOf = (text) => String(text ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
@@ -158,13 +191,13 @@ export function fitOf(c, searches) {
 /**
  * The search's answers by how well they fit. `close` is false for one that has
  * half of the words or less, or a photo whose name says none of them: it only
- * mentions them somewhere. Among the others a name that says the words goes
+ * mentions them somewhere (`stray`: such a photo). Among the others a name that says the words goes
  * first, then a picture from the course's own field (`about`: its titles), then
  * a drawing, unless a photo was asked for.
  */
 export function closestFirst(list, searches, about = []) {
     const asked = new Set(searches.flatMap(wordsOf));
-    const photo = searches.some(s => /\b(photo\w*|paintings?)\b/i.test(s));
+    const photo = searches.some(s => PHOTO.test(s));
     const field = about.flatMap(wordsOf).filter(w => w.length > 3 && !SMALL_WORDS.has(w) && !asked.has(w));
     const saidIn = (re, texts) => texts.some(t => re.test(String(t ?? '').replace(/_/g, ' ')));
     const explicit = saidIn(EXPLICIT, searches), intimate = saidIn(INTIMATE, [...searches, ...about]) || saidIn(INTIMATE_FIELD, [...searches, ...about]);
@@ -174,9 +207,11 @@ export function closestFirst(list, searches, about = []) {
         const { share, named } = fitOf(c, searches);
         const own = wordsOf(`${c.title} ${c.description ?? ''} ${(c.categories ?? []).join(' ')}`);
         const title = c.title.replace(/[_-]/g, ' ');
-        const points = named + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!photo && !SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
+        // In a name as long as a sentence the words may be anywhere: "Pump Control Panel, … Volcano, Hawaii County".
+        const points = named - (wordsOf(title).length > LONG_NAME ? 0.75 : 0) + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!photo && !SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
         const aside = !intimate && INTIMATE.test(title) ? 1 : 0;
-        return { c: { ...c, close: share > 0.5 && (named > 0 || photo || !/\.jpe?g$/i.test(title) || PICTURE_WORD.test(title)) }, i, points, aside };
+        const photoFile = !photo && /\.jpe?g$/i.test(title) && !PICTURE_WORD.test(title);
+        return { c: { ...c, stray: photoFile && !named, close: share > 0.5 && !(photoFile && !named) }, i, points, aside };
     }).sort((a, b) => Number(b.c.close) - Number(a.c.close) || a.aside - b.aside || b.points - a.points || a.i - b.i).map(x => x.c);
 }
 
@@ -207,9 +242,13 @@ export function languageOf(title) {
  * one labelled in a language that is neither the course's nor English cannot be
  * read, and a JPEG whose name says no kind of drawing is mostly a photo. A word the learner typed counts against no picture.
  */
-export function usefulFirst(list, words, language = 'en') {
+export function usefulFirst(list, words, language) {
+    const less = lessUseful(words, language);
+    return list.map((c, i) => ({ c, i, less: less(c) })).sort((a, b) => a.less - b.less || a.i - b.i).map(x => x.c);
+}
+function lessUseful(words, language = 'en') {
     const typed = new Set(words.toLowerCase().split(/\s+/));
-    const less = (c) => {
+    return (c) => {
         const { base, lang } = languageOf(c.title);
         const said = base.split(/[^\p{L}]+/u).find(w => LANGUAGES.has(w) && !typed.has(w));
         const inLang = lang ?? (said ? LANGUAGES.get(said) : null);
@@ -217,7 +256,6 @@ export function usefulFirst(list, words, language = 'en') {
         const photo = /\.jpe?g$/i.test(c.title) && !PICTURE_WORD.test(base) && !/\b(photo\w*|pictures?|paintings?)\b/i.test(words);
         return (bare || /\.gif$/i.test(c.title) ? 2 : 0) + (inLang && inLang !== language && inLang !== 'en' ? 1 : 0) + (photo ? 1 : 0);
     };
-    return list.map((c, i) => ({ c, i, less: less(c) })).sort((a, b) => a.less - b.less || a.i - b.i).map(x => x.c);
 }
 
 /**
@@ -274,7 +312,7 @@ export async function findPictures(raw, { language = 'en', nodeId = null, about 
     sweep();
     const written = (await writePictureSearches(words, { nodeId, signal })).map(searchWords).filter(Boolean);
     const searches = written.length ? written : plainSearches(words);
-    const lists = await Promise.allSettled(SOURCES.map(s => s.search(searches, ask(signal)).then(list => list.map(c => ({ ...c, from: s })))));
+    const lists = await Promise.allSettled(SOURCES.map(s => s.search(searches, { ...ask(signal), language }).then(list => list.map(c => ({ ...c, from: s })))));
     const good = lists.filter(l => l.status === 'fulfilled').flatMap(l => l.value);
     if (!good.length) {
         const failed = lists.find(l => l.status === 'rejected');
@@ -282,7 +320,8 @@ export async function findPictures(raw, { language = 'en', nodeId = null, about 
     }
     const ranked = usefulFirst(oneOfEach(closestFirst(good, [words, ...searches], about), language), `${words} ${searches.join(' ')}`, language);
     const close = ranked.filter(c => c.close);
-    const pictures = [...close, ...(close.length < ENOUGH ? ranked.filter(c => !c.close) : [])].slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
+    // A photo that only mentions the words helps nobody who has one that fits.
+    const pictures = [...close, ...(close.length < ENOUGH ? ranked.filter(c => !c.close && !(c.stray && close.length)) : [])].slice(0, PICTURES_SHOWN).map(({ from, ...candidate }) => {
         const id = randomUUID();
         const f = { candidate, source: from, file: null, at: Date.now(), pending: null, labels: null };
         found.set(id, f);

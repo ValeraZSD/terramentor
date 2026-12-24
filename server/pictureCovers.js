@@ -184,6 +184,33 @@ const placeOf = (s) => JSON.stringify([s.kind, s.at, s.points ?? null, s.angle ?
 /** Do two shapes cover exactly the same part? */
 export const samePlace = (a, b) => a === b || placeOf(a) === placeOf(b);
 
+/** Do two upright boxes share any of the picture? */
+const touching = (a, b) => Math.min(a.at[2], b.at[2]) > Math.max(a.at[0], b.at[0]) && Math.min(a.at[3], b.at[3]) > Math.max(a.at[1], b.at[1]);
+
+/**
+ * Parts covered again after their cover was taken off: each is the old card's
+ * part, by its number, its very place, or its name over the same spot. `fresh`:
+ * the numbers in `shapes` that have no card. `gone`: the parts whose cover was
+ * taken off, `{ n, name, shapes }`, the likeliest first. Answers the old number
+ * for each fresh one that has one.
+ */
+export function coveredAgain(shapes, fresh, gone) {
+    const said = (name) => coverName(name).toLowerCase();
+    const same = [
+        (n, _own, g) => g.n === n,
+        (_n, own, g) => own.some(s => g.shapes.some(o => samePlace(o, s))),
+        (n, own, g) => !!said(g.name) && said(nameOfCover(shapes, n)) === said(g.name) && own.some(s => g.shapes.some(o => touching(o, s))),
+    ];
+    const old = new Map(), taken = new Set();
+    for (const matches of same) for (const n of fresh) {
+        if (old.has(n)) continue;
+        const own = shapes.filter(s => s.n === n);
+        const g = gone.find(x => !taken.has(x) && ![...old.values()].includes(x.n) && matches(n, own, x));
+        if (g) { old.set(n, g.n); taken.add(g); }
+    }
+    return old;
+}
+
 /** The turn's cosine and sine for a shape's middle in the picture's own pixels. */
 function turned(points, [cx, cy], angle, w, h) {
     const r = (angle * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
