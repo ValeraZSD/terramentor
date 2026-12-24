@@ -1091,8 +1091,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
     // must say yes: which one the next start gets is not known.
     {
         const real = globalThis.setTimeout;
-        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none. */
-        const ask = async (workers, { register = null } = {}) => {
+        /** Its answer, the waits it set, and which workers were asked. Its minute lasts 0.3 s here. `register`: what registering does where there is none; `there`: the browser knows of a registration all the same. */
+        const ask = async (workers, { register = null, there = false } = {}) => {
             const tab = openTab({ handoverWorks: true });
             await tab.load();
             const all = Object.fromEntries(Object.entries(workers).map(([slot, onKeep]) => {
@@ -1102,10 +1102,8 @@ console.log('\n--- installing a new build (the handover) -----------------------
             }));
             Object.assign(tab.registration, { active: null, waiting: null, installing: null }, all);
             let registered = 0;
-            if (register) {
-                tab.container.getRegistration = async () => undefined;
-                tab.container.register = async () => { registered++; await register(all); return tab.registration; };
-            }
+            if (register) tab.container.getRegistration = async () => (there ? { installing: null, waiting: null, active: null } : undefined);
+            tab.container.register = async () => { registered++; await register?.(all); return tab.registration; };
             const waits = [];
             globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return real(fn, ms / 200, ...rest); };
             try {
@@ -1133,13 +1131,36 @@ console.log('\n--- installing a new build (the handover) -----------------------
         check('there is one: none is registered', one.registered, 0);
         const none = await ask({ active: yes }, { register: () => { } });
         check('with no worker one is registered, and asked', [none.said, none.registered], [true, 1]);
+        // As long as its file has not come, the registration holds no worker.
+        const onItsWay = await ask({ active: yes }, { register: () => { }, there: true });
+        check('...as where the browser is still fetching it', [onItsWay.said, onItsWay.registered], [true, 1]);
+        const never = await ask({}, { register: () => new Promise(() => { }) });
+        check('...and one that never comes is not waited for without end', [never.said, never.waits], ['TimeoutError', [60_000]]);
         // Asked before it has fetched the app, it would fetch it twice.
         let there = false;
         const coming = await ask({ installing: (say) => { say('coming'); say(there); } }, { register: ({ installing }) => { real(() => { there = true; installing.state = 'installed'; installing.fire('statechange'); }, 40); } });
         check('...once it has the app', coming.said, true);
         const failed = await ask({ installing: yes }, { register: ({ installing }) => { real(() => { installing.state = 'redundant'; installing.fire('statechange'); }, 5); } });
         check('...and where it could not be installed the app is not kept', failed.said, false);
-        check('a browser that refuses one opens the app from nothing, and it says so', (await ask({}, { register: () => { throw new DOMException('no', 'SecurityError'); } })).said, null);
+        /** The browser refuses the worker, and /sw.js is answered like this. */
+        const refused = async (name, answer) => {
+            const asked = [];
+            const said = (await ask({}, { register: () => {
+                globalThis.fetch = async (path, how) => { asked.push([path, how?.redirect, how?.cache]); return answer(); };
+                throw new DOMException('no', name);
+            } })).said;
+            return { said, asked };
+        };
+        const script = () => new Response('', { headers: { 'Content-Type': 'application/javascript; charset=UTF-8' } });
+        const forbidden = await refused('SecurityError', script);
+        check('a browser that refuses one opens the app from nothing, and it says so', forbidden.said, null);
+        check('...once it is sure that the worker is what was refused', forbidden.asked, [['/sw.js', 'manual', 'no-store']]);
+        check('...as one does where the learner has forbidden it', (await refused('NotSupportedError', script)).said, null);
+        // A sign-in page in front of the computer: refused with the same word, and gone once the learner has signed in.
+        check('...a page that came instead of the worker is another matter', (await refused('SecurityError', () => new Response('<!doctype html>', { headers: { 'Content-Type': 'text/html' } }))).said, 'SecurityError');
+        check('...as is being sent elsewhere', (await refused('SecurityError', () => ({ ok: false, status: 0, type: 'opaqueredirect', headers: new Headers() }))).said, 'SecurityError');
+        check('...or a proxy that answers for the computer', (await refused('SecurityError', () => new Response('', { status: 502, headers: { 'Content-Type': 'application/javascript' } }))).said, 'SecurityError');
+        check('...or no answer to that', (await refused('SecurityError', () => { throw new TypeError('Failed to fetch'); })).said, 'TypeError');
         check('...a computer that did not answer is another matter', (await ask({}, { register: () => { throw new TypeError('Failed to fetch'); } })).said, 'TypeError');
 
         // The boot guard dropped the worker and the saved pages under a page it leaves running (public/boot-guard.js).
@@ -1150,7 +1171,7 @@ console.log('\n--- installing a new build (the handover) -----------------------
         tab.container.getRegistration = async () => undefined;
         tab.container.register = async () => { count++; tab.registration.active = again; return tab.registration; };
         window.fire('terramentor:repaired');
-        await new Promise((r) => real(r, 20));
+        for (let i = 0; i < 200 && !again.asked; i++) await new Promise((r) => real(r, 10));
         check('a page whose worker was dropped registers it again, and has the app kept', [count, again.asked?.type], [1, 'KEEP']);
     }
 

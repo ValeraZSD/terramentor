@@ -218,25 +218,40 @@ const installed = (worker: ServiceWorker | null) => new Promise<void>((resolve) 
     worker.addEventListener('statechange', () => resolve(), { once: true });
 });
 
+/** The registration with a worker in it. One that has none yet is there while the browser fetches it, and `register` answers once it has come. */
+async function withWorker(): Promise<ServiceWorkerRegistration> {
+    const there = await navigator.serviceWorker.getRegistration();
+    if (there && (there.active || there.waiting || there.installing)) return there;
+    const late = new Promise<never>((_, reject) => { setTimeout(() => reject(new DOMException('no service worker came', 'TimeoutError')), KEEP_MS); });
+    return Promise.race([register(), late]);
+}
+
+/** Does this browser allow no worker here? It uses the same word for a page that came instead of ours: one to sign in on, from a proxy or a network. */
+async function forbidden(e: unknown): Promise<boolean> {
+    if (!(e instanceof DOMException)) return false;
+    if (e.name !== 'SecurityError') return e.name === 'NotSupportedError';
+    const res = await fetch('/sw.js', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(FIRST_WORD_MS) });
+    return res.ok && /javascript/i.test(res.headers.get('content-type') ?? '');
+}
+
 /**
  * Have the app kept whole for when the network is gone, with what this page has
  * loaded of it besides the shell: the interface language above all, without
  * which the app does not paint. True once all of it is kept, by every worker
  * there is: the next start may be the waiting one's. Where there is none (this
  * page has not registered it yet, its install failed, the boot guard dropped
- * it), one is registered: `null` when the browser refuses that, so that the app
+ * it), one is registered: `null` when the browser allows none, so that the app
  * opens from nothing. Rejects when the computer did not answer. Development has
  * none, and no need of one.
  */
 export async function keepApp(): Promise<boolean | null> {
     if (import.meta.env.DEV) return true;
-    const container = navigator.serviceWorker;
-    if (!container) return null;
+    if (!navigator.serviceWorker) return null;
     let reg: ServiceWorkerRegistration;
     try {
-        reg = await container.getRegistration() ?? await register();
+        reg = await withWorker();
     } catch (e) {
-        if (e instanceof DOMException && (e.name === 'SecurityError' || e.name === 'NotSupportedError')) return null;
+        if (await forbidden(e)) return null;
         throw e;
     }
     if (!reg.active) await installed(reg.installing);
@@ -317,7 +332,8 @@ function follow(reg: ServiceWorkerRegistration): void {
 
     // A worker gets the pages that are open as it takes over, and those asked
     // for from then on. One that was on its way has none: it would not open
-    // its other screens without the network, though the worker has them.
+    // its other screens without the network, though the worker has them. (Nor
+    // has one that was reloaded past it: that one had its fresh files already.)
     if (!navigator.serviceWorker.controller) reg.active?.postMessage({ type: 'CLAIM' });
 
     const promote = async () => {
