@@ -10,7 +10,7 @@ import { useSyncExternalStore } from 'react';
 import type { Project } from '../types';
 import { isHomeScreenApp } from '../utils/homeScreen';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
-import { heldCourses, listKnown, onCoursesChange, signedIn } from './courses';
+import { heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
 import { canDownload, downloadOf, startDownload, stopDownload } from './downloads';
 
 const RECORD = 'terramentor.keepAll';
@@ -46,13 +46,15 @@ function say(next: Said): void {
 
 const connection = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection;
 
-/** `room`, `data`: on, and waiting for room on the device, or for its owner to stop saving data. */
-export type Automatic = 'on' | 'off' | 'room' | 'data';
+/** On, and none comes: no room, a build that cannot keep or read them, or its owner saves data (`data`). */
+export type Automatic = 'on' | 'off' | NotKept | 'data';
+/** What this build cannot do. The next one may. */
+let cannot: Exclude<NotKept, 'room'> | null = null;
 /** Null: this page keeps only what it is asked to. */
 export function automatic(): Automatic | null {
     if (!canDownload() || !isHomeScreenApp()) return null;
     const { off, full = 0 } = said();
-    return off ? 'off' : Math.abs(Date.now() - full) < FULL_MS ? 'room' : connection?.saveData ? 'data' : 'on';
+    return off ? 'off' : cannot ?? (Math.abs(Date.now() - full) < FULL_MS ? 'room' : connection?.saveData ? 'data' : 'on');
 }
 const watchers = new Set<() => void>();
 const watch = (fn: () => void) => { watchers.add(fn); return () => { watchers.delete(fn); }; };
@@ -64,6 +66,7 @@ export const useAutomatic = (): Automatic | null => useSyncExternalStore(watch, 
 /** On: every course being studied, those that were left out as well. Off: what is here stays, and is kept up to date. */
 export function setAutomatic(on: boolean): void {
     missed.clear();
+    cannot = null;
     say(on ? {} : { ...said(), off: true });
 }
 /** Removed or stopped by hand: it does not come back by itself. */
@@ -91,20 +94,18 @@ const uuidOf = (id: number) => heldCourses().find(c => c.id === id)?.uuid ?? lis
 
 /** The list of courses came from the computer. */
 export function coursesListed(all: readonly Listed[]): void {
-    // The one studied last is the one most likely to be opened next.
+    // The one a topic was finished in last is the one most likely to be opened next.
     listed = [...all].sort((a, b) => (b.last_done_at ?? '').localeCompare(a.last_done_at ?? ''));
     look();
 }
 
 /** Courses (uuid) that were asked for on this page, and until when that will do. */
 const missed = new Map<string, number>();
-/** This build cannot keep them, or not read them. The next one may. */
-let cannot = false;
 /** The course this page is bringing by itself. */
-let bringing: number | null = null;
+let bringing: Listed | null = null;
 
 function next(): Listed | undefined {
-    if (cannot || automatic() !== 'on' || !signedIn() || serverDown()) return undefined;
+    if (automatic() !== 'on' || !signedIn() || serverDown()) return undefined;
     const { not = [] } = said(), held = heldCourses();
     return listed.find(({ id, uuid, status, ai_generating, creation_state }) => uuid && (status ?? 'active') === 'active' && !ai_generating && !creation_state
         && !held.some(c => c.uuid === uuid) && !not.includes(uuid) && !downloadOf(id) && !((missed.get(uuid) ?? 0) > Date.now()));
@@ -115,12 +116,18 @@ async function keep(): Promise<void> {
     await listKnown();
     for (let course = next(); course; course = next()) {
         missed.set(course.uuid!, Date.now() + AGAIN_MS);
-        bringing = course.id;
+        bringing = course;
         const end = await startDownload(course.id, { quiet: true });
         bringing = null;
         if (!end || 'course' in end || end.why === 'lost') continue;
-        if (end.why === 'room') say({ ...said(), full: Date.now() });
-        else cannot = true;
+        if (end.why === 'room') {
+            // It waits for room, and not for ten minutes as well.
+            missed.delete(course.uuid!);
+            say({ ...said(), full: Date.now() });
+        } else {
+            cannot = end.why;
+            changed();
+        }
     }
 }
 
@@ -134,8 +141,12 @@ function look(): void {
         .finally(() => { keeping = false; });
 }
 
+/** Something was said, here or in another window, that may be about the course on its way. */
 function changed(): void {
-    if (bringing !== null && automatic() === 'off') stopDownload(bringing);
+    if (bringing && (automatic() !== 'on' || said().not?.includes(bringing.uuid!))) {
+        missed.delete(bringing.uuid!);
+        stopDownload(bringing.id);
+    }
     for (const w of watchers) w();
     look();
 }
@@ -143,7 +154,7 @@ function changed(): void {
 if (typeof window !== 'undefined') {
     onCoursesChange(look);
     onServerReachChange(() => { missed.clear(); look(); });
-    window.addEventListener('storage', (e) => { if (e.key === RECORD || e.key === null) { missed.clear(); changed(); } });
+    window.addEventListener('storage', (e) => { if (e.key === RECORD || e.key === null) { unwritten = null; missed.clear(); changed(); } });
     connection?.addEventListener('change', changed);
     setInterval(look, 60_000);
 }

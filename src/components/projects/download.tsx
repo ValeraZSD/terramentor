@@ -7,7 +7,7 @@ import { CircleAlert, CircleArrowDown, CircleMinus, Download, Loader2, RotateCcw
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useStore } from '../../store';
-import { removeCourse, type HeldCourse } from '../../offline/courses';
+import { heldCourses, removeCourse, type HeldCourse } from '../../offline/courses';
 import { canDownload, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
 import { automatic, leaveOut, letIn } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
@@ -27,15 +27,17 @@ type Course = { id: number; name: string };
 type Why = Extract<Going, { is: 'failed' }>['why'];
 
 export const WHY: Record<Why, () => string> = {
-    room: () => i18n.t("Not enough space on this device. Remove a download or free some space."),
+    room: () => (heldCourses().length
+        ? i18n.t("Not enough space on this device. Remove a download or free some space.")
+        : i18n.t("Not enough space on this device. Free some space.")),
     newer: () => i18n.t("Update the app on this device first."),
     unsupported: () => i18n.t("This browser cannot keep a course on this device."),
     lost: () => i18n.t("Could not download it."),
 };
-/** The one thing to do about it. */
-export const wayOut = (why: Why, course: Course) => (why === 'unsupported' ? undefined
+/** The one thing to do about it; `again`: of whichever it was. */
+export const wayOut = (why: Why, again: () => void) => (why === 'unsupported' ? undefined
     : why === 'newer' ? { label: i18n.t("Reload"), run: () => void installNewBuild() }
-        : { label: i18n.t("Try again"), run: () => void download(course) });
+        : { label: i18n.t("Try again"), run: again });
 
 /** What these courses take up here. */
 export const sizeOf = (courses: readonly HeldCourse[]): string => sizeLabel(courses.reduce((all, c) => all + c.size, 0), n => num(n));
@@ -49,7 +51,7 @@ export function limitsOf({ holds }: HeldCourse): string[] {
     ].filter(s => s !== false);
 }
 
-async function download(course: Course): Promise<void> {
+export async function download(course: Course): Promise<void> {
     const { addToast } = useStore.getState();
     letIn(course.id);
     const end = await startDownload(course.id);
@@ -57,7 +59,7 @@ async function download(course: Course): Promise<void> {
     // Its card says how it ended, where there is one on the screen.
     const shown = isWatched(course.id);
     if ('why' in end) {
-        if (!shown) addToast('error', [i18n.t("“{{name}}” was not downloaded.", { name: isolate(course.name) }), end.why !== 'lost' && WHY[end.why]()].filter(Boolean).join(' '), undefined, wayOut(end.why, course));
+        if (!shown) addToast('error', [i18n.t("“{{name}}” was not downloaded.", { name: isolate(course.name) }), end.why !== 'lost' && WHY[end.why]()].filter(Boolean).join(' '), undefined, wayOut(end.why, () => void download(course)));
         return;
     }
     // What is missing without the computer is said in full, for whoever is about to leave with it.
@@ -149,12 +151,17 @@ function WayOut({ course, menuRef, way }: Ends & { way: NonNullable<ReturnType<t
     );
 }
 
+/** A word on the course, after its counts. */
+const MARK = 'inline-flex items-center gap-1 whitespace-nowrap align-bottom';
+
 /**
  * `item`: for the card's menu, which `close` shuts. `row`: in place of the
  * course's counts while there is something to say; how far a download is stands
  * there, and the card's bar stays the course's own. `mark`: the course is here,
  * or so many of its lessons: "Downloaded" on one with a lesson for 4 of its 24
- * topics promised the rest.
+ * topics promised the rest. One that nobody asked for says how far it is in that
+ * place too, with its Stop in the menu: a row for it moved every card below it,
+ * twice for each course, under the finger of whoever was reading.
  */
 export function useCourseDownload(course: Course, { menuRef, close }: { menuRef: RefObject<HTMLButtonElement | null>; close: () => void }): { item: ReactNode; row: ReactNode; mark: ReactNode } {
     const { t } = useTranslation();
@@ -163,15 +170,19 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
     const held = useHeld().find(c => c.id === course.id);
 
     if (going?.is === 'waiting' || going?.is === 'running') {
+        const icon = going.is === 'running'
+            ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+            : <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />;
+        const says = going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn");
+        if (going.quiet) return {
+            item: <MenuItem icon={<Square className="w-4 h-4" />} onSelect={e => { e.stopPropagation(); close(); stop(course.id); }}>{t("Stop download")}</MenuItem>,
+            row: null,
+            mark: <span data-downloading="" className={`${MARK} tabular-nums`}>{icon} {says}</span>,
+        };
         const row = (
             // Neutral, not the course's colour: on a rust-coloured course "Waiting its turn" read as an error.
             <span data-row="download" className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 min-w-0">
-                <span className="flex items-center gap-1.5 min-w-0">
-                    {going.is === 'running'
-                        ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                        : <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
-                    <span className="min-w-0 tabular-nums">{going.is === 'running' ? t("Downloading {{percent}}%", { percent: num(going.percent) }) : t("Waiting its turn")}</span>
-                </span>
+                <span className="flex items-center gap-1.5 min-w-0">{icon}<span className="min-w-0 tabular-nums">{says}</span></span>
                 <StopButton course={course} menuRef={menuRef} />
             </span>
         );
@@ -185,13 +196,13 @@ export function useCourseDownload(course: Course, { menuRef, close }: { menuRef:
     ) : null;
     const { topics = 0, lessons = 0 } = held?.holds ?? {};
     const mark = held && (
-        <span data-downloaded="" className="inline-flex items-center gap-1 whitespace-nowrap align-bottom">
+        <span data-downloaded="" className={MARK}>
             <CircleArrowDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {lessons < topics ? t("{{count}} lessons downloaded", { count: lessons }) : t("Downloaded")}
         </span>
     );
     if (going?.is !== 'failed') return { item, row: null, mark };
 
-    const way = wayOut(going.why, course);
+    const way = wayOut(going.why, () => void download(course));
     const row = (
         // The button after a short text, under a long one.
         <span data-row="download" className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-2 min-w-0">

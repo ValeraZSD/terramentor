@@ -5,14 +5,14 @@ import { useStore } from '../../store';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
 import { useServerDown } from '../../hooks/useServerDown';
-import { canKeep, type HeldCourse } from '../../offline/courses';
+import { canKeep, type HeldCourse, type NotKept } from '../../offline/courses';
 import { useDownload, useHeld, useUnderway } from '../../offline/downloads';
 import { setAutomatic, tryAgain, useAutomatic } from '../../offline/keepAll';
 import { uiLocale } from '../../utils/locale';
 import { num } from '../../utils/numberFormat';
 import { settingTargetId } from '../../utils/settingTarget';
 import { isThisComputer, REMOTE_ACCESS_GUIDE } from '../../utils/thisComputer';
-import { limitsOf, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
+import { download, limitsOf, removeDownload, sizeOf, stop, wayOut, WHY } from '../projects/download';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button, ButtonLink } from '../ui/Button';
 import { ListSection } from '../ui/List';
@@ -36,6 +36,19 @@ function Row({ name, button, children, more, page }: { name: string; button: Rea
     );
 }
 
+/** Why none comes by itself, until something is done about it. */
+function Halted({ why, page }: { why: NotKept; page: RefObject<HTMLElement | null> }) {
+    const ref = useFocusGoesTo<HTMLDivElement>(page);
+    const down = useServerDown();
+    const way = wayOut(why, tryAgain);
+    return (
+        <div ref={ref} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
+            <p className={`${ACTION_LINE_TEXT} text-sm text-warning`}>{WHY[why]()}</p>
+            {way && <ActionLine><Button disabled={down} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button></ActionLine>}
+        </div>
+    );
+}
+
 /** On its way, or not arrived: what its card says of it. */
 function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElement | null> }) {
     const { t } = useTranslation();
@@ -43,7 +56,7 @@ function UnderwayRow({ course, page }: { course: Named; page: RefObject<HTMLElem
     const down = useServerDown();
     if (!going) return null;
     if (going.is === 'failed') {
-        const way = wayOut(going.why, course);
+        const way = wayOut(going.why, () => void download(course));
         return (
             <Row name={course.name} page={page} button={way && (
                 <Button disabled={down} aria-label={`${way.label}: ${course.name}`} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={way.run}>{way.label}</Button>
@@ -115,12 +128,7 @@ export default function DownloadsSection({ active }: { active: boolean }) {
                         hint={automatic === 'data' ? t("Paused while Data Saver is on.") : t("Keeps every active course on this device.")}
                         control={<Switch checked={automatic !== 'off'} onChange={on => { setAutomatic(on); }} label={t("Automatic downloads")} />}
                     />
-                    {automatic === 'room' && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-gutter py-row">
-                            <p className={`${ACTION_LINE_TEXT} text-sm text-warning`}>{WHY.room()}</p>
-                            <ActionLine><Button icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />} onClick={tryAgain}>{t("Try again")}</Button></ActionLine>
-                        </div>
-                    )}
+                    {(automatic === 'room' || automatic === 'newer' || automatic === 'unsupported') && <Halted why={automatic} page={section} />}
                 </ListSection>
             )}
             {rows.length > 0 && (

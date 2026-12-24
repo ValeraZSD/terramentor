@@ -9,9 +9,9 @@ import { isThisComputer } from '../utils/thisComputer';
 import { canKeep, coursesOpen, downloadCourse, heldCourses, NotKeptError, onCoursesChange, TakenOff, type HeldCourse, type NotKept } from './courses';
 
 export type Download =
-    /** Behind another one of this page. */
-    | { is: 'waiting' }
-    | { is: 'running'; percent: number }
+    /** Behind another one of this page. `quiet`: nobody asked for it. */
+    | { is: 'waiting'; quiet?: true }
+    | { is: 'running'; quiet?: true; percent: number }
     /** `lost`: the computer gave no copy, or it did not arrive. */
     | { is: 'failed'; why: NotKept | 'lost' };
 
@@ -64,16 +64,17 @@ export async function startDownload(id: number, { quiet = false } = {}): Promise
     const by = new AbortController();
     running.set(id, by);
     const mine = () => running.get(id) === by;
-    say(id, atWork ? { is: 'waiting' } : { is: 'running', percent: 0 });
+    const whose = quiet ? { quiet } : {};
+    say(id, atWork ? { is: 'waiting', ...whose } : { is: 'running', ...whose, percent: 0 });
     atWork++;
-    // It is this page's: the app does not reload itself meanwhile.
-    const release = holdReload('a course on its way to this device');
+    // It is this page's: the app does not reload itself meanwhile. One that nobody waits for begins again on the new page.
+    const release = quiet ? null : holdReload('a course on its way to this device');
     try {
         const course = await downloadCourse(id, {
             signal: by.signal,
             onShare: (share) => {
                 const percent = Math.min(ARRIVED, Math.floor(share * 100)), last = now.get(id);
-                if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', percent });
+                if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', ...whose, percent });
             },
         });
         if (!mine()) return null;
@@ -91,7 +92,7 @@ export async function startDownload(id: number, { quiet = false } = {}): Promise
         // Over, unless it was stopped and is asked for again already.
         if (!running.has(id) && now.get(id)?.is !== 'failed') say(id, undefined);
         atWork--;
-        release();
+        release?.();
     }
 }
 
