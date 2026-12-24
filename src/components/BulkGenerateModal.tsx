@@ -238,8 +238,6 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
             });
             setJob(status);
             wasRunning.current = status?.status === 'running';
-            addToast('info', t("Generating study material"),
-                t("It runs in the background and pauses whenever you use the assistant. You can close this."));
         } catch (e: any) {
             addToast('error', t("Could not start"), e.message);
         } finally {
@@ -250,7 +248,6 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
     const cancel = async () => {
         try {
             await api.cancelBulkGeneration();
-            addToast('info', t("Stopped"), t("Everything generated so far is saved."));
         } catch (e: any) {
             addToast('error', t("Could not stop it"), e.message);
         }

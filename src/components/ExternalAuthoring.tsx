@@ -302,11 +302,9 @@ export function OutlineBriefPanel({
             // (`createProject`), and this one did not, so opening the new
             // project landed on a titleless header over "No Data Available".
             await useStore.getState().loadProjects();
-            addToast(
-                warnings.length ? 'info' : 'success',
-                tr("Imported \"{{name}}\"", { name: project.name }),
-                warnings.length ? warnings.join(' ') : undefined,
-            );
+            // The page below says the course is in the library. What did not come
+            // through with it is said nowhere else.
+            if (warnings.length) addToast('info', tr("Imported \"{{name}}\"", { name: project.name }), warnings.join(' '));
             setCreated({ id: project.id, name: project.name });
         } catch (e) {
             setError((e as Error).message);
@@ -323,7 +321,7 @@ export function OutlineBriefPanel({
     if (created) {
         return (
             <div className="space-y-5">
-                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-900/15 p-3">
+                <div role="status" className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-900/15 p-3">
                     <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
                         <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
                         {tr("“{{name}}” is in your library", { name: created.name })}
@@ -470,8 +468,6 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
         try {
             const r = await api.mergeMaterial(projectId, parsed);
             setResult(r);
-            addToast('success', tr("Added {{count}} readings", { count: r.added }),
-                r.unmatched.length ? tr("{{count}} topics did not match — see the list.", { count: r.unmatched.length }) : undefined);
             loadPhases();
             setMerged(n => n + 1);
         } catch (e) {
@@ -562,7 +558,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
             </Step>
 
             {result && (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                <div role="status" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
                         {tr("Added {{added}} readings to {{topics}} topics.", { count: result.added, added: result.added, topics: result.topics.length })}
                     </p>

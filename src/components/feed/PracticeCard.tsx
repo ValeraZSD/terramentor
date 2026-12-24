@@ -256,7 +256,6 @@ export default function PracticeCard({ card, done, onDone }: Props) {
                 return;
             }
             setUnproven(result.unproven === true);
-            addToast('success', t("Marked {{size}} of {{length}} — recorded", { size: selfMarked.size, length: card.rubric.length }));
             onDone(card.key);
             setPhase('result');
         } catch (err: any) {
@@ -581,7 +580,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
                 {phase === 'result' && !grade && unproven && <UncheckedKeyNote subject="paper-marked" className="mt-4" />}
                 {phase === 'result' && !grade && (
-                    <p className={`${unproven ? 'mt-2' : 'mt-4'} text-sm text-slate-600 dark:text-slate-300`}>
+                    <p role="status" className={`${unproven ? 'mt-2' : 'mt-4'} text-sm text-slate-600 dark:text-slate-300`}>
                         {t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next.")}
                     </p>
                 )}
