@@ -1586,6 +1586,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     await p.tab.run(onCard.press, one.name, 'Stop');
     c.check('stopped: the card is as it was, and the focus is on its menu', await sees(one, (x) => x.row === null && x.counts && !x.mark && x.focus === 'Course options'), await card(one));
+    c.check('…with no word about others that come by themselves: in a browser tab none does', !(await p.tab.run(onCard.toasts)).includes('Download stopped'), await p.tab.run(onCard.toasts));
     await menu(one);
     await p.press('Download', MENU);
     await sees(one, (x) => Number(x.percent) > 55);
@@ -1628,11 +1629,11 @@ scenario('a course is downloaded from its card', async (c) => {
     await p.tab.run(() => { globalThis.room(); });
     g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: two.id, uuid: 'x', name: two.name } }) } : 'pass');
     await p.tab.run(onCard.press, two.name, 'Try again');
-    c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Update the app on this device first.') && same(x.buttons, ['Reload']), 30_000), await card(two));
+    c.check('made by a newer version of the app: this one is to be updated', await sees(two, (x) => x.row?.startsWith('Downloads need the latest version of the app. Reload to get it.') && same(x.buttons, ['Reload']), 30_000), await card(two));
     g.rule = (r) => (isCopy(r) && r.path.includes(`/${two.id}/`) ? toBeWritten(two) : 'pass');
     await menu(two);
     await p.press('Download', MENU);
-    c.check('downloaded, and it has no lesson yet: its card says so, and the message why', await sees(two, (x) => x.mark === '0 lessons downloaded' && x.row === null, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons on this device: 0 of 1. The rest need a connection. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
+    c.check('downloaded, and it has no lesson yet: its card says so, and the message why', await sees(two, (x) => x.mark === '0 lessons downloaded' && x.row === null, 30_000) && await toast(`“\u2068${two.name}\u2069” is downloaded. Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.`), [await card(two), await p.tab.run(onCard.toasts)]);
 
     // A third, as when room is made for it.
     rest = later();
@@ -1993,9 +1994,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     const twice = await page();
     c.check('here, and not ended yet: it is in the list once', copies === 2 && twice.rows.length === 1 && twice.rows[0].says.includes('Downloading'), [copies, twice]);
     await p.tab.run(() => document.querySelector('[data-subpage="downloads"] li button').focus());
+    const pressed = () => p.tab.run(() => document.activeElement?.getAttribute('aria-label'));
     asked.open();
-    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons on this device: 0 of 1. The rest need a connection. Pictures and sounds need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
-    c.check('…its Stop had the focus, which is still on the page', (await page()).focus, await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200)));
+    c.check('here: how large it is, what of it still needs the computer, and the way to remove it', await sees((x) => /[0-9.]+ (KB|MB)/.test(row(x, z)?.says) && row(x, z).says.includes('Lessons written so far: 0 of 1. Writing the rest needs your computer. Pictures and sounds need a connection.') && same(row(x, z).buttons, [`Remove: ${z.name}`]), 30_000), await page());
+    c.check('…its Stop had the focus: the button in its place has it now', await pressed() === `Remove: ${z.name}`, await pressed());
     c.check('…and with one there is no sum', !(await page()).text.includes('1 course'), await page());
     c.check('…and over it, what a download is good for', (await page()).text.startsWith('Downloaded courses open on this device without a connection.'), await page());
 
@@ -2262,6 +2264,8 @@ scenario('started with the computer there, while answers wait for it', async (c)
     const HERE = 'Without your computer, the feed shows';
     await p.tab.go(`${p.g.url}/`);
     c.check('the feed says that it is made without the computer', await says(HERE), await text());
+    // The computer's feed has the courses of the other scenarios too: this one is first, wherever its screen ends.
+    db.prepare('UPDATE projects SET position = -1 WHERE id = ?').run(mine.id);
     await returns('/api/feed');
     c.check('…and no longer once that is back, with the lesson still there', await until(async () => !(await p.tab.run(onScreen.says, HERE)), 5_000) && await p.tab.run(onScreen.says, mine.title), await text());
     given += 2; heldOnce += count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id IN (?, ?)))', mine.id, deck.id);
@@ -2906,6 +2910,10 @@ const fromHome = () => {
     IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies' && is('full')) throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
 };
 const AUTOMATIC = 'Automatic downloads';
+/** What a row of the list there says: not here and none to bring it, to come by itself, on its way, here. */
+const ABSENT = ['Not downloaded', 'Download'], WAITS = ['Waiting its turn', 'Stop'], COMING = ['Downloading', 'Stop'], HERE = ['here', 'Remove'];
+/** What is said when one is stopped by hand. */
+const stoppedSay = (d) => `Download stopped. “\u2068${d.name}\u2069” won't be downloaded automatically.`;
 /** How long one that is to stay away gets to come after all. */
 const IN_VAIN_MS = 2_500;
 /** What a window of the app there is asked, and told. */
@@ -2937,6 +2945,13 @@ const atHome = (p) => Object.assign(p, {
         const rows = (await p.page())?.rows;
         for (const d of ds) if (/Downloading/.test(rows ? rows.find((r) => r.name === d.name)?.says : (await p.card(d))?.by)) return d;
     },
+    /** The rows of the list there, each as `[name, what it says, its button]`: a size as `here`. */
+    rows: async () => (await p.page())?.rows.map(({ name, says, buttons }) => [name, says.slice(name.length).replace(/ ?(Stop|Remove|Download)$/, '').trim().replace(/^[0-9.]+ (KB|MB).*/, 'here').replace(/ [0-9]+%$/, ''), ...buttons.map((b) => b.replace(`: ${name}`, ''))]) ?? null,
+    /** Do these courses have such a row there, each its own, and no other course one? `say(d)`: what follows its name. */
+    lists: (ds, say) => { const all = [...ds].sort((a, b) => a.name.localeCompare(b.name, 'en')).map((d) => [d.name, ...say(d)]); return until(async () => same(await p.rows(), all), 10_000); },
+    /** The button with the focus. */
+    focused: () => p.tab.run(() => document.activeElement?.getAttribute('aria-label') ?? null),
+    toasts: () => p.tab.run(onCard.toasts),
     automatic: () => p.tab.run(inSettings.automatic),
     flip: (to) => until(async () => { const now = await p.automatic(); if (now?.on !== to) await p.tab.run(() => { document.querySelector('[data-subpage="downloads"] [role="switch"]')?.click(); }); return (await p.automatic())?.on === to; }, 10_000),
 });
@@ -2977,10 +2992,13 @@ scenario('the app on the Home Screen has the courses by itself', async (c) => {
     rest.open();
     c.check('every course being studied is here', await p.has(one, recent), await p.held());
     await sleep(IN_VAIN_MS);
-    c.check('…not a finished one, nor one that is still being made or could not be', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed)]);
+    c.check('…not a finished one, nor one that is being written or could not be made', same(await p.held(), [one.id, recent.id]) && p.asked(done) + p.asked(made) + p.asked(failed) === 0, [await p.held(), p.asked(done), p.asked(made), p.asked(failed)]);
     c.check('…each came once', p.came(one) === 1 && p.came(recent) === 1, [p.came(one), p.came(recent)]);
     c.check('…its card says it, and no message does', (await p.card(one)).mark === 'Downloaded' && !(await p.tab.run(onCard.toasts)).includes('downloaded'), [await p.card(one), await p.tab.run(onCard.toasts)]);
     c.check('…and is as high as it was', (await p.card(recent)).mark === 'Downloaded' && (await p.card(recent)).high === before.high, [before, await p.card(recent)]);
+
+    await p.go('/settings#downloads');
+    c.check('…and Settings lists every course being studied, the one with more being written too', await p.lists([one, recent, made], (d) => (d === made ? ABSENT : HERE)), await p.rows());
 
     db.prepare('UPDATE projects SET ai_generating = 0 WHERE id = ?').run(made.id);
     statusOf(done, 'active');
@@ -3008,7 +3026,8 @@ scenario('a course that is not to come by itself', async (c) => {
     const offered = await p.tab.run(onCard.menu, stopped.name);
     c.check('its menu has the way to stop it, where Download was', offered.indexOf('Stop download') === offered.indexOf('Export') + 1 && !offered.includes('Download'), offered);
     await p.press('Stop download', MENU);
-    c.check('stopped there: the next one goes on', await until(async () => { const now = await p.underway(...all); return now && now !== stopped; }), await p.card(stopped));
+    c.check('stopped there: it says that it will not come by itself', await until(async () => (await p.toasts()).includes(stoppedSay(stopped))), await p.toasts());
+    c.check('…and the next one goes on', await until(async () => { const now = await p.underway(...all); return now && now !== stopped; }), await p.card(stopped));
     rest.open();
     c.check('…and the others come', await p.has(...others), await p.held());
     p.g.log.length = 0;
@@ -3034,8 +3053,9 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('…for good', !(await p.held()).includes(removed.id) && p.asked(removed) === 0, await p.held());
 
     await p.go('/settings#downloads');
+    c.check('Settings lists it too, with the way to have it after all; not one that is archived', await p.lists(all, (d) => (d === removed ? ABSENT : HERE)), await p.rows());
     c.check('the switch is over the list, and on', await until(async () => (await p.automatic())?.on === true) && (await p.automatic()).says === `${AUTOMATIC} Keeps every active course on this device.`, await p.automatic());
-    c.check('…and goes off', await p.flip(false), await p.automatic());
+    c.check('…and goes off, and says what that means', await p.flip(false) && (await p.automatic()).says === `${AUTOMATIC} Downloaded courses stay on this device. No others are downloaded automatically.`, await p.automatic());
     await p.tab.run(inSettings.press, kept.name, 'Remove');
     c.check('…where one that is removed would not come anyway: nothing is said of it', await saysThere(p, 'Remove this download?') && !(await dialogText(p)).includes(NEVER), await dialogText(p));
     await p.press('Cancel', DIALOG);
@@ -3044,18 +3064,28 @@ scenario('a course that is not to come by itself', async (c) => {
     await p.go('/settings#downloads', true);
     c.check('off: none comes, and it stays off', same(await p.held(), [stopped, kept].map((d) => d.id).sort((a, b) => a - b)) && p.asked(late) === 0 && (await p.automatic()).on === false, [await p.held(), await p.automatic()]);
     c.check('…and those that are here are kept up to date', await until(async () => (await p.tab.run(inPage.onDisk, 'copies')).some((x) => x.text.includes('Renamed'))));
+    c.check('…those that are not are listed, each with the way to have it', await p.lists([...all, late], (d) => (d === removed || d === late ? ABSENT : HERE)), await p.rows());
+    await p.tab.run(inSettings.press, late.name, 'Download');
+    c.check('…which brings that one, and no other', await p.has(stopped, kept, late) && p.asked(removed) === 0, [await p.held(), p.asked(removed)]);
+    c.check('…its button had the focus: the one in its place has it now', await until(async () => await p.focused() === `Remove: ${late.name}`), await p.focused());
+    await p.tab.run(inSettings.press, late.name, 'Remove');
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    c.check('…removed again: its row says so, and has the focus still', await p.lists([...all, late], (d) => (d === removed || d === late ? ABSENT : HERE)) && await until(async () => await p.focused() === `Download: ${late.name}`), [await p.rows(), await p.focused()]);
     rest = later();
     p.g.rule = HALF;
     c.check('on again', await p.flip(true), await p.automatic());
     // Sooner than the next look, which is every minute.
     const now = await until(() => p.underway(removed, late), 30_000);
     c.check('…they begin at once', !!now, await p.page());
-    await p.tab.run(inSettings.press, now.name, 'Stop');
     const next = now === late ? removed : late;
-    c.check('stopped there: the next one goes on', await until(async () => await p.underway(removed, late) === next), await p.page());
+    c.check('…one after another, and the other is seen to wait', await p.lists([...all, late], (d) => (d === now ? COMING : d === next ? WAITS : HERE)), await p.rows());
+    await p.tab.run(inSettings.press, now.name, 'Stop');
+    c.check('stopped there: the next one goes on, and that one stays in its place, to be had after all', await p.lists([...all, late], (d) => (d === next ? COMING : d === now ? ABSENT : HERE)), await p.rows());
+    c.check('…it says that it will not come by itself, and the focus is on the button in its place', await until(async () => (await p.toasts()).includes(stoppedSay(now))) && await p.focused() === `Download: ${now.name}`, [await p.toasts(), await p.focused()]);
     const leftOut = () => p.tab.run(() => JSON.parse(localStorage.getItem('terramentor.keepAll')).not?.length ?? 0);
     c.check('…and that one is left out from now on', await leftOut() === 1, await leftOut());
-    c.check('off meanwhile: the one on its way is stopped', await p.flip(false) && await until(async () => { const { rows } = await p.page(); return rows.length === 2 && rows.every((r) => r.buttons[0].startsWith('Remove')); }), await p.page());
+    c.check('off meanwhile: the one on its way is stopped', await p.flip(false) && await p.lists([...all, late], (d) => (d === now || d === next ? ABSENT : HERE)), await p.rows());
     rest.open();
     await sleep(IN_VAIN_MS);
     c.check('…and none follows it', (await p.held()).length === 2, await p.held());
@@ -3076,7 +3106,7 @@ scenario('two windows of the app on the Home Screen', async (c) => {
     const first = await until(() => p.underway(one, two));
     const q = await p.window();
     await q.go('/settings#downloads', true);
-    c.check('one window brings them, and the other none', !!first && (await q.page()).rows.length === 0, await q.page());
+    c.check('one window brings them, and the other none', !!first && await q.lists([one, two], () => WAITS), await q.rows());
     c.check('the switch goes off there: the one on its way here is stopped', await q.flip(false) && await until(async () => (await p.card(first)).by === null), await p.card(first));
     rest.open();
     await sleep(IN_VAIN_MS);
@@ -3095,6 +3125,7 @@ scenario('two windows of the app on the Home Screen', async (c) => {
     await until(async () => (await p.card(it)).row?.includes('Stop'));
     await p.tab.run(onCard.press, it.name, 'Stop');
     c.check('stopped here: the other window goes on with the next', await until(async () => await q.underway(one, two) === other), await q.page());
+    c.check('…and shows that the one that was stopped does not wait', await q.lists([one, two], (d) => (d === it ? ABSENT : COMING)), await q.rows());
     rest.open();
     c.check('…which comes, once', await p.has(other) && p.came(other) === 1, [await p.held(), p.came(other)]);
     await sleep(IN_VAIN_MS);
@@ -3110,9 +3141,24 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     const wordless = async () => { const both = [await p.card(one), await p.card(two)]; return both.every((x) => x.row === null && x.by === null); };
     await p.set('saveData');
     await p.home();
+    const known = later();
+    c.atEnd(() => known.open());
+    p.g.rule = (r) => (r.path === '/api/projects' ? { reply: known } : 'pass');
+    await p.go('/settings#downloads');
+    c.check('before it knows which courses there are, it does not say that there are none', await until(async () => await p.automatic()) && !(await p.page()).text.includes('Nothing downloaded'), await p.page());
+    known.open();
+    p.g.rule = UP;
     await p.go('/settings#downloads', true);
     c.check('it saves data: none is asked for, and the switch says why', p.asked() === 0 && (await p.automatic())?.says === `${AUTOMATIC} Paused while Data Saver is on.` && (await p.automatic()).on, [p.asked(), await p.automatic()]);
-    c.check('…and where they come by themselves nobody is sent to a menu for them', /Nothing downloaded yet\.$/.test((await p.page()).text), await p.page());
+    c.check('…each course is listed, with the way to have it all the same', await p.lists([one, two], () => ABSENT), await p.rows());
+    await p.tab.run(inSettings.press, two.name, 'Download');
+    c.check('…which brings that one alone', await p.has(two) && p.asked(one) === 0, [await p.held(), p.asked(one)]);
+    await p.tab.run(inSettings.press, two.name, 'Remove');
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    await p.has();
+    await p.tab.run(() => localStorage.removeItem('terramentor.keepAll'));
+    p.g.log.length = 0;
     await p.set('saveData', false);
 
     p.g.rule = (r) => (isCopy(r) ? { status: 200, body: JSON.stringify({ version: COPY_VERSION + 1, course: { id: one.id, uuid: 'x', name: one.name } }) } : 'pass');
@@ -3122,7 +3168,8 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('copies only a newer build can read: one is asked for, and no more', p.asked() === 1 && (await p.held()).length === 0, p.asked());
     c.check('…and no card says a word: nobody asked for it', await wordless(), [await p.card(one), await p.card(two)]);
     await p.go('/settings#downloads');
-    c.check('…but Settings says what to do about it', await until(async () => (await p.page())?.text.startsWith(`${AUTOMATIC} Keeps every active course on this device. Update the app on this device first. Reload`)), await p.page());
+    c.check('…but Settings says what to do about it', await until(async () => (await p.page())?.text.startsWith(`${AUTOMATIC} Keeps every active course on this device. Downloads need the latest version of the app. Reload to get it. Reload`)), await p.page());
+    c.check('…once: the courses under it have no button that would fail', await p.lists([one, two], () => ['Not downloaded']), await p.rows());
 
     p.g.rule = UP;
     p.g.log.length = 0;
@@ -3134,7 +3181,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.go('/settings#downloads', true);
     c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
     const page = await p.page();
-    c.check('…and Settings says what to do about it', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on, page);
+    c.check('…and Settings says what to do about it, once', page.text.includes(FULL) && page.text.includes('Try again') && (await p.automatic()).on && await p.lists([one, two], () => ['Not downloaded']), [page, await p.rows()]);
     await p.later(23 * 60);
     await sleep(IN_VAIN_MS);
     c.check('…nor on the same day', p.asked() === 1, p.asked());
@@ -3152,12 +3199,14 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('…and the focus of its button is still on the page', (await p.page()).focus, await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200)));
     await until(() => p.asked(one) > 0);
     await sleep(IN_VAIN_MS);
-    c.check('…the one that did not come is left for later, without a word', p.asked(one) === 1 && !/Could not|Not enough space/.test((await p.page()).text), [p.asked(one), await p.page()]);
+    c.check('…the one that did not come is left for later: not here, with the way to try it now, and no alarm', p.asked(one) === 1 && await p.lists([one, two], (d) => (d === one ? ABSENT : HERE)) && !/Could not|Not enough space/.test((await p.page()).text), [p.asked(one), await p.rows()]);
     await p.later(11);
     c.check('…which is ten minutes', await until(() => p.asked(one) === 2), p.asked(one));
     broken = false;
     p.g.close();
     await isGone(p);
+    const greyed = () => p.tab.run(() => [...document.querySelectorAll('[data-subpage="downloads"] li button')].filter((b) => b.disabled).map((b) => b.getAttribute('aria-label')));
+    c.check('…without the computer it can only be waited for', await until(async () => same(await greyed(), [`Download: ${one.name}`])) && await p.lists([one, two], (d) => (d === one ? ABSENT : HERE)), [await greyed(), await p.rows()]);
     await p.g.back();
     await isBack(p);
     c.check('…or when the computer is back: it comes', await p.has(one, two), await p.held());
@@ -3171,6 +3220,22 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await saysThere(p, 'Remove this download?');
     await p.press('Remove', DIALOG);
     c.check('one is removed to make room: the third comes at once', await p.has(one, three), await p.held());
+    p.g.close();
+    await p.go('/settings#downloads');
+    c.check('started without the computer, the app lists the one that is not here all the same', await p.lists([one, two, three], (d) => (d === two ? ABSENT : HERE)) && same(await greyed(), [`Download: ${two.name}`]), [await p.rows(), await greyed()]);
+    await p.tab.run(inSettings.press, one.name, 'Remove');
+    await saysThere(p, 'Remove this download?');
+    await p.press('Remove', DIALOG);
+    const oneHere = () => p.lists([one, two, three], (d) => (d === three ? HERE : ABSENT));
+    c.check('…one removed now cannot be had again yet: the focus of its button is still on the page', await oneHere() && await until(async () => (await p.page()).focus), [await p.rows(), await p.tab.run(() => document.activeElement?.outerHTML.slice(0, 200))]);
+    const list = later();
+    c.atEnd(() => list.open());
+    await p.g.back();
+    await isBack(p);
+    p.g.rule = (r) => (r.path === '/api/projects' ? { reply: list } : 'pass');
+    c.check('the computer is back, and has not said yet which courses there are: all are still listed', await until(() => p.tab.run(() => !document.querySelector('[data-connection-line]'))) && await oneHere() && (await greyed()).includes(`Download: ${two.name}`), [await p.rows(), await greyed()]);
+    list.open();
+    c.check('…once it has, each can be had', await until(async () => !(await greyed()).length) && await oneHere(), [await p.rows(), await greyed()]);
     p.noErrors();
 }, 'alone');
 
