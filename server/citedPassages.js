@@ -358,10 +358,18 @@ function grown(text, span) {
 /** Does a sentence say a quote word for word that `findQuote` does not look for: one too short ("10 minutes"), or one that ends in a sign ("C++")? */
 function says(sentence, quote) {
     if (findQuote(sentence, quote, null, { whole: true })) return true;
-    const flat = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
-    const there = flat(sentence), wanted = flat(quote), i = there.indexOf(wanted);
-    const letter = (c) => /[\p{L}\p{N}]/u.test(c ?? '');
-    return i !== -1 && !(letter(there[i - 1]) && letter(wanted[0])) && !(letter(wanted.at(-1)) && letter(there[i + wanted.length]));
+    // The same words however they are set: a link, bold, a raised footnote number, curly quotes, 1,000 for 1000, \u00D7 for x.
+    const flat = (s) => s.replace(/\[([^\]\n]+)\]\([^)\s]*\)/g, '$1').replace(/\*\*|[\u00B9\u00B2\u00B3\u2070-\u2079]+/g, '').normalize('NFKC')
+        .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u00D7/g, 'x').replace(/(?<=\d)[, ](?=\d{3}(?!\d))/g, '')
+        .replace(/\s+/g, ' ').trim().toLowerCase();
+    const there = flat(sentence), wanted = flat(quote);
+    for (let i = wanted ? there.indexOf(wanted) : -1; i !== -1; i = there.indexOf(wanted, i + 1)) {
+        const cut = /[\p{L}\p{N}]{2}$|\d[.,]\d$|([+\-*/=<>])\1$/u;
+        const end = i + wanted.length;
+        // Not inside a word, a number ("2" in "2.5") or a sign ("C+" in "C++").
+        if (!cut.test(there.slice(Math.max(0, i - 2), i + 1)) && !/^(?:[\p{L}\p{N}]{2}|\d[.,]\d|([+\-*/=<>])\1)/u.test(there.slice(end - 1, end + 2))) return true;
+    }
+    return false;
 }
 
 /**

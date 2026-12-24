@@ -69,6 +69,10 @@ check('...as the closest one, not as the words: another word may say something e
     && isClose('It must not be given to people with severe kidney disease. Rest.', 'must be given to people with severe kidney disease')
     && isClose('The tablet is unsafe in severe kidney disease. Rest.', 'The tablet is safe in severe kidney disease'));
 check('...while short words and a sign at the end are the words', !isClose('Leave it for 10 minutes. Rest.', '10 minutes') && at('Leave it for 10 minutes. Rest.', { quote: '10 minutes' }) === 'Leave it for 10 minutes.' && !isClose('The course teaches C++. Rest.', 'The course teaches C++'));
+for (const [text, quote] of [['The plant made 1,000 units a day.', 'The plant made 1000 units a day'], ['It is a 2 \u00D7 3 factorial design.', 'a 2 x 3 factorial design'], ['Take [metformin](https://a.org/m) with a meal.', 'Take metformin with a meal'], ['It teaches **C++** well.', 'It teaches C++ well']])
+    check(`the same words set another way are the words: ${text}`, locateSupport(`${text} Rest.`, { quote }) && !isClose(`${text} Rest.`, quote));
+for (const [text, quote] of [['In 2 cases the dose is 2.5 mg.', 'the dose is 2'], ['It costs 1,000 euros for 1 year.', 'costs 1'], ['The course teaches C++.', 'The course teaches C+']])
+    check(`part of a number or a sign is not the words: ${quote}`, locateSupport(`${text} Rest.`, { quote })?.close !== undefined || locateSupport(`${text} Rest.`, { quote }) === null);
 // Each of these once opened the wrong words as the right ones.
 for (const [name, text, quote] of [
     ['another dose', 'The maximum daily dose for children is 10 mg. Then rest.', 'maximum daily dose for adults is 40 mg'],
@@ -162,6 +166,13 @@ check('the place kept is where the words stand in the document', PDF.slice(kept.
     const opened = openPassage(near);
     check('a sentence close to the quote is kept to be checked, not as the words', !near.text && near.said === 'It is safe then.' && opened.status === 'part'
         && opened.content.slice(opened.start, opened.start + near.to - near.from) === 'The tablet is unsafe in severe kidney disease.', JSON.stringify([near, opened]));
+    const long = 'When the estimated filtration rate of the kidneys is very low, this medicine must not be given to the patient at all.';
+    const rate = addDoc('Rate', `${long} Rest.`), [low] = cite('It is given. [[src:1 "when the estimated filtration rate is very low this medicine must be given"]]', [itemOf(rate)]).citations;
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`${long.replace('must not be given to the patient at all', 'may be given to the patient as usual')} Rest.`, rate.id);
+    check('...and an edit at its end is a change', !low.text && openPassage(low).status === 'changed', JSON.stringify(low));
+    const twice = 'Do not take the tablet with grapefruit juice.\n\nTake the tablet with grapefruit juice.', juice = addDoc('Juice', twice);
+    const [second] = cite('Take it so. [[src:1 "Take each tablet with grapefruit juice"]]', [{ ...itemOf(juice), content: `[Page 1]\n${twice}`, from: 0, to: twice.length }]).citations;
+    check('...and it is the sentence that was read, not the same words in another', second.from === twice.lastIndexOf('Take'), JSON.stringify(second));
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text by now.', ward.id);
     check('...and a file without it by now has changed', openPassage(near).status === 'changed');
     const [page] = citationsFor([{ n: 1, entry: 0, near: 'then', sentence: 'It is safe then.', quote: 'The tablet is safe in severe kidney disease' }], [{ url: 'https://a.org/p', content: 'The tablet is unsafe in severe kidney disease. Ask first.' }]);
@@ -237,6 +248,12 @@ const open = async (body) => {
     const r = await fetch(`${base}/documents/passage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { http: r.status, ...(await r.json()) };
 };
+{
+    const long = `The nurse writes the severe case down for the ward${', then for the next ward and the one after it'.repeat(9)}.`, ward = addDoc('Long sentence', `First.\n\n${long} Last.`);
+    const [near] = cite('It is written down. [[src:1 "The nurse writes the mild case down for the ward, then for the next ward and the one after it"]]', [itemOf(ward)]).citations;
+    const p = await open(near);
+    check('a long sentence that is only close opens too', !near.text && near.begins === long && p.http === 200 && p.status === 'part' && p.content.startsWith(long, p.start), JSON.stringify([near, p]));
+}
 const words = (p) => p.content?.slice(p.start, p.end);
 const setText = (d, text) => db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(text, d.id);
 const found = await open(kept);

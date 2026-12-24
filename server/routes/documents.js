@@ -359,7 +359,7 @@ app.post('/api/documents/passage', (req, res) => {
     if (typeof doc !== 'string' || !doc || doc.length > 64) return res.status(400).json(apiError('doc must be a document uuid'));
     if (!Number.isSafeInteger(from) || from < 0) return res.status(400).json(apiError('from must be a whole number'));
     if (typeof text !== 'string' || text.length > SUPPORT_MAX) return res.status(400).json(apiError(`text must be a string of at most ${SUPPORT_MAX} characters`));
-    if (typeof begins !== 'string' || begins.length > 200) return res.status(400).json(apiError('begins must be a string of at most 200 characters'));
+    if (typeof begins !== 'string' || begins.length > SUPPORT_MAX) return res.status(400).json(apiError(`begins must be a string of at most ${SUPPORT_MAX} characters`));
     res.json(openPassage({ doc, from, text, begins }));
 });
 

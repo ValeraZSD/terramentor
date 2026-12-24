@@ -75,8 +75,9 @@ function inDocument(mark, item) {
     const kept = placeIn(mark, item);
     if (!kept?.close) return kept;
     // The sentence closest to the quote is the part to check, not words that were found.
-    const { close, text, content, ...place } = kept;
-    return { ...place, ...saidIn(mark), begins: beginsAs(text, content.slice(place.from, place.to)) };
+    // Kept whole, or an edit after its first words would be shown as what the answer was written from.
+    const { close, text, ...place } = kept;
+    return { ...place, ...saidIn(mark), begins: text };
 }
 
 function placeIn(mark, item) {
@@ -94,10 +95,10 @@ function placeIn(mark, item) {
     const support = locateSupport(read, mark);
     if (!support) return { ...out, ...saidIn(mark), begins: beginsAs(read, content.slice(from, to)) };
     const words = read.slice(support.start, support.end);
-    if (support.close) Object.assign(out, { close: true, content });
+    if (support.close) out.close = true;
     const at = from + support.start;
     if (content.startsWith(words, at)) return { ...out, from: at, to: at + words.length, text: words };
-    const found = findQuote(content.slice(from, to), words, null, { whole: true });
+    const found = findQuote(content.slice(from, to), words, support.start, { whole: true });
     // Kept as they were read, so opening them says the document has changed.
     if (!found) return { ...out, text: words };
     // The words as they were handed over and no more: what the document says
@@ -117,7 +118,7 @@ function placeIn(mark, item) {
  *   `near`: the words before the mark, `nth`: which copy of them. `entry`: which of the Sources line's
  *   entries it is. `text`: the words that support it, absent when they were not
  *   found; `from`/`to` is then the closest sentence, else the whole passage the model was given, and
- *   `begins` how it starts, `said` the marked sentence.
+ *   `begins` how it starts (a sentence: all of it), `said` the marked sentence.
  */
 export function citationsFor(marks = [], items = []) {
     const out = [];
