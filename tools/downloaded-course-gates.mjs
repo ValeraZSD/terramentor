@@ -1830,7 +1830,7 @@ scenario('the list of courses without the computer', async (c) => {
     await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000);
 
     // Started without it: this page has the others by name alone.
-    await p.coldStart('/projects', one.name);
+    await p.opensAt('/projects', one.name);
     await p.tab.size(320, 640);
     await p.tab.go(`${g.url}/projects`);
     await until(() => card(one), 20_000);
@@ -2016,7 +2016,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     await p.press('Remove', DIALOG);
     c.check('removed: the other stays, and the focus is still on the page', await sees((x) => same(x.rows.map((r) => r.name), [a.name]) && x.focus), await page());
     c.check('…said once', await until(async () => (await p.tab.run(onCard.toasts)).includes('Download removed')), await p.tab.run(onCard.toasts));
-    await p.coldStart('/settings#library', 'Library & about');
+    await p.opensAt('/settings#library', 'Library & about');
     c.check('from a cold start the row counts what is here', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection', `1 course, ${label(large[a.name])}`])), await p.tab.run(inSettings.opener) ?? await p.tab.run(() => document.body.innerText.slice(0, 300)));
     // The number beside what the row is, and under it where both would be columns of single words.
     for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
