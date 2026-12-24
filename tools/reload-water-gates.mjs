@@ -80,11 +80,21 @@ console.log('--- 1. the water runs on across the page change ---');
     // The soonest a page can change, and the 160 ms its last picture may stand there.
     const pour = join(scratch, 'pour.mjs');
     await build({ entryPoints: [join(root, 'src/components/welcome/water/pour.ts')], outfile: pour, bundle: true, format: 'esm', logLevel: 'silent' });
-    const { pourIn } = await import(pathToFileURL(pour).href);
+    const { pourIn, pourOut, POUR } = await import(pathToFileURL(pour).href);
     for (const [name, asp] of [['computer', 1.6], ['phone', .46]]) {
         const [a, b] = [.92, 1.08].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
         ok(`on a ${name} it does not turn darker in one step there`, Math.abs(a.deep - b.deep) < .1 && a.dp === b.dp, `${a.deep} to ${b.deep}`);
     }
+
+    // Leaving: the mark (a tenth of the page from its middle to its rim) goes down with the water, and the edge never cuts it.
+    const roof = [], way = [];
+    for (let x = 0; x < POUR.leave; x += .01) {
+        const f = pourOut(x, true), line = f.stand + f.B[1] + .05, mark = .56 + f.sink - f.D[1];
+        way.push(mark);
+        if (mark > -.1) roof.push(line - mark - .1);
+    }
+    ok('the mark leaves whole, under the edge of the water', Math.min(...roof) > .08, `${Math.min(...roof)}`);
+    ok('it only ever goes down, and is off the page at the end', way.every((y, i) => !i || y <= way[i - 1] + 1e-9) && way.at(-1) < -.1, `${way.at(-1)}`);
 }
 
 console.log('\n--- 2. what lies over the page ---');

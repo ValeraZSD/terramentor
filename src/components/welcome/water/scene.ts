@@ -219,7 +219,7 @@ export class Water {
         set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); set('V', f.V);
         set('deep', f.deep); set('pu', f.pu); set('gs', f.gs); set('re', f.re); set('sd', f.sd); set('sk', .3 * f.sd * f.shade * (dark ? 1 : .2));
         set('t', flow); set('dn', .12 * flow); set('lg', .88 - f.dim + .05 * sin(flow * 1.3)); set('li', f.li); set('fa', f.fa); set('ff', f.ff);
-        set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(.16, f.wo * max(f.size, 0)));
+        set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(pours && !go ? .24 : .16, f.wo * max(f.size, 0)));
         set('dp', f.dp); set('dw', dw);
         set('uFade', ...[12, 8, 7].map((n) => exp(-pow(f.dp, 3) * n))); set('uFadeW', ...[10, 6, 5].map((n) => exp(-dw * dw * n)));
         const lean = .05 * sin(flow * 1.4), up = go ? 0 : 1;
