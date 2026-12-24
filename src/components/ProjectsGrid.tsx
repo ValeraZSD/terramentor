@@ -396,9 +396,10 @@ export default function ProjectsGrid() {
     const behind = behindCourses(activeProjects, schedule);
     // Reorder only where there is an order to change; a mode left on while
     // the list shrank to one (another device archived the rest) ends itself.
-    // Nor without the computer: it holds the order.
-    const canReorder = show === 'active' && activeProjects.length >= 2 && !offline;
-    const inReorder = reordering && canReorder;
+    // So does one without the computer, which holds the order: there the button
+    // stays where it was, greyed like New course beside it.
+    const canReorder = show === 'active' && counts.active >= 2;
+    const inReorder = reordering && canReorder && !offline;
 
     // ------
     // RENDER
@@ -410,19 +411,22 @@ export default function ProjectsGrid() {
     // heading to stand beside: they share a row of their own, half each, and a
     // pair of long names (a language, larger text) takes a line each. In
     // Reorder mode Done has the row to itself. With one course in Active there
-    // is nothing to reorder, and without the computer no way to: New course
-    // fills the row while there is only Active, and once something is finished
-    // or archived it is "New" at the end of the row of views, a plus alone
-    // where the word has no room, and in words again where the views do not fit
-    // beside even that.
+    // is nothing to reorder: New course fills the row while there is only
+    // Active, and once something is finished or archived it is "New" at the end
+    // of the row of views, a plus alone where the word has no room, and in
+    // words again where the views do not fit beside even that.
     const viewName: Record<Show, string> = { active: t("Active"), finished: t("Finished"), archived: t("Archived") };
-    const inRowMay = phoneNav && hasRecords && (counts.active === 1 || (offline && counts.active > 0));
+    const inRowMay = phoneNav && hasRecords && counts.active === 1;
     const newWord = t("New", { context: 'course' });
     const plusGhost = useRef<HTMLDivElement | null>(null);
     const newGhost = useRef<HTMLDivElement | null>(null);
     const viewWords = VIEWS.map(v => `${viewName[v]} ${counts[v]}`).join('|');
-    const plusFits = useWordsFit(plusGhost, `${inRowMay}|${viewWords}`);
-    const newFits = useWordsFit(newGhost, `${inRowMay}|${newWord}|${viewWords}`);
+    // No list has come yet and the last load failed (or the computer is gone).
+    // Its counts can be known all the same, by the courses' names, so the row
+    // is measured again when the page is drawn in place of that message.
+    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
+    const plusFits = useWordsFit(plusGhost, `${inRowMay && !unloaded}|${viewWords}`);
+    const newFits = useWordsFit(newGhost, `${inRowMay && !unloaded}|${newWord}|${viewWords}`);
     const newCourse = !inRowMay || !plusFits ? 'words' : newFits ? 'new' : 'plus';
     const shared = phoneNav && 'grow basis-16 min-w-fit';
     // Nothing here yet: New course stands under the line that says so, and the
@@ -440,6 +444,7 @@ export default function ProjectsGrid() {
                     // a pressed state on a name that changes reads
                     // "Done, pressed" to a screen reader.
                     data-reorder-toggle={inReorder ? 'on' : 'off'}
+                    disabled={serverDown && !inReorder}
                     icon={inReorder ? <Check className="w-4 h-4" aria-hidden="true" /> : <ArrowUpDown className="w-4 h-4" aria-hidden="true" />}
                     onClick={() => setReordering(!inReorder)}
                 >
@@ -474,12 +479,10 @@ export default function ProjectsGrid() {
         </div>
     );
 
-    // No list has come yet and the last load failed (or the computer is gone).
     // The list is unknown, not empty, so the page says what became of it (and
     // loads it by itself once the computer answers, in the store) rather than
     // looking like an empty library; at the spot every page puts it, with no
     // heading, subtitle or New course over cards that are not there.
-    const unloaded = !projectsLoaded && (serverDown || projectsLoadError != null);
     if (unloaded) {
         return <LoadFailedPage title={t("Couldn't load your courses")} waiting={t("Waiting for your courses")} error={projectsLoadError} onRetry={() => loadProjects()} />;
     }

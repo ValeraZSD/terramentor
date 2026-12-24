@@ -1523,7 +1523,15 @@ scenario('the list of courses without the computer', async (c) => {
     const card = async (d) => (await cards()).find((x) => x.name === d.name);
     const order = async (...of) => { const all = (await cards()).map((x) => x.name); return of.map((d) => all.indexOf(d.name)); };
     const newCourse = () => p.tab.run(() => [...document.querySelectorAll('main button')].filter((b) => b.offsetParent && (b.innerText.trim() === 'New course' || b.getAttribute('aria-label') === 'New course')).map((b) => b.disabled));
-    const reorder = () => p.tab.run(() => !!document.querySelector('[data-reorder-toggle]'));
+    /** Reorder: null where there is none, else whether it is greyed. */
+    const reorder = () => p.tab.run(() => document.querySelector('[data-reorder-toggle]')?.disabled ?? null);
+    /** The rows over the cards on a phone: the views on one line, then the two buttons on theirs; each with where it starts and ends. */
+    const rows = () => p.tab.run(() => {
+        const at = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom].map(Math.round); };
+        const views = document.querySelector('[data-page-column] [role="radiogroup"]');
+        const buttons = [...document.querySelectorAll('main button')].filter((b) => b.offsetParent && (b.matches('[data-reorder-toggle]') || (b.getAttribute('aria-label') ?? b.innerText.trim()) === 'New course'));
+        return { line: views.dataset.segmented === 'track', views: at(views).slice(0, 2), high: at(views)[3] - at(views)[2], buttons: buttons.map((b) => [b.innerText.trim(), ...at(b).slice(0, 2)]), under: buttons.every((b) => at(b)[2] >= at(views)[3]) };
+    });
     /** The line of the courses behind schedule: every way out of it needs the computer. */
     const behind = () => p.tab.run(() => !!document.querySelector('[data-behind-line]'));
     /** The number on the open view is that of the cards under it. */
@@ -1536,10 +1544,15 @@ scenario('the list of courses without the computer', async (c) => {
     await p.press('Download', MENU);
     c.check('one is downloaded here', await until(async () => (await p.tab.run(onCard.read, one.name))?.mark, 30_000), await p.tab.run(onCard.read, one.name));
     const before = await order(far, one);
-    c.check('fixture: the one that is not here stands before it, and can be opened', before[0] < before[1] && before[0] >= 0 && (await card(far)).hand && await reorder(), before);
+    c.check('fixture: the one that is not here stands before it, and can be opened', before[0] < before[1] && before[0] >= 0 && (await card(far)).hand && await reorder() === false, before);
     c.check('fixture: one is behind schedule, and a line says so', await until(behind));
 
     c.check('fixture: a finished one is kept here too', await p.keep(ended.id) === ended.id);
+    // On a small phone, where the views and a button beside them are more than a line.
+    await p.tab.size(320, 640);
+    await until(async () => (await rows()).buttons.every(([, from, to]) => to - from > 100));
+    const there = await rows();
+    c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
     c.atEnd(() => rest.open());
     g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
@@ -1572,7 +1585,8 @@ scenario('the list of courses without the computer', async (c) => {
     const not = await p.tab.run(onCard.menu, one.name, true);
     await p.tab.run(onCard.shut);
     c.check('…in its menu what needs the computer is greyed', same(works, ['Remove download']) && ['Edit', 'Export', 'Archive', 'Delete'].every((x) => not.includes(x)), [works, not]);
-    c.check('…and so is a new course; there is no order to change', same(await newCourse(), [true]) && !await reorder(), [await newCourse(), await reorder()]);
+    c.check('…and so are a new course and the order', same(await newCourse(), [true]) && await reorder() === true, [await newCourse(), await reorder()]);
+    c.check('…each where it was: nothing over the cards moves', same(await rows(), there), [there, await rows()]);
     c.check('…nor a schedule', !await behind());
     await p.press('Finished');
     c.check('a finished one that is not here is counted and greyed too', await until(async () => greyed(await card(done))), await cards());
@@ -1585,6 +1599,10 @@ scenario('the list of courses without the computer', async (c) => {
 
     // Started without it: this page has the others by name alone.
     await p.coldStart('/projects', one.name);
+    await p.tab.size(320, 640);
+    await p.tab.go(`${g.url}/projects`);
+    await until(() => card(one), 20_000);
+    c.check('from a cold start the rows over the cards are the same', await until(async () => same(await rows(), there), 10_000), [there, await rows()]);
     c.check('from a cold start: the same', await until(async () => greyed(await card(far)), 20_000) && (await order(one))[0] === 0 && await counted(), await cards());
     await p.press('Finished');
     c.check('…and the finished one is in its own view, and counted there', await until(async () => greyed(await card(done))) && !await card(far) && await counted(), await cards());
@@ -1597,7 +1615,7 @@ scenario('the list of courses without the computer', async (c) => {
     await g.back();
     await p.tab.run(() => { dispatchEvent(new Event('online')); });
     c.check('the computer is back: every course as it was, in its own order', await until(async () => { const [a, b] = await order(far, one); return a >= 0 && a < b && !(await card(far)).away && !(await cards()).some((x) => x.away); }, 30_000), [await cards(), await p.tab.run(() => location.href + ' ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 500))]);
-    c.check('…and one can be made again', same(await newCourse(), [false]), await newCourse());
+    c.check('…and one can be made again, and the order changed', same(await newCourse(), [false]) && await reorder() === false, [await newCourse(), await reorder()]);
 
     // A menu that was open when it went.
     for (const [view, d] of [['Active', far], ['Finished', done]]) {
@@ -1621,6 +1639,20 @@ scenario('the list of courses without the computer', async (c) => {
 const inSettings = {
     /** The row that opens it: its lines. */
     opener: () => document.querySelector('[data-opens="downloads"]')?.innerText.split('\n').map((s) => s.trim()).filter(Boolean) ?? null,
+    /** Where its description and its number stand, and on how many lines, with the text at `pct`. */
+    openerAt: async (pct) => {
+        document.documentElement.style.fontSize = `${16 * pct / 100}px`;
+        for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
+        const row = document.querySelector('[data-opens="downloads"]');
+        const find = (words) => { const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT); while (w.nextNode()) if (w.currentNode.data.includes(words)) return w.currentNode; };
+        const at = (words) => {
+            const range = document.createRange();
+            range.selectNodeContents(find(words));
+            const r = range.getBoundingClientRect(), lines = new Set([...range.getClientRects()].map((x) => Math.round(x.top))).size;
+            return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), lines, end: Math.round(r.right) };
+        };
+        return { hint: at('without a connection'), value: at('1 course'), end: Math.round(row.querySelector('svg').getBoundingClientRect().left - 14 * pct / 100), size: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+    },
     page: () => {
         const page = document.querySelector('[data-subpage="downloads"]');
         return !page || page.hidden || page.closest('[hidden]') ? null : {
@@ -1752,6 +1784,13 @@ scenario('the downloads are listed in Settings', async (c) => {
     c.check('…said once', await until(async () => (await p.tab.run(onCard.toasts)).includes('Download removed')), await p.tab.run(onCard.toasts));
     await p.coldStart('/settings#library', 'Library & about');
     c.check('from a cold start the row counts what is here', await until(async () => same(await p.tab.run(inSettings.opener), ['Downloads', 'Courses that open without a connection', `1 course, ${label(large[a.name])}`])), await p.tab.run(inSettings.opener) ?? await p.tab.run(() => document.body.innerText.slice(0, 300)));
+    // The number beside what the row is, and under it where both would be columns of single words.
+    for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
+        await p.tab.size(390, 844);
+        const at = await p.tab.run(inSettings.openerAt, scale);
+        c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
+            at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
+    }
 });
 
 scenario('the downloads in Settings, where no course can be kept', async (c) => {
