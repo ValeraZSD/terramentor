@@ -44,6 +44,8 @@ const HUG_PX = 1.5;
 const KNOB_PX = 6.5;
 const GRAB_MOUSE_PX = 12;
 const GRAB_TOUCH_PX = 22;
+/** An area's word stands this far from its line, and a word turned inward by the plot's edge this far below the other. */
+const WORD_GAP_PX = 6;
 /** How far either side of a line a mouse takes hold of it. */
 const LINE_GRAB_PX = 6;
 /** A press that moved less than this was a click, which the key points may still pin. */
@@ -234,7 +236,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         placeGrips(x0, x1, y0, y1, left, right, top, bottom);
     };
 
-    interface Grip { g: SVGElement; line: SVGElement; grab: SVGElement; knob: SVGElement; axis: 'x' | 'y' }
+    interface Grip { g: SVGElement; line: SVGElement; grab: SVGElement; knob: SVGElement; word: SVGTextElement; axis: 'x' | 'y' }
     const gripOf = new Map<ReadoutField, Grip>();
     let onDragged: Parameters<ReadoutController['onDrag']>[0] = null;
     let held: { field: ReadoutField; pointer: number; from: number; moved: boolean; at: number } | null = null;
@@ -266,6 +268,26 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
             grip.grab.setAttribute('cy', String(cy));
             grip.knob.setAttribute('transform', `translate(${cx},${cy})`);
         }
+        placeWords(left, right);
+    };
+
+    /** The area's two words, each on the outer side of its line under the knob;
+     *  by the plot's edge it turns inward, on a line of its own below. */
+    const placeWords = (left: number, right: number) => {
+        const placed = marks.guides.flatMap(({ field, word }) => {
+            const grip = gripOf.get(field);
+            if (!grip) return [];
+            grip.word.textContent = word ?? '';
+            return word ? [{ grip, x: Number(grip.grab.getAttribute('cx')) }] : [];
+        }).sort((a, b) => a.x - b.x);
+        placed.forEach(({ grip, x }, i) => {
+            const wide = (grip.word.getComputedTextLength?.() ?? 0) + WORD_GAP_PX, outer = i === 0 ? -1 : 1;
+            const turned = outer < 0 ? x - wide < left : x + wide > right;
+            const side = turned ? -outer : outer;
+            grip.word.setAttribute('text-anchor', side < 0 ? 'end' : 'start');
+            grip.word.setAttribute('x', String(side * WORD_GAP_PX));
+            grip.word.setAttribute('dy', turned ? '2.2em' : '1em');
+        });
     };
 
     const makeGrip = (field: ReadoutField, axis: 'x' | 'y'): Grip => {
@@ -285,6 +307,8 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
         // endpoint left out, and a hollow pill between two arrows reads as a 0.
         const [w, h] = axis === 'x' ? [KNOB_PX * 1.6, KNOB_PX * 3.2] : [KNOB_PX * 3.2, KNOB_PX * 1.6];
         knob.appendChild(node('rect', { class: 'vb-readout-knob', x: -w / 2, y: -h / 2, width: w, height: h, rx: Math.min(w, h) / 2, fill: palette.fg, stroke: palette.bg }));
+        const word = node('text', { class: 'vb-readout-word', y: KNOB_PX * 1.6 + 2 }) as SVGTextElement;
+        knob.appendChild(word);
         g.append(line, grab, knob);
         grips.appendChild(g);
         // `touch-action` alone does not hold a finger here: the browser still took
@@ -303,7 +327,7 @@ export function attachReadouts({ el, stage, chart, data, evaluate, palette, keep
             e.preventDefault();
             surface.dispatchEvent(new WheelEvent('wheel', e));
         }, { passive: false });
-        const grip = { g, line, grab, knob, axis };
+        const grip = { g, line, grab, knob, word, axis };
         gripOf.set(field, grip);
         return grip;
     };

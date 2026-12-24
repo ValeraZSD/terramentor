@@ -842,6 +842,41 @@ r(el, spec, ctx as never).then(done, (e) => { (window as any).__ready = 'ERR ' +
             const before2 = await boxLine(); await type('x', '39'); const after2 = await boxLine();
             check(`an answer grown too wide while typing gives the boxes their own line and leaves the typing where it was (${JSON.stringify([before2, after2])})`,
                 !before2.alone && before2.focused && after2.alone && after2.focused && after2.value === '39');
+            // An area's two handles are told apart by the words beside their boxes.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"x^2-4"}],"xAxis":{"domain":[-4,4]}}'));
+            await q(`k.querySelector('[data-readout="values"]').click();`); await tab(3); await type('from', '-1'); await type('to', '2');
+            const words = () => page.evaluate(`(() => { const p = document.querySelector('#g rect.zoom-and-drag').getBoundingClientRect(), r = Object.fromEntries([...document.querySelectorAll('#g [data-grip]')].map(g => { const w = g.querySelector('.vb-readout-word'), b = w.getBoundingClientRect(), l = g.querySelector('.vb-readout-line').getBoundingClientRect(), at = (l.left + l.right) / 2;
+                return [g.dataset.grip, { says: w.textContent, side: b.width === 0 ? 'none' : b.right <= at ? 'left' : b.left >= at ? 'right' : 'on', inside: b.left >= p.left - 1 && b.right <= p.right + 1, box: [b.left, b.top, b.right, b.bottom] }]; }));
+                const [a, b] = [r.from?.box, r.to?.box]; return { from: r.from && [r.from.says, r.from.side, r.from.inside].join(' '), to: r.to && [r.to.says, r.to.side, r.to.inside].join(' '), clash: !!a && !!b && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] - 2 && b[1] < a[3] - 2, any: [...document.querySelectorAll('#g .vb-readout-word')].map(w => w.textContent).join('') }; })()`);
+            let worded = await words();
+            check(`each handle of an area carries its box's word, on the outside of the area (${JSON.stringify(worded)})`, worded.from === 'from left true' && worded.to === 'to right true');
+            await type('from', '3');
+            worded = await words();
+            check(`...typed right to left, each word stays with its own handle (${JSON.stringify(worded)})`, worded.from === 'from right true' && worded.to === 'to left true');
+            await type('from', '-4'); await type('to', '-3.6');
+            const atLeft = await words(); await type('from', '3.7'); await type('to', '4');
+            worded = await words();
+            check(`...and at the graph's edge it turns inward, whole and clear of the other (${JSON.stringify([atLeft, worded])})`,
+                atLeft.from === 'from right true' && atLeft.to === 'to right true' && !atLeft.clash && worded.from === 'from left true' && worded.to === 'to left true' && !worded.clash);
+            await tab(0); worded = await words();
+            check(`...a question with one box has no word on its handle (${JSON.stringify(worded.any)})`, worded.any === '');
+            // The axes' numbers follow the interface's text size, and the graph makes room for them.
+            await open('#' + encodeURIComponent('{"data":[{"fn":"0.001*x^3"}],"xAxis":{"domain":[-0.5,0.5]}}'));
+            const axes = () => page.evaluate(`(() => { const s = document.querySelector('#g svg.function-plot'), r = s.getBoundingClientRect(), p = s.querySelector('rect.zoom-and-drag').getBoundingClientRect(), t = [...s.querySelectorAll('.axis .tick text')].filter(e => e.getBoundingClientRect().width > 0);
+                const xs = t.filter(e => e.closest('.x')).map(e => e.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+                return { px: getComputedStyle(t[0]).fontSize, wide: Math.round(r.width), left: Math.round(p.left - r.left), right: Math.round(r.right - p.right), cut: t.filter(e => { const b = e.getBoundingClientRect(); return b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.bottom > r.bottom + 0.5; }).map(e => e.textContent), touching: xs.filter((b, i) => i && b.left < xs[i - 1].right).length }; })()`);
+            const asSet = async (px) => { await page.evaluate(`document.documentElement.style.fontSize = '${px}px'; window.__redraw()`); await sleep(300); return axes(); };
+            const plain = await asSet(16), large = await asSet(25.6);
+            await page.evaluate(`document.querySelector('#g rect.zoom-and-drag').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, clientX: 200, clientY: 380, bubbles: true, cancelable: true }))`); await sleep(400);
+            const zoomed = await axes(), small = await asSet(12.8);
+            check(`the axes' numbers grow with the text size, in a picture as wide (${JSON.stringify([plain, large])})`, plain.px === '10px' && plain.left === 40 && plain.right === 20 && large.px === '16px' && large.wide === plain.wide && large.left > plain.left);
+            check(`...whole and apart, zoomed too (${JSON.stringify(zoomed)})`, [large, zoomed].every(a => a.px === '16px' && a.left === large.left && a.wide === plain.wide && !a.cut.length && !a.touching));
+            check(`...and never smaller than they were (${small.px})`, small.px === '10px' && small.left === 40);
+            const blockSource = readFileSync(join(SRC, 'src/components/visuals/VisualBlock.tsx'), 'utf8');
+            check('...and a graph on the page is drawn again when the text size changes', /const textDep = kind === 'plot' \? rootPx : null/.test(blockSource) && /\[kind, activeCode, themeDep, widthDep, textDep, renderNonce\]/.test(blockSource));
+            await q(`k.querySelector('[data-readout="values"]').click();`);
+            const tableClass = await q(`return k.querySelector('table').className;`);
+            check(`the answers are as wide as the graph above them (${tableClass})`, /(^| )w-full( |$)/.test(tableClass));
             await page.evaluate('window.__dispose()'); await sleep(100);
             check('disposed, the graph keeps none of the values\' marks, handles or coordinates', await page.evaluate(`document.querySelectorAll('#g g.vb-readouts, #g g.vb-readout-grips, #g .is-value').length`) === 0);
         } catch (err) {

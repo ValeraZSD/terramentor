@@ -1950,7 +1950,7 @@ body > div[id^="dvisual-mermaid-"] {
 .vb-plot-reset {
   position: absolute;
   z-index: 2;
-  left: 43px;
+  left: calc(var(--vb-plot-left, 40px) + 3px);
   bottom: 23px;
 }
 .visual-block-stage .vb-keypoint-dot {
@@ -2083,6 +2083,19 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .vb-readout-grips .is-past .vb-readout-knob,
 .visual-block-stage .vb-readout-grips .is-past .vb-readout-arrow {
   opacity: 0.45;
+}
+/* Which end of the area a handle is, in the word beside its box. */
+.visual-block-stage .function-plot .vb-readout-word {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  fill: rgb(var(--c-slate-800));
+  stroke: rgb(var(--c-white));
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+.dark .visual-block-stage .function-plot .vb-readout-word {
+  fill: rgb(var(--c-slate-100));
+  stroke: rgb(var(--c-slate-900));
 }
 /* The line itself is taken by a mouse only (plotReadoutLayer.ts). */
 .vb-readout-grips .vb-readout-line {

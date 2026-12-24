@@ -39,7 +39,8 @@ export type ReadoutField = 'x' | 'y' | 'from' | 'to';
 
 export interface ReadoutMarks {
     /** The values asked about, each a line across the plot with a knob to drag it by. */
-    guides: { field: ReadoutField; axis: 'x' | 'y'; at: number }[];
+    /** `word`: what stands beside this value's box where a question has two ("from", "to"), said on its handle too. */
+    guides: { field: ReadoutField; axis: 'x' | 'y'; at: number; word?: string }[];
     /** `name`: what the dot answers ("y at x = 5"); a hover or tap on the graph shows it.
      *  `ask`: the question itself (curve, which box, the value typed), the same however the name is rounded. */
     dots: { x: number; y: number; color: string; name: string; ask: string }[];
@@ -358,12 +359,18 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const xDotName = askX ? `y ${t('at {{point}}', { point: `x = ${xText(x)}`, ...NO_ESCAPE })}` : '';
     const yDotName = askY ? `x ${t('at {{point}}', { point: `y = ${yText(y)}`, ...NO_ESCAPE })}` : '';
 
+    // The words round the area's boxes, before or after each as the language has
+    // them ("from 1 to 3", 「1 から 3 まで」), tell its two handles apart as well.
+    const spanSentence = t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE });
+    const [head, , mid, , tail] = spanSentence.split(MARK).map(p => p.trim());
+    const fromWord = head || mid, toWord = head ? mid : tail;
+
     // Before paint: a dragged line, its dots and its numbers move together.
     useLayoutEffect(() => {
         if (!open) { controller.draw(NO_MARKS); return; }
         const marks: ReadoutMarks = { guides: [], dots: [], tangents: [], areas: [] };
         for (const [field, v] of [['x', x], ['y', y], ['from', from], ['to', to]] as const) {
-            if (ok(v)) marks.guides.push({ field, axis: field === 'y' ? 'y' : 'x', at: v });
+            if (ok(v)) marks.guides.push({ field, axis: field === 'y' ? 'y' : 'x', at: v, word: field === 'from' ? fromWord : field === 'to' ? toWord : undefined });
         }
         curves.forEach((c, i) => {
             const r = rows[i];
@@ -377,7 +384,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             if (r.area !== null) marks.areas.push({ datum: c.datum, a: from as number, b: to as number, color: c.color });
         });
         controller.draw(marks);
-    }, [controller, curves, rows, open, x, y, from, to, xDotName, yDotName]);
+    }, [controller, curves, rows, open, x, y, from, to, xDotName, yDotName, fromWord, toWord]);
     useEffect(() => () => controller.draw(NO_MARKS), [controller]);
 
     // Said in words: a bare dash reads as an error, or as still loading. A
@@ -508,7 +515,6 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             width={wide || (fields.length === 1 && width >= 14 * rem) ? 'w-20' : 'w-14'}
         />
     );
-    const spanSentence = t('from {{start}} to {{end}}', { start: slot('start'), end: slot('end'), ...NO_ESCAPE });
     // A width in rem cannot know how long a formula or an answer is, so the
     // rows are measured: too wide for the panel, the boxes take their own line,
     // then each formula stands above its answers. It never goes back for the
@@ -523,7 +529,6 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
     const spanBox = { start: stepper('from', t('Area from x =')), end: stepper('to', t('Area to x =')) };
     // One line where the panel has the room; on a phone one box under the
     // other, on one edge, the words before or after them as the language has it.
-    const [head, , mid, , tail] = spanSentence.split(MARK).map(p => p.trim());
     const boxes = question === 'area'
         ? wide ? <><Var>x</Var>{together(fill(spanSentence, spanBox))}</>
             : (
@@ -599,7 +604,7 @@ export default function PlotReadoutPanel({ curves, evaluate, controller }: {
             </div>
             {open && (
                 <>
-                    <table ref={tableRef} className={`mt-3 border-collapse ${wide ? 'min-w-[28rem]' : 'w-full'}`} data-question={question}>
+                    <table ref={tableRef} className="mt-3 w-full border-collapse" data-question={question}>
                         <thead>
                             {/* One cell holds the boxes, stacked or not: moved to another, they would lose the
                                 focus, and a phone its keyboard, on the letter that made an answer too long. */}

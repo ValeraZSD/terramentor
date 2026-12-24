@@ -6,6 +6,7 @@ import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
 import { labelledTicks, tickText } from './axisLabels';
 import { num } from '../../utils/numberFormat';
+import { BASE_ROOT_PX, readRootFontSize } from '../../hooks/useRootFontSize';
 import { settlePlotGestures, type GestureChart } from './plotGestures';
 import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
 import { attachReadouts } from './plotReadoutLayer';
@@ -18,18 +19,20 @@ import { attachReadouts } from './plotReadoutLayer';
  */
 /**
  * Room a tick label needs from the next one before it stops being a label and
- * becomes a smudge: the type is 10px, so vertically that is the height of two
- * lines, and horizontally the width of the widest label a linear axis writes
- * ("−0.25"). function-plot hands d3 no tick count, and d3's default is ten
- * ticks WHATEVER the axis measures in pixels — so a y domain of [-1.5, 1.5]
+ * becomes a smudge. For 10px type, and grown with it: vertically the height of
+ * two lines, and horizontally the width of the widest label a linear axis
+ * writes ("−0.25"). function-plot hands d3 no tick count, and d3's default is
+ * ten ticks WHATEVER the axis measures in pixels — so a y domain of [-1.5, 1.5]
  * asks for sixteen labels whether the plot is 300px tall or 100.
  */
 const MIN_TICK_GAP_Y_PX = 15;
 const MIN_TICK_GAP_X_PX = 26;
 /** Room for a label left of the y axis: function-plot's margin of 40, less its 3 to the axis and one to the edge. */
 const Y_LABEL_PX = 36;
-/** What d3 writes tick labels in. */
-const TICK_FONT = '10px sans-serif';
+/** The type d3 writes tick labels in, at the interface's own text size. */
+const TICK_FONT_PX = 10;
+/** Room added right of the plot for each step of larger text: the last number stands centred on the edge. */
+const RIGHT_PX = 10;
 /** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
 const TICK_CHAR_PX = 5.2;
 
@@ -44,7 +47,7 @@ const TICK_CHAR_PX = 5.2;
  * keeps the elements of the ticks that stay, so a label is hidden rather than
  * removed, and each run begins by showing them all.
  */
-function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number): void {
+function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number, charPx: number): void {
     const ticks = Array.from(stage.querySelectorAll(`g.${axis}.axis g.tick`));
     for (const t of ticks) t.querySelector('text')?.removeAttribute('display');
     if (ticks.length < 3) return;
@@ -57,7 +60,7 @@ function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number): vo
         .filter(p => Number.isFinite(p.at))
         .sort((a, b) => a.at - b.at);
     if (placed.length < 3) return;
-    const widest = axis === 'x' ? TICK_CHAR_PX * Math.max(...placed.map(p => p.chars)) : 0;
+    const widest = axis === 'x' ? charPx * Math.max(...placed.map(p => p.chars)) : 0;
     const kept = labelledTicks(placed, Math.max(minGap, widest));
     placed.forEach((p, i) => { if (!kept[i]) p.t.querySelector('text')?.setAttribute('display', 'none'); });
 }
@@ -162,7 +165,12 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // x ∈ ±0.3 in y ∈ ±0.15 — an empty grid with both lines above it.
     // The drawing area's shape (function-plot's margins are 40+20 across, 20+20
     // down), so a circle drawn parametrically stays a circle.
-    const aspect = (height - 40) / Math.max(1, width - 60);
+    // Larger interface text writes larger numbers on the axes, never smaller
+    // than d3's own, and the margins that hold them grow by as much.
+    const larger = Math.max(1, readRootFontSize() / BASE_ROOT_PX);
+    const addLeft = Math.round(Y_LABEL_PX * (larger - 1)), addRight = Math.round(RIGHT_PX * (larger - 1));
+    stage.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
+    const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
     const fitted = fitYDomain(options, (d, prop, vars) => EvalBuiltIn(d, prop, vars), aspect);
     if (fitted) {
         const yAxis = options.yAxis && typeof options.yAxis === 'object' && !Array.isArray(options.yAxis)
@@ -203,13 +211,25 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
             },
         };
     }
-    const draw = (): Chart => functionPlot({
-        grid: true,
-        ...options,
-        target: stage,
-        width,
-        height,
-    } as never) as unknown as Chart;
+    const draw = (): Chart => {
+        const made = functionPlot({
+            grid: true,
+            ...options,
+            target: stage,
+            width: width - addLeft - addRight,
+            height,
+        } as never) as unknown as Chart & { meta: { margin?: { left: number; top: number } } };
+        // Its margins are fixed at 40 and 20: the room is added round the
+        // finished drawing, and a redraw places the plot by this same object.
+        const margin = made.meta.margin, svg = stage.querySelector('svg.function-plot');
+        if (addLeft && margin && svg) {
+            margin.left += addLeft;
+            svg.setAttribute('width', String(width));
+            svg.querySelector('g.canvas')?.setAttribute('transform', `translate(${margin.left},${margin.top})`);
+        }
+        for (const axis of stage.querySelectorAll('g.axis')) axis.setAttribute('font-size', String(TICK_FONT_PX * larger));
+        return made;
+    };
     let chart = draw();
     drawn = chart;
 
@@ -241,20 +261,21 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
             const text = t.querySelector('text');
             if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark);
         }
-        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
-        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
+        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
+        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger);
         // −1.2×10⁻⁵ is wider than the room beside the axis and lost its minus
         // sign at the picture's edge: such a label is drawn narrower. Measured on
         // a canvas, since the first draw is not on the page yet, where SVG text
         // has no width.
         const ruler = document.createElement('canvas').getContext('2d');
-        if (ruler) ruler.font = TICK_FONT;
+        if (ruler) ruler.font = `${TICK_FONT_PX * larger}px sans-serif`;
+        const room = Y_LABEL_PX + addLeft;
         for (const text of stage.querySelectorAll<SVGTextElement>('g.y.axis g.tick text')) {
             text.removeAttribute('textLength');
             const label = text.textContent ?? '';
-            if (label.length <= 6 || !ruler || ruler.measureText(label).width <= Y_LABEL_PX) continue;
+            if (label.length <= 6 || !ruler || ruler.measureText(label).width <= room) continue;
             text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
-            text.setAttribute('textLength', String(Y_LABEL_PX));
+            text.setAttribute('textLength', String(room));
         }
     };
     writeTicks();
