@@ -52,6 +52,8 @@ interface Props {
 /** The first frames may be this slow before the film is given up for its last picture. */
 const SLOW_MS = 80;
 const FRAMES_JUDGED = 12;
+/** How far the summary has come up when its buttons may take the focus, and Skip leaves their place. */
+const BUTTONS_AT = 0.3;
 
 const rootPx = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 const show = (el: HTMLElement | null, opacity: number) => {
@@ -141,7 +143,7 @@ export default function FinishedGlobe({
         const { film, painter, colours, stage: at, home: rest } = parts.current;
         const canvas = overlay.current;
         const ctx = canvas?.getContext('2d');
-        if (!film || !painter || !colours || !at || !rest || !canvas || !ctx) return;
+        if (!film || !painter || !colours || !at || !rest || !canvas || !ctx) return 0;
         const { t, skip } = clock.current;
         const now = still ? film.still : film.at(t, skip);
         const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -179,7 +181,7 @@ export default function FinishedGlobe({
         const el = column.current!;
         const m = now.words * 180;
         el.style.opacity = now.words > 0.004 ? '1' : '0';
-        foot.current!.style.visibility = now.words > 0.3 ? 'visible' : 'hidden';
+        foot.current!.style.visibility = now.words > BUTTONS_AT ? 'visible' : 'hidden';
         el.style.transform = now.words < 1 ? `translateY(${((1 - now.words) * (skip < 0 ? 22 : 10)).toFixed(2)}px)` : '';
         el.style.maskImage = now.words > 0.999 ? '' : `linear-gradient(to bottom, rgb(0 0 0) ${(m - 80).toFixed(1)}%, transparent ${m.toFixed(1)}%)`;
 
@@ -203,6 +205,7 @@ export default function FinishedGlobe({
         if (count.current) count.current.style.transform = `translateY(${(top(rows) - (rows > 1 ? 4 : 0)).toFixed(2)}px)`;
         show(hint.current, still ? 0 : hintShown(plan, t) * now.sky);
         if (hint.current && wide) hint.current.style.transform = `translateY(${(top(rows + 1) - 4).toFixed(2)}px)`;
+        return now.words;
     }, [still, tale, sky, plan, walk, text, rows]);
 
     const drawNow = useRef(draw);
@@ -288,13 +291,17 @@ export default function FinishedGlobe({
                 if (seen === FRAMES_JUDGED && spent / seen > SLOW_MS) c.t = Math.max(c.t, plan.secs);
             }
             if (c.skip > SKIPPING) { c.t = Math.max(c.t, plan.secs); c.skip = -1; }
-            try { drawNow.current(); } catch { cancelAnimationFrame(frame); listeners.current.onFail(); return; }
+            let words = 0;
+            try { words = drawNow.current(); } catch { cancelAnimationFrame(frame); listeners.current.onFail(); return; }
             const moment = parts.current.film!;
-            if (!ended && (c.t >= plan.secs - 0.2 || c.skip > 0.3)) { ended = true; listeners.current.onEnd(); }
+            if (!ended && words > BUTTONS_AT) { ended = true; listeners.current.onEnd(); }
             if (c.t >= moment.over) cancelAnimationFrame(frame);
         };
+        // The time a page was out of sight is neither film nor a slow frame.
+        const seenAgain = () => { before = 0; };
+        document.addEventListener('visibilitychange', seenAgain);
         frame = requestAnimationFrame(step);
-        return () => cancelAnimationFrame(frame);
+        return () => { cancelAnimationFrame(frame); document.removeEventListener('visibilitychange', seenAgain); };
     }, [ready, plan, showing, still, atEnd]);
 
     useEffect(() => {
@@ -385,9 +392,10 @@ export default function FinishedGlobe({
                         >
                             {tale.name}
                         </h2>
-                        {tale.undatedRing && tale.finishedOn && (
-                            <p className="mt-1 text-muted" style={size(0.9375, 1.0625)}>{tale.finishedOn}</p>
-                        )}
+                        {tale.finishedOn && (tale.undatedRing
+                            ? <p className="mt-1 text-muted" style={size(0.9375, 1.0625)}>{tale.finishedOn}</p>
+                            // To the eye the two dates stand beside the ring.
+                            : <p className="sr-only">{tale.finishedOn}</p>)}
                         {n > 0 && (
                             <div
                                 ref={stats}
@@ -410,7 +418,7 @@ export default function FinishedGlobe({
                         <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
                         {tale.footnote && <p className="mt-1 text-balance leading-snug text-normal" style={size(0.875, 0.875)}>{tale.footnote}</p>}
                         {tale.lines.map((says, i) => (
-                            <p key={i} className={cx('leading-snug text-muted', !wide && 'text-balance')} style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
+                            <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
                         ))}
                     </div>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>
