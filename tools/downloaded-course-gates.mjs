@@ -1281,9 +1281,13 @@ scenario('started with the computer there, while answers wait for it', async (c)
     await open(hub, 'Study 10 cards');
     c.check('fixture: a card rated without the computer', await p.press('Study 10 cards') && await rateNext(p));
     await p.g.back();
-    // It hears of the card a moment after it was asked for the page.
-    p.g.rule = (r) => (r.id ? { hold: sleep(1_500) } : 'pass');
+    // It hears of the card once the page has been seen without it.
+    let hear;
+    const seen = new Promise((ok) => { hear = ok; });
+    c.atEnd(() => hear());
+    p.g.rule = (r) => (r.id ? { hold: seen } : 'pass');
     await p.opensAt(hub, 'Study 10 cards');
+    hear();
     c.check('the dashboard counts the card once it is sent', await says('Study 9 cards'), await text());
     p.g.rule = UP;
 
