@@ -289,10 +289,10 @@ function feed(node = topic()) {
     };
     return { id, answer, node, held: () => count('SELECT COUNT(*) AS n FROM answer_log WHERE attempt_id = ?', id) };
 }
-/** Minutes on a topic of their own. */
+/** Minutes on a topic of their own, studied yesterday: a page shows today's, and one scenario counts them while others are played. */
 function minutes() {
     const id = newId(), node = topic();
-    const answer = { id, kind: 'study-time', method: 'POST', path: '/study-time', subject: 'study-time', body: { flushId: id, entries: [{ nodeId: node, activity: 'reading', hour: new Date().toISOString().slice(0, 13), ms: MIN }] } };
+    const answer = { id, kind: 'study-time', method: 'POST', path: '/study-time', subject: 'study-time', body: { flushId: id, entries: [{ nodeId: node, activity: 'reading', hour: new Date(Date.now() - DAY).toISOString().slice(0, 13), ms: MIN }] } };
     return { id, answer, held: () => count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', node) / MIN };
 }
 /** A round of a drill. */
