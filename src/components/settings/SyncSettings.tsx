@@ -80,6 +80,8 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const locale = uiLocale();
     const defaultHost = hostOf(state.defaultMaster ?? '') ?? OUR_HOST;
     const typedHost = hostOf(address);
+    // Where the copy would go: the default only while no address is typed, and null for one that cannot be read.
+    const goesTo = address.trim() ? originOf(address) : originOf(state.defaultMaster ?? '') ?? OUR_ORIGIN;
     const host = state.connection?.host ?? state.handover?.host ?? typedHost ?? defaultHost;
     const press = state.mayPress;
     const canConnect = state.onComputer && press;
@@ -153,10 +155,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
                             <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
                             {/* Before the first press: who can read the copy, and for our own site when we open it, as its
-                                privacy policy promises. "We can read it" without the when read as a threat. */}
-                            <p className="mt-1">{(originOf(address) ?? originOf(state.defaultMaster ?? '') ?? OUR_ORIGIN) === OUR_ORIGIN
+                                privacy policy promises. "We can read it" without the when read as a threat.
+                                Nothing is said of an address that cannot be read: no copy goes anywhere. */}
+                            {goesTo && <p className="mt-1">{goesTo === OUR_ORIGIN
                                 ? t("Your online copy is on our server in Germany. We can read it, but open it only to fix a problem you report, when you ask us to, or when the law requires it.")
-                                : t("Your online copy is on {{host}}, and whoever runs that server can read it.", { host: typedHost ?? defaultHost })}</p>
+                                : t("Your online copy is on {{host}}, and whoever runs that server can read it.", { host: typedHost ?? defaultHost })}</p>}
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")

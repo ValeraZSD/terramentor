@@ -250,6 +250,23 @@ if (bundle) {
         s.close();
     }
 
+    section('an address that cannot be read: no server is named as the one that can read the copy');
+    {
+        const s = await show('sync', { [STATE]: { ...base }, 'POST /api/sync-client/connect': { refused: 'bad_address' } });
+        const line = /Your online copy is on/;
+        const type = async (v) => { const input = s.q('input[type="url"]')[0]; if (input) await s.type(input, v); };
+        check('with no address the line is there', line.test(s.text()), s.text());
+        await type('https://[');
+        check('while it cannot be read, the line is not', s.q('input[type="url"]')[0]?.value === 'https://[' && !line.test(s.text()), s.text());
+        await s.press(s.sw());
+        check('…nor after the press is refused', s.sent('POST', '/api/sync-client/connect').length === 1 && !line.test(s.text()), s.text());
+        await type('https://learn.example.org');
+        check('corrected: the typed server is named', s.text().includes('Your online copy is on learn.example.org, and whoever runs that server can read it.'), s.text());
+        await type('  ');
+        check('emptied: our server again', s.text().includes('Your online copy is on our server in Germany.'), s.text());
+        s.close();
+    }
+
     section('refusals at the click say what to do');
     for (const [why, words] of [
         ['offline', 'This computer is offline. Connect to the internet, then try again.'],
