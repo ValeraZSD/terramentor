@@ -46,6 +46,9 @@ export interface Film {
 
 /** Seconds a skip takes to settle. */
 export const SKIPPING = 0.75;
+
+/** Nothing moves any more. A skip still running has the last word: its end gives the buttons back. */
+export const atRest = (film: Pick<Film, 'over'>, t: number, skip: number): boolean => skip < 0 && t >= film.over;
 /** One slow turn, when part of the course lies on the far side. */
 const TURN = 16;
 const FAR_SIDE = 0.12;
@@ -127,8 +130,11 @@ export function captionAt({ from, to, cutIn, cutOut }: Caption, t: number): { sh
 /** The count, and the line that explains the picture while the walk has only begun. */
 export const countShown = ({ start, end, linger }: Plan, t: number) =>
     ease(start - 0.1, start + 0.15, t) * (1 - ease(end + linger - 0.11, end + linger - 0.01, t));
-export function hintShown({ start, end, others, brief, steps }: Plan, t: number): number {
-    if (brief || steps.length < 2) return 0;
+/** A short film, or one with nothing to walk, does not stop to explain itself. */
+export const explains = ({ brief, steps }: Plan): boolean => !brief && steps.length > 1;
+export function hintShown(plan: Plan, t: number): number {
+    if (!explains(plan)) return 0;
+    const { start, end, others } = plan;
     // Six seconds to read it in, or until the last topics have lit.
     const until = Math.max(start + (others ? 3.9 : 2.9), Math.min(start + 6, end + 0.6));
     return ease(start - 0.05, start + 0.2, t) * (1 - ease(until, until + 0.3, t));

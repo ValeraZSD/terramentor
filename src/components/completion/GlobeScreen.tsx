@@ -16,6 +16,9 @@ export interface SummaryAction { label: string; run: () => void; busy: boolean }
 /** The line that says what the first button does. */
 export const NOTE_ID = 'completion-note';
 
+/** Side by side in a wrapping row when both labels fit on one line, one under the other when they do not. */
+export const SIDE_BY_SIDE = 'min-w-max flex-[1_1_48%]';
+
 /** A globe that is not up by then is not waited for: the plain summary comes instead. */
 export const GLOBE_DEADLINE_MS = 6500;
 
@@ -138,7 +141,7 @@ export function GlobeScreen({ data, text, themeKey, style, brief, kept, actions,
                                 variant={i ? 'neutral' : 'primary'}
                                 size="lg"
                                 wrap={compact}
-                                className={compact ? 'min-w-0 flex-1' : 'min-w-max flex-[1_1_calc(50%-0.3125rem)]'}
+                                className={compact ? 'min-w-0 flex-1' : SIDE_BY_SIDE}
                                 busy={busy}
                                 onClick={run}
                                 aria-describedby={!i && note ? NOTE_ID : undefined}

@@ -655,6 +655,14 @@ const POSTER_CASES = {
     'no emoji on this machine': { emoji: '' },
 };
 
+{
+    // The only place the saved card says since when the time was counted.
+    const long = 'de estudio desde el 23 de septiembre';
+    const { stats } = cert.layoutCertificate({ ...baseContent, stats: [{ value: '61 h', label: long }, { value: '3', label: 'x' }] }, measure);
+    eq('a long label on the saved card is set smaller, its date is not cut', stats[0].label, long);
+    check('…and it stays in its column', measure(long, stats[0].labelSize, 400) <= stats[0].w, stats[0].labelSize);
+}
+
 for (const [name, patch] of Object.entries(POSTER_CASES)) {
     const content = { ...baseContent, ...patch };
     const layout = cert.layoutCertificate(content, measure);
@@ -805,10 +813,14 @@ section('the film of any course');
                 if (hint > 0.02 && m.words > 0.02) say('the line that explains the picture is still up under the summary', t);
             }
             if (hintOn && readable < (plan.stops.length > 8 ? 5 : 2.4)) say(`the line that explains the picture is up for ${readable.toFixed(1)} s`, plan.start);
+            if (hintOn !== globe.explains(plan)) say('the line that explains the picture is missing, or up in a film too short for it', plan.start);
             const end = film.at(plan.secs);
             if (!near(end.x, home.x, 2) || !near(end.y, home.y, 2) || !near(end.r, home.r, 2)) say(`it rests at ${[end.x, end.y, end.r].map(Math.round)}, not ${[home.x, home.y, home.r].map(Math.round)}`, plan.secs);
             if (end.words < 0.999 || end.ring < 0.999) say('the summary is not all there', plan.secs);
             const skipped = film.at(2, globe.SKIPPING);
+            // The last frame of a skip that is cut short leaves the buttons deaf to a tap.
+            if (globe.atRest(film, film.over + 1, 0.3)) say('the film stops in the middle of a skip', film.over);
+            if (!globe.atRest(film, film.over, -1)) say('the film never stops', film.over);
             if (!near(skipped.x, home.x, 1) || !near(skipped.r, home.r, 1) || skipped.words < 0.999 || skipped.look.done < 0.999) say('a skip does not end on the finished picture', 2);
         }
         eq(`${name}: on every screen the globe comes to rest clear of the words`, wrong.slice(0, 4).join('; '), '');

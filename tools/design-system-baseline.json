@@ -462,8 +462,8 @@
   "dark": 12
  },
  "src/components/completion/CompletionSummary.tsx": {
-  "raw": 34,
-  "dark": 16,
+  "raw": 28,
+  "dark": 13,
   "tiny": 2
  },
  "src/components/creation/AppearancePicker.tsx": {

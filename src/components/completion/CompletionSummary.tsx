@@ -13,10 +13,11 @@ import { useAccentVars } from '../../hooks/useAccentVars';
 import { readVisualPalette, parseColor, rgbToHex, ensureContrast, readableOn } from '../visuals/palette';
 import { downloadBlob, fileSlug } from '../../utils/exportVisual';
 import { Button, IconButton } from '../ui/Button';
+import ScrollShade from '../ui/ScrollShade';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
 import { renderCertificate } from './certificate';
-import { GlobeScreen, NOTE_ID, type SummaryAction } from './GlobeScreen';
+import { GlobeScreen, NOTE_ID, SIDE_BY_SIDE, type SummaryAction } from './GlobeScreen';
 import { canPaint } from './globe/canPaint';
 import {
     completionStats, completionStory, completionCaption, completionFootnote, completionEyebrow, filingNote,
@@ -87,8 +88,8 @@ export default function CompletionSummary() {
         date: (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
             day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
         }),
-        shortDate: (day) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
-            day: 'numeric', month: 'short', timeZone: 'UTC',
+        shortDate: (day, year) => new Date(`${day}T00:00:00Z`).toLocaleDateString(uiLocale(), {
+            day: 'numeric', month: 'short', ...(year && { year: 'numeric' }), timeZone: 'UTC',
         }),
         duration: (ms, compact) => formatStudyTime(ms, uiLocale(), t("less than a minute"), { compact }),
     }), [t, num]);
@@ -217,7 +218,7 @@ export default function CompletionSummary() {
                 role="dialog"
                 aria-modal="true"
                 aria-label={t("{{name}} is finished", { name: project.name })}
-                className={`relative flex w-full flex-col overflow-hidden bg-white shadow-2xl outline-none dark:bg-slate-900 sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl ${FILL_PANEL}`}
+                className={`relative flex w-full flex-col overflow-hidden bg-surface shadow-2xl outline-none sm:max-h-[94dvh] sm:max-w-md sm:rounded-3xl ${FILL_PANEL}`}
             >
                 <div className="h-1.5 shrink-0 bg-accent" />
 
@@ -239,7 +240,7 @@ export default function CompletionSummary() {
 
                 <Confetti />
 
-                <div className="flex-1 overflow-y-auto px-5 pb-4 pt-6 text-center">
+                <ScrollShade frameClassName="flex min-h-0 flex-1 flex-col" className="min-h-0 flex-1 px-5 pb-3 pt-4 text-center">
                     {/* Centred when it fits, scrolled when it does not. A deck
                         finished in three days has half the content a four-month
                         course does, and a full-bleed phone card pinned to the top
@@ -259,7 +260,7 @@ export default function CompletionSummary() {
                     )}
 
                     {stats.length > 0 && (
-                        <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-4 border-t border-slate-100 pt-5 dark:border-slate-800">
+                        <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
                             {stats.map((stat, i) => (
                                 <div
                                     key={stat.key}
@@ -276,7 +277,7 @@ export default function CompletionSummary() {
                     )}
 
                     {timeline && span && (
-                        <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+                        <div className="mt-4 border-t border-slate-100 pt-4 dark:border-slate-800">
                             <ActivityBars
                                 buckets={timeline.buckets}
                                 name={dateRangeLabel(new Date(`${span.firstDay}T00:00:00Z`), new Date(`${span.lastDay}T00:00:00Z`))}
@@ -314,17 +315,19 @@ export default function CompletionSummary() {
                         <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">{footnote}</p>
                     )}
                     </div>
-                </div>
+                </ScrollShade>
 
-                <div className="shrink-0 space-y-1.5 border-t border-slate-200 bg-white px-5 py-3 dark:border-slate-700 dark:bg-slate-900">
-                    {note && <p id={NOTE_ID} className="pb-1 text-balance text-center text-xs text-muted">{note}</p>}
+                <div className="shrink-0 border-t border-line bg-surface px-5 py-3">
+                    {note && <p id={NOTE_ID} className="pb-2.5 text-balance text-center text-xs text-muted">{note}</p>}
                     {/* The same size and width: a smaller one tucked under a
                         big one reads as an afterthought. */}
+                    <div className="flex flex-wrap gap-2.5">
                     {actions.map(({ label, run, busy }, i) => (
-                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" block busy={busy} onClick={run} aria-describedby={!i && note ? NOTE_ID : undefined}>
+                        <Button key={label} ref={i ? undefined : primaryRef} variant={i ? 'neutral' : 'primary'} size="lg" className={SIDE_BY_SIDE} busy={busy} onClick={run} aria-describedby={!i && note ? NOTE_ID : undefined}>
                             {label}
                         </Button>
                     ))}
+                    </div>
                 </div>
             </div>
         </div>

@@ -19,7 +19,7 @@ import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
 import type { GlobeData } from './data';
-import { captionAt, countShown, filmOf, hintShown, SKIPPING, type Film } from './film';
+import { atRest, captionAt, countShown, explains, filmOf, hintShown, SKIPPING, type Film } from './film';
 import { paintGlobe, type Painter } from './paint';
 import { scenePalette, type ScenePalette } from './palette';
 import { poster } from './poster';
@@ -303,7 +303,7 @@ export default function FinishedGlobe({
             try { words = drawNow.current(); } catch { cancelAnimationFrame(frame); listeners.current.onFail(); return; }
             const moment = parts.current.film!;
             if (!ended && words > BUTTONS_AT) { ended = true; listeners.current.onEnd(); }
-            if (c.t >= moment.over) cancelAnimationFrame(frame);
+            if (atRest(moment, c.t, c.skip)) cancelAnimationFrame(frame);
         };
         // The time a page was out of sight is neither film nor a slow frame.
         const seenAgain = () => { before = 0; };
@@ -320,11 +320,13 @@ export default function FinishedGlobe({
     const wide = stage?.wide ?? false;
     const low = !!stage && !wide && stage.h < 760;
     const short = isShort(stage);
+    /** The film has explained the land; on a phone on its side there is no room to say it again. */
+    const filmed = explains(plan) && !still && !(atEnd && showing === 0);
     const s = short ? 0.66 : stage && wide ? clamp(Math.min(stage.h / 800, stage.w / 1280), 0.8, 1.35) : 1;
     // Sizes follow the interface scale, and beside the globe the window too.
     const size = (phone: number, beside: number, least = 0.8125) =>
         ({ fontSize: `max(var(--text-xs, 0rem), ${Math.max(least, wide ? beside * s : phone).toFixed(3)}rem)` });
-    const gap = (phone: number, beside: number) => ({ marginTop: `${(wide ? beside * s : phone).toFixed(3)}rem` });
+    const gap = (phone: number, beside: number) => ({ marginTop: `${(wide ? beside * (short ? 0.5 : s) : phone).toFixed(3)}rem` });
     const n = tale.stats.length;
     const columns = n === 2 || n === 4 ? 2 : Math.min(3, n);
     const at = home && badgeAt(home.r);
@@ -427,34 +429,30 @@ export default function FinishedGlobe({
                         )}
                         <p className="text-balance leading-snug text-normal" style={{ ...size(1, 1.0625, short ? 0.9375 : 1), ...gap(low ? 0.5625 : 1, 1.6) }}>{tale.story}</p>
                         {tale.footnote && <p className="mt-1 text-balance leading-snug text-normal" style={size(0.875, 0.875)}>{tale.footnote}</p>}
-                        {/* On a phone on its side the film has said it, and there is no room to say it again. */}
-                        {!short && tale.lines.map((says, i) => (
+                        {(short && filmed ? tale.lines.slice(1) : tale.lines).map((says, i) => (
                             <p key={i} className="text-balance leading-snug text-muted" style={{ ...size(0.8125, 0.875), ...gap(i ? 0.3 : 0.5, i ? 0.35 : 0.75) }}>{says}</p>
                         ))}
                     </ScrollShade>
                     <div ref={foot} className="invisible shrink-0" style={gap(low ? 0.75 : 1.1, 1.6)}>
                         {note && <div className={cx('text-balance leading-snug text-muted', short ? 'mb-2' : 'mb-3')} style={size(0.8125, 0.875)}>{note}</div>}
-                        {short ? (
-                            <div className="flex items-center gap-2.5">
-                                <div className="flex min-w-0 flex-1 gap-2.5">{actions(true)}</div>
-                                <IconButton size="lg" label={text.t('Save picture')} icon={<Download className="h-5 w-5" />} busy={saving} onClick={save} />
-                            </div>
-                        ) : (
-                            <>
-                                {/* Side by side when both labels fit on one line, one under the other when they do not. */}
-                                <div className="flex flex-wrap gap-2.5">{actions(false)}</div>
-                                <Button
-                                    variant="quiet"
-                                    size="lg"
-                                    className={cx('mt-1', wide && '-ms-4')}
-                                    icon={<Download className="h-5 w-5" aria-hidden="true" />}
-                                    busy={saving}
-                                    onClick={save}
-                                >
-                                    {text.t('Save picture')}
-                                </Button>
-                            </>
-                        )}
+                        {/* One tree for both shapes: turning the phone must not take the focus off a button. */}
+                        <div className={short ? 'flex items-center gap-2.5' : undefined}>
+                            <div className={cx('flex gap-2.5', short ? 'min-w-0 flex-1' : 'flex-wrap')}>{actions(short)}</div>
+                            {short
+                                ? <IconButton size="lg" label={text.t('Save picture')} icon={<Download className="h-5 w-5" />} busy={saving} onClick={save} />
+                                : (
+                                    <Button
+                                        variant="quiet"
+                                        size="lg"
+                                        className={cx('mt-1', wide && '-ms-4')}
+                                        icon={<Download className="h-5 w-5" aria-hidden="true" />}
+                                        busy={saving}
+                                        onClick={save}
+                                    >
+                                        {text.t('Save picture')}
+                                    </Button>
+                                )}
+                        </div>
                     </div>
                 </div>
             </div>
