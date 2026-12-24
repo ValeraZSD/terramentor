@@ -509,6 +509,7 @@ scenario('whoever counts answers is told when those that waited are over', async
     g.rule = GONE;
     for (const a of [two, three, first]) await c.give(tab, a);
     c.check('without one, nobody is told either', same(await over(), []), await over());
+    c.check('fixture: the other tab has read what waits', await until(async () => (await other.run(inPage.all)).length === 3, 10_000), await other.run(inPage.all));
     await c.back(g, tab);
     c.check('back: told once, with nothing left to send', await none() && await until(async () => same(await over(), [false]), 5_000), await over());
     c.check('…and so is the other tab', await until(async () => same(await over(other), [false]), 5_000), await over(other));
@@ -709,6 +710,28 @@ scenario('an answer given in another tab, which is closed before it could go', a
     c.check('it is sent from there all the same', await until(() => a.held() === 1, 15_000) && await until(async () => (await left.run(inPage.all)).length === 0), [a.held(), await left.run(inPage.all)]);
 });
 
+scenario('the same, with the tab that is left in a long pause between its own tries', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g), left = await c.open(g);
+    const own = feed(), a = feed();
+    c.expect(own, a);
+    const fails = (r) => (r.id === own.id ? { status: 500 } : 'pass');
+    g.rule = fails;
+    await c.give(left, own);
+    const tries = () => g.sendsOf(own.id).length;
+    for (let n = tries(); n < 7; n = tries()) {
+        await left.run(() => { dispatchEvent(new Event('online')); });
+        await until(() => tries() > n);
+    }
+    g.rule = GONE;
+    c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    await tab.close();
+    g.rule = fails;
+    c.check('it is sent from there, and does not wait for that pause to end', await until(() => a.held() === 1, 15_000), [a.held(), await left.run(inPage.all)]);
+    g.rule = UP;
+    await left.run(() => { dispatchEvent(new Event('online')); });
+});
+
 scenario('the page is left in the moment of the answer', async (c) => {
     const g = await c.device();
     const leave = (a) => { void t.giveAnswer(a); location.href = '/blank'; };
@@ -725,9 +748,10 @@ scenario('the page is left in the moment of the answer', async (c) => {
     await sleep(500);
     c.check('its page is gone before the browser has a connection for it', g.sendsOf(now.id).length === 0);
     await other.close();
-    c.check('with a connection the server has it, though the page never comes back', await until(() => now.held() === 1, 10_000));
+    const arrived = await until(() => now.held() === 1, 10_000), sends = g.sendsOf(now.id).length;
     // Its disk has not written the answer by the time it goes.
     const kept = await c.open(g, 'disk=slow-writes');
+    c.check('with a connection the server has it, though the page never comes back', arrived, { sends, held: now.held(), stored: await kept.run(inPage.all) });
     g.rule = GONE;
     const offline = feed();
     c.expect(offline);
