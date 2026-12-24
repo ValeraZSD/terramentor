@@ -353,7 +353,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             {parts.length > 0 && (
                 <ul className="space-y-2">
                     {parts.map((p, i) => (
-                        <li key={p.n} className="flex items-center gap-2" data-cover-part={p.n}>
+                        <li key={p.n} className="flex scroll-mb-14 scroll-mt-3 items-center gap-2" data-cover-part={p.n}>
                             <span aria-hidden="true" className={cx('grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1 text-help font-semibold tabular-nums', p.n === chosenN ? 'bg-accent text-on-accent' : 'bg-fill text-secondary')}>
                                 {num(i + 1)}
                             </span>
