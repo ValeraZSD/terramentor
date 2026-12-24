@@ -749,7 +749,7 @@ const passed = () => json({ passed: true, pass_threshold: 0.8, completed: true }
         [...c.m.host.querySelectorAll('button')].map(b => `${b.textContent.trim() || b.getAttribute('aria-label')}${b.disabled ? '(off)' : ''}`).join(' | '));
     check('...and no way past the topic beside it', !buttons(c.m.host, 'Skip topic').length && !buttons(c.m.host, 'Mark done without the check').length);
     await c.goAway();
-    check('...the computer goes: it says when it is sent', /sent once your computer is on/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
+    check('...the computer goes: it says when it is sent', /sent when the app is open and your computer is on/.test(c.text()) && !NOT_SAVED.test(c.text()), c.text().slice(-300));
     there = true;
     await c.comeBack();
     check('...it comes back: the check is sent and its result shown, nothing pressed', /Mastery check passed/.test(c.text()) && !KEPT.test(c.text()), c.text().slice(0, 300));

@@ -101,6 +101,8 @@ function page({ routes = {} } = {}) {
             return res;
         }
         if (path === '/api/build') return json({ buildId: 'gate', answerTimes: 2 });
+        // The course list is asked for again when the computer answers after being gone.
+        if (path === '/api/projects') return json(w.__gate?.useStore.getState().projects ?? []);
         return json({});
     };
     w.eval(bundle);
