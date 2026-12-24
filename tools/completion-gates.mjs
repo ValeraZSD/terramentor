@@ -22,7 +22,7 @@
  *
  *   node tools/completion-gates.mjs
  */
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -475,6 +475,15 @@ clockSince('2019-01-01');
     const s = completionScene(course);
     eq('a course finished through its cards is walked topic by topic', `${s.topics.length} ${s.cards}`, '2 null');
     eq('nobody timed it, so no topic has a time', s.topics.map(t => t.ms).join(), ',');
+
+    // One topic that holds a whole deck is a deck: 40 days of cards, not one field.
+    const flat = mkProject('one topic, a whole deck');
+    const all = mkNode(flat, 'one');
+    ['01', '02', '02'].forEach(d => mkReview(mkCard(all, true), `2026-07-${d}T10:00:00Z`));
+    const deck = completionScene(flat);
+    eq('one topic closed by its cards is walked card by card', `${deck.topics.length} ${deck.cards?.map(d => d.n)}`, '0 1,2');
+    db.prepare(`UPDATE nodes SET status = 'completed', completed_at = '2026-07-03T10:00:00Z' WHERE id = ?`).run(all);
+    eq('one topic the learner finished is a topic', `${completionScene(flat).topics.length} ${completionScene(flat).cards}`, '1 null');
 }
 {
     // The day is the learner's, not UTC's.
@@ -570,7 +579,27 @@ const text = {
     const work = { ...skippedOne.work, topics: { ...skippedOne.work.topics, completed: 0 }, cards: { ...skippedOne.work.cards, total: 5, met: 0 } };
     const nothingYet = summary.completionStats({ ...skippedOne, work }, text).map(s => s.key);
     eq('a count of zero gets no tile', nothingYet.filter(k => k === 'topics' || k === 'cards').join(), '');
-    check('…and the footnote names the skipped topics itself', !/of them/.test(summary.completionFootnote({ ...skippedOne, work }, text)) && /topics? skipped/.test(summary.completionFootnote({ ...skippedOne, work }, text)), summary.completionFootnote({ ...skippedOne, work }, text));
+    check('…and the footnote still names the skipped topics', /topics were skipped/.test(summary.completionFootnote({ ...skippedOne, work }, text)), summary.completionFootnote({ ...skippedOne, work }, text));
+
+    // A label asked for without its count has no translation in any language
+    // whose words change with the number, and is shown in English.
+    const asked = new Map();
+    const spy = { ...text, t: (key, vars) => { asked.set(key, vars); return key; } };
+    const full = { ...rich, work: { topics: { total: 9, completed: 5, skipped: 2 }, cards: { total: 9, met: 9 } }, mastery: { ...rich.mastery, proven: 3 } };
+    summary.completionStats(full, spy);
+    summary.completionStats({ ...full, work: { ...full.work, topics: { total: 9, completed: 0, skipped: 2 }, cards: { total: 0, met: 0 } }, effort: { ...full.effort, reviews: 0, answers: 0, accuracy: null } }, spy);
+    summary.completionFootnote(full, spy);
+    const missing = [];
+    const dir = join(repoRoot, 'src/locales');
+    for (const file of readdirSync(dir).filter(f => f.endsWith('.json'))) {
+        const words = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+        const forms = new Intl.PluralRules(file.slice(0, -5)).resolvedOptions().pluralCategories;
+        for (const [key, vars] of asked) {
+            const needs = vars?.count === undefined ? [key] : forms.map(f => `${key}_${f}`);
+            for (const need of needs) if (!(need in words)) missing.push(`${file} ${need}`);
+        }
+    }
+    check('every label on the screen is said in every language', asked.size >= 8 && missing.length === 0, `${asked.size} asked; ${missing.slice(0, 6).join(', ')}`);
     eq('…and nothing is said when nothing was skipped', summary.completionFootnote(rich, text), '');
 }
 

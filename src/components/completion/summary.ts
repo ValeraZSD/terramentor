@@ -15,7 +15,6 @@
  * than laid out: the grid has to hold two tiles as well as it holds six.
  */
 import type { ProjectCompletion } from '../../types';
-import { k } from '../../i18n';
 
 export interface SummaryStat {
     /** Stable, for keys and for the gate to name a tile without its label. */
@@ -54,32 +53,22 @@ export function completionStats(data: ProjectCompletion, text: SummaryText): Sum
     const add = (key: string, when: boolean, value: string, label: string) => {
         if (when && out.length < MAX_STATS) out.push({ key, value, label });
     };
-    // "1 days studied" is the kind of thing that makes a keepsake look
-    // machine-made. The tiles write both forms out as two plain keys, which is
-    // right for English and wrong for languages with more than two forms; each
-    // wants a `count` key.
-    // The two forms are wrapped in `k()` so the extraction tools can see them:
-    // they scan for a literal inside `t(...)`/`k(...)`, and a string passed
-    // through a helper is invisible to them — which silently orphaned five keys
-    // the first time this was written.
-    const plural = (n: number, one: string, many: string) => t(n === 1 ? one : many);
-
     // The count is topics PROVEN, not topics in the project: a course finished
     // with eleven topics skipped did not finish 48 of them, and the skipped ones
     // are named in the sentence below rather than folded into a bigger number.
     // A count of zero gets no tile.
-    add('topics', topics.completed > 0, num(topics.completed), plural(topics.completed, k('topic finished'), k('topics finished')));
-    add('cards', cards.met > 0, num(cards.met), plural(cards.met, k('card met'), k('cards met')));
+    add('topics', topics.completed > 0, num(topics.completed), t('topics finished', { count: topics.completed }));
+    add('cards', cards.met > 0, num(cards.met), t('cards met', { count: cards.met }));
     // How much work that was, in the unit a person means by it. Only what the
     // study clock counted; a course older than the clock says so in the
     // footnote rather than here, where there is room for two words.
     if (data.time && data.time.totalMs > 0) add('time', true, text.duration(data.time.totalMs, true), t('studied'));
-    add('reviews', e.reviews > 0, num(e.reviews), plural(e.reviews, k('card review'), k('card reviews')));
-    add('answers', e.answers > 0, num(e.answers), plural(e.answers, k('question answered'), k('questions answered')));
+    add('reviews', e.reviews > 0, num(e.reviews), t('card reviews', { count: e.reviews }));
+    add('answers', e.answers > 0, num(e.answers), t('questions answered', { count: e.answers }));
     add('accuracy', e.accuracy != null, `${Math.round((e.accuracy ?? 0) * 100)}%`, t('answered correctly'));
-    add('studyDays', !!data.span, num(data.span?.studyDays ?? 0), plural(data.span?.studyDays ?? 0, k('day studied'), k('days studied')));
-    add('proven', data.mastery.proven > 0, num(data.mastery.proven), plural(data.mastery.proven, k('topic proven'), k('topics proven')));
-    add('streak', (data.span?.longestStreak ?? 0) > 1, num(data.span?.longestStreak ?? 0), t('days in a row'));
+    add('studyDays', !!data.span, num(data.span?.studyDays ?? 0), t('days studied', { count: data.span?.studyDays ?? 0 }));
+    add('proven', data.mastery.proven > 0, num(data.mastery.proven), t('topics proven', { count: data.mastery.proven }));
+    add('streak', (data.span?.longestStreak ?? 0) > 1, num(data.span?.longestStreak ?? 0), t('days in a row', { count: data.span?.longestStreak ?? 0 }));
     return out;
 }
 
@@ -171,8 +160,8 @@ export function completionCaption(data: ProjectCompletion, text: SummaryText): s
 export function completionFootnote(data: ProjectCompletion, text: SummaryText): string {
     const { t, num, date } = text;
     const parts: string[] = [];
-    const { skipped, completed } = data.work.topics;
-    if (skipped > 0 && completed > 0) parts.push(t('{{skipped}} of them were skipped rather than proven.', { skipped: num(skipped) }));
+    const { skipped } = data.work.topics;
+    if (skipped > 0) parts.push(t('{{skipped}} topics were skipped rather than proven.', { count: skipped, skipped: num(skipped) }));
     // The time tile is the clock's record, and the clock has a first day. A
     // course with work from before it would otherwise present part of its
     // time as all of it — the one number on the screen the learner would know
@@ -180,9 +169,6 @@ export function completionFootnote(data: ProjectCompletion, text: SummaryText): 
     if (data.time?.partial && data.time.since) {
         parts.push(t('Time studied is counted from {{date}}, when the app began keeping it.', { date: date(data.time.since) }));
     }
-    // "Of them" needs the topics tile above it, which a count of zero has not
-    // got. Last, because it is a label and not a sentence with an end.
-    if (skipped > 0 && !completed) parts.push(`${num(skipped)} ${t('topics skipped', { count: skipped })}`);
     return parts.join(' ');
 }
 
