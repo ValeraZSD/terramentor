@@ -961,7 +961,7 @@ Docker and git installs are shown the command to run instead (see below).
   and then, by HTTP Range requests, only
   the files that changed, from the release's zip on `github.com/<owner>/<repo>/releases/download/`
   (GitHub redirects the bytes to its file host). Between two releases that is typically a few
-  megabytes of a ~120 MB zip. A server that refuses ranges gets the whole zip instead, resumed
+  megabytes of a ~160 MB zip. A server that refuses ranges gets the whole zip instead, resumed
   after a cut. The `User-Agent` names the app and its version, as for the check.
 - **Each press asks again first.** "Download" and "Restart to update" each repeat the check
   above once (the same single GET, at most one a minute however often it is pressed), so the
