@@ -57,7 +57,7 @@ void main(){
  float tip=0.;
  if(J[0].w>0.)for(int i=0;i<3;i++){vec2 r=vec2(mix(B.x,J[i].x,.6),B.y),d=J[i].xy-r,u=p-r;float a=clamp(dot(u,d)/max(dot(d,d),1e-5),0.,1.),j,h,v;
   u-=d*a;j=mix(J[i].w,J[i].z,a*a)-length(u)+wo*wb*.5;h=max(.06-abs(km-j),0.)/.06;v=ss(-.03,.03,j-km);
-  km=max(km,j)+h*h*.015;nb=mix(nb,u*inversesqrt(dot(u,u)+1e-5),v);tip=mix(tip,ss(.55,1.,a),v);}
+  km=max(km,j)+h*h*.015*ss(.008,.05,J[i].w);nb=mix(nb,u*inversesqrt(dot(u,u)+1e-5),v);tip=mix(tip,ss(.55,1.,a),v);}
  // the two hang together by a neck
  float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=K.x>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
  vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(nb,qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);

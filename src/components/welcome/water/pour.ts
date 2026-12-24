@@ -23,7 +23,7 @@ function tongues(i: number, b: Vessel, wide: boolean): Frame['J'] {
     const all = wide ? [[0, .72, 1.5, -.03, .1], [.1, .56, 1.8, .2, .16], [.16, .6, 1.7, -.34, .2]] : [[0, .74, 1.45, -.03, .07], [.12, .52, 1.8, .07, .09], [.17, .62, 1.7, -.2, .1]];
     return all.map(([from, takes, bend, aside, thick]) => {
         const s = max(0, i - from) / takes, r = .012 + thick * min(s, 1.4);
-        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.9, .6, ease(0, .5, s)) + .001];
+        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.9, .6, ease(0, .5, s)) * ease(0, .12, s) + .001];
     });
 }
 
@@ -39,7 +39,8 @@ export function pourIn(t: number, b: Vessel, asp: number): Frame {
     const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4;
     f.E[0] *= thin; f.E[1] *= thin; f.E[3] *= thin * mix(.5, 1, ease(.25, .7, i));
     f.B = [b.x, b.y]; f.stand = -1; f.size = mean * 1.55 * min(run, 1.4) * mix(.55, 1, ease(.15, .75, i)) + .03 * ease(0, .1, t);
-    f.J = tongues(i, b, wide);
+    // once the page is covered there is nothing left of them to draw
+    if (i < 1.2) f.J = tongues(i, b, wide);
     f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
     // as dark as it gets by the time a page can change
     f.deep = 1.6 * ease(.25, 1.2, i); f.li = .34 * ease(.55, 1.2, i);

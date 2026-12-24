@@ -87,9 +87,11 @@ console.log('--- 1. the water runs on across the page change ---');
 
         // It falls out of the button in tongues that overtake each other: a shape that is only enlarged has one leader and one speed.
         const falling = Array.from({ length: 33 }, (_, n) => pourIn(.06 + n * .02, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
-        const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2]));
+        const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2])).filter((l) => Math.min(...l) > 0);
         ok(`on a ${name} another tongue takes the lead on the way down`, new Set(lowest.map((l) => l.indexOf(Math.min(...l)))).size > 1);
-        ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => falling.every((f, n) => n < 2 || f.J[k][1] - falling[n - 1].J[k][1] <= falling[n - 1].J[k][1] - falling[n - 2].J[k][1] + 1e-9)));
+        ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
+        const first = pourIn(0, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
+        ok(`on a ${name} there is nothing of them before the press`, first.J.every((j) => j[2] < .002 && j[3] < .002));
         const rises = falling.map((f) => f.sink - f.D[1]);
         ok(`on a ${name} the water runs down inside and leaves the mark to rise`, rises.every((y, n) => !n || y >= rises[n - 1] - 1e-9) && falling[0].D[1] < -.2 && pourIn(1, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).D[1] === 0);
     }
