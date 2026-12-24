@@ -2581,7 +2581,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
                         + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.

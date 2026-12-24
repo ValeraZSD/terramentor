@@ -738,7 +738,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
             const m = /from:\s*(\d{4}-\d\d-\d\d)\s+to:\s*(\d{4}-\d\d-\d\d)/i.exec(inner);
             if (m && !breaks.length) breaks.push({ first: m[1], last: m[2] });
         } else if (k === 'catchup') {
-            const days = Number(/days:\s*(\d{1,3})\b/i.exec(inner)?.[1]);
+            const days = Number(/^\s*days:\s*(\d{1,3})\s*$/im.exec(inner)?.[1]);
             if (days >= 1 && days <= LONGEST_CATCH_UP && !catchUps.length) catchUps.push(days);
         } else if (k === 'wrong') {
             const w = parseWrong(inner);

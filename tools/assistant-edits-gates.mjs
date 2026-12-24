@@ -123,7 +123,7 @@ ok('days off with one date or none propose nothing and show nothing', ['from: 20
 }));
 const paceOf = n => splitWriteBlocks(`\`\`\`catchup\ndays: ${n}\n\`\`\``).catchUps;
 ok('a pace for catching up is a whole number of days up to the longest offered', paceOf(10)[0] === 10 && paceOf(1)[0] === 1 && paceOf(28)[0] === 28
-    && !paceOf(0).length && !paceOf(29).length && !paceOf('soon').length, JSON.stringify([paceOf(10), paceOf(0), paceOf(29)]));
+    && !paceOf(0).length && !paceOf(29).length && !paceOf('soon').length && !paceOf('1.5').length && !paceOf('28.9').length && !paceOf('5,5').length, JSON.stringify([paceOf(10), paceOf(0), paceOf(29)]));
 ok('a half-streamed block is hidden and proposes nothing', splitWriteBlocks('Let me fix that.\n\n```project\nproject: 7\nname: Wav', true).body === 'Let me fix that.'
     && splitWriteBlocks('Let me fix that.\n\n```project\nproject: 7\nname: Wav', true).projects.length === 0);
 const copy = writeBlocksAsText(PROJECT);
