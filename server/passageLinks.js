@@ -117,9 +117,28 @@ function sameCopy(read, at, words, now) {
     return found;
 }
 
+/**
+ * A stretch of a document from its first whole word to its last. A passage is cut
+ * by length, so the words at its ends may be the halves of longer ones.
+ */
+function wholeWords(content, from, to) {
+    const text = content.slice(from, to);
+    const head = /^\S+\s+/.exec(text)?.[0].length ?? 0, tail = text.length - text.replace(/\s+\S+\s*$/, '').length;
+    const cut = [[0, 0], [head, 0], [0, tail], [head, tail]].find(([a, b]) => from + a < to - b && standsAlone(content, from + a, to - b)) ?? [0, 0];
+    return { from: from + cut[0], to: to - cut[1] };
+}
+
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
-    const kept = placeIn(mark, item);
+    const doc = docByIdStmt().get(item.documentId);
+    if (!doc?.uuid) return null;
+    const content = String(doc.content ?? ''), kept = placeIn(mark, item, doc.uuid, content);
+    // Kept to its end, a part is told from a changed one by whole words (`partAt`).
+    const all = kept?.close ? kept.text : kept?.begins?.length === kept?.to - kept?.from ? kept.begins : null;
+    if (all && content.startsWith(all, kept.from)) {
+        const { from, to } = wholeWords(content, kept.from, kept.from + all.length);
+        Object.assign(kept, { from, to, [kept.close ? 'text' : 'begins']: content.slice(from, to) });
+    }
     if (!kept?.close) return kept;
     // The sentence closest to the quote is the part to check, not words that were found.
     // Kept whole, or an edit after its first words would be shown as what the answer was written from.
@@ -128,17 +147,14 @@ function inDocument(mark, item) {
     return { ...place, to: place.from + text.length, ...saidIn(mark), begins: text };
 }
 
-function placeIn(mark, item) {
-    const doc = docByIdStmt().get(item.documentId);
-    if (!doc?.uuid) return null;
-    const content = String(doc.content ?? '');
+function placeIn(mark, item, uuid, content) {
     // Only what the model was given is searched: the same words elsewhere in
     // the document are not what it read, and neither are the document's words
     // now, when it was read again while the answer was written.
     const given = stretchOf(content, item);
     if (!given) return null;
     const { from, to } = given;
-    const out = { ...placeOf(mark), doc: doc.uuid, from, to };
+    const out = { ...placeOf(mark), doc: uuid, from, to };
     const read = String(item.content ?? '') || content.slice(from, to);
     const support = locateSupport(read, mark);
     if (!support) return { ...out, ...saidIn(mark), begins: beginsAs(read, content.slice(from, to)) };

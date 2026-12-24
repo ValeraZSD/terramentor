@@ -195,6 +195,17 @@ const docText = (d) => db.prepare('SELECT content FROM documents WHERE id = ?').
     const again = (then, now, to = then.length) => { const d = addDoc('Laid out', then); setTo(d, now); const p = openPassage({ doc: d.uuid, from: 0, to, begins: then }); return p.status === 'part' ? p.content.slice(p.start, p.beginsTo ?? p.start + then.length) : p.status; };
     check('...a break beside its punctuation, and a word cut at a line\'s end, are layout too', again('这是苹果、「香蕉」和橙子的价格。', '这是苹果、\n「香蕉」和橙子的价格。') === '这是苹果、\n「香蕉」和橙子的价格。'
         && again('It eases inflam-\nmation fast.', 'So. It eases inflammation fast.') === 'It eases inflammation fast.' && again('It eases inflammation fast.', 'It eases inflam-\nmation fast.') === 'It eases inflam-\nmation fast.');
+    // A passage is cut by length, so it may start or end inside a word.
+    const joints = 'Ibuprofen lowers inflammation in joints when taken with food twice daily by adults. Then the patient must rest quietly for seven consecutive days afterwards. The end.';
+    const cutOut = (first, last, quote) => {
+        const d = addDoc('Joints', joints), from = joints.indexOf(first), to = joints.indexOf(last) + last.length;
+        const [c] = citationsFor([{ n: 1, entry: 0, near: 'So.', sentence: 'So.', quote }], [{ title: d.title, documentId: d.id, from, to, content: joints.slice(from, to) }]);
+        const p = openPassage(c);
+        return p.status === 'part' ? p.content.slice(p.start, p.beginsTo ?? p.start + c.to - c.from) : `${p.status} ${JSON.stringify(c)}`;
+    };
+    const cuts = [cutOut('ammation', 'adults.', 'ammation in joints when taken with food twice daily by children'), cutOut('Then', 'after', 'Then the patient must rest quietly for seven consecutive weeks after'),
+        cutOut('ammation', 'food twi', 'ammation in joints if taken with food twi'), cutOut('ammation', 'joints', 'nothing like it')];
+    check('a part cut inside a word is kept from its whole words, and opens', cuts.join('|') === ['in joints when taken with food twice daily by adults.', 'Then the patient must rest quietly for seven consecutive days', 'in joints when taken with food', 'in joints'].join('|'), cuts.join(' | '));
     check('...but not a space that is lost or a hyphen that is a minus', again('Give 10 5 ml doses.', 'Give 105 ml doses.') === 'changed' && again('It is 5 below.', 'It is -5 below.') === 'changed');
     const slow = [['a '.repeat(999) + 'b', 'a '.repeat(250_000)], ['中'.repeat(1999) + '文', '中'.repeat(500_000)]].map(([b, text]) => openPassage({ doc: addDoc('Long', text).uuid, begins: b }).status);
     check('...and words that nearly stand in a long text are not found there', slow.join() === 'changed,changed', slow.join());
