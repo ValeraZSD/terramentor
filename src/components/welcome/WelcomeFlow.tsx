@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { moveAtOnce } from '../../utils/screenSwap';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../../api';
@@ -40,6 +42,7 @@ import { enterThroughWater, prepareEntryWater, putEntryWaterAway } from './entry
 const STEP_KEY = 'terramentor-welcome-step';
 const ABOUT_STEP = 1;
 const MODEL_STEP = 2;
+const ARRIVE_MS = 500;       // the most the way out waits for the router; a render takes a few ms
 const STATUS_WAIT_MS = 3000; // from opening; how long About you may wait to learn whether the server sets the model
 
 function readStep(): number {
@@ -90,15 +93,25 @@ export default function WelcomeFlow() {
         return () => { live = false; clearTimeout(timer); };
     }, []);
 
-    // The page first, then the welcome's end: the other way round Today was
-    // drawn for as long as the save took, then replaced.
+    // The page first, then the welcome's end: the other way round Today is
+    // drawn, and asks for its feed, until the new address arrives. The router
+    // brings that in a render of its own, so it is waited for.
+    const { pathname } = useLocation();
+    const arrived = useRef<() => void>(undefined);
+    useLayoutEffect(() => { arrived.current?.(); }, [pathname]);
     // Once: two ways out can meet (a press and the late status below).
     const finished = useRef(false);
     const finish = async (to: string) => {
         if (finished.current) return;
         finished.current = true;
         try { sessionStorage.removeItem(STEP_KEY); } catch { /* nothing to clear */ }
-        navigate(to);
+        if (pathname === to) navigate(to);
+        else await new Promise<void>((done) => {
+            arrived.current = done;
+            setTimeout(done, ARRIVE_MS);
+            moveAtOnce();
+            navigate(to);
+        });
         await finishWelcome(!!savedAbout.current);
         // The store mirrors the provider and model for the rest of the app.
         void useStore.getState().loadSettings();
