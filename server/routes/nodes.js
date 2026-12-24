@@ -24,6 +24,7 @@ import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
+import { clearCelebrated } from '../completion.js';
 import { markLearnerEdit } from '../courseUpdate.js';
 import { lazyStatement, statementCache } from '../statements.js';
 
@@ -365,6 +366,9 @@ app.post('/api/nodes', (req, res) => {
             if (refusal) throw new GateRefused(refusal);
         }
         if (first_topic !== undefined) insertTopic(project_id, id, first_topic.trim(), 0);
+        // New work in a finished course: its next ending is a new one. Said here as
+        // well as in the list, since this topic can be done before a list is read.
+        if (!note && status !== 'completed' && status !== 'skipped') clearCelebrated(project_id);
         return id;
     });
     let id;
@@ -665,7 +669,11 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         group.map(s => (s.id === node.id ? { id, position: -1 } : s))
             .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
         let removed = [];
-        if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
+        if (add !== undefined) {
+            insertTopic(node.project_id, id, add.trim(), 1);
+            // In here, so a wrap that fails leaves a finished course finished.
+            clearCelebrated(node.project_id);
+        }
         if (moving) {
             placeNode(moving, id, 1);
             // Renumber the group it left; moving leaves a gap there.
