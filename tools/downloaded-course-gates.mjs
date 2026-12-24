@@ -135,6 +135,8 @@ async function device() {
 const GONE = () => 'cut';
 const UP = () => 'pass';
 const isCopy = (r) => r.path.endsWith('/offline');
+/** Half of this course comes, and the rest of it with `rest`. The others come as they are: those that are here are asked about by themselves, one download at a time. */
+const halfOf = (d, rest) => (r) => (isCopy(r) && r.path.includes(`/${d.id}/`) ? { of: 2, piece: (i) => i && rest } : 'pass');
 /** The computer is there, and no newer copy of a course comes from it. */
 const NO_COPY = (r) => (isCopy(r) ? 'cut' : 'pass');
 
@@ -1555,7 +1557,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     // A third, as when room is made for it.
     rest = later();
-    g.rule = HALF;
+    g.rule = halfOf(three, rest);
     await menu(three);
     await p.press('Download', MENU);
     await sees(three, (x) => Number(x.percent) > 20);
@@ -1583,7 +1585,7 @@ scenario('a course is downloaded from its card', async (c) => {
 
     // Away from the card.
     rest = later();
-    g.rule = HALF;
+    g.rule = halfOf(done, rest);
     await go('/projects?show=finished', done);
     await menu(done);
     await p.press('Download', MENU);
@@ -1715,7 +1717,7 @@ scenario('the list of courses without the computer', async (c) => {
     c.check('fixture: on a phone the views have a line, and the two buttons the next', there.line && there.under && there.buttons.length === 2, there);
     const rest = later();
     c.atEnd(() => rest.open());
-    g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    g.rule = halfOf(cut, rest);
     await p.tab.run(onCard.menu, cut.name);
     await p.press('Download', MENU);
     c.check('fixture: another is on its way', await until(async () => Number((await p.tab.run(onCard.read, cut.name)).percent) > 20, 20_000), await p.tab.run(onCard.read, cut.name));
@@ -1924,7 +1926,7 @@ scenario('the downloads are listed in Settings', async (c) => {
     await p.press('Remove', DIALOG);
     await sees((x) => !row(x, z));
     rest = later();
-    g.rule = (r) => (isCopy(r) ? { of: 2, piece: (i) => i && rest } : 'pass');
+    g.rule = halfOf(z, rest);
     await p.tab.go(`${g.url}/projects`);
     await start(z);
     await settings();
