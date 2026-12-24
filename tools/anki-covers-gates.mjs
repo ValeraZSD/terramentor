@@ -24,6 +24,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import * as zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import JSZip from 'jszip';
@@ -49,6 +50,8 @@ const { parseApkg, buildPreview, commitImport, stageImport, releaseStaged } = aw
 const { exportProjectApkg } = await import(`${B}ankiExport.js`);
 const { readCoverEntries, readMasks } = await import(`${B}ankiCovers.js`);
 const { finishCovers } = await import(`${B}ankiCoverImport.js`);
+const { openCollection } = await import(`${B}ankiCollection.js`);
+const { shownSize } = await import(`${B}imageHeader.js`);
 const { readCoverSet, updateCoverSet } = await import(`${B}coverCards.js`);
 const { coverState, coversColumn, parseCovers } = await import(`${B}pictureCovers.js`);
 const { mediaStorage } = await import(`${B}vaultStorage.js`);
@@ -371,6 +374,41 @@ section('other forms of the same notes');
     const side = Buffer.concat([jpg.subarray(0, 2), exif, jpg.subarray(2)]);
     const photo = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=.5:top=.5:angle=1250:width=.2:height=.1}}', { files: { 'tm_circuit.png': side } }));
     same('a photo on its side has its upright size', [photo.cards[0].covers.w, photo.cards[0].covers.h], [300, 600]);
+    const avif = await createCanvas(1000, 500).encode('avif');
+    const newer = await parseApkg(await handmade('{{c1::image-occlusion:rect:left=.5:top=.5:angle=1250:width=.2:height=.1}}', { files: { 'tm_circuit.png': avif } }));
+    ok('an AVIF picture has a size too, so a turned cover has its place', newer.cards.length === 1 && newer.cards[0].covers.w === 1000 && matches(at(newer), { type: 'rect', x: 500, y: 250, w: 200, h: 50, angle_deg: 45 }, 1000, 500), newer.cards[0]?.covers ?? newer.stats.skipReasons);
+    // One of its properties made a quarter turn: the browser swaps the sides.
+    const box = (type, ...bytes) => { const b = Buffer.alloc(8 + bytes.length); b.writeUInt32BE(b.length); b.write(type, 4, 'latin1'); b.set(bytes, 8); return b; };
+    const u32 = (n) => [n >>> 24, n >> 16 & 255, n >> 8 & 255, n & 255];
+    const sized = (w, h) => box('ispe', 0, 0, 0, 0, ...u32(w), ...u32(h));
+    const file = (turn) => Buffer.concat([box('ftyp', ...Buffer.from('avif'), 0, 0, 0, 0), box('meta', 0, 0, 0, 0, ...box('pitm', 0, 0, 0, 0, 0, 2), ...box('iprp', ...box('ipco', ...sized(64, 64), ...sized(1000, 500), ...box('irot', turn)), ...box('ipma', 0, 0, 0, 0, ...u32(2), 0, 1, 1, 0x81, 0, 2, 2, 0x82, 0x83)))]);
+    same('…the main picture’s, not a tile’s, and a turned one stands up', [0, 1, 2, 3].map(t => Object.values(shownSize(file(t)))), [[1000, 500], [500, 1000], [1000, 500], [500, 1000]]);
+    same('…and one cut short has none', shownSize(file(0).subarray(0, 60)), { width: null, height: null });
+
+    // Anki makes no card above 500, so such a shape is one that could not come, not a text label.
+    const above = await parseApkg(await handmade(`{{c1::image-occlusion:rect:${R}}}<br>{{c501::image-occlusion:rect:left=.5:top=.5:width=.1:height=.1}}`));
+    ok('a cover numbered above Anki’s highest is not called a label', above.cards.length === 1 && !above.warnings.some(w => /label/.test(w)), above.warnings);
+    same('…but one that could not be read', [readCoverEntries(`{{c501::image-occlusion:rect:${R}}}`), readCoverEntries(`{{c0::image-occlusion:rect:${R}}}`)].map(x => [x.unread, x.labels]), [[1, 0], [0, 1]]);
+}
+
+section('fields in another order');
+{
+    // Anki's Fields dialog moves a field, and the field keeps its tag. In the
+    // modern file the tag stands behind an id of 64 random bits.
+    const zip = await JSZip.loadAsync(pkg('native'));
+    const file = join(scratch, 'reordered.db');
+    writeFileSync(file, zlib.zstdDecompressSync(await zip.file('collection.anki21b').async('nodebuffer')));
+    openCollection(file).close();            // makes its own sort order one this can write with
+    const c = new Database(file);
+    const type = c.prepare("SELECT id FROM notetypes WHERE name = 'Image Occlusion'").pluck().get();
+    const move = c.prepare('UPDATE fields SET ord = ? WHERE ntid = ? AND ord = ?');
+    for (const [to, from] of [[90, 3], [3, 4], [4, 90]]) move.run(to, type, from);
+    setFields(c, f => { [f[3], f[4]] = [f[4], f[3]]; return f; }, `WHERE mid = ${type}`);
+    c.close();
+    zip.file('collection.anki21b', zlib.zstdCompressSync(readFileSync(file)));
+    const moved = await parseApkg(await zip.generateAsync({ type: 'nodebuffer' }));
+    const said = (p) => p.cards.map(x => [x.media.front[0].name, x.covers.ask, x.front, x.extra]);
+    same('the note stays the note, and the private comment stays out', said(moved), said(native));
 }
 
 // ---------------------------------------------------------------------------
@@ -406,6 +444,18 @@ section('mask files are data, and may be hostile');
         // Read in one pass this is under a second anywhere; tried from every letter it takes many minutes.
         ok(`${label}: over in one pass`, Date.now() - t0 < 30_000, `${Date.now() - t0} ms`);
     }
+    // One long outline drawing asked by 500 numbers is a small file and 500 copies.
+    const loop = (k) => Array.from({ length: 100 }, (_, i) => `${(0.5 + 0.3 * Math.cos(i / 100 * 6.283) + k / 100000).toFixed(4)},${(0.5 + 0.3 * Math.sin(i / 100 * 6.283)).toFixed(4)}`).join(' ');
+    const everyNumber = Array.from({ length: 500 }, (_, i) => i + 1).join();
+    const longDrawing = Array.from({ length: 200 }, (_, k) => `{{c${k ? 1 : everyNumber}::image-occlusion:polygon:left=.2:top=.2:points=${loop(k)}}}`).join('<br>');
+    const swollen = await parseApkg(await handmade(longDrawing, { edit: (c) => {
+        const card = c.prepare('SELECT * FROM cards LIMIT 1').get(), cols = Object.keys(card);
+        const add = c.prepare(`INSERT INTO cards (${cols}) VALUES (${cols.map(() => '?')})`);
+        for (let i = 10; i < 500; i++) add.run(cols.map(k => (k === 'id' ? card.id + i : k === 'ord' ? i : card[k])));
+    } }));
+    const held = swollen.cards.reduce((n, x) => n + JSON.stringify(x.covers).length, 0);
+    ok('a small file cannot unfold into hundreds of megabytes of drawings', held < 70 * 1024 * 1024 && swollen.stats.skipped > 400 && reasons(swollen).some(r => /covers/.test(r)), [held, swollen.cards.length, swollen.stats.skipReasons]);
+
     const plain = await parseApkg(await variant('enhanced', { files: { [`${ID}-O.svg`]: svg(`<image id="${ID}-2" href="http://127.0.0.1:1/a.png" width="9" height="9"/><script>x</script><use href="http://127.0.0.1:1/#a"/><rect id="${ID}-1" x="100" y="100" width="90" height="70"/>`), ...Object.fromEntries([2, 3, 4, 5].map(n => [`${ID}-${n}-Q.svg`, null])) } }));
     ok('links, scripts and pictures in it are no masks', plain.cards.filter(c => c.media.front[0].name === 'tm_water_cycle.png').length === 1, plain.stats.skipReasons);
     ok('and none of its text is on a card', !JSON.stringify(plain.cards).includes('127.0.0.1'));
@@ -576,11 +626,35 @@ const openExport = async (buffer) => {
         const full = await numbered();
         if (process.env.KEEP_LATER) writeFileSync(process.env.KEEP_LATER, full.file);
         same('it leaves under one Anki has, two never under the same', full.ords, [0, 1, 3, 400, 401, 402]);
-        same('…with its own name and place on it', later.map(s => { const x = full.cards.find(k => k.back === s.name); return [x?.covers.ask, x?.covers.shapes.find(t => t.n === x.covers.ask)?.at]; }), later.map((s, i) => [401 + i, s.at]));
+        same('…with its own name and place on it', later.map(s => { const x = full.cards.find(k => k.back === s.name); return [x?.covers.ask, x?.covers.shapes.find(t => t.n === x.covers.ask)?.at]; }), later.map((s, i) => [[402, 401, 403][i], s.at]));
         db.prepare('DELETE FROM flashcards WHERE id = ?').run(given[2].id);
         const less = await numbered();
         ok('…and under the same one on the next export', ['Septum', 'Apex'].every(name => less.words[name] === full.words[name]) && !('Vena cava' in less.words), [full.words, less.words]);
+        // The two that are left ask for one place no more: then nothing that goes moves another.
+        const row = db.prepare('SELECT covers FROM flashcards WHERE id = ?').pluck();
+        for (const id of [...grown.cards.map(x => x.id)].filter(id => id !== given[2].id)) {
+            const v = parseCovers(row.get(id)), as = (n) => (n === 1_000_700 ? 1_000_705 : n);
+            db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...v, ask: as(v.ask), shapes: v.shapes.map(s => ({ ...s, n: as(s.n) })) }), id);
+        }
+        const apart = await numbered();
+        db.prepare('DELETE FROM flashcards WHERE id = ?').run(given[1].id);
+        const left = await numbered();
+        same('…also when an older part is deleted', [apart.words.Septum, apart.words.Apex, left.words.Septum, left.words.Apex], [406, 401, 406, undefined]);
         db.prepare(`DELETE FROM flashcards WHERE id IN (${given.map(x => x.id).join()})`).run();
+    }
+
+    // One card with a heading of its own is still a card of this picture: as a note
+    // of its own, neither note would cover the parts the other one asks.
+    {
+        const heading = db.prepare('UPDATE flashcards SET front = ? WHERE id = ?');
+        const was = db.prepare('SELECT front FROM flashcards WHERE id = ?').pluck().get(made.cards[0].id);
+        heading.run('The valves', made.cards[0].id);
+        const { buffer: file, stats: counts } = await out(project);
+        same('a card with another heading stays on the picture’s note', [counts.notes, counts.cards], [1, 3]);
+        const cards = (await parseApkg(file)).cards;
+        ok('…every card with every cover', cards.every(x => x.covers.shapes.length === 3), cards.map(x => x.covers.shapes.length));
+        same('…the common heading on the note, the other beside its own card', cards.map(x => [x.front, x.extra]), [['The {{c8::heart}}', 'The valves\nTwo\nlines'], ['The {{c8::heart}}', 'Only this one'], ['The {{c8::heart}}', 'Two\nlines']]);
+        heading.run(was, made.cards[0].id);
     }
 
     // A picture found on the web leaves with its credit, and comes back with it.
@@ -647,6 +721,17 @@ section('the refresh tool');
     ok('the heading too', after.every(r => r.front === 'New header'));
     same('the reviews, the date and the learner’s name for the part stay', [after[1].review_count, after[1].last_interval, after[1].next_review, after[1].back], [7, 12, '2027-01-01T00:00:00.000Z', 'My name']);
     same('its name is on the drawing too', parseCovers(after[1].covers).shapes.find(s => s.n === 2).name, 'My name');
+
+    // A part added here since is in no deck; it stays, unless the deck has one in its place by now.
+    const page = readCoverSet(after[0].id);
+    updateCoverSet(after[0].id, { ...page, shapes: [...page.shapes, { n: page.highest + 1, kind: 'box', at: [0.8, 0.8, 0.9, 0.9], name: 'Added' }, { n: page.highest + 2, kind: 'box', at: [0.1, 0.8, 0.2, 0.9], name: 'Twin' }] });
+    writeFileSync(deck, await variant('handmade', { edit: c => setFields(c, f => { f[0] = `${f[0].replace('left=.69', 'left=.61')}<br>{{c1::image-occlusion:rect:left=.1:top=.8:width=.1:height=.1}}`; f[2] = 'New header'; return f; }) }));
+    const added = run('--write');
+    const grown = cardsOf(projectId).slice(0, 3).map(r => parseCovers(r.covers).shapes);
+    ok('a part added here stays on the refreshed drawing', grown.every(s => s.find(x => x.n === 2).at[0] === 0.61 && s.some(x => x.name === 'Added')), added.stdout + added.stderr);
+    ok('…once where the deck has the same one now', grown.every(s => s.filter(x => x.at[0] === 0.1 && x.at[1] === 0.8).length === 1), grown[0]);
+    db.prepare(`DELETE FROM flashcards WHERE id IN (${cardsOf(projectId).slice(3).map(r => r.id).join()})`).run();
+    after.splice(0, 3, ...cardsOf(projectId));
 
     // The deck's picture was replaced by one of other proportions: its covers would stand elsewhere on ours.
     writeFileSync(deck, await variant('handmade', { edit: c => setFields(c, f => { f[2] = 'Third header'; return f; }), files: { 'tm_circuit.png': picturePng(500, 500) } }));

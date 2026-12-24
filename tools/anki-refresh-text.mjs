@@ -51,7 +51,7 @@ if (!projectId || !deckPath) {
 
 const { default: db } = await import('../server/database.js');
 const { parseApkg } = await import('../server/ankiImport.js');
-const { coversColumn, parseCovers } = await import('../server/pictureCovers.js');
+const { ANKI_MAX_NUMBER, coversColumn, parseCovers, samePlace } = await import('../server/pictureCovers.js');
 
 /** The words, with our two card conventions removed — see src/utils/cardText.ts. */
 const bare = (s) => String(s ?? '')
@@ -165,14 +165,14 @@ const coverKey = (set, covers) => (set && covers ? `${set}:${covers.ask}` : '');
 const freshCovers = new Map(), storedCovers = new Map();
 for (const card of parsed.cards) index(freshCovers, coverKey(card.cover_set, card.covers), card);
 for (const row of existing) index(storedCovers, coverKey(row.cover_set, parseCovers(row.covers)), row);
-/** The deck's drawing with the names the learner gave its parts here. */
+/** The deck's drawing with what the learner did here: the names of its parts, and the parts added since, which no deck has. */
 const named = (shapes, old) => {
     const names = new Map(old.filter(s => s.name).map(s => [s.n, s.name]));
-    return shapes.map((s) => {
+    return [...shapes.map((s) => {
         const name = names.get(s.n);
         names.delete(s.n);
         return name ? { ...s, name } : s;
-    });
+    }), ...old.filter(s => s.n > ANKI_MAX_NUMBER && !shapes.some(x => samePlace(x, s)))];
 };
 let otherPicture = 0;
 for (const [key, row] of storedCovers) {
