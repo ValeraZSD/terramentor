@@ -53,10 +53,11 @@ for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'N
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // The device: a finger and no mouse (no query matches), or `desktop`, a mouse and keys.
 // `narrow`: a window under 640px, whatever the pointer.
-let desktop = false, narrow = false;
+// `sideways`: a phone on its side.
+let desktop = false, narrow = false, sideways = false;
 const onMedia = new Set();
 window.matchMedia = window.matchMedia || (q => ({ 
-    get matches() { return (desktop && /pointer: fine/.test(q)) || (narrow && q === 'not all and (min-width: 640px)'); },
+    get matches() { return (desktop && /pointer: fine/.test(q)) || (narrow && q === 'not all and (min-width: 640px)') || (sideways && q === '(max-height: 30rem)'); },
     media: q, addEventListener(_, f) { onMedia.add(f); }, removeEventListener(_, f) { onMedia.delete(f); }, addListener() { }, removeListener() { },
 }));
 globalThis.ResizeObserver = window.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
@@ -1139,6 +1140,44 @@ console.log('\n--- GlobalFlashcardReview: a phone has one way out, Undo and a Mo
     await flush();
     check('a card answered, then deleted: the session is complete, not "No cards due"', text(doc.body).includes('Session complete') && !text(doc.body).includes('No cards due'), text(doc.body).slice(0, 160));
     m.unmount();
+}
+for (const kind of ['view', 'global']) {
+    await reset();
+    respond = saved;
+    desktop = true;
+    const m = globalThis.__mount(kind, mkCards().slice(0, 2));
+    await flush();
+    const doc = window.document;
+    const edit = async () => {
+        const opener = button(doc.body, 'Edit');
+        opener.focus();
+        await click(opener);
+        await click(button(doc.querySelector('[role="dialog"][aria-modal="true"]:last-of-type') ?? doc.body, 'Cancel'));
+        await flush();
+    };
+    /** Space where the focus is, as a keyboard sends it. */
+    const space = async () => { await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); }); await flush(); };
+    await edit();
+    check(`${kind}: with a keyboard, closing the editor goes on from Reveal answer`, doc.activeElement === button(doc.body, 'Reveal answer'), doc.activeElement?.outerHTML.slice(0, 90));
+    await click(doc.activeElement);
+    await edit();
+    check(`${kind}: …and from the ratings once the answer shows`, doc.activeElement?.getAttribute('role') === 'group', doc.activeElement?.outerHTML.slice(0, 90));
+    await space();
+    check(`${kind}: …where Space turns the card and opens no editor`, !!button(doc.body, 'Reveal answer') && !button(doc.body, 'Cancel'));
+    m.unmount();
+    desktop = false;
+}
+{
+    await reset();
+    for (sideways of [false, true]) {
+        const m = globalThis.__mount('view', mkCards());
+        await flush();
+        const doc = window.document, edits = $$(doc.body, 'button').filter(b => text(b).trim() === 'Edit this card');
+        const above = edits.length === 1 && !!(edits[0].compareDocumentPosition(doc.querySelector('[data-card-plate]')) & window.Node.DOCUMENT_POSITION_FOLLOWING);
+        check(sideways ? 'on its side a phone keeps Edit in the row over the card, whose height it took' : 'Edit stands once, under the card', edits.length === 1 && above === sideways, `${edits.length} ${above}`);
+        m.unmount();
+    }
+    sideways = false;
 }
 
 // Last: from here on what waits is sent, once the server says which version it is.

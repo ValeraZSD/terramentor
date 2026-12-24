@@ -412,6 +412,15 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    // Closed, the editor gives focus back to Edit, where Space would open it again: the session goes on
+    // from its own control. More, on a phone, keeps it.
+    const wasEditing = useRef(false);
+    useEffect(() => {
+        if (wasEditing.current && !editing && !compact) (queue.flipped ? ratingsRef : revealRef).current?.focus();
+        wasEditing.current = editing;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- only as the editor closes
+    }, [editing]);
+
     // A deleted card is treated as reviewed rather than spliced out of `cards`:
     // the queue tracks its position by INDEX, so removing an element mid-session
     // would silently renumber every card it has already seen.
@@ -1106,7 +1115,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             wait to be sent it says so, before the flip too:
                             the footer keeps its height as the card turns. */}
                         {waits ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
-                            <p className="text-center text-xs sm:text-sm text-muted" aria-hidden={!queue.flipped}>
+                            <p className="text-center text-xs sm:text-sm text-muted [@media(max-height:30rem)]:hidden" aria-hidden={!queue.flipped}>
                                 {queue.flipped ? t("How well did you know this?") : ' '}
                             </p>
                         )}

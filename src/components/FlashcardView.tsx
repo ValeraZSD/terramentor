@@ -24,6 +24,7 @@ import { RatingButton } from './flashcards/RatingButton';
 import SessionAnswers from './flashcards/SessionAnswers';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { KeptNote } from './ConnectionLine';
 
 interface Props {
@@ -235,6 +236,16 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    // Closed, the editor gives focus back to Edit, where Space would open it again: the run goes on from its own control.
+    const wasEditing = useRef(false);
+    useEffect(() => {
+        if (wasEditing.current && !editing) (queue.flipped ? ratingsRef : revealRef).current?.focus();
+        wasEditing.current = editing;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- only as the editor closes
+    }, [editing]);
+
+    /** A phone on its side: the card takes the height, and the controls stand in one row above it and one below. */
+    const low = useMediaQuery('(max-height: 30rem)');
     const runRef = useRef<HTMLDivElement>(null);
     useFlashcardKeys({
         within: runRef,
@@ -307,6 +318,15 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
 
     if (!currentCard) return null;
 
+    // Fix it where you met it: editing and deleting are the same door, because
+    // a card you want gone and a card you want corrected are noticed at the
+    // same moment and by the same glance.
+    const edit = (
+        <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className={low ? '' : 'self-center'}>
+            {t("Edit this card")}
+        </Button>
+    );
+
     return (
         <div ref={runRef} className="p-4 space-y-4 h-full flex flex-col [@media(max-height:44rem)]:space-y-2 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:space-y-1 [@media(max-height:30rem)]:py-1">
             <div className="flex items-center justify-between">
@@ -314,6 +334,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     {t("Exit")}
                 </Button>
                 <div className="flex items-center gap-3">
+                    {low && edit}
                     {queue.canGoBack && (
                         <Button
                             size="sm"
@@ -398,13 +419,14 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                 plate above is content) and covers the row the ratings will
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
-            <div className="mx-auto w-full max-w-2xl space-y-3">
+            <div className="mx-auto w-full max-w-2xl space-y-3 [@media(max-height:30rem)]:space-y-1">
                     {/* Before the flip the line only holds its height. While
                         ratings of this run wait to be sent it says so, on both
                         sides of the card; what one not due yet needs said
-                        comes first. */}
+                        comes first. A phone on its side has no height for
+                        it: the ratings' own words say the same. */}
                     {waits && !notDueYet ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
-                        <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400 [@media(max-height:30rem)]:hidden" aria-hidden={!queue.flipped}>
                             {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")
                                 : t("How well did you know this?")}
@@ -446,12 +468,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     </div>
             </div>
 
-            {/* Fix it where you met it — editing and deleting are the same
-                door, because a card you want gone and a card you want corrected
-                are noticed at the same moment and by the same glance. */}
-            <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
-                {t("Edit this card")}
-            </Button>
+            {!low && edit}
 
             {editing && currentCard && (
                 <FlashcardEditor
