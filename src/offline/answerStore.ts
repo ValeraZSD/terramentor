@@ -298,6 +298,13 @@ export function onFoundMore(fn: () => void): () => void {
     return () => { readers.delete(fn); };
 }
 
+const newcomers = new Set<() => void>();
+/** Told when this page has read an answer it did not hold: another tab was given it. */
+export function onGivenElsewhere(fn: () => void): () => void {
+    newcomers.add(fn);
+    return () => { newcomers.delete(fn); };
+}
+
 /** Read what every tab has written. Answers held by a disk that would not be read now stay as they were. */
 export async function readAnswers(): Promise<void> {
     mendCleared();
@@ -316,9 +323,11 @@ export async function readAnswers(): Promise<void> {
     for (const id of [...loose, ...inOldList]) { const a = held.get(id); if (a) found.set(id, a); }
     for (const id of forgotten) found.delete(id);
     const refused = [...found.values()].filter(a => a.refused !== undefined && held.has(a.id) && held.get(a.id)!.refused === undefined);
+    const news = [...found.values()].some(a => a.refused === undefined && !held.has(a.id));
     held.clear();
     for (const [id, a] of found) held.set(id, a);
     publish();
+    if (news) for (const l of newcomers) l();
     for (const a of refused) for (const l of refusals) l(a);
     // Left in localStorage by a page that was closed, or by a disk that failed,
     // which may not have had the room there either.
