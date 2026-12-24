@@ -114,6 +114,8 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
             .then((s: OnboardingStatus) => {
                 if (n !== asked.current) return;
                 if (finishedOnArrival.current == null) {
+                    // It comes late, and the reader has gone on meanwhile.
+                    if (hidden && !atTop()) return;
                     finishedOnArrival.current = STEPS.every(st => s.steps[st.key]);
                     setHidden(false);
                 }
@@ -140,7 +142,7 @@ export default function OnboardingCard({ targets, onShow, atTop }: {
     // Opened without the computer, it had nothing to draw: it comes when that
     // is back, and what was done meanwhile ticks once those answers are there.
     const lost = hidden && finishedOnArrival.current == null;
-    useReloadWithAnswers(lost, false, () => { if (showing || (lost && atTop())) return load(); });
+    useReloadWithAnswers(lost, false, () => { if (showing || (lost && atTop())) return load(); }, !hidden && !status);
 
     // A tick that takes away the focused button (the plan saved after its
     // dialog handed focus back to "Choose a date"): focus would fall to the

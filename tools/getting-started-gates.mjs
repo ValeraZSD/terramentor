@@ -582,6 +582,26 @@ if (OnboardingCard) {
     await sent();
     ok('the computer is back with the reader further down the page: it does not push away what they read', !b.has());
     await b.done();
+    // Its first request is still out as the computer comes back, and comes to nothing.
+    let first = null;
+    const answers = () => Promise.resolve(status({ project: true }));
+    await lost();
+    const g1 = await mountCard(targetsAll, { project: true }, { getOnboarding: () => (first ? answers() : new Promise((_, no) => { first = no; })) });
+    await back();
+    await act(async () => { first(new Error('Failed to fetch')); });
+    await settle();
+    ok('the computer is back while the first request is still out, and that fails: the card is here all the same', /1 of 5 done/.test(g1.host.textContent), g1.host.textContent.slice(0, 80));
+    await g1.done();
+    // Asked for with the reader at the top, answered with the reader further down.
+    let reply = null, tries = 0;
+    await lost();
+    const g2 = await mountCard(targetsAll, { project: true }, { getOnboarding: () => (tries++ ? new Promise((yes) => { reply = yes; }) : Promise.reject(new Error('Failed to fetch'))) });
+    await back();
+    g2.reads(true);
+    await act(async () => { reply(status({ project: true })); });
+    await settle();
+    ok('the computer takes its time, and the reader has gone on: it does not push away what they read', !!reply && !/Getting started/.test(g2.host.textContent));
+    await g2.done();
     const d = await away({ project: true }, true);
     await d.comes();
     ok('dismissed before: it does not come back with the computer', !d.has());
