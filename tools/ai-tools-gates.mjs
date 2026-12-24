@@ -1787,7 +1787,7 @@ section('a stored turn keeps each row at its place in the STORED text');
         rows[0].at.content === moved && rows[0].at.reasoning === 200, JSON.stringify(rows[0]));
     check('a row with no position is stored as it came', !('at' in rows[1]));
     check('the turn stores and returns the moved rows, beside the stored text',
-        /actions: toolCalls\.length \? storedActions\(calls, \{ raw: placedText\.text, stored: content/.test(serverSrc)
+        /actions: toolCalls\.length \? storedActions\(calls, \{ raw, stored: content/.test(serverSrc)
         && /\(\{ content: finalContent, actions: finalActions, citations: finalCitations \} = stored\(photos\)\)/.test(serverSrc)
         && /const terminal = \(\) => \(\{ content: finalContent \|\| null, actions: finalActions, answeredBy, settingsBefore: before, photos: finalPhotos, citations: finalCitations \}\);/.test(serverSrc)
         && /return \{ assistantMessageId, \.\.\.terminal\(\) \}/.test(serverSrc));

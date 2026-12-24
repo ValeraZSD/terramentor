@@ -101,11 +101,17 @@ export function splitSourcesTail(text: string): { body: string; sources: SourceE
 export function stripCitationMarkers(text: string): string {
     if (typeof text !== 'string' || !text.includes('[[')) return text;
     // `[[1 "a"]]` in code is data, as the server reads it (`isCodeNotMarker`).
-    const code = [...text.matchAll(CODE)].map(m => [m.index, m.index + m[0].length]);
-    return text.replace(MARKER, (m, at: number) => {
+    const codeIn = (s: string) => [...s.matchAll(CODE)].map(m => [m.index, m.index + m[0].length]);
+    const code = codeIn(text);
+    const whole = text.replace(MARKER, (m, at: number) => {
         const from = at + m.search(/\S/), named = /^\s*\[\[\s*src/i.test(m);
         // `[[1] "at mo` is one still arriving: PARTIAL takes it whole.
         if (!named && !/["“„«「]/.test(m)) return m;
         return !named && code.some(([a, b]) => from >= a && from < b) ? m : '';
-    }).replace(PARTIAL, '');
+    });
+    const rest = PARTIAL.exec(whole);
+    if (!rest) return whole;
+    const from = rest.index + rest[0].search(/\S/);
+    const data = !/^\s*\[\[\s*s/i.test(rest[0]) && codeIn(whole).some(([a, b]) => from >= a && from < b);
+    return data ? whole : whole.slice(0, rest.index);
 }

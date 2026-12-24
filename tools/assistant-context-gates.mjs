@@ -169,6 +169,13 @@ ok('the whole block stays short with a full list (under 2.2k characters)', ctx.c
 // ---------------------------------------------------------------------------
 // The source: every chat path uses it, per turn
 // ---------------------------------------------------------------------------
+{
+    const { storedActions } = await import(pathToFileURL(join(repo, 'server', 'aiTools.js')).href);
+    const said = '[sent 2026-12-01]\nIt is so. Next.', at = { content: said.indexOf(' Next'), reasoning: 0 };
+    const { text, calls } = ctx.withoutSendStamp(said, [{ tool: 'search_web', at }, { tool: 'search_web' }]);
+    const rows = storedActions(calls, { raw: text, stored: text });
+    ok('a lookup keeps its place when the answer opened with a stamp', text.slice(0, rows[0].at.content) === 'It is so.' && !rows[1].at, JSON.stringify(rows));
+}
 console.log('wiring');
 // The turn (server/chatTurn.js) and the route file that starts one (the
 // assistant is the app's one chat; the per-topic tutor was merged into it).
@@ -182,7 +189,7 @@ ok('the turn builds the block INSIDE the turn (per message), after the prompt is
 ok('…in one place', (turn.match(/chatNowBlock\(/g) || []).length === 1);
 ok('the turn stamps its conversation\'s history', (turn.match(/stampHistory\(/g) || []).length === 1);
 ok('the turn leaves its own task out of the list', /collectRunningWork\(t => t\.kind === 'today_chat'\)/.test(turn));
-ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /photoTurn\.place\(fullResponse\b/.test(turn) && /resolved = resolveCitations\(stripSendStamp\(placedText\.text\)/.test(turn));
+ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /photoTurn\.place\(fullResponse\b/.test(turn) && /withoutSendStamp\(placedText\.text, moved\);\s+const resolved = resolveCitations\(raw,/.test(turn));
 ok('the block comes after the system prompt, never before (prompt-cache prefix stays stable)', /\$\{system\}\\n\\n\$\{chatNowBlock/.test(turn));
 ok('no chat-history SELECT reads content without the time it was sent', !/SELECT role, content FROM chat_messages/.test(turn));
 ok('the route passes the page\'s zone on', (index.match(/timeZone: req\.body\.timeZone/g) || []).length === 1);

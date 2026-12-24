@@ -101,6 +101,22 @@ check('...nor is a sign the quote kept, or the line under a heading',
         .every(t => at(t, { quote: t.replace('two days', 'two whole days') }) === t)
     && at('Dosage\n======\nAdults take two tablets daily with water.', { quote: 'Dosage Adults take two tablet daily with water' }) !== null);
 check('...in a script written without spaces too', locateSupport('甲药片剂+乙药片剂每日一次服用。', { quote: '甲药片剂乙药片剂每日一次服用' }) === null);
+check('a minus or a times sign between the words is part of them',
+    [['The total is alpha \u2212 beta units.', 'The total is alpha beta units'], ['The area is alpha \u00D7 beta units.', 'The area is alpha beta units']].every(([t, q]) => locateSupport(t, { quote: q }) === null)
+    && ['The total is alpha \u2212 beta units', 'The total is alpha - beta units'].every(q => at('The total is alpha \u2212 beta units.', { quote: q }) !== null)
+    && at('Take 3 \u00D7 4 tablets every single day.', { quote: 'Take 3 x 4 tablets every single day' }) !== null
+    && at('Keep it for 5\u201310 minutes in well-\nknown water - always.', { quote: 'Keep it for 5-10 minutes in well-known water, always' }) !== null);
+check('...and a dash beside one is still a dash',
+    ['At \u22125 \u00B0C the pipe froze - we waited', 'net force is F \u2212 mg - as derived'].every(q => findQuote(`So: ${q} above.`, q, null, { whole: true }) !== null));
+check('"2x" is how "2\u00D7" is typed, and a letter x is none',
+    at('Take the tablet 2\u00D7 daily with water.', { quote: 'Take the tablet 2x daily with water' }) !== null
+    && at('The amplifier has a 10X gain overall.', { quote: 'The amplifier has a 10x gain overall' }) !== null
+    && locateSupport('Take the tablet 2\u00D7 daily with water.', { quote: 'Take the tablet 2 daily with water' }) === null
+    && at('We compute 5 \\* 3 for the area here.', { quote: 'We compute 5 * 3 for the area' }) !== null
+    && at('Set the flag to 0x1F before reading.', { quote: 'Set the flag to 0x1F before reading' }) !== null);
+check('the same numbers given to other subjects are another claim',
+    locateSupport('Group A scored 30 and group B scored 12.', { quote: 'Group A scored 12 and group B scored 30' }) === null
+    && at('Group A scored 12 of 40 and group B scored 30.', { quote: 'Group A scored 12 and the group B scored 30' }) !== null);
 {
     const long = `${'x'.repeat(2100)} alpha beta\n\nGamma\n\nDelta\n\nEpsilon\n\nZeta`, r = locateSupport(long, { quote: 'alpha beta Gamma Delta' });
     check('the words around a quote never make it longer than what may be opened', r && r.end - r.start <= SUPPORT_MAX && long.slice(r.start, r.end).startsWith('alpha beta'), JSON.stringify(r));
@@ -152,6 +168,18 @@ check('a passage with no known place in its document keeps none', unplaced.citat
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Do not use this medicine with food.', leaf.id);
     const [c0] = cite('So use it. [[src:1 "use this medicine with food"]]', [item]).citations;
     check('a document read again while the answer was written: the words the model read are kept', c0?.text === say, JSON.stringify(c0));
+    const pre = 'Alpha beta gamma.', wide = addDoc('Laid out again', pre), was = itemOf(wide);
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run(`Alpha${' '.repeat(2100)}beta gamma.`, wide.id);
+    const [c2] = cite('So. [[src:1 "Alpha beta gamma"]]', [{ ...was, to: 3000 }]).citations;
+    check('...and they never grow past what may be opened', c2?.text === pre, JSON.stringify(c2)?.slice(0, 200));
+    const other = addDoc('Replaced', 'The first text about the river and its banks.'), then = itemOf(other);
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text about mountains, and nothing else.', other.id);
+    const [c3] = cite('So. [[src:1 "words that are nowhere here"]]', [then]).citations;
+    check('words not found in a text replaced meanwhile: its new text is not said to be what was read',
+        c3.begins.startsWith('The first text') && openPassage(c3).status === 'changed', JSON.stringify(c3));
+    const text = 'A dike  is an embankment that keeps   water from flooding low ground nearby, and more.', same = addDoc('Not changed', text), as = itemOf(same);
+    const opens = ['[Page 1]\n' + text, text.replace(/ +/g, ' ')].map(content => openPassage(cite('So. [[src:1 "words that are nowhere here"]]', [{ ...as, content }]).citations[0]).status);
+    check('...while a document that did not change is not said to, under its page number or spaced in another way', opens.join() === 'part,part', opens.join());
     const whole = 'Please use this medicine with food.', cut = addDoc('Read again, cut', whole);
     const part = { ...itemOf(cut), from: 7, content: whole.slice(7) };
     db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Do not use this medicine with food.', cut.id);
@@ -166,6 +194,8 @@ check('a passage with no known place in its document keeps none', unplaced.citat
     check('...a copy inside a card is not counted', card[0].near === 'The dose is 5 mg a day.' && !card[0].nth, JSON.stringify(card));
     const sides = cite('```compare\nWrong: Take it with food. [[src:1]]\nRight: Take it alone.\n```\n\nTake it with food.', items).citations;
     check('...and a mark inside one says so', sides[0].nth === -1, JSON.stringify(sides));
+    const cards = cite(['```compare', 'Wrong: Swallow.', 'Right: Take it with food. [[src:1]]', '```', '', '```compare', 'Wrong: Wait.', 'Right: Take it with food. [[src:2]]', '```'].join('\n'), items).citations;
+    check('...and which copy inside one it follows', cards.map(x => x.nth).join() === '-1,-2', JSON.stringify(cards));
     const drawn = cite('Look closely. [[photo:1|A knee]] The bone is long and thin. [[src:1]] [[photo:2]] [[src:2]]', items).citations;
     check('a photo marker is no part of the words before a mark', drawn.length === 2 && drawn.every(x => x.near === 'The bone is long and thin.' && !/photo/.test(x.said)), JSON.stringify(drawn));
 }
@@ -228,11 +258,11 @@ setText(pdf, PDF);
     check('words that stand twice and moved open at their own copy', r.status === 'found' && r.start === r.content.lastIndexOf(rule), JSON.stringify(r));
     const p = await open({ doc: both.uuid, from: second.from, text: '', begins: rule });
     check('...and so does a part that begins alike', p.status === 'part' && p.start === p.content.lastIndexOf(rule), JSON.stringify(p));
-    const course = Number(db.prepare("INSERT INTO projects (name, made_from) VALUES ('Dikes', ?)").run(JSON.stringify({ kind: 'page', url: 'https://example.org/first' })).lastInsertRowid);
+    const course = Number(db.prepare("INSERT INTO projects (name, made_from, created_at) VALUES ('Dikes', ?, '2026-03-01 10:00:00')").run(JSON.stringify({ kind: 'page', url: 'https://example.org/first' })).lastInsertRowid);
     const its = addDoc('First page', 'A dike keeps the water out.');
-    db.prepare('UPDATE documents SET project_id = ? WHERE id = ?').run(course, its.id);
+    db.prepare('UPDATE documents SET project_id = ?, created_at = ? WHERE id = ?').run(course, '2026-03-01 10:00:30', its.id);
     check('a course made from one page before addresses were kept: its document has that address', (await open({ doc: its.uuid, from: 0, text: 'A dike keeps the water' })).address?.url === 'https://example.org/first');
-    db.prepare("UPDATE documents SET created_at = datetime('now', '+1 day') WHERE id = ?").run(its.id);
+    db.prepare("UPDATE documents SET created_at = '2026-03-02 10:00:00' WHERE id = ?").run(its.id);
     check('...and a document added to it later does not', (await open({ doc: its.uuid, from: 0, text: 'A dike keeps the water' })).address === null);
 }
 const dose = addDoc('Doses', 'Adults\n\n5 mg twice a day.\n\nChildren: ask first.');
@@ -287,16 +317,17 @@ await require('esbuild').build({
             import '../src/i18n';
             import { createRoot } from 'react-dom/client';
             import Markdown from '../src/components/Markdown';
+            import LessonCard from '../src/components/feed/LessonCard';
             import { placeCiteMarks, pieceCitations } from '../src/utils/citeMarks';
             import * as passage from '../src/utils/passageText';
             import * as selection from '../src/utils/lessonSelection';
             globalThis.__m = { placeCiteMarks, pieceCitations, ...passage, selection };
             globalThis.__act = React.act;
-            globalThis.__mount = (props) => {
+            globalThis.__mount = (props, Drawn = props.card ? LessonCard : Markdown) => {
                 const host = document.createElement('div');
                 document.getElementById('root').appendChild(host);
                 const r = createRoot(host);
-                React.act(() => { r.render(React.createElement(Markdown, props)); });
+                React.act(() => { r.render(React.createElement(Drawn, props)); });
                 return { host, unmount: () => { React.act(() => r.unmount()); host.remove(); } };
             };
         `,
@@ -452,6 +483,19 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
     const m = mount({ content: text, surface: 'assistant', citations: [{ ...c('Right: Measure two spoons with the cup in the box.', 1), nth: -1 }, c('That is the rule.')] }); await settle();
     const card = m.host.querySelector('[data-compare]');
     check('a side of a side-by-side card has its number, and the text after the card its own', card && numbers(card).join() === '2' && numbers(m.host).join() === '2,1' && !/[\u{10F000}-\u{10F0FF}]/u.test(m.host.innerHTML), m.host.innerHTML.slice(0, 600));
+    m.unmount();
+}
+{
+    const right = 'Right: Measure two spoons with the cup in the box.', side = (wrong) => ['```compare', `title: ${wrong}`, `Wrong: ${wrong} them whole with an evening meal.`, right, '```'].join('\n');
+    const m = mount({ content: `${side('Swallow')}\n\nOr so.\n\n${side('Chew')}`, surface: 'assistant', citations: [{ ...c(right, 0), text: 'x', nth: -1 }, { ...c(right, 0), nth: -2 }, { ...c(right, 1), nth: -2 }] }); await settle();
+    const cards = [...m.host.querySelectorAll('[data-compare]')].map(x => [...x.querySelectorAll('[data-cite] button')].map(b => b.textContent + (/weren't found/.test(b.getAttribute('aria-label')) ? '?' : '')).join());
+    check('two cards with the same words: each has its own sources', cards.join('|') === '1|1?,2?', cards.join('|'));
+    m.unmount();
+}
+{
+    const title = 'Wash your hands before touching a patient.', card = { key: 'k', nodeId: 1, partIndex: 1, partCount: 1, partTitle: title, source: 'generated', markdown: `# ${title}\n\n${title} Then dry them.`, citations: [{ ...c(title), nth: 1 }] };
+    const m = mount({ card, done: false, onDone() { }, offerEarlier: false }); await settle();
+    check('a lesson whose title says the same words keeps the number in its text', numbers(m.host).join() === '1', m.host.textContent.slice(0, 300));
     m.unmount();
 }
 {

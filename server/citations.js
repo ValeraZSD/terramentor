@@ -145,18 +145,19 @@ const BLOCKS = [/(^|\n)(```|~~~)[\s\S]*?(?:\n\2|$)/g, /\$\$[\s\S]*?(?:\$\$|$)/g]
  * Which copy of its `near` each mark follows, as `nth` from 0, absent for the
  * first: "The dose is 5 mg." may be said twice and rest on two sources. Copies
  * in a block are not counted, since a card may be drawn elsewhere, and a mark
- * in one is -1. `ends[i]` is where mark i stood in `text`.
+ * in one counts the copies in blocks instead, from -1 down. `ends[i]` is where
+ * mark i stood in `text`.
  */
 function countCopies(marks, ends, text) {
     const blocks = BLOCKS.flatMap(re => [...text.matchAll(re)].map(m => [m.index, m.index + m[0].length]));
     marks.slice(0, COUNTED_MARKS).forEach((m, i) => {
-        let n = -1, inBlock = false;
+        let n = -1, inside = 0, inBlock = false;
         for (let at = text.indexOf(m.near); at !== -1 && at + m.near.length <= ends[i]; at = text.indexOf(m.near, at + 1)) {
             const end = at + m.near.length;
             inBlock = blocks.some(([from, to]) => end > from && end < to);
-            if (!inBlock) n++;
+            if (inBlock) inside++; else n++;
         }
-        if (inBlock) m.nth = -1;
+        if (inBlock) m.nth = -inside;
         else if (n > 0) m.nth = n;
     });
 }

@@ -119,6 +119,15 @@ export function stripSendStamp(text) {
 }
 
 /**
+ * An answer without the stamp it opened with, and its lookups' places
+ * (`at.content`) measured in what is left.
+ */
+export function withoutSendStamp(text, calls = []) {
+    const clean = stripSendStamp(text), off = text.length - clean.length;
+    return { text: clean, calls: off ? calls.map(c => (Number.isFinite(c?.at?.content) ? { ...c, at: { ...c.at, content: Math.max(0, c.at.content - off) } } : c)) : calls };
+}
+
+/**
  * The history as the MODEL sees it: each earlier message led by the time it was
  * sent, in the learner's zone. Built per turn from rows and never written back. A
  * row with no readable time goes through unstamped.
