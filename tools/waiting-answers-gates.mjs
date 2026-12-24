@@ -181,8 +181,9 @@ function phone() {
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
     // minute (REST_MS in src/offline/answerDisk.ts), which here is a second, but where the scenario is about that rest.
+    // A write planted here to take 3 s stays within what a disk is allowed (4 s), on a busy machine too.
     const later = window.setTimeout;
-    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms, ...a);
+    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms === 4_000 && disk === 'slow-writes' ? 30_000 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(${phone})()</script><script src="/page.js"></script>`;
@@ -1259,11 +1260,20 @@ scenario('the site\'s data is cleared, on the disk only after the page has writt
     c.expect(a);
     await c.give(tab, a);
     await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
-    await tab.run(async () => { localStorage.clear(); document.dispatchEvent(new Event('visibilitychange')); await t.readAnswers(); });
-    await sleep(500);
-    await tab.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
-    const { first, disk } = await tab.run(inPage.stored);
-    c.check('its first copy is all there is', same([first, disk], [[a.id], []]), { first, disk });
+    // All of it by the page's own clock, and looked at in the moment the disk is gone: ten seconds after
+    // the first clearing the page puts everything back by itself.
+    const first = await tab.run(async () => {
+        localStorage.clear();
+        document.dispatchEvent(new Event('visibilitychange'));
+        await t.readAnswers();
+        await new Promise((ok) => setTimeout(ok, 500));
+        return new Promise((ok, bad) => {
+            const r = indexedDB.deleteDatabase('terramentor-answers');
+            r.onerror = () => bad(r.error);
+            r.onsuccess = () => ok(Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).map((k) => JSON.parse(localStorage.getItem(k)).id));
+        });
+    });
+    c.check('its first copy is all there is', same(first, [a.id]), first);
     c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, 20_000), await tab.run(inPage.stored));
     await c.back(g, tab);
 });
