@@ -90,7 +90,7 @@ function outlineOrder(nodes) {
     return order;
 }
 
-function finishedTopics(s, id, partial) {
+function finishedTopics(s, id, timed) {
     const nodes = s.nodes.all(id);
     const byId = new Map(nodes.map(n => [n.id, n]));
     const order = outlineOrder(nodes);
@@ -110,8 +110,8 @@ function finishedTopics(s, id, partial) {
             sectionId: section?.id ?? null,
             order: place.get(r.id),
             day: r.at ? dayOf(r.at.slice(0, 16)) : null,
-            // No time on a topic older than the clock is not "no time spent".
-            ms: spent.get(r.id) ?? (partial ? null : 0),
+            // No time on a topic the clock did not see is not "no time spent".
+            ms: spent.get(r.id) ?? (timed ? 0 : null),
             skipped: r.status === 'skipped',
         };
     });
@@ -203,12 +203,13 @@ export function completionScene(projectId) {
     const s = statements();
     const timeZone = learnerTimeZone();
     const { work, span, time } = summary;
-    const partial = !!time?.partial;
-    const measure = time && !partial ? 'time' : 'count';
+    const timed = !!time && !time.partial;
+    const measure = timed ? 'time' : 'count';
     const rows = activityRows(id);
-    // Nothing was closed as a topic: what was finished is the cards.
-    const deck = work.topics.completed === 0 && work.cards.met > 0;
-    const { topics, headings } = deck ? { topics: [], headings: [] } : finishedTopics(s, id, partial);
+    const course = work.topics.total > 0 ? finishedTopics(s, id, timed) : { topics: [], headings: [] };
+    // No topic was finished: what was finished is the cards.
+    const deck = work.cards.met > 0 && course.topics.every(t => t.skipped);
+    const { topics, headings } = deck ? { topics: [], headings: [] } : course;
 
     return {
         topics,
