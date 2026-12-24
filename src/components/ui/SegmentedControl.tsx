@@ -70,6 +70,11 @@ interface Props<T extends string | number> {
      * Active / Finished / Archived). One step darker shows it again.
      */
     onPage?: boolean;
+    /**
+     * Where the row does not fit, it breaks between pairs: four options stand
+     * two over two, never three with the last one alone across a whole line.
+     */
+    pairs?: boolean;
     className?: string;
 }
 
@@ -94,7 +99,7 @@ function standsAlone(row: HTMLElement): boolean {
  */
 export function SegmentedControl<T extends string | number>({
     label, value, options, onChange, size = 'md', orientation = 'horizontal',
-    track = true, block = false, onPage = false, className,
+    track = true, block = false, onPage = false, pairs = false, className,
 }: Props<T>) {
     const vertical = orientation === 'vertical';
     const rowHint = useSettingHint();
@@ -228,6 +233,40 @@ export function SegmentedControl<T extends string | number>({
     const inRow = size === 'md'
         ? 'min-h-8 touch:min-h-9'
         : 'min-h-6 touch:min-h-9';
+    const segment = (o: Segment<T>) => {
+        const selected = o.value === value;
+        return (
+            <button
+                key={String(o.value)}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-segment
+                data-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                disabled={o.disabled}
+                title={o.title}
+                aria-keyshortcuts={o.keyshortcuts}
+                onClick={() => onChange(o.value)}
+                className={cx(
+                    'inline-flex items-center justify-center rounded-md font-medium transition-colors',
+                    // Filling the width, a segment's padding is only its
+                    // floor: the share of the width already spaces the label.
+                    // The full floor made "Mese Settimana Giorno" wrap into
+                    // chips on a 320px phone with room to spare.
+                    fill && !vertical ? 'px-1.5' : 'px-3',
+                    '[touch-action:manipulation] disabled:opacity-45 disabled:cursor-default', FOCUS_RING,
+                    size === 'md' ? 'text-sm' : 'text-xs',
+                    vertical ? stacked : inRow,
+                    fill && !vertical && 'flex-1',
+                    selected ? chosen
+                        : cx('text-secondary can-hover:hover:text-strong', outlined),
+                )}
+            >
+                {o.label}
+            </button>
+        );
+    };
     return (
         <div
             ref={ref}
@@ -264,40 +303,13 @@ export function SegmentedControl<T extends string | number>({
                 className,
             )}
         >
-            {options.map(o => {
-                const selected = o.value === value;
-                return (
-                    <button
-                        key={String(o.value)}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        data-segment
-                        data-selected={selected}
-                        tabIndex={selected ? 0 : -1}
-                        disabled={o.disabled}
-                        title={o.title}
-                        aria-keyshortcuts={o.keyshortcuts}
-                        onClick={() => onChange(o.value)}
-                        className={cx(
-                            'inline-flex items-center justify-center rounded-md font-medium transition-colors',
-                            // Filling the width, a segment's padding is only its
-                            // floor: the share of the width already spaces the label.
-                            // The full floor made "Mese Settimana Giorno" wrap into
-                            // chips on a 320px phone with room to spare.
-                            fill && !vertical ? 'px-1.5' : 'px-3',
-                            '[touch-action:manipulation] disabled:opacity-45 disabled:cursor-default', FOCUS_RING,
-                            size === 'md' ? 'text-sm' : 'text-xs',
-                            vertical ? stacked : inRow,
-                            fill && !vertical && 'flex-1',
-                            selected ? chosen
-                                : cx('text-secondary can-hover:hover:text-strong', outlined),
-                        )}
-                    >
-                        {o.label}
-                    </button>
-                );
-            })}
+            {pairs && !vertical
+                ? options.flatMap((_, i) => (i % 2 ? [] : [
+                    <div key={i} role="presentation" className={cx('flex items-stretch', fill && 'flex-auto', wrapped ? 'gap-1.5' : 'gap-0.5')}>
+                        {options.slice(i, i + 2).map(segment)}
+                    </div>,
+                ]))
+                : options.map(segment)}
         </div>
     );
 }
