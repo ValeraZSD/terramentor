@@ -105,6 +105,10 @@ export function readCoverSet(cardId) {
     return { ...read, revision: revisionOf(read) };
 }
 
+/** The pages of the found pictures a topic already has cards from. */
+export const picturesUsedIn = (nodeId) => new Set(stmt('SELECT DISTINCT media FROM live_flashcards WHERE node_id = ? AND cover_set IS NOT NULL').all(nodeId)
+    .map(card => pictureOf(card)?.credit?.sourceUrl).filter(Boolean));
+
 /** Every number the picture's cards ever had in this course, deleted cards included. A copy of the course has its own. */
 const numbersOf = (set, projectId) => stmt(`SELECT f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
     WHERE f.cover_set = ? AND n.project_id = ?`).all(set, projectId)

@@ -4,7 +4,7 @@
 // A picture is named by any one of its cards: the page always has a card, and
 // a set's own id is no concern of its own.
 import multer from 'multer';
-import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, readCoverSet, updateCoverSet } from '../coverCards.js';
+import { COVER_PICTURE_BYTES, createCoverSet, deleteCoverSet, keepCoverPicture, picturesUsedIn, readCoverSet, updateCoverSet } from '../coverCards.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { checkedCredit, findPictures, foundFile } from '../pictureSources.js';
 import { getProjectLanguage } from '../language.js';
@@ -57,7 +57,8 @@ app.post('/api/covered-pictures/find', async (req, res) => {
         const node = Number(req.body?.nodeId);
         const at = Number.isSafeInteger(node) ? topicStmt().get(node) : null;
         const pictures = await findPictures(req.body?.words, { language: getProjectLanguage(at?.project_id)?.code ?? 'en', about: [at?.course, at?.section], signal: gone.signal });
-        res.json({ pictures });
+        const used = at ? picturesUsedIn(node) : new Set();
+        res.json({ pictures: pictures.map(p => ({ ...p, used: used.has(p.credit.sourceUrl) })) });
     } catch (err) { if (!gone.signal.aborted) sendError(res, err); }
 });
 

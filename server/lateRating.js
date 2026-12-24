@@ -39,10 +39,17 @@ class Refusal extends Error {
 const subjectOf = (id) => { const row = uuidStmt.get(id); return row ? `card|${row.uuid}|` : null; };
 const asItStands = (id) => ({ status: 200, json: cardStmt.get(id) ?? {} });
 
-/** The card, when a review of it can be written. */
-function openCard(id) {
+/**
+ * The card, when a review of it can be written. Only an undo is told that a
+ * report took the card, and can wait for it to come back: a session that rates
+ * it goes on past it, as past a deleted one (as in server/cardWrite.js).
+ */
+function openCard(id, { undoes = false } = {}) {
     const card = cardStmt.get(id);
-    if (!card) throw new Refusal(cardGone(id));
+    if (!card) {
+        const gone = cardGone(id);
+        throw new Refusal(undoes || gone.status === 404 ? gone : { status: 404, json: keyed('Flashcard not found') });
+    }
     if (parkedByReport(card)) {
         throw new Refusal({ status: 409, json: { ...keyed('This card is reported. Undo the report or edit the card first.'), conflict: 'reported' } });
     }
@@ -85,7 +92,7 @@ const takeBackTx = db.transaction((id, name) => {
     // stored as used, so it writes nothing when it comes.
     const { duplicate, outcome } = recordOnce(SURFACE, name, () => ({ withdrawn: true }), subjectOf(id));
     const review = duplicate && outcome?.review ? reviewStmt.get(outcome.review) : null;
-    if (review) removeReview(openCard(id), review, outcome.before);
+    if (review) removeReview(openCard(id, { undoes: true }), review, outcome.before);
 });
 
 function takeBack(id, name) {

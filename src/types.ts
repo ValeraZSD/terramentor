@@ -158,6 +158,8 @@ export type ProjectUpdate = Omit<Partial<Project>, 'deadline_fixed'> & { deadlin
  *  when the topic is opened (`src/utils/nodeText.ts`). */
 export interface Node {
     id: number;
+    /** The same topic in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     project_id: number;
     parent_id: number | null;
     title: string;
@@ -2081,6 +2083,8 @@ export interface FeedResponse {
     nodeId?: number | null;
     /** Set when the stream was scoped to one course. */
     projectId?: number | null;
+    /** The uuid of every topic in `items`, keyed by node id (`src/offline/topicNames.ts`). */
+    topics?: Record<number, string>;
     /** Head starts for the topics in `items`, keyed by node id. */
     transfers?: Record<number, TransferInfo>;
     /** Placement head starts for the topics in `items`, keyed by node id. */
@@ -2091,7 +2095,7 @@ export interface FeedResponse {
     lessonWrites?: Record<number, LessonWrite>;
     /** On the home and course streams: what comes next at each course's `reviews` marker, on this page or held. */
     courseNext?: Record<number, CourseNext>;
-    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. */
+    /** On a topic's own page: its cards, and how many of them the day's limits kept off it. At the end of a course's stream: the same for its first topic with cards waiting. */
     topicCards?: TopicCards | null;
 }
 
@@ -2102,6 +2106,10 @@ export interface TopicCards {
     total: number;
     /** New or due now, and not on the page. */
     waiting: number;
+    /** The cards answered Again today. */
+    missed: number[];
+    /** On a course's stream: the topic's name. */
+    title?: string;
 }
 
 /** The background writer on a topic's first lesson (`lessonWriteState`, server/feedGen.js). */
@@ -2258,6 +2266,8 @@ export interface AskedQuestion {
 
 export interface Flashcard {
     id: number;
+    /** The same card in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     node_id: number;
     front: string;
     back: string;
@@ -2702,6 +2712,8 @@ export interface DashboardData {
 
 export interface ProjectFlashcard extends Flashcard {
     node_title?: string;
+    /** On the due lists (`src/offline/topicNames.ts`). */
+    node_uuid?: string;
     parent_id?: number | null;
     categoryTitle?: string;
     categoryId?: number | null;

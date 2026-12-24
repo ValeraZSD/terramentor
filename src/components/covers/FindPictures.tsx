@@ -12,6 +12,8 @@ export interface PictureSearch {
     words: string;
     state: 'idle' | 'looking' | 'done' | 'failed';
     problem?: string;
+    /** The pictures chosen in the searches before this one: a new search does not let them go. */
+    kept: FoundPicture[];
     pictures: FoundPicture[];
     /** The chosen ones' ids, in the order they were chosen. */
     picked: string[];
@@ -54,10 +56,10 @@ export default function FindPictures({ nodeId, search, onSearch }: {
         asked.current?.abort();
         const mine = new AbortController();
         asked.current = mine;
-        onSearch(was => ({ ...was, state: 'looking', problem: undefined, pictures: [], picked: [], lost: false }));
+        onSearch(was => ({ ...was, state: 'looking', problem: undefined, kept: [...was.kept, ...was.pictures].filter(p => was.picked.includes(p.id)), pictures: [], lost: false }));
         try {
             const { pictures } = await api.findPictures(nodeId, words, mine.signal);
-            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures }));
+            if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'done', pictures: pictures.filter(p => !was.kept.some(k => k.credit.sourceUrl === p.credit.sourceUrl)) }));
         } catch (err) {
             if (!mine.signal.aborted) onSearch(was => ({ ...was, state: 'failed', problem: failureText(err, '') || t("Could not reach the picture archive.") }));
         }
@@ -94,6 +96,12 @@ export default function FindPictures({ nodeId, search, onSearch }: {
                     )}
                 </Field>
             </form>
+            {search.kept.length > 0 && (
+                <>
+                    <p className="text-body text-secondary">{t("Chosen before this search")}</p>
+                    {list(search.kept, t("Chosen before this search"))}
+                </>
+            )}
             {looking && (
                 <p role="status" className="flex min-h-40 items-center justify-center gap-2 text-body text-secondary">
                     <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />{t("Looking for pictures…")}
@@ -163,7 +171,10 @@ function Tile({ picture, chosen, onPress, onSettled }: {
                 </span>
                 <span className="mt-1.5 line-clamp-2 text-help text-strong [overflow-wrap:anywhere]" dir="auto">{picture.name}</span>
             </button>
-            <p id={creditId} dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
+            <div id={creditId}>
+                {picture.used && <p className="text-help font-medium text-secondary">{t("Already in this topic")}</p>}
+                <p dir="auto" title={credit} className="line-clamp-2 text-help text-muted [overflow-wrap:anywhere]">{credit}</p>
+            </div>
         </li>
     );
 }

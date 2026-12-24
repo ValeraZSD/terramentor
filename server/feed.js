@@ -568,14 +568,41 @@ const cardsOwed = (where, ids) => db.prepare(`
  * The cards of the topics being studied, for what their page says once its
  * stream is empty or at its end: `total` that can be practised, and `waiting`,
  * the ones new or due that the day's limits kept off the page. A topic whose
- * cards wait is neither finished nor without cards.
+ * cards wait is neither finished nor without cards. `missed`: the cards answered
+ * Again today, to go through once more.
  */
 function topicCardsLeft(nodeIds, onPage) {
+    const day = studyDay();
     const rows = db.prepare(`
-        SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed FROM live_flashcards f
+        SELECT f.id, (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AS owed,
+               EXISTS(SELECT 1 FROM review_log r WHERE r.card_id = f.id AND r.rating = 1 AND r.source = 'app' AND ${IN_DAY('r.reviewed_at')}) AS missed
+        FROM live_flashcards f
         WHERE f.node_id IN (${nodeIds.map(() => '?').join(',')}) AND ${NOT_PHOTO_CARD} AND (f.next_review IS NULL OR f.next_review < ?)
-    `).all(...nodeIds, PARKED_UNTIL);
-    return { nodeIds, total: rows.length, waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length };
+    `).all(day.start, day.end, ...nodeIds, PARKED_UNTIL);
+    return {
+        nodeIds, total: rows.length,
+        waiting: rows.filter(r => r.owed && !onPage(`fc-${r.id}`) && !onPage(`fcnew-${r.id}`)).length,
+        missed: rows.filter(r => r.missed).map(r => r.id),
+    };
+}
+
+/**
+ * The same for a course whose stream has nothing more today: its first topic
+ * with cards waiting, by name. One topic at a time, so the run stays as long as
+ * one topic and the next is offered after it. Null when none wait.
+ */
+function courseCardsLeft(projectId, focusIds, onPage) {
+    const owed = db.prepare(`
+        SELECT DISTINCT n.id, n.title FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+        WHERE n.project_id = ? AND COALESCE(n.status, '') <> 'skipped' AND (f.next_review IS NULL OR f.next_review <= ${NOW_ISO}) AND ${NOT_PHOTO_CARD}
+        ORDER BY n.id
+    `).all(projectId);
+    const place = id => { const i = focusIds.indexOf(id); return i < 0 ? focusIds.length : i; };
+    for (const topic of owed.sort((a, b) => place(a.id) - place(b.id) || a.id - b.id)) {
+        const left = topicCardsLeft([topic.id], onPage);
+        if (left.waiting) return { ...left, title: topic.title };
+    }
+    return null;
 }
 
 /**
@@ -1659,10 +1686,18 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    const topicCards = scoped && focusIds.length
-        ? topicCardsLeft(focusIds, key => excludeKeys.has(key) || items.some(c => c.key === key)) : null;
+    const onPage = key => excludeKeys.has(key) || items.some(c => c.key === key);
+    const topicCards = scoped ? (focusIds.length ? topicCardsLeft(focusIds, onPage) : null)
+        : projectScope && exhausted ? courseCardsLeft(projectScope, focusIds, onPage) : null;
 
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
+    return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null, topicCards };
+}
+
+/** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */
+function topicUuids(items) {
+    const uuidOf = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
+    const ids = new Set(items.map(i => i.nodeId ?? i.card?.node_id).filter(Boolean));
+    return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */

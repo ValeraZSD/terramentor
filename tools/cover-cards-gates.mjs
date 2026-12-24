@@ -500,18 +500,21 @@ section('a picture found in the archive');
     const find = (words) => call('POST', '/api/covered-pictures/find', { nodeId: sectionNode, words });
     const hits = await find('heart "labels" -x');
     same('one drawing in two languages is shown once, in the course\'s; one that is not free is not shown', hits.body?.pictures?.map(p => p.name), ['Heart diagram', 'Heart model']);
-    ok('only the archive was asked, once, and for its light ranking', asked.length === 1 && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x ') && new URL(asked[0]).searchParams.get('gsrqiprofile') === 'classic_noboostlinks', asked);
+    ok('only the archive was asked, for its light ranking, and then by the names of its files, since few fit', asked.length === 2 && asked.every(u => new URL(u).hostname === 'commons.wikimedia.org') && new URL(asked[1]).searchParams.get('gpssearch') === 'heart labels x' && new URL(asked[0]).searchParams.get('gsrsearch').startsWith('heart labels x ') && new URL(asked[0]).searchParams.get('gsrqiprofile') === 'classic_noboostlinks', asked);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
     const file = await fetch(`${base}/api/covered-pictures/found/${first?.id}`);
     ok('its file comes through this server', file.status === 200 && file.headers.get('content-type') === 'image/png' && (await file.arrayBuffer()).byteLength > 0, file.status);
     await fetch(`${base}/api/covered-pictures/found/${first?.id}`).then(r => r.arrayBuffer());
-    ok('…and is fetched from the archive once', asked.length === 2, asked);
+    ok('…and is fetched from the archive once', asked.length === 3, asked);
 
     const drawing = { shapes: [box(1, 0.1, 'Aorta'), box(2, 0.4, 'Atrium')], heading: 'Heart' };
     const made = await send(topic, { ...drawing, credit: first?.credit });
     const credits = (made.body?.cards ?? []).map(c => JSON.parse(one('SELECT media FROM flashcards WHERE id = ?', c.id).media)).map(m => m?.front?.[0]?.credit);
     ok('every card made of it carries its author, licence and page', credits.length === 2 && credits.every(c => c?.author === 'A. Author' && c.licence === 'CC BY-SA 4.0' && c.sourceUrl === 'https://commons.wikimedia.org/wiki/File:2'), { made: made.status, credits });
+    same('a picture the topic has cards from is marked in the next search there, and in no other topic\'s', [
+        (await call('POST', '/api/covered-pictures/find', { nodeId: topic, words: 'heart' })).body?.pictures?.map(p => p.used), (await find('heart')).body?.pictures?.map(p => p.used),
+    ], [[true, false], [false, false]]);
     const before = one('SELECT COUNT(*) AS n FROM flashcards').n;
     const refused = await Promise.all([
         { ...first?.credit, licence: 'CC BY-NC 4.0' }, { ...first?.credit, author: null }, { ...first?.credit, sourceUrl: 'https://example.com/a' },
@@ -542,6 +545,15 @@ section('a picture found in the archive');
     same('arteries are the arteries of an artery', order([['Vein'], ['Arteries']], 'artery', []), ['Arteries', '~Vein']);
     same('the words in the name count more than the course\'s field', order([['Plate 4', 'eye, anatomy'], ['Eye']], 'eye', ['Human anatomy']), ['Eye', 'Plate 4']);
     same('a word searched for is no sign of the course\'s field', order([['Plate 1', 'heart'], ['Plate 2', 'heart valves']], 'heart', ['Heart', 'Valves']), ['Plate 2', 'Plate 1']);
+    const withCats = (title, categories, search, about = []) => closestFirst([{ title: `File:${title}`, description: '', categories }, { title: 'File:Heart.png', description: '' }], [search], about).map(c => c.title.slice(5));
+    const near = (title, search) => closestFirst([{ title: `File:${title}`, description: 'In the Netherlands' }], [search])[0].close;
+    same('a photo that only mentions the words is not close, a drawing that does is', [near('Bridge at Kampen.jpg', 'Netherlands map'), near('Provinces map.jpg', 'Netherlands map'), near('Plate 3.png', 'Netherlands map'), near('Netherlands, seen from the air.jpg', 'Netherlands map')], [false, true, true, true]);
+    same('…unless a photo was asked for', near('Bridge at Kampen.jpg', 'Netherlands photo'), true);
+    same('a picture filed as nude is not shown', withCats('Sculpture.jpg', ['Nude women', 'Heart'], 'heart'), ['Heart.png']);
+    same('…but a painting asked for by its name is', withCats('Birth of Venus.jpg', ['Nude women'], 'Birth of Venus')[0], 'Birth of Venus.jpg');
+    same('…and so is any when the words ask for one', withCats('Heart study.jpg', ['Nude women'], 'nude heart').length, 2);
+    same('a name with an intimate part goes last', withCats('Heart symbol vulva hypothesis diagram.png', [], 'heart'), ['Heart.png', 'Heart symbol vulva hypothesis diagram.png']);
+    same('…not in a course about it', withCats('Heart symbol vulva hypothesis diagram.png', [], 'heart', ['Human reproduction'])[0], 'Heart symbol vulva hypothesis diagram.png');
     const { authorOf } = await import(`${B}topicPhotos.js`);
     same('a script\'s empty value is nobody\'s name', [authorOf({ Artist: { value: 'undefined' } }), authorOf({ Artist: { value: 'Ann Null' } })], [null, 'Ann Null']);
 

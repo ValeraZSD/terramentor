@@ -13,7 +13,7 @@ const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((15.5rem-100%)*99),calc(50%-0.25re
  * The end of a run of cards: how many got each answer, and behind each count
  * those cards. Both runs end on it, the full review and one topic's.
  */
-export default function SessionAnswers({ answered, cardAt, projectId, goodSays, held }: {
+export default function SessionAnswers({ answered, cardAt, projectId, goodSays, held, onListing }: {
     answered: AnsweredCard[];
     /** The card at a place in the run. */
     cardAt: (index: number) => ListedCard;
@@ -22,9 +22,12 @@ export default function SessionAnswers({ answered, cardAt, projectId, goodSays, 
     goodSays?: string;
     /** An undo is on its way: it leaves this screen for the card, so no list opens over it. */
     held: () => boolean;
+    /** Such a list opened or closed. */
+    onListing: (open: boolean) => void;
 }) {
     const { t } = useTranslation();
     const [listed, setListed] = useState<ReviewRating | null>(null);
+    const list = (rating: ReviewRating | null) => { setListed(rating); onListing(rating !== null); };
     const tiles = RATING_ORDER.map(rating => ({ rating, count: cardsRated(answered, rating).length })).filter(tile => tile.count > 0);
     if (!tiles.length) return null;
     return (
@@ -36,7 +39,7 @@ export default function SessionAnswers({ answered, cardAt, projectId, goodSays, 
                 {tiles.map(({ rating, count }) => {
                     const config = RATING_STYLES[rating];
                     return (
-                        <button key={rating} type="button" data-lists={rating} aria-haspopup="dialog" onClick={() => { if (!held()) setListed(rating); }}
+                        <button key={rating} type="button" data-lists={rating} aria-haspopup="dialog" onClick={() => { if (!held()) list(rating); }}
                             className={cx('flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border can-hover:hover:brightness-95 active:brightness-90 [touch-action:manipulation]', tiles.length === 4 && FOUR_OR_TWO, config.border, config.tint, FOCUS_RING)}>
                             <span className={`block text-2xl font-bold ${config.color}`}>{count}</span>{' '}
                             <span className={`block text-xs font-medium ${config.color} mt-1`}>{(rating === 'good' && goodSays) || t(config.label)}</span>
@@ -50,7 +53,7 @@ export default function SessionAnswers({ answered, cardAt, projectId, goodSays, 
                     rows={cardsRated(answered, listed).map(r => ({ card: cardAt(r.index), ratings: r.ratings }))}
                     projectId={projectId}
                     goodSays={goodSays}
-                    onClose={() => setListed(null)}
+                    onClose={() => list(null)}
                 />
             )}
         </div>

@@ -31,16 +31,22 @@ import { statusError } from './clientError.js';
  * Commons for a learner's words, ranked by the words: a diagram's file name and
  * description say what it shows. The full search can still be too busy to answer,
  * its title lookup hardly ever is: the lookup answers then, and the full search
- * is asked again only when no file's name starts with the words.
+ * is asked again only when no file's name starts with the words. The lookup is
+ * asked as well when the full search found few that fit: "Netherlands map" can
+ * bring photos that only name the country on their page.
  */
 async function searchTitlesToo(words, ask) {
     const many = { ...ask, results: 20, shown: 20, byText: true };
+    const lookup = () => searchCommons(titleWords(words), { ...many, titles: true });
     try {
-        return await searchCommons(words, { ...many, patient: false });
+        const all = await searchCommons(words, { ...many, patient: false });
+        if (closestFirst(all, [words]).filter(c => c.close).length >= ENOUGH) return all;
+        const more = await lookup().catch(err => { if (err?.name === 'AbortError') throw err; return []; });
+        return [...all, ...more.filter(c => !all.some(x => x.title === c.title))];
     } catch (err) {
         if (err?.name !== 'ArchiveBusy') throw err;
     }
-    const named = await searchCommons(titleWords(words), { ...many, titles: true });
+    const named = await lookup();
     return named.length ? named : searchCommons(words, many);
 }
 
@@ -91,6 +97,11 @@ const titleWords = (words) => words.replace(/^(?:the|an?|de|het|een|der|die|das|
 
 /** Words that say what kind of picture is meant, not what is on it. */
 const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
+/** Not shown to a learner who did not ask for it: archives file such pictures under everyday words. */
+const EXPLICIT = /\b(nudes?|nudity|naked|topless|erotic\w*|porn\w*|hentai|fetish\w*|masturbat\w*|ejaculat\w*|sex(?:ual)? (?:acts?|intercourse|positions?|toys?))\b/i;
+/** A name with one of these goes last, unless the search or the course is about them. */
+const INTIMATE = /\b(vulva\w*|vagina\w*|penis\w*|penile|clitor\w*|labia\w*|scrot\w*|testic\w*|genital\w*|breasts?|nipples?)\b/i;
+const INTIMATE_FIELD = /\b(reproduct\w*|sex\w*|gyn[ae]\w*|urolog\w*|urogenital|uter\w*|ovar\w*|cervi\w*|pelvi\w*|birth|pregnan\w*|mammary|lactation)\b/i;
 /** A sign for a thing, not a drawing of it. */
 const SIGN = /\b(icons?|logos?|symbols?|emojis?|noun project|clip ?art|awesome)\b/i;
 const SMALL_WORDS = new Set(('the an of in on at by to for from with and or its how what parts structure de het een van en der die das den dem und im am le la les du des et un une el los las '
@@ -124,21 +135,27 @@ export function fitOf(c, searches) {
 
 /**
  * The search's answers by how well they fit. `close` is false for one that has
- * half of the words or less: it only mentions them somewhere. Among the others
- * a name that says the words goes first, then a picture from the course's own
- * field (`about`: its titles), then a drawing, unless a photo was asked for.
+ * half of the words or less, or a photo whose name says none of them: it only
+ * mentions them somewhere. Among the others a name that says the words goes
+ * first, then a picture from the course's own field (`about`: its titles), then
+ * a drawing, unless a photo was asked for.
  */
 export function closestFirst(list, searches, about = []) {
     const asked = new Set(searches.flatMap(wordsOf));
     const photo = searches.some(s => /\b(photo\w*|paintings?)\b/i.test(s));
     const field = about.flatMap(wordsOf).filter(w => w.length > 3 && !SMALL_WORDS.has(w) && !asked.has(w));
-    return list.map((c, i) => {
+    const saidIn = (re, texts) => texts.some(t => re.test(String(t ?? '').replace(/_/g, ' ')));
+    const explicit = saidIn(EXPLICIT, searches), intimate = saidIn(INTIMATE, [...searches, ...about]) || saidIn(INTIMATE_FIELD, [...searches, ...about]);
+    // A painting the learner names is shown whatever its page is filed under.
+    const fits = (c) => explicit || !saidIn(EXPLICIT, [c.title, ...(fitOf(c, searches).named === 1 ? [] : [c.description, ...(c.categories ?? [])])]);
+    return list.filter(fits).map((c, i) => {
         const { share, named } = fitOf(c, searches);
         const own = wordsOf(`${c.title} ${c.description ?? ''} ${(c.categories ?? []).join(' ')}`);
         const title = c.title.replace(/[_-]/g, ' ');
         const points = named + (field.some(w => own.some(x => sameWord(x, w))) ? 0.25 : 0) + (!photo && !SIGN.test(title) && (c.drawing || PICTURE_WORD.test(title)) ? 0.5 : 0);
-        return { c: { ...c, close: share > 0.5 }, i, points };
-    }).sort((a, b) => Number(b.c.close) - Number(a.c.close) || b.points - a.points || a.i - b.i).map(x => x.c);
+        const aside = !intimate && INTIMATE.test(title) ? 1 : 0;
+        return { c: { ...c, close: share > 0.5 && (named > 0 || photo || !/\.jpe?g$/i.test(title) || PICTURE_WORD.test(title)) }, i, points, aside };
+    }).sort((a, b) => Number(b.c.close) - Number(a.c.close) || a.aside - b.aside || b.points - a.points || a.i - b.i).map(x => x.c);
 }
 
 /** Languages by their English names and codes, as file names give them. */
