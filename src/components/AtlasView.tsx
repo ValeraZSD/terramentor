@@ -210,7 +210,10 @@ export default function AtlasView() {
     // A rebuild numbers the regions afresh, so the same id can name another
     // region: carry the selection over by signature, and drop it once its
     // region is gone (else Escape spends a press on a layer nobody can see).
+    // A region that gained or lost a topic has a new signature too: with the
+    // topic a link opened it on, it is found by that.
     const regionsSeen = useRef(data?.regions ?? null);
+    const linkedTopic = useRef<number | null>(null);
     useLayoutEffect(() => {
         const was = regionsSeen.current;
         const now = data?.regions ?? null;
@@ -218,8 +221,9 @@ export default function AtlasView() {
         if (!was || !now || was === now) return;
         setSelectedId(id => {
             if (id == null) return id;
-            const signature = was.find(r => r.id === id)?.signature;
-            return now.find(r => r.signature === signature)?.id ?? null;
+            const old = was.find(r => r.id === id);
+            const holds = (r?: AtlasRegion) => !!r?.topics.some(t => t.id === linkedTopic.current);
+            return (now.find(r => r.signature === old?.signature) ?? (holds(old) ? now.find(holds) : undefined))?.id ?? null;
         });
     }, [data?.regions]);
     const [query, setQuery] = useState('');
@@ -523,6 +527,7 @@ export default function AtlasView() {
         followed.current = linked;
         void navigate('/atlas', { replace: true });
         if (!region) return;
+        linkedTopic.current = id;
         setQuery('');
         selectFromMap(region.id, region.topics.findIndex(t => t.id === id));
         stageRef.current?.flyTo(region.id);
