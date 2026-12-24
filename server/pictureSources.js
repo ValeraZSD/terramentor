@@ -156,8 +156,9 @@ const LONG_NAME = 12;
 const PICTURE_WORD = /\b(diagrams?|maps?|charts?|schemes?|schematics?|drawings?|illustrations?|labell?ed|labels?|anatomy|cross[ -]sections?|photos?|photographs?|paintings?|posters?|plans?)\b/i;
 /** A photo or a painting is what the learner wants, not a drawing. */
 const PHOTO = /\b(photo\w*|paintings?)\b/i;
-/** Not shown to a learner who did not ask for it: archives file such pictures under everyday words. */
-const EXPLICIT = /\b(nudes?|nudity|naked|topless|erotic\w*|porn\w*|hentai|fetish\w*|masturbat\w*|ejaculat\w*|sex(?:ual)? (?:acts?|intercourse|positions?|toys?))\b/i;
+/** Not shown to a learner who did not ask for it: archives file such pictures under everyday words.
+ *  An animal, a virus or a seed that is called naked or nude is none of it. */
+const EXPLICIT = /\b(nudes?(?![ -](?:mouse|mice|rats?)\b)|nudity|naked(?![ -](?:mole|virus(?:es)?|dna|seed(?:s|ed)?|barley|oats?|eye|singularit(?:y|ies))\b)|topless|erotic\w*|porn\w*|hentai|fetish\w*|masturbat\w*|ejaculat\w*|sex(?:ual)? (?:acts?|intercourse|positions?|toys?))\b/i;
 /** A name with one of these goes last, unless the search or the course is about them. */
 const INTIMATE = /\b(vulva\w*|vagina\w*|penis\w*|penile|clitor\w*|labia\w*|scrot\w*|testic\w*|genital\w*|breasts?|nipples?)\b/i;
 const INTIMATE_FIELD = /\b(reproduct\w*|sex\w*|gyn[ae]\w*|urolog\w*|urogenital|uter\w*|ovar\w*|cervi\w*|pelvi\w*|birth|pregnan\w*|mammary|lactation)\b/i;
