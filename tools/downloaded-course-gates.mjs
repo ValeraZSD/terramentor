@@ -1110,6 +1110,10 @@ async function realPhone(c, name) {
         p.afterThePage = there ? Math.round(await p.tab.run(() => performance.now() - performance.getEntriesByType('navigation')[0].responseEnd)) : null;
         return there ? Date.now() - from : null;
     };
+    /** The same, where every row after it is about that screen. */
+    p.opensAt = async (path, words) => {
+        if (await p.coldStart(path, words) === null) throw new Error(`${path} never said "${words}": ${await p.tab.run(() => document.body?.innerText.slice(0, 400)).catch((e) => e.message)}`);
+    };
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
         if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
@@ -1227,7 +1231,7 @@ async function counted(c, profile) {
 scenario('the counts on the screen, as the answers that waited reach the computer', async (c) => {
     const { mine, name, p, hub, said, says, text, open, returns } = await counted(c, 'counts');
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     const did = await studyTopic(p);
     c.check('fixture: a lesson, a question and three cards, without the computer', did.lesson && did.question && did.cards === 3, did);
     await open(hub, 'Study 7 cards');
@@ -1260,7 +1264,7 @@ scenario('started with the computer there, while answers wait for it', async (c)
     await p.g.back();
     // It hears of the card a moment after it was asked for the page.
     p.g.rule = (r) => (r.id ? { hold: sleep(1_500) } : 'pass');
-    await p.coldStart(hub, 'Study 10 cards');
+    await p.opensAt(hub, 'Study 10 cards');
     c.check('the dashboard counts the card once it is sent', await says('Study 9 cards'), await text());
     p.g.rule = UP;
 
@@ -1331,7 +1335,8 @@ scenario('a page that comes up while the boot guard repairs it', async (c) => {
         window.setTimeout = (f, ms, ...a) => wait(f, ms === 4_000 || ms === 3_000 ? 60_000 : ms, ...a);
         window.ahead = 0;
         Date.now = () => now() + window.ahead;
-        CacheStorage.prototype.delete = async function (name) { while (!window.mayDrop) await new Promise((r) => { wait(r, 50); }); return drop.call(this, name); };
+        window.toDrop = 0; window.dropped = 0;
+        CacheStorage.prototype.delete = async function (name) { window.toDrop++; while (!window.mayDrop) await new Promise((r) => { wait(r, 50); }); const was = await drop.call(this, name); window.dropped++; return was; };
     });
     const empty = () => !document.getElementById('root').firstElementChild;
     void p.tab.go(`${p.g.url}/`).catch(() => { });
@@ -1342,6 +1347,8 @@ scenario('a page that comes up while the boot guard repairs it', async (c) => {
     answers();
     c.check('fixture: the page comes up meanwhile, without one', await until(async () => !await p.tab.run(empty), 20_000) && await p.tab.run(gone));
     await p.tab.run(() => { window.mayDrop = true; });
+    // Put back before that, it would go with the rest.
+    c.check('fixture: then the saved pages go', await until(() => p.tab.run(() => window.toDrop > 0 && window.dropped === window.toDrop), 20_000), await p.tab.run(() => [window.toDrop, window.dropped]));
     c.check('the page is left running, and has the app kept again', await until(() => p.tab.run(appKept), 60_000) && await p.tab.run(() => window.samePage === true), await p.tab.run(async () => ({ same: window.samePage, workers: (await navigator.serviceWorker.getRegistrations()).length, caches: await caches.keys() })));
     // Nobody says that it is gone this time.
     await p.tab.run(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); });
@@ -1349,6 +1356,8 @@ scenario('a page that comes up while the boot guard repairs it', async (c) => {
     c.check('a course is downloaded where the worker is gone', kept === mine.id, kept);
     p.g.close();
     c.check('…and opens from a cold start without the computer', await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus') !== null, await p.tab.run(() => document.body?.innerText.slice(0, 400)).catch((e) => e.message));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
 
 scenario('a page that was on its way as the worker took over', async (c) => {
@@ -1358,7 +1367,7 @@ scenario('a page that was on its way as the worker took over', async (c) => {
     const held = { '/sw.js': new Promise((ok) => { worker = ok; }), '/settings': new Promise((ok) => { page = ok; }) };
     c.atEnd(async () => { worker(); page(); await on.close(); g.close(); });
     g.rule = ({ path }) => (held[path] ? { hold: held[path] } : 'pass');
-    const asked = (path) => until(() => g.log.some((r) => r.path === path), 30_000);
+    const asked = async (path) => { if (!await until(() => g.log.some((r) => r.path === path), 30_000)) throw new Error(`${path} was not asked for`); };
     const inCharge = () => !!navigator.serviceWorker.controller;
     const first = await on.open(`${g.url}/`), tab = await on.open('about:blank');
     await asked('/sw.js');
@@ -1368,6 +1377,8 @@ scenario('a page that was on its way as the worker took over', async (c) => {
     c.check('fixture: the worker takes over the page that is open', await until(() => first.run(inCharge), 60_000));
     page();
     c.check('the page that was asked for before has it too', await until(() => tab.run(inCharge).catch(() => false), 20_000), await tab.run(async () => [location.pathname, document.readyState, (await navigator.serviceWorker.getRegistration())?.active?.state]));
+    const wrong = [...first.errors, ...tab.errors];
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
 
 scenario('a code question in the app, without the computer', async (c) => {
@@ -1379,7 +1390,7 @@ scenario('a code question in the app, without the computer', async (c) => {
     const kept = await p.keep(mine.id);
     c.check('the course is kept by the built app', kept === mine.id, kept);
     p.g.close();
-    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
     const editor = () => p.tab.run(async () => { for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) if (/CodeEditor/.test(r.url)) return true; return false; });
     c.check('fixture: its editor is not on this phone', !(await editor()));
     await p.press('Got it, continue');
