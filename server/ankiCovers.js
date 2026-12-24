@@ -282,8 +282,8 @@ const NUMBERS = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 
 function transformOf(raw) {
     let m = IDENTITY;
-    // Longer is no transform a drawing program writes.
-    for (const [, name, args] of String(raw ?? '').slice(0, 1000).matchAll(/([a-zA-Z]+)\s*\(([^()]*)\)/g)) {
+    // Longer is no transform a drawing program writes, and no name of one has more letters.
+    for (const [, name, args] of String(raw ?? '').slice(0, 1000).matchAll(/([a-zA-Z]{1,12})\s*\(([^()]*)\)/g)) {
         const v = (args.match(NUMBERS) ?? []).map(Number);
         const rad = (v[0] ?? 0) * Math.PI / 180;
         const own = name === 'matrix' && v.length === 6 ? v
