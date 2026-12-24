@@ -24,8 +24,9 @@ import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './AnswerNotes';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
-import { begunCheck, dropBegun, keepBegun, type BegunCheck, type SentCheck } from '../offline/begunChecks';
+import { begunCheck, dropBegun, keepBegun, type BegunCheck } from '../offline/begunChecks';
 import { giveCheck, useCheckRefused, useCheckSaid, useCheckWaits, type CheckGiven, type CheckOutcome } from '../offline/checks';
+import { isStored } from '../offline/answerStore';
 import { keptHere } from '../offline/courses';
 import { fromDevice } from '../offline/fromDevice';
 import { gotNoAnswer, isSlowCheck, serverDown } from '../utils/serverReach';
@@ -44,7 +45,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked.
  *  `unmarked: 'computer'`: handed in without the computer, which alone can mark it. */
-export type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -130,13 +131,16 @@ export default function MasteryGateModal({
     useEffect(() => (answering ? holdReload('mastery-check') : undefined), [answering]);
     // While the computer is gone they are written down on this device too
     // (`offline/begunChecks.ts`), and the check is opened again as it was left:
-    // `begun`. `onDisk`: this device's word on the last write, null before it.
+    // `begun`. `onDisk`: this device's word on the last write, null before it
+    // and when it is long in coming.
     const [begun, setBegun] = useState<BegunCheck | null>(null);
     const [onDisk, setOnDisk] = useState<boolean | null>(null);
-    /** Is a row of this check on the disk, or on its way there? Null while there is none on screen. */
+    /** Is a row of this check on the disk, or on its way there? Null while there is none on screen, and when there may be one that could not be read. */
     const rowRef = useRef<boolean | null>(null);
     const answeredAt = useRef(0);
-    const drop = () => { if (rowRef.current) dropBegun(nodeId); };
+    /** The attempt id of the check on screen, from its draw on: it is kept and handed in under it. */
+    const attemptRef = useRef('');
+    const drop = () => { if (rowRef.current) dropBegun(attemptRef.current); };
     // Passed by, it is not taken up again.
     const onMarkAnyway = markAnyway && (() => { drop(); markAnyway(); });
     const onSkip = skip && (() => { drop(); skip(); });
@@ -209,7 +213,7 @@ export default function MasteryGateModal({
     // The last send of the check on screen: the draw it answers, its answers
     // and reports, how they were graded, its attempt id, and all of it as it
     // was `given`.
-    const sentRef = useRef<SentCheck & { questions: DrawnQuestion[]; given?: CheckGiven } | null>(null);
+    const sentRef = useRef<{ questions: DrawnQuestion[]; answers: string; results: Record<number, CheckResult>; correct: number; id: string; timings: AnswerTiming[]; given?: CheckGiven } | null>(null);
 
     useEffect(() => {
         if (!isOpen || !nodeId) {
@@ -233,6 +237,7 @@ export default function MasteryGateModal({
         setBegun(null);
         setOnDisk(null);
         rowRef.current = null;
+        attemptRef.current = newAttemptId();
         setAnswerResults({});
         setSubmitted(false);
         setResult(null);
@@ -281,27 +286,32 @@ export default function MasteryGateModal({
                 // unless the draw held questions back for want of a verdict.
                 const draw = api.drawMasteryCheck(nodeId);
                 draw.catch(() => { /* heard below */ });
-                const left = await begunCheck(nodeId, projectId);
+                // Unreadable, nothing is written either: it may hold answers.
+                let mayKeep = true;
+                const left = await begunCheck(nodeId, projectId).catch(() => { mayKeep = false; return null; });
                 if (cancelled) return;
                 if (left) {
-                    // Of the draw it takes what may have changed since, if the computer can say.
-                    const now = await draw.catch(async (err) => { if (await gotNoAnswer(err)) return null; throw err; });
-                    if (cancelled) return;
                     const open = left.questions.findIndex((q, i) => left.answers[i] === undefined && defaultAnswer(q) === '');
-                    sentRef.current = left.sent ? { ...left.sent, questions: left.questions } : null;
                     rowRef.current = true;
+                    attemptRef.current = left.id;
                     answeredAt.current = left.at;
                     setBegun(left);
                     setOnDisk(true);
                     setBankSize(0);
-                    setMinQ(now?.minQuestions ?? left.minQ);
-                    setRetake(now ? now.status === 'completed' : left.retake);
+                    setMinQ(left.minQ);
+                    setRetake(left.retake);
                     setQuestions(left.questions);
                     setAnswers(left.answers);
                     setHelped(new Set(left.helped));
                     setCurrentQ(open < 0 ? left.questions.length - 1 : open);
                     setLoading(false);
                     setGenerating(false);
+                    // Of the draw it takes what may have changed since, if the computer can say.
+                    void draw.then((now) => {
+                        if (cancelled) return;
+                        setMinQ(now.minQuestions ?? left.minQ);
+                        setRetake(now.status === 'completed');
+                    }, () => { /* it stays as it was */ });
                     return;
                 }
                 const drawn = await draw;
@@ -527,7 +537,8 @@ export default function MasteryGateModal({
                 const drawnList = fromDraw
                     ? allQuestions
                     : [...allQuestions].sort(() => Math.random() - 0.5).slice(0, 10);
-                rowRef.current = false;
+                rowRef.current = mayKeep ? false : null;
+                if (!mayKeep) setOnDisk(false);
                 setQuestions(drawnList);
                 setLoading(false);
                 setGenerating(false);
@@ -608,14 +619,10 @@ export default function MasteryGateModal({
     };
 
     /** The check on screen, to be taken up again as it is. */
-    const asLeft = (): BegunCheck => {
-        const { questions: of, answers: key, results, correct, id, timings } = sentRef.current ?? {};
-        return {
-            node: nodeId, projectId, at: answeredAt.current, questions, answers, helped: [...helped], minQ, retake,
-            timings: questions.map((_, i) => clocks.read(i)),
-            ...(of === questions ? { sent: { answers: key!, results: results!, correct: correct!, id: id!, timings: timings! } } : {}),
-        };
-    };
+    const asLeft = (): BegunCheck => ({
+        id: attemptRef.current, node: nodeId, projectId, at: answeredAt.current, questions, answers, helped: [...helped], minQ, retake,
+        timings: questions.map((_, i) => clocks.read(i)),
+    });
 
     const handleSubmit = useCallback(async () => {
         if (questions.length === 0) return;
@@ -693,7 +700,15 @@ export default function MasteryGateModal({
             const asked = questions
                 .flatMap((q, i) => (left(i) ? [] : [askedEntry(q, !!results[i]?.correct)]))
                 .filter(a => a.quizId != null);
-            if (!resend) sentRef.current = { questions, answers: answerKey, results, correct, id: newAttemptId(), timings: questions.map((_, i) => clocks.read(i)) };
+            if (!resend) {
+                // Changed since it was sent: another sitting, kept under its own name too.
+                if (sentRef.current?.questions === questions) {
+                    drop();
+                    attemptRef.current = newAttemptId();
+                    if (rowRef.current) void keepBegun(asLeft());
+                }
+                sentRef.current = { questions, answers: answerKey, results, correct, id: attemptRef.current, timings: questions.map((_, i) => clocks.read(i)) };
+            }
             const timings = sentRef.current!.timings;
             const attemptId = sentRef.current!.id;
             // What this sitting showed and how each went, kept so it can be
@@ -718,11 +733,9 @@ export default function MasteryGateModal({
             const given: CheckGiven = [projectId, nodeId, correct, total, kept, asked, attemptId, review, unscored];
             sentRef.current!.given = given;
             setCheckId(attemptId);
-            // Its attempt id is on the disk before it is sent: a page killed
-            // from here on hands it in again as the same check.
-            if (rowRef.current && onDisk !== false) await keepBegun(asLeft());
             const { saved, outcome } = await giveCheck(given, nodeTitle);
-            drop();
+            // On a device with no room for the answer the begun check is the only copy.
+            if (saved || isStored(attemptId)) drop();
             rowRef.current = false;
             setOnDisk(null);
             setHandedIn(saved && outcome ? null : attemptId);
@@ -740,7 +753,7 @@ export default function MasteryGateModal({
         } finally {
             setSubmitting(false);
         }
-    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks, onDisk, retake]);
+    }, [questions, answers, helped, nodeId, nodeTitle, projectId, t, isReported, minQ, clocks, retake]);
 
     useEffect(() => {
         if (computerSaid && !submitting) showOutcome(computerSaid, false);
@@ -805,12 +818,13 @@ export default function MasteryGateModal({
     // One too few of whose questions still count is no check any more, and is not kept.
     const worthKeeping = questions.filter((_, i) => !isReported(i) && !helped.has(i)).length >= minQ;
     useEffect(() => {
-        if (!isOpen || !questionPhase || submitting || locked || rowRef.current === null || (!down && !rowRef.current)) return;
+        if (!isOpen || !questionPhase || submitting || locked || rowRef.current === null || (!down && !rowRef.current) || !Object.keys(answers).length) return;
         if (!worthKeeping) { drop(); setOnDisk(false); return; }
         rowRef.current = true;
         let last = true;
-        void keepBegun(asLeft()).then(there => { if (last) setOnDisk(there); });
-        return () => { last = false; };
+        const long = setTimeout(() => setOnDisk(null), 1_000);
+        void keepBegun(asLeft()).then(there => { if (last) { clearTimeout(long); setOnDisk(there); } });
+        return () => { last = false; clearTimeout(long); };
     }, [isOpen, questionPhase, submitting, locked, down, worthKeeping, answers, helped]);
 
     // Every way out of a pass is the same: Continue, the X and Escape all go
@@ -900,7 +914,7 @@ export default function MasteryGateModal({
                                 </p>
                             )}
                             {questionPhase && begun && !locked && (
-                                <p className="text-xs text-slate-500 dark:text-slate-400">
+                                <p className="text-xs text-balance text-slate-500 dark:text-slate-400">
                                     {t("Your answers from {{date}}, not submitted yet", { date: dayLabel(new Date(begun.at).toISOString()) })}
                                 </p>
                             )}
