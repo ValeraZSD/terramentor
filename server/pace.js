@@ -191,16 +191,18 @@ export function libraryPace({ now = Date.now(), timeZone = learnerTimeZone() } =
  * What a new course is sized with when it has a date: the study week of the
  * learner's newest dated course (Monday to Friday before one), and their best
  * run of topics a week once there is a month of record, else null.
+ * `from`: the first day of a course that is continued. Its time was counted from
+ * there, so the days off since then are left out of it again.
  *
  * @returns {{ today: string, studyDays: number[], perWeek: number|null, daysOff: { first: string, last: string }[] }}
  */
-export function newCoursePace(opts = {}) {
+export function newCoursePace({ from = null, ...opts } = {}) {
     const { today, topics } = libraryPace(opts);
     return {
         today,
         studyDays: readStudyDays(statements().lastWeek.get()?.study_days),
         perWeek: topics.weeksOfData >= RANGE_FROM_WEEKS && topics.best > 0 ? topics.best : null,
-        daysOff: daysOffRanges().filter(r => r.last >= today),
+        daysOff: daysOffRanges().filter(r => r.last >= (from ?? today)),
     };
 }
 

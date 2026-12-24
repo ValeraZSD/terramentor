@@ -102,6 +102,27 @@ const afterDaysOff = (daysOff, from, n) => {
     }
     return at;
 };
+const meanOf = (blocks) => {
+    const weights = blocks.reduce((a, b) => a + b.weight, 0);
+    return weights > 0 ? blocks.reduce((a, b) => a + b.count * b.weight, 0) / weights : 0;
+};
+/**
+ * A stretch as full weeks of study, `{ count, weight }` each: a week with days
+ * off is what the work on its open days would make of seven, and weighs as much
+ * as it had of them. Less than one week of open days says little about a pace,
+ * so it is scaled down: three topics on the one open day of a month is no 21 a
+ * week. Days off never make a stretch slower than its plain count.
+ */
+function fullWeeks(weeks, weightOf) {
+    const plain = weeks.map((w, i) => ({ count: w.count, weight: weightOf(i) }));
+    if (!weeks.some(w => w.off)) return plain;
+    const open = weeks.map(w => (7 - (w.off ?? 0)) / 7);
+    const sure = Math.min(1, open.reduce((a, b) => a + b, 0));
+    const studied = plain
+        .map((w, i) => ({ count: (w.count - (weeks[i].onDaysOff ?? 0)) / open[i] * sure, weight: w.weight * open[i] }))
+        .filter(w => w.weight > 0);
+    return meanOf(studied) > meanOf(plain) ? studied : plain;
+}
 const round2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 
 /**
@@ -112,13 +133,13 @@ const round2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
  * start on or after `since` (the day the record begins) are weeks of data.
  *
  * A day the learner took off is no slow day: a week counts by the days it had
- * for studying, and one that was all days off is no week of data for the
- * recent pace.
+ * for studying, in the recent pace, the best one and the finish they give, and
+ * one that was all days off counts in none of them (`fullWeeks`).
  *
  * @param {string[]} days   one `YYYY-MM-DD` per unit of work closed (repeats allowed)
  * @param {{ since: string|null, today: string, daysOff?: { first: string, last: string }[] }} at
  *   `daysOff`: ranges in order that never overlap
- * @returns {{ weeks: Array<{ start: string, end: string, count: number, off?: number }>, weeksOfData: number,
+ * @returns {{ weeks: Array<{ start: string, end: string, count: number, off?: number, onDaysOff?: number }>, weeksOfData: number,
  *   recent: number|null, best: number|null, bestStretch: { start: string, end: string }|null,
  *   quietWeeks: number }}  weeks newest first
  */
@@ -141,32 +162,26 @@ export function learnerPace(days, { since, today, daysOff = [] }) {
             const end = t - 1 - i * 7;
             const start = end - 6;
             if (start < first) break;
-            let count = 0;
-            for (let d = start; d <= end; d++) count += perDay.get(d) || 0;
             const off = offBetween(daysOff, start, end + 1);
-            weeks.push({ start: dayStr(start), end: dayStr(end), count, ...(off ? { off } : {}) });
+            let count = 0, onDaysOff = 0;
+            for (let d = start; d <= end; d++) {
+                const done = perDay.get(d) || 0;
+                count += done;
+                if (off && done && offBetween(daysOff, d, d + 1)) onDaysOff += done;
+            }
+            weeks.push({ start: dayStr(start), end: dayStr(end), count, ...(off ? { off, onDaysOff } : {}) });
         }
     }
 
     const n = weeks.length;
-    let recent = null;
-    if (n > 0) {
-        let sum = 0, wsum = 0;
-        for (let i = 0; i < Math.min(n, RECENT_WEEKS); i++) {
-            sum += weeks[i].count * weightOf(i);
-            wsum += weightOf(i) * (7 - (weeks[i].off ?? 0)) / 7;
-        }
-        recent = wsum > 0 ? sum / wsum : 0;
-    }
+    const recent = n > 0 ? meanOf(fullWeeks(weeks.slice(0, RECENT_WEEKS), weightOf)) : null;
 
     // Best run of four (or of every week there is, while there are fewer). Newest
     // first, so of two equal runs the more recent one is named.
     let best = null, bestStretch = null;
     const run = Math.min(n, BEST_RUN_WEEKS);
     for (let i = 0; run > 0 && i + run <= n; i++) {
-        let s = 0;
-        for (let k = i; k < i + run; k++) s += weeks[k].count;
-        const mean = s / run;
+        const mean = meanOf(fullWeeks(weeks.slice(i, i + run), () => 1));
         if (best == null || mean > best + EPS) {
             best = mean;
             bestStretch = { start: weeks[i + run - 1].start, end: weeks[i].end };
@@ -236,18 +251,22 @@ function finishRanges(pace, open, t, daysOff) {
     const at = (n) => dayStr(afterDaysOff(daysOff, t, n - 1));
     const asRange = (r, stretch) => (r ? { from: at(r.low), to: at(Math.max(r.high, r.low + 1)), stretch } : null);
 
+    // Days off to come are stepped over (`at`), so a week replayed is a full one.
+    const replay = (weeks, weightOf) => {
+        const full = fullWeeks(weeks, weightOf);
+        return replayRange(full.map(w => w.count), full.map(w => w.weight), open);
+    };
     const k = Math.min(pace.weeksOfData, RECENT_WEEKS);
     const recentWeeks = pace.weeks.slice(0, k);
-    const studied = recentWeeks.map((w, i) => ({ ...w, weight: weightOf(i) })).filter(w => (w.off ?? 0) < 7);
     const recent = asRange(
-        studied.length ? replayRange(studied.map(w => w.count), studied.map(w => w.weight), open) : null,
+        replay(recentWeeks, weightOf),
         { start: recentWeeks[k - 1].start, end: recentWeeks[0].end },
     );
 
     let best = null;
     if (pace.bestStretch) {
         const bestBlocks = pace.weeks.filter(w => w.start >= pace.bestStretch.start && w.end <= pace.bestStretch.end);
-        best = asRange(replayRange(bestBlocks.map(w => w.count), bestBlocks.map(() => 1), open), pace.bestStretch);
+        best = asRange(replay(bestBlocks, () => 1), pace.bestStretch);
     }
     return { recent, best };
 }
