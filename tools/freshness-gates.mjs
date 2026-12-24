@@ -239,6 +239,9 @@ console.log('\n--- the service worker is a build artefact ----------------------
         return emitted.source;
     };
     ok('an edit to the theme boot script alone emits a different worker', withBoot('/* a */') !== withBoot('/* b */'));
+    // The water of a reload is built, under a name that never changes.
+    const withWater = (source) => emit({ ...bundleOf('assets/index-1.js'), 'reload-water.js': { type: 'asset', source } }).source;
+    ok('the water of a reload is precached, and an edit to it alone emits a different worker', withWater('a').includes('"/reload-water.js"') && withWater('a') !== withWater('b'));
 
     const { runInNewContext } = await import('node:vm');
     const navigate = async ({ status = 200, redirected = false, headers = { 'content-type': 'text/html; charset=utf-8' } } = {}) => {
@@ -387,6 +390,8 @@ console.log('\n--- the service worker is a build artefact ----------------------
         // The page after an update waits for its film before the first paint.
         check('the update film comes from the cache first',
             (await within(online('/update-moment.js'), 1500))?.body ?? 'no answer', 'kept');
+        check('...and so does the water of a reload',
+            (await within(online('/reload-water.js'), 1500))?.body ?? 'no answer', 'kept');
         // Not kept (its download failed at install) and a server that never
         // answers: the page is waiting for this script, so the wait has an end.
         const empty = runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: (_, { signal } = {}) => new Promise((_r, no) => { signal?.addEventListener('abort', () => no(new Error('aborted'))); }) });
