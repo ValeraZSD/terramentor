@@ -130,6 +130,8 @@ export function createSyncDriver(deps) {
         // Lines or files the account had no room for: tried again on this
         // clock, since no edit or news may come to start a round when room is made.
         heldRetryAt: null,
+        // What the rows left could not be put right: a round tries again then.
+        repairAt: null,
         lastAttemptAt: null,
         lastRound: null,
         // Rounds that brought rows from the account, counted for as long as
@@ -237,6 +239,8 @@ export function createSyncDriver(deps) {
 
     /** From the start, and while a round is on its way: the app may close, or the round fail, between the last rows and what follows them. */
     let owesAfterRows = true;
+    // How often in a row that failed. No edit or news may come to start the round that tries it again.
+    let repairFailures = 0;
 
     async function round(master) {
         let mark = null;
@@ -263,7 +267,13 @@ export function createSyncDriver(deps) {
                 // Put right after the round that brought them: the screens hear of it now.
                 if (afterRows() > 0 && !came) s.changes++;
                 owesAfterRows = false;
-            } catch (err) { log(`after the rows: ${err?.message ?? err}`); }
+                repairFailures = 0;
+                s.repairAt = null;
+            } catch (err) {
+                repairFailures++;
+                s.repairAt = now() + BACKOFF_MS[Math.min(repairFailures, BACKOFF_MS.length) - 1];
+                log(`after the rows: ${err?.message ?? err}`);
+            }
         }
         if (rows.paused) {
             if (rows.paused.refused === 'master_changed') return survey(master, { replaced: true });
@@ -722,7 +732,7 @@ export function createSyncDriver(deps) {
         }
         Object.assign(s, {
             connection: null, handover: null, choice: null, choiceMaster: null, lastConnectError: null, removed: false, paused: null, offline: null,
-            error: null, failures: 0, retryAt: null, heldRetryAt: null, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
+            error: null, failures: 0, retryAt: null, heldRetryAt: null, repairAt: null, lastRound: null, mark: null, account: null, accountAt: 0, accountAgainAt: null,
             clockWarning: false, files: null, stopping: false,
         });
         s.notices.clear();
@@ -754,6 +764,7 @@ export function createSyncDriver(deps) {
             return;
         }
         if (s.heldRetryAt && t >= s.heldRetryAt) { s.heldRetryAt = null; kick('held'); return; }
+        if (s.repairAt && t >= s.repairAt) { s.repairAt = null; kick('repair'); return; }
         if (t - s.lastNewsAt >= NEWS_EVERY_MS && syncIsOn(db) && metaOf(db, 'master')) {
             s.lastNewsAt = t;
             ask(checkNews);

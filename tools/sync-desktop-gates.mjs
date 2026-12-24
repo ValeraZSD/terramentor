@@ -472,6 +472,25 @@ console.log('--- "anything new?" ---');
     await A.idle();
     A.putRight = 0;
     check('rows of a round that failed after them are put right by the next one, and the screens reload', [...cameIn, A.arrived - owedBefore, A.status().changes - toldBefore], ['changed on B once more', 0, 1, 1]);
+    // What the rows leave cannot be put right just now, and nothing new comes: it is tried again on its own clock, then no more.
+    Bd.run("UPDATE flashcards SET back = 'changed on B, not put right' WHERE front = 'Chemistry front 0.0'");
+    Bd.driver.syncNow();
+    await Bd.idle();
+    const triesBefore = A.arrived, tries = [];
+    A.appFails = true;
+    A.driver.syncNow();
+    await A.idle();
+    const failed = A.status();
+    for (const fails of [true, false, false]) {
+        A.appFails = fails;
+        tries.push(A.arrived - triesBefore);
+        clock += 61_000;
+        A.driver._tick();
+        await A.idle();
+    }
+    tries.push(A.arrived - triesBefore);
+    clock -= 3 * 61_000;
+    check('a repair that failed is tried again with no news, and the round it was in is no failure', [failed.error, failed.retryAt, ...tries], [null, null, 1, 2, 3, 3]);
     const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
