@@ -37,7 +37,7 @@ export function TuningBlock({ title, note, actions, hint, result, quietResult, c
                 <p className={`${ACTION_LINE_TEXT} text-sm text-muted`}>{hint}</p>
                 <ActionLine>{actions}</ActionLine>
             </div>
-            <div role="status">
+            <div role="status" className="relative">
                 {result
                     ? <div className="mt-2 text-sm text-secondary">{result}</div>
                     : quietResult && <p className="sr-only">{quietResult}</p>}
