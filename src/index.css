@@ -1048,7 +1048,7 @@ html[data-larger-ui] [data-switch-spill] {
   [data-segmented="track"] {
     border: 1px solid ButtonText;
   }
-  [data-segmented="chips"] > button[data-segment] {
+  [data-segmented="chips"] button[data-segment] {
     border: 1px solid ButtonText;
   }
   /* A rail scrolls sideways, and overflow-x clips its top and bottom too:
@@ -1922,9 +1922,16 @@ body > div[id^="dvisual-mermaid-"] {
 .visual-block-stage .function-plot .y.axis path,
 .visual-block-stage .function-plot .tick line {
   stroke: var(--vb-line);
+  /* function-plot's own 0.1 (0.2 on the origin) is no grid to count squares
+     on: read, never competing with a curve. */
+  opacity: 0.55;
 }
 .visual-block-stage .function-plot .origin {
   stroke: var(--vb-muted);
+  opacity: 0.6;
+  /* What the arrival fades it in to: the library's own 0.2 would jump to 0.6
+     when the drawing is done. */
+  --vb-op: 0.6 !important;
 }
 
 /* A graph's points of interest (plotKeyPointLayer.ts): hidden until the
@@ -1938,6 +1945,18 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .visual-block-stage .vb-keypoints.is-visible {
   opacity: 1;
+}
+/* While a value is dragged the graph shows that value's own marks alone. */
+.visual-block-stage:has(.vb-readout-grips .is-held) .vb-keypoints.is-visible {
+  opacity: 0;
+}
+/* The way back after a pan or zoom, inside the plot's lower left corner: the
+   values' knobs run along its top and right edges, and it must cover neither. */
+.vb-plot-reset {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--vb-plot-left, 40px) + 3px);
+  bottom: 23px;
 }
 .visual-block-stage .vb-keypoint-dot {
   stroke-width: 1.5px;
@@ -1961,6 +1980,22 @@ body > div[id^="dvisual-mermaid-"] {
 /* The cursor's own readout is a hollow ring, so it never passes for one of
    the filled dots that mark a point worth reading: the cursor can stop
    anywhere on a curve, the dots only where something happens. */
+/* While a value is asked about, a tap or click brings its line there, with its
+   coordinates: the cursor's own would lie across them. */
+.visual-block-stage .function-plot:has(.vb-readout-line) g.tip {
+  visibility: hidden;
+}
+.visual-block-stage .function-plot g.tip text {
+  font-size: 0.8125rem;
+  fill: rgb(var(--c-slate-800));
+  stroke: rgb(var(--c-white));
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+.dark .visual-block-stage .function-plot g.tip text {
+  fill: rgb(var(--c-slate-100));
+  stroke: rgb(var(--c-slate-900));
+}
 .visual-block-stage .function-plot g.tip circle {
   fill: none;
   stroke: var(--vb-muted);
@@ -2026,6 +2061,70 @@ body > div[id^="dvisual-mermaid-"] {
 }
 .visual-block-stage .vb-readout-edge {
   stroke-width: 1.25px;
+}
+/* A line at a value asked about, and the knob that moves it: solid, so it reads
+   as a thing to take hold of beside the dashed lines that only point, and in
+   the knob's own colour: in the axes' grey, x = 0 looked like one more bound. */
+.visual-block-stage .vb-readout-guide {
+  stroke: rgb(var(--c-slate-800));
+  stroke-width: 1.5px;
+  opacity: 0.8;
+}
+.dark .visual-block-stage .vb-readout-guide {
+  stroke: rgb(var(--c-slate-100));
+}
+.visual-block-stage .vb-readout-guide.is-on-curve {
+  opacity: 0.3;
+}
+.visual-block-stage .vb-readout-knob {
+  stroke-width: 2px;
+  transition: transform 120ms ease-out;
+}
+.visual-block-stage .vb-readout-grips g:hover .vb-readout-knob,
+.visual-block-stage .vb-readout-grips .is-held .vb-readout-knob {
+  transform: scale(1.25);
+}
+/* Waiting at the edge for a value past the window: there, but not at a value. */
+.visual-block-stage .vb-readout-grips .is-past .vb-readout-knob,
+.visual-block-stage .vb-readout-grips .is-past .vb-readout-arrow {
+  opacity: 0.45;
+}
+/* Which end of the area a handle is, in the word beside its box. */
+.visual-block-stage .function-plot .vb-readout-word {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  fill: rgb(var(--c-slate-800));
+  stroke: rgb(var(--c-white));
+  stroke-width: 3px;
+  paint-order: stroke;
+}
+.dark .visual-block-stage .function-plot .vb-readout-word {
+  fill: rgb(var(--c-slate-100));
+  stroke: rgb(var(--c-slate-900));
+}
+/* The line itself is taken by a mouse only (plotReadoutLayer.ts). */
+.vb-readout-grips .vb-readout-line {
+  pointer-events: none;
+}
+.vb-readout-grips.by-mouse .vb-readout-line {
+  pointer-events: stroke;
+}
+/* An asked value's coordinates beside its dot: plainer than a named point's
+   label, which says more and is opened on purpose. */
+.vb-keypoint-label.is-value {
+  z-index: 0;
+  padding: 0 0.25rem;
+  border-color: transparent;
+  background: rgb(var(--c-white) / 0.85);
+  box-shadow: none;
+}
+.dark .vb-keypoint-label.is-value {
+  border-color: transparent;
+  background: rgb(var(--c-slate-900) / 0.85);
+  box-shadow: none;
+}
+.vb-keypoint-label.is-value .vb-keypoint-kind {
+  display: none;
 }
 /* The readouts' columns of numbers are interface, not course text: each cell
    keeps the left-to-right direction it is given (PlotReadoutPanel.tsx) instead
