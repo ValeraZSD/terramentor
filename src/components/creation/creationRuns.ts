@@ -30,11 +30,10 @@ import {
 } from './liveTree';
 import { type LogEntry, eventToLogEntry } from './creationLog';
 
-/** The New course dialog and the run screen it hands over to are ONE box: the
- *  same width and a FIXED height, so adding a file, typing a goal, switching to
- *  Import or pressing Create never resizes the dialog under the reader — the
- *  content changes inside a frame that stays put, and what does not fit
- *  scrolls. */
+/** The New course dialog and a run's Outline have one width and a FIXED height,
+ *  so adding a file, typing a goal or switching to Import never resizes the
+ *  dialog under the reader: the content changes inside a frame that stays put,
+ *  and what does not fit scrolls. */
 // 44rem holds the form with several sources and a failed link's fix open
 // (35rem held only one file and cut the material list); a window lower than
 // that gets 90% of its height and the rest scrolls, with the shade saying so.
@@ -547,7 +546,37 @@ export function dismissCreationRun(key: string) {
     });
 }
 
-export const openCreationRun = (key: string) => useCreationRuns.setState({ viewing: key });
+/** What a run's screen grows out of: a pressed button (its middle, its size,
+ *  its corners), and what to do once the screen covers the page. */
+interface Opening { key: string; at: { x: number; y: number; w: number; h: number; r: number } | null; covered?: () => void }
+let opening: Opening | null = null;
+const COVER_MS = 5000;
+
+/**
+ * Open the screen of a run. `from`: the button it was opened with, else the
+ * one that has the focus. `covered` is called once, when the screen stands
+ * over the page or is gone again: the New course form stays under it until
+ * then, or the page would show through between the two. A screen whose code
+ * never arrives does not keep the form.
+ */
+export function openCreationRun(key: string, from?: Element | null, covered?: () => void) {
+    if (useCreationRuns.getState().viewing !== key) {
+        const active = typeof document === 'undefined' ? null : document.activeElement;
+        const el = from ?? (active === document.body ? null : active);
+        const r = el?.getBoundingClientRect();
+        let told = false;
+        opening = {
+            key,
+            at: el && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(getComputedStyle(el).borderRadius) || 0 } : null,
+            covered: covered && (() => { if (!told) { told = true; covered(); } }),
+        };
+        if (covered) window.setTimeout(opening.covered!, COVER_MS);
+    } else covered?.();
+    useCreationRuns.setState({ viewing: key });
+}
+
+/** The opening of this run's screen, for the screen itself. */
+export const takeOpening = (key: string): Opening | null => (opening?.key === key ? opening : null);
 
 /** Close the run's screen. A live run keeps going; a settled one is done with. */
 export function closeCreationView() {

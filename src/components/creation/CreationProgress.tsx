@@ -46,7 +46,7 @@ function useNow(on: boolean): number {
 }
 
 /** Everything both pieces read off one run, on one clock. */
-function useRunProgress(run: CreationRun) {
+export function useRunProgress(run: CreationRun) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
     const live = isRunLive(run);

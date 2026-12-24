@@ -1,0 +1,225 @@
+/**
+ * The islands on the creation screen: owns the canvas, its size, its frames
+ * and its graphics memory. What is drawn is `sceneState.ts`, how is
+ * `islands/islandsScene.js`.
+ *
+ * The scene is made for one size, one theme and one text size. When any of them
+ * changes it is made again where it stands, without arriving a second time, and
+ * comes in through the picture it replaces. A
+ * browser that takes the graphics away gets one new try; after that, and where
+ * there is no WebGL, `onNone` asks the screen for its plain list.
+ */
+import { type RefObject, useEffect, useRef, useState } from 'react';
+import { cx } from '../ui/vocabulary';
+import { createIslands, ENTER_S, type Islands, type IslandsEnv, islandsReady, LEAVE_S, prepareIslands } from './islands/islandsScene.js';
+import { type SceneMemory, sceneAt } from './sceneState';
+
+/** At most this many pixels: a 4K window is drawn a little softer, not slower. */
+const MOST_PIXELS = 2.2e6;
+/** A scene made again for another layout comes in through the one it replaces. */
+const SWAP_MS = 320;
+/** Width and height together changed by more than this part: another shape. */
+const MISFIT = 0.15;
+/** A browser that has not made the programs by then is asked for them anyway. */
+const WAIT_MS = 6000;
+/** After this long without a change a still picture is not drawn again. */
+const REST_MS = 1500;
+
+type Ready = { canvas: HTMLCanvasElement; gl: WebGLRenderingContext };
+interface Drawn { canvas: HTMLCanvasElement; scene: Islands }
+const drop = (old: Drawn) => { old.scene.dispose(); old.canvas.remove(); };
+let ready: Ready | null = null;
+let dropTimer: number | undefined;
+
+function newCanvas(): Ready | null {
+    const canvas = document.createElement('canvas');
+    try {
+        const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+        return gl ? { canvas, gl } : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Has the graphics programs made while the New course form is open, beside the
+ * page, so that Create finds them there. Returns the way to give them back when
+ * the form closes; a scene opened just after still takes them.
+ */
+export function prepareScene(): () => void {
+    window.clearTimeout(dropTimer);
+    if (!ready) {
+        ready = newCanvas();
+        if (ready) prepareIslands(ready.gl);
+    }
+    return () => {
+        dropTimer = window.setTimeout(() => {
+            ready?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+            ready = null;
+        }, 1500);
+    };
+}
+
+function takeCanvas(): Ready | null {
+    window.clearTimeout(dropTimer);
+    const kept = ready;
+    ready = null;
+    return kept && !kept.gl.isContextLost() ? kept : newCanvas();
+}
+
+export interface SceneFrame {
+    /** Topics the islands show as written. */
+    landed: number;
+    /** The page may say the course is ready: its last topics have landed. */
+    said: boolean;
+    /** The first picture is drawn. */
+    begun: boolean;
+    /** The sea has come in over the page under it. */
+    covers: boolean;
+}
+
+export default function CreationScene({ memory, openedAt, look, envKey, width, height, late, resumed, leaving, onDrawn, onFrame, onLeft, onNone, onNoRoom }: {
+    memory: RefObject<SceneMemory | null>;
+    /** `performance.now()` at the scene's second 0; moved to its first frame. */
+    openedAt: RefObject<number>;
+    /** Measures the page as it is now: everything the scene has to know of it. */
+    look: () => Omit<IslandsEnv, 'gl' | 'dpr'> | null;
+    /** Changes whenever `look` would answer differently: size, theme, language. */
+    envKey: string;
+    /** The room there is now; 0 while it is not measured. */
+    width: number;
+    height: number;
+    /** The page went on without the picture: it fades in, the sea already there. */
+    late: boolean;
+    /** The plain list stood here before: the picture takes up where the run is. */
+    resumed: boolean;
+    leaving: boolean;
+    /** A picture for the page as it is now stands there. */
+    onDrawn: () => void;
+    onFrame: (frame: SceneFrame) => void;
+    onLeft: () => void;
+    onNone: () => void;
+    /** `look` found no room for a picture on the page as it is now. */
+    onNoRoom: () => void;
+}) {
+    const host = useRef<HTMLDivElement>(null);
+    const live = useRef({ look, late, onDrawn, onFrame, onLeft, onNone, onNoRoom });
+    live.current = { look, late, onDrawn, onFrame, onLeft, onNone, onNoRoom };
+    const leaveAt = useRef<number | null>(null);
+    const made = useRef(resumed ? 1 : 0);
+    const lost = useRef(0);
+    /** Pictures of an earlier layout, held until the next one is drawn. */
+    const standing = useRef<Drawn[]>([]);
+    const sized = width > 0 && height > 0;
+    /** The size the picture was made for. In a window of another shape (a phone
+     *  turned) its names would lie across the page's words: it is only colours,
+     *  out of focus, until the next one is there. */
+    const [madeFor, setMadeFor] = useState<[number, number] | null>(null);
+    const misfit = !!madeFor && sized && Math.abs(width / madeFor[0] - 1) + Math.abs(height / madeFor[1] - 1) > MISFIT;
+    const misfits = useRef(misfit);
+    misfits.current = misfit;
+    if (leaving && leaveAt.current === null) leaveAt.current = performance.now();
+    if (!leaving) leaveAt.current = null;
+
+    useEffect(() => {
+        const at = host.current;
+        if (!at || !sized) return;
+        let frame = 0;
+        let scene: Islands | null = null;
+        let canvas: HTMLCanvasElement | null = null;
+
+        const start = () => {
+            const got = takeCanvas();
+            if (!got) { live.current.onNone(); return; }
+            prepareIslands(got.gl);
+            // Where the browser has never met the programs, making them takes a
+            // second or more. The page is not held up for it.
+            const from = performance.now();
+            const wait = () => {
+                if (islandsReady(got.gl) || performance.now() - from > WAIT_MS) begin(got);
+                else frame = requestAnimationFrame(wait);
+            };
+            wait();
+        };
+        const begin = (got: Ready) => {
+            const env = live.current.look();
+            if (!env) { live.current.onNoRoom(); return; }
+            canvas = got.canvas;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MOST_PIXELS / (env.w * env.h)));
+            canvas.width = Math.round(env.w * dpr);
+            canvas.height = Math.round(env.h * dpr);
+            canvas.className = 'absolute inset-0 h-full w-full object-cover';
+            canvas.addEventListener('webglcontextlost', onLost);
+            try {
+                scene = createIslands(canvas, { ...env, gl: got.gl, dpr });
+            } catch (e) {
+                console.warn('[creation] the scene could not be drawn', e);
+                stop();
+                live.current.onNone();
+                return;
+            }
+            // Its second 0 is its first frame, not the press: making it took a moment.
+            const first = made.current++ === 0;
+            const fades = first ? live.current.late : !standing.current.length;
+            if (first) openedAt.current = performance.now() - (fades ? ENTER_S * 1000 : 0);
+            let shown: SceneMemory | null = null;
+            let changedAt = 0;
+            let told = '';
+            /** Everything the run reported is in the picture. */
+            let settled = false;
+            const draw = (now: number) => {
+                frame = requestAnimationFrame(draw);
+                const m = memory.current;
+                if (!m || !scene) return;
+                if (m !== shown) { shown = m; changedAt = now; settled = false; }
+                const left = leaveAt.current;
+                if (env.still && settled && left === null && now - changedAt > REST_MS) return;
+                const t = Math.max(0, (now - openedAt.current) / 1000);
+                const moment = sceneAt(m, t);
+                const leave = left === null ? -1 : Math.max(0, (now - left) / 1000);
+                scene.draw({ ...moment, open: first ? m.open : 'mid', t, leave });
+                const said = { landed: scene.landed(), said: moment.said, begun: true, covers: env.still || !first || t >= ENTER_S };
+                settled = said.landed >= m.done && (m.end !== 'complete' || said.said);
+                const key = Object.values(said).join();
+                if (key !== told) { told = key; live.current.onFrame(said); }
+                if (leave >= (env.still ? 0.4 : LEAVE_S)) { cancelAnimationFrame(frame); live.current.onLeft(); }
+            };
+            draw(performance.now());
+            at.append(canvas);
+            setMadeFor([env.w, env.h]);
+            live.current.onDrawn();
+            for (const old of standing.current.splice(0)) {
+                const gone = () => drop(old);
+                if (misfits.current) { gone(); continue; }
+                old.canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(gone, gone);
+            }
+            if (fades) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out' });
+        };
+        const stop = () => {
+            cancelAnimationFrame(frame);
+            canvas?.removeEventListener('webglcontextlost', onLost);
+            scene?.dispose();
+            canvas?.remove();
+            scene = null;
+            canvas = null;
+        };
+        const onLost = (e: Event) => {
+            e.preventDefault();
+            stop();
+            if (lost.current++ === 0) start(); else live.current.onNone();
+        };
+        start();
+        // The last picture stays over the scene that is made next, and goes once
+        // that one is drawn: gone before, the page under both showed through.
+        return () => {
+            cancelAnimationFrame(frame);
+            if (!canvas || !scene) return;
+            canvas.removeEventListener('webglcontextlost', onLost);
+            canvas.style.zIndex = '1';
+            standing.current.push({ canvas, scene });
+        };
+    }, [envKey, sized, memory, openedAt]);
+    useEffect(() => () => standing.current.splice(0).forEach(drop), []);
+
+    return <div ref={host} className={cx('absolute inset-0 isolate transition-[filter,scale] duration-200', misfit && 'scale-125 blur-2xl')} aria-hidden="true" />;
+}

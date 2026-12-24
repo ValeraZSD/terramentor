@@ -189,3 +189,34 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
 export function sceneAt(memory: SceneMemory, t: number): SceneMoment {
     return { ...memory, now: t, endAge: memory.end === null ? -1 : t - memory.endedAt, said: memory.end === 'complete' && t >= memory.readyAt };
 }
+
+/** What one phase says about itself, under its island and in the plain list. */
+export interface PhaseStand {
+    id: string;
+    title: string;
+    plain: boolean;
+    state: 'none' | 'planning' | 'writing' | 'some' | 'stopped' | 'done';
+    /** Written, and out of how many (0 while its sections have no topics yet). */
+    n: number;
+    of: number;
+    current: boolean;
+}
+
+/**
+ * The same course as rows of words: what a screen reader is given beside the
+ * picture, and what everyone sees where no picture can be drawn.
+ */
+export function phaseStands(memory: SceneMemory): PhaseStand[] {
+    const rows = memory.tree.map(p => {
+        const topics = p.sections.flatMap(s => s.topics);
+        const planned = p.sections.length > 0 && p.sections.every(s => s.topics.length > 0);
+        const n = topics.filter(x => x.doneAt !== null).length;
+        return { p, n, of: planned ? topics.length : 0, some: topics.length > 0, done: planned && n === topics.length };
+    });
+    const now = memory.end === 'complete' ? -1 : rows.findIndex(r => !r.done);
+    const stopped = memory.end !== null && memory.end !== 'complete';
+    return rows.map(({ p, n, of, some, done }, i) => ({
+        id: p.id, title: p.title, plain: p.plain, n, of, current: i === now,
+        state: done ? 'done' : i === now && stopped ? 'stopped' : n > 0 ? 'some' : i !== now ? 'none' : some ? 'writing' : 'planning',
+    }));
+}

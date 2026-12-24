@@ -468,7 +468,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                                 // of a long name is often what tells two apart. The
                                 // size stops growing with the scale where a word
                                 // would no longer fit between the bar's icons.
-                                <h1 title={currentProject?.name} dir="auto" className="min-w-0 own-text text-[clamp(0.875rem,4.6vw,1rem)] font-semibold leading-tight text-strong line-clamp-2 break-words">
+                                <h1 data-course-name="" title={currentProject?.name} dir="auto" className="min-w-0 own-text text-[clamp(0.875rem,4.6vw,1rem)] font-semibold leading-tight text-strong line-clamp-2 break-words">
                                     {currentProject?.name}
                                 </h1>
                             ) : isGlobalView && place ? (
@@ -541,7 +541,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                         // naming it here as well put the word on screen twice, so the
                         // header holds only the back arrow there.
                         view === 'settings' ? null : (
-                            <h1 title={view === 'workspace' ? currentProject?.name : undefined} dir="auto" className="min-w-0 own-text text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
+                            <h1 data-course-name="" title={view === 'workspace' ? currentProject?.name : undefined} dir="auto" className="min-w-0 own-text text-body font-semibold leading-tight text-strong line-clamp-2 break-words">
                                 {view === 'workspace' && currentProject?.name}
                             </h1>
                         )

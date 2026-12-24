@@ -74,6 +74,7 @@ const bundle = (await esbuild.build({
             import Modal from './src/components/Modal';
             import ConfirmDialog from './src/components/ConfirmDialog';
             import NewProjectModal from './src/components/NewProjectModal';
+            import CreationRunHost from './src/components/creation/CreationRunHost';
             import { useRouterStoreSync } from './src/hooks/useRouterStoreSync';
             import { Select } from './src/components/ui/Select';
             import { createElement as h, act, useState, StrictMode } from 'react';
@@ -101,6 +102,7 @@ const bundle = (await esbuild.build({
                         h('button', { type: 'button', id: 'go', onClick: () => { navigate('/atlas'); close(); } }, 'Go elsewhere'),
                         h('button', { type: 'button', id: 'stay', onClick: () => navigate('/atlas') }, 'Go elsewhere, staying open')),
                     h(NewProjectModal, { isOpen: spec.nc, draft: spec.draft, onClose: () => { log.push('nc-close'); set(s => ({ ...s, nc: false })); } }),
+                    h(CreationRunHost),
                     h(ConfirmDialog));
             }
             // StrictMode, as the app mounts: its development double-run of

@@ -131,8 +131,6 @@ section('a run that failed opens the outline on the topic it failed on');
     check('the outline opens on that topic once the run is over', client.openingLeaf?.(run.tree, false)?.title === 'Waves basics',
         String(client.openingLeaf?.(run.tree, false)?.title));
     check('and on nothing while the run is still live and no topic is being written', client.openingLeaf?.(run.tree, true) === null);
-    const view = read('src/components/creation/CreationRunView.tsx');
-    check('the run screen asks for it with the live flag', /openingLeaf\(run\.tree, live\)/.test(view));
 }
 
 section('a failed run keeps the key its error line was filled from');
@@ -262,16 +260,6 @@ section("Start Studying is offered once the course's first lesson is written");
         const got = client.footOffersStudy?.(r);
         check(`asks whether the lesson is written: ${label}: ${want}`, got === want, String(got));
     }
-    // Shape checks of the wiring (the hook itself needs a renderer this gate
-    // does not have): the view feeds the answer to runFoot and asks through
-    // footOffersStudy, and the label is drawn only in the two feet.
-    const view = read('src/components/creation/CreationRunView.tsx');
-    check('the screen picks its foot with the first-lesson answer', /runFoot\(run, firstLesson\)/.test(view));
-    check('...and asks only while a foot could offer Study',
-        /useFirstLessonWritten\(run\?\.projectId \?\? null, footOffersStudy\(run\)\)/.test(view));
-    const drawn = (view.match(/t\("Start Studying"\)/g) || []).length;
-    check('Start Studying is drawn in exactly the two feet that offer it', drawn === 2, String(drawn));
-    check("...and opens the course's Study", /studyProject\(/.test(view));
 }
 
 section('the islands show the run the page counts: one tree, one moment');
@@ -345,6 +333,204 @@ section('the islands show the run the page counts: one tree, one moment');
     check('a short course is one island with all its topics, and no phase name', short.tree.length === 1 && short.tree[0].plain === true && topicsOf(short).length === 3 && short.done === 3);
     check('...and its topics land before the page says ready', topicsOf(short).every(x => x.at === 41 && x.doneAt === 41) && at(short, 42).said === false && at(short, 43).said === true);
     check('the phases of a full course have names', m.tree.every(p => p.plain === false));
+
+    // The same phases in words, beside the picture and in its place.
+    const said = (memory) => (client.phaseStands?.(memory) ?? []).map(p => `${p.title}: ${p.state} ${p.n}/${p.of}${p.current ? ' *' : ''}`).join(', ');
+    const states = [
+        ['planned, no topic there yet', fold(null, run({ tree: [node('cat-0', 'Rhythm', 0, 'generating'), node('cat-1', 'Melody', 0, 'pending')] }), 0), 'Rhythm: planning 0/0 *, Melody: none 0/0'],
+        ['its first topic in work', fold(null, run({ tree: course(0) }), 0), 'Rhythm: writing 0/4 *, Melody: none 0/0'],
+        ['some of them written', m, 'Rhythm: some 2/4 *, Melody: none 0/0'],
+        ['one phase whole, the next in work', fold(null, run({ tree: course(4) }), 0), 'Rhythm: done 4/4, Melody: planning 0/0 *'],
+        ['stopped inside a phase', stopped, 'Rhythm: stopped 2/4 *, Melody: none 0/0'],
+        ['finished', fold(null, run({ status: 'complete', tree: course(4).slice(0, 1) }), 0), 'Rhythm: done 4/4'],
+    ];
+    for (const [label, memory, want] of states) check(`the list of phases, ${label}: ${want}`, said(memory) === want, said(memory));
+}
+
+if (!HEAD) {
+    // The real screen in jsdom, on a clock the cases move. The scene is a stand-in
+    // that draws nothing and reports as many landed topics as a case says.
+    const { JSDOM } = require('jsdom');
+    const { window } = new JSDOM('<!doctype html><body><div id="root"></div><button id="opener">Dock</button></body>', { pretendToBeVisual: true, url: 'http://localhost/' });
+    const doc = window.document;
+    let clock = 1000;
+    let waiting = [];
+    let id = 0;
+    const later = (fn, ms, frame) => { waiting.push({ id: ++id, at: clock + ms, fn, frame }); return id; };
+    const drop = (i) => { waiting = waiting.filter(w => w.id !== i); };
+    Object.defineProperty(performance, 'now', { value: () => clock, configurable: true });
+    window.setTimeout = (fn, ms = 0) => later(fn, ms, false);
+    window.clearTimeout = drop;
+    const globals = {
+        window, document: doc, navigator: window.navigator, localStorage: window.localStorage, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node,
+        MutationObserver: window.MutationObserver, getComputedStyle: window.getComputedStyle.bind(window),
+        requestAnimationFrame: (fn) => later(fn, 16, true), cancelAnimationFrame: drop, IS_REACT_ACT_ENVIRONMENT: true,
+        ResizeObserver: class { observe() { } disconnect() { } unobserve() { } },
+    };
+    for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    window.requestAnimationFrame = globals.requestAnimationFrame;
+    window.cancelAnimationFrame = drop;
+    window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+    Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => globalThis.__width });
+    Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 800 });
+    // The words stand at the bottom: whatever is measured starts at `top`.
+    window.Element.prototype.getBoundingClientRect = () => ({ left: 0, top: globalThis.__top, right: 0, bottom: 0, width: 0, height: 0 });
+    window.Element.prototype.scrollIntoView = () => { };
+    window.Element.prototype.animate = () => ({ finished: Promise.resolve() });
+    window.HTMLCanvasElement.prototype.getContext = () => (globalThis.__webgl ? { isContextLost: () => false, getExtension: () => null } : null);
+
+    const mountStubs = {
+        'react-i18next': `const t = ${"(s, o) => s.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => (o && o[n] != null ? String(o[n]) : ''))"}; export const useTranslation = () => ({ t, i18n: { language: 'en' } });`,
+        store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async () => {}, studyProject() {}, showConfirm: async () => false, loadProjects() {}, addToast() {} };
+            export const useStore = (sel) => sel(s); useStore.getState = () => s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
+        i18n: stubs.i18n + "export const currentLocale = () => 'en';",
+        api: 'export const api = { getFirstLesson: async () => ({ written: globalThis.__lesson }) }; export const newAttemptId = () => "a";',
+        useAppNavigate: 'export const useAppNavigate = () => () => {};',
+        useStudyClock: 'export const useStudyClock = () => {};',
+        'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
+            export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
+            export const createIslands = (canvas) => { g.__scene.made++; g.__scene.canvas = canvas; return { draw() { g.__scene.draws++; }, landed: () => g.__scene.landed, dispose() {} }; };`,
+    };
+    const screenOut = join(scratch, 'screen.cjs');
+    await esbuild.build({
+        stdin: { contents: "export { default as View } from './src/components/creation/CreationRunView'; export * from './src/components/creation/creationRuns';", resolveDir: root, loader: 'tsx' },
+        bundle: true, format: 'cjs', platform: 'node', outfile: screenOut, jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        loader: { '.css': 'empty' }, define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+        plugins: [{ name: 'screen-stubs', setup(b) {
+            b.onResolve({ filter: /^react-i18next$|^\.\.?\/.*(store|i18n|api|useAppNavigate|useStudyClock|islandsScene\.js)$/ }, (a) => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: mountStubs[a.path], loader: 'js', resolveDir: root }));
+        } }],
+    });
+    const React = require('react');
+    const { createRoot } = require('react-dom/client');
+    const screen = require(screenOut);
+    const scene = globalThis.__scene;
+    const act = React.act;
+    /** Moves the clock, one frame at a time. */
+    const elapse = async (ms) => {
+        for (const end = clock + ms; clock < end;) {
+            clock += 16;
+            const due = waiting.filter(w => w.at <= clock);
+            waiting = waiting.filter(w => w.at > clock);
+            await act(async () => { for (const w of due) w.fn(clock); });
+        }
+    };
+    const base = { runId: 'r', taskId: null, input: {}, color: '#3366cc', messageKey: null, params: null, currentCategory: null, currentElement: null, currentSubElement: null, queuePosition: null, trackAt: Date.now(),
+        shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0, error: null, errorKey: null, errorParams: null, failure: null, finishedAt: null, inputKnown: true };
+    const node = (key, title, depth, status, children = []) => ({ key, title, description: '', depth, status, resourceCount: 0, children });
+    const TOPICS = ['Beat', 'Tempo', 'Pitch', 'Scale'];
+    const course = (done, front = 'generating') => [node('cat-0', 'Rhythm', 0, done === 4 ? 'created' : front, [node('cat-0-el-0', 'Part', 1, done === 4 ? 'created' : front,
+        TOPICS.map((title, i) => node(`cat-0-el-0-se-${i}`, title, 2, i < done ? 'created' : i === done && front !== 'generating' ? front : 'pending')))])];
+    const track = (n, exact, stage = 'build') => ({ stage, stageTimes: {}, activeMs: 0, at: Date.now(), left: null, phases: 1, phaseIndex: 0, topicsAbout: { n, exact }, topicsDone: 0, share: 0.5, linksOn: true });
+    const show = async (run, { webgl = true, lesson = false, width = 1000, top = 560, landed = 0 } = {}) => {
+        if (screen.useCreationRuns.getState().viewing) { await act(async () => screen.useCreationRuns.setState({ viewing: null })); }
+        Object.assign(globalThis, { __webgl: webgl, __lesson: lesson, __width: width, __top: top });
+        Object.assign(scene, { landed, made: 0, draws: 0 });
+        await patchRun({ ...base, key: 'k', name: 'Music', status: 'live', phase: 'x', shape: 'phased', projectId: 7, attempt: 0, startedAt: 1, tree: course(2), track: track(6, false), ...run });
+        await act(async () => screen.openCreationRun('k', doc.getElementById('opener'), run.covered));
+        await elapse(40);
+    };
+    const patchRun = (run) => act(async () => screen.useCreationRuns.setState(s => ({ runs: { k: { ...s.runs.k, ...run } }, order: ['k'] })));
+    const dialog = () => doc.querySelector('[data-creation-screen]');
+    const names = () => [...dialog().querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.textContent);
+    const button = (name) => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
+    const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
+    const has = (text) => dialog().textContent.includes(text);
+    const rows = () => dialog().querySelector('ol[aria-label="Phases"]');
+    await act(async () => createRoot(doc.getElementById('root')).render(React.createElement(screen.View)));
+
+    section('every state of the run screen has its way on, and always one to close it');
+    const noModel = { status: 'error', projectId: null, tree: [], error: 'No model', failure: { noModel: true } };
+    const feet = [
+        ['live', {}, false, ['Outline', 'Stop creating', 'Close — creation carries on']],
+        ['live, first lesson written', {}, true, ['Outline', 'Stop creating', 'Close — creation carries on', 'Start Studying']],
+        ['finished', { status: 'complete', tree: course(4) }, false, ['Outline', 'Close', 'Go to Course']],
+        ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Go to Course', 'Start Studying']],
+        ['stopped with a course', { status: 'cancelled', tree: course(2, 'cancelled') }, true, ['Outline', 'Close', 'Open Partial Course', 'Continue creating']],
+        ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
+        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Try again', 'Set up AI']],
+        ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+    ];
+    for (const [label, run, lesson, want] of feet) {
+        await show(run, { lesson, landed: 4 });
+        const got = names();
+        await click(button(want.find(n => n.startsWith('Close'))));
+        await elapse(400);
+        check(`${label}: ${want.join(', ')}`, got.join() === want.join() && !dialog(), `${got.join(', ')}${dialog() ? ', and it did not close' : ''}`);
+    }
+
+    section('the page counts what the islands show');
+    await show({ tree: course(3) }, { landed: 1 });
+    check('a topic counts once it has landed', has('Topics: 1 of about 6') && !has('Topics: 3'), dialog().textContent);
+    scene.landed = 3;
+    await elapse(40);
+    check('...in the frame it lands', has('Topics: 3 of about 6'), dialog().textContent);
+    await patchRun({ status: 'complete', tree: course(4) });
+    await elapse(40);
+    check('a run that ended is not called ready over a topic still in the air', !has('Course fully created!') && !button('Go to Course') && has('Topics: 3 of 4'), dialog().textContent);
+    scene.landed = 4;
+    await elapse(3000);
+    check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
+
+    section('where no picture can be drawn, the phases stand as a list');
+    await show({ tree: course(3) }, { webgl: false });
+    check('no WebGL: the list, and the count of the run itself', !rows()?.classList.contains('sr-only') && !dialog().querySelector('canvas') && has('Topics: 3 of about 6'), dialog().textContent);
+    await show({ tree: course(3) }, { width: 260 });
+    check('too narrow for names under islands: the list', !rows()?.classList.contains('sr-only') && has('Topics: 3 of about 6'));
+    await show({ tree: course(3) }, { landed: 3 });
+    check('with the picture the list is there for a screen reader', rows()?.classList.contains('sr-only') && !!dialog().querySelector('canvas'));
+    await show({ tree: course(3) }, { top: 60 });
+    check('no room for a picture over the words: the list', !rows()?.classList.contains('sr-only') && !dialog().querySelector('canvas'));
+    scene.landed = 3;
+    Object.assign(globalThis, { __width: 1100, __top: 560 });
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(200);
+    check('...and the picture once the window has it, with the page up all the while', rows()?.classList.contains('sr-only') && !!dialog().querySelector('canvas')
+        && has('Topics: 3 of about 6') && !dialog().querySelector('.opacity-0'), dialog().innerHTML.slice(0, 600));
+    const loseIt = () => act(async () => { scene.canvas.dispatchEvent(new window.Event('webglcontextlost', { cancelable: true })); });
+    await loseIt(); await elapse(40);
+    check('graphics taken away once: drawn again', scene.made === 2 && !!dialog().querySelector('canvas'), `${scene.made} scene(s)`);
+    await loseIt(); await elapse(40);
+    check('...twice: the list', !dialog().querySelector('canvas') && !rows()?.classList.contains('sr-only'));
+
+    await show({ tree: course(3) }, { landed: 3 });
+    const pictures = () => dialog().querySelectorAll('canvas').length;
+    globalThis.__slow = true;
+    globalThis.__width = 900;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(1000);
+    check('a window made smaller keeps the old picture until the new one is drawn', pictures() === 1 && scene.made === 1, `${pictures()} picture(s), ${scene.made} scene(s)`);
+    globalThis.__slow = false;
+    await elapse(100);
+    check('...and has only the new one after', pictures() === 1 && scene.made === 2, `${pictures()} picture(s), ${scene.made} scene(s)`);
+
+    section('opening, and standing still');
+    let covered = 0;
+    await show({ covered: () => { covered++; } });
+    check('the form under the screen stays until the sea has covered it', covered === 0);
+    await elapse(1200);
+    check('...and is let go once', covered === 1, String(covered));
+    doc.documentElement.setAttribute('data-motion', 'reduce');
+    await show({ tree: course(3) }, { landed: 2 });
+    await elapse(4000);
+    let before = scene.draws;
+    await elapse(200);
+    check('reduced motion: drawing goes on while a topic has not landed', scene.draws > before, `${scene.draws - before} frame(s)`);
+    scene.landed = 3;
+    await elapse(200);
+    before = scene.draws;
+    await elapse(200);
+    check('...and rests once everything has', scene.draws === before && has('Topics: 3 of about 6'), `${scene.draws - before} frame(s)`);
+    doc.documentElement.removeAttribute('data-motion');
+
+    section('the Outline over the screen');
+    await show({ status: 'error', error: 'The model stopped answering', tree: course(1, 'error') }, { landed: 1 });
+    await click(button('Outline'));
+    const row = doc.querySelector('[data-active-row]');
+    check('it opens on the topic a failed run stopped on', !!row && row.textContent.includes('Tempo'), row?.textContent);
+    await act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await elapse(400);
+    check('Escape closes it and leaves the screen', !!dialog() && doc.querySelectorAll('[role="dialog"]').length === 1);
 }
 
 console.log(`\ncreation run screen gates: ${pass} passed, ${fail} failed${HEAD ? ' (against HEAD)' : ''}`);
