@@ -2378,6 +2378,8 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
         await sleep(200);
         const there = [await inReach(p, null), await inReach(p, 'Submit mastery check')];
         c.check(`${name}, text at ${text}: the check's heading and its Submit are in reach`, same(there, [true, true]), there);
+        const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
+        c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
     }
 
     // The browser is killed with the check on the screen: nothing more is written.
@@ -2385,7 +2387,8 @@ scenario('a mastery check begun at the computer, left without it, and handed in 
     await p.g.back();
     p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
     await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
-    c.check('started again with the computer on, the topic still ends on its check', await p.press('Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('started again with the computer on, the end of the topic says that a check is kept', await until(() => p.tab.run(onScreen.says, 'not submitted yet'), 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('…and still ends on its check', await p.press('Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
     c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
     await p.press('Submit mastery check', DIALOG);
     c.check('handed in, all nine are marked', await saysThere(p, 'You scored 9/9'), await dialogText(p));
