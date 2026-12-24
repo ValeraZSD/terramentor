@@ -301,6 +301,10 @@ const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
  *  one at the edge of having room does not blink. */
 const NAME_ROOM_IN = 1;
+/** Two countries' names may stand this much closer side by side than names do
+ *  elsewhere, px: each is on a land of its own colour, and a large country
+ *  without a name reads as a fault. */
+const NAME_CLOSER = 2;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
@@ -2248,7 +2252,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
             const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
-                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free(roomy)
+                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free({ ...roomy, x0: roomy.x0 + NAME_CLOSER, x1: roomy.x1 - NAME_CLOSER })
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
                 && (name.on || !comingIn.some(b => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0));
             name.room = fits ? name.room || now : 0;
