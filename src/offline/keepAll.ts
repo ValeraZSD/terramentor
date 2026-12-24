@@ -1,0 +1,149 @@
+// The app on the Home Screen keeps every course being studied by itself: a
+// phone that loses the connection has them all, with nothing pressed for it. A
+// browser tab does not: on an iPhone its downloads are cleared after a week,
+// and are not the app's.
+//
+// What was said about it on this device stays on it, not in the library: a
+// phone and a tablet differ in room. It is read anew each time, for another
+// window may have changed it.
+import { useSyncExternalStore } from 'react';
+import type { Project } from '../types';
+import { isHomeScreenApp } from '../utils/homeScreen';
+import { onServerReachChange, serverDown } from '../utils/serverReach';
+import { heldCourses, listKnown, onCoursesChange, signedIn } from './courses';
+import { canDownload, downloadOf, startDownload, stopDownload } from './downloads';
+
+const RECORD = 'terramentor.keepAll';
+interface Said {
+    off?: true;
+    /** Courses (uuid) removed or stopped by hand. */
+    not?: string[];
+    /** When one found no room, by this device's clock. */
+    full?: number;
+}
+/** The page that was just opened has the connection to itself for this long. */
+const AFTER_OPENING_MS = 5_000;
+/** One that did not come is asked for again after this, or once the computer is back. */
+const AGAIN_MS = 10 * 60_000;
+/** A full device is left alone for this long: each try costs what the course weighs. */
+const FULL_MS = 24 * 3_600_000;
+
+/** What this page said last and had no room to write down. */
+let unwritten: Said | null = null;
+function said(): Said {
+    try {
+        const read: unknown = unwritten ?? JSON.parse(window.localStorage.getItem(RECORD) ?? '{}');
+        return read && typeof read === 'object' ? read : {};
+    } catch { return {}; }
+}
+function say(next: Said): void {
+    try {
+        window.localStorage.setItem(RECORD, JSON.stringify(next));
+        unwritten = null;
+    } catch { unwritten = next; }
+    changed();
+}
+
+const connection = typeof navigator === 'undefined' ? undefined : (navigator as Navigator & { connection?: EventTarget & { saveData?: boolean } }).connection;
+
+/** `room`, `data`: on, and waiting for room on the device, or for its owner to stop saving data. */
+export type Automatic = 'on' | 'off' | 'room' | 'data';
+/** Null: this page keeps only what it is asked to. */
+export function automatic(): Automatic | null {
+    if (!canDownload() || !isHomeScreenApp()) return null;
+    const { off, full = 0 } = said();
+    return off ? 'off' : Math.abs(Date.now() - full) < FULL_MS ? 'room' : connection?.saveData ? 'data' : 'on';
+}
+const watchers = new Set<() => void>();
+const watch = (fn: () => void) => { watchers.add(fn); return () => { watchers.delete(fn); }; };
+/** The same, live. */
+export const useAutomatic = (): Automatic | null => useSyncExternalStore(watch, automatic, automatic);
+
+// ---- what was said by hand ----------------------------------------------------------
+
+/** On: every course being studied, those that were left out as well. Off: what is here stays, and is kept up to date. */
+export function setAutomatic(on: boolean): void {
+    missed.clear();
+    say(on ? {} : { ...said(), off: true });
+}
+/** Removed or stopped by hand: it does not come back by itself. */
+export function leaveOut(id: number): void {
+    const { full: _, not = [], ...rest } = said(), uuid = uuidOf(id);
+    say({ ...rest, not: uuid && !not.includes(uuid) ? [...not, uuid] : not });
+}
+/** Asked for by hand. */
+export function letIn(id: number): void {
+    const { full: _, not = [], ...rest } = said(), uuid = uuidOf(id);
+    say({ ...rest, not: not.filter(u => u !== uuid) });
+}
+/** Somebody has made room. */
+export function tryAgain(): void {
+    missed.clear();
+    const { full: _, ...rest } = said();
+    say(rest);
+}
+
+// ---- keeping them -------------------------------------------------------------------
+
+type Listed = Pick<Project, 'id' | 'uuid' | 'status' | 'ai_generating' | 'creation_state' | 'last_done_at'>;
+let listed: readonly Listed[] = [];
+const uuidOf = (id: number) => heldCourses().find(c => c.id === id)?.uuid ?? listed.find(p => p.id === id)?.uuid;
+
+/** The list of courses came from the computer. */
+export function coursesListed(all: readonly Listed[]): void {
+    // The one studied last is the one most likely to be opened next.
+    listed = [...all].sort((a, b) => (b.last_done_at ?? '').localeCompare(a.last_done_at ?? ''));
+    look();
+}
+
+/** Courses (uuid) that were asked for on this page, and until when that will do. */
+const missed = new Map<string, number>();
+/** This build cannot keep them, or not read them. The next one may. */
+let cannot = false;
+/** The course this page is bringing by itself. */
+let bringing: number | null = null;
+
+function next(): Listed | undefined {
+    if (cannot || automatic() !== 'on' || !signedIn() || serverDown()) return undefined;
+    const { not = [] } = said(), held = heldCourses();
+    return listed.find(({ id, uuid, status, ai_generating, creation_state }) => uuid && (status ?? 'active') === 'active' && !ai_generating && !creation_state
+        && !held.some(c => c.uuid === uuid) && !not.includes(uuid) && !downloadOf(id) && !((missed.get(uuid) ?? 0) > Date.now()));
+}
+
+async function keep(): Promise<void> {
+    await new Promise<void>(ok => setTimeout(ok, AFTER_OPENING_MS - performance.now()));
+    await listKnown();
+    for (let course = next(); course; course = next()) {
+        missed.set(course.uuid!, Date.now() + AGAIN_MS);
+        bringing = course.id;
+        const end = await startDownload(course.id, { quiet: true });
+        bringing = null;
+        if (!end || 'course' in end || end.why === 'lost') continue;
+        if (end.why === 'room') say({ ...said(), full: Date.now() });
+        else cannot = true;
+    }
+}
+
+let keeping = false;
+/** Is there one to bring? One window at a time does it. */
+function look(): void {
+    if (keeping || !next()) return;
+    keeping = true;
+    void (navigator.locks ? navigator.locks.request('terramentor-keeping', { ifAvailable: true }, mine => (mine ? keep() : undefined)) : keep())
+        .catch((e) => { console.error('[courses] they could not be kept by themselves:', e); })
+        .finally(() => { keeping = false; });
+}
+
+function changed(): void {
+    if (bringing !== null && automatic() === 'off') stopDownload(bringing);
+    for (const w of watchers) w();
+    look();
+}
+
+if (typeof window !== 'undefined') {
+    onCoursesChange(look);
+    onServerReachChange(() => { missed.clear(); look(); });
+    window.addEventListener('storage', (e) => { if (e.key === RECORD || e.key === null) { missed.clear(); changed(); } });
+    connection?.addEventListener('change', changed);
+    setInterval(look, 60_000);
+}

@@ -264,8 +264,10 @@ export function closeCourses(shut: boolean): void {
         .catch((e) => { console.error('[courses] shut or open could not be written down:', e); });
 }
 
+/** Does this device get to the courses, as far as the computer last said? */
+export const signedIn = (): boolean => word().is === 'open';
 /** Can a course be opened here now? */
-export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
+export const coursesOpen = (): boolean => heldCourses().length > 0 && signedIn();
 /** Can this course be studied without the computer? */
 export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().some(c => c.id === id);
 
@@ -424,6 +426,7 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
     return course;
 }
 class Gone extends Error { }
+let lasting: Promise<boolean> | undefined;
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
 
@@ -449,8 +452,8 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             // Stopped with all of it here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
-            // Asks the browser not to clear this site when the device runs short. It may say no.
-            void navigator.storage?.persist?.().catch(() => false);
+            // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page.
+            lasting ??= navigator.storage?.persist?.().catch(() => false);
             return course;
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });

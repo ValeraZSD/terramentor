@@ -55,8 +55,11 @@ export function watchDownload(id: number, fn: () => void): () => void {
 /** Does a screen show how this download goes? */
 export const isWatched = (id: number): boolean => !!watchers.get(id)?.size;
 
-/** Its course, or what stood in the way. Null: it was stopped, was taken off in another tab meanwhile, or runs already. */
-export async function startDownload(id: number): Promise<{ course: HeldCourse } | { why: NotKept | 'lost' } | null> {
+/**
+ * Its course, or what stood in the way. Null: it was stopped, was taken off in another tab meanwhile, or runs already.
+ * `quiet`: nobody asked for it, so no card says that it did not arrive.
+ */
+export async function startDownload(id: number, { quiet = false } = {}): Promise<{ course: HeldCourse } | { why: NotKept | 'lost' } | null> {
     if (running.has(id)) return null;
     const by = new AbortController();
     running.set(id, by);
@@ -82,7 +85,7 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
         if (e instanceof TakenOff) return null;
         const why = e instanceof NotKeptError ? e.reason : 'lost';
         if (why === 'lost') console.error('[courses] a download failed:', e);
-        if (isWatched(id)) say(id, { is: 'failed', why });
+        if (isWatched(id) && !quiet) say(id, { is: 'failed', why });
         return { why };
     } finally {
         // Over, unless it was stopped and is asked for again already.
