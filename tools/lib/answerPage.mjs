@@ -1,7 +1,7 @@
 /**
  * A page of the real app for a learner who answers while the computer cannot be
- * reached. Three suites open it: offline-answers-gates.mjs, offline-cards-gates.mjs
- * and offline-checks-gates.mjs.
+ * reached. Four suites open it: offline-answers-gates.mjs, offline-cards-gates.mjs,
+ * offline-checks-gates.mjs and offline-begun-checks-gates.mjs.
  *
  * Every case mounts the real components with the real store, `api.ts` and
  * i18n in a jsdom page of its own; only `fetch` is replaced, by a server that
@@ -284,3 +284,20 @@ export function finish() {
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
 }
+
+// The mastery check of topic 3, as the two suites about checks open it.
+export const DRAW = '/api/nodes/3/mastery-check/draw';
+export const CHECK = '/api/projects/1/mastery/mastery-check';
+export const drawn = (questions, more = {}) => ({ size: questions.length, bankSize: questions.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions, ...more });
+/** The check open on `questions`, each choice answered. */
+export async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4', ...props } = {}) {
+    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { }, ...props }));
+    await p.wait(300);
+    const body = p.w.document.body;
+    for (let i = 0; i < questions.length; i++) {
+        await p.click(p.buttons(body, pick(i))[0]);
+        if (i < questions.length - 1) await p.click(p.buttons(body, 'Next')[0]);
+    }
+    return { m, body, text: () => body.textContent, submit: async () => { await p.click(p.buttons(body, 'Submit mastery check')[0]); await p.wait(300); } };
+}
+export const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };
