@@ -4,8 +4,9 @@
  * The place and the line breaks are worked out from the country alone: its own
  * ground, its neighbours', the water and its circles. They are worked out again
  * when one of those changes (the cities arrive, the library or the text size is
- * another), and a new place is taken only while the name is out of sight. The
- * camera has no say, so the name rides the land under it like paint, through a turn, a drag
+ * another), and a new place is taken only while the name is out of sight; one
+ * whose old place is another country's land by then goes at once. The camera has
+ * no say, so the name rides the land under it like paint, through a turn, a drag
  * and a zoom. A name that looked for a better place as the view changed was
  * never still. What the camera decides is whether the name is there: with no
  * room, over the edge or near the horizon it fades, where it stands.

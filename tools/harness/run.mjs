@@ -2131,7 +2131,7 @@ for (const flat of [false, true]) {
             // The map's own timers run on the real clock.
             if (!rafQueue.length) await new Promise(r => setTimeout(r, 70));
             reset(); flush(1);
-            const a = bold().filter(t => t.a > 0.35).length, b = light().filter(t => t.a > 0.35).length;
+            const a = bold().filter(t => t.a > 0.26).length, b = light().filter(t => t.a > 0.26).length;
             if (a && b) swaps.push(`${by > 1 ? 'in' : 'out'} ${f}: ${a} and ${b}`);
             if (a || b) ends[by > 1 ? 0 : 1] = { bold: a, light: b, least: Math.min(...[...bold(), ...light()].map(t => t.a)) };
         }

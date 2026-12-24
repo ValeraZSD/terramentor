@@ -1616,7 +1616,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const countriesStillNamed = [...countryNamesRef.current.values()].some(n => n.at > NAME_GONE && n.frame === nameFrame.current);
         // A rebuilt atlas numbers its countries afresh: the old numbers go.
         for (const id of arrivingRef.current.keys()) if (!byRegion.has(id)) arrivingRef.current.delete(id);
-        let citiesStillNamed = false;
+        // By what is on the map, too: a topic's text fades a little behind its number.
+        let citiesStillNamed = [...nameAlphaRef.current.values()].some(a => a > NAME_GONE);
         for (const { region: { id }, roomAngle } of all) {
             if (tracedIn && !tracedIn.has(id)) { arrivingRef.current.delete(id); continue; }
             // A country without cities still opens: its circles and names say
@@ -2189,7 +2190,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the one place the reader pointed at.
         const countryNames = countryNamesRef.current;
         const holding = !cityMap && !capture && citiesRef.current.pending && !countryNames.size && now - (namesHeldRef.current || now) < NAMES_HOLD * 1000;
-        const firstNames = !countryNames.size && !namesHeldRef.current;
+        const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed;
         if (holding) { namesHeldRef.current ||= now; nameSoon = true; }
         const comingIn: Box[] = [];
         // What was searched for, and where the picked course went: a country's name
