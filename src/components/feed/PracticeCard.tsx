@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
+import { announce } from '../../utils/a11y';
 import Markdown from '../Markdown';
 import MathText from '../MathText';
 import {
@@ -54,7 +55,6 @@ type Phase = 'brief' | 'adjust' | 'grading' | 'result' | 'selfmark';
  */
 export default function PracticeCard({ card, done, onDone }: Props) {
     const { t } = useTranslation();
-    const addToast = useStore(s => s.addToast);
     const repairFeedVisual = useStore(s => s.repairFeedVisual);
     // The exercise's time on screen, and its time to answer: up to the photo
     // of the work, or to opening the solution to mark it (`utils/answerClock.ts`).
@@ -258,6 +258,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setUnproven(result.unproven === true);
             onDone(card.key);
             setPhase('result');
+            announce(t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next."));
         } catch (err: any) {
             setProblem(err.message);
         } finally {
@@ -580,7 +581,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
 
                 {phase === 'result' && !grade && unproven && <UncheckedKeyNote subject="paper-marked" className="mt-4" />}
                 {phase === 'result' && !grade && (
-                    <p role="status" className={`${unproven ? 'mt-2' : 'mt-4'} text-sm text-slate-600 dark:text-slate-300`}>
+                    <p className={`${unproven ? 'mt-2' : 'mt-4'} text-sm text-slate-600 dark:text-slate-300`}>
                         {t("Recorded. Compare your working against the solution above — the gaps you found are what to practise next.")}
                     </p>
                 )}

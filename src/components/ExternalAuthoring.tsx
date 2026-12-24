@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react'
 import { Copy, Check, Loader2, ArrowRight, AlertTriangle, BookOpen, ChevronRight } from 'lucide-react';
 import { api } from '../api';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
 import { copyText } from '../utils/clipboard';
 import { usePointerVerb } from '../utils/platform';
 import { TextInput, Select } from './ui/Field';
@@ -306,6 +307,7 @@ export function OutlineBriefPanel({
             // through with it is said nowhere else.
             if (warnings.length) addToast('info', tr("Imported \"{{name}}\"", { name: project.name }), warnings.join(' '));
             setCreated({ id: project.id, name: project.name });
+            announce(tr("“{{name}}” is in your library", { name: project.name }));
         } catch (e) {
             setError((e as Error).message);
         } finally {
@@ -321,7 +323,7 @@ export function OutlineBriefPanel({
     if (created) {
         return (
             <div className="space-y-5">
-                <div role="status" className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-900/15 p-3">
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-900/15 p-3">
                     <p className="text-sm font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
                         <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
                         {tr("“{{name}}” is in your library", { name: created.name })}
@@ -432,7 +434,6 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
     // "2/2 written" while the step beside it still offered a prompt for topics
     // that now have their material — two counts of the same thing, disagreeing.
     const [merged, setMerged] = useState(0);
-    const addToast = useStore(s => s.addToast);
 
     const loadPhases = useCallback(() => {
         api.authoringPhases(projectId)
@@ -468,6 +469,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
         try {
             const r = await api.mergeMaterial(projectId, parsed);
             setResult(r);
+            announce(tr("Added {{added}} readings to {{topics}} topics.", { count: r.added, added: r.added, topics: r.topics.length }));
             loadPhases();
             setMerged(n => n + 1);
         } catch (e) {
@@ -558,7 +560,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
             </Step>
 
             {result && (
-                <div role="status" className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2">
                     <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
                         {tr("Added {{added}} readings to {{topics}} topics.", { count: result.added, added: result.added, topics: result.topics.length })}
                     </p>

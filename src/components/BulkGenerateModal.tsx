@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '../store';
+import { announce } from '../utils/a11y';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { api } from '../api';
 import type { BulkCandidate, BulkJobStatus, BulkKind } from '../types';
@@ -238,6 +239,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
             });
             setJob(status);
             wasRunning.current = status?.status === 'running';
+            announce(t("Running…"));
         } catch (e: any) {
             addToast('error', t("Could not start"), e.message);
         } finally {
@@ -248,6 +250,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
     const cancel = async () => {
         try {
             await api.cancelBulkGeneration();
+            announce(t("stopped — everything finished is saved"));
         } catch (e: any) {
             addToast('error', t("Could not stop it"), e.message);
         }
