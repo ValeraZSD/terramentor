@@ -34,14 +34,28 @@ export const daysOffRanges = () => read().ranges;
 /** The stretch `day` is in, unless the learner is studying that day anyway. */
 export const daysOffOn = (day) => storedDaysOff().find(b => b.first <= day && day <= b.last && b.study_day !== day) ?? null;
 
+/** A stretch that ends the day before `day`. */
+const cutBefore = (b, day) => {
+    const cut = { ...b, last: addDays(day, -1) };
+    if (cut.study_day > cut.last) delete cut.study_day;
+    return cut;
+};
+
 /**
- * Every stretch of the last year is kept, and `checkDaysOff` limits those to
- * come: together never over `MAX_STORED`, past which the list would be no list.
+ * Every day off of the last year is kept, once: days off may begin before today,
+ * over ones that ended, and when both are past they share no day. Beside them
+ * `checkDaysOff` limits those to come: together never over `MAX_STORED`, past
+ * which the list would be no list.
  */
 const save = (list, today) => {
     const from = addDays(today, -KEEP_DAYS);
-    const byEnd = list.filter(b => b.last >= from).sort((a, b) => (a.last < b.last ? -1 : a.last > b.last ? 1 : 0));
-    setSettingValue(DAYS_OFF_SETTING, JSON.stringify(byEnd.slice(-MAX_STORED)));
+    const past = [];
+    for (const b of list.filter(b => b.last < today && b.last >= from).sort((a, b) => (a.last !== b.last ? (a.last < b.last ? 1 : -1) : a.first < b.first ? -1 : 1))) {
+        const next = past.at(-1);
+        if (!next || b.last < next.first) past.push(b);
+        else if (b.first < next.first) past.push(cutBefore(b, next.first));
+    }
+    setSettingValue(DAYS_OFF_SETTING, JSON.stringify([...past.reverse(), ...list.filter(b => b.last >= today)].slice(-MAX_STORED)));
 };
 
 /** The two dates of new days off, checked beside the ones in `list`; throws words for the learner. */
@@ -65,9 +79,7 @@ export function takeOut(list, ids, today, { whole = false } = {}) {
     return list.flatMap(b => {
         if (!ids.includes(b.id)) return [b];
         if (whole || b.first >= today || b.last < today) return [];
-        const ended = { ...b, last: addDays(today, -1) };
-        if (ended.study_day > ended.last) delete ended.study_day;
-        return [ended];
+        return [cutBefore(b, today)];
     });
 }
 

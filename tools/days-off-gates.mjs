@@ -178,6 +178,15 @@ section('the days off a learner stores');
     check('a refused exchange leaves the days it would have taken out', !!swapped && off.storedDaysOff().map(b => b.id).join() === String(second), off.storedDaysOff());
     off.addDaysOff(plus(TODAY, 21), plus(TODAY, 24), TODAY, { without: [second] });
     check('an exchange may use the days it takes out', off.storedDaysOff().map(b => b.first).join() === plus(TODAY, 21), off.storedDaysOff());
+    // Begun before today, over days off that ended: the same days off, each stored once.
+    const stay = (id, from, to, over = {}) => ({ id, first: plus(TODAY, from), last: plus(TODAY, to), ...over });
+    const before = [stay(1, -9, -6, { study_day: plus(TODAY, -6) }), stay(2, -4, -3), stay(3, -2, -1)];
+    setSettingValue('days_off', JSON.stringify(before));
+    off.removeDaysOff(off.addDaysOff(plus(TODAY, -7), plus(TODAY, 2), TODAY), TODAY, { whole: true });
+    check('Undo of days off added over ones that ended leaves those as they were', JSON.stringify(off.storedDaysOff()) === JSON.stringify(before), off.storedDaysOff());
+    for (let i = 0; i < 3; i++) off.removeDaysOff(off.addDaysOff(plus(TODAY, -7), plus(TODAY, 2), TODAY), TODAY);
+    const joined = off.storedDaysOff().map(({ id, ...b }) => b);
+    check('days off added again over ones that ended are not stored twice', JSON.stringify(joined) === JSON.stringify([stay(0, -9, -8), stay(0, -7, -1)].map(({ id, ...b }) => b)), joined);
     // As many to come as there may be, beside a year of single days gone by.
     const single = (id, n) => ({ id, first: plus(TODAY, n), last: plus(TODAY, n) });
     const gone = Array.from({ length: M.KEEP_DAYS }, (_, i) => single(1000 + i, -i - 1));
