@@ -13,7 +13,7 @@
  * `julianday(col)`, serves the compare as it is written.
  *
  * Two things pinned here:
- *   1. every statement built from IN_DAY that /api/today, /api/feed and the
+ *   1. every statement built from IN_DAY that /api/today, /api/feed (a topic's own page too) and the
  *      deck counts prepare SEARCHes the table holding the counted column and
  *      never SCANs it (EXPLAIN QUERY PLAN), and every IN_DAY call site in
  *      server/ is among them; the pace's earliest card, MIN(julianday(
@@ -112,7 +112,7 @@ const SEED = {
 
 server = createServer(createApp());
 const port = await new Promise(ok => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
-for (const path of ['/api/today', '/api/today/activity', '/api/feed']) {
+for (const path of ['/api/today', '/api/today/activity', '/api/feed', `/api/feed?nodeId=${topic}`]) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { 'X-Time-Zone': 'America/New_York' } });
     await res.arrayBuffer();
     check(`GET ${path} answers`, res.ok, `status ${res.status}`);
