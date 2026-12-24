@@ -1697,6 +1697,13 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
 /** How many times each project was asked about, so an older answer cannot end a newer question. */
 const completionAsked = new Map<number, number>();
 
+/** The line of waiting endings without this project; the next one moves up. */
+function lineWithout(projectId: number, { completionPending, completionWaiting }: AppState) {
+    const [first = null, ...rest] = [completionPending, ...completionWaiting]
+        .filter(id => id != null && id !== projectId) as number[];
+    return { completionPending: first, completionWaiting: rest };
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
@@ -1940,11 +1947,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (shown || behind || !canReloadNow()) { waitItsTurn(); return; }
         // It keeps its place while the question is out, and leaves the line
         // once the answer is used; then the next one moves up.
-        const leaveTheLine = () => {
-            const [first = null, ...rest] = [get().completionPending, ...get().completionWaiting]
-                .filter(id => id != null && id !== projectId) as number[];
-            set({ completionPending: first, completionWaiting: rest });
-        };
+        const leaveTheLine = () => set(s => lineWithout(projectId, s));
         // Asked about again since: the newer question decides (it is out, in
         // the line, or was shown and closed), so this answer changes nothing.
         const outdated = () => completionAsked.get(projectId) !== asked;
@@ -1976,9 +1979,10 @@ export const useStore = create<AppState>((set, get) => ({
     openCompletion: async (projectId) => {
         try {
             const data = await api.getProjectCompletion(projectId);
-            // On the screen now, so a check that is still out changes nothing.
+            // On the screen now, so a check that is still out changes nothing
+            // and its place in the line is used up.
             completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
-            set({ completion: data });
+            set(s => ({ completion: data, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }

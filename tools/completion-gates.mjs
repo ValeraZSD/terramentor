@@ -941,6 +941,28 @@ section('the screen');
                 eq(works ? 'closed again, an older check does not reopen it' : 'and the check still shows its ending', shown(), works ? null : 9);
             }
         });
+        await run([project(1, 0.5), project(2, 0.5)], [], async ({ state, shown }) => {
+            // Both endings wait for a session to end, and the summary of the
+            // first is opened by hand meanwhile. The write that says it was
+            // seen never arrives, so the server would still offer it.
+            const line = () => { const s = offer.useStore.getState(); return [s.completionPending, ...s.completionWaiting].join(','); };
+            const S1 = offer.useStore.getState();
+            const finished = state.answer;
+            const busy = offer.holdReload('gate');
+            await offer.act(async () => { await S1.checkProjectCompletion(1); await S1.checkProjectCompletion(2); });
+            eq('two endings wait for the session', line(), '1,2');
+            state.answer = () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+            await offer.act(() => S1.openCompletion(1));
+            eq('a summary that cannot open keeps its place', line(), '1,2');
+            state.answer = finished;
+            await offer.act(() => S1.openCompletion(1));
+            eq('one opened by hand leaves the line', `${shown()} ${line()}`, '1 2');
+            await offer.act(async () => { S1.closeCompletion(false); });
+            state.asked.length = 0;
+            busy();
+            await until(() => shown() != null);
+            eq('closed again, only the other one opens', `${shown()} ${state.asked.join(',')}`, '2 2');
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);
