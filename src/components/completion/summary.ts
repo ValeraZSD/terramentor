@@ -144,13 +144,10 @@ export function completionCaption(data: ProjectCompletion, text: SummaryText): s
     // or the line says nothing the sentence below has not already said. Not
     // under a chart of time either: its bars are minutes, not things.
     if (!timeChart && span.bestDay.count > 0 && span.studyDays > 1) {
-        // Hoisted, and it has to be: `tools/lib/i18nKeys.mjs` reads the word
-        // `count` anywhere in the options object as "this key has plural forms",
-        // and `span.bestDay.count` inline was enough to make it demand
-        // `_one`/`_other` — forms that can never fire in English, because
-        // English loads no resources and the key IS the string.
-        const busiest = num(span.bestDay.count);
-        parts.push(t('Busiest day {{date}} — {{done}} things done', { count: busiest, date: shortDate(span.bestDay.date), done: busiest }));
+        // `count` is the number itself: i18next picks the plural form from a
+        // number, and a written one ("1,200") matches no form in any language.
+        const busiest = span.bestDay.count;
+        parts.push(t('Busiest day {{date}} — {{done}} things done', { count: busiest, date: shortDate(span.bestDay.date), done: num(busiest) }));
     }
     // Not when a tile above already says it: the same run twice on one card.
     if (span.longestStreak > 1 && !completionStats(data, text).some(s => s.key === 'streak')) {
