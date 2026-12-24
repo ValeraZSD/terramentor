@@ -760,7 +760,10 @@ function urlOf(address: string): URL | null {
 }
 const hostOf = (address: string) => urlOf(address)?.host || null;
 /** Scheme and all: what is promised about our own site holds over https only. */
-const originOf = (address: string) => urlOf(address)?.origin ?? null;
+const originOf = (address: string) => {
+    const url = urlOf(address);
+    return url && /^https?:$/.test(url.protocol) ? url.origin : null;
+};
 
 /** "just now", "3 minutes ago", "yesterday", in the app's language. */
 function ago(at: number, locale: string, t: (key: string) => string): string {

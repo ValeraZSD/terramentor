@@ -220,6 +220,9 @@ if (bundle) {
         const s = await show('sync', { [STATE]: { ...base, defaultMaster: 'https://sync.example.org' } });
         check('it says whoever runs that server can read it', s.text().includes('Your online copy is on sync.example.org, and whoever runs that server can read it.'), s.text());
         check('…and not that we run it', !/our server|We can read/.test(s.text()), s.text());
+        const input = s.q('input[type="url"]')[0];
+        if (input) await s.type(input, HOST);
+        check('our own address typed there: our line', s.text().includes('Your online copy is on our server in Germany.'), s.text());
         s.close();
     }
     {
@@ -260,6 +263,10 @@ if (bundle) {
         check('while it cannot be read, the line is not', s.q('input[type="url"]')[0]?.value === 'https://[' && !line.test(s.text()), s.text());
         await s.press(s.sw());
         check('…nor after the press is refused', s.sent('POST', '/api/sync-client/connect').length === 1 && !line.test(s.text()), s.text());
+        for (const other of ['file:///x', `ftp://${HOST}`]) {
+            await type(other);
+            check(`nor for ${other}, which is not a web address`, s.q('input[type="url"]')[0]?.value === other && !line.test(s.text()), s.text());
+        }
         await type('https://learn.example.org');
         check('corrected: the typed server is named', s.text().includes('Your online copy is on learn.example.org, and whoever runs that server can read it.'), s.text());
         await type('  ');
