@@ -286,7 +286,8 @@ export function isCategoryActive(cat: LiveNode): boolean {
  *  - inside the front topic, details before the front detail are created
  *    (their resource pass ran), the front detail is generating (it is in its
  *    resource pass), details after it are written but pending;
- *  - topics after the front, and every later category, are pending;
+ *  - after the front, what has topics is created: the build goes in order, so
+ *    an earlier attempt wrote them. What has none is pending;
  *  - with no activity front (shell/phases stages) everything that exists is
  *    pending.
  *
@@ -327,18 +328,13 @@ export function buildLiveTreeFromDB(
         ei: number | null,
         sei: number | null
     ): LiveNode => {
+        const against = (at: number, front: number | null): LiveNode['status'] =>
+            front === null || at > front ? 'pending' : at < front ? 'created' : 'generating';
         let nodeStatus: LiveNode['status'] = 'pending';
         if (inBuild && ci !== null) {
-            if (depth === 0) {
-                nodeStatus = ci < (catIdx ?? Infinity) ? 'created' : ci === catIdx ? 'generating' : 'pending';
-            } else if (depth === 1 && ci === catIdx) {
-                nodeStatus = ei !== null && ei < (elIdx ?? Infinity) ? 'created' : ei === elIdx ? 'generating' : 'pending';
-            } else if (depth === 2 && ci === catIdx && ei === elIdx) {
-                nodeStatus = sei !== null && sei < (seIdx ?? Infinity) ? 'created' : sei === seIdx ? 'generating' : 'pending';
-            } else if (depth === 2) {
-                // A detail of an already-finished topic.
-                nodeStatus = 'created';
-            }
+            if (depth === 0) nodeStatus = against(ci, catIdx);
+            else if (depth === 1) nodeStatus = ci === catIdx ? against(ei!, elIdx) : against(ci, catIdx);
+            else nodeStatus = ci === catIdx && ei === elIdx ? against(sei!, seIdx) : 'created';
         }
         return {
             key: depth === 0 ? `cat-${ci}` : depth === 1 ? `cat-${ci}-el-${ei}` : `cat-${ci}-el-${ei}-se-${sei}`,
@@ -361,8 +357,10 @@ export function buildLiveTreeFromDB(
             kidsOf(el.id).forEach((se, sei) => {
                 elNode.children.push(toNode(se, 2, ci, ei, sei));
             });
+            if (inBuild && elNode.status === 'pending' && allCreated(elNode.children)) elNode.status = 'created';
             catNode.children.push(elNode);
         });
+        if (inBuild && catNode.status === 'pending' && allCreated(catNode.children)) catNode.status = 'created';
         tree.push(catNode);
     });
     return tree;

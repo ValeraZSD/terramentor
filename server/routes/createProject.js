@@ -319,8 +319,15 @@ function beginRun(req, res, { name, color, curate, projectId: knownProjectId = n
         if (typeof data.currentCategory === 'string') s.currentCategory = data.currentCategory;
         if (typeof data.currentElement === 'string') s.currentElement = data.currentElement;
         if (typeof data.currentSubElement === 'string') s.currentSubElement = data.currentSubElement;
-        if (typeof data.categoryIndex === 'number') s.currentCategoryIndex = data.categoryIndex;
-        if (typeof data.elementIndex === 'number') s.currentElementIndex = data.elementIndex;
+        // A new phase or section begins with no place inside it yet.
+        if (typeof data.categoryIndex === 'number' && data.categoryIndex !== s.currentCategoryIndex) {
+            s.currentCategoryIndex = data.categoryIndex;
+            s.currentElementIndex = s.currentSubElementIndex = null;
+        }
+        if (typeof data.elementIndex === 'number' && data.elementIndex !== s.currentElementIndex) {
+            s.currentElementIndex = data.elementIndex;
+            s.currentSubElementIndex = null;
+        }
         if (typeof data.subElementIndex === 'number') s.currentSubElementIndex = data.subElementIndex;
         if (typeof data.thinkingChunk === 'string' && data.thinkingChunk) {
             s.thinking += data.thinkingChunk;

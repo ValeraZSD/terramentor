@@ -259,6 +259,17 @@ section('a run met after a reload keeps what is written, while the model thinks 
     }
     const resumes = await read('resumes', { outcome: 'running', phase: 'resuming', currentCategoryIndex: null, currentElementIndex: null, currentSubElementIndex: null });
     check('a continued run that has not begun to write shows what it carries on from', resumes.done === 4, String(resumes.done));
+    // Carried on: the first phase lacks a section's topics, the ones after it
+    // were written by the attempt before.
+    const gap = rows.filter(r => !/^A2./.test(r.title));
+    for (const s of ['1', '2']) gap.push({ id: ++id, parent_id: rows.find(r => r.title === `B${s}`).id, title: `B${s}a`, is_note: 0 });
+    globalThis.__nodes = async () => gap;
+    const carried = await read('carried', { outcome: 'running', phase: 'generating_sub_elements', currentCategoryIndex: 0, currentElementIndex: 1, currentSubElementIndex: null });
+    check('...and one that fills a gap in an early phase keeps the later phases', carried.done === 4 && carried.states.join() === 'some,done', JSON.stringify([carried.done, carried.states]));
+    // Its sections are saved and none has topics yet.
+    globalThis.__nodes = async () => rows;
+    const planned = await read('planned', { outcome: 'running', phase: 'generating_sub_elements', currentCategoryIndex: 1, currentElementIndex: null, currentSubElementIndex: null });
+    check('a phase whose sections are still without topics shows none of them as done', planned.run.tree[1].children.every(s => s.status === 'pending'), JSON.stringify(planned.run.tree[1].children.map(s => s.status)));
     globalThis.__nodes = null;
     globalThis.__saved = null;
 }
