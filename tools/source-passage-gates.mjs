@@ -64,6 +64,11 @@ check('1.5 mg is not found in 15 mg', locateSupport(LABEL, { sentence: 'Give 1.5
 check('with no copied words nothing is marked: a likely sentence is a guess',
     locateSupport(LABEL, { sentence: 'You take 500 mg of metformin twice a day as the usual dose.' }) === null);
 check('words copied with one slip find their sentence', at('Metformin is negligibly bound to plasma proteins. Rest.', { quote: 'negligibly bound to serum proteins' }) === 'Metformin is negligibly bound to plasma proteins.');
+const isClose = (text, quote) => locateSupport(text, { quote })?.close === true;
+check('...as the closest one, not as the words: another word may say something else', isClose('Metformin is negligibly bound to plasma proteins. Rest.', 'negligibly bound to serum proteins')
+    && isClose('It must not be given to people with severe kidney disease. Rest.', 'must be given to people with severe kidney disease')
+    && isClose('The tablet is unsafe in severe kidney disease. Rest.', 'The tablet is safe in severe kidney disease'));
+check('...while short words and a sign at the end are the words', !isClose('Leave it for 10 minutes. Rest.', '10 minutes') && at('Leave it for 10 minutes. Rest.', { quote: '10 minutes' }) === 'Leave it for 10 minutes.' && !isClose('The course teaches C++. Rest.', 'The course teaches C++'));
 // Each of these once opened the wrong words as the right ones.
 for (const [name, text, quote] of [
     ['another dose', 'The maximum daily dose for children is 10 mg. Then rest.', 'maximum daily dose for adults is 40 mg'],
@@ -151,6 +156,17 @@ check('the right words under the wrong number name the source they stand in',
     wrong.citations[0]?.doc === label.uuid && wrong.text.endsWith('Sources: Metformin label'), JSON.stringify(wrong));
 const kept = cite('Rinse it and report it within the hour. [[src:1 "Report it within one hour"]]', [itemOf(pdf)]).citations[0];
 check('the place kept is where the words stand in the document', PDF.slice(kept.from, kept.to) === kept.text && kept.text === 'Report it within one hour.', JSON.stringify(kept));
+{
+    const ward = addDoc('Kidneys', 'Read this first.\n\nThe tablet is unsafe in severe kidney disease. Ask first.\n\nThe end.'), item = [itemOf(ward)];
+    const [near] = cite('It is safe then. [[src:1 "The tablet is safe in severe kidney disease"]]', item).citations;
+    const opened = openPassage(near);
+    check('a sentence close to the quote is kept to be checked, not as the words', !near.text && near.said === 'It is safe then.' && opened.status === 'part'
+        && opened.content.slice(opened.start, opened.start + near.to - near.from) === 'The tablet is unsafe in severe kidney disease.', JSON.stringify([near, opened]));
+    db.prepare('UPDATE documents SET content = ? WHERE id = ?').run('Another text by now.', ward.id);
+    check('...and a file without it by now has changed', openPassage(near).status === 'changed');
+    const [page] = citationsFor([{ n: 1, entry: 0, near: 'then', sentence: 'It is safe then.', quote: 'The tablet is safe in severe kidney disease' }], [{ url: 'https://a.org/p', content: 'The tablet is unsafe in severe kidney disease. Ask first.' }]);
+    check('...nor is it what a web page said', !page.text && page.said === 'It is safe then.', JSON.stringify(page));
+}
 {
     const river = addDoc('River', 'The river floods the plain every spring[2]. Farmers wait.\n\nThe course teaches C++.');
     const got = cite('It floods. [[src:1 "floods the plain every spring"]]\n\nIt teaches it. [[src:1 "The course teaches C++"]]', [itemOf(river)]).citations;

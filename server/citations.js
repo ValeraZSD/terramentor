@@ -447,16 +447,20 @@ export function liftQuotes(text, sources = [], contents = null) {
 
 /**
  * The marks of a resolved text with the words `liftQuotes` filed for them. Two
- * sentences that end alike take theirs in the order they stand in.
+ * sentences that end alike take theirs in the order they stand in. When one of
+ * them was cut from the lesson since, which one is not known: no words are
+ * better than another sentence's.
  */
 export function returnQuotes(marks, quotes) {
-    const taken = new Map();
+    const taken = new Map(), left = new Map();
+    for (const m of marks) { const key = quoteKey(m.n, m.near); left.set(key, (left.get(key) ?? 0) + 1); }
     return marks.map(m => {
         if (m.quote) return m;
-        const key = quoteKey(m.n, m.near);
+        const key = quoteKey(m.n, m.near), filed = quotes.get(key) ?? [];
+        if (filed.length !== left.get(key)) return { ...m, quote: new Set(filed).size === 1 ? filed[0] : '' };
         const at = taken.get(key) ?? 0;
         taken.set(key, at + 1);
-        return { ...m, quote: quotes.get(key)?.[at] ?? '' };
+        return { ...m, quote: filed[at] };
     });
 }
 

@@ -72,6 +72,14 @@ function beginsAs(read, now) {
 
 /** The words of one marked sentence in a library document. */
 function inDocument(mark, item) {
+    const kept = placeIn(mark, item);
+    if (!kept?.close) return kept;
+    // The sentence closest to the quote is the part to check, not words that were found.
+    const { close, text, content, ...place } = kept;
+    return { ...place, ...saidIn(mark), begins: beginsAs(text, content.slice(place.from, place.to)) };
+}
+
+function placeIn(mark, item) {
     const doc = docByIdStmt().get(item.documentId);
     if (!doc?.uuid) return null;
     const content = String(doc.content ?? '');
@@ -86,6 +94,7 @@ function inDocument(mark, item) {
     const support = locateSupport(read, mark);
     if (!support) return { ...out, ...saidIn(mark), begins: beginsAs(read, content.slice(from, to)) };
     const words = read.slice(support.start, support.end);
+    if (support.close) Object.assign(out, { close: true, content });
     const at = from + support.start;
     if (content.startsWith(words, at)) return { ...out, from: at, to: at + words.length, text: words };
     const found = findQuote(content.slice(from, to), words, null, { whole: true });
@@ -107,7 +116,7 @@ function inDocument(mark, item) {
  * @returns {{near: string, nth?: number, entry: number, doc?: string, from?: number, to?: number, begins?: string, said?: string, url?: string, text?: string}[]}
  *   `near`: the words before the mark, `nth`: which copy of them. `entry`: which of the Sources line's
  *   entries it is. `text`: the words that support it, absent when they were not
- *   found; `from`/`to` is then the whole passage the model was given, and
+ *   found; `from`/`to` is then the closest sentence, else the whole passage the model was given, and
  *   `begins` how it starts, `said` the marked sentence.
  */
 export function citationsFor(marks = [], items = []) {
@@ -120,7 +129,7 @@ export function citationsFor(marks = [], items = []) {
                 if (kept) out.push(kept);
             } else if (item?.url) {
                 const found = locateSupport(item.content, mark);
-                out.push({ ...placeOf(mark), url: item.url, ...(found ? { text: item.content.slice(found.start, found.end) } : saidIn(mark)) });
+                out.push({ ...placeOf(mark), url: item.url, ...(found && !found.close ? { text: item.content.slice(found.start, found.end) } : saidIn(mark)) });
             }
         } catch (err) {
             // The answer is stored either way; this sentence keeps its Sources entry.

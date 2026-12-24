@@ -355,16 +355,29 @@ function grown(text, span) {
     return end - start <= SPAN_MAX ? { start, end } : span;
 }
 
+/** Does a sentence say a quote word for word that `findQuote` does not look for: one too short ("10 minutes"), or one that ends in a sign ("C++")? */
+function says(sentence, quote) {
+    if (findQuote(sentence, quote, null, { whole: true })) return true;
+    const flat = (s) => s.normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase();
+    const there = flat(sentence), wanted = flat(quote), i = there.indexOf(wanted);
+    const letter = (c) => /[\p{L}\p{N}]/u.test(c ?? '');
+    return i !== -1 && !(letter(there[i - 1]) && letter(wanted[0])) && !(letter(wanted.at(-1)) && letter(there[i + wanted.length]));
+}
+
 /**
  * The words of `text` a marker's quote was copied from, as the whole sentence
- * they stand in, or null: also for a marker that quoted nothing.
+ * they stand in, or null: also for a marker that quoted nothing. `close`: the
+ * sentence has most of the quote's words but not the quote, so it may say
+ * something else ("mild" for "severe") and is shown to be checked, never as proof.
  *
  * @param {string} text the source as it was handed over
  * @param {{quote?: string}} cited
- * @returns {{start: number, end: number}|null}
+ * @returns {{start: number, end: number, close?: boolean}|null}
  */
 export function locateSupport(text, { quote = '' } = {}) {
     const source = String(text ?? '');
-    const place = quote ? findQuote(source, quote) ?? matchSentence(source, quote) : null;
-    return place && place.end - place.start <= SUPPORT_MAX ? wholeSentence(source, place) : null;
+    const exact = quote ? findQuote(source, quote) : null;
+    const place = exact ?? (quote ? matchSentence(source, quote) : null);
+    if (!place || place.end - place.start > SUPPORT_MAX) return null;
+    return { ...wholeSentence(source, place), ...(exact || says(source.slice(place.start, place.end), quote) ? {} : { close: true }) };
 }

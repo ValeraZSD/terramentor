@@ -742,7 +742,7 @@ export interface Citation {
     to?: number;
     /** Or the web page. */
     url?: string;
-    /** The words. Absent when they were not found: `from`–`to` is then the whole part the model was given. */
+    /** The words. Absent when they were not found: `from`–`to` is then the sentence closest to them, or the whole part the model was given. */
     text?: string;
     /** How that part starts, to tell it from what a changed file has there now. */
     begins?: string;

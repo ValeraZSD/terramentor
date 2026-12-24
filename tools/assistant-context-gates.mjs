@@ -18,7 +18,8 @@
  *
  *   node tools/assistant-context-gates.mjs
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readServerFiles } from './lib/serverSource.mjs';
@@ -170,11 +171,21 @@ ok('the whole block stays short with a full list (under 2.2k characters)', ctx.c
 // The source: every chat path uses it, per turn
 // ---------------------------------------------------------------------------
 {
-    const { storedActions } = await import(pathToFileURL(join(repo, 'server', 'aiTools.js')).href);
+    // It opens the library: a scratch one, never the learner's.
+    const scratch = mkdtempSync(join(tmpdir(), 'assistant-context-gates-'));
+    process.env.DB_PATH = join(scratch, 'test.db');
+    process.env.DATA_DIR = scratch;
+    process.env.VAULT_ROOT = join(scratch, 'vault');
+    const server = (name) => import(pathToFileURL(join(repo, 'server', name)).href);
+    const { default: db, DB_PATH } = await server('database.js');
+    if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
+    const { storedActions } = await server('aiTools.js');
     const said = '[sent 2026-12-01]\nIt is so. Next.', at = { content: said.indexOf(' Next'), reasoning: 0 };
     const { text, calls } = ctx.withoutSendStamp(said, [{ tool: 'search_web', at }, { tool: 'search_web' }]);
     const rows = storedActions(calls, { raw: text, stored: text });
     ok('a lookup keeps its place when the answer opened with a stamp', text.slice(0, rows[0].at.content) === 'It is so.' && !rows[1].at, JSON.stringify(rows));
+    db.close();
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL */ }
 }
 console.log('wiring');
 // The turn (server/chatTurn.js) and the route file that starts one (the
