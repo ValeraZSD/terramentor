@@ -46,6 +46,7 @@ export const ON_DEMAND = [
     'src/components/AnkiImportModal.tsx',
     'src/components/SelectionExplain.tsx',
     'src/components/feed/TodayActivityModal.tsx',
+    'src/components/feed/CardsOverPage.tsx',
 ];
 /** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
  *  rest are kept the first time a page draws them. */
