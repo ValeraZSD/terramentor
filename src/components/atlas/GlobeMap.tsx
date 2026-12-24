@@ -11,7 +11,7 @@ import {
 } from './globeFlight';
 import { spring } from './cameraSpring';
 import {
-    createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, refreshRootFontScale, labelOrder,
+    createLabeller, clearStamps, VISIBLE_ALPHA, labelPx, labelScale, LABEL_GAP_Y, refreshRootFontScale, labelOrder,
     MIN_LABEL_PX, MAX_NAME_PX, TOPIC_NAME_PX, MIN_NAMED_RADIUS, NAME_EASE,
     type LabelClaim, type Box,
 } from './mapLabels';
@@ -305,8 +305,8 @@ const NAME_ROOM_IN = 1;
  *  names do, px: its neighbour is on a land of its own colour, and a large
  *  country without a name reads as a fault. */
 const NAME_CLOSER = 2;
-/** …and closer still past its corner, px: a line that begins where the one above
- *  it ends is not under it. */
+/** …and, on top of that, this much further past its corner, px: a line that begins
+ *  where the one above it ends is not under it. */
 const NAME_CORNER = 4;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
@@ -2199,7 +2199,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const holding = !cityMap && !capture && citiesRef.current.pending && !countryNames.size && now - (namesHeldRef.current || now) < NAMES_HOLD * 1000;
         const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed;
         if (holding) { namesHeldRef.current ||= now; nameSoon = true; }
-        const comingIn: Box[] = [];
+        const comingIn: Box[] = [], stackGap = labelPx(LABEL_GAP_Y);
         // What was searched for, and where the picked course went: a country's name
         // over one of those would hide the very thing being looked for.
         const lookedFor: { x: number; y: number }[] = [];
@@ -2258,7 +2258,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0)));
+                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
@@ -2277,7 +2277,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 * (tracedIn && !tracedIn.has(id) ? TRACE_REGION_DIM : 1);
             // One on its way out has given its ground up already.
             labeller.placeName(name.spot.layout, x, y, { size, weight: isSelected ? 800 : 700, alpha }, name.on);
-            if (alpha > VISIBLE_ALPHA) landNames.push({ ...box, a: alpha });
+            if (alpha > VISIBLE_ALPHA) for (const r of rows) landNames.push({ ...r, a: alpha });
         }
         // ---- the circles, one in every city of an open country. The ground is
         // quiet, so this is where "how far am I" is said, at full strength: an

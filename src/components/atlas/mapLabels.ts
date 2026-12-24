@@ -53,14 +53,14 @@ export interface Labeller {
     placeLayout: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, mark?: Box, clear?: (box: Box) => boolean) => boolean;
     /** The box a country's name fills with its middle on the point, at any size. */
     nameBox: (layout: NameLayout, cx: number, cy: number, size: number) => Box;
-    /** The same, line by line: the room beside a short line is another name's to use. */
+    /** The same, line by line: beside a short line there is room for another name, a gap clear of the long one. */
     nameRows: (layout: NameLayout, cx: number, cy: number, size: number) => Box[];
     /** A country's name, exactly there: it rides the land, so it is painted
      *  between pixels too. `take` keeps the ground from every name after it. */
     placeName: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, take: boolean) => void;
     /** Whether a name could still be placed in this box. `corner`: how far, px,
-     *  a side of it may reach past a name's above or below it without the two
-     *  standing over each other, so without the gap stacked names keep. */
+     *  a side of it may reach past ground taken above or below it without the
+     *  two standing over each other, so without the gap stacked names keep. */
     free: (box: Box, corner?: number) => boolean;
     /** Keep a box clear of every name placed after it, painting nothing: the
      *  replay's head, which is drawn over everything and must not be printed

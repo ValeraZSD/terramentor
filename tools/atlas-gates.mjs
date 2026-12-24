@@ -1495,7 +1495,8 @@ if (createLabeller) {
         JSON.stringify([short, long]));
     lab.placeName(uneven, 200, 150, { ...style, size: 14 / 1.16 }, true);
     const line = (x0, y0) => ({ x0, y0, x1: x0 + 40, y1: y0 + 8 });
-    check('the room beside its short line is free, and over its long one is not', lab.free(line(212, 136)) && !lab.free(line(212, 146)));
+    const whole = (y0) => ({ x0: 212, x1: 252, y0, y1: y0 + 14 });
+    check('a neighbour may stand beside its short line, a gap clear of the long one', lab.free(whole(131)) && whole(131).y1 > short.y0 && !lab.free(whole(133)));
     check('a line over or under it keeps a gap, and one that starts at its corner needs none',
         !lab.free(line(212, 167), 4) && !lab.free(line(245, 167)) && lab.free(line(245, 167), 4) && !lab.free(line(245, 160), 4));
 
