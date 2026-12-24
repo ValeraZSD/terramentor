@@ -21,9 +21,11 @@
 // Pure: no database, no files. Part of it runs in the deck reader's own process.
 
 import {
-    MAX_COVERS, MAX_COVER_NUMBER, MAX_COVER_POINTS, MIN_COVER_SIDE, boundsOfPoints, cleanCover,
+    MAX_COVERS, MAX_COVER_POINTS, MIN_COVER_SIDE, boundsOfPoints, cleanCover,
 } from './pictureCovers.js';
 
+/** The highest number a cover can have in Anki, which makes no card for one above it. */
+export const ANKI_MAX_NUMBER = 500;
 /** A mask file larger than this is not a drawing of masks. */
 export const MAX_MASK_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_ELEMENTS = 5000;
@@ -163,7 +165,7 @@ export function readCoverEntries(raw) {
         const v = {};
         for (const p of pairs) { const at = p.indexOf('='); if (at > 0) v[p.slice(0, at).trim()] = p.slice(at + 1); }
         if (v.oi === '1' || v.hideinactive === 'false') out.hide = 'all';
-        const numbers = [...new Set(m[1].split(',').map(Number))].filter(n => n > 0 && n <= MAX_COVER_NUMBER);
+        const numbers = [...new Set(m[1].split(',').map(Number))].filter(n => n > 0 && n <= ANKI_MAX_NUMBER);
         if (kind === 'text' || !numbers.length) { out.labels++; continue; }
         const left = number(v.left ?? '0'), top = number(v.top ?? '0'), angle = number(v.angle ?? '0');
         let shape = null;

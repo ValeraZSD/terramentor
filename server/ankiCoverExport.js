@@ -8,7 +8,7 @@
 // makes no missing row on import, and calls a number without one an error, so
 // the cover of a card that was deleted here stays here.
 
-import { coverEntries, partWords, quietBraces } from './ankiCovers.js';
+import { ANKI_MAX_NUMBER, coverEntries, partWords, quietBraces } from './ankiCovers.js';
 import { nameOfCover, parseCovers, pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 
@@ -85,6 +85,25 @@ function creditWords(picture, words) {
 }
 
 /**
+ * Each card's number in Anki, which stops at 500 where a part added to a
+ * picture here has a number in the millions. It has to be the same on every
+ * export, or Anki would put one part's reviews on another: a high number says
+ * its own place, and where two say the same one the older card has it.
+ */
+function ankiNumbers(cards) {
+    const FROM = 101, PLACES = ANKI_MAX_NUMBER - FROM + 1;
+    const out = new Map(cards.filter(c => c.n <= ANKI_MAX_NUMBER).map(c => [c.n, c.n]));
+    const taken = new Set(out.keys());
+    for (const { n } of cards.filter(c => c.n > ANKI_MAX_NUMBER).sort((a, b) => a.card.id - b.card.id)) {
+        let at = n % PLACES;
+        while (taken.has(FROM + at)) at = (at + 1) % PLACES;
+        taken.add(FROM + at);
+        out.set(n, FROM + at);
+    }
+    return out;
+}
+
+/**
  * The covered cards of a list as notes: `{ guid, cards, fields }`, each at the
  * place of its first card. One picture of one set is a note. Where the course
  * holds a number twice (a copied topic) or a heading of its own on one card,
@@ -115,7 +134,9 @@ export function coverNotes(cards, { html, nameFor }) {
         let guid = group.set;
         for (let i = 2; guids.has(guid); i++) guid = derivedUuid(['anki-note', group.set, i]);
         guids.add(guid);
-        const own = group.cards.sort((a, b) => a.n - b.n);
+        const numbers = ankiNumbers(group.cards);
+        const own = group.cards.map(({ card, n, shapes }) => ({ card, n: numbers.get(n), shapes: shapes.map(s => ({ ...s, n: numbers.get(n) })) }))
+            .sort((a, b) => a.n - b.n);
         const words = (text) => quietBraces(html(text ?? ''));
         // A note shared by the whole picture goes where Anki shows it for every
         // card; when the cards differ, each keeps its own beside its name.

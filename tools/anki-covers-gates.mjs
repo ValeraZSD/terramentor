@@ -551,6 +551,38 @@ const openExport = async (buffer) => {
     same('a picture of the learner’s own names nobody', [note.flds.split('\x1f')[5], back.cards[0].media.front[0].credit], ['', undefined]);
     ok('and its names are said nowhere else', !back.warnings.some(w => /comment/i.test(w)), back.warnings);
 
+    // A part added later has a number far above Anki's highest. Three here ask for one place: 1,000,300 % 400 = 300.
+    {
+        const { updateCoverSet, readCoverSet } = await import(`${B}coverCards.js`);
+        const page = readCoverSet(made.cards[0].id);
+        const later = ['Septum', 'Apex', 'Vena cava'].map((name, i) => ({ n: page.highest + 1 + i, kind: 'box', at: [(1 + i * 2) / 10, 0.8, (2 + i * 2) / 10, 0.9], name }));
+        const grown = updateCoverSet(made.cards[0].id, { ...page, shapes: [...page.shapes, ...later] });
+        const given = grown.cards.filter(x => !page.cards.some(o => o.id === x.id));
+        ok('a part added later has a number Anki has no card for', given.length === 3 && given.every(x => x.n > 500), given);
+        const wanted = new Map([[given[0].n, 1_000_700], [given[1].n, 1_000_300], [given[2].n, 1_001_100]]);
+        for (const { id } of grown.cards) {
+            const v = parseCovers(db.prepare('SELECT covers FROM flashcards WHERE id = ?').pluck().get(id));
+            const as = (n) => wanted.get(n) ?? n;
+            db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(JSON.stringify({ ...v, ask: as(v.ask), shapes: v.shapes.map(s => ({ ...s, n: as(s.n) })) }), id);
+        }
+        const numbered = async () => {
+            const file = (await out(project)).buffer;
+            const { c } = await openExport(file);
+            const ords = c.prepare('SELECT ord FROM cards ORDER BY ord').pluck().all();
+            c.close();
+            const cards = (await parseApkg(file)).cards;
+            return { file, ords, words: Object.fromEntries(cards.map(x => [x.back, x.covers.ask])), cards };
+        };
+        const full = await numbered();
+        if (process.env.KEEP_LATER) writeFileSync(process.env.KEEP_LATER, full.file);
+        same('it leaves under one Anki has, two never under the same', full.ords, [0, 1, 3, 400, 401, 402]);
+        same('…with its own name and place on it', later.map(s => { const x = full.cards.find(k => k.back === s.name); return [x?.covers.ask, x?.covers.shapes.find(t => t.n === x.covers.ask)?.at]; }), later.map((s, i) => [401 + i, s.at]));
+        db.prepare('DELETE FROM flashcards WHERE id = ?').run(given[2].id);
+        const less = await numbered();
+        ok('…and under the same one on the next export', ['Septum', 'Apex'].every(name => less.words[name] === full.words[name]) && !('Vena cava' in less.words), [full.words, less.words]);
+        db.prepare(`DELETE FROM flashcards WHERE id IN (${given.map(x => x.id).join()})`).run();
+    }
+
     // A picture found on the web leaves with its credit, and comes back with it.
     const credit = { author: 'Ann "A" {{c7::Lee}} & Sons', licence: 'CC BY-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0', sourceUrl: 'https://commons.wikimedia.org/w/index.php?title=File:My_heart.png&oldid=7' };
     const media = db.prepare('SELECT media FROM flashcards WHERE id = ?').pluck().get(made.cards[0].id);

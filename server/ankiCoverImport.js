@@ -9,11 +9,11 @@
 import { MAX_MEDIA_BYTES } from './ankiMedia.js';
 import { SKIP_REASONS } from './ankiNotes.js';
 import {
-    MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, readMasks, tooManyCovers,
+    ANKI_MAX_NUMBER, MAX_MASK_FILE_BYTES, coverOfFigure, coversOfEntries, drawingFor, readMasks, tooManyCovers,
 } from './ankiCovers.js';
 import { sniffMediaType } from './fileKinds.js';
 import { shownSize } from './imageHeader.js';
-import { MAX_COVER_NUMBER, pictureCredit } from './pictureCovers.js';
+import { pictureCredit } from './pictureCovers.js';
 import { derivedUuid } from './syncTables.js';
 import { isUuid } from './syncWire.js';
 
@@ -69,7 +69,7 @@ export async function finishCovers({ cards, pictures, skipped, deckCounts, files
             const n = card.ask;
             if (most.get(n) !== card) { drop(card, SKIP_REASONS.COVER_TWICE); continue; }
             if (!drawing.list.some(s => s.numbers.includes(n))) {
-                drop(card, n > MAX_COVER_NUMBER ? SKIP_REASONS.COVER_MANY : drawing.missing?.has(n) ? SKIP_REASONS.COVER_FILE : SKIP_REASONS.COVER_NONE);
+                drop(card, n > ANKI_MAX_NUMBER ? SKIP_REASONS.COVER_MANY : drawing.missing?.has(n) ? SKIP_REASONS.COVER_FILE : SKIP_REASONS.COVER_NONE);
                 continue;
             }
             seen.add(n);
