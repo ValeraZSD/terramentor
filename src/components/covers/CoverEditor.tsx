@@ -19,7 +19,7 @@ import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
 import { LoadFailed } from '../LoadFailed';
 import Switch from '../ui/Switch';
 import { cx } from '../ui/vocabulary';
-import { COVER_NAME_MAX, coverParts, labelsLeft, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
+import { COVER_NAME_MAX, coverParts, coversOn, labelsLeft, leaveTwins, nameOfCover, nextCoverNumber, shareUnder, stepBack, takeIn, withLabelsUnder, withTwins, type Box, type Cover, type CoverStep, type FoundLabel, type NewPicture } from '../../utils/covers';
 import { openFound } from '../../utils/openPicture';
 import { scrollIntoViewWithin } from '../../utils/scrollWithin';
 import CoverPictureStep from './CoverPictureStep';
@@ -121,6 +121,16 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         return () => gone.abort();
     }, [picture]);
 
+    // The labels of a picture that has cards, to press for one more. The learner chose its parts, so none is
+    // offered with a button, and nothing says that they are looked for.
+    const savedPicture = set?.picture.hash;
+    useEffect(() => {
+        if (!savedPicture) return;
+        const gone = new AbortController();
+        api.savedLabels(savedPicture, gone.signal).then(all => { setDeclined(new Set(all)); setLabels(all); }, () => { /* covered by hand */ });
+        return () => gone.abort();
+    }, [savedPicture]);
+
     const more = at + 1 < queue.length;
     const open = useCallback(async (which: FoundPicture, still: () => boolean) => {
         setOpenError(null);
@@ -218,21 +228,25 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     const freeNumber = () => nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
     /** Undo gives a number free again, and a joined part drops one: the doubt about its old name goes with it. */
     const doubt = (old: number[], now: number[]) => setUnsure(was => new Set([...[...was].filter(n => !old.includes(n)), ...now]));
-    /** Found labels covered, each with the name read there, if one was. */
-    const coverLabels = (found: FoundLabel[], typing: boolean) => {
+    /** Found labels covered, each with the name read there, if one was. One pressed label takes the others that say the same with it. */
+    const coverLabels = (pressed: FoundLabel[], typing: boolean) => {
         remember();
         const first = freeNumber();
-        const made = found.map(({ at, name }, i): Cover => ({ n: first + i, kind: 'box', at, ...(name ? { name } : {}) }));
+        const found = withTwins(pressed, left);
+        const made = coversOn(found, labels ?? [], shapes, first);
         setShapes([...shapes, ...made]);
         if (made.some(s => s.name)) setNamesRead(true);
-        doubt(made.map(s => s.n), made.filter((s, i) => s.name && !found[i].sure).map(s => s.n));
-        setChosen(made.length === 1 ? shapes.length : null);
-        if (typing && made.length === 1 && !made[0].name) setTypeIn(first);
+        doubt(made.map(s => s.n).filter(n => n >= first), made.filter((s, i) => s.name && !found[i].sure).map(s => s.n));
+        setChosen(pressed.length === 1 ? shapes.length : null);
+        if (typing && pressed.length === 1 && !made[0].name) setTypeIn(made[0].n);
     };
     /** A box takes in the covers and the found labels under it. False when it lies over none. */
     const joinUnder = (at: Box, place: number | null, before: Cover[], typing: boolean) => {
-        const all = withLabelsUnder(shapes, labels ?? [], at, before, freeNumber());
-        const joined = takeIn(all.shapes, at, place, saved);
+        // A cover with a name that is made larger keeps it: the words now under it are what it was made larger for.
+        const words = place != null && nameOfCover(shapes, shapes[place].n).trim() ? [] : labels ?? [];
+        const free = freeNumber();
+        const all = withLabelsUnder(shapes, words, at, before, free);
+        const joined = takeIn(leaveTwins(all.shapes, labels ?? [], at, place, free + all.under.length), at, place, saved);
         if (!joined) return false;
         const { n, name } = joined.shapes[joined.place];
         const kept = new Set(joined.shapes.map(s => s.n)), gone = all.shapes.map(s => s.n).filter(x => x === n || !kept.has(x));
@@ -330,7 +344,12 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
                     {parts.length ? t("Cover the other {{count}} labels", { count: left.length }) : t("Cover all {{count}} labels", { count: left.length })}
                 </Button>
             )}
-            {namesRead && parts.length > 0 && <p className="text-help text-muted">{t("The names were read from the picture. Check them before you add the cards.")}</p>}
+            {namesRead && parts.length > 0 && (
+                <div className="space-y-1 text-help text-muted">
+                    <p>{set ? t("The new names were read from the picture. Check them before you save.") : t("The names were read from the picture. Check them before you add the cards.")}</p>
+                    {parts.length > 1 && <p>{t("If one name became two parts, drag a box across both to join them.")}</p>}
+                </div>
+            )}
             {parts.length > 0 && (
                 <ul className="space-y-2">
                     {parts.map((p, i) => (

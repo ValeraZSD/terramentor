@@ -428,7 +428,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear', 'withTwins', 'coversOn', 'leaveTwins'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -455,6 +455,23 @@ section('the page: moving, stretching, listing');
         same('…and over a covered one and one that is not, the cover\'s number stays', drawn([{ n: 2, kind: 'box', at: aorta.at, name: 'The aorta' }], [0.08, 0.09, 0.22, 0.21]), [[2, `The aorta ${vein.name}`]]);
         const over2 = [{ n: 1, kind: 'box', at: [0.08, 0.09, 0.22, 0.21], name: 'Aorta' }];
         same('a cover stretched over a label takes that one in, not the label it already had', page.withLabelsUnder(over2, [aorta, vein], over2[0].at, [{ ...over2[0], at: aorta.at }], 5).under.map(l => l.name), [vein.name]);
+
+        // A hand with "Phalanges" printed at two places, and "Left" and "Right" each over a "Ventricle".
+        const said = (name, x, y, sure = true) => ({ at: [x, y, x + 0.1, y + 0.04], name, sure });
+        const hand = [said('Phalanges', 0.1, 0.1), said('Wrist', 0.1, 0.3), said('PHALANGES', 0.7, 0.1), said('phalanges', 0.7, 0.3, false)];
+        same('a pressed label takes the one that says the same with it, not one read with doubt', page.withTwins([hand[2]], hand).map(l => hand.indexOf(l)), [2, 0]);
+        same('…a name of its own comes alone', page.withTwins([hand[1]], hand).map(l => hand.indexOf(l)), [1]);
+        same('…and two letters alike say nothing', page.withTwins([said('Na', 0, 0)], [said('Na', 0.5, 0.5)]).length, 1);
+        same('…while two signs of a script without letters do', page.withTwins([said('心臓', 0, 0)], [said('心臓', 0.5, 0.5)]).length, 2);
+        same('a name printed twice is one part with two covers', page.coversOn(hand, hand, [], 4).map(s => [s.n, s.name]), [[4, 'Phalanges'], [5, 'Wrist'], [4, 'Phalanges'], [6, 'phalanges']]);
+        const renamed = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
+        same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, renamed, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
+        const words = [said('Left', 0.1, 0.1), said('Ventricle', 0.1, 0.14), said('Right', 0.7, 0.1), said('Ventricle', 0.7, 0.14)];
+        const halves = page.coversOn(words, words, [], 1), overLeft = [0.09, 0.09, 0.21, 0.19];
+        const joinLeft = (shapes, labels) => page.takeIn(page.leaveTwins(shapes, labels, overLeft, null, 9), overLeft, null, none)?.shapes.map(s => [s.n, s.name]);
+        same('a box over one of two that say the same leaves the other its name and its own card', joinLeft(halves, words), [[1, 'Left Ventricle'], [3, 'Right'], [9, 'Ventricle']]);
+        same('…and a part of several covers with nothing printed under them stays one part', joinLeft(halves, []), [[1, 'Left Ventricle'], [3, 'Right'], [1, 'Left Ventricle']]);
+        same('a box over both of them keeps them one part', page.leaveTwins(halves, words, [0, 0, 1, 1], null, 9).map(s => s.n), halves.map(s => s.n));
         same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.25, 0.12, [0.02, 0.02])], ['Aorta', 'Vein', null]);
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);

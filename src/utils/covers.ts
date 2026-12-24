@@ -58,6 +58,52 @@ export function withLabelsUnder(shapes: Cover[], labels: FoundLabel[], box: Box,
     return { shapes: [...shapes, ...under.map((l, i): Cover => ({ n: n + i, kind: 'box', at: l.at, ...(l.name ? { name: l.name } : {}) }))], under };
 }
 
+/** What a label's name is compared by, or null for one too short or too doubtful to say that two are the same. */
+const spoken = (l: FoundLabel) => {
+    const said = l.sure ? l.name.normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/g, ' ').trim() : '';
+    return /(\p{L}\P{L}*){3}|[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}]{2}/u.test(said) ? said : null;
+};
+/** The sure names of the found labels under a cover. */
+const spokenUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5).flatMap(l => spoken(l) ?? []);
+
+/** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */
+export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabel[] {
+    const said = new Set(chosen.flatMap(l => spoken(l) ?? []));
+    return [...chosen, ...labels.filter(l => !chosen.includes(l) && said.has(spoken(l) ?? ''))];
+}
+
+/**
+ * Covers for `chosen` out of the found `labels`, one number for each name: two
+ * that say the same are one part, and so is one whose twin already has a cover.
+ * Numbers start at `n`.
+ */
+export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number): Cover[] {
+    const partOf = new Map<string, { n: number; name: string }>();
+    for (const s of shapes) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    return chosen.map((l): Cover => {
+        const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: l.name };
+        if (said) partOf.set(said, part);
+        return { n: part.n, kind: 'box', at: l.at, ...(part.name ? { name: part.name } : {}) };
+    });
+}
+
+/**
+ * Before a box joins what lies under it: a part that is one name printed twice
+ * comes apart, so "Left" and "Ventricle" become one part and the other
+ * "Ventricle" on the picture keeps its own. A group that is no such pair (an
+ * imported one) stays together. Fresh numbers start at `n`.
+ */
+export function leaveTwins(shapes: Cover[], labels: FoundLabel[], at: Box, place: number | null, n: number): Cover[] {
+    const under = shapes.filter((s, i) => i === place || shareUnder(s.at, at) >= TAKEN_IN);
+    const fresh = new Map<number, number>();
+    return shapes.map(s => {
+        const twins = under.includes(s) ? [] : under.filter(u => u.n === s.n).flatMap(u => spokenUnder(labels, u));
+        if (!spokenUnder(labels, s).some(said => twins.includes(said))) return s;
+        if (!fresh.has(s.n)) fresh.set(s.n, n++);
+        return { ...s, n: fresh.get(s.n)!, name: nameOfCover(shapes, s.n) };
+    });
+}
+
 /** The label a press at (x, y) means: the nearest one within reach, for a finger is wider than a word. Reach is in fractions too. */
 export function labelNear(labels: FoundLabel[], x: number, y: number, [rx, ry]: [number, number]): FoundLabel | null {
     let best: FoundLabel | null = null, least = 1;

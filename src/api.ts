@@ -2294,12 +2294,18 @@ export const api = {
     /** The labels of a found picture; the same as `findLabels`, without sending it back. */
     foundLabels: (id: string, signal?: AbortSignal) => request<{ labels: FoundLabel[] }>(`/covered-pictures/found/${id}/labels`, { signal, timeout: 90_000 }).then(r => r.labels),
     /** The labels of a picture, found on this machine (server/labelFinder.js). */
-    findLabels: async (picture: NewPicture, signal?: AbortSignal): Promise<FoundLabel[]> => {
+    findLabels: async (picture: Pick<NewPicture, 'blob' | 'name'>, signal?: AbortSignal): Promise<FoundLabel[]> => {
         const form = new FormData();
         form.append('picture', picture.blob, picture.name);
         const res = await apiFetch(`${BASE}/covered-pictures/labels`, { method: 'POST', body: form, signal });
         if (!res.ok) throw new Error(`Finding labels failed: ${res.status}`);
         return (await res.json()).labels;
+    },
+    /** The same for a picture that has its cards already. */
+    savedLabels: async (hash: string, signal?: AbortSignal): Promise<FoundLabel[]> => {
+        const res = await apiFetch(`${BASE}/media/${hash}`, { signal });
+        if (!res.ok) throw new Error(`Reading the picture failed: ${res.status}`);
+        return api.findLabels({ blob: await res.blob(), name: 'picture' }, signal);
     },
     getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
     updateCoverSet: (cardId: number, data: CoverSetEdit) =>
