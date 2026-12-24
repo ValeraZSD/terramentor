@@ -92,8 +92,9 @@ const noteMissed = (card: MissedCard, missed: boolean) => {
  * it may not have been there yet.
  */
 const missedSince = (cards: TopicCards | null | undefined, since: number, before: readonly WaitingAnswer[]): TopicCards | null => {
-    const held = new Set(before.filter(a => (a.kind === 'rating' || a.kind === 'undo') && a.refused === undefined).map(a => a.path));
-    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held.has(`/ai/flashcards/${m.card.id}`) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
+    const held = new Set(before.filter(a => a.refused === undefined).map(a => `${a.kind}:${a.path}`));
+    // Put on the list by a rating, taken off it by an undo: another answer that waits says nothing of an older change.
+    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held.has(`${m.missed ? 'rating' : 'undo'}:/ai/flashcards/${m.card.id}`) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
 };
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
 const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
