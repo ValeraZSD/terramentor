@@ -163,7 +163,8 @@ const SAME_BY_DESIGN = {
     // that are formatted before they get here, so no noun follows the count.
     // "Could not be read" and "not taken" carry no noun and no verb that
     // agrees with the count.
-    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server'],
+    // Nor does "coming back".
+    en: ['{{name}} —', '{{count}} could not be read', '{{count}} not taken by the server', '{{count}} coming back'],
 };
 
 // The `{{x}} noun` keys that carry plural forms. Flat by the same

@@ -3808,7 +3808,7 @@
   "searched the web {{count}} times_other": "web'de {{count}} kez arama yaptı",
   "Searches courses, topics, resources, documents and settings": "Kurslarda, konularda, kaynaklarda, belgelerde ve ayarlarda arar",
   "Searches the web for links for every topic while a course is created.": "Bir kurs oluşturulurken her konu için web'de bağlantı arar.",
-  "Searches Wikimedia Commons, where every picture is free to use. English words find the most.": "Her resmin serbestçe kullanılabildiği Wikimedia Commons'ta arar. En çok sonucu İngilizce sözcükler bulur.",
+  "Searches Wikimedia Commons, where every picture is free to use. English words find the most.": "Her resmin serbestçe kullanılabildiği Wikimedia Commons'ta arar. En çok sonucu İngilizce sözcükler verir.",
   "Searching…": "Aranıyor…",
   "SearXNG is reachable": "SearXNG'ye ulaşılabiliyor",
   "SearXNG responded with status {{status}}": "SearXNG {{status}} durumuyla cevap verdi",
