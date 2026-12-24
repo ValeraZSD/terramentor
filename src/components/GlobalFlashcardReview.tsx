@@ -40,6 +40,7 @@ import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
 import SessionAnswers from './flashcards/SessionAnswers';
+import ComingBack from './flashcards/ComingBack';
 import FlashcardView from './FlashcardView';
 import PictureRun from './covers/PictureRun';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
@@ -820,23 +821,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
                         </span>
                     </p>
-                    {/* Why the count did not move. Rating a card Again puts it on
-                        a (re)learning ladder: it is answered but not finished, so
-                        it is deliberately NOT counted here — and a counter that
-                        stands still after an answer reads as broken unless
-                        something says what happened to the card. The icon is the
-                        Again button's own, which is the whole explanation for
-                        anyone who has just pressed it. */}
-                    {queue.pendingCount > 0 && (
-                        <span
-                            className="flex items-center gap-1 shrink-0 text-xs font-medium tabular-nums px-1.5 py-0.5 rounded-md bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-300"
-                            title={t("{{count}} cards will come round again in this session", { count: queue.pendingCount })}
-                        >
-                            <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                            <span className="sr-only">{t("Coming back again:")}{' '}</span>
-                            {queue.pendingCount}
-                        </span>
-                    )}
+                    <ComingBack count={queue.pendingCount} short />
                 </div>
                 <div className="flex items-center gap-1 sm:gap-2 shrink-0">
                     <div className={`text-xs text-muted ${hasKeyboard ? 'block' : 'hidden'}`}>

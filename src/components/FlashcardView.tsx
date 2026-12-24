@@ -18,9 +18,9 @@ import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile
 import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
-import { RATING_ORDER, RATING_STYLES } from './flashcards/ratingStyles';
-import { cx } from './ui/vocabulary';
+import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
+import ComingBack from './flashcards/ComingBack';
 import SessionAnswers from './flashcards/SessionAnswers';
 import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
@@ -348,14 +348,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                             {t("Undo")}
                         </Button>
                     )}
-                    {/* A card rated Again, Hard or Good can be due again within minutes: it is not
-                        counted yet, and without these words the press seemed to do nothing. */}
-                    {queue.pendingCount > 0 && (
-                        <span className={cx('flex items-center gap-1 rounded-md px-1.5 py-0.5 text-help font-medium', RATING_STYLES.again.tint, RATING_STYLES.again.color)}>
-                            <RATING_STYLES.again.icon className="h-3 w-3 shrink-0" aria-hidden="true" />
-                            {t("{{count}} coming back", { count: queue.pendingCount })}
-                        </span>
-                    )}
+                    <ComingBack count={queue.pendingCount} />
                     <span className="text-sm text-slate-500 dark:text-slate-400">
                         {t("{{min}} of {{length}}", { min: Math.max(1, queue.place - removed.length), length: total })}
                     </span>
