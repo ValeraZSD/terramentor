@@ -305,6 +305,9 @@ const NAME_ROOM_IN = 1;
  *  names do, px: its neighbour is on a land of its own colour, and a large
  *  country without a name reads as a fault. */
 const NAME_CLOSER = 2;
+/** …and closer still past its corner, px: a line that begins where the one above
+ *  it ends is not under it. */
+const NAME_CORNER = 4;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
@@ -2248,13 +2251,14 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // beside each other: a picture grows and shrinks without a step.
             const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
             const box = labeller.nameBox(name.spot.layout, x, y, size);
+            const rows = labeller.nameRows(name.spot.layout, x, y, size);
             const more = name.on ? 0 : NAME_ROOM_IN;
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
             const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
-                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free({ ...roomy, x0: roomy.x0 + NAME_CLOSER, x1: roomy.x1 - NAME_CLOSER })
+                && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0));
+                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 && b.y1 > r.y0)));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
@@ -2262,7 +2266,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             if (fits && !name.on) nameSoon = true;
             // While it waits it keeps the place from smaller names that wait too, and
             // from no name that is there already: it may yet not come.
-            if (fits && !name.on) comingIn.push(box);
+            if (fits && !name.on) comingIn.push(...rows);
             // A traced course dims the region NAMES with the regions they
             // belong to. Without it the picture is the one thing the reader
             // asked for — one line across the library — under a hundred place

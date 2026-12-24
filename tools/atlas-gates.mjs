@@ -1485,6 +1485,20 @@ if (createLabeller) {
     lab.placeName(rows, 200, 150, { ...style, size: 14 }, true);
     check('…and not after', !lab.free(claim) && !lab.free({ x0: 195, y0: 145, x1: 205, y1: 155 }));
 
+    // Line by line: beside a short line there is room, over a long one there is none.
+    ctx = stubCtx();
+    lab = createLabeller(ctx, surface);
+    const uneven = { lines: ['A', 'Magnetism'], widths: [10, 90], w: 96, h: 28, lineH: 14 };
+    const [short, long] = lab.nameRows(uneven, 200, 150, 14 / 1.16);
+    check('a name\'s lines each fill their own width, one under the other', Math.abs(short.x1 - short.x0 - 16) < 1e-6
+        && Math.abs(long.x1 - long.x0 - 96) < 1e-6 && Math.abs(short.y0 - 136) < 1e-6 && Math.abs(long.y0 - short.y1) < 1e-6 && Math.abs(long.y1 - 164) < 1e-6,
+        JSON.stringify([short, long]));
+    lab.placeName(uneven, 200, 150, { ...style, size: 14 / 1.16 }, true);
+    const line = (x0, y0) => ({ x0, y0, x1: x0 + 40, y1: y0 + 8 });
+    check('the room beside its short line is free, and over its long one is not', lab.free(line(212, 136)) && !lab.free(line(212, 146)));
+    check('a line over or under it keeps a gap, and one that starts at its corner needs none',
+        !lab.free(line(212, 167), 4) && !lab.free(line(245, 167)) && lab.free(line(245, 167), 4) && !lab.free(line(245, 160), 4));
+
     // One on its way out is still seen for a moment, and gives its ground up at once.
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);

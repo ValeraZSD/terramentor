@@ -53,11 +53,15 @@ export interface Labeller {
     placeLayout: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, mark?: Box, clear?: (box: Box) => boolean) => boolean;
     /** The box a country's name fills with its middle on the point, at any size. */
     nameBox: (layout: NameLayout, cx: number, cy: number, size: number) => Box;
+    /** The same, line by line: the room beside a short line is another name's to use. */
+    nameRows: (layout: NameLayout, cx: number, cy: number, size: number) => Box[];
     /** A country's name, exactly there: it rides the land, so it is painted
      *  between pixels too. `take` keeps the ground from every name after it. */
     placeName: (layout: NameLayout, cx: number, cy: number, style: LabelStyle, take: boolean) => void;
-    /** Whether a name could still be placed in this box. */
-    free: (box: Box) => boolean;
+    /** Whether a name could still be placed in this box. `corner`: how far, px,
+     *  a side of it may reach past a name's above or below it without the two
+     *  standing over each other, so without the gap stacked names keep. */
+    free: (box: Box, corner?: number) => boolean;
     /** Keep a box clear of every name placed after it, painting nothing: the
      *  replay's head, which is drawn over everything and must not be printed
      *  across. */
@@ -318,14 +322,15 @@ export function createLabeller(
         return { x0: cx - w / 2 - 3, y0: top, x1: cx + w / 2 + 3, y1: top + lh * lines.length };
     };
 
-    const free = (box: Box) => {
+    const free = (box: Box, corner = 0) => {
         if (box.x1 < 0 || box.x0 > width || box.y1 < 0 || box.y0 > height) return false;
         // Two names stacked edge to edge read as ONE name ("Matrix Methods"
         // straight over "Logic, Proofs, and"), so a box also keeps a gap
         // above and below it; sideways the 3px each box carries already does.
         const gap = labelPx(LABEL_GAP_Y);
         for (const b of boxes) {
-            if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 + gap && box.y1 + gap > b.y0) return false;
+            const over = Math.min(box.x1 - b.x0, b.x1 - box.x0), near = over > corner ? gap : 0;
+            if (over > 0 && box.y0 < b.y1 + near && box.y1 + near > b.y0) return false;
         }
         return true;
     };
@@ -493,10 +498,19 @@ export function createLabeller(
         const k = size * 1.16 / layout.lineH, hw = layout.w * k / 2, hh = layout.h * k / 2;
         return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
     };
+    const nameRows: Labeller['nameRows'] = (layout, cx, cy, size) => {
+        const k = size * 1.16 / layout.lineH, high = layout.lineH * k, top = cy - layout.h * k / 2;
+        // As much to each side of its letters as the whole box keeps.
+        const side = layout.w - Math.max(...layout.widths);
+        return layout.widths.map((line, i) => {
+            const hw = (line + side) * k / 2;
+            return { x0: cx - hw, y0: top + i * high, x1: cx + hw, y1: top + (i + 1) * high };
+        });
+    };
     const placeName: Labeller['placeName'] = (layout, cx, cy, style, take) => {
         if (style.alpha < VISIBLE_ALPHA) return;
         const box = nameBox(layout, cx, cy, style.size);
-        if (take) boxes.push(box);
+        if (take) boxes.push(...nameRows(layout, cx, cy, style.size));
         queued.push({ lines: layout.lines, cx, box, style: { ...style }, exact: layout });
     };
 
@@ -515,5 +529,5 @@ export function createLabeller(
         boxes.push({ x0, y0, x1, y1 });
     };
 
-    return { label, wrapLabel, layouts, placeLayout, nameBox, placeName, free, reserve, flush };
+    return { label, wrapLabel, layouts, placeLayout, nameBox, nameRows, placeName, free, reserve, flush };
 }
