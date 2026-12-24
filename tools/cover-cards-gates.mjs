@@ -461,7 +461,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'cardChange', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear', 'withTwins', 'coversOn', 'leaveTwins'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'cardChange', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear', 'withTwins', 'coversOn', 'leaveTwins', 'nameThere'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -513,6 +513,11 @@ section('the page: moving, stretching, listing');
         same('the editor says what a save makes and deletes, and counts a part covered again as neither', [
             off(), off({ n: 3, kind: 'box', at: [0.12, 0.1, 0.33, 0.21], name: 'aorta' }), off({ n: 3, kind: 'box', at: [0.12, 0.6, 0.33, 0.7], name: 'Aorta' }), page.cardChange(kept.shapes, null),
         ], [{ added: 0, removed: 1 }, { added: 0, removed: 0 }, { added: 1, removed: 1 }, { added: 2, removed: 0 }]);
+        const again = [0.12, 0.1, 0.31, 0.21], renamed = [{ ...kept.shapes[0], name: 'The aorta' }, kept.shapes[1]];
+        same('a part covered again takes back the last name it had', [page.nameThere(again, [kept.shapes[1]], [renamed, kept.shapes]), page.nameThere(again, [], [[], kept.shapes])], ['The aorta', 'Aorta']);
+        same('…not the name of a part that is still covered, nor of one that only touches it or is far larger', [
+            page.nameThere(again, kept.shapes, [kept.shapes]), page.nameThere([0.25, 0.1, 0.45, 0.2], [], [kept.shapes]), page.nameThere([0.1, 0.1, 0.3, 0.12], [], [kept.shapes]),
+        ], ['', '', '']);
         // "Superior" over "vena cava", found as two parts, and "Aorta" beside them.
         const two = [
             { n: 1, kind: 'box', at: [0.1, 0.24, 0.3, 0.28], name: 'vena cava' },

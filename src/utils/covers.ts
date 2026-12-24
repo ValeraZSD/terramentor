@@ -178,6 +178,20 @@ export const shareUnder = (inner: Box, outer: Box) => area([Math.max(inner[0], o
 /** A cover lying this far under a new one is meant to be a piece of it. */
 const TAKEN_IN = 0.6;
 
+/**
+ * The name a part had whose cover lay at `at` and was taken off since, or ''.
+ * `shapes`: the drawing now. `before`: earlier drawings, the latest first, so
+ * the name is the last one the learner gave it.
+ */
+export function nameThere(at: Box, shapes: Cover[], before: Cover[][]): string {
+    const here = new Set(shapes.map(s => s.n));
+    for (const drawing of before) for (const s of drawing) {
+        const name = here.has(s.n) ? '' : nameOfCover(drawing, s.n).trim();
+        if (name && shareUnder(s.at, at) > 0.5 && shareUnder(at, s.at) > 0.5) return name;
+    }
+    return '';
+}
+
 /** Pieces of writing in the order they are read: by line, then along it. */
 export const inReadingOrder = <T extends { at: Box }>(list: T[]): T[] => [...list].sort((p, q) => {
     const shared = Math.min(p.at[3], q.at[3]) - Math.max(p.at[1], q.at[1]);
