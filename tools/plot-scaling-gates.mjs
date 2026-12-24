@@ -45,7 +45,7 @@ const { findKeyPoints, coordinateText } = await load('plotKeyPoints');
 const { formulaTex } = await load('plotFormula');
 const { valueAt, xsAt, slopeAt, onTurn, areaBetween, areaUnder, readTyped, coordinateValue, measureValue, wholeValue, keyCurves, shortOf, shortValue, tooLarge } = await load('plotReadouts');
 const { niceStep, stepFrom, dragValue, startX, startY, startSpan, dipsBelow, asksLevel } = await load('plotReadoutSteps');
-const { labelledTicks, tickText } = await load('axisLabels');
+const { labelledTicks, tickGaps, tickText } = await load('axisLabels');
 const { isQuestionSurface } = await load('registry');
 rmSync(scratch, { recursive: true, force: true });
 
@@ -93,6 +93,11 @@ section('axis labels — when there is no room for all of them')
     check('a tick has the decimal mark the coordinates have', [[1.125, '1.125'], [-0.5, '-0.5'], [-1.2e-5, '-0.000012'], [3, '3']].map(([v, s]) => tickText(v, s, ',')).join(' ') === '1,125 −0,5 −1,2×10⁻⁵ 3');
     check('two ticks that differ never read the same', [[1e9, 1e9 + 2, 1e9 + 4], [1e9 + 0.001, 1e9 + 0.002, 1e9 + 0.003]].every(ts => new Set(ts.map(v => tickText(v, String(v)))).size === 3));
     check('...and rounding in a tick never shows: 3 × 10⁻⁵ is not 3.0000000000000004 × 10⁻⁵', tickText(3 * 1e-5, '') === '3×10⁻⁵' && tickText(0.7e-5 * 3, '') === '2.1×10⁻⁵', tickText(3 * 1e-5, ''));
+    const told = ts => ts.map((v, i) => tickText(v, '', '.', tickGaps(ts)[i])).join(' ');
+    const close = told([1e9, 1e9 + 1e-6, 1e9 + 2e-6]), small = told([1, 2, 3, 4, 5, 6, 7].map(k => k * 1e-5)), afar = told([1e-20, 1e-15, 1e-10, 1e10, 1e15]);
+    check('...with the digits their distance needs, and no more', close === '10⁹ 1.000000000000001×10⁹ 1.000000000000002×10⁹' && small === '10⁻⁵ 2×10⁻⁵ 3×10⁻⁵ 4×10⁻⁵ 5×10⁻⁵ 6×10⁻⁵ 7×10⁻⁵' && afar === '10⁻²⁰ 10⁻¹⁵ 10⁻¹⁰ 10¹⁰ 10¹⁵', `${close} | ${small} | ${afar}`);
+    const millions = [[1e6, '1M'], [1000001, '1M'], [-1234567, '−1.23457M'], [2.5e6, '2.5M'], [999999999, '1G']].map(([v, s]) => tickText(v, s)).join(' ');
+    check('...and in the millions too, where the library writes 1M for 1,000,001', millions === '1M 1.000001M −1.234567M 2.5M 999.999999M', millions);
     check('an even axis counts from 0, in view or not', even(-4).join() === '-3,0,3,6' && even(1).join() === '3,6,9', `${even(-4)} | ${even(1)}`);
 }
 
@@ -568,6 +573,8 @@ section('plot — a typed number is answered on every curve');
     check('...and where it writes 1.000, 1.000 is one thousand; 0.125, 3.5 and π keep their decimals', point.join() === ['1000', 500, 0.125, 3.5, 1, 2.5, Math.PI, Math.E / 2].join() && readTyped('1.000', evaluate) === 1, point.join());
     const inside = ['max(1.234,2)', 'max(1.234,2)+1.000', 'max(1,2)'].map(text => readTyped(text, evaluate, '.'));
     check('...but inside max(…) a point is the decimal mark in every style', inside.join() === '2,1002,2', inside.join());
+    const nested = [['max((1.234),2)', '.'], ['max(sqrt(1.000),0)', '.'], ['(1.234)', '.'], ['max(1,2)+(1.234)', '.'], ['max((1,234),2)', ','], ['max((1,5),1)', '.']].map(([text, mark]) => readTyped(text, evaluate, mark));
+    check('...in brackets of its own there too, and only there', nested.join() === '2,1,1234,1236,1234,1.5', nested.join());
     // writing the answers
     const dot = (v, d) => v.toFixed(d);
     check('a coordinate keeps two decimals at least and its axis\'s precision: 3.322, 8, −0.5, 1.23 on a wide axis',
@@ -649,6 +656,8 @@ section('plot — the values asked about before anything is typed, and how they 
     check('1/x first asks for an area that exists, not one across its pole', areaBetween({ fn: '1/x' }, pole[0], pole[1], evaluate) !== null, pole.join());
     const level = [startY(curves('2'), window([-4, 4], [1, 3]), evaluate), startY(curves('1/3'), window([-4, 4], [0, 1]), evaluate), startY(curves('2', '9'), window([-4, 4], [5, 12]), evaluate)];
     check('a graph of horizontal lines alone first asks for one it shows, where there is an answer', level.join() === [2, 1 / 3, 9].join(), level.join());
+    const mixed = startY(curves('2', 'x^2+100'), window([-4, 4], [1, 3]), evaluate), both = startY(curves('2', 'x'), window([3, 4], [1, 5]), evaluate);
+    check('...so does one whose other curves are out of view; a round level a curve reaches comes before it', mixed === 2 && both > 3 && both < 4.01, `${mixed} | ${both}`);
     const deep = [[1e9, 1e9 + 1e-6], [-1e9 - 1e-6, -1e9]].map(w => startX(curves('x'), window(w, [-2e9, 2e9]), evaluate));
     check('a window too narrow for round numbers starts at its edge, and ends', deep.join() === [1e9, -1e9 - 1e-6].join(), deep.join());
     const decades = startX(curves('x^2'), window([0.01, 1000], [1e-4, 1e6], true), evaluate);

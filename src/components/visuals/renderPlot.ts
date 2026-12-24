@@ -4,7 +4,7 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
-import { labelledTicks, tickText } from './axisLabels';
+import { labelledTicks, tickGaps, tickText } from './axisLabels';
 import { num } from '../../utils/numberFormat';
 import { BASE_ROOT_PX, readRootFontSize } from '../../hooks/useRootFontSize';
 import { settlePlotGestures, type GestureChart } from './plotGestures';
@@ -259,9 +259,13 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // Every redraw (a pan or zoom) writes the ticks afresh.
     const writeTicks = () => {
         const mark = num(1.5, { decimals: 1 }).includes(',') ? ',' : '.';
-        for (const t of stage.querySelectorAll<SVGElement & { __data__?: unknown }>('g.axis g.tick')) {
-            const text = t.querySelector('text');
-            if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark);
+        for (const axis of stage.querySelectorAll('g.axis')) {
+            const ticks = Array.from(axis.querySelectorAll<SVGElement & { __data__?: unknown }>('g.tick'));
+            const gaps = tickGaps(ticks.map(t => Number(t.__data__)));
+            ticks.forEach((t, i) => {
+                const text = t.querySelector('text');
+                if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark, gaps[i]);
+            });
         }
         thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
         thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger);

@@ -141,12 +141,11 @@ export function startY(curves: ReadoutCurve[], view: PlotWindow, evaluate: PlotE
     if (asked !== null) return asked;
     const levels = curves.map(c => levelOf(c, view, evaluate));
     const sloped = curves.filter((_, i) => levels[i] === null);
-    // Only horizontal lines: one's own height, the one level that has an answer.
-    if (!sloped.length) {
-        const own = levels.find(l => l !== null && l >= view.y[0] && l <= view.y[1]);
-        if (own != null) return own;
-    }
-    return mostAnswered(ticksFrom(view.y, view.yLog, START_SHARE), sloped.length ? sloped : curves, (c, y) => reaches(c, y, view, evaluate)) ?? view.y[0];
+    const round = mostAnswered(ticksFrom(view.y, view.yLog, START_SHARE), sloped, (c, y) => reaches(c, y, view, evaluate));
+    if (round !== null && sloped.some(c => reaches(c, round, view, evaluate))) return round;
+    // No round level has an answer (only horizontal lines, or the rest out of
+    // view): the height of a horizontal line in view has one.
+    return levels.find(l => l !== null && l >= view.y[0] && l <= view.y[1]) ?? round ?? view.y[0];
 }
 
 function reaches(c: ReadoutCurve, y: number, view: PlotWindow, evaluate: PlotEvaluator): boolean {

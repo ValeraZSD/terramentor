@@ -6,18 +6,32 @@ import { superscript } from './plotKeyPoints';
  * of zeros, "1e-25" or a letter few learners know (1P for 10¹⁵): zoomed far
  * out, 10³⁵ was cut off to read as 10¹¹. `mark`: the reader's decimal mark, as
  * the coordinates on the graph have it: 1.125 on the axis, typed into a box
- * where a point parts thousands, is 1125.
+ * where a point parts thousands, is 1125. `gap`: how far the nearest tick is
+ * (tickGaps), so the digits reach it and stop: 10⁹ and 10⁹ + 10⁻⁶ differ, and
+ * rounding past it never shows.
  */
-export function tickText(v: number, written: string, mark = '.'): string {
+export function tickText(v: number, written: string, mark = '.', gap = 0): string {
     const size = Math.abs(v);
     if (size !== 0 && (size >= 1e9 || size < 1e-4)) {
-        // 15 digits: all a double holds whole, so ticks a thousandth apart at 10⁹ differ.
-        const [m, e] = v.toExponential(14).split('e');
+        const power10 = (n: number) => Math.floor(Math.log10(n) + 1e-9);
+        // With no other tick, 15 digits: all a double holds whole.
+        const digits = gap > 0 ? Math.min(17, Math.max(0, power10(size) - power10(gap))) : 14;
+        const [m, e] = v.toExponential(digits).split('e');
         const lead = String(Number(m)).replace('-', '−').replace('.', mark), power = `10${superscript(Number(e))}`;
         return lead === '1' ? power : lead === '−1' ? `−${power}` : `${lead}×${power}`;
     }
+    // function-plot keeps six digits: 1,000,001 and 1,000,002 were both 1M.
+    if (size >= 1e6 && Number.isInteger(v)) written = `${v / 1e6}M`;
     // A whole tick has a minus sign (U+2212) and a fractional one a hyphen: one axis, one sign.
     return written.replace(/^-/, '−').replace('.', mark);
+}
+
+/** How far each value is from the nearest other one, 0 where there is none. */
+export function tickGaps(values: number[]): number[] {
+    return values.map(v => {
+        const gap = Math.min(...values.filter(w => w !== v).map(w => Math.abs(w - v)));
+        return Number.isFinite(gap) ? gap : 0;
+    });
 }
 
 /** One tick: its place along the axis in px, and its value. */

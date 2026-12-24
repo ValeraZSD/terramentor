@@ -620,7 +620,7 @@ function writtenNumber(text: string, groupMark: string): number | null {
  * Each number in a sum (3,5/2, 1 234,5 + 1) written out as the plain number an
  * answer box would read, null for one it cannot read. Inside max(…) and its
  * kin a comma parts the numbers instead (max(1,2) is 2), so a decimal there is
- * typed with a point.
+ * typed with a point, in brackets of its own there too: max((1.234),2) is 2.
  */
 function numbersRead(text: string, groupMark: string): string | null {
     let t = text, prev: string;
@@ -636,7 +636,7 @@ function numbersRead(text: string, groupMark: string): string | null {
         const m = /[a-z]$/i.test(out) ? null : (parted ? /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/i : /^(\d+([.,]\d+)*[.,]?|[.,]\d+)(e[-+]?\d+)?/i).exec(t.slice(i));
         if (!m) { out += c; i++; continue; }
         // There a point is always the decimal mark: max(1.234,2) is 2 in every number style.
-        const n = writtenNumber(m[0], parted ? '' : groupMark);
+        const n = writtenNumber(m[0], groupMark === '.' && calls.includes(true) ? '' : groupMark);
         if (n === null) return null;
         out += String(n);
         i += m[0].length;
