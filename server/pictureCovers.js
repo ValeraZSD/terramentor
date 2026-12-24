@@ -10,8 +10,10 @@
 //                  "angle": 30, "name": "..." }] }
 //
 // `n` is the cover's number and stays with it: the card of cover 2 keeps its
-// reviews when the cover is moved, renamed or others are removed, and a new
-// cover takes a number never used before. Covers with one number are one
+// reviews when the cover is moved, renamed or others are removed. A new picture
+// counts from 1; a cover added later gets a number by chance (coverCards.js), so
+// it is never one that was used before, here or on another device. Learners see
+// a part's place in the list, not its number. Covers with one number are one
 // question. `ask` is the number this card asks.
 // Places are fractions of the picture (0 = left or top, 1 = right or bottom),
 // as in server/photoMarkShapes.js, so a cover sits on the same part at any
@@ -28,8 +30,8 @@ export const HIDE_MODES = Object.freeze(['all', 'one']);
 /** More covers than this on one picture is a broken file, not a drawing. */
 export const MAX_COVERS = 200;
 export const MAX_COVER_POINTS = 100;
-/** The highest cover number kept: Anki numbers its cards up to 500. */
-export const MAX_COVER_NUMBER = 500;
+/** The highest cover number kept. */
+export const MAX_COVER_NUMBER = 2 ** 31 - 1;
 export const COVER_NAME_MAX = 120;
 /** A cover narrower or shorter than this part of the picture cannot be seen or pressed. */
 export const MIN_COVER_SIDE = 0.004;
@@ -159,7 +161,7 @@ export const coverNumbers = (shapes) => [...new Set(shapes.map(s => s.n))].sort(
 /** What the part under cover `n` is called: the first name among its shapes. */
 export const nameOfCover = (shapes, n) => shapes.find(s => s.n === n && s.name)?.name ?? '';
 
-/** A number no cover of this picture has had. `used`: numbers of removed covers whose cards still exist. */
+/** A number for a cover drawn on the page, until it is saved. `used`: numbers of removed covers whose cards still exist. */
 export function nextCoverNumber(shapes, used = []) {
     return Math.max(0, ...shapes.map(s => s.n), ...used) + 1;
 }
