@@ -708,6 +708,8 @@ scenario('an answer given in another tab, which is closed before it could go', a
     const a = feed();
     c.expect(a);
     c.check('fixture: it could not be sent', (await c.give(tab, a)).saved === false);
+    // Not by its last try either, which can get through while it is being closed.
+    await tab.run(() => { window.fetch = () => new Promise(() => { }); });
     await tab.close();
     g.rule = UP;
     c.check('fixture: the tab that is left has read it, and has seen no sign of a connection lost or found', await until(async () => (await left.run(inPage.all)).includes(a.id)) && await left.run(() => !t.serverDown()));

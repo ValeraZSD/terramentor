@@ -1021,7 +1021,7 @@ scenario('two tabs, and no room in localStorage for a word between them', async 
         for (const tab of [a, b]) { await tab.run(inPage.journal); await full(tab); }
         g.rule = NO_COPY;
         await rate(b, mine);
-        c.check('a card rated in one: the other knows of it', await a.run(inPage.journal) === 1, await a.run(inPage.journal));
+        c.check('a card rated in one: the other knows of it', await until(async () => await a.run(inPage.journal) === 1, 5_000), await a.run(inPage.journal));
         await c.off(g, a);
         c.check('…and does not ask it again without the computer', same(await a.run(inPage.due, mine.id), [mine.cards[1]]), await a.run(inPage.due, mine.id));
         await c.back(g, a);
@@ -1097,12 +1097,13 @@ async function realPhone(c, name) {
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
-    /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. */
-    p.coldStart = async (path, words) => {
+    /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
+    p.coldStart = async (path, words, first) => {
         await on.kill();
         before.push(...p.tab.errors);
         on = await startTabs(exe, profile);
         p.tab = await on.open('about:blank');
+        if (first) await p.tab.first(first);
         const from = Date.now();
         void p.tab.go(g.url + path).catch(() => { });
         const there = await until(() => p.tab.run(onScreen.says, words).catch(() => false), 60_000);
@@ -1301,10 +1302,13 @@ scenario('the app, from a cold start with a computer that is silent', async (c) 
     const silence = new Promise((ok) => { wake = ok; });
     c.atEnd(() => wake());
     p.g.rule = () => ({ hold: silence });
-    const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    // The app asks whether it is signed in, and allows 4 s for that. Here it allows a minute: a page
+    // that waits for it stays empty, and one on a slow machine does not look as if it had waited.
+    const patient = () => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 4_000 ? 60_000 : ms, ...a); };
+    const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus', patient);
     c.check(`its lesson is on the screen (${ms} ms after the address was opened)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)).catch(() => ''));
-    // The service worker waited for the page. The app asks whether it is signed in, and allows 4 s for that.
-    c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 3_900, p.afterThePage);
+    // The service worker waited for the page.
+    c.check(`…without waiting for the computer once more (${p.afterThePage} ms after the page itself)`, p.afterThePage !== null && p.afterThePage < 50_000, p.afterThePage);
 });
 
 scenario('a code question in the app, without the computer', async (c) => {

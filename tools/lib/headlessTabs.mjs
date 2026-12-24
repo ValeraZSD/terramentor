@@ -90,8 +90,10 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
             throw new Error(`${to} did not load`);
         };
         const close = () => send('Target.closeTarget', { targetId }).catch(() => { });
+        /** Run `fn` in every page of this tab from now on, before the page's own scripts. */
+        const first = (fn) => send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn})()` }, sessionId);
         await go(url);
-        return { run, go, close, errors };
+        return { run, go, close, first, errors };
     }
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */
