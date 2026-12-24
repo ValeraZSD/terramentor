@@ -89,12 +89,11 @@ export function noteGiven({ kind, subject }: WaitingAnswer): void {
 }
 /**
  * The server has it, and a screen may have said that it waits. To be said
- * before it is forgotten: that is when the screens look. One taken back while
- * it was on its way was never saved, as far as the learner knows.
+ * before it is forgotten: that is when the screens look. Not of one taken back
+ * while it was on its way: that was never saved, as far as the learner knows.
  */
-export function noteSaved(id: string): void {
-    const answer = held.get(id);
-    if (!answer || (answer.kind !== 'feed' && answer.kind !== 'rating')) return;
+export function noteSaved(answer: WaitingAnswer): void {
+    if (answer.kind !== 'feed' && answer.kind !== 'rating') return;
     savedLate.set(answer.subject, { ...answer, latest: true });
     late = [...savedLate.values()];
 }
@@ -218,6 +217,16 @@ function onStorage(id: string): void {
     if (onlyHere.delete(id) || news) publish();
 }
 
+/** Off this page. */
+function drop(id: string): void {
+    forgotten.add(id);
+    loose.delete(id);
+    onlyHere.delete(id);
+    fresh.delete(id);
+    savedMeanwhile.delete(id);
+    if (held.delete(id)) publish();
+}
+
 /** What is behind a forgotten answer on the disk waits for its `after`, and not longer than this. */
 const AFTER_MS = 1_000;
 /**
@@ -226,11 +235,7 @@ const AFTER_MS = 1_000;
  * when that fails: the next page then sends it again, which the server counts once.
  */
 export async function forgetAnswer(id: string, after: Promise<unknown> | null = null): Promise<void> {
-    forgotten.add(id);
-    loose.delete(id);
-    onlyHere.delete(id);
-    fresh.delete(id);
-    if (held.delete(id)) publish();
+    drop(id);
     if (!after) {
         // At once, so that `diskDone` waits for it.
         unspill(id);
@@ -263,6 +268,18 @@ async function putLeft(ids: string[]): Promise<void> {
         letGo(id, text);
         onStorage(id);
     }
+}
+
+/** Saved by another tab while on their first send from here, which may bring a word of its own. */
+const savedMeanwhile = new Map<string, WaitingAnswer>();
+/** Such a one, once its first send is over; not one taken back since. */
+export const heardSaved = (id: string): WaitingAnswer | undefined => savedMeanwhile.get(id);
+
+const saves = new Set<(answer: WaitingAnswer) => void>();
+/** Told of an answer that waited on this page too and that another tab has brought to the server. */
+export function onSavedElsewhere(fn: (answer: WaitingAnswer) => void): () => void {
+    saves.add(fn);
+    return () => { saves.delete(fn); };
 }
 
 const refusals = new Set<(answer: WaitingAnswer) => void>();
@@ -421,6 +438,13 @@ let mark: string | null = null;
 let clearedAt = -Infinity;
 /** The disk may be cleared a moment after localStorage: for so long the first copies stay. */
 const CLEARING_MS = 10_000;
+let whenOver: ReturnType<typeof setTimeout> | null = null;
+/** What went to the disk in that time may be gone with the rest, so it is looked at once more. */
+function clearing(): void {
+    clearedAt = performance.now();
+    if (whenOver) clearTimeout(whenOver);
+    whenOver = setTimeout(() => { whenOver = null; void readAnswers(); }, CLEARING_MS + 500);
+}
 
 /**
  * What this page holds may be in no storage now: into localStorage with it. A
@@ -428,7 +452,7 @@ const CLEARING_MS = 10_000;
  * meanwhile is sent again and counted once.
  */
 function writeAllDown(): void {
-    clearedAt = performance.now();
+    clearing();
     for (const a of held.values()) if (!hasFirstCopy(a.id) && spill(a) === null) loose.add(a.id);
 }
 
@@ -467,6 +491,8 @@ export function onFirstSend(id: string, now: boolean): void {
     if (fresh.delete(id)) publish();
 }
 
+export const isFirstSend = (id: string): boolean => fresh.has(id);
+
 export function onAnswersChange(fn: () => void): () => void {
     listeners.add(fn);
     return () => { listeners.delete(fn); };
@@ -500,7 +526,7 @@ if (typeof window !== 'undefined') {
     // render already shows its answer.
     takeOldList();
     try { mark = window.localStorage.getItem(CLEARED); } catch { /* no storage */ }
-    if (Date.now() - Number(mark) < CLEARING_MS) clearedAt = performance.now();
+    if (Date.now() - Number(mark) < CLEARING_MS) clearing();
     for (const a of spilled()) held.set(a.id, a);
     publish();
     answersRead = readAnswers();
@@ -509,8 +535,14 @@ if (typeof window !== 'undefined') {
         // Cleared, whatever the number says: a full storage may never have held it.
         if (e.key === null) { mendCleared(); writeAllDown(); }
         else if (e.key !== PING && e.key !== OLD_LIST && e.key !== CLEARED && !e.key.startsWith(PREFIX)) return;
-        const saved = e.key === PING ? e.newValue?.split(' ')[1] : '';
-        if (saved && !fresh.has(saved)) noteSaved(saved);
+        const saved = held.get(e.key === PING ? e.newValue?.split(' ')[1] ?? '' : '');
+        if (saved && fresh.has(saved.id)) savedMeanwhile.set(saved.id, saved);
+        else if (saved) {
+            noteSaved(saved);
+            // That tab takes it out of the storages.
+            drop(saved.id);
+            for (const l of saves) l(saved);
+        }
         readSoon();
     });
 }

@@ -77,6 +77,7 @@ const script = (await build({
             export { allAnswers, answersRead, forgetAnswer, isOnlyHere, isStored, onAnswersChange, readAnswers, savedAnswers, waitingAnswers } from './src/offline/answerStore';
             export { cardsAsRated, rateCard, unrateCard } from './src/offline/ratings';
             export { lastClockReading } from './src/offline/serverClock';
+            export { topicName } from './src/offline/topicNames';
             export { flushStudyTime } from './src/hooks/useStudyClock';
             export { serverDown } from './src/utils/serverReach';
             export { computeSrsUpdate } from './src/utils/srs';
@@ -1084,7 +1085,7 @@ scenario('the site\'s data is cleared under an open page', async (c) => {
         localStorage.clear();
         await new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; });
     });
-    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 10_000), await tab.run(inPage.stored));
+    c.check('the page writes down again what it holds', await until(async () => (await tab.run(inPage.stored)).disk?.length === 3, 20_000), await tab.run(inPage.stored));
     c.check('…and still says that it waits', same(await tab.run(inPage.waiting), all.map((a) => a.id)));
     await c.back(g, tab);
     c.check('back: they are sent', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
@@ -1183,6 +1184,23 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     await c.back(g, two);
 });
 
+scenario('the site\'s data is cleared, on the disk only after the page has written there again', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    g.rule = GONE;
+    const a = feed();
+    c.expect(a);
+    await c.give(tab, a);
+    await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
+    await tab.run(async () => { localStorage.clear(); document.dispatchEvent(new Event('visibilitychange')); await t.readAnswers(); });
+    await sleep(500);
+    await tab.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
+    const { first, disk } = await tab.run(inPage.stored);
+    c.check('its first copy is all there is', same([first, disk], [[a.id], []]), { first, disk });
+    c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, 20_000), await tab.run(inPage.stored));
+    await c.back(g, tab);
+});
+
 for (const [title, sinceOpen] of [['one tab sees it, and another was open too', false], ['one tab sees it, and another is opened right after', true]]) {
     scenario(`the site's data is cleared, on the disk a moment later: ${title}`, async (c) => {
         const g = await c.device();
@@ -1256,7 +1274,8 @@ scenario('the site\'s data is cleared under two open pages, and a third is opene
     const onDisk = async () => same((await tabs[0].run(inPage.stored)).disk?.sort(), [...ids].sort());
     await tabs[0].run(clearUnheard);
     await Promise.all(tabs.map((tab) => tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); })));
-    c.check('all are on the disk again', await until(onDisk, 10_000), await tabs[0].run(inPage.stored));
+    // One of the two may have written there before the clearing came to the disk: then the look after it does.
+    c.check('all are on the disk again', await until(onDisk, 20_000), await tabs[0].run(inPage.stored));
     let [quiet, uses] = await rest();
     c.check('…and the two come to rest', quiet, uses);
     const third = await c.open(g);
@@ -1370,6 +1389,53 @@ scenario('an answer refused while another tab was sending', async (c) => {
     await until(() => g.sendsOf(late.id).filter((r) => r.reached).length === 2);
     await mine.run(() => t.sendWaiting());
     c.check('the next start of the page asks once more, and says nothing', (await told(mine)).length === 0, await told(mine));
+});
+
+scenario('another tab sends an answer that is on its first way from this one, and hears first', async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g), await c.open(g)];
+    const a = feed();
+    c.expect(a);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === a.id).map((s) => s.outcome);
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === a.id && !tries++ ? { hold: ended } : 'pass');
+    const given = c.give(mine, a);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab has it saved', a.held() === 1 && same(await told(other), ['recorded']), [a.held(), await told(other)]);
+    c.check('…and it is gone from both', await until(async () => (await mine.run(inPage.all)).length === 0, 5_000), await mine.run(inPage.all));
+    end();
+    c.check('its own word comes: the screen has it, and so has what follows a save', (await given).saved === true && same(await told(mine), ['recorded']), [await given, await told(mine)]);
+});
+
+for (const [title, query, how] of [
+    ['its own send fails', '', { status: 500 }],
+    ['its own send is slow, and the screen has gone on', 'hurry', 'pass'],
+]) scenario(`another tab saves an answer that is on its first way from this one: ${title}`, async (c) => {
+    const g = await c.device();
+    const [mine, other] = [await c.open(g, query), await c.open(g)];
+    const a = feed();
+    c.expect(a);
+    const told = async (tab) => (await tab.run(inPage.settled)).filter((s) => s.id === a.id).map((s) => s.outcome);
+    let end, tries = 0;
+    const ended = new Promise((ok) => { end = ok; });
+    g.rule = (r) => (r.id === a.id && !tries++ ? (how === 'pass' ? { hold: ended } : { ...how, after: ended }) : 'pass');
+    const given = mine.run(async (answer) => {
+        const { saved } = await t.giveAnswer(answer);
+        return { saved, told: t.settled.length };
+    }, a.answer);
+    c.check('it is on its way from here', await until(() => tries === 1, 10_000));
+    await until(async () => (await other.run(inPage.all)).length === 1);
+    await other.run(() => t.sendWaiting());
+    c.check('the other tab has it saved', a.held() === 1 && same(await told(other), ['recorded']), [a.held(), await told(other)]);
+    if (how !== 'pass') end();
+    c.check('the screen first gets its reply: the answer waits', same(await given, { saved: false, told: 0 }), await given);
+    c.check('…and then hears that it is saved', await until(async () => (await told(mine)).length === 1, 5_000) && same(await told(mine), ['recorded']), await told(mine));
+    end();
+    await mine.run(() => t.sendWaiting());
+    c.check('…once, and nothing waits', same(await told(mine), ['recorded']) && (await mine.run(inPage.all)).length === 0, [await told(mine), await mine.run(inPage.all)]);
 });
 
 for (const [title, query, how] of [
@@ -1738,6 +1804,16 @@ for (const [title, ask] of [
     await until(() => logOf(card).length === 1);
 });
 
+scenario('a question met in the stream alone', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const node = topic();
+    feed(node);
+    const [kinds, name] = await tab.run(async (id) => { const page = await t.api.getFeed([], 15, { kind: 'node', id }); return [page.items.map((i) => i.kind), t.topicName(id)]; }, node);
+    c.check('it is there, with no flashcard beside it', kinds.includes('question') && !kinds.includes('flashcard'), kinds);
+    c.check('the page knows which topic it is of', same(name, [node, uuidOf('nodes', node)]), name);
+});
+
 scenario('minutes studied', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -1864,7 +1940,16 @@ scenario('minutes studied', async (c) => {
     await leave();
     const ofFourth = await lastNamed();
     c.check('…and one opened before the outline was read, the first it learned', ofFourth.every(([u]) => u === fourthWas) && total2(ofFourth) === 3, [fourthWas, ofFourth]);
-    await c.back(g, tab);
+    // A total is asked for as the computer comes back, which the page has yet to
+    // notice and which has yet to take what waits.
+    await until(() => tab.run(() => t.serverDown()));
+    let taken;
+    const waits = (await tab.run(inPage.waiting)).length;
+    g.rule = (r) => (r.path === '/api/build' ? { hold: sleep(300) } : r.path === '/api/study-time' && !taken ? { hold: new Promise((ok) => { taken = ok; }) } : 'pass');
+    await tab.run(() => { dispatchEvent(new Event('online')); window.asked = t.flushStudyTime().then(() => t.waitingAnswers().length); });
+    await until(() => taken);
+    taken();
+    c.check('a total asked for as the computer comes back is read once it has the minutes that waited', waits > 1 && (await tab.run(() => window.asked)) === 0, [waits, await tab.run(() => window.asked)]);
     c.check('back: they are all gone from the phone', await until(async () => (await tab.run(inPage.all)).length === 0), await tab.run(inPage.all));
     c.check('the server has every minute once', held(node) === 17, held(node));
     c.check('…and none on a topic that only has the number', [other, third, fourth].every((id) => held(id) === 0), [other, third, fourth].map(held));
