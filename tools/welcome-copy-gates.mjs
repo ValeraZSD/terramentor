@@ -658,8 +658,9 @@ section('9. the way in: from the button pressed, through the water, to New cours
 const LANDS = 1, TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave: 1.6 };
 /** The welcome on About you with the Courses page behind it. `status`: the
  *  answer to each ask (the first is the welcome's own, the second the water's),
- *  `list`: to that page's own read; null while either is pending. */
-const wayIn = async ({ status = () => FIXED, reduced = false, list = () => [] } = {}) => {
+ *  `list`: to that page's own read; null while either is pending. `frameMs`:
+ *  what one frame costs the graphics card. */
+const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list = () => [] } = {}) => {
     let asked = 0, clock = 0, frames = [];
     const said = (body) => (body === null ? null : { status: 200, body });
     const w = page((url) => {
@@ -678,7 +679,7 @@ const wayIn = async ({ status = () => FIXED, reduced = false, list = () => [] } 
     const Water = {
         in: (canvas) => ({
             canvas, ready: () => true, colours() { }, place() { }, resize() { }, dispose() { },
-            cost: () => 1, landsAfter: () => LANDS, draw: (m) => drawn.push(m),
+            cost: () => frameMs, landsAfter: () => LANDS, draw: (m) => drawn.push(m),
         }),
     };
     const { useStore, mountWay, act, entry } = w.__gate;
@@ -691,7 +692,7 @@ const wayIn = async ({ status = () => FIXED, reduced = false, list = () => [] } 
     doc.startViewTransition = (f) => { const done = new Promise(r => setTimeout(r, 0)).then(f); return { ready: done, finished: done, updateCallbackDone: done }; };
     const home = () => doc.getElementById('home'), over = () => doc.querySelector('[data-entry-water]');
     return {
-        w, act, home, over, path: () => w.__at?.pathname, state: () => w.__at?.state ?? null,
+        w, act, home, over, asked: () => asked, path: () => w.__at?.pathname, state: () => w.__at?.state ?? null,
         press: () => act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip for now').click(); await settle(); }),
         /** Every frame up to `t` seconds after the press. */
         to: async (t) => {
@@ -748,6 +749,7 @@ for (const [why, how, leaves] of [
     check('a key while it runs opens the page at once, and presses nothing there', e.defaultPrevented && !p.over() && p.path() === '/projects' && p.state() === null);
     await p.act(async () => { await settle(); });
     check('...with the focus on New course, and Today never drawn on the way', p.w.document.activeElement === p.home() && p.seen() && !p.w.__today);
+    check('...and the button asks for itself whether a course can be started', p.asked() === 3, String(p.asked()));
     p.close();
 }
 {
@@ -764,10 +766,10 @@ for (const [why, how, leaves] of [
     check('...where the next press counts', pressed === 1);
     p.close();
 }
-{
-    const p = await wayIn({ reduced: true });
+for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphics card too slow for it', { frameMs: 40 }]]) {
+    const p = await wayIn(how);
     await p.press();
-    check('motion switched off: the page opens at the press, with the focus on New course', !p.over() && p.path() === '/projects' && p.w.document.activeElement === p.home() && p.seen());
+    check(`${why}: the page opens at the press, with the focus on New course`, !p.over() && p.path() === '/projects' && p.w.document.activeElement === p.home() && p.seen());
     p.close();
 }
 
