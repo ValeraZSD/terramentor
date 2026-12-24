@@ -210,11 +210,14 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         // on screen may be stale, so offer the retry rather than leave it.
         setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
-    const noteWrite = (kind: ListKind) => {
-        writes.current[kind]++;
-        // The dashboard can stand beside this panel, with its own count of the course's cards.
+    // The dashboard can stand beside this panel, with its own count of the course's cards.
+    const recountCourse = () => {
         const s = useStore.getState();
         if (s.currentProjectId != null && s.dashboardData) void s.loadDashboard(s.currentProjectId);
+    };
+    const noteWrite = (kind: ListKind) => {
+        writes.current[kind]++;
+        recountCourse();
     };
 
     // The first read shows a spinner; a refresh keeps the lists on screen.
@@ -426,14 +429,19 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         if (runnable.length === 0) setPractising(false);
     }, [runnable.length]);
 
+    /** Finished or stopped half way: the cards rated in it are saved. */
+    const endRun = () => {
+        setPractising(false);
+        void loadData();
+        recountCourse();
+    };
     const run = practising && runnable.length > 0 && (
         <FlashcardView
             flashcards={runnable}
             onClose={(seen) => {
-                setPractising(false);
                 // What the run left, for a computer that cannot be asked now.
                 setFlashcards(prev => prev.map(c => ({ ...c, ...seen[c.id] })));
-                loadData();
+                endRun();
             }}
             onDelete={id => forgetFlashcards([id])}
         />
@@ -738,7 +746,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     onDeleted={forgetFlashcards}
                 />
             )}
-            {run && <PictureRun onClose={() => { setPractising(false); void loadData(); }}>{run}</PictureRun>}
+            {run && <PictureRun onClose={endRun}>{run}</PictureRun>}
             {fromPicture && <CoverEditor nodeId={nodeId} topicTitle={topicTitle} onClose={() => setFromPicture(false)} onSaved={keepFlashcards} />}
         </div>
     );
