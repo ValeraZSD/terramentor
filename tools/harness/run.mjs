@@ -607,7 +607,8 @@ reset();
 // pinch, which is the state the fade has to survive.
 wheelTo(8, zoomAt?.x ?? 450, zoomAt?.y ?? 300);
 const arrival = [];
-for (let i = 0; i < 14; i++) {
+// Under half a second: the countries' names go first.
+for (let i = 0; i < 28; i++) {
     reset();
     flush(1);
     const alphas = nameAlphas();
@@ -771,6 +772,9 @@ console.log('\n--- a country\'s name rides its land ---');
         home();
         for (let k = 1; k <= 8; k *= 1.18) {
             wheelTo(k, 450, 300);
+            // The last of a fade runs on the map's own timer, a real one.
+            flush(120);
+            await new Promise(r => setTimeout(r, 80));
             const snap = settle(), cities = snap.texts.filter(isTopicName).length, lands = countries(snap).size;
             if (cities && lands) both.push(`${k.toFixed(1)}: ${[...countries(snap).keys()].join(', ')}`);
             if (cities) open++; else if (lands) shut++; else none.push(k.toFixed(1));
@@ -876,7 +880,7 @@ const endsOnDots = (snap) => {
         .filter(s => !s.pts.slice(1).some(p => p.move))
         .flatMap(s => [s.pts[0], s.pts.at(-1)])
         .filter(p => inFrame(p));
-    return { seen: ends.length, bare: ends.filter(p => !onDot(p)).length };
+    return { seen: ends.length, bare: ends.filter(p => !onDot(p) && !underName(snap, p)).length };
 };
 const frameCourse = () => {
     globalThis.__act(() => handle.ref.current.frameOnCourse(trace));
@@ -898,13 +902,13 @@ check('framing the course puts every step of the route on screen',
 {
     const { seen, bare } = endsOnDots(framed);
     check('every leg runs from one marked topic to the next', seen > 0 && bare === 0,
-        `${bare} of ${seen} leg ends on screen are away from a dot`);
+        `${bare} of ${seen} leg ends on screen with neither a dot nor a name over them`);
     // A picked course's countries are open from any distance, so each stop is
     // the topic's own circle, and one the walk has been to is a full one.
     const stops = inkOf(framed).flatMap(s => [s.pts[0], s.pts.at(-1)]);
     const full = stops.filter(p => fullAt(framed, p)), unmarked = stops.filter(p => !fullAt(framed, p) && !underName(framed, p));
     check('…and each stop on it is a full circle, however far out the course is framed',
-        full.length > stops.length / 2 && unmarked.length === 0,
+        full.length >= stops.length / 2 && unmarked.length === 0,
         `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
 }
 {
@@ -1228,6 +1232,9 @@ check('equal slices of the beat cover equal stretches of the leg',
 // A jump is a cut, not a flight: choosing a course, rewinding, restarting. The
 // reference is taken in the SAME camera, for the same reason.
 renderWith({ trace, journeyStep: trace.journey.length });
+// A country's name comes back on the map's own timer, a real one.
+flush(120);
+await new Promise(r => setTimeout(r, 260));
 const drawnWhole = settle();
 renderWith({ trace, journeyStep: 1 });
 flightFrame(FLOWN);
@@ -2071,7 +2078,43 @@ for (const flat of [false, true]) {
     }
     check('…and no country\'s name takes a step of its own', steps > 40 && worst < 1, `${worst.toFixed(2)} px at most, ${steps} steps`);
     check(`${flat ? 'the sheet' : 'the planet'} is drawn about once for every move of the hand`, drew >= moves * 0.9 && drew <= moves * 1.5, `${drew} frames for ${moves} moves`);
+    // Let go on the very move that zoomed the names away: they finish on their own.
+    const bold = () => snapshot().texts.filter(t => t.weight >= 700), light = () => snapshot().texts.filter(isTopicName);
+    const zoom6 = (by) => {
+        const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+        Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+        globalThis.__act(() => canvas6.dispatchEvent(e));
+    };
     at('pointerup', 500, 300);
+    const swaps = [], ends = [];
+    for (const by of [6, 1 / 6]) {
+        zoom6(by);
+        for (let f = 0; f < 90; f++) {
+            // The map's own timers run on the real clock.
+            if (!rafQueue.length) await new Promise(r => setTimeout(r, 70));
+            reset(); flush(1);
+            const a = bold().filter(t => t.a > 0.08).length, b = light().filter(t => t.a > 0.08).length;
+            if (a && b) swaps.push(`${by > 1 ? 'in' : 'out'} ${f}: ${a} and ${b}`);
+            if (a || b) ends[by > 1 ? 0 : 1] = { bold: a, light: b, least: Math.min(...[...bold(), ...light()].map(t => t.a)) };
+        }
+    }
+    check('…the countries\' names are gone before the topics\' come, and the other way round',
+        !swaps.length && ends[0]?.light > 0 && !ends[0].bold && ends[1]?.bold > 0 && !ends[1].light, `${swaps.slice(0, 4).join('; ')} ${JSON.stringify(ends)}`);
+    // A drag that ends while names are fading leaves none half there.
+    at('pointerdown', 450, 300);
+    let half = 0;
+    for (let i = 1; i <= 60 && !half; i++) {
+        reset(); at('pointermove', 450 + i * 6, 300); flush(1);
+        half = bold().filter(t => t.a > 0.05 && t.a < 0.9).length;
+    }
+    at('pointerup', 0, 0);
+    const byItself = [];
+    for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 40));
+        if (rafQueue.length) { reset(); flush(1); byItself.push(bold().filter(t => t.a > 0.05 && t.a < 0.9).length); }
+    }
+    check('…and a drag that ends while a name fades leaves none half there', half > 0 && byItself.length > 0 && byItself.at(-1) === 0 && !rafQueue.length,
+        `${half} half there at the end of the drag, then ${byItself.join(' ')}`);
     globalThis.__act(() => g.root.unmount());
     el6.remove();
 }

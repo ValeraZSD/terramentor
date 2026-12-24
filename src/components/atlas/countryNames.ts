@@ -23,7 +23,7 @@ export interface Land {
     circles: readonly Vec3[];
     circle: number;
     close: number;
-    /** Screen px in one radian with the whole world in view: what the name is
+    /** Screen px in one radian on a small screen's whole world: what the name is
      *  fitted for. A place with room there has room at every closer zoom. */
     scale: number;
     /** The name in one line, two and three, at its size there. */
@@ -41,9 +41,15 @@ const WATER = 0.2;
 /** A circle under the name, in the short stretch of the zoom that shows both: a
  *  reason to step aside, none to leave the middle of the country for its coast. */
 const COVERED = 0.4;
+/** Ground a name wants to itself on every side, px: one that only just fits its
+ *  country touches the neighbour's name, and one of the two is left out. */
+const AIR = 6;
 /** The middle of the country is where its name is looked for. */
 const ASTRAY = 2;
 const LINES_COST = [0, 0.4, 1.4];
+/** Each further half-width of the country a name runs out to: a long name on a
+ *  small island goes to two lines before it lies across three countries. */
+const SPRAWL = 0.5;
 
 /** The place on its own land where the name covers least of what is not its own. */
 export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, ownerAt, ocean }: Land): NameSpot | null {
@@ -76,12 +82,13 @@ export function nameSpot({ id, u, cap, circles, circle, close, scale, layouts, o
     });
     let best: NameSpot | null = null, least = Infinity;
     for (const layout of layouts) {
-        const hw = layout.w / 2 / scale, hh = layout.h / 2 / scale;
+        const hw = (layout.w / 2 + AIR) / scale, hh = (layout.h / 2 + AIR / 2) / scale;
+        const shape = (LINES_COST[layout.lines.length - 1] ?? 3) + Math.max(0, layout.w / 2 / scale / cap - 1) * SPRAWL;
         const nearW = layout.w / 2 / close + circle, nearH = layout.h / 2 / close + circle;
         for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) {
             if (!own[j * SIDE + i]) continue;
             const x = (i - STEPS) * step, y = (j - STEPS) * step;
-            let cost = (LINES_COST[layout.lines.length - 1] ?? 3) + (Math.hypot(x, y) / cap) * ASTRAY;
+            let cost = shape + (Math.hypot(x, y) / cap) * ASTRAY;
             if (cost >= least) continue;
             const x0 = cell(x - hw), x1 = Math.max(x0 + 1, cell(x + hw)), y0 = cell(y - hh), y1 = Math.max(y0 + 1, cell(y + hh));
             const ground = sum[y1 * (SIDE + 1) + x1] - sum[y0 * (SIDE + 1) + x1] - sum[y1 * (SIDE + 1) + x0] + sum[y0 * (SIDE + 1) + x0];

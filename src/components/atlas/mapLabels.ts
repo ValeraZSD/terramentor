@@ -352,7 +352,7 @@ export function createLabeller(
     const stamp = (layout: NameLayout, cx: number, box: Box, style: LabelStyle) => {
         if (typeof OffscreenCanvas === 'undefined') return false;
         const dpr = ctx.getTransform().a, density = dpr < 2 ? dpr * 2 : dpr, size = Math.ceil(style.size);
-        const key = `${style.weight}|${size}|${density}|${ink}|${halo}|${layout.lines.join('\n')}`;
+        const key = `${style.weight}|${size}|${density}|${ink}|${halo}|${ctx.direction}|${layout.lines.join('\n')}`;
         let art = stamps.get(key);
         if (!art) {
             const k = size * 1.16 / layout.lineH, w = layout.w * k * 1.08 + STAMP_EDGE * 2, h = layout.h * k + STAMP_EDGE * 2;

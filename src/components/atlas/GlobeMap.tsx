@@ -289,9 +289,10 @@ const WATERLINE_DETAIL = 0.45;
 const CITIES_FADE_MS = 400;
 const middleOf = (all: number[]) => all.sort((a, b) => a - b)[all.length >> 1] ?? 0;
 /** A country's place for its name is found for a world this large, px in one
- *  radian: the planet as a small window opens it. A constant, or a window made
- *  wider would move every name. */
-const NAMED_AT_PX = 280;
+ *  radian: about the planet on a phone and the sheet in a small window, the
+ *  smallest that carry many names. Anywhere larger they have room to spare. A
+ *  constant, or a window made wider would move every name. */
+const NAMED_AT_PX = 160;
 /** …and steps aside for its circles as they are when its cities are this
  *  half-wide on screen, px: out, and their names not yet. */
 const CIRCLES_AT_CITY_PX = 14;
@@ -299,7 +300,9 @@ const CIRCLES_AT_CITY_PX = 14;
 const NAMING_MS = 5;
 /** A name needs this much more room to come in than it needs to stay, px, so
  *  one at the edge of having room does not blink. */
-const NAME_ROOM_IN = 5;
+const NAME_ROOM_IN = 1;
+/** A name this faint is as good as gone: the other kind may start to come in. */
+const NAME_GONE = 0.08;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
@@ -1608,6 +1611,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const usual = !tracedIn ? usualCity : middleOf(all.filter(p => tracedIn.has(p.region.id)).map(p => cityMap?.get(p.region.id)?.cityAngle ?? p.roomAngle));
         const cityNamesIn = arrive(0, cityNamesInRef.current, openingOf(detail, usual * R * seenAt).names, 0).on;
         cityNamesInRef.current = cityNamesIn;
+        // One kind goes before the other comes: nothing of theirs overlaps.
+        const countriesStillNamed = [...countryNamesRef.current.values()].some(n => n.at > NAME_GONE && n.frame === nameFrame.current);
         for (const { region: { id }, roomAngle } of all) {
             if (tracedIn && !tracedIn.has(id)) { arrivingRef.current.delete(id); continue; }
             // A country without cities still opens: its circles and names say
@@ -1628,7 +1633,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const f = country ? cityFadeRef.current : 0;
             const was = arrivingRef.current.get(id);
             const circles = arrive(was?.circles.at, was?.circles.on ?? false, o.circles, step);
-            const names = arrive(was?.names.at, was?.names.on ?? false, cityNamesIn ? o.names : 0, step);
+            const names = arrive(was?.names.at, was?.names.on ?? false, cityNamesIn && !countriesStillNamed ? o.names : 0, step);
             arrivingRef.current.set(id, { circles, names });
             if (circles.at !== +circles.on || names.at !== +names.on) arriving = true;
             const open = { borders: o.borders * f, ground: o.ground * f, circles: circles.at, names: names.at };
@@ -2159,7 +2164,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // place on its land and never leaves it: with no room it fades there. Once
         // the cities carry names of their own the countries' are gone, all of
         // them at one zoom, whatever part of the map is in view.
-        let waiting = false, nameSoon = false, nameFading = false;
+        let waiting = false, nameSoon = false, nameFading = cityNamesIn && countriesStillNamed;
+        const citiesStillNamed = [...arrivingRef.current.values()].some(c => c.names.at > NAME_GONE);
         const settled = settledRef.current;
         settledRef.current = false;
         nameFrame.current++;
@@ -2225,7 +2231,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const box = labeller.nameBox(name.spot.layout, x, y, size);
             const more = name.on ? 0 : NAME_ROOM_IN;
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
-            const fits = !cityNamesIn && facing > NAME_LIMB[name.on ? 0 : 1]
+            const fits = !cityNamesIn && !citiesStillNamed && facing > NAME_LIMB[name.on ? 0 : 1]
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && labeller.free(roomy)
                 && (name.on || !comingIn.some(b => b.x0 < box.x1 && b.x1 > box.x0 && b.y0 < box.y1 && b.y1 > box.y0));
