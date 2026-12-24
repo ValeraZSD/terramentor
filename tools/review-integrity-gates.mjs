@@ -282,6 +282,20 @@ console.log('\n--- FlashcardView: a deleted card takes no other card with it ---
     m.unmount();
 }
 
+console.log('\n--- FlashcardView: every card deleted on the way ---');
+{
+    await reset();
+    const m = globalThis.__mount('view', mkCards());
+    const doc = window.document;
+    for (let i = 0; i < 3; i++) {
+        await click(button(doc.body, 'Edit this card'));
+        await click(doc.querySelector('button[aria-label="Delete this card"]'));
+        await flush();
+    }
+    check('the run is over, and offers no other of no cards', text(doc.body).includes('Session complete') && !button(doc.body, 'Study again') && !!button(doc.body, 'Done'), text(doc.body).slice(0, 160));
+    m.unmount();
+}
+
 console.log('\n--- FlashcardView: a card deleted in another window does not hold the run ---');
 {
     await reset();
@@ -730,6 +744,12 @@ const finish = async (doc) => { for (let i = 0; i < 6 && !text(doc.body).include
 
 console.log('\n--- GlobalFlashcardReview: the missed cards, practised twice ---');
 {
+    // The clock stands still: only what the first run left tells the two apart.
+    const RealDate = globalThis.Date, instant = Date.parse('2026-12-01T09:00:00.000Z');
+    globalThis.Date = class PinnedDate extends RealDate {
+        constructor(...args) { super(...(args.length ? args : [instant])); }
+        static now() { return instant; }
+    };
     await reset();
     respond = saved;
     const m = globalThis.__mount('global', mkCards());
@@ -747,6 +767,7 @@ console.log('\n--- GlobalFlashcardReview: the missed cards, practised twice ---'
     const first = await again(), second = await again();
     check('a second run goes on from what the first one left', second.stability < first.stability, JSON.stringify([first, second]));
     m.unmount();
+    globalThis.Date = RealDate;
 }
 
 console.log('\n--- FlashcardView: a topic\'s run ends on the same lists ---');

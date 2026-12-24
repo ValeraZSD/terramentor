@@ -165,6 +165,7 @@ const set = made.body?.set;
     const hash = JSON.parse(cards[0].media).front[0].hash;
     ok('the picture is served', (await fetch(`${base}/api/media/${hash}`)).status === 200);
     ok('…and is marked as the question, so nothing describes it by its answer', JSON.parse(cards[0].media).front[0].prompt === true);
+    same('…and the cards as the topic\'s list has them, so the page need not read that again', made.body.rows, (await call('GET', `/api/ai/flashcards/${topic}`)).body);
     const again = await send(other, { shapes: [box(1, 0.2)], hide: 'one' }, picture(800, 600, '#933'));
     same('a picture with no words at all is a card too', [again.status, again.body?.heading, again.body?.cards?.[0]?.name, again.body?.hide], [200, '', '', 'one']);
     const queue = await call('GET', `/api/projects/${project}/deck/queue`);
@@ -209,7 +210,7 @@ section('parts added later');
 section('editing keeps the reviews');
 {
     const [a, b, c] = all('SELECT id, uuid FROM live_flashcards WHERE cover_set = ? ORDER BY id', set);
-    const at = new Date().toISOString();
+    const at = '2026-12-01T09:00:00.000Z';
     // Reviewed as the page would: the scheduler's own arithmetic, through the card's route.
     const { computeSrsUpdate } = await import(new URL('../src/utils/srs.ts', import.meta.url).href);
     for (const card of [a, b]) {
@@ -697,6 +698,9 @@ section('the page: moving, stretching, listing');
         same('a press draws nothing', page.drawnBox([0.5, 0.5, 0.503, 0.502], 1000, 800), null);
         const flat = page.drawnBox([0.2, 0.5, 0.4, 0.502], 1000, 800);
         ok('a flat swipe along a label covers a line of it', flat && near([flat[0], flat[2]], [0.2, 0.4]) && (flat[3] - flat[1]) * 800 >= 17.9 && flat[1] < 0.5 && flat[3] > 0.5, flat);
+        const least = v => v[2] - v[0] >= 0.00499 && v[3] - v[1] >= 0.00499;
+        ok('far zoomed in, a box is still no smaller than the server keeps', [[0.5, 0.5, 0.6, 0.5002], [0.999, 0.5, 1, 0.6], [0.5, 0.5, 0.501, 0.501]].every(d => least(page.drawnBox(d, 20_000, 60_000))),
+            [[0.5, 0.5, 0.6, 0.5002], [0.999, 0.5, 1, 0.6], [0.5, 0.5, 0.501, 0.501]].map(d => page.drawnBox(d, 20_000, 60_000)));
         const plain = { id: 9 }, c1 = { id: 1, covers: '{}', cover_set: 's' }, c2 = { id: 2, covers: '{}', cover_set: 's' }, other = { id: 3, covers: '{}', cover_set: 't' };
         same('a picture is one row, where its first card stood', page.cardRows([c1, plain, other, c2]).map(r => [r.card.id, r.picture?.map(c => c.id) ?? null]), [[1, [1, 2]], [9, null], [3, [3]]]);
         const kept = { shapes: [{ n: 1, kind: 'box', at: [0.1, 0.1, 0.3, 0.2], name: 'Aorta' }, { n: 2, kind: 'box', at: [0.5, 0.1, 0.7, 0.2], name: 'Septum' }], cards: [{ n: 1, name: 'Aorta' }, { n: 2, name: 'Septum' }] };
@@ -875,7 +879,7 @@ section('the editor and the keyboard');
     const require = createRequire(import.meta.url), here = fileURLToPath(new URL('.', import.meta.url));
     const { JSDOM } = require('jsdom');
     const { window } = new JSDOM('<!doctype html><html><body></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
-    for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'localStorage', 'MutationObserver']) {
+    for (const k of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'KeyboardEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'localStorage', 'MutationObserver', 'DOMParser']) {
         Object.defineProperty(globalThis, k, { value: k === 'window' ? window : window[k], configurable: true, writable: true });
     }
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -887,12 +891,13 @@ section('the editor and the keyboard');
     const outfile = join(scratch, 'editor.cjs');
     await require('esbuild').build({
         stdin: {
-            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun';
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun'; import CoverFace from '../src/components/covers/CoverFace';
                 globalThis.__act = React.act;
                 const mount = node => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(node); return { el, root }; };
                 globalThis.__find = props => { const m = mount(React.createElement(FindPictures, props)); return { el: m.el, close: () => m.root.unmount() }; };
                 const Topic = ({ cards }) => { const { offer, run } = useTopicCardsRun(cards); globalThis.__offer = offer; return React.createElement('div', null, run); };
                 globalThis.__topic = cards => { const m = mount(React.createElement(Topic, { cards })); return { el: m.el, show: c => m.root.render(React.createElement(Topic, { cards: c })) }; };
+                globalThis.__face = props => { const m = mount(React.createElement(CoverFace, props)); return { el: m.el, show: p => m.root.render(React.createElement(CoverFace, p)), close: () => m.root.unmount() }; };
                 globalThis.__open = props => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(React.createElement(CoverEditor, props)); return () => root.unmount(); };`,
             resolveDir: here, loader: 'tsx',
         },
@@ -901,23 +906,23 @@ section('the editor and the keyboard');
         loader: { '.css': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
         plugins: [{ name: 'stubs', setup(b) {
             b.onResolve({ filter: /\/overlays$/ }, () => ({ path: 'overlays', namespace: 'stub' }));
-            b.onLoad({ filter: /^overlays$/, namespace: 'stub' }, () => ({ contents: 'import * as React from "react"; export const CardsOverPage = () => { const [id] = React.useState(() => String(Math.random())); return React.createElement("p", { "data-run": id }); };', resolveDir: here }));
+            b.onLoad({ filter: /^overlays$/, namespace: 'stub' }, () => ({ contents: 'import * as React from "react"; export const CardsOverPage = ({ cards }) => { const [id] = React.useState(() => String(Math.random())); return React.createElement("p", { "data-run": id, "data-cards": cards.map(c => c.id).join() }); };', resolveDir: here }));
             b.onResolve({ filter: /\/(store|api)$/ }, a => ({ path: a.path.split('/').pop(), namespace: 'stub' }));
-            b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: 'const s = { addToast() {}, showConfirm: async () => true, a11y: {} }; export const useStore = Object.assign(f => f(s), { getState: () => s });' }));
+            b.onLoad({ filter: /^store$/, namespace: 'stub' }, () => ({ contents: 'const s = globalThis.__store = { addToast() {}, showConfirm: async () => true, a11y: {}, feedScope: { kind: "node", id: 1 } }; export const useStore = Object.assign(f => f(s), { getState: () => s });' }));
             b.onLoad({ filter: /^api$/, namespace: 'stub' }, () => ({ contents: `export const api = new Proxy({}, { get: (_, k) => globalThis.__api[k] || (async () => ({})) }); export const newAttemptId = () => '0123456789abcdef';` }));
         } }],
     });
     const drawn = { cardId: 1, nodeId: 1, picture: { hash: 'x', w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 2, shapes: [box(1, 0.1, 'Aorta'), box(2, 0.5, 'Septum')], cards: [{ id: 1, n: 1 }, { id: 2, n: 2 }] };
     const saves = [];
     globalThis.__api = {
-        getCoverSet: async () => drawn, getFlashcards: async () => [],
-        updateCoverSet: async (_id, data) => { saves.push(data); return { ...drawn, ...data }; },
+        getCoverSet: async () => drawn, getFlashcards: async () => { throw new Error('gone'); },
+        updateCoverSet: async (_id, data) => { saves.push(data); return { ...drawn, ...data, rows: [{ id: 1 }, { id: 2 }] }; },
     };
     require(outfile);
     const act = globalThis.__act, doc = window.document;
     const settle = () => act(async () => { await new Promise(r => setTimeout(r, 5)); });
-    let close, closed = 0;
-    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { closed++; } }); });
+    let close, closed = 0, handed = null;
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved(cards) { handed = cards; }, onClose() { closed++; } }); });
     await settle();
     /** Where a key pressed on `el` is typed: what has focus once every handler has run, and whether it is typed at all. */
     const press = async (el, init) => {
@@ -944,6 +949,7 @@ section('the editor and the keyboard');
     const kept = await press(field(1), { key: 'Enter', ctrlKey: true });
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
+    same('…and hands on the cards the save answered with, though the topic\'s list cannot be read', handed, [{ id: 1 }, { id: 2 }]);
     await act(async () => { close(); });
 
     // Ctrl+Z where that key types a letter of another alphabet.
@@ -957,6 +963,67 @@ section('the editor and the keyboard');
     ok('Ctrl+Z takes a move back on a Russian keyboard too', moved !== at && place() === at, { at, moved, now: place() });
     await act(async () => { close(); });
 
+    // A cover stretched with the keys over another, which stands before it in the drawing.
+    globalThis.__api.getCoverSet = async () => ({ ...drawn, shapes: [box(2, 0.5, 'Septum'), box(1, 0.1, 'Aorta')] });
+    const letGo = (key) => act(async () => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keyup', { bubbles: true, cancelable: true, key })); });
+    const names = () => [...doc.querySelectorAll('[data-cover-part] textarea')].map(f => f.value);
+    for (const key of ['ArrowRight', 'Shift']) {
+        await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+        await settle();
+        for (let i = 0; i < 42; i++) await press(cover(1), { key: 'ArrowRight', shiftKey: true, repeat: i > 0 });
+        const during = names();
+        await letGo(key);
+        same(`a cover stretched over another with the keys takes it in once ${key} is let go, and keeps the focus`, [during, names(), doc.activeElement === cover(0)], [['Septum', 'Aorta'], ['Aorta Septum'], true]);
+        await press(cover(0), { key: 'z', ctrlKey: true });
+        same('…and one Undo takes back both', names(), ['Septum', 'Aorta']);
+        await act(async () => { close(); });
+    }
+    globalThis.__api.getCoverSet = async () => drawn;
+
+    // Two found pictures: the first does not open and is asked for again; the learner goes back, and it comes after all.
+    globalThis.Image = class { naturalWidth = 800; naturalHeight = 600; async decode() { } };
+    const button = label => [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === label || b.getAttribute('aria-label') === label);
+    const click = label => act(async () => { button(label)?.click(); });
+    const pictureOf = name => ({ id: name, name, close: true, credit: { author: `By ${name}`, licence: 'CC0', licenceUrl: null, sourceUrl: name } });
+    const coming = { Heart: [], Lungs: [] };
+    Object.assign(globalThis.__api, {
+        foundPictureUrl: id => `/${id}`,
+        findPictures: async () => ({ pictures: ['Heart', 'Lungs'].map(pictureOf) }),
+        foundPicture: id => new Promise((give, refuse) => { coming[id].push({ give: () => give(new Blob(['x'], { type: 'image/png' })), refuse }); }),
+    });
+    await act(async () => { close = globalThis.__open({ nodeId: 1, topicTitle: 'The heart', onSaved() { }, onClose() { } }); });
+    await click('Search'); await settle();
+    await click('Heart'); await click('Lungs');
+    globalThis.__api.findPictures = async () => { throw new Error('busy'); };
+    await click('Search'); await settle();
+    ok('pictures chosen before a search that found nothing can still be covered', button('Continue with 2 pictures')?.disabled === false, [...doc.querySelectorAll('button')].map(b => b.textContent));
+    await click('Continue with 2 pictures');
+    await act(async () => { coming.Heart[0].refuse(Object.assign(new Error('no'), { status: 502 })); }); await settle();
+    await click('Try again');
+    const asked = coming.Heart.length;
+    await click('Choose another picture');
+    await act(async () => { coming.Heart[1]?.give(); }); await settle();
+    const late = !!doc.querySelector('[data-cover-stage]');
+    await click('Heart'); await click('Continue with 1 picture');
+    await act(async () => { coming.Lungs[0]?.give(); }); await settle();
+    ok('a picture asked for again and left does not open when it comes late', asked === 2 && !late && !!doc.querySelector('[data-cover-stage]') && /By Lungs/.test(doc.body.textContent) && !/By Heart/.test(doc.body.textContent), { asked, late, text: doc.body.textContent.slice(0, 300) });
+    await act(async () => { close(); });
+
+    // A card on both its sides.
+    const lying = { ask: 1, hide: 'all', w: 800, h: 600, shapes: [box(1, 0.1), { ...box(2, 0.15), kind: 'circle' }] };
+    const side = { covers: lying, picture: { hash: 'x', kind: 'image' }, heading: '', name: 'A long name', flipped: false, size: 'feed' };
+    let face;
+    await act(async () => { face = globalThis.__face(side); });
+    const over = () => face.el.querySelector('[data-cover="covered"]').parentElement.getAttribute('mask');
+    const wordsShown = () => [...face.el.querySelectorAll('p')].map(p => [p.textContent, p.getAttribute('aria-hidden') !== 'true']);
+    same('in the feed the name holds its lines before the card turns, and is not read out', wordsShown(), [['Which part is this?', true], ['A long name', false]]);
+    const whole = over();
+    await act(async () => { face.show({ ...side, flipped: true }); });
+    same('…and the question after', wordsShown(), [['Which part is this?', false], ['A long name', true]]);
+    const cut = face.el.querySelector('mask');
+    ok('a neighbour\'s cover is cut where it lies over the answer, on the answer side only', whole === null && over() === `url(#${cut.id})` && cut.querySelectorAll('[fill="black"]').length === 1, { whole, now: over() });
+    await act(async () => { face.close(); });
+
     // The picture search left while it looks.
     let search = { words: 'heart', state: 'looking', kept: [], pictures: [], picked: [] }, finder;
     await act(async () => { finder = globalThis.__find({ nodeId: 1, search, onSearch: change => { search = change(search); } }); });
@@ -965,14 +1032,25 @@ section('the editor and the keyboard');
 
     // A run through a topic's cards, while the page behind it runs out of cards to offer.
     const cards = { nodeIds: [1], total: 2, waiting: 1, missed: [], title: 'The heart' };
-    globalThis.__api.getFlashcards = async () => [{ id: 1, front: 'a', back: 'b' }];
+    globalThis.__api.getFlashcards = async () => [{ id: 1, front: 'a', back: 'b' }, { id: 2, front: 'c', back: 'd', photo_uuid: 'p' }];
     let topicPage;
     await act(async () => { topicPage = globalThis.__topic(cards); });
     await act(async () => { await globalThis.__offer.open(); });
     const run = () => topicPage.el.querySelector('[data-run]')?.dataset.run;
     const running = run();
+    same('a topic\'s run has the cards its offer counts: not the one asked with its photo', topicPage.el.querySelector('[data-run]')?.dataset.cards, '1');
     await act(async () => { topicPage.show(null); });
     ok('a run through the cards stays as it is when the page has none left to offer', running && run() === running && globalThis.__offer === null, { running, now: run() });
+    // The learner goes on to another topic while the cards are on their way.
+    let bring;
+    globalThis.__api.getFlashcards = () => new Promise(r => { bring = () => r([{ id: 1, front: 'a', back: 'b' }]); });
+    await act(async () => { topicPage = globalThis.__topic(cards); });
+    let opening;
+    await act(async () => { opening = globalThis.__offer.open(); });
+    await settle();
+    globalThis.__store.feedScope = { kind: 'node', id: 2 };
+    await act(async () => { bring(); await opening; });
+    ok('cards that come once the learner has gone on to another topic do not open over it', !run() && globalThis.__offer.busy === false, run());
     mouse = true;
     await act(async () => { close = globalThis.__open({ card: { id: 2 }, onSaved() { }, onClose() { } }); });
     await settle();

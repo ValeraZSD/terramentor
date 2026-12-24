@@ -733,8 +733,14 @@ console.log('\n--- the grader can say "unsure" ---');
         setProjectTeaches(open, true);
     }
     // A deck past its new cards for the day: its "Stage" pages are not topics,
-    // and 30 unseen cards are not a finished deck.
+    // and 30 unseen cards are not a finished deck. The clock stands still here: the reviews below and the
+    // study day they are looked up in are of one instant.
     {
+        const RealDate = globalThis.Date, instant = RealDate.now();
+        globalThis.Date = class PinnedDate extends RealDate {
+            constructor(...args) { super(...(args.length ? args : [instant])); }
+            static now() { return instant; }
+        };
         const deck = Number(db.prepare(`INSERT INTO projects (name, kind) VALUES ('Deck', 'deck')`).run().lastInsertRowid);
         const stage = Number(db.prepare(`INSERT INTO nodes (project_id, title, role) VALUES (?, 'Stage 1', 'pagination')`).run(deck).lastInsertRowid);
         const ins = db.prepare(`INSERT INTO flashcards (node_id, front, back) VALUES (?, ?, 'b')`);
@@ -775,6 +781,7 @@ console.log('\n--- the grader can say "unsure" ---');
         okc('…a skipped topic\'s cards are not offered', composeFeed({ projectId: deck }).topicCards === null);
         db.prepare(`UPDATE nodes SET status = NULL WHERE id = ?`).run(stage);
         db.prepare(`UPDATE projects SET status = 'archived' WHERE id = ?`).run(deck);
+        globalThis.Date = RealDate;
     }
     db.prepare('DELETE FROM settings WHERE key = ?').run('ai_model');
 
