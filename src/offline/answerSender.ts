@@ -172,6 +172,12 @@ function hearSaved(id: string): void {
     tell({ answer, outcome: 'recorded', watched: false });
 }
 
+/** The server has this one: it said so to another request, while the send of it is still without a word. */
+export function takenMeanwhile(id: string): void {
+    const answer = allAnswers().find(a => a.id === id && a.refused === undefined);
+    if (answer) settle(answer, { outcome: 'recorded' }, false);
+}
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : '') || 'refused';
 /** What a screen tells one refusal from another by (`isCardGone`). */
 const keyOf = (e: unknown) => (e as { data?: { messageKey?: string } } | null)?.data?.messageKey;

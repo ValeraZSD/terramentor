@@ -85,7 +85,8 @@ const withWaiting = <S extends FeedStats | null>(stats: S, day: string | undefin
 const heldNow = () => { const at = Date.now(); return answersKnown().then(() => ({ at, answers: allAnswers() })); };
 /** A page of the stream as this device has answered it (`utils/keptAnswers.ts`), `before` being `heldNow` of its request. */
 function answeredHere(page: { items: FeedCard[] }, before: { at: number; answers: readonly WaitingAnswer[] }) {
-    const held = new Map([...before.answers, ...allAnswers()].map(a => [a.id, a]));
+    // One refused since may have been given once more: then it is held again.
+    const held = new Map([...before.answers.filter(a => !refusedIds.has(a.id)), ...allAnswers()].map(a => [a.id, a]));
     const cards = page.items.map((c) => {
         if (c.kind !== 'checkpoint') return c;
         // Composed on this device it can be from before the topic was closed, or opened again.
@@ -93,7 +94,7 @@ function answeredHere(page: { items: FeedCard[] }, before: { at: number; answers
         computerSaid(c.nodeId, c, before.at);
         return c;
     });
-    return asAnsweredHere(cards, [...held.values()].filter(a => a.refused === undefined && !refusedIds.has(a.id)));
+    return asAnsweredHere(cards, [...held.values()].filter(a => a.refused === undefined));
 }
 
 /**
@@ -3081,8 +3082,6 @@ export const useStore = create<AppState>((set, get) => ({
         // Optimistic: collapse the card immediately; the server call settles stats.
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
         const attemptId = payload.attemptId ?? newAttemptId();
-        // Refused before, and given once more under the same name.
-        refusedIds.delete(attemptId);
         try {
             await giveAnswer({
                 kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,
@@ -4176,6 +4175,7 @@ function feedRatingRefused(answer: WaitingAnswer) {
 onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
     if (outcome === 'recorded') {
+        refusedIds.delete(answer.id);
         if (answer.kind === 'feed' && key) {
             const { feedHeader, updateFeedStats } = useStore.getState();
             const stats = (reply as { stats?: FeedStats } | undefined)?.stats;

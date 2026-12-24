@@ -10,10 +10,12 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
-import { giveAnswer, onAnswerSettled } from './answerSender';
+import { giveAnswer, onAnswerSettled, takenMeanwhile } from './answerSender';
 import { allAnswers, onAnswersChange, useWaiting, writeAnswer, type WaitingAnswer } from './answerStore';
 import { keptHere } from './courses';
 import { deviceTake } from './engineClient';
+// First in line to hear of an answer (`onAnswerSettled`): what the computer makes of a check is its word from after it took it.
+import './topicEnds';
 import { topicName } from './topicNames';
 
 /** How long a screen waits for a silent computer when a course kept here can answer. */
@@ -81,7 +83,7 @@ export async function giveCheck(given: CheckGiven, topic: string): Promise<{ sav
     heard.delete(id);
     said.delete(id);
     unheard.set(id, check);
-    const byComputer = (outcome: CheckOutcome) => { unheard.delete(id); heard.add(id); return { saved: true, outcome }; };
+    const byComputer = (outcome: CheckOutcome) => { unheard.delete(id); heard.add(id); takenMeanwhile(id); return { saved: true, outcome }; };
     const sent = await giveAnswer<CheckOutcome>({
         kind: 'check', id, method: 'POST', path: `/projects/${projectId}/mastery/mastery-check`, subject: `check:${nodeId}`,
         body: { nodeId, score, total, questions, asked, attemptId: id, review, ...(unscored.length ? { unscored } : {}) },
