@@ -922,6 +922,25 @@ section('the screen');
             await offer.act(() => older);
             eq('and an older one does not open it again', shown(), null);
         });
+        await run([project(9, 0.5)], [], async ({ state, shown, close }) => {
+            // The summary is opened from the course's menu while a check is out.
+            const finished = state.answer;
+            const S1 = offer.useStore.getState();
+            for (const works of [true, false]) {
+                let arrive, out = false;
+                const slow = new Promise(r => { arrive = r; });
+                state.answer = () => { out = true; return slow.then(() => ({ ...finished(9), celebrated: false })); };
+                const older = S1.checkProjectCompletion(9);
+                await until(() => out);
+                state.answer = works ? finished : () => { throw Object.assign(new Error('broken'), { status: 500 }); };
+                await offer.act(() => S1.openCompletion(9));
+                eq(works ? 'the menu opens the summary' : 'a menu that fails opens nothing', shown(), works ? 9 : null);
+                if (works) await close();
+                arrive();
+                await offer.act(() => older);
+                eq(works ? 'closed again, an older check does not reopen it' : 'and the check still shows its ending', shown(), works ? null : 9);
+            }
+        });
         const release = offer.holdReload('gate');
         await run([project(1, 1), project(2, 1)], [1], async ({ state, shown }) => {
             await wait(40);

@@ -1949,7 +1949,10 @@ export const useStore = create<AppState>((set, get) => ({
 
     openCompletion: async (projectId) => {
         try {
-            set({ completion: await api.getProjectCompletion(projectId) });
+            const data = await api.getProjectCompletion(projectId);
+            // On the screen now, so a check that is still out changes nothing.
+            completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
+            set({ completion: data });
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
