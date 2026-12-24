@@ -1348,103 +1348,47 @@ arc = false;
 // are exact by construction, so the placement rules are checked as arithmetic.
 console.log('\n--- names land somewhere readable ---');
 const names = await bundleTs('src/components/atlas/countryNames.ts', scratch,
-    { what: 'where a country\'s name stands', needs: ['spotFor', 'newNameSpots'] });
-if (names) {
-    // Country 1 is a square of land from (100,100) to (300,300), country 2 its
-    // neighbour to the right, and everything else is sea. A name is 80 by 20.
-    const { spotFor, newNameSpots } = names;
-    const ownerOf = (right = 300) => (x, y) => (y < 100 || y > 300 || x < 100 || x > 500 ? -1 : x < right ? 1 : 2);
-    const ask = (over = {}) => ({
-        id: 1, x: 200, y: 200, on: 100, facing: 1, w: 800, h: 600, turn: 0, circle: 0,
-        places: () => [{ x: 200, y: 200, z: 1 }], circles: () => [], about: [], ownerAt: ownerOf(),
-        boxAt: (x, y) => ({ x0: x - 40, y0: y - 10, x1: x + 40, y1: y + 10 }), free: () => true, instant: true, frame: 1, ...over,
-    });
-    const boxOf = (s) => ({ x0: s.x - 40, y0: s.y - 10, x1: s.x + 40, y1: s.y + 10 });
-    const covers = (s, c, r) => { const b = boxOf(s); return c.x > b.x0 - r && c.x < b.x1 + r && c.y > b.y0 - r && c.y < b.y1 + r; };
-    const plain = spotFor(newNameSpots(), ask());
-    check('a country with room carries its name in its middle', plain?.x === 200 && plain?.y === 200, JSON.stringify(plain));
-    const marks = [{ x: 200, y: 200 }, { x: 160, y: 230 }];
-    const aside = spotFor(newNameSpots(), ask({ circle: 5, circles: () => marks }));
-    check('once its circles are drawn the name stands where it covers none of them',
-        !!aside && marks.every(m => !covers(aside, m, 5)), JSON.stringify(aside));
-    check('…and still on its own land', !!aside && aside.x - 40 > 100 && aside.x + 40 < 300 && aside.y > 110 && aside.y < 290, JSON.stringify(aside));
-    // Half the size of its own name, a neighbour right beside it.
-    const small = spotFor(newNameSpots(), ask({ on: 20, x: 280, y: 200, ownerAt: (x, y) => (Math.abs(x - 280) < 20 && Math.abs(y - 200) < 20 ? 1 : 2) }));
-    check('a country smaller than its name carries it across its middle', !!small && Math.abs(small.x - 280) < 10 && Math.abs(small.y - 200) < 20
-        && small.fits(boxOf(small)), JSON.stringify(small));
-    const lost = spotFor(newNameSpots(), ask({ ownerAt: () => 2 }));
-    check('a name with none of its own land under it is not written on a neighbour', !lost || !lost.fits(boxOf(lost)), JSON.stringify(lost));
-    // A wheel notch must not move a name that still stands well.
-    const spots = newNameSpots();
-    const before = spotFor(spots, ask({ circle: 5, circles: () => marks, instant: false }));
-    const after = spotFor(spots, ask({ circle: 5, circles: () => marks, on: 107, instant: false }));
-    check('a name that still stands well holds its place through a zoom',
-        Math.hypot((after.x - 200) / 107 - (before.x - 200) / 100, (after.y - 200) / 107 - (before.y - 200) / 100) < 0.02,
-        JSON.stringify([before, after]));
-    // Looked for once and kept, so what decided it has to be in what is kept.
-    const tiny = { on: 20, x: 280, y: 200, ownerAt: (x, y) => (Math.abs(x - 280) < 20 && Math.abs(y - 200) < 20 ? 1 : 2) };
-    const drawn = (spots, over) => {
-        const spot = spotFor(spots, ask({ ...tiny, ...over })), box = spot && { ...boxOf(spot) };
-        const placed = !!spot && spot.fits(box) && (over.free ?? (() => true))(box);
-        spot?.tried(placed);
-        return placed;
-    };
-    const under = newNameSpots();
-    const hidden = drawn(under, { free: () => false });
-    check('a small country\'s name comes back when what stood over it leaves', !hidden && drawn(under, { free: () => true }),
-        hidden ? 'drawn under another name' : 'never asked again');
-    const renamed = newNameSpots();
-    const nowhere = drawn(renamed, { about: ['long'], ownerAt: () => 2 });
-    check('…and a name with nowhere to stand is tried again once it is another name', !nowhere && drawn(renamed, { about: ['short'] }),
-        nowhere ? 'drawn on a neighbour' : 'never asked again');
-    // Every country looking again on every frame of a turn was most of what a drag cost.
-    const turning = newNameSpots();
-    let looks = 0, last = null, places = 0;
-    let tick = 0;
-    const turnTo = (turn, x) => {
-        let asked = false;
-        last = spotFor(turning, ask({ frame: ++tick, turn, x, instant: false, circle: 5, circles: () => marks, boxAt: (bx, by) => { asked = true; places++; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
-        if (asked) looks++;
-    };
-    for (let f = 0; f < 60; f++) turnTo(f, 200 + f * 0.2);
-    check('a name on a turning map looks for a better place now and then, not on every frame', looks > 0 && looks <= 11, `${looks} of 60 frames`);
-    let more = 0;
-    const seen = looks, turned = places;
-    while ((last?.moving || last?.waiting) && more < 200) { turnTo(59, 211.8); more++; }
-    check('…and still looks once more, for the view it stops at', more < 200 && looks > seen && !last.moving && !last.waiting, `${more} frames, ${looks - seen} looks`);
-    check('…where it covers no circle, every place compared', marks.every(m => !covers(last, m, 5)) && turned < 60 * 4 && places > turned,
-        `${JSON.stringify(last)}, ${turned} places tried in the turn`);
-    // The map stopped: one frame settles it, whatever was put off.
-    const stopping = newNameSpots();
-    let dots = marks;
-    const stopAt = (turn, settled) => spotFor(stopping, ask({ turn, settled, instant: false, circle: 5, circles: () => dots }));
-    const stood = stopAt(0);
-    dots = [...marks, { x: stood.x, y: stood.y }];
-    const putOff = stopAt(1), settledAt = stopAt(1, true);
-    check('a name that put its look off says so, and stays where it is', putOff.waiting && !putOff.moving && putOff.y === stood.y, JSON.stringify([stood, putOff]));
-    check('…and one frame of a map at rest sends it to a better place', settledAt.moving && !settledAt.waiting, JSON.stringify(settledAt));
-    // Forty countries drawn together would otherwise all look on the same frame.
-    // …and still take turns after a rest, when all of them have just looked.
-    const crowd = newNameSpots(), perFrame = [];
-    for (let f = 0; f < 80; f++) {
-        let asked = 0;
-        const settled = f === 40;
-        for (let id = 1; id <= 40; id++) {
-            let once = 0;
-            spotFor(crowd, ask({ id, frame: f, turn: f, settled, instant: false, ownerAt: () => id, boxAt: (bx, by) => { once ||= 1; return { x0: bx - 40, y0: by - 10, x1: bx + 40, y1: by + 10 }; } }));
-            asked += once;
-        }
-        if (f && !settled) perFrame.push(asked);
+    { what: 'where a country\'s name stands', needs: ['nameSpot'] });
+const sphere = await bundleTs('src/components/atlas/globeProjection.ts', scratch,
+    { what: 'the screen a country is seen on', needs: ['rotate', 'unrotate', 'faceOn'] });
+if (names && sphere) {
+    // One country, 0.2 rad to each side, looked at face on through the map's own
+    // projection at 1000 px to the radian. The ground is told by where it is on
+    // SCREEN, so a place on the wrong side of the country shows. A name is 120
+    // by 14 in one line and 60 by 28 in two.
+    const { nameSpot } = names, { rotate, unrotate, faceOn } = sphere;
+    const layout = (n, w) => ({ lines: Array(n).fill('x'), widths: Array(n).fill(w), w, h: 14 * n, lineH: 14 });
+    const layouts = [layout(1, 120), layout(2, 60)], SCALE = 1000, OCEAN = -1;
+    const unit = (x, y, z) => { const n = Math.hypot(x, y, z); return [x / n, y / n, z / n]; };
+    for (const [where, u] of [['on the equator', unit(0.3, 1, 0)], ['far north', unit(-0.4, 0.3, 0.9)], ['in the far south', unit(-1, -0.2, -0.8)]]) {
+        const face = faceOn(u);
+        const seen = (v) => { const [x, y] = rotate(v, face.yaw, face.pitch); return { x: x * SCALE, y: -y * SCALE }; };
+        const spotOn = (px, py) => { const x = px / SCALE, y = -py / SCALE; return unrotate([x, y, Math.sqrt(1 - x * x - y * y)], face.yaw, face.pitch); };
+        const ask = (over = {}) => ({
+            id: 1, u, cap: 0.2, circles: [], circle: 0.006, close: SCALE, scale: SCALE, layouts, ocean: OCEAN,
+            ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 200 && Math.abs(y) < 200 ? 1 : OCEAN; }, ...over,
+        });
+        const boxOf = (s) => { const { x, y } = seen(s.u); return { x0: x - s.layout.w / 2, x1: x + s.layout.w / 2, y0: y - s.layout.h / 2, y1: y + s.layout.h / 2 }; };
+        const plain = nameSpot(ask()), mid = seen(plain.u);
+        check(`${where}: a country with room carries its name in its middle, in one line`,
+            Math.hypot(mid.x, mid.y) < 1 && plain.layout === layouts[0], JSON.stringify(mid));
+        // Its own land only on the right half and up: that is where the name goes.
+        const corner = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return x > 20 && x < 200 && y < -20 && y > -200 ? 1 : 2; } })), at = boxOf(corner);
+        check('…one with a neighbour to its left and below carries it on its own side of the border',
+            at.x0 > 5 && at.x1 < 215 && at.y1 < -5, JSON.stringify(at));
+        const marks = [[0, 0], [-60, 30], [70, -20]], covers = (b, [x, y]) => x > b.x0 - 6 && x < b.x1 + 6 && y > b.y0 - 6 && y < b.y1 + 6;
+        const aside = nameSpot(ask({ circles: marks.map(m => spotOn(...m)) }));
+        check('…one with room beside its circles covers none of them', marks.every(m => !covers(boxOf(aside), m)), JSON.stringify(boxOf(aside)));
+        // Circles all over it: they nudge the name, they do not send it to the coast.
+        const dotted = []; for (let px = -180; px <= 180; px += 45) for (let py = -180; py <= 180; py += 30) dotted.push(spotOn(px, py));
+        const amid = seen(nameSpot(ask({ circles: dotted })).u);
+        check('…one full of circles keeps it near its middle', Math.hypot(amid.x, amid.y) < 60, JSON.stringify(amid));
+        const narrow = nameSpot(ask({ ownerAt: v => { const { x, y } = seen(v); return Math.abs(x) < 38 && Math.abs(y) < 200 ? 1 : 2; } }));
+        check('…a tall narrow one takes two lines', narrow.layout === layouts[1] && Math.abs(seen(narrow.u).x) < 12, JSON.stringify(boxOf(narrow)));
     }
-    check('…and many countries take turns to look while the map turns, before and after a rest', Math.max(...perFrame) <= 10 && Math.min(...perFrame.slice(6)) > 0, perFrame.join(' '));
-    // The country slides under a neighbour's name: a glance is not enough then.
-    let ground = 300;
-    const pushed = newNameSpots();
-    const at = (turn) => spotFor(pushed, ask({ frame: turn, turn, instant: false, ownerAt: (x, y) => ownerOf(ground)(x, y) }));
-    at(0); ground = 215;
-    let moved = null;
-    for (let f = 1; f < 40; f++) moved = at(f);
-    check('…and leaves a place that stopped being its own ground while still turning', moved.x + 40 < 232, JSON.stringify(moved));
+    const thin = nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts, ocean: OCEAN, ownerAt: () => 2 });
+    check('a country too thin to be found on the grid is named at its middle', thin.u.join() === '0,1,0');
+    check('…and a country with no name has no place for one', nameSpot({ id: 1, u: [0, 1, 0], cap: 0.2, circles: [], circle: 0, close: SCALE, scale: SCALE, layouts: [], ocean: OCEAN, ownerAt: () => 1 }) === null);
 }
 const CHAR = 7;              // stub: every glyph is 7px wide at any size
 const stubCtx = () => {
@@ -1496,106 +1440,88 @@ if (createLabeller) {
     const style = { size: 12, weight: 600, alpha: 1 };
     const surface = { width: 400, height: 300, ink: '#fff', halo: '#000' };
 
-    // A name belongs to its circle, so it is written across the middle of it.
+    // A country's name goes exactly where it is told, at any size, in the lines
+    // it was given: it rides its land, so nothing here may round or move it.
     let ctx = stubCtx();
     let lab = createLabeller(ctx, surface);
-    check('a name is written across the middle of its bubble',
-        lab.placeRegion('Physics', 200, 150, 60, style)
-        && ctx.drawn[0].x === 200 && Math.abs(ctx.drawn[0].y - 150) < 10, JSON.stringify(ctx.drawn[0]));
+    const rows = lab.layouts('Common Linux Privilege Escalation', style)[1];
+    const written = (x, y, size) => {
+        ctx = stubCtx();
+        lab = createLabeller(ctx, surface);
+        lab.placeName(rows, x, y, { ...style, size }, true);
+        lab.flush();
+        return ctx.drawn;
+    };
+    const here = written(200, 150, 14), there = written(200.37, 150.61, 14), grown = written(200, 150, 14.4);
+    check('a country\'s name is written whole, centred on its place, in the lines it was given',
+        here.map(d => d.t).join('|') === rows.lines.join('|') && here.every(d => d.x === 200)
+        && Math.abs((here[0].y + here[1].y) / 2 - 150) < 6, JSON.stringify(here));
+    check('…a third of a pixel further when its land is, and not a whole one',
+        there.every((d, i) => Math.abs(d.x - here[i].x - 0.37) < 1e-9 && Math.abs(d.y - here[i].y - 0.61) < 1e-9), JSON.stringify(there));
+    check('…and in the same lines at every size', grown.map(d => d.t).join('|') === rows.lines.join('|') && parseFloat(grown[0].font.split(' ')[1]) === 14.4,
+        JSON.stringify(grown.map(d => d.font)));
 
-    // Too long for the circle is not a reason to move it out to the side. It
-    // wraps, it overflows, it stays centred — being written beside a bubble is
-    // how names ended up on their neighbours.
+    // In a browser the name is a picture, put down between pixels.
+    const put = [];
+    globalThis.OffscreenCanvas = class { constructor(w, h) { this.width = w; this.height = h; } getContext() { return { ...stubCtx(), scale() { } }; } };
+    for (const [x, y, size] of [[200, 150, 14], [200.37, 150.61, 14], [200, 150, 13.5]]) {
+        ctx = { ...stubCtx(), getTransform: () => ({ a: 1 }), drawImage: (canvas, x, y, w, h) => put.push({ canvas, x: x + w / 2, y: y + h / 2, w, h }) };
+        lab = createLabeller(ctx, surface);
+        lab.placeName(rows, x, y, { ...style, size }, true);
+        lab.flush();
+    }
+    delete globalThis.OffscreenCanvas;
+    check('its picture is centred on its place too, to the fraction of a pixel', put.length === 3
+        && Math.abs(put[0].x - 200) < 1e-9 && Math.abs(put[0].y - 150) < 1 && Math.abs(put[1].x - put[0].x - 0.37) < 1e-9 && Math.abs(put[1].y - put[0].y - 0.61) < 1e-9,
+        JSON.stringify(put.map(p => [p.x, p.y])));
+    check('…is drawn once and used again, smaller where the name is smaller',
+        put.every(p => p.canvas === put[0].canvas) && Math.abs(put[2].w / put[0].w - 13.5 / 14) < 1e-9, JSON.stringify(put.map(p => p.w)));
+
+    // The caller asks for the ground first, by the box the name will fill.
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
-    lab.placeRegion('Common Linux Privilege Escalation and Rollback', 200, 150, 26, style);
-    check('a name too long for its bubble still stays centred on it, whole, in at most three lines',
-        ctx.drawn.length > 1 && ctx.drawn.length <= 3 && ctx.drawn.every(d => d.x === 200)
-        && ctx.drawn.map(d => d.t).join(' ') === 'Common Linux Privilege Escalation and Rollback',
-        JSON.stringify(ctx.drawn.map(d => d.t)));
-    check('and it is allowed to overflow the circle rather than be dropped',
-        Math.max(...ctx.drawn.map(d => d.t.length * CHAR)) > 2 * 26,
-        JSON.stringify(ctx.drawn.map(d => d.t)));
+    const claim = lab.nameBox(rows, 200, 150, 14);
+    check('the ground of a name is free until it is taken', lab.free(claim));
+    lab.placeName(rows, 200, 150, { ...style, size: 14 }, true);
+    check('…and not after', !lab.free(claim) && !lab.free({ x0: 195, y0: 145, x1: 205, y1: 155 }));
 
-    // Most of a real map is small bubbles. If only the ones wide enough to
-    // hold their own name get one, most of the map is nameless.
+    // Line by line: beside a short line there is room, over a long one there is none.
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
-    check('a small bubble is named too',
-        lab.placeRegion('Geometry', 200, 150, 12, { ...style, size: 9 })
-        && ctx.drawn.every(d => d.x === 200), JSON.stringify(ctx.drawn));
+    const uneven = { lines: ['A', 'Magnetism'], widths: [10, 90], w: 96, h: 28, lineH: 14 };
+    const [short, long] = lab.nameRows(uneven, 200, 150, 14 / 1.16);
+    check('a name\'s lines each fill their own width, one under the other', Math.abs(short.x1 - short.x0 - 16) < 1e-6
+        && Math.abs(long.x1 - long.x0 - 96) < 1e-6 && Math.abs(short.y0 - 136) < 1e-6 && Math.abs(long.y0 - short.y1) < 1e-6 && Math.abs(long.y1 - 164) < 1e-6,
+        JSON.stringify([short, long]));
+    lab.placeName(uneven, 200, 150, { ...style, size: 14 / 1.16 }, true);
+    const line = (x0, y0) => ({ x0, y0, x1: x0 + 40, y1: y0 + 8 });
+    const whole = (y0) => ({ x0: 212, x1: 252, y0, y1: y0 + 14 });
+    check('a neighbour may stand beside its short line, a gap clear of the long one', lab.free(whole(131)) && whole(131).y1 > short.y0 && !lab.free(whole(133)));
+    check('a line over or under it keeps a gap, and one that starts at its corner needs none',
+        !lab.free(line(212, 167), 4) && !lab.free(line(245, 167)) && lab.free(line(245, 167), 4) && !lab.free(line(245, 160), 4));
 
-    // One long word cannot wrap: it gets smaller, and where even that is wider
-    // than the map there is no name rather than one cut off at both ends.
+    // One on its way out is still seen for a moment, and gives its ground up at once.
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
-    const endless = lab.placeRegion('W'.repeat(Math.ceil(surface.width / CHAR) + 2), 200, 150, 60, style);
-    check('a word wider than the map is left out, not cut off at its edges', endless === null && ctx.drawn.length === 0,
-        JSON.stringify(ctx.drawn.map(d => d.t.length)));
+    lab.placeName(rows, 200, 150, { ...style, size: 14, alpha: 0.5 }, false);
+    const givenUp = lab.free(claim);
+    lab.flush();
+    check('a name on its way out is drawn and keeps no ground', givenUp && ctx.drawn.length === 2);
 
-    // A name is never cut in half by the edge of the map.
+    // An invisible label is not a label: it must not keep its box in the
+    // collision list, or it goes on blanking the names underneath it.
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
-    lab.placeRegion('Magnetic Fields and Induction', 20, 150, 18, style,
-        { allowInside: false, above: false });
-    check('a name against the edge is slid into view, not clipped', (() => {
-        const d = ctx.drawn[0];
-        if (!d) return false;
-        const half = (d.t.length * CHAR) / 2;
-        return d.x - half >= 0 && d.x + half <= surface.width;
-    })(), JSON.stringify(ctx.drawn[0]));
-
-    // Two names that want the same ground: the first keeps it and the second
-    // is dropped rather than printed on top of it. Painting order is the
-    // priority, and the caller paints the biggest region first.
-    ctx = stubCtx();
-    lab = createLabeller(ctx, surface);
-    const kept = lab.placeRegion('Alpha', 200, 150, 20, style);
-    const second = lab.placeRegion('Beta', 202, 152, 20, style);
-    check('two names never overlap each other', kept && !second && ctx.drawn.length === 1,
-        JSON.stringify(ctx.drawn));
-
-    // An invisible label is not a label. Region names fade to nothing as the
-    // reader zooms in, and a faded name must not keep its box in the collision
-    // list on the way out — or a fully faded name goes on blanking the topic
-    // names underneath it, dozens of invisible boxes on a large map.
-    ctx = stubCtx();
-    lab = createLabeller(ctx, surface);
-    const ghost = lab.placeRegion('Faded Region', 200, 150, 40, { ...style, alpha: 0 });
-    const after = lab.placeRegion('Real Region', 200, 150, 40, style);
-    check('a fully faded name is not drawn', !ghost && !ctx.drawn.some(d => d.t.includes('Faded')));
-    check('and reserves no ground for the next one', after && ctx.drawn.length === 1,
-        JSON.stringify(ctx.drawn.map(d => d.t)));
+    lab.placeName(rows, 200, 150, { ...style, size: 14, alpha: 0 }, true);
+    const bare = lab.free(claim);
+    lab.flush();
+    check('a fully faded name is not drawn and reserves no ground', bare && ctx.drawn.length === 0);
     ctx = stubCtx();
     lab = createLabeller(ctx, surface);
     check('the same holds for a topic name',
         !lab.wrapLabel('Faded Topic', 200, 150, { ...style, alpha: 0 }, 120)
         && lab.wrapLabel('Real Topic', 200, 150, style, 120) && ctx.drawn.length === 1,
         JSON.stringify(ctx.drawn.map(d => d.t)));
-
-    // A collision is not a reason to say nothing. The module's own rule — a cut
-    // name still says which region this is, a missing one says nothing — has to
-    // keep applying when something is in the way, or whole regions go unnamed at
-    // the default view, large bubbles included. A blocked name climbs down a
-    // ladder of smaller, narrower attempts before it gives up.
-    ctx = stubCtx();
-    lab = createLabeller(ctx, surface);
-    lab.label('BLOCKER', 200, 150, style, 90);
-    const squeezed = lab.placeRegion('Organic Chemistry Basics', 200, 150, 60, style);
-    check('a blocked name retries instead of vanishing', squeezed && ctx.drawn.length > 1,
-        JSON.stringify(ctx.drawn.map(d => d.t)));
-    check('and stays inside the bubble it names',
-        ctx.drawn.slice(1).every(d => Math.abs(d.y - 150) <= 60 && d.x === 200),
-        JSON.stringify(ctx.drawn.slice(1)));
-
-    // The ladder has a floor. A name shrunk past legibility is not a rescue.
-    ctx = stubCtx();
-    lab = createLabeller(ctx, surface);
-    lab.label('BLOCKER', 200, 150, style, 90);
-    lab.placeRegion('Earth Science', 200, 150, 30, { ...style, size: 16 });
-    check('it never shrinks a name below the readable floor',
-        ctx.drawn.slice(1).every(d => parseFloat(d.font.match(/(\d+(?:\.\d+)?)px/)?.[1] || '0') >= 9),
-        JSON.stringify(ctx.drawn.slice(1).map(d => d.font)));
 
     // A topic's name is offered whole, in one line and in more.
     ctx = stubCtx();
@@ -2071,7 +1997,7 @@ if (viewer) {
     // anonymous blob is not a selection.
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     check('the map gates the region names on one flag',
-        /if \(!showNames && p\.region\.id !== selected\) continue;/.test(globeSrc));
+        /const id = p\.region\.id, isSelected = id === selected;\s+if \(!showNames && !isSelected\) continue;/.test(globeSrc));
     check('the map takes the reader\'s pace into the integrator',
         /advanceFlight\(flightRef\.current, tracing, stepNow, frameMs, reduceMotion, paceNow\)/.test(globeSrc));
     // A `MediaRecorder` takes the track's dimensions at START and never
