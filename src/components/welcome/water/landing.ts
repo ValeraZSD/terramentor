@@ -9,7 +9,7 @@
  */
 import { ease } from './ease';
 
-const { max, min, pow } = Math;
+const { exp, max, min, pow } = Math;
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
 type Four = [number, number, number, number];
@@ -25,8 +25,8 @@ export const still = () => ({
 export type Frame = ReturnType<typeof still>;
 
 export interface Landing {
-    /** How high the water in the button rocks when the rest of it arrives. */
-    rock: number;
+    /** The water in the button, `y` seconds after the rest of it arrived: how high it rocks, and how high it stands. */
+    rock(y: number): [number, number];
     /** Parts of the gathering: when the button's water is on its own and begins to rock, and when its label may come. */
     marks(b: Vessel): { own: number; label: number };
     /** `j`: how far through the gathering, past 1 at the end; `y`: seconds since the rocking began. */
@@ -43,7 +43,7 @@ const passes = ({ y, h }: { y: number; h: number }) => downAt(y - 1.6 * h);
 
 /** A tall page: the sea draws together, from above and from below, into the button. */
 export const PULL: Landing = {
-    rock: 1,
+    rock: (y) => [ease(-.2, .06, y), .3 * ease(-.22, 0, y) * exp(-max(0, y) * 7)],
     marks({ y, h }) {
         const own = passes({ y, h }) + .15 + .21 * max(0, y - h);
         return { own, label: own };
@@ -68,7 +68,8 @@ const edge = (button: number, page: number, share: number) => mix(button, page +
 
 /** A wide page: all four edges start together and go to the edges of the button, each by the same share of its own way. */
 export const CLOSE: Landing = {
-    rock: .5,
+    // the button has its size when the water is in: it begins to rock from level, or it would puff up
+    rock: (y) => [.7 * ease(0, .25, y), 0],
     marks: () => ({ own: .8, label: .77 }),
     shape(f, b, j, y, asp) {
         // slow, then faster, and softly in; the sides run a little ahead, or it would end as a long bar
@@ -78,8 +79,8 @@ export const CLOSE: Landing = {
         f.B = [(left + right) / 2, (top + foot) / 2]; f.E = [w, w, h, h]; f.size = (w + h) / 2; f.wo = .22;
         // the page's corners go early, the button's come last
         f.K = [mix(5, 2.05, ease(0, .42, p)) + 4 * ease(.93, 1, p), Math.sin(lean), Math.cos(lean), pow(max(f.size, .02), -.24)];
-        f.pu = .95 * ease(.55, .97, p); f.re = ease(own - .06, own + .01, j);
-        f.stand = -.07 * (1 - ease(own - .05, own, j)) + .002 * ease(own - .03, own, j) * (1 - ease(own, own + .25, j));
+        f.pu = .95 * ease(.55, .97, p); f.re = ease(own - .1, own + .05, j);
+        f.stand = -.07 * (1 - ease(own - .15, own, j));
         // the two are of one size when they meet: a neck between them would swell the button
         f.neck *= 1 - .95 * ease(own - .2, own - .06, j);
         f.film = .09 * ease(.12, .4, min(1, j)) * (1 - ease(own - .12, own, j));

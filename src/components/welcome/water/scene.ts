@@ -185,8 +185,8 @@ export class Water {
         f.dp = ease(.05, .5, i); f.dw = ease(.02, .45, i); f.D = [0, .42 * ease(.1, .9, i)];
         landing.shape(f, b, j, y, this.asp);
         f.li = .34 + .1 * f.re - .24 * ease(0, .4, i) * (1 - f.re);
-        const rock = landing.rock * ease(-.2, .06, y) * exp(-max(0, y) * 3.4);
-        f.S = [b.h * .62 * rock * sin(y * 11.5 + .5), b.h * .22 * rock * sin(y * 19 + 1), b.h * .3 * landing.rock * ease(-.22, 0, y) * exp(-max(0, y) * 7)];
+        const [high, stands] = landing.rock(y), rock = high * exp(-max(0, y) * 3.4);
+        f.S = [b.h * .62 * rock * sin(y * 11.5 + .5), b.h * .22 * rock * sin(y * 19 + 1), b.h * stands];
         // the mark and the words go down with it, but not as fast
         f.sink = (.35 * (.56 - b.y - f.D[1]) / f.squeeze + .35 * b.y + .65 * .56 - b.y) * f.squeeze + b.y + f.D[1] - .56;
         f.far = ease(.05, .9, 1.5 * (1 - pow(i, 1.7)));
