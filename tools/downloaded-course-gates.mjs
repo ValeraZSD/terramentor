@@ -1006,6 +1006,8 @@ scenario('two tabs, and no room in localStorage for a word between them', async 
         const a = await c.open(g), b = await c.open(g);
         const mine = course(2);
         await a.run(inPage.keep, mine.id);
+        // Both have read it as of the last mark, which stands for as long as nobody takes it away.
+        await a.run(() => { localStorage.setItem('terramentor.courseJournal', 'before'); });
         for (const tab of [a, b]) { await tab.run(inPage.journal); await full(tab); }
         g.rule = NO_COPY;
         await rate(b, mine);
@@ -1108,6 +1110,22 @@ async function realPhone(c, name) {
     return p;
 }
 
+/** Study the open topic to its end, each card rated Easy, which asks none a second time: what was done of it. */
+async function studyTopic(p) {
+    const did = { lesson: await p.press('Got it, continue'), question: await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), cards: 0 };
+    while (await rateNext(p)) did.cards++;
+    return did;
+}
+/** Turn the card on the screen over and rate it Easy. */
+async function rateNext(p) {
+    if (!await until(() => p.tab.run(onScreen.press, 'Reveal answer'), 3_000)) return false;
+    const rated = await until(() => p.tab.run(() => { const b = [...document.querySelectorAll('[role="group"] button')].find((e) => e.innerText.includes('Easy') && e.offsetParent && !e.disabled && e.tabIndex === 0 && !e.dataset.pressed); if (b) { b.dataset.pressed = '1'; b.click(); } return !!b; }), 10_000);
+    await sleep(600);
+    return rated;
+}
+/** The kinds of the answers this phone still has to send. */
+const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.map((a) => a.kind).sort()); }; }; }));
+
 scenario('the app, from a cold start with the computer off', async (c) => {
     const mine = await imported(), other = await imported();
     const p = await realPhone(c, 'cold');
@@ -1156,6 +1174,113 @@ scenario('the app, from a cold start with the computer off', async (c) => {
     const reviews = count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?))', mine.id);
     given += 4; heldOnce += Math.min(reviews, 2) + read + Math.min(answered, 1);
     c.check('…and the server holds the lesson, the answer and the two reviews, once', reviews === 2 && read === 1 && answered === 1, { reviews, read, answered });
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+/** A course by the name of `profile`, which no other scenario's in the library has, on a phone that watches what it says of the cards: how many are left today on its dashboard, how many were met on the list of courses. */
+async function counted(c, profile) {
+    const mine = await imported();
+    const name = (words) => db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(words, mine.id);
+    name(`${profile}.`);
+    const p = await realPhone(c, profile);
+    c.check('the course is kept by the built app', await p.keep(mine.id) === mine.id);
+    const hub = `/project/${mine.id}/dashboard`;
+    /** Each number the screen has said since it was opened, in turn. */
+    const said = () => p.tab.run(() => globalThis.said);
+    const says = (words) => until(() => p.tab.run(onScreen.says, words), 15_000);
+    const text = () => p.tab.run(() => document.body.innerText.slice(0, 600));
+    const open = async (path, words) => {
+        await p.tab.go(p.g.url + path);
+        c.check(`fixture: without the computer it says "${words}"`, await says(words), await text());
+        await p.tab.run((mine) => {
+            const met = new RegExp(`${mine}[.][^/]*?/ \\d+ topics\\s+(\\d+) / \\d+ cards met`);
+            globalThis.said = [];
+            (function look() {
+                const now = /Study (\d+) cards/.exec(document.body.innerText)?.[1] ?? met.exec(document.body.innerText)?.[1];
+                if (now && globalThis.said.at(-1) !== now) globalThis.said.push(now);
+                requestAnimationFrame(look);
+            })();
+        }, profile);
+        await until(async () => (await said()).length > 0, 5_000);
+    };
+    /** The computer is back; what was asked of `route` by then: before the last answer had arrived, and after. */
+    const returns = async (route) => {
+        p.g.log.length = 0;
+        await p.g.back();
+        await p.tab.run(() => { dispatchEvent(new Event('online')); });
+        const asked = () => { const last = p.g.log.findLastIndex((r) => r.id), at = p.g.log.flatMap((r, i) => (r.path.split('?')[0] === route ? [i] : [])); return { before: at.filter((i) => i < last).length, after: at.filter((i) => i > last).length }; };
+        await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time') && asked().after > 0, 15_000);
+        return asked();
+    };
+    return { mine, name, p, hub, said, says, text, open, returns };
+}
+
+scenario('the counts on the screen, as the answers that waited reach the computer', async (c) => {
+    const { mine, name, p, hub, said, says, text, open, returns } = await counted(c, 'counts');
+    p.g.close();
+    await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    const did = await studyTopic(p);
+    c.check('fixture: a lesson, a question and three cards, without the computer', did.lesson && did.question && did.cards === 3, did);
+    await open(hub, 'Study 7 cards');
+    let asked = await returns(`/api/projects/${mine.id}/study-dashboard`);
+    c.check('the dashboard is asked for once they are there, and not before', asked.before === 0 && asked.after > 0, asked);
+    await sleep(500);
+    c.check('…and counts them all the while', same(await said(), ['7']), await said());
+
+    p.g.close();
+    c.check('fixture: one more card, from the dashboard', await p.press('Study 7 cards') && await rateNext(p));
+    await open('/projects', '4 / 12 cards met');
+    name('counts. Anew');
+    asked = await returns('/api/projects');
+    c.check('so is the list of courses', asked.before === 0 && asked.after > 0 && await says('counts. Anew'), [asked, await text()]);
+    c.check('…with that card met all the while', same(await said(), ['4']), await said());
+    given += 6; heldOnce += Math.min(1, count("SELECT COUNT(*) AS n FROM feed_items WHERE id = ? AND status = 'consumed'", mine.lesson)) + Math.min(1, count("SELECT COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'feed'", mine.topic))
+        + count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id = ?))', mine.id);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('started with the computer there, while answers wait for it', async (c) => {
+    const { mine, p, hub, said, says, text, open, returns } = await counted(c, 'counts-late');
+    const deck = course(4);
+    db.prepare("UPDATE projects SET kind = 'deck' WHERE id = ?").run(deck.id);
+    c.check('fixture: and a course of cards', await p.keep(deck.id) === deck.id);
+    p.g.close();
+    await open(hub, 'Study 10 cards');
+    c.check('fixture: a card rated without the computer', await p.press('Study 10 cards') && await rateNext(p));
+    await p.g.back();
+    // It hears of the card a moment after it was asked for the page.
+    p.g.rule = (r) => (r.id ? { hold: sleep(1_500) } : 'pass');
+    await p.coldStart(hub, 'Study 10 cards');
+    c.check('the dashboard counts the card once it is sent', await says('Study 9 cards'), await text());
+    p.g.rule = UP;
+
+    p.g.close();
+    // A course that is only cards has a page of its own.
+    await open(`/project/${deck.id}/dashboard`, 'Study 4 cards');
+    c.check('fixture: a card of it rated', await p.press('Study 4 cards') && await rateNext(p));
+    await open(`/project/${deck.id}/dashboard`, 'Study 3 cards');
+    p.g.log.length = 0;
+    await p.g.back();
+    p.g.rule = (r) => (r.id ? { status: 500 } : 'pass');
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('fixture: the computer is back, and cannot save the card yet', await until(() => p.g.log.some((r) => r.id)));
+    await sleep(1_000);
+    c.check('the page keeps the numbers that have it', same(await said(), ['3']), await said());
+    p.g.close();
+    p.g.rule = UP;
+    const asked = await returns(`/api/projects/${deck.id}/deck`);
+    await sleep(500);
+    c.check('a course of cards: asked for once its card is there, and counted all the while', asked.before === 0 && asked.after > 0 && same(await said(), ['3']), [asked, await said()]);
+
+    p.g.close();
+    const HERE = 'Without your computer, the feed shows';
+    await p.tab.go(`${p.g.url}/`);
+    c.check('the feed says that it is made without the computer', await says(HERE), await text());
+    await returns('/api/feed');
+    c.check('…and no longer once that is back, with the lesson still there', await until(async () => !(await p.tab.run(onScreen.says, HERE)), 5_000) && await p.tab.run(onScreen.says, mine.title), await text());
+    given += 2; heldOnce += count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id IN (SELECT id FROM nodes WHERE project_id IN (?, ?)))', mine.id, deck.id);
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });
@@ -1220,7 +1345,6 @@ async function withCheck(questions, cards = 2) {
 }
 const dialogText = (p) => p.tab.run(() => (document.querySelector('[role="dialog"]')?.innerText ?? '(no dialog)').replace(/\s+/g, ' '));
 const saysThere = (p, words, ms = 15_000) => until(async () => (await dialogText(p)).includes(words), ms);
-const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.map((a) => a.kind).sort()); }; }; }));
 /** The computer answers again, and the page asks it. */
 const isBack = async (p) => { p.g.rule = UP; await p.tab.run(() => { dispatchEvent(new Event('online')); }); };
 /** The check is on the screen: each question answered, the closed ones as `pick` says; how many there were. */
@@ -1235,17 +1359,6 @@ async function answerAll(p, pick = () => RIGHT) {
         await sleep(80);
     }
 }
-/** Study the open topic to its end, each card rated Easy, which asks none a second time: what was done of it. */
-async function studyTopic(p) {
-    const did = { lesson: await p.press('Got it, continue'), question: await p.press('Syllables') && await until(() => p.tab.run(onScreen.says, 'They mean nothing by themselves.'), 10_000), cards: 0 };
-    while (await until(() => p.tab.run(onScreen.press, 'Reveal answer'), 3_000)) {
-        if (!await until(() => p.tab.run(() => { const b = [...document.querySelectorAll('[role="group"] button')].find((e) => e.innerText.includes('Easy') && e.offsetParent && !e.disabled && e.tabIndex === 0 && !e.dataset.pressed); if (b) { b.dataset.pressed = '1'; b.click(); } return !!b; }), 10_000)) break;
-        did.cards++;
-        await sleep(600);
-    }
-    return did;
-}
-
 scenario('a lesson, a review and a mastery check in the app, from a cold start with the computer off', async (c) => {
     const mine = await withCheck(some(8, closed));
     const p = await realPhone(c, 'check');

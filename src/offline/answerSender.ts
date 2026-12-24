@@ -80,6 +80,32 @@ export function onAnswersStuck(fn: () => void): () => void {
     return () => { stuck.delete(fn); };
 }
 
+const over = new Set<() => void>();
+/** Something was sent, or everything was to be tried at once, and nobody was told that it is over. */
+let owed = false;
+/**
+ * Told when what waited has had its turn: some of it is with the computer now,
+ * or the computer is back and was asked. Whoever counts answers reads again
+ * then: a number the computer gave before does not have them.
+ */
+export function onWaitingSent(fn: () => void): () => void {
+    over.add(fn);
+    return () => { over.delete(fn); };
+}
+/** Does something still wait that such a number has in it? */
+export const answersToSend = (): boolean => waitingAnswers().some(a => !QUIET.has(a.kind));
+function sayOver(): void {
+    if (!owed || running || serverDown()) return;
+    owed = false;
+    for (const l of over) try { l(); } catch (e) { console.error('[answers] a listener failed:', e); }
+}
+/** One that waited is settled. Those of a round are told together, as it ends. */
+function wentLate({ kind }: WaitingAnswer): void {
+    if (QUIET.has(kind)) return;
+    owed = true;
+    if (!answersToSend()) queueMicrotask(sayOver);
+}
+
 // ---- one send -------------------------------------------------------------------
 
 function headerOf(a: WaitingAnswer): string {
@@ -146,6 +172,7 @@ function settle(answer: WaitingAnswer, sent: Sent, watched: boolean): void {
 }
 
 function tell(settled: Settled): void {
+    if (!settled.watched) wentLate(settled.answer);
     for (const l of listeners) try { l(settled); } catch (e) { console.error('[answers] a listener failed:', e); }
 }
 
@@ -338,7 +365,7 @@ export function sendWaiting(): Promise<void> {
             await alone(async () => { await pass(); await diskDone(); });
         } while (more);
     };
-    running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; });
+    running = run().catch((e) => { console.error('[answers] sending failed:', e); again(pause(++stops)); }).finally(() => { running = null; sayOver(); });
     return running;
 }
 
@@ -346,7 +373,10 @@ export function sendWaiting(): Promise<void> {
 export function sendNow(): void {
     nows++;
     notBefore.clear();
+    if (answersToSend()) owed = true;
     if (allAnswers().some(a => a.refused === undefined || !askedAgain.has(a.id))) void sendWaiting();
+    // Another tab may have sent it all before this one saw that the computer is back.
+    queueMicrotask(sayOver);
 }
 
 if (typeof window !== 'undefined') {

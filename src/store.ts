@@ -32,7 +32,7 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow, sendWaiting } from './offline/answerSender';
+import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, sendNow, sendWaiting } from './offline/answerSender';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
@@ -2858,10 +2858,13 @@ export const useStore = create<AppState>((set, get) => ({
     continueFeed: async () => {
         // The cards down to the end of the reader's screen stay as they are.
         // What comes below them is the computer's, and nothing is taken away
-        // before it is there. Only the card under a finished topic's lesson is
-        // the computer's then too, in its place: what it offers is done there.
-        // It goes if the topic is not finished on the computer, and stays while
-        // that has not got the check that finished it.
+        // before it is there. Two are the computer's then wherever they are.
+        // What this device said of itself goes, or makes room for what the
+        // computer says there. And the card under a finished topic's lesson is
+        // the computer's, in its place: what it offers is done there. It goes
+        // if the topic is not finished on the computer, and stays while that
+        // has not got the check that finished it.
+        const isAway = (c: FeedCard) => c.kind === 'notice' && !!c.away;
         const checksOut = new Set(waitingAnswers().flatMap(a => (a.kind === 'check' ? [a.body.nodeId] : [])));
         const awayCard = (c: FeedCard) => c.kind === 'revisit' && !!c.needsComputer && !checksOut.has(c.nodeId);
         const heldOf = (cards: FeedCard[]) => heldKeys(cards.filter(c => !awayCard(c)), get().feedReplacedKeys);
@@ -2877,7 +2880,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const cards = kept(get().feedCards);
             const before = heldNow();
-            const res = await api.getFeed(heldOf(cards), 15, get().feedScope, heldCourses(cards), feedPractice);
+            const res = await api.getFeed(heldOf(cards.filter(c => !isAway(c))), 15, get().feedScope, heldCourses(cards), feedPractice);
             const here = answeredHere(res, await before);
             if (seq !== feedSeq) return;
             // Gone again, and this device has answered.
@@ -2892,9 +2895,10 @@ export const useStore = create<AppState>((set, get) => ({
                 const seen = new Set(heldOf(stay));
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 const page = mergeFeedPage({ ...state, feedCards: stay }, here.cards.filter(c => !seen.has(c.key)), writes);
+                const said = new Map(here.cards.map(c => [c.key, c]));
                 return {
                     ...page,
-                    feedCards: page.feedCards.filter(c => !awayCard(c)),
+                    feedCards: page.feedCards.flatMap(c => (isAway(c) ? said.get(c.key) ?? [] : awayCard(c) ? [] : [c])),
                     feedDone: { ...state.feedDone, ...here.done },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
@@ -4212,6 +4216,8 @@ onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your 
 // the failed load (the app's first load, often) read "No courses yet" on the
 // Projects page until a reload.
 let reachLost = false;
+const askForCourses = () => useStore.getState().loadProjects({ silent: true });
+onWaitingSent(() => void askForCourses());
 onServerReachChange(() => {
     if (serverDown()) { reachLost = true; return; }
     if (!reachLost) return;
@@ -4219,9 +4225,10 @@ onServerReachChange(() => {
     // The answer that said it is back may be a course-list load's own: a new
     // load now would supersede it and drop its list. Ask again only if it fails.
     const inFlight = projectsRequest;
-    const load = () => useStore.getState().loadProjects({ silent: true });
-    if (inFlight) void inFlight.then(list => (fromDevice(list) ? load() : undefined), load);
-    else void load();
+    if (inFlight) void inFlight.then(list => (fromDevice(list) ? askForCourses() : undefined), askForCourses);
+    // Answers that wait go first: the computer does not count them yet, and the
+    // list on the screen does. It is asked for once they are there, below.
+    else if (!useStore.getState().projectsLoaded || !answersToSend()) void askForCourses();
     void readAgain().catch(() => { /* gone again: so it is asked at the next return */ });
 });
 
