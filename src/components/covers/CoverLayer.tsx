@@ -32,25 +32,27 @@ export default function CoverLayer({ covers, flipped, lifted, onLift }: {
     const off = (n: number) => flipped && (lifted === 'all' || !!lifted?.has(n));
     const drawn = covers.shapes
         .map((shape, i) => ({ shape, i, state: coverState(shape, covers, flipped) }))
-        .filter(c => c.state && !(c.state === 'covered' && off(c.shape.n)))
-        // The asked part last: a neighbour's cover never lies over it.
-        .sort((a, b) => Number(a.state !== 'covered') - Number(b.state !== 'covered'));
+        .filter(c => c.state && !(c.state === 'covered' && off(c.shape.n)));
+    // The asked part is drawn last: a neighbour's cover never lies over it.
+    const covered = drawn.filter(c => c.state === 'covered');
+    const open = drawn.filter(c => c.state !== 'covered');
     return (
         <svg data-cover-layer aria-hidden="true" focusable="false" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none"
             className="pointer-events-none absolute inset-0 h-full w-full select-none overflow-visible forced-color-adjust-none">
             <mask id={outside} maskUnits="userSpaceOnUse" x={-w} y={-h} width={3 * w} height={3 * h}>
                 <rect x={-w} y={-h} width={3 * w} height={3 * h} fill="white" />
-                {drawn.filter(c => c.state !== 'covered').map(({ shape, i }) => <CoverShape key={i} shape={shape} w={w} h={h} fill="black" />)}
+                {open.map(({ shape, i }) => <CoverShape key={i} shape={shape} w={w} h={h} fill="black" />)}
             </mask>
-            {drawn.map(({ shape, i, state }) => {
-                if (state === 'covered') {
-                    return (
-                        <CoverShape key={i} shape={shape} w={w} h={h} data-cover="covered"
-                            fill="rgb(var(--cover))" stroke="rgb(var(--cover-edge))" vectorEffect="non-scaling-stroke" style={held(1)}
-                            className={onLift && flipped ? 'pointer-events-auto cursor-pointer' : undefined}
-                            onClick={onLift && flipped ? e => { e.stopPropagation(); onLift(shape.n); } : undefined} />
-                    );
-                }
+            {/* On the answer side a neighbour's cover is cut where it lies over the answer. */}
+            <g mask={flipped ? `url(#${outside})` : undefined}>
+                {covered.map(({ shape, i }) => (
+                    <CoverShape key={i} shape={shape} w={w} h={h} data-cover="covered"
+                        fill="rgb(var(--cover))" stroke="rgb(var(--cover-edge))" vectorEffect="non-scaling-stroke" style={held(1)}
+                        className={onLift && flipped ? 'pointer-events-auto cursor-pointer' : undefined}
+                        onClick={onLift && flipped ? e => { e.stopPropagation(); onLift(shape.n); } : undefined} />
+                ))}
+            </g>
+            {open.map(({ shape, i, state }) => {
                 const asked = state === 'asked';
                 const [x0, y0, x1, y1] = shape.at;
                 const size = Math.min((y1 - y0) * h * 0.8, (x1 - x0) * w * 0.8, 90);
