@@ -627,6 +627,33 @@ console.log('\n--- the service worker is a build artefact ----------------------
             check('the kept page does not say that it is compressed, nor how long it was', [...(page?.headers?.keys?.() ?? ['no answer'])], ['content-type']);
         }
 
+        // A phone that has just woken can need seconds to open its cache. With
+        // the computer gone too the copy is all there is: given up on, it left
+        // the browser's own error page in place of an app that was there.
+        {
+            const slow = { open: () => new Promise((ok) => setTimeout(() => ok(kept), 500)) };
+            const silence = (_req, { signal } = {}) => new Promise((_ok, no) => { signal?.addEventListener('abort', () => no(new Error('aborted'))); });
+            for (const [what, fetchImpl] of [['is gone', offline], ['is silent', silence]]) {
+                const woken = runWorker({ ...slow, fetchImpl });
+                check(`the computer ${what} and the cache needs five seconds: the app's page comes`,
+                    (await within(woken('/', 'navigate'), 2500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+                check('...and so do its scripts',
+                    [(await within(woken('/assets/index-1.js'), 2500))?.body, (await within(woken('/boot-guard.js'), 2500))?.body], ['kept', 'kept']);
+            }
+            check('...and a script asked for first of all, by a page that was open',
+                (await within(runWorker({ ...slow, fetchImpl: offline })('/boot-guard.js'), 2500))?.body ?? 'no answer', 'kept');
+            check('a proxy that answers for it: the page as well',
+                (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/', 'navigate'), 2500))?.body ?? 'no answer', '<head><meta name="from-copy">kept');
+            check('...and a script, though no copy of it was there in the first two seconds',
+                (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/assets/index-1.js'), 2500))?.body ?? 'no answer', 'kept');
+            const stuck = runWorker({ open: never, fetchImpl: offline });
+            check('a cache that never opens: the wait has an end, for the page and for a script',
+                [(await within(stuck('/', 'navigate'), 2500))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 2500))?.type ?? 'HUNG'], ['error', 'error']);
+            const from = Date.now();
+            const none = await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: offline })('/assets/index-9.js'), 2500);
+            ok('...and a file that was never kept is given up on at once', none?.type === 'error' && Date.now() - from < 150, `${none?.type ?? 'HUNG'} after ${Date.now() - from} ms`);
+        }
+
         // A missing file answered with the app's page (a 200): kept under the
         // file's name, every later start would run it as a script.
         const stored = [];
