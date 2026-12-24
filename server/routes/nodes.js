@@ -41,8 +41,9 @@ const NODES_SHAPES = ['titles'];
 // Material and notes stay on the server until the topic is opened
 // (`GET /api/nodes/:id/text`); `has_text` says whether there is any. The text
 // was most of a written course's payload, and the creation screen asked for
-// the whole list again each time its front moved.
-const OUTLINE_COLUMNS = `n.id, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
+// the whole list again each time its front moved. `uuid`: which topic a row is,
+// for an answer the page sends later (src/offline/topicNames.ts).
+const OUTLINE_COLUMNS = `n.id, n.uuid, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
     n.scheduled_start, n.scheduled_end, n.estimated_weight,
     (IFNULL(LENGTH(n.description), 0) + IFNULL(LENGTH(n.notes), 0) > 0) AS has_text`;
 const TITLE_COLUMNS = 'n.id, n.parent_id, n.title, n.is_note, n.position';

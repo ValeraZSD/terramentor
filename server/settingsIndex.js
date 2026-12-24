@@ -320,6 +320,8 @@ export const NOT_INDEXED_ROWS = [
     { page: 'sync', label: '{{count}} changes waiting to go up', why: 'what sync has left, not a setting' },
     { page: 'sync', label: 'Backup before syncing', why: 'where the last backup is, not a setting' },
     { page: 'sync', label: 'Could not load this list', why: 'a list that did not load, with Try again' },
+    { page: 'sync', label: 'Remove a computer', why: 'a link to the page that lists the computers, drawn while sync is on; that switch is the entry' },
+    { page: 'sync', label: 'Add another computer', why: 'how another computer joins, not a setting' },
 ];
 
 /**
@@ -331,6 +333,7 @@ export const NOT_INDEXED_ROWS = [
 export const STATE_ROW_FILES = [
     { file: 'src/components/settings/SyncSettings.tsx', why: 'where sync is now (offline, paused, up to date)' },
     { file: 'src/components/settings/SyncKeptList.tsx', why: 'the versions sync kept on this computer' },
+    { file: 'src/components/settings/SyncComputers.tsx', why: 'the computers that sync, each by its name' },
 ];
 
 /**
