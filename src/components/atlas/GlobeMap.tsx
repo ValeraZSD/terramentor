@@ -2210,11 +2210,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
             if (!showNames && !isSelected) continue;
-            // Its size follows the zoom and nothing else: a name that shrank as
-            // its country turned away was set anew on every frame of the turn.
             const e = capOnScreen(v, p.cap, cx, cy, R, flat);
             const on = flat ? Math.sqrt(e.rx * e.ry) : p.cap * R;
-            const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.34, MIN_LABEL_PX, MAX_NAME_PX) * scale;
+            const scale = labelScale(), sizeOf = (radius: number) => clamp(radius * 0.28, MIN_LABEL_PX, MAX_NAME_PX) * scale;
             const of = [p.region.label, p.topics, scale, terrain];
             let name = countryNames.get(id);
             const stale = !cityNamesIn && (!name || of.some((x, i) => x !== name!.of[i]));
@@ -2246,7 +2244,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             name.frame = frame;
             const at = turn(name.spot.u), facing = flat ? 1 : at[2];
             const x = cx + at[0] * R, y = cy - at[1] * R;
-            const size = sizeOf(on) + (isSelected ? 2 * scale : 0);
+            // Smaller as its land turns away, or the names near the rim have no room
+            // beside each other: a picture grows and shrinks without a step.
+            const size = Math.max(MIN_LABEL_PX * scale, sizeOf(on) * Math.sqrt(Math.max(0, facing))) + (isSelected ? 2 * scale : 0);
             const box = labeller.nameBox(name.spot.layout, x, y, size);
             const more = name.on ? 0 : NAME_ROOM_IN;
             const roomy = { x0: box.x0 - more, y0: box.y0 - more, x1: box.x1 + more, y1: box.y1 + more };
