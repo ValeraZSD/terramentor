@@ -6,7 +6,7 @@
 // would only meet the app's own files again.
 import { useSyncExternalStore } from 'react';
 import { clientExtension } from './clientExtension';
-import { phoneApp, sendBeforeSignOut } from './phoneApp';
+import { phoneApp, PhoneError, sendBeforeSignOut } from './phoneApp';
 
 /** `asking`: the app has not said yet. A browser is always `in`: its lock screen is the app's own. */
 export type PhoneSession = 'asking' | 'in' | 'out' | 'ended';
@@ -64,12 +64,14 @@ export function takeSignedOut(body: Record<string, unknown> = {}): boolean {
  * Sign this device out through the app: what the page still keeps for the
  * site, then the session on the site, then the app's own data, then a reload
  * onto the start screen. False in a browser, where the caller signs out its
- * own way; rejects with a PhoneError when the app could not (offline).
+ * own way; rejects with a PhoneError when the app could not (offline), or
+ * `cancelled` when answers could not be sent and the learner stays for them.
+ * `accountGone`: the account was just deleted, so there is nobody to send to.
  */
-export async function signOutOfApp(): Promise<boolean> {
+export async function signOutOfApp({ accountGone = false } = {}): Promise<boolean> {
     const phone = phoneApp();
     if (!phone) return false;
-    await sendBeforeSignOut();
+    if (!accountGone && !await sendBeforeSignOut()) throw new PhoneError('cancelled', 'signOut');
     await phone.signOut();
     return true;
 }

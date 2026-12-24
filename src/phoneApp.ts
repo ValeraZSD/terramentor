@@ -65,7 +65,7 @@ export interface PhoneNative {
     uploadDrop(o: { id: string }): Promise<void>;
 }
 
-const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'failed'] as const;
+const CODES = ['offline', 'denied', 'too_big', 'not_pdf', 'no_app', 'busy', 'cancelled', 'failed'] as const;
 export type PhoneErrorCode = (typeof CODES)[number];
 
 export class PhoneError extends Error {
@@ -121,11 +121,15 @@ export const takesForms = (): boolean =>
 
 /** Sends what the page still keeps for the site (the store's kept answers). Here, in a file that imports none: the store and phoneSession.ts reach each other through a client extension. */
 let sendFirst: (() => Promise<void>) | null = null;
-export const beforeSignOut = (send: () => Promise<void>): void => { sendFirst = send; };
+let mayLeave: (() => Promise<boolean>) | null = null;
+/** `leave` is asked after `send`: whether to go although something is still kept. */
+export const beforeSignOut = (send: () => Promise<void>, leave: () => Promise<boolean>): void => { sendFirst = send; mayLeave = leave; };
 /** A site that is slow to take it does not keep anybody signed in. */
 const SEND_FIRST_MS = 10_000;
-export async function sendBeforeSignOut(): Promise<void> {
+/** False when what is still kept is worth staying signed in for, in the learner's own word. */
+export async function sendBeforeSignOut(): Promise<boolean> {
     if (sendFirst) await Promise.race([sendFirst().catch(() => { }), new Promise((resolve) => { setTimeout(resolve, SEND_FIRST_MS); })]);
+    return mayLeave ? mayLeave() : true;
 }
 
 function on(event: string, cb: (detail: Record<string, unknown>) => void): () => void {

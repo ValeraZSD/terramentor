@@ -502,8 +502,50 @@ section('signed out');
     await late.p.settle();
     const held = late.p.named('signOut').length;
     later.forEach((run) => run());
+    const asking = (p) => p.g.useStore.getState().confirmDialog.isOpen;
+    const say = (p, yes) => p.g.act(async () => { p.g.useStore.getState().hideConfirm(yes); });
+    await late.p.settle();
+    const thenAsked = [asking(late.p), late.p.named('signOut').length];
+    await say(late.p, true);
     await leaving;
-    check('  a site that never answers it holds the sign-out for a moment, not for good', [held, late.p.named('signOut').length], [1, 2]);
+    check('  a site that never answers it holds the sign-out for a moment, then the learner is asked', [held, thenAsked, late.p.named('signOut').length], [1, [true, 1], 2]);
+
+    {
+        // Signing out empties this phone's storage, so an answer the site could not save is not dropped without a word.
+        const failingSite = async (kind = 'lesson') => {
+            const r = await reads(() => ({ status: 500, body: { error: 'disk full' } }));
+            if (kind === 'lesson') await r.read();
+            else await r.p.g.act(() => { void r.p.g.giveAnswer({ kind, method: 'POST', path: '/study-time', body: { seconds: 60 }, subject: kind }); });
+            await r.p.settle();
+            const left = r.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code);
+            await r.p.settle();
+            return { p: r.p, left };
+        };
+        const stays = await failingSite();
+        const question = asking(stays.p);
+        await say(stays.p, false);
+        check('an answer the site could not save: asked first, and "no" stays signed in with it', [question, await stays.left, stays.p.named('signOut').length, kept(stays.p)], [true, 'cancelled', 0, ['lesson:12']]);
+        const goes = await failingSite();
+        await say(goes.p, true);
+        check('  "yes" signs out', [await goes.left, goes.p.named('signOut').length], ['left', 1]);
+        const minutes = await failingSite('study-time');
+        check('  minutes alone are not asked about', [asking(minutes.p), await minutes.left], [false, 'left']);
+        const gone = await reads(() => ({ status: 500, body: {} }));
+        await gone.read();
+        await gone.p.settle();
+        const sends = () => gone.p.fetched.filter(([u]) => /feed\/consume/.test(u)).length, sent = sends();
+        await gone.p.g.act(() => gone.p.g.session.signOutOfApp({ accountGone: true }));
+        check('  nor is anything asked or sent once the account is deleted', [asking(gone.p), sends() - sent, gone.p.named('signOut').length], [false, 0, 1]);
+        let back = false;
+        const ends = await reads(() => SIGNED_OUT);
+        ends.p.w.fetch = ((was) => (url, init) => (back || !/feed\/consume/.test(String(url)) ? was(url, init) : Promise.reject(new TypeError('Failed to fetch'))))(ends.p.w.fetch);
+        await ends.read();
+        back = true;
+        const ended = await ends.p.g.act(() => ends.p.g.session.signOutOfApp().then(() => 'left', (e) => e.code));
+        await ends.p.settle();
+        check('  a session that turns out to be over shows the start screen, with the answer kept and no question nobody sees',
+            [ended, asking(ends.p), kept(ends.p), /THE APP/.test(ends.p.text())], ['cancelled', false, ['lesson:12'], false]);
+    }
 
     // A client extension reads the store, and the session reads the extension: whichever is asked for first, the page starts.
     const startsFrom = async (first) => {

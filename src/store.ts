@@ -4119,6 +4119,17 @@ beforeSignOut(async () => {
     if (!waitingAnswers().length) return;
     if (serverDown()) await confirmUnreachable();
     await sendNow();
+}, async () => {
+    // Minutes and guesses are not asked about, nor what the server refused for good.
+    if (!allAnswers().some(a => a.refused === undefined && !QUIET.has(a.kind))) return true;
+    // The session ran out meanwhile: the start screen is up, no question can be seen, and the answers go after the next sign-in.
+    if (phoneSignedOut()) return false;
+    return useStore.getState().showConfirm({
+        title: i18n.t("Sign out and lose answers?"),
+        message: i18n.t("Some of your answers couldn't be saved yet. Signing out deletes them from this phone. If you stay signed in, they are saved as soon as possible."),
+        confirmLabel: i18n.t("Sign out"),
+        variant: 'warning',
+    });
 });
 
 // The course list a load lost while the computer was gone is asked for again
