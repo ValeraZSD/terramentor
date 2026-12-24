@@ -58,8 +58,8 @@ export type EndingStage = 'opening' | 'waiting' | 'leaving' | 'globe' | 'missed'
 
 /**
  * Fetches the globe of a finished course and says what stands on the screen
- * meanwhile. The map can take the server seconds, and nobody is held for it: the
- * summary comes first. Once it is up it stays, because someone may be reading it
+ * meanwhile. The map can take the server seconds, and nobody is held for it: after
+ * a short wait the summary comes. Once it is up it stays, because someone may be reading it
  * or about to press its buttons; the globe is opened from it with `open`.
  */
 export function useGlobe(data: ProjectCompletion | null, brief: boolean) {
@@ -151,7 +151,7 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
     const skip = () => { if (phase === 'opening') onPlain(); else setSkipped(true); };
     useDialogFocus(true, dialogRef, {
         initialFocus: skipRef,
-        onEscape: () => (phase === 'end' || (still && phase === 'film') || (kept && !showing) ? onClose() : skip()),
+        onEscape: () => (phase === 'end' || (still && phase === 'film') || (kept && !showing) ? settled(onClose) : skip()),
     });
 
     // The Skip button goes away under the reader's focus; the summary's own action takes it.
@@ -190,7 +190,7 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
                     <path d="M-8 0-2.7 5.2 8-6" />
                 </svg>
             )}
-            {/* What the wait is for; a globe that comes at once never shows it. */}
+            {/* What the wait is for. It comes late, so that a quick globe never shows it; with reduced motion it stands from the start. */}
             {phase === 'opening' && (
                 <p role="status" className="animate-fade-in absolute inset-x-4 top-1/2 mt-10 text-center text-sm text-secondary" style={{ animationDelay: '1.2s', animationFillMode: 'both' }}>
                     {t('Drawing your atlas…')}
@@ -220,7 +220,7 @@ export function GlobeScreen({ data, loaded, text, themeKey, style, kept, actions
                         onEnd={() => setPhase('end')}
                         onFail={onPlain}
                         saving={saving}
-                        onSave={onSave}
+                        onSave={paint => settled(() => onSave(paint))}
                         note={note && <p id={NOTE_ID}>{note}</p>}
                         actions={compact => actions.map(({ label, run, busy }, i) => (
                             <Button

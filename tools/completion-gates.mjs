@@ -1139,6 +1139,9 @@ section('the screen');
             check('it can be watched again', globe.props.showing === 1 && !globe.props.skipped && !!buttonNamed('Skip'));
             await view.act(async () => globe.props.onEnd()); await settle();
             await press('Escape');
+            eq('an Escape meant for the film does not close the end', closed, 0);
+            await view.act(async () => { await new Promise(r => later(r, 700)); });
+            await press('Escape');
             eq('Escape at the end closes', closed, 1);
 
             await open({ data: ready }, {}, true);
@@ -1174,12 +1177,13 @@ section('the screen');
             check('the first moment is the globe\'s own, and names the course', !card() && /^Course complete · ./.test(doc.querySelector('[role="dialog"] > p[aria-hidden]')?.textContent ?? ''), doc.querySelector('[role="dialog"]')?.textContent);
             await pause(200);
             check('a slow globe is waited for on the summary, which says so', card() && says() && !toGlobe());
-            check('…and a press meant for Skip files nothing', doc.activeElement === doc.querySelector('[role="dialog"]') && closed === 0);
+            check('…with the focus on the screen itself, on no button', doc.activeElement === doc.querySelector('[role="dialog"]') && closed === 0);
             await press('Escape');
             check('…and an Escape meant for it does not close the summary', card() && closed === 0);
             { const before = writes; await view.act(async () => { fileButton().click(); }); await settle(); check('…nor does a tap where Skip stood', writes === before && !fileButton().disabled); }
             await view.act(async () => come()); await pause(300);
             check('the summary someone is using stays when the globe is there, and offers it', card() && !doc.getElementById('globe') && !says() && !!toGlobe());
+            await pause(700);
             await view.act(async () => { toGlobe().click(); });
             check('…covered while it leaves', !!doc.querySelector('[role="dialog"]').nextElementSibling);
             { const before = writes; await view.act(async () => { fileButton().click(); }); check('…and no press under the cover files the course', writes === before); }
