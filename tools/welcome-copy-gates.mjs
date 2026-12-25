@@ -651,7 +651,7 @@ for (const [why, rows, status] of [
     c.close();
 }
 
-check('Today mounts the card, and a single course\'s own feed does not', /\{!scoped && <AboutYouCard \/>\}/.test(readFileSync(resolve(root, 'src/components/feed/FeedView.tsx'), 'utf8')));
+check('Today mounts the card, and a single course\'s own feed does not', /\{!scoped &&[^{}<]*<AboutYouCard \/>\}/.test(readFileSync(resolve(root, 'src/components/feed/FeedView.tsx'), 'utf8')));
 
 section('9. the way in: from the button pressed, through the water, to New course');
 // The scene draws with WebGL, which this page has none of: a stand-in is handed

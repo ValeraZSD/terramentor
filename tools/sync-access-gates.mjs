@@ -84,7 +84,8 @@ function call(method, path, { from, cookie, host, body, type = 'application/json
     if (cookie) headers.Cookie = cookie;
     if (bearer) headers.Authorization = `Bearer ${bearer}`;
     return new Promise((resolve, reject) => {
-        const req = request({ host: '127.0.0.1', port, path, method, headers, ...(onSocket ? { agent: false } : {}) }, (res) => {
+        // A connection of its own: a kept one may be closed by the server while a slow step runs.
+        const req = request({ host: '127.0.0.1', port, path, method, headers, agent: false }, (res) => {
             let text = '';
             res.setEncoding('utf8');
             res.on('data', c => { text += c; });

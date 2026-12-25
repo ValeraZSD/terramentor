@@ -22,7 +22,8 @@ import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
-import { getNewPerDay } from './decks.js';
+import { getNewPerDay, reviewDue } from './decks.js';
+import { newCardsWait, reviewGate } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
@@ -1138,7 +1139,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO} AND ${NOT_PHOTO_CARD}
+        WHERE ${reviewDue('f')} AND ${NOT_PHOTO_CARD}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1162,9 +1163,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // home feed and the project screen ration alike: the project's own setting,
     // else a default by origin (Anki's 20 for an import, the
     // `feed_new_per_project` dial for cards written here).
+    // None on a day off or while catching up (server/catchUp.js).
+    const newWait = newCardsWait({ now });
     const newBudgetFor = new Map();
     const newBudget = (pid) => {
-        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, newWait ? 0 : getNewPerDay(pid));
         return newBudgetFor.get(pid);
     };
     const candidates = focusIds.length ? db.prepare(`
@@ -1575,7 +1578,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Cards still owed that today's limits held back: a deck past its
             // new cards for the day is not a finished deck.
             if (!excluded('notice-today')) {
-                items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
+                items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
         } else if (open > 0) {
             // Open topics nobody will write lessons for (the course does not
@@ -1762,7 +1765,8 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
-    return { date: today, stats, catchUp, deadline };
+    // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
+    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
 }
 
 /**
