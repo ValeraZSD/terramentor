@@ -554,7 +554,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Set(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -645,6 +645,11 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             for (const [uuid, made] of sim.created) if (made.copy === 'master' && made.step >= snapshot.step) sim.exempt.add(uuid);
             snapshot = null;
             counts.restores++;
+            // A backup taken after a row came and before its file did brings back the row alone.
+            // Where the learner had deleted it for good since, no copy has the file any more.
+            for (const f of namedFiles(master.db).values()) {
+                if (!copies.some(c => c.stores[f.store].exists(f.hash))) sim.lostFiles.add(`${f.store} ${f.hash}`);
+            }
         } else if (roll < 0.28) {
             // A delete racing a new card: one copy deletes a topic another adds to.
             const [a, b] = [rng.pick(copies), rng.pick(copies)];
@@ -677,6 +682,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Rows made while a copy's clock was more than a day ahead wait on that copy
     // until their date comes (syncDevice.js `refusedAbsent`): it comes.
     sim.now += Math.max(0, ...desktops.map(d => d.offset));
+    const neverBack = (f) => sim.lostFiles.has(`${f.store} ${f.hash}`) && !copies.some(c => c.stores[f.store].exists(f.hash));
     // Everyone syncs until nothing moves.
     let settled = false;
     for (let pass = 0; pass < 12 && !settled; pass++) {
@@ -684,7 +690,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         let busy = false;
         for (const d of desktops) {
             const r = await round(d);
-            if (!r || r.sent || r.applied || r.waiting || r.files || r.filesWaiting) busy = true;
+            const neverComes = [...namedFiles(d.db).values()].filter(neverBack).length;
+            if (!r || r.sent || r.applied || r.waiting || r.files || r.filesWaiting > neverComes) busy = true;
         }
         settled = !busy && pass > 0;
     }
@@ -699,7 +706,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
         problems.push(...whole(c));
     }
     for (const c of copies) {
-        const missing = [...namedFiles(c.db).values()].filter(f => !c.stores[f.store].exists(f.hash) || !master.stores[f.store].exists(f.hash));
+        const missing = [...namedFiles(c.db).values()].filter(f => !neverBack(f) && (!c.stores[f.store].exists(f.hash) || !master.stores[f.store].exists(f.hash)));
         if (missing.length) problems.push(`${c.name}: ${missing.length} named files not on it and the master (${missing[0].store} ${missing[0].hash.slice(0, 12)})`);
         for (const s of ['vault', 'media']) {
             for (const [hash, buf] of c.stores[s].files) if (sha256(buf) !== hash) problems.push(`${c.name}: ${s} ${hash.slice(0, 12)} holds other bytes`);
