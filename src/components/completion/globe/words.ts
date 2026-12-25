@@ -50,7 +50,7 @@ interface Run extends Named { inside: [string, number][]; before?: string }
 const ENOUGH = 0.85;
 const JOURNEY = 7.3;
 
-/** Every step's day; one nobody dated takes its neighbour's. */
+/** Every step's day, to sort the captions by; one nobody dated takes its neighbour's, and `skyWords` keeps the date off it. */
 function knownDays(plan: Plan): string[] | null {
     const first = plan.steps.find(s => s.day)?.day;
     if (!first) return null;
@@ -267,6 +267,12 @@ export function skyWords(plan: Plan, walk: Walk, text: SummaryText, locale: stri
                 names[i].from = lit[q] + 0.1;
             });
         }
+    }
+    // Topics nobody dated come last, and the sky has no date over them.
+    const undated = firstDated < 0 ? -1 : steps.findIndex((s, i) => i > firstDated && !s.day);
+    if (undated > 0) {
+        const until = Math.min(...beat.slice(undated)) - lead;
+        dates = dates.filter(v => until - v.from >= 0.7).map(v => ({ ...v, to: Math.min(v.to, until) }));
     }
     together(dates, names, plan);
     return { dates, names };

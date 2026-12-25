@@ -433,6 +433,10 @@ clockSince('2019-01-01');
     const s = completionScene(course);
     eq('it takes the day of its last new card, and one with no date at all ends the line undated',
         s.topics.map(t => `${t.id}:${t.day}`).join(' '), `${carded}:2026-07-08 ${closed}:2026-07-09 ${undated}:null`);
+    mkReview(mkCard(undated, true), '2026-07-20T10:00:00Z');
+    eq('a card met later does not date a topic that was finished without one', completionScene(course).topics.find(t => t.id === undated).day, null);
+    mkNode(course, 'added since', { position: 3 });
+    eq('a course with something open again has no walk', completionScene(course).topics.length, 0);
 }
 {
     // Topics closed only by their cards are still topics, not a deck; and with no
@@ -731,6 +735,8 @@ section('the film of any course');
         headings: [], cards: null, measure: 'time',
         days: undated ? [] : Array.from({ length: 2 * n - 1 }, (_, i) => ({ day: day(i), value: i % 2 ? 0 : 60_000 })),
     });
+    /** The first `n` of its topics have a date, the rest none. */
+    const dated = (scene, n) => ({ ...scene, topics: scene.topics.map((t, i) => (i < n ? t : { ...t, day: null })) });
     const deck = (cards) => ({ ...course(0), cards: cards.map((n, i) => ({ day: i ? day(i) : null, n })), days: cards.map((n, i) => ({ day: day(i), value: n })) });
     /** A library of 30 countries of 12 topics; the course's topics are ids 1 to `mine`, side by side. */
     const map = (mine) => {
@@ -753,6 +759,8 @@ section('the film of any course');
         const mineAt = (r) => (r % 7 ? -1 : r / 7) * 8;
         return map(0).map((c, r) => ({ ...c, others: true, topics: c.topics.map((v, i) => (mineAt(r) >= 0 && i < 8 && mineAt(r) + i < mine ? { ...v, id: mineAt(r) + i + 1 } : v)) }));
     };
+    /** The same map with every topic of the course in a country of its own. */
+    const apart = (mine) => map(0).map((c, r) => ({ ...c, others: true, topics: c.topics.map((v, i) => (!i && r < mine ? { ...v, id: r + 1 } : v)) }));
     const said = { t: (key, vars = {}) => key.replace(/\{\{(\w+)\}\}/g, (_, v) => vars[v]), num: String, date: String, shortDate: String, duration: () => '1 hr' };
     const COURSES = {
         'one topic': [course(1)], 'two topics': [course(2)], 'three topics': [course(3)], 'ten topics': [course(10)],
@@ -760,6 +768,7 @@ section('the film of any course');
         'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
         'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
+        'a topic in every country, to and fro': [course(18), apart(18)], 'twelve topics, five without a date': [dated(course(12), 7)],
         'three countries far apart': [course(24), scattered(24)], 'finished again': [course(30), null, true], 'a small course finished again': [course(6), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
@@ -848,6 +857,11 @@ section('the film of any course');
         check(`${name}: every finished topic has its land, but one the map does not know`,
             built.walk.steps.filter(s => !s.at).length === (/no place/.test(name) && !plan.own ? 1 : 0), String(built.walk.steps.filter(s => !s.at).length));
         motionOf(name, built);
+        const open = built.world.countries.flatMap(c => [...c.loops, ...c.fields.flatMap(f => f.loops)]).filter(l => l.slice(0, 3).join() !== l.slice(-3).join()).length;
+        check(`${name}: every outline is drawn all the way round`, !open, `${open} with a gap`);
+        const strayed = plan.each ? plan.stops.filter((s, k) => s.of[0] !== k).length : 0;
+        check(`${name}: a line that counts by its stops takes the topics in order`, !strayed, `${strayed} out of order`);
+        if (/to and fro/.test(name)) check(`${name}: its line stops at every topic, in another order`, plan.stops.length === plan.steps.length && plan.stops.some((s, k) => s.of[0] !== k));
         const whole = scene.cards ? scene.cards.reduce((n, c) => n + c.n, 0) : scene.topics.filter(t => !t.skipped).length;
         eq(`${name}: the count ends at the whole course`, globe.countAt(plan, plan.secs), whole);
         check(`${name}: it takes ${brief ? 'seven' : 'fourteen'} seconds at most`, plan.secs <= (brief ? 7 : 14), String(plan.secs));
@@ -922,6 +936,7 @@ section('the film of any course');
         }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
+        if (/without a date/.test(name)) check(`${name}: the sky has no date over them`, sky.dates.length > 0 && sky.dates.every(d => d.to <= plan.beat[7] + 0.01), JSON.stringify([plan.beat[7], sky.dates.map(d => d.to)]));
         if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
     }

@@ -89,7 +89,8 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     const stops = calmest(places, steps.map(s => s.sectionId ?? s.section));
     const at = stops.map(s => s.p);
     const n = stops.length;
-    const each = n === count;
+    // A line may stop once at every topic and still not take them in the order they were finished.
+    const each = n === count && stops.every((s, i) => s.of[0] === i);
     const few = each && n < 11 && !brief;
 
     // A crossing is quiet where it runs over ground the course has nothing on.

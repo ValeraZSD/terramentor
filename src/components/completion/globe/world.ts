@@ -12,7 +12,11 @@ import { LEAST_ON_MAP, type Line, type Region, type Scene, type Walk, type World
 
 /** Four decimals: neighbouring outlines share their points, and are compared by them. */
 const round4 = (n: number) => Math.round(n * 1e4) / 1e4;
-const flat = (l: SphereLine): Line => Array.from(l.pts, round4);
+/** A closed line comes back to its first point: whoever draws it goes from point to point. */
+const flat = ({ pts, closed }: SphereLine): Line => {
+    const line = Array.from(pts, round4);
+    return closed ? [...line, ...line.slice(0, 3)] : line;
+};
 const place = (v: Vec3): Vec3 => [round4(v[0]), round4(v[1]), round4(v[2])];
 
 /** Land for every region; fields only where `cut` says they will be seen. */
