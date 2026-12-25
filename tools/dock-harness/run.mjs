@@ -448,25 +448,39 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     };
     const card = () => $$('[data-task-bar]')[0];
     const wide = () => card().className.includes('w-[22rem]');
+    const corner = () => !card().className.includes('left-1/2') && card().style.transform === '';
     await show([lessons, map]);
     await at('/project/7/dashboard');
-    check("on the course's own page it is a sign in the corner, with its words for a screen reader",
-        [wide(), $$('[data-task-summary] > .sr-only').map(e => e.textContent), card().style.transform],
-        [false, ['You can study now. Preparing more lessons and practice'], '']);
+    check("on the course's own page it is one line in the corner that says what goes on",
+        [wide(), corner(), said()], [false, true, 'Preparing more lessons and practice']);
     await click(summary());
-    check('...a press still opens every task', [wide(), chips().length], [true, 2]);
+    check('...a press still opens every task', [wide(), corner(), chips().length], [true, true, 2]);
+    const over = { status: 'done', finishedAt: ago(0) };
+    await show([{ ...lessons, ...over }, { ...map, ...over }]);
+    check('...and the open list stays where it is when the last job ends', [said(), corner(), chips().length], ['2 AI tasks', true, 2]);
     await click(summary());
+    check('...as does the card', [wide(), corner()], [true, true]);
+    await show([write('c1', MUSIC, landed), lessons, map]);
+    await show([map, words]);
+    check('...with only small jobs left it names the one that runs', [wide(), corner(), said()], [false, true, map.label]);
     await show([lessons]);
-    check('...with one task left it is the same sign, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
+    check('...with one task left it is the same line, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
     await click(summary());
     check('......that task\'s', $$('[role=dialog]').length, 1);
     act(() => { dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     await settle();
     await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
-    check('...a failed task is shown whole there too', [wide(), said().includes('Failed')], [true, true]);
+    check('...a failed task is shown whole, in the same corner', [wide(), corner(), said().includes('Failed')], [true, true, true]);
+    firstLessons.delete(7);
+    await show([{ ...lessons, progress: { ...lessons.progress, message: 'the topic after' } }, map]);
+    check('...a topic whose lesson is not there yet does not bring the card back over the page', [wide(), corner(), said()], [false, true, 'Preparing more lessons and practice']);
+    firstLessons.add(7);
     await show([lessons, map]);
+    setPhone(true);
+    check('...and a phone keeps its whole row there', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    setPhone(false);
     await at('/project/70/dashboard');
-    check("...and on another course's page it is the card", [wide(), said().includes('You can study now')], [true, true]);
+    check("...and on another course's page it is the card", [wide(), corner(), said().includes('You can study now')], [true, false, true]);
     await at('/');
 
     check('the course page it stands over leaves its last tools room to scroll clear of it',
