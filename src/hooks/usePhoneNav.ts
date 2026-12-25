@@ -1,4 +1,3 @@
-import { useStore } from '../store';
 import { useMediaQuery } from './useMediaQuery';
 
 /**
@@ -15,11 +14,4 @@ export const PHONE_NAV_QUERY = 'not all and (min-width: 640px)';
 
 export function usePhoneNav(): boolean {
     return useMediaQuery(PHONE_NAV_QUERY);
-}
-
-/** A topic opened on a phone fills the screen (`Workspace`), over the bar of
- *  places and the task bar's row in the page. */
-export function useTopicOverPage(): boolean {
-    const phone = usePhoneNav();
-    return useStore(s => s.view === 'workspace' && s.selectedNodeId != null) && phone;
 }
