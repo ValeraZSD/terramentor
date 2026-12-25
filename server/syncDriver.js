@@ -260,8 +260,11 @@ export function createSyncDriver(deps) {
         // A replace changes this library also when the account's is empty.
         const came = rows.applied > 0 || rows.swapped;
         if (came) s.changes++;
+        // A round the master stopped wrote no rows. What is owed waits for one that does:
+        // put right on the rows of before, it would go up over what the account holds by now.
+        if (rows.paused) owesAfterRows = owed;
         // What rows that came one by one leave to put right here. Never what fails a round.
-        if (!came && !owed) owesAfterRows = false;
+        else if (!came && !owed) owesAfterRows = false;
         else {
             try {
                 // Put right after the round that brought them: the screens hear of it now.
@@ -270,6 +273,8 @@ export function createSyncDriver(deps) {
                 repairFailures = 0;
                 s.repairAt = null;
             } catch (err) {
+                // Some of it may be written: the screens hear of that now.
+                if (!came) s.changes++;
                 repairFailures++;
                 s.repairAt = now() + BACKOFF_MS[Math.min(repairFailures, BACKOFF_MS.length) - 1];
                 log(`after the rows: ${err?.message ?? err}`);

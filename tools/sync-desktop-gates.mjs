@@ -481,6 +481,13 @@ console.log('--- "anything new?" ---');
     A.driver.syncNow();
     await A.idle();
     const failed = A.status();
+    // A round the master stops brought no rows: putting right what is here would send it up over what they hold.
+    A.net.hook = (url) => (url.includes('/api/sync/hello')
+        ? new Response(JSON.stringify({ refused: 'update_needed', side: 'sender' }), { headers: { 'content-type': 'application/json' } }) : null);
+    A.driver.syncNow();
+    await A.idle();
+    A.net.hook = null;
+    check('a round the master stops puts nothing right', [A.status().phase, A.arrived - triesBefore], ['paused', 1]);
     for (const fails of [true, false, false]) {
         A.appFails = fails;
         tries.push(A.arrived - triesBefore);
@@ -490,6 +497,7 @@ console.log('--- "anything new?" ---');
     }
     tries.push(A.arrived - triesBefore);
     check('a repair that failed is tried again with no news, and the round it was in is no failure', [failed.error, failed.retryAt, ...tries], [null, null, 1, 2, 3, 3]);
+    check('…and one that failed on its own moves the change count: part of it may be written', A.status().changes - failed.changes, 1);
     const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
     // library, so the screens must still reload.
