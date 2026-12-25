@@ -9,7 +9,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
+import { fromDevice, sameSource } from '../offline/fromDevice';
 import type { NodeText } from '../types';
+import { markUnreached } from './serverReach';
 
 const kept = new Map<number, NodeText>();
 /** Topics kept at most; the oldest read goes first. */
@@ -50,10 +52,10 @@ export function rememberNodeText(id: number, written: Partial<NodeText>): void {
         savedUnkept.set(id, { at: tick, fields });
         return;
     }
-    keep(id, {
+    keep(id, sameSource(was, {
         description: written.description ?? was.description,
         notes: written.notes ?? was.notes,
-    });
+    }));
 }
 
 const rereads = new Set<() => void>();
@@ -70,14 +72,18 @@ export function outlineReread(): void {
  * Read a topic's text from the server, and keep it. A read a save overtook
  * answers with what was saved, never the older text it found: the kept copy,
  * or, with none kept yet, what it found with the saved fields written over.
+ * Nor does the text of a downloaded course replace one the server gave this
+ * session (`fromDevice`).
  */
 export async function readNodeText(id: number): Promise<NodeText> {
     const mine = ++tick;
     newest.set(id, mine);
     reading.set(id, (reading.get(id) ?? 0) + 1);
     try {
-        const { description, notes } = await api.getNodeText(id);
-        const text = { description: description ?? '', notes: notes ?? '' };
+        const read = await api.getNodeText(id);
+        const text = sameSource(read, { description: read.description ?? '', notes: read.notes ?? '' });
+        const had = kept.get(id);
+        if (fromDevice(text) && had && !fromDevice(had)) throw markUnreached(new Error('Only this device has answered'));
         if (newest.get(id) !== mine) {
             const saved = savedUnkept.get(id);
             return kept.get(id) ?? (saved && saved.at > mine ? { ...text, ...saved.fields } : text);
@@ -96,7 +102,7 @@ export type NodeTextState = {
     text: NodeText | null;
     /** The last read failed, and there is no kept copy to show instead. */
     error: unknown;
-    /** The last read failed and the kept copy shows instead: read again when the server is back. */
+    /** The last read failed, or this device answered it, and a copy shows: read again when the server is back. */
     stale: boolean;
     /** A read is out. */
     loading: boolean;
@@ -125,7 +131,7 @@ export function useNodeText(id: number | null): NodeTextState {
         setState(s => ({ id: nodeId, text: s.id === nodeId ? s.text : null, error: null, stale: s.id === nodeId && s.stale, loading: true }));
         try {
             const text = await readNodeText(nodeId);
-            if (seq === asked.current) setState({ id: nodeId, text, error: null, stale: false, loading: false });
+            if (seq === asked.current) setState({ id: nodeId, text, error: null, stale: fromDevice(text), loading: false });
         } catch (e) {
             if (seq !== asked.current) return;
             // The kept copy, else what this open already shows (an editor with

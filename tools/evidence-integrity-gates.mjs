@@ -561,7 +561,7 @@ section('an answer with no reply waits: its card is done, and says so');
     check('it was sent once', sent.length === 1, `${sent.length} sends`);
     check('the card is done and the reader moved on', useStore.getState().feedDone[card.key] === true && dones.length === 1, `advances ${dones.length}`);
     check('…with no error toast', errorToasts().length === 0, JSON.stringify(errorToasts()));
-    check('…and the note that it is kept on this device', m.el.textContent.includes('Kept on this device'), m.el.textContent.slice(0, 200));
+    check('…and the note that it is kept on this device', m.el.textContent.includes('Saved on this device'), m.el.textContent.slice(0, 200));
     m.unmount();
 }
 

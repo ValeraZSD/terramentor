@@ -165,6 +165,10 @@ export function learnerRecord({ timeZone = learnerTimeZone() } = {}) {
     };
 }
 
+let partial = false;
+/** This library is only a part of the learner's (downloaded courses, src/offline/engine): their pace cannot be told from it. */
+export function recordIsPartial() { partial = true; }
+
 /**
  * The learner's weeks in both units, shared by every course a screen judges.
  * Each unit is read on first use and kept: a screen with no dated deck never
@@ -175,6 +179,7 @@ export function libraryPace({ now = Date.now(), timeZone = learnerTimeZone() } =
     const s = statements();
     const daysOff = daysOffRanges();
     let topics, cards;
+    if (partial) topics = cards = learnerPace([], { since: null, today });
     return {
         today,
         daysOff,

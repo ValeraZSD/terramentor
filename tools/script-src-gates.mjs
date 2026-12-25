@@ -28,6 +28,9 @@
  *      `new Function`; renderVega registers readers that build the rows
  *      without one, checked against d3's own output.
  *
+ * And a fifth that needs more than 'self' gets it for its own file only: the
+ * worker that opens a downloaded course runs SQLite as WebAssembly.
+ *
  * Plus the two places a path is spelt twice: the service worker leaves the
  * shell alone, and the dev server forwards it to the API.
  *
@@ -225,13 +228,20 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     process.env.DB_PATH = join(scratch, 'gate.db');
     process.env.VAULT_ROOT = join(scratch, 'vault');
     const { createApp } = await import(pathToFileURL(join(root, 'server/app.js')).href);
-    const srv = createApp().listen(0, '127.0.0.1');
+    const app = createApp();
+    // Where no build is on the disk, nothing answers for a file of it, and Express's own 404 brings a policy of its own.
+    app.use((_req, res) => { res.status(404).end(); });
+    const srv = app.listen(0, '127.0.0.1');
     await new Promise((r) => srv.once('listening', r));
     const fetchIt = (path) => new Promise((ok, no) => get({ host: '127.0.0.1', port: srv.address().port, path, agent: false }, (r) => {
         let body = ''; r.setEncoding('utf8'); r.on('data', (c) => { body += c; }); r.on('end', () => ok({ status: r.statusCode, headers: r.headers, body }));
     }).on('error', no));
     const page = await fetchIt('/api/build');
     const shell = await fetchIt('/sandbox.html');
+    const { ENGINE_NAME, WASM_NAME } = await import(pathToFileURL(join(root, 'tools/vite-plugin-engine.mjs')).href);
+    // By its name alone: no such file is there.
+    const engine = await fetchIt(`/assets/${ENGINE_NAME}-0123456789.js`);
+    const others = await Promise.all([`/assets/${WASM_NAME}-0123456789.wasm`, `/assets/${ENGINE_NAME}-0123456789.html`, `/assets/${ENGINE_NAME}-0123456789.js/x`, `/x/assets/${ENGINE_NAME}-0123456789.js`, '/assets/index-abc.js'].map(fetchIt));
     await new Promise((r) => srv.close(r));
     try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the library is still open; node_modules/.cache is scratch */ }
 
@@ -241,6 +251,14 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
         `enforced script-src: ${enforced['script-src'] ? enforced['script-src'].join(' ') : '(none)'}`);
     check('…and keeps the directives already enforced',
         ['object-src', 'base-uri', 'form-action', 'frame-ancestors', 'frame-src', 'connect-src', 'worker-src'].every((d) => enforced[d]));
+
+    // The worker a downloaded course is opened in runs SQLite, which is WebAssembly.
+    const ofEngine = policy(engine.headers['content-security-policy']);
+    check("the study engine's file has a policy of its own: WebAssembly, no string as code, no address at all",
+        JSON.stringify(ofEngine) === JSON.stringify({ 'default-src': ["'none'"], 'script-src': ["'wasm-unsafe-eval'"] }), engine.headers['content-security-policy']);
+    check('…with no report-only policy beside it', !engine.headers['content-security-policy-report-only']);
+    check('…and no other file has it', others.every((r) => r.headers['content-security-policy'] === page.headers['content-security-policy']),
+        others.map((r) => r.headers['content-security-policy']).join(' | '));
 
     const framePolicy = policy(shell.headers['content-security-policy']);
     const expected = frameModule ? policy(frameModule.SANDBOX_FRAME_CSP) : {};

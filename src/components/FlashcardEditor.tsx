@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 import Modal from './Modal';
 import CardText from './CardText';
@@ -7,6 +7,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { Flashcard } from '../types';
 import { hasRichCardText } from '../utils/cardText';
+import { changedOf } from '../utils/changedOf';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
@@ -47,7 +48,10 @@ export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: P
     const [extraFront, setExtraFront] = useState(card.extra_front ?? '');
     const [busy, setBusy] = useState(false);
 
+    /** The card as it was when its text came into the fields. */
+    const from = useRef(card);
     useEffect(() => {
+        from.current = card;
         setFront(card.front ?? '');
         setBack(card.back ?? '');
         setExtra(card.extra ?? '');
@@ -69,10 +73,10 @@ export default function FlashcardEditor({ card, onClose, onSaved, onDeleted }: P
         try {
             // Text only — no `last_reviewed`, so editing a card never counts as
             // a review and never moves its schedule.
-            const saved = await api.updateFlashcard(card.id, {
+            const saved = await api.updateFlashcard(card.id, changedOf(from.current, {
                 front: front.trim(), back: back.trim(), extra: extra.trim(),
                 extra_front: extraFront.trim() || null,
-            });
+            }));
             onSaved({ ...card, ...saved });
             addToast('success', t("Card updated"));
             onClose();

@@ -16,6 +16,7 @@ import DeckStages from './DeckStages';
 import WordListWaiting from './WordListWaiting';
 import { RetentionButton, RetentionEditor } from './RetentionTarget';
 import { fmt } from './deckPalette';
+import { sameSource } from '../../offline/fromDevice';
 import { useTranslation } from 'react-i18next';
 
 /** How far a "study ahead" session reaches forward. Matches MAX_AHEAD_DAYS on
@@ -174,7 +175,7 @@ export default function CardsPanel({
             ...(stage ? { stage: stage.nodeId } : {}),
             ...(session?.ahead ? { ahead: AHEAD_DAYS } : {}),
         });
-        return res.cards as any[];
+        return sameSource(res, res.cards as any[]);
     }, [projectId, session]);
 
     if (loading && !deck) {

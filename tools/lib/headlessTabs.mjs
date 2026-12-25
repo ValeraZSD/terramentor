@@ -13,9 +13,13 @@ const FLAGS = ['--headless=new', '--no-first-run', '--no-default-browser-check',
     '--disable-background-networking', '--disable-component-update', '--disable-background-timer-throttling',
     '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--lang=en-US', '--edge-skip-compat-layer-relaunch',
     '--remote-debugging-port=0'];
+/** Longer than any command takes on a slow runner. A promise the page never settles then fails where it stands, and does not hold up the whole suite. */
+const LIMIT_MS = 120_000;
+/** What Chromium ends with when another one has the profile. */
+const PROFILE_IN_USE = 21;
 
 /** Start `exe` on `profile`, a folder of the caller's. `timeZone`: the zone every tab is in, instead of this computer's. */
-export async function startTabs(exe, profile, { timeZone = null } = {}) {
+export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = {}) {
     const portFile = join(profile, 'DevToolsActivePort');
     rmSync(portFile, { force: true });
     // A Linux CI runner refuses Chromium's own process sandbox.
@@ -24,38 +28,46 @@ export async function startTabs(exe, profile, { timeZone = null } = {}) {
     const { __COMPAT_LAYER: _, ...env } = process.env;
     const proc = spawn(exe, [...flags, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore', env });
     const exited = new Promise((r) => proc.once('exit', r));
-    let gone = null;
+    let gone = null, inUse = false;
     proc.once('error', (err) => { gone = err; });
-    proc.once('exit', (code) => { gone ??= new Error(`the browser exited (${code})`); });
+    proc.once('exit', (code) => { inUse = code === PROFILE_IN_USE; gone ??= new Error(`the browser exited (${code})`); });
     let address = null;
     for (let i = 0; i < 600 && !address && !gone; i++) {
         const [port, path] = existsSync(portFile) ? readFileSync(portFile, 'utf8').split('\n') : [];
         if (port && path) address = `ws://127.0.0.1:${port}${path}`;
         else await sleep(100);
     }
-    if (!address) { proc.kill(); throw gone ?? new Error(`${exe} did not open a DevTools port`); }
+    if (!address) {
+        proc.kill();
+        // One that was killed a moment ago may not have let go of it.
+        if (inUse && tries > 0) { await sleep(500); return startTabs(exe, profile, { timeZone, tries: tries - 1 }); }
+        throw gone ?? new Error(`${exe} did not open a DevTools port`);
+    }
 
     const ws = new WebSocket(address);
     await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = () => bad(new Error('the DevTools socket did not open')); });
     let next = 0;
     const pending = new Map();
     const tabs = new Map();
-    ws.onclose = () => { for (const p of pending.values()) p.bad(new Error('the browser is gone')); pending.clear(); };
+    /** The command with this number, which waits no longer. */
+    const settle = (id) => { const p = pending.get(id); clearTimeout(p?.late); pending.delete(id); return p; };
+    ws.onclose = () => { for (const id of [...pending.keys()]) settle(id).bad(new Error('the browser is gone')); };
     ws.onmessage = (e) => {
         const m = JSON.parse(e.data);
         if (m.method === 'Runtime.exceptionThrown') {
             const d = m.params.exceptionDetails;
             tabs.get(m.sessionId)?.errors.push(d.exception?.description ?? d.text);
         }
-        const p = m.id === undefined ? null : pending.get(m.id);
+        const p = m.id === undefined ? null : settle(m.id);
         if (!p) return;
-        pending.delete(m.id);
         if (m.error) p.bad(new Error(`${m.error.message} (${p.method})`)); else p.ok(m.result);
     };
     const send = (method, params = {}, sessionId = undefined) => new Promise((ok, bad) => {
         if (ws.readyState !== WebSocket.OPEN) return bad(new Error(`the browser is gone (${method})`));
-        pending.set(++next, { ok, bad, method });
-        ws.send(JSON.stringify({ id: next, method, params, sessionId }));
+        const id = ++next;
+        const late = setTimeout(() => settle(id)?.bad(new Error(`no reply in ${LIMIT_MS / 1000} s: ${method} ${(params.expression ?? params.url ?? '').slice(0, 300)}`)), LIMIT_MS);
+        pending.set(id, { ok, bad, method, sessionId, late });
+        ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
 
     async function open(url) {
@@ -74,17 +86,27 @@ export async function startTabs(exe, profile, { timeZone = null } = {}) {
         };
         /** Go to `to` and wait until the new page has loaded. */
         const go = async (to) => {
-            const { loaderId } = await send('Page.navigate', { url: to }, sessionId);
-            for (let i = 0; i < 1200; i++) {
-                const at = await send('Page.getFrameTree', {}, sessionId);
-                if (at.frameTree.frame.loaderId === loaderId && await run(() => document.readyState).catch(() => '') === 'complete') return;
+            let { loaderId } = await send('Page.navigate', { url: to }, sessionId), at;
+            for (let i = 1; i <= 1200; i++) {
+                at = (await send('Page.getFrameTree', {}, sessionId)).frameTree.frame;
+                if (at.loaderId === loaderId) {
+                    if (await run(() => document.readyState).catch(() => '') === 'complete') return;
+                } else if (i % 100 === 0) {
+                    // The page being left may step back in its history a moment later, as when a dialog closes.
+                    // Where that comes just as the new page takes over, the tab returns to the old one.
+                    console.log(`  (went to ${to} again: the tab was at ${at.url})`);
+                    ({ loaderId } = await send('Page.navigate', { url: to }, sessionId));
+                }
                 await sleep(25);
             }
-            throw new Error(`${to} did not load`);
+            throw new Error(`${to} did not load: the tab is at ${at.url}`);
         };
-        const close = () => send('Target.closeTarget', { targetId }).catch(() => { });
+        /** What it is still asked by then never gets a reply. */
+        const close = async () => { await send('Target.closeTarget', { targetId }).catch(() => { }); for (const [id, p] of pending) if (p.sessionId === sessionId) settle(id); };
+        /** Run `fn` in every page of this tab from now on, before the page's own scripts. */
+        const first = (fn) => send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn})()` }, sessionId);
         await go(url);
-        return { run, go, close, errors };
+        return { run, go, close, first, errors };
     }
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */

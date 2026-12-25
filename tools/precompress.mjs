@@ -28,7 +28,7 @@ import { fileURLToPath } from 'node:url';
 // locally instead of downloading them, and must make the same bytes.
 import { twinsSync } from '../server/staticTwins.js';
 
-const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.webmanifest']);
+const COMPRESSIBLE = new Set(['.js', '.mjs', '.css', '.html', '.json', '.svg', '.wasm', '.webmanifest']);
 const MIN_BYTES = 1024;
 
 function* walk(dir) {

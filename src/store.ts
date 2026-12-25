@@ -32,7 +32,9 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow } from './offline/answerSender';
+import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, sendNow } from './offline/answerSender';
+import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
+import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -54,6 +56,8 @@ import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
 
+/** The server has not said whether this page is signed in: loadAuth got no answer, and let the app open. */
+let authUnknown = false;
 /** Answers the server refused: a feed load begun before that must not mark their cards done again. */
 const refusedIds = new Set<string>();
 /** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
@@ -69,12 +73,13 @@ const withRating = (s: FeedStats, by: 1 | -1, isNew: boolean): FeedStats => ({
 /** The server counts a rating once it has it: its next word on the day replaces this. */
 function countFeedRating(by: 1 | -1, { isNew, day }: { isNew: boolean; day?: string }) {
     const { feedHeader, updateFeedStats } = useStore.getState();
-    if (feedHeader && feedHeader.date === day) updateFeedStats(withRating(feedHeader.stats, by, isNew));
+    // A downloaded course's header has none.
+    if (feedHeader?.stats && feedHeader.date === day) updateFeedStats(withRating(feedHeader.stats, by, isNew));
 }
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
-const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
+const withWaiting = <S extends FeedStats | null>(stats: S, day: string | undefined): S => stats && waitingAnswers().reduce((s, { id }) => {
     const rated = ratedInFeed.get(id);
-    return rated && rated.day === day ? withRating(s, 1, rated.isNew) : s;
+    return rated && rated.day === day ? withRating(s, 1, rated.isNew) as NonNullable<S> : s;
 }, stats);
 /** The answers held as a page of the stream is asked for: one of them may arrive while the page is on its way. */
 const heldNow = () => answersKnown().then(allAnswers);
@@ -905,9 +910,13 @@ function mergeFeedPage(
  * nothing loaded below the screen.
  */
 let readFeedFront: () => string | null = () => null;
+let feedOpen = false;
+/** What of this is on screen as a downloaded course has it (`fromDevice`): read again once the computer is back (`readAgain`). */
+const fromHere = { settings: false, nodes: false, feed: false };
 /** The feed page registers how to read its reader's front (`readFeedFront`), and clears it on leaving. */
 export function setFeedReaderFront(read: (() => string | null) | null) {
     readFeedFront = read ?? (() => null);
+    feedOpen = read !== null;
 }
 /** The project list request on its way, if any. The Dashboard badge's fallback
  *  (a course opened before the list arrived) waits for it instead of asking
@@ -1291,6 +1300,8 @@ interface AppState {
     studyProject: (projectId: number) => void;
     /** Fetch the next batch (exclude = keys already on screen); append-only. */
     extendFeed: () => Promise<void>;
+    /** Below the reader's screen, the stream as the computer has it: what is there is a downloaded course's. */
+    continueFeed: () => Promise<void>;
     /**
      * Append cards the background generator has produced since the last fetch.
      * Ignores `feedExhausted` (that is the state it exists to clear) and stays
@@ -2053,9 +2064,19 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     loadAuth: async () => {
+        // The computer is silent, and the courses here are open: they do not wait
+        // for its answer. One that says "signed out" shuts them when it comes.
+        if (fromCopy && !get().authChecked) await listKnown();
+        if (!get().authChecked && serverDown() && coursesOpen()) {
+            set({ authChecked: true });
+            void get().loadAuth();
+            return;
+        }
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            authUnknown = false;
+            closeCourses(enabled && !authenticated);
             // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
@@ -2068,7 +2089,10 @@ export const useStore = create<AppState>((set, get) => ({
         } catch {
             // If even the status probe fails, don't hard-lock the user out of a
             // local session — assume open and let real requests surface errors.
+            authUnknown = true;
             set({ authChecked: true });
+            // Only that one was lost: nothing else asks again, for the computer never went.
+            void confirmUnreachable().then((gone) => { if (!gone && authUnknown) void get().recheckAuth(); });
         }
     },
 
@@ -2090,6 +2114,8 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
+            authUnknown = false;
+            closeCourses(enabled && !authenticated);
             // As in loadAuth: a client extension may take a signed-out page elsewhere.
             if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
             const before = get();
@@ -2112,6 +2138,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     login: async (password) => {
         await api.login(password); // throws on wrong password / lockout — caller shows it
+        closeCourses(false);
         set({ authenticated: true, authEnabled: true });
         // Pull the data that was blocked while locked.
         await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
@@ -2120,6 +2147,7 @@ export const useStore = create<AppState>((set, get) => ({
     setupFromRemote: async (password, setupCode) => {
         await api.setupPassword(password, setupCode); // throws on a wrong code / lockout — caller shows it
         // Setting the password also signs this device in (the route sets the cookie).
+        closeCourses(false);
         set({ authenticated: true, authEnabled: true, authSetupRequired: false, authExposed: false });
         await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
         get().loadVersion();
@@ -2127,7 +2155,10 @@ export const useStore = create<AppState>((set, get) => ({
 
     logout: async () => {
         try { await api.logout(); } catch { /* best effort */ }
-        set({ authenticated: false });
+        closeCourses(true);
+        void forgetCourses().catch((e) => { console.error('[courses] they could not be taken off this device:', e); });
+        // As lockApp: with no password set the page read as open. The lock screen asks which way in there is.
+        set({ authenticated: false, authEnabled: true });
     },
 
     // Called when a protected request returns 401 mid-session (session expired or
@@ -2397,7 +2428,8 @@ export const useStore = create<AppState>((set, get) => ({
 
     loadSettings: async () => {
         try {
-            const settings = await api.getSettings();
+            const settings = await api.getSettings({ here: true });
+            const here = fromHere.settings = fromDevice(settings);
             // THE FOUR OLD NAMES. `light` and `dark` are still themselves, so
             // most libraries need no migration at all; `warm` and `black` become
             // the mode they always were plus the tint that reproduces them. The
@@ -2485,7 +2517,9 @@ export const useStore = create<AppState>((set, get) => ({
             // below). The accent is on the page before the store names it: a
             // widget reads its colours when the store changes.
             applyAccentVars(accentColor, get().theme, get().pageTint);
-            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, codeRunner, forgiveSpelling, welcome });
+            // A downloaded course does not say: which model answers is the computer's to know.
+            if (!here) set({ aiProvider, aiModel, aiWebSearch });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
@@ -2697,7 +2731,12 @@ export const useStore = create<AppState>((set, get) => ({
                 if (projectsRequest) await projectsRequest.catch(() => undefined);
                 return;
             }
-            set({ projects, projectsLoaded: true, projectsLoadError: null, loading: false });
+            // This device knows only the courses it keeps. The others this page has been told of are still there.
+            const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
+            set(state => ({
+                projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))] : projects,
+                projectsLoaded: true, projectsLoadError: null, loading: false,
+            }));
             const currentId = get().currentProjectId;
             if (currentId) {
                 const current = projects.find(p => p.id === currentId);
@@ -2784,6 +2823,7 @@ export const useStore = create<AppState>((set, get) => ({
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
+            fromHere.feed = fromDevice(res);
             set({
                 feedCards: here.cards,
                 feedHeader: headerAfter(headerSeq, get().feedHeader, res.header),
@@ -2832,6 +2872,7 @@ export const useStore = create<AppState>((set, get) => ({
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
+            fromHere.feed ||= fromDevice(res);
             // Deduped by key; cards already on screen are never reordered or
             // replaced. Appended, except a topic's CHECKPOINT, which goes
             // straight after its topic's last card (`placeCheckpoints`, as in
@@ -2866,6 +2907,58 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
 
+    continueFeed: async () => {
+        // The cards down to the end of the reader's screen stay as they are.
+        // What comes below them is the computer's, and nothing is taken away
+        // before it is there. What this device said of itself goes, wherever it
+        // is, or makes room for what the computer says there.
+        const isAway = (c: FeedCard) => c.kind === 'notice' && !!c.away;
+        const kept = (cards: FeedCard[]) => {
+            const front = readFeedFront();
+            const at = front === null ? -1 : cards.findIndex(c => c.key === front);
+            return at < 0 ? cards : cards.slice(0, at);
+        };
+        set({ feedLoading: true });
+        const seq = feedSeq;
+        const headerSeq = feedHeaderSeq;
+        const retrySeq = lessonRetrySeq;
+        try {
+            const cards = kept(get().feedCards);
+            const before = heldNow();
+            const res = await api.getFeed(heldKeys(cards.filter(c => !isAway(c)), get().feedReplacedKeys), 15, get().feedScope, heldCourses(cards), feedPractice);
+            const here = answeredHere(res.items, await before);
+            if (seq !== feedSeq) return;
+            // Gone again, and this device has answered.
+            if (fromDevice(res)) { set({ feedLoading: false }); return; }
+            fromHere.feed = false;
+            set(state => {
+                // By now the reader may be further down.
+                const stay = kept(state.feedCards);
+                const seen = new Set(heldKeys(stay, state.feedReplacedKeys));
+                const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
+                const page = mergeFeedPage({ ...state, feedCards: stay }, here.cards.filter(c => !seen.has(c.key)), writes);
+                const said = new Map(here.cards.map(c => [c.key, c]));
+                return {
+                    ...page,
+                    feedCards: page.feedCards.flatMap(c => (isAway(c) ? said.get(c.key) ?? [] : [c])),
+                    feedDone: { ...state.feedDone, ...here.done },
+                    feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
+                    feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
+                    feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
+                    feedLessonWrite: pulledLessonWrite(res.lessonWrite, state.feedLessonWrite, retrySeq !== lessonRetrySeq),
+                    feedLessonWrites: writes,
+                    feedCourseNext: pulledLessonWrites(res.courseNext, state.feedCourseNext, retrySeq !== lessonRetrySeq),
+                    feedExhausted: res.exhausted,
+                    feedLoading: false,
+                    feedLoadError: null,
+                };
+            });
+        } catch {
+            // The cards are all still there, and the next return asks again.
+            if (seq === feedSeq) set({ feedLoading: false });
+        }
+    },
+
     pullFeedUpdates: async ({ force = false } = {}) => {
         // Background generation (server/feedGen.js) writes lessons into
         // feed_items while the learner is sitting on the page. Without this they
@@ -2895,6 +2988,7 @@ export const useStore = create<AppState>((set, get) => ({
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice, { updates: true });
             const here = answeredHere(res.items, await before);
             if (seq !== feedSeq) return;
+            fromHere.feed ||= fromDevice(res);
             const seen = new Set(exclude);
             const fresh = here.cards.filter(c => !seen.has(c.key));
             set(state => {
@@ -3198,6 +3292,7 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const nodes = await api.getNodes(id);
             if (superseded()) return;
+            fromHere.nodes = fromDevice(nodes);
             const tree = buildTree(nodes);
             // A big course opens where the learner is, a small one everywhere
             // (src/utils/defaultExpansion.ts); their own opens and closes win
@@ -3585,6 +3680,7 @@ export const useStore = create<AppState>((set, get) => ({
         if (!projectId) return;
         const nodes = await api.getNodes(projectId);
         if (get().currentProjectId !== projectId) return;
+        fromHere.nodes = fromDevice(nodes);
         const tree = buildTree(nodes);
         const before = new Set(get().nodes.map(n => n.id));
         set({ nodes, tree });
@@ -4127,13 +4223,18 @@ function sayOfAnswers(type: Toast['type'], message: string): void {
 }
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
-onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.")));
+onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They're saved on this device and sent when the app is open and your computer can save them.")));
+
+// Asked again when the computer is back: a library with a password read as open until a reload.
+onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getState().recheckAuth(); });
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from
 // the failed load (the app's first load, often) read "No courses yet" on the
 // Projects page until a reload.
 let reachLost = false;
+const askForCourses = () => useStore.getState().loadProjects({ silent: true });
+onWaitingSent(() => void askForCourses());
 onServerReachChange(() => {
     if (serverDown()) { reachLost = true; return; }
     if (!reachLost) return;
@@ -4141,6 +4242,26 @@ onServerReachChange(() => {
     // The answer that said it is back may be a course-list load's own: a new
     // load now would supersede it and drop its list. Ask again only if it fails.
     const inFlight = projectsRequest;
-    if (inFlight) void inFlight.catch(() => useStore.getState().loadProjects({ silent: true }));
-    else void useStore.getState().loadProjects({ silent: true });
+    if (inFlight) void inFlight.then(list => (fromDevice(list) ? askForCourses() : undefined), askForCourses);
+    // Answers that wait go first: the computer does not count them yet, and the
+    // list on the screen does. It is asked for once they are there, below.
+    else if (!useStore.getState().projectsLoaded || !answersToSend()) void askForCourses();
+    void readAgain().catch(() => { /* gone again: so it is asked at the next return */ });
 });
+
+/** What this page shows as a downloaded course has it is read again from the computer. */
+async function readAgain(): Promise<void> {
+    const { getState } = useStore;
+    if (fromHere.settings) void getState().loadSettings();
+    // The open topic's text is read again with the outline (`outlineReread`).
+    void (async () => {
+        if (fromHere.nodes) await getState().refreshNodes();
+        const open = getState().selectedNodeId;
+        if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
+    })().catch(() => { /* the same */ });
+    // A page of it that is out has its own say about where it came from.
+    if (getState().feedLoading) await new Promise<void>((ok) => { const stop = useStore.subscribe((s) => { if (!s.feedLoading) { stop(); ok(); } }); });
+    if (!fromHere.feed || serverDown()) return;
+    if (feedOpen) await getState().continueFeed();
+    else await getState().loadFeed(getState().feedScope);
+}

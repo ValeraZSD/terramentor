@@ -9,7 +9,8 @@ import { fmt } from './deckPalette';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
-import { LoadFailedPage, useReloadOnReturn } from '../LoadFailed';
+import { LoadFailedPage, useReloadWithAnswers } from '../LoadFailed';
+import { fromDevice } from '../../offline/fromDevice';
 
 /**
  * The page for a project whose content is CARDS.
@@ -70,7 +71,7 @@ export default function DeckDashboard() {
     }, [currentProjectId, reloadKey, addToast]);
     // Not while a load is out: Try again's own answer brings the line down,
     // and a second load then would cancel the one that just arrived.
-    useReloadOnReturn(!deck && loadError != null, () => setReloadKey(k => k + 1), loading);
+    useReloadWithAnswers(!deck && loadError != null, fromDevice(deck), () => setReloadKey(k => k + 1), loading);
 
     if (loading && !deck) {
         return (

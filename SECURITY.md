@@ -258,7 +258,11 @@ other limits.
   the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
-  and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
+  and a sketch is syntax-checked by the frame it runs in. The worker that opens a downloaded
+  course has a policy of its own: it runs SQLite, which is WebAssembly, so that policy is
+  `default-src 'none'; script-src 'wasm-unsafe-eval'`. It may start WebAssembly, runs no string
+  as code and can load or ask for nothing: the page hands it the course and passes on its
+  answers. Pinned by `tools/script-src-gates.mjs`,
   which runs the formula and CSV readers with code generation switched off. The rest ships in
   `Content-Security-Policy-Report-Only` so it can be read from the console while the app is
   exercised, and is only promoted to enforcing once nothing in a real session reports a
@@ -803,6 +807,15 @@ These are the edges of what the app can promise, and what to do at each one.
   accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
   that folder's permissions) is readable to them directly, so keep it in a folder only you can
   open.
+- **A course downloaded to a device can be read on that device.** Its text, cards, questions
+  and what you have answered in it are kept in that browser's storage, not encrypted, so that
+  they open while the computer cannot be reached. Your files, chats, keys and model
+  connections are not part of a download (`server/offlineCopy.js` lists what is). With a
+  password set, a device that signs out deletes its downloaded courses. One that is signed out
+  from the computer (**Sign out everywhere**, a new password, a sign-in that ran out) learns of
+  it when it next reaches the computer: from then on its courses stay shut until someone signs
+  in there, and until then they open without the password. So lock the phone, and remove a
+  downloaded course from a device you lend or sell.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
