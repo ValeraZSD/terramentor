@@ -40,6 +40,8 @@ export interface LiveState {
 /** One ended session, as listed under Labs (server/live/history.js). */
 export interface LivePastSession {
     id: number;
+    /** `talk`: a spoken talk about a topic, not the screen teacher. */
+    mode: 'window' | 'page' | 'talk';
     startedAt: string;
     endedAt: string;
     liveMs: number;
