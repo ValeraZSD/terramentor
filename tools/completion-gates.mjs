@@ -917,6 +917,8 @@ section('the film of any course');
             });
             check(`${name}: the long hops of the finished line say which way they go`, !wrong.length, wrong.slice(0, 4).join(' | '));
             if (plan.arrows.length) arrowed++;
+            // Fields that touch look like one, so there the dots are what a person counts.
+            if (!built.walk.deck && plan.steps.length > 1) eq(`${name}: the words under the globe call a topic by what can be counted`, /^Each dot/.test(globe.landLine(plan, built.walk, said)), plan.each && !plan.few);
         }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);

@@ -331,6 +331,8 @@ function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
             : t('This planet is your deck. Each coloured field is a card, and the line is the order you met them in.');
     }
     if (plan.steps.length < 2) return '';
+    // Fields of many topics side by side look like one; the dots are what can be counted.
+    if (plan.each && !plan.few) return t('Each dot on the globe is a topic, and the line is your route, from the circle to the tick.');
     return plan.each
         ? t('Each coloured field is a topic, and the line is your route, from the circle to the tick.')
         : t('Each coloured field is a topic, and the line follows your route, from the circle to the tick.');

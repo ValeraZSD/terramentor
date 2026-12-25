@@ -1469,6 +1469,7 @@
   "Each coloured field is a topic, and the line follows your route, from the circle to the tick.": "พื้นที่สีแต่ละช่องคือหนึ่งหัวข้อ และเส้นลากตามเส้นทางของคุณ จากวงกลมถึงเครื่องหมายถูก",
   "Each coloured field is a topic, and the line is your route, from the circle to the tick.": "พื้นที่สีแต่ละช่องคือหนึ่งหัวข้อ และเส้นคือเส้นทางของคุณ จากวงกลมถึงเครื่องหมายถูก",
   "Each day": "ในแต่ละวัน",
+  "Each dot on the globe is a topic, and the line is your route, from the circle to the tick.": "จุดแต่ละจุดบนลูกโลกคือหนึ่งหัวข้อ และเส้นคือเส้นทางของคุณ จากวงกลมถึงเครื่องหมายถูก",
   "Each needs a key made on that company's website.": "แต่ละบริการต้องใช้คีย์ที่สร้างจากเว็บไซต์ของบริษัทนั้น",
   "Each question is checked before you see it, and one that fails is replaced. You can leave and come back.": "ทุกคำถามจะถูกตรวจก่อนที่คุณจะเห็น ข้อที่ไม่ผ่านจะถูกแทนด้วยข้อใหม่ คุณออกไปแล้วกลับมาใหม่ได้",
   "Each question is written and then solved again independently; if the two answers disagree, the question is thrown out. There's no hard timeout — it's fine to keep waiting.": "ทุกคำถามจะถูกเขียนขึ้นแล้วนำมาแก้โจทย์ซ้ำอย่างอิสระ หากสองคำตอบไม่ตรงกันคำถามนั้นจะถูกคัดออก ระบบไม่ได้ตั้งเวลาหมดเขตตายตัว — สามารถรอต่อไปได้",
