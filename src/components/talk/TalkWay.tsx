@@ -6,7 +6,8 @@ import type { ControlSize } from '../ui/vocabulary';
 import { useStore } from '../../store';
 import { useUsd } from '../live/PastSessions';
 import { endTalk, pauseTalk, resumeTalk, useTalk } from './talk';
-import TalkOrb from './TalkOrb';
+import TalkOrb, { TalkEdge } from './TalkOrb';
+import { usePhoneNav } from '../../hooks/usePhoneNav';
 import { useTalkWords } from './useTalkWords';
 
 /** A talk goes on and the assistant that shows it is closed: the assistant's button shows it instead. */
@@ -30,8 +31,8 @@ export function useTalkWayName(): { label: string; title: string } {
 
 /**
  * The orb as a button of its own, on a screen that covers the bar with the
- * assistant's place: a phone's topic, the full-screen map, the phone's header
- * while the keyboard hides the bar. It leads back to the talk.
+ * assistant's place: the full-screen map, a phone's header while the keyboard
+ * hides the bar. It leads back to the talk.
  */
 export default function TalkWay({ size = 'sm', className }: { size?: ControlSize; className?: string }) {
     const openAssistant = useStore(s => s.openAssistant);
@@ -39,6 +40,12 @@ export default function TalkWay({ size = 'sm', className }: { size?: ControlSize
     const { label, title } = useTalkWayName();
     if (!away) return null;
     return <IconButton data-talk-way="" size={size} round label={label} title={title} aria-haspopup="dialog" onClick={() => openAssistant()} className={className} icon={<TalkOrb size={size === 'lg' ? 2.25 : 1.75} place="way" />} />;
+}
+
+/** The bar's moving edge for a page that lies over it (a phone's topic, which ends right above the bar). */
+export function TalkEdgeOverPage() {
+    const away = useTalkAway();
+    return usePhoneNav() && away ? <TalkEdge side="top" over /> : null;
 }
 
 /**

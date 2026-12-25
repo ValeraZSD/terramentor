@@ -131,7 +131,10 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
         const follow = () => {
             // Its full size: what is on screen is smaller while it opens.
             const box = ref.current && { width: ref.current.offsetWidth, height: ref.current.offsetHeight };
-            const to = place()?.getBoundingClientRect();
+            const way = place();
+            // Pressed, and its panel is open: the line has done its work.
+            if (way?.closest('button')?.getAttribute('aria-expanded') === 'true') { said.current.onDone(); return; }
+            const to = way?.getBoundingClientRect();
             // The button may be a moment behind the screen that brings it; a screen without one has nothing to point at.
             if (!box || !to) { if (++misses > 5) said.current.onDone(); return; }
             misses = 0;

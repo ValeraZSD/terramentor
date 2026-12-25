@@ -52,22 +52,26 @@ export default function TalkOrb({ size, place, over = false, beside = false }: {
 /**
  * The edge of the bar the orb stands in, alive: it carries the voice along the
  * bar, away from the orb or toward it, and lies flat in silence. Takes no press
- * and no room; its parent is the bar, whose colours it draws in.
+ * and no room; its parent is the bar, whose colours it draws in. `over`: drawn
+ * in a page that lies over the bar's edge instead, on that bar's border.
  */
-export function TalkEdge({ side }: { side: 'top' | 'bottom' }) {
+export function TalkEdge({ side, over = false }: { side: 'top' | 'bottom'; over?: boolean }) {
     const ref = useRef<HTMLCanvasElement>(null);
     useEffect(() => {
         const el = ref.current;
-        const bar = el?.parentElement;
-        if (!el || !bar) return;
+        if (!el) return;
         const colours = readColours(el);
         return onTalkFrame(f => {
             const canvas = openCanvas(el);
+            // Looked up each time: the bar leaves for the keyboard and comes back as a new one.
+            const bar = over ? document.querySelector<HTMLElement>('[data-phone-nav]') : el.parentElement;
+            // A task row stands between the page and the bar: the bar's own edge is in sight then.
+            if (!bar || (over && bar.getBoundingClientRect().top > el.getBoundingClientRect().bottom)) return;
             const orb = bar.querySelector('[data-talk-orb="way"]')?.getBoundingClientRect();
             if (!canvas || !orb?.width) return;
             const x = orb.left + orb.width / 2 - el.getBoundingClientRect().left;
-            drawEdge(canvas.c, canvas.w, canvas.h, f, colours(), { x, rise: side === 'top' ? 7 : 0, down: side === 'bottom' });
+            drawEdge(canvas.c, canvas.w, canvas.h, f, colours(bar), { x, rise: side === 'top' ? 7 : 0, down: side === 'bottom' });
         });
-    }, [side]);
-    return <canvas ref={ref} data-talk-edge="" data-side={side} aria-hidden="true" className={`pointer-events-none absolute inset-x-0 w-full ${side === 'top' ? 'bottom-full z-10 h-5' : 'top-full z-10 h-3'}`} />;
+    }, [side, over]);
+    return <canvas ref={ref} data-talk-edge="" data-side={side} aria-hidden="true" className={`pointer-events-none absolute inset-x-0 z-10 w-full ${over ? '-bottom-px h-5' : side === 'top' ? 'bottom-full h-5' : 'top-full h-3'}`} />;
 }

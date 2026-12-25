@@ -85,15 +85,19 @@ check('the page under the bar leaves the bottom safe area to the bar (main pads 
     /phoneNav && !examFocus \? '' : 'safe-pb-0'/.test(layout));
 check('on a phone the task bar is a row of the page between main and the places, not laid over either',
     /<\/main>[\s\S]*?<TaskDock \/>[\s\S]*?<PhoneNavBar \/>/.test(layout) && layout.split('<TaskDock />').length === 2
-    && /className=\{phone\s[\s\S]*?overTopic \? 'fixed inset-x-0 bottom-0[^']*' : 'relative'/.test(dock));
-// An open topic fills a phone's screen, so there the bar stands at its foot
-// and the topic ends above it: neither hides the other. The topic is stacked
-// over the bar at rest, so a dialog opened inside it covers the bar, and under
-// the bar's open list.
-check('...and over an open topic it is at the foot of the screen, with the topic ending above it',
-    /const overTopic = useTopicOverPage\(\);/.test(dock)
-    && /fixed inset-0 z-\[41\] safe-p-0[^>]*?bottom: 'var\(--phone-task-h, 0px\)'/.test(workspace)
-    && /expanded \? 'z-\[42\]'/.test(dock));
+    && /className=\{phone\s[\s\S]*?cx\('relative shrink-0 [^']*', expanded && 'z-\[42\]'\)/.test(dock));
+// A topic opened on a phone lies over the page and ends above the task row
+// and the places, so both stay in reach. It is stacked over them at rest, so a
+// dialog opened inside it covers them, and under the task row's open list.
+check('...and an open topic ends above the task row and the places, and keeps the bottom safe area only when neither stands there',
+    /fixed inset-0 z-\[41\] safe-p-0[\s\S]*?bottom: 'calc\(var\(--phone-nav-h, 0px\) \+ var\(--phone-task-h, 0px\)\)', paddingBottom: 'max\(0px, var\(--safe-bottom\) - var\(--phone-nav-h, 0px\) - var\(--phone-task-h, 0px\)\)'/.test(workspace));
+{
+    const panel = read('src/components/DetailPanel.tsx');
+    check('...its header on a phone has the back arrow first, and no second way out nor a second assistant button',
+        /ref=\{headerRow\}[^>]*>\s*\{phoneNav && \(\s*<IconButton data-close="back"[^\n]*label=\{t\("Go back"\)\}/.test(panel)
+        && /\{phoneNav \? null : isMobile && \(closeFitsAsX/.test(panel)
+        && /!editingTitle && !phoneNav && \(\s*<IconButton\s+size="sm"\s+data-assistant=""/.test(panel));
+}
 check('a bottom sheet menu stands on the bar and on the task row above it (Popover counts both)',
     /max\(var\(--safe-bottom\), (?:calc\()?var\(--phone-nav-h, 0px\) \+ var\(--phone-task-h, 0px\)\)?\)/.test(read('src/components/ui/Popover.tsx')));
 check('a course on a phone has one row of views (the wide bar hides)',
@@ -119,11 +123,13 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
             import { useTalk } from './src/components/talk/talk';
+            ${BASE ? 'const TalkEdgeOverPage = () => null;' : "import { TalkEdgeOverPage } from './src/components/talk/TalkWay';"}
             ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
             const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
-            window.__gate = { useStore, useTalk, mount, act, touchBottomKeep };`,
+            const mountEdge = (el) => { act(() => createRoot(el).render(createElement(TalkEdgeOverPage))); };
+            window.__gate = { useStore, useTalk, mount, mountEdge, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -298,6 +304,43 @@ section('A talk going on with the assistant closed');
     check('icons only: the orb alone, its state in the button\'s name', !!p.nav().querySelector('[data-talk-orb="way"]') && !p.nav().querySelector('[data-talk-word]') && /Listening/.test(p.assistant().getAttribute('aria-label')));
 }
 
+section('The wave over an open topic, which lies over the bar\'s own');
+{
+    const p = page();
+    // jsdom lays nothing out: the bar's top is at 780, the topic ends there or above a task row of 52.
+    let taskRow = 0, strokes = 0;
+    const box = (left, top, width, height) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top });
+    p.w.HTMLElement.prototype.getBoundingClientRect = function () {
+        if (!this.isConnected) return box(0, 0, 0, 0);
+        if (this.matches('[data-phone-nav]')) return box(0, 780, 390, 64);
+        if (this.matches('[data-talk-orb]')) return box(330, 783, 36, 36);
+        return this.matches('[data-over] canvas') ? box(0, 761 - taskRow, 390, 20) : box(0, 0, 0, 0);
+    };
+    Object.defineProperty(p.w.HTMLCanvasElement.prototype, 'clientWidth', { configurable: true, get() { return this.closest('[data-over]') ? 390 : 0; } });
+    Object.defineProperty(p.w.HTMLCanvasElement.prototype, 'clientHeight', { configurable: true, get() { return 20; } });
+    const pen = new Proxy({}, { get: (_t, k) => k === 'stroke' ? () => { strokes++; } : k === 'getTransform' ? () => ({ a: 1 }) : () => ({ addColorStop() { } }), set: () => true });
+    p.w.HTMLCanvasElement.prototype.getContext = () => pen;
+    const over = p.w.document.createElement('div');
+    over.setAttribute('data-over', '');
+    p.w.document.body.append(over);
+    p.w.__gate.mountEdge(over);
+    const drawn = async () => {
+        await p.act(async () => { p.useTalk.setState({ speaking: !p.useTalk.getState().speaking }); await new Promise(r => setTimeout(r, 120)); });
+        strokes = 0;
+        await p.act(async () => { await new Promise(r => setTimeout(r, 120)); p.useTalk.setState({ speaking: !p.useTalk.getState().speaking }); await new Promise(r => setTimeout(r, 120)); });
+        return strokes;
+    };
+    check('no talk: no canvas over the topic', !over.querySelector('canvas'));
+    await p.act(async () => { p.useTalk.setState({ phase: 'live' }); await settle(); });
+    check('a talk with the assistant closed: it is drawn there', !!over.querySelector('canvas') && await drawn() > 0, strokes);
+    await p.act(async () => { p.w.document.getElementById('field').focus(); await settle(); });
+    check('...not while the keyboard has the bar\'s place', p.nav() === null && await drawn() === 0, strokes);
+    await p.act(async () => { p.w.document.getElementById('plain').focus(); await settle(); await new Promise(r => setTimeout(r, 5)); await settle(); });
+    check('...and again on the bar that comes back after it', p.nav() !== null && await drawn() > 0, strokes);
+    taskRow = 52;
+    check('with a task row between them the bar\'s own wave is in sight, and no second one is drawn', await drawn() === 0, strokes);
+}
+
 section('Names or icons alone (Settings → General)');
 {
     const p = page();
@@ -379,9 +422,8 @@ section('Out of the way of typing');
     check('focus on a button brings it back', p.nav() !== null);
     const before = { view: p.useStore.getState().view, selectedNodeId: p.useStore.getState().selectedNodeId };
     await p.act(async () => { p.useStore.setState({ view: 'workspace', selectedNodeId: 9 }); await settle(); });
-    check('under an open topic it asks for no room (a menu there stands on the screen\'s edge)', p.navH() === '0px', p.navH());
+    check('under an open topic it stays, and keeps its room', p.nav() !== null && p.navH() === '64px', p.navH());
     await p.act(async () => { p.useStore.setState(before); await settle(); });
-    check('...and asks for it again once the topic closes', p.navH() === '64px', p.navH());
     await p.act(async () => { p.useStore.setState({ mapFullscreen: true }); await settle(); });
     check('under the full-screen map it takes no Tab press', p.nav()?.hasAttribute('inert') === true);
     await p.act(async () => { p.useStore.setState({ mapFullscreen: false }); await settle(); });

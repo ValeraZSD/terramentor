@@ -111,16 +111,16 @@ export function onTalkFrame(draw: Drawer): () => void {
 // ---- the drawing ------------------------------------------------------------
 
 /** Colours as `r g b`, read from the page now and then: a theme, or a course's own accent, can change under a talk. */
-export function readColours(el: HTMLElement): () => { accent: string; mark: string; idle: string; rim: string; bar: string; line: string } {
+export function readColours(el: HTMLElement): (inBar?: HTMLElement | null) => { accent: string; mark: string; idle: string; rim: string; bar: string; line: string } {
     let at = -1e9;
     let got = { accent: '0 0 0', mark: '0 0 0', idle: '0 0 0', rim: '0 0 0', bar: 'transparent', line: 'transparent' };
-    return () => {
+    return (inBar = el.parentElement) => {
         const now = performance.now();
         if (now - at > 400) {
             at = now;
             const css = getComputedStyle(el);
             const of = (name: string) => css.getPropertyValue(name).trim() || '0 0 0';
-            const bar = el.parentElement ? getComputedStyle(el.parentElement) : null;
+            const bar = inBar ? getComputedStyle(inBar) : null;
             got = {
                 accent: of('--accent-rgb'), mark: of('--color-bg-on-accent'), idle: of('--color-bg-fill'), rim: of('--color-text-secondary'),
                 bar: bar?.backgroundColor ?? 'transparent', line: (el.dataset.side === 'bottom' ? bar?.borderBottomColor : bar?.borderTopColor) ?? 'transparent',
