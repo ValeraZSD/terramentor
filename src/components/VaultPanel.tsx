@@ -17,7 +17,7 @@ import { noRoomNotice, serverText } from '../utils/serverText';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import OwnLine from './ui/OwnLine';
 import { KEEP_ORIGINAL_BYTES, MAX_FILE_BYTES, uploadBatches } from '../utils/uploadLimits';
-import { scrollIntoViewWithin, scrollPageTo } from '../utils/scrollWithin';
+import { scrollerFor, scrollIntoViewWithin, scrollPageTo } from '../utils/scrollWithin';
 
 // Anything binary that the server can't read as text is rejected on upload and
 // surfaced as a "failed" doc, so we intentionally don't restrict selection here
@@ -161,18 +161,22 @@ export default function VaultPanel({
         if (!justAdded.length) return;
         const added = [...listRef.current?.querySelectorAll<HTMLElement>('[data-just-added]') ?? []];
         const row = added[0];
-        const box = row?.getBoundingClientRect();
-        const end = added[added.length - 1]?.getBoundingClientRect().bottom ?? 0;
-        const away = !!box && (box.top < 0 || box.bottom > window.innerHeight);
-        if (row && away && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
+        const last = added[added.length - 1];
+        // The page is what scrolls, not the window: a phone's bars stand under it.
+        const page = row && scrollerFor(row, document.body)?.getBoundingClientRect();
+        const top = Math.max(0, page?.top ?? 0);
+        const bottom = Math.min(window.innerHeight, page?.bottom ?? window.innerHeight);
+        const shown = (el: HTMLElement) => {
+            const box = el.getBoundingClientRect();
+            return box.top >= top && box.bottom <= bottom;
+        };
+        if (row && !shown(row) && !scrollIntoViewWithin(row, { boundary: document.body, block: 'center' })) {
             scrollPageTo(row, { block: 'center' });
         }
         // Rows the page cannot show together leave the reader wondering about
-        // the ones further down: then the count is said, else only heard. A row
-        // brought into view stands in the middle, with half a page under it.
-        const seen = !!box && (away ? end - box.top < window.innerHeight / 2 : end <= window.innerHeight);
+        // the ones further down: then the count is said, else only heard.
         if (unsaid.current) {
-            if (seen) announce(unsaid.current);
+            if (row && shown(row) && shown(last)) announce(unsaid.current);
             else addToast('success', unsaid.current);
             unsaid.current = '';
         }
@@ -452,16 +456,18 @@ export default function VaultPanel({
                                 <li
                                     key={doc.id}
                                     data-just-added={justAdded.includes(doc.id) || undefined}
-                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
+                                    className={`flex items-center gap-3 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-700/40 ${doc.embedding_status === 'error' && doc.status !== 'failed' ? 'flex-wrap' : ''} ${marked && justAdded.includes(doc.id) ? 'ring-2 ring-accent/70' : ''}`}
                                 >
                                     {doc.status === 'failed'
                                         ? <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
                                         : <FileKindIcon type={displayKind(doc.file_type, doc.original_filename)} />}
-                                    <div className="min-w-0 flex-1">
+                                    {/* On a phone the buttons of a refused file go under its
+                                        name, so what is wrong with it is read whole. */}
+                                    <div className={`min-w-0 flex-1 ${doc.embedding_status === 'error' ? 'basis-40' : ''}`}>
                                         <div className="truncate text-sm text-slate-700 dark:text-slate-200"><OwnLine>{doc.title}</OwnLine></div>
-                                        {/* A failed file's reason wraps: it is the one line the reader
+                                        {/* What is wrong with a file wraps: it is the one line the reader
                                             must read whole, and a translated one runs longer. */}
-                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' ? 'break-words' : 'truncate'}`}>
+                                        <div className={`text-xs text-slate-500 dark:text-slate-400 ${doc.status === 'failed' || doc.embedding_status === 'error' ? 'break-words' : 'truncate'}`}>
                                             {doc.status === 'failed'
                                                 ? <span className="text-red-500">{tr("Failed: {{error}}", { error: serverText(doc) })}</span>
                                                 : <>
@@ -477,7 +483,7 @@ export default function VaultPanel({
                                                         like every other, and one that waits for a model
                                                         is indexed by itself when the model is back. */}
                                                     {doc.embedding_status === 'error'
-                                                        ? <span className="text-warning" title={refusedHelp}> {tr("· not indexed")}</span>
+                                                        ? <span className="text-warning" title={refusedHelp}> <span className="inline-block">{tr("· not indexed")}</span></span>
                                                         : ''}
                                                     {doc.recovery_status === 'running'
                                                         ? <span className="text-amber-500" title={tr("Re-reading dropped formulas from the rendered pages")}> · <Loader2 className="inline w-3 h-3 animate-spin -mt-0.5" /> {tr("recovering math")}</span>
@@ -499,37 +505,39 @@ export default function VaultPanel({
                                                 </>}
                                         </div>
                                     </div>
-                                    {/* Once, on the first: a (?) on every row is one to skip. */}
-                                    {doc.id === firstRefused && <HelpMark topic={doc.title}>{refusedHelp}</HelpMark>}
-                                    {doc.status !== 'failed' && (
-                                        <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
-                                    )}
-                                    {doc.file_hash && doc.status !== 'failed' && (
-                                        <IconLink
-                                            size="sm"
-                                            href={api.documentOriginalUrl(doc.id)}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                            label={tr("Open original")}
-                                            icon={<ExternalLink className="w-4 h-4" />}
-                                        />
-                                    )}
-                                    {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
-                                        && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
-                                        <IconButton
-                                            size="sm"
-                                            onClick={() => handleRecover(doc)}
-                                            icon={<Sigma className="w-4 h-4" />}
-                                            label={doc.recovery_status === 'recovered'
-                                                ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
-                                                : doc.recovery_status === 'skipped'
-                                                    ? tr("Text layer looks clean — run math recovery anyway")
-                                                : doc.recovery_status === 'failed'
-                                                    ? tr("Retry math recovery")
-                                                    : tr("Recover formulas dropped by the PDF text layer")}
-                                        />
-                                    )}
-                                    <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    <div className="flex items-center gap-3 shrink-0 ms-auto">
+                                        {/* Once, on the first: a (?) on every row is one to skip. */}
+                                        {doc.id === firstRefused && <HelpMark topic={doc.title}>{refusedHelp}</HelpMark>}
+                                        {doc.status !== 'failed' && (
+                                            <IconButton size="sm" onClick={() => openText(doc)} label={tr("View extracted text")} icon={<Eye className="w-4 h-4" />} />
+                                        )}
+                                        {doc.file_hash && doc.status !== 'failed' && (
+                                            <IconLink
+                                                size="sm"
+                                                href={api.documentOriginalUrl(doc.id)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                                label={tr("Open original")}
+                                                icon={<ExternalLink className="w-4 h-4" />}
+                                            />
+                                        )}
+                                        {doc.file_type === 'pdf' && doc.file_hash && doc.status !== 'failed'
+                                            && doc.recovery_status !== 'running' && doc.recovery_status !== 'pending' && (
+                                            <IconButton
+                                                size="sm"
+                                                onClick={() => handleRecover(doc)}
+                                                icon={<Sigma className="w-4 h-4" />}
+                                                label={doc.recovery_status === 'recovered'
+                                                    ? tr("Re-run math recovery (e.g. to upgrade OCR to a vision model)")
+                                                    : doc.recovery_status === 'skipped'
+                                                        ? tr("Text layer looks clean — run math recovery anyway")
+                                                    : doc.recovery_status === 'failed'
+                                                        ? tr("Retry math recovery")
+                                                        : tr("Recover formulas dropped by the PDF text layer")}
+                                            />
+                                        )}
+                                        <IconButton size="sm" onClick={() => handleDeleteDoc(doc)} label={tr("Remove")} icon={<Trash2 className="w-4 h-4" />} />
+                                    </div>
                                 </li>
                             ))}
                         </ul>

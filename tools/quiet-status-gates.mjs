@@ -187,6 +187,7 @@ world({ api: { getDocuments: async () => [
     file(9, { file_type: 'pdf', recovery_status: 'recovered', recovery_meta: JSON.stringify({ method: 'vision', recovered: 3, cancelled: true }) }),
     file(10, { file_type: 'pdf', recovery_status: 'failed', recovery_meta: JSON.stringify({ reason: 'no-gain' }) }),
     file(11, { status: 'failed', error: 'No text in it' }),
+    file(12, { embedding_status: 'error' }),
 ] } });
 await mounted('VaultPanel rows', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
     const row = (id) => [...el.querySelectorAll('li')].find((li) => li.textContent.includes(`File ${id}.md`))?.textContent ?? '';
@@ -319,7 +320,25 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
             check('a new row below the page: the count is said, once', toasts.length === 1 && good().length === 1 && /Added 2 files/.test(good()[0].message), said());
             toasts = [];
             await choose(el, [new window.File(['x'], 'Near.md')]);
-            check('…and not when every new row is in view', toasts.length === 0, said());
+            check('…and not when every new row is in view: then it is only heard', toasts.length === 0 && /Added 1 file/.test(await heard()), `${said()} / ${await heard()}`);
+        } finally { window.Element.prototype.getBoundingClientRect = real; }
+    });
+    const barred = vaultServer();
+    world({ api: barred.api });
+    await mounted('VaultPanel, a page that ends above a bottom bar', h('div', { 'data-page': '', style: { overflowY: 'auto' } }, h(bundled.VaultPanel, { projectId: 1 })), async (el) => {
+        const page = el.querySelector('[data-page]');
+        Object.defineProperty(page, 'clientHeight', { value: 400 });
+        Object.defineProperty(page, 'scrollHeight', { value: 2000 });
+        page.scrollTo = () => {};
+        const real = window.Element.prototype.getBoundingClientRect;
+        // The row is inside the window and under the bar.
+        window.Element.prototype.getBoundingClientRect = function () {
+            const [top, bottom] = this === page ? [0, 400] : this.tagName === 'LI' ? [500, 560] : [0, 60];
+            return { top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top };
+        };
+        try {
+            await choose(el, pick(1));
+            check('a new row under the bar is not taken for a row in view', good().length === 1, said());
         } finally { window.Element.prototype.getBoundingClientRect = real; }
     });
     let reads = 0;
