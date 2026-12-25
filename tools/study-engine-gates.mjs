@@ -467,7 +467,8 @@ section('5. the same answers, then every read again');
         check(label, diff.length === 0, `\n            ${a.status} ${a.text.slice(0, 200)}\n            ${diff.slice(0, 8).join('\n            ')}`);
         return a;
     };
-    const as = (ago) => { const id = randomUUID(); return { id, headers: late(ago, id) }; };
+    let given = 0; // a second after the one before: two in one moment have no order the day's list could keep
+    const as = (ago) => { const id = randomUUID(); return { id, headers: late(ago - 1000 * given++, id) }; };
     const rating = (card, n, { id, headers }) => ['PUT', `/api/ai/flashcards/${card}`, { rating: n, attemptId: id }, headers];
     const one = as(9 * MIN), two = as(8 * MIN), three = as(7 * MIN), undo = as(6 * MIN);
     const first = await both('a new card rated', ...rating(c.cards[0], 3, one));
