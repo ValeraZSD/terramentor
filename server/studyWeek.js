@@ -4,7 +4,8 @@
 // it always exported.
 
 /**
- * Parse a date string (YYYY-MM-DD) into a Date at midnight UTC.
+ * Parse a date string (YYYY-MM-DD) into a Date at midnight UTC, or null when there is none.
+ * @param {string | null | undefined} dateStr
  */
 export function parseDate(dateStr) {
     if (!dateStr) return null;
@@ -12,6 +13,7 @@ export function parseDate(dateStr) {
     return new Date(Date.UTC(y, m - 1, d));
 }
 
+/** @param {Date} date */
 export function formatDate(date) {
     const y = date.getUTCFullYear();
     const m = String(date.getUTCMonth() + 1).padStart(2, '0');
@@ -19,13 +21,17 @@ export function formatDate(date) {
     return `${y}-${m}-${d}`;
 }
 
+/** @param {string} dateStr @param {number} days */
 export function addDays(dateStr, days) {
-    const d = parseDate(dateStr);
+    const d = /** @type {Date} */ (parseDate(dateStr));
     d.setUTCDate(d.getUTCDate() + days);
     return formatDate(d);
 }
 
-/** The same day `months` later, or the last day of a month too short for it. */
+/**
+ * The same day `months` later, or the last day of a month too short for it.
+ * @param {string} dateStr @param {number} months
+ */
 export function addMonths(dateStr, months) {
     const [y, m, d] = dateStr.split('-').map(Number);
     const last = new Date(Date.UTC(y, m + months, 0)).getUTCDate();
@@ -34,17 +40,19 @@ export function addMonths(dateStr, months) {
 
 /**
  * Get the ISO day-of-week (1=Mon, 7=Sun) for a date string.
+ * @param {string} dateStr
  */
 export function getISODay(dateStr) {
-    const d = parseDate(dateStr);
+    const d = /** @type {Date} */ (parseDate(dateStr));
     const jsDay = d.getUTCDay(); // 0=Sun
     return jsDay === 0 ? 7 : jsDay;
 }
 
+/** @param {string} startDate @param {string} endDate */
 export function daysBetween(startDate, endDate) {
-    const s = parseDate(startDate);
-    const e = parseDate(endDate);
-    return Math.round((e - s) / (1000 * 60 * 60 * 24));
+    const s = /** @type {Date} */ (parseDate(startDate));
+    const e = /** @type {Date} */ (parseDate(endDate));
+    return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 /** Mon–Fri, the study week a project has until somebody says otherwise. */
@@ -57,6 +65,7 @@ export const DEFAULT_STUDY_DAYS = [1, 2, 3, 4, 5];
  *
  * Anything unreadable, empty, or not a list of weekdays falls back to the
  * default: refusing to schedule is worse than scheduling Monday to Friday.
+ * @param {string | null | undefined} raw
  */
 export function readStudyDays(raw) {
     let parsed;
@@ -77,10 +86,12 @@ export const MAX_SCHEDULE_DAYS = 366 * 20;
  * A real calendar date written `YYYY-MM-DD` (2026-02-30 is not one), in the
  * years 1900–2199 — so even a date judged alone, with no start beside it,
  * bounds the loops that walk up to it from today.
+ * @param {unknown} value
+ * @returns {value is string}
  */
 export function isScheduleDate(value) {
     if (typeof value !== 'string' || !/^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(value)) return false;
-    const d = parseDate(value);
+    const d = /** @type {Date} */ (parseDate(value));
     return !Number.isNaN(d.getTime()) && formatDate(d) === value;
 }
 
@@ -91,6 +102,7 @@ export function isScheduleDate(value) {
  * days inside them are not counted.
  * @param {string} startDate @param {string} endDate @param {number[]} studyDays
  * @param {{ first: string, last: string }[]} [daysOff]
+ * @returns {number}
  */
 export function countStudyDays(startDate, endDate, studyDays, daysOff = []) {
     if (!isScheduleDate(startDate) || !isScheduleDate(endDate) || startDate > endDate) return 0;
@@ -101,7 +113,7 @@ export function countStudyDays(startDate, endDate, studyDays, daysOff = []) {
     const span = daysBetween(startDate, endDate) + 1;
     const weeks = Math.floor(span / 7);
     let count = weeks * new Set(studyDays).size;
-    const cursor = parseDate(startDate);
+    const cursor = /** @type {Date} */ (parseDate(startDate));
     cursor.setUTCDate(cursor.getUTCDate() + weeks * 7);
     for (let i = 0; i < span % 7; i++) {
         if (studyDays.includes(getISODay(formatDate(cursor)))) count++;

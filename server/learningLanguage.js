@@ -23,6 +23,7 @@ const CODES = LANGUAGES.map(l => l.code);
 
 // Other names people type, as [name, the language that name is written in].
 // `Intl.DisplayNames` supplies the catalog names.
+/** @type {Record<string, [string, string][]>} */
 const SYNONYMS = {
     nl: [['flemish', 'en'], ['vlaams', 'nl'], ['hollands', 'nl'], ['holländisch', 'de'], ['hollandais', 'fr'], ['holandés', 'es'],
         ['holenderski', 'pl'], ['голландский', 'ru'], ['голландська', 'uk']],
@@ -41,10 +42,15 @@ const DECLINES = new Set(['ru', 'uk', 'pl', 'cs', 'bg', 'sr', 'ro', 'hu', 'fi', 
 const AGREES = new Set(['nl', 'de', 'fr', 'es', 'it', 'pt', 'sv', 'da', 'nb']);
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
+/** @typedef {{ code: string, max: number }} Stem */
+/** @type {Map<string, string | null>} */
 const EXACT = new Map();   // name -> code, null when two languages share it
+/** @type {Map<string, Stem | null>} */
 const STEMS = new Map();   // stem -> { code, max } (letters allowed after it)
+/** @type {[string, string][]} */
 const CJK_NAMES = [];      // [name, code], longest first: matched inside a run of text
 
+/** @param {unknown} raw @param {string} code @param {string} locale */
 function addName(raw, code, locale) {
     const lower = String(raw || '').toLowerCase().normalize('NFC');
     if (!lower) return;
@@ -61,6 +67,10 @@ function addName(raw, code, locale) {
     if (DECLINES.has(locale) && word.length >= 7) put(STEMS, word.slice(0, -2), { code, max: 4 });
     else if (AGREES.has(locale)) put(STEMS, word, { code, max: 2 });
 }
+/**
+ * @template {string | Stem} V
+ * @param {Map<string, V | null>} map @param {string} key @param {V} value
+ */
 function put(map, key, value) {
     const code = typeof value === 'string' ? value : value.code;
     if (!map.has(key)) { map.set(key, value); return; }
@@ -88,6 +98,7 @@ function buildNames() {
     CJK_NAMES.sort((a, b) => b[1].length - a[1].length || b[0].length - a[0].length);
 }
 
+/** @param {string} s */
 const set = (s) => new Set(s.split(/\s+/).filter(Boolean));
 
 /** Verbs of learning a language. "Speak" is not one: "I speak Russian" is who
@@ -163,6 +174,7 @@ const DICTIONARY = set('dictionary woordenboek wörterbuch dictionnaire dicciona
  * also an ordinary technical word (CAE, CPE, FCE, TCF, TEF): those name a
  * language only beside one, which LEVEL below handles.
  */
+/** @type {Record<string, string>} */
 const EXAM_LANGUAGE = {
     ielts: 'en', toefl: 'en', toeic: 'en',
     jlpt: 'ja', hsk: 'zh', topik: 'ko',
@@ -196,7 +208,10 @@ const FOLLOW = set(`
     щоб і та швидко добре
 `);
 
-/** Words with a flag: does a clause break (punctuation) come before this one? */
+/**
+ * Words with a flag: does a clause break (punctuation) come before this one?
+ * @param {unknown} text
+ */
 function tokenize(text) {
     const s = String(text || '').toLowerCase().normalize('NFC');
     const out = [];
@@ -209,9 +224,13 @@ function tokenize(text) {
     return out;
 }
 
-/** The catalog language a word names, or null. */
+/**
+ * The catalog language a word names, or null.
+ * @param {string} word
+ */
 function languageOf(word) {
-    if (EXACT.has(word)) return EXACT.get(word);
+    const exact = EXACT.get(word);
+    if (exact !== undefined) return exact;
     for (let cut = 1; cut <= 4 && word.length - cut >= 4; cut++) {
         const stem = STEMS.get(word.slice(0, word.length - cut));
         if (stem && cut <= stem.max) return stem.code;
@@ -219,15 +238,22 @@ function languageOf(word) {
     return null;
 }
 
+/** @param {string} w */
 const isNumber = (w) => /^\p{N}+$/u.test(w);
 
-/** The rule over ONE field: the languages it names as being learned, and every language it names. */
+/**
+ * The rule over ONE field: the languages it names as being learned, and every language it names.
+ * @param {unknown} text
+ */
 function readField(text) {
     const toks = tokenize(text);
     const codes = toks.map(x => languageOf(x.t));
     const strong = new Set();
+    /** @type {string[]} */
     const named = [];
-    const at = (k) => (k >= 0 && k < toks.length ? toks[k].t : null);
+    /** The word at `k`, or '' past either end. @param {number} k */
+    const at = (k) => (k >= 0 && k < toks.length ? toks[k].t : '');
+    /** @param {number} k */
     const joined = (k) => k > 0 && k < toks.length && !toks[k].brk; // no break between k-1 and k
 
     for (const { t } of toks) {
@@ -278,7 +304,7 @@ function readField(text) {
             let n = i + 1;
             while (joined(n) && CONJ.has(at(n)) && codes[n + 1] && joined(n + 1)) n += 2;
             const next = at(n);
-            if (next === null || toks[n].brk || FOLLOW.has(next) || CUE_NOUNS.has(next) || LEVEL.test(next)
+            if (next === '' || toks[n].brk || FOLLOW.has(next) || CUE_NOUNS.has(next) || LEVEL.test(next)
                 || VERBS.has(next) || FOR_WORDS.has(next) || isNumber(next)) strong.add(code);
         }
 
@@ -339,6 +365,7 @@ export function languageNamedBy(word) {
 export function findLearningLanguage({ name = '', description = '' } = {}) {
     buildNames();
     const strong = new Set();
+    /** @type {string[]} */
     const all = [];
     for (const field of [name, description]) {
         const r = readField(field);
