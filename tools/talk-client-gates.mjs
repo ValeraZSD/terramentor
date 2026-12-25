@@ -156,6 +156,21 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     await finish();
 }
 {
+    // What was found has arrived and the answer is being made: the tutor has not gone back to listening.
+    const t = await begin();
+    const mode = () => talk.talkMode(now());
+    const pass = () => { const seen = new Set(); for (let i = 0; i < 12; i++) { mock.timers.tick(100); seen.add(mode()); } return [...seen].join(); };
+    await t.push({ type: 'heard', text: 'What splits water?' });
+    mock.timers.tick(2000);
+    const before = mode();
+    await t.push({ type: 'searching', query: 'water' });
+    const during = pass();
+    await t.push({ type: 'searched' });
+    const after = pass();
+    ok('between a search and the answer the tutor thinks, without a moment of listening', [before, during, after].join() === 'thinking,looking,thinking', [before, during, after]);
+    await finish();
+}
+{
     const t = await begin();
     void talk.pauseTalk(); await settle();
     waiting('pause')[0].res(state({ state: 'paused', epoch: 1 })); await settle();

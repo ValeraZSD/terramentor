@@ -490,7 +490,7 @@ function beat(r: Run): void {
     if (s.phase !== 'live' || s.speaking) return;
     const since = Date.now() - r.lastWords;
     const waiting = !s.half && r.lastWords > 0 && (s.heard !== '' || s.looking !== null || s.turns[s.turns.length - 1]?.role === 'user')
-        && Date.now() - r.lastLoud > TURN_OVER_MS && since > 300 && since < THINKING_MS;
+        && Date.now() - r.lastLoud > TURN_OVER_MS && (s.thinking || since > 300) && since < THINKING_MS;
     if (waiting !== s.thinking) set({ thinking: waiting });
 }
 
