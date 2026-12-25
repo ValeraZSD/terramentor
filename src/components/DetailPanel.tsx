@@ -346,6 +346,7 @@ export default function DetailPanel() {
                 {talkHere ? <TalkWay /> : !editingTitle && (
                     <IconButton
                         size="sm"
+                        data-assistant=""
                         onClick={() => openAssistant()}
                         label={t("Ask the assistant")}
                         icon={<MessageSquare className={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}

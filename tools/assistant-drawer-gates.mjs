@@ -25,6 +25,7 @@
 //  10. what a talk could not save is said once it is over, in the panel or, with the panel
 //      closed, under the page's header, with a press that copies those words.
 import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { resolve, dirname } from 'node:path';
@@ -1812,6 +1813,8 @@ section('a line about the talk points at its button');
     check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
     await open(true); await open(false);
     check('...and not again once the assistant was open', !hint(), shown());
+    // A phone's topic page covers the bar, so the button in its own header is the one in sight.
+    check('the topic page marks its own assistant button for it', /<IconButton[^<]*data-assistant=""[^<]*openAssistant\(\)/.test(readFileSync(new URL('../src/components/DetailPanel.tsx', import.meta.url), 'utf8')));
     await p.act(async () => { root.unmount(); }); p.close();
 }
 
