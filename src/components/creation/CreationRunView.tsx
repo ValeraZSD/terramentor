@@ -501,9 +501,9 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
                                     </>
                                 ) : foot === 'finished' ? (
-                                    <Button variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                    <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                                 ) : foot === 'finished-study' ? (
-                                    // Start Studying keeps the place it had while the run went on.
+                                    // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
                                     <>
                                         <Button key="course" {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                                         {study}

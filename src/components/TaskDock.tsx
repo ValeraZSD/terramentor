@@ -700,7 +700,7 @@ export default function TaskDock() {
                 // The full-screen map covers the phone's row, and what it
                 // covers must not take a Tab press. The card, and an open
                 // list, stand over the map.
-                inert={mapFullscreen && phone && !expanded}
+                inert={(mapFullscreen && phone && !expanded) || (rising && !phone)}
                 onFocusCapture={() => { focusInRef.current = true; }}
                 onBlurCapture={() => { focusInRef.current = false; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}

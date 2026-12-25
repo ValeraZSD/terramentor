@@ -389,11 +389,11 @@ globalThis.__pushTasks(queue.slice(1, 2));
 check('with one task left the bar is that task\'s own row', [chips().length, !!summary()], [1, false]);
 
 {
-    const seen = () => $$('[data-task-bar]')[0].style.opacity;
+    const seen = () => [$$('[data-task-bar]')[0].style.opacity, $$('[data-task-bar]')[0].hasAttribute('inert')].join();
     act(() => globalThis.__runs.setState({ rising: true }));
     const under = seen();
     act(() => globalThis.__runs.setState({ rising: false }));
-    check('the card is not seen under the form while the screen of a new course grows over it', [under, seen()], ['0', '1']);
+    check('the card is neither seen nor pressed while the screen of a new course grows over the form', [under, seen()], ['0,true', '1,false']);
 }
 
 console.log('\n--- a row says each thing once --------------------------------------');
