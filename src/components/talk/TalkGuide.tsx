@@ -139,7 +139,7 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
             if (way?.closest('button')?.getAttribute('aria-expanded') === 'true') { said.current.onDone(); return; }
             const to = way?.getBoundingClientRect();
             // The button may be a moment behind the screen that brings it; a screen without one has nothing to point at.
-            if (!box || !to) { if (++misses > 5) said.current.onDone(); return; }
+            if (!box || !to) { clearTimeout(sight); sight = undefined; if (++misses > 5) said.current.onDone(); return; }
             misses = 0;
             const screen = popoverBounds();
             const x = to.left + to.width / 2;
@@ -157,7 +157,7 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
         <div ref={ref} data-talk-hint=""
             className={`fixed z-[65] w-max max-w-[min(18rem,calc(100vw-1rem))] rounded-xl bg-accent px-3.5 py-2.5 text-start text-help font-medium text-on-accent shadow-lg animate-talk-hint`}
             style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? undefined : 'hidden', transformOrigin: at ? `${at.tip}px ${at.under ? '0%' : '100%'}` : undefined }}>
-            <button type="button" onClick={() => { const to = place(); onDone(); (to?.closest('button') ?? to)?.click(); }} className={`text-start after:absolute after:inset-0 ${FOCUS_RING}`}>{text}</button>
+            <button type="button" onClick={() => { const to = place(); onShown(); onDone(); (to?.closest('button') ?? to)?.click(); }} className={`text-start after:absolute after:inset-0 ${FOCUS_RING}`}>{text}</button>
             {at && <span aria-hidden="true" className="absolute h-3 w-3 rotate-45 bg-accent" style={{ left: at.tip - 6, [at.under ? 'top' : 'bottom']: -5 }} />}
         </div>
     );

@@ -1024,9 +1024,13 @@ try {
         ok('another page can end the running talk without knowing which it is', r.status === 200 && engine.closed === 1 && gone.json?.running === false, gone.text);
         r = await call('POST', `/api/talk/${firstId}/end`, {});
         ok('a page that comes back after other talks have run still learns how its own ended', r.status === 200 && r.text === told, r.text);
-        for (let i = 0; i < 9; i++) { r = await call('POST', '/api/talk', { nodeId: node }); await call('POST', `/api/talk/${r.json.id}/end`, {}); }
-        r = await call('POST', `/api/talk/${firstId}/end`, {});
-        ok('...for a while: many talks later it is forgotten', r.status === 404, r.text);
+        const another = async () => { r = await call('POST', '/api/talk', { nodeId: node }); const { id: mine } = r.json; await call('POST', `/api/talk/${mine}/end`, {}); return mine; };
+        const nth = await another();
+        const askAgain = async () => (await call('POST', `/api/talk/${nth}/end`, {})).status;
+        for (let i = 0; i < 7; i++) await another();
+        const eighth = await askAgain();
+        await another();
+        ok('...while it is among the last eight, and no longer', eighth === 200 && await askAgain() === 404, eighth);
 
         {
             const { createTalkStore } = await import('../server/talk/store.js');

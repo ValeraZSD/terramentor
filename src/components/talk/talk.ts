@@ -710,8 +710,8 @@ export function switchMic(on: boolean): void {
     if (spoke && r.id && get().phase === 'live') void api.talkAudio(r.id, new ArrayBuffer(48_000), r.epoch).catch(() => { });
 }
 
-/** What was typed and is on its way to the talk; a talk may end before the answer comes. */
-const onTheWay = new Set<{ text: string; said: Promise<boolean> }>();
+/** What was sent from a talk's field and is on its way to it: a talk may end before the answer comes, and the next one may hold the same words. */
+const onTheWay = new Set<{ talk: string; text: string; said: Promise<boolean> }>();
 
 /** A turn typed instead of said. False when it did not reach the talk, with the reason shown. */
 export async function sayInTalk(text: string): Promise<boolean> {
@@ -720,9 +720,11 @@ export async function sayInTalk(text: string): Promise<boolean> {
     silence(r);
     const typed = get().draft;
     const sending = api.talkSay(r.id, text);
-    const mine = { text: text.trim(), said: sending.then(() => true, () => false) };
-    onTheWay.add(mine);
-    void mine.said.then(() => onTheWay.delete(mine));
+    if (typed?.trim() === text.trim()) {
+        const mine = { talk: r.id, text: text.trim(), said: sending.then(() => true, () => false) };
+        onTheWay.add(mine);
+        void mine.said.then(() => onTheWay.delete(mine));
+    }
     try { await sending; }
     catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
     r.lastWords = Date.now();
@@ -748,7 +750,7 @@ export async function askInTalk(text: string): Promise<boolean> {
 export function takeTalkDraft(): { text: string; said: Promise<boolean> | null } {
     const text = get().draft?.trim() ?? '';
     if (get().draft !== null) set({ draft: null });
-    return { text, said: [...onTheWay].find(one => one.text === text)?.said ?? null };
+    return { text, said: [...onTheWay].reverse().find(one => one.talk === lastTalk && one.text === text)?.said ?? null };
 }
 
 export const clearTalkNotice = () => set({ problem: null, over: null });

@@ -349,6 +349,29 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     talk.clearLostWords();
 }
 {
+    // The same words in the next talk's field, never sent there.
+    await begin();
+    talk.typeInTalk('Why?');
+    const sent = talk.sayInTalk('Why?'); await settle();
+    const slow = waiting('say')[0];
+    await finish();
+    talk.takeTalkDraft();
+    await begin();
+    talk.typeInTalk('Why?');
+    await finish();
+    const back = talk.takeTalkDraft();
+    slow.res({ ok: true }); await sent;
+    ok('an answer to the talk before does not speak for the same words left in this one', back.text === 'Why?' && back.said === null, back);
+    // Refused before the End.
+    await begin();
+    talk.typeInTalk('Why? ');
+    const typed = talk.sayInTalk('Why?'); await settle();
+    waiting('say')[0].rej(new Error('paused')); await typed;
+    await finish();
+    ok('...nor one that has already come', talk.takeTalkDraft().said === null);
+    talk.clearLostWords();
+}
+{
     // The answer to a press was made before the turn the stream has told of since.
     const t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
