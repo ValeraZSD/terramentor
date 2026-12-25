@@ -348,6 +348,14 @@ export default function FinishedGlobe({
     const n = tale.stats.length;
     const columns = n === 2 || n === 4 ? 2 : Math.min(3, n);
     const at = home && badgeAt(home.r);
+    // Its two shapes are two elements: turning the phone hands the focus from one to the other.
+    const saveShown = useRef<HTMLButtonElement | null>(null);
+    const saveHeld = useRef(false);
+    const saveButton = useCallback((el: HTMLButtonElement | null) => {
+        if (el) { if (saveHeld.current) el.focus(); }
+        else saveHeld.current = document.activeElement === saveShown.current;
+        saveShown.current = el;
+    }, []);
     const save = () => onSave(() => poster({ tale, globe, project, themeKey, host: root.current! }));
 
     /** A phone on its side has room for the film's words only next to the globe. */
@@ -460,9 +468,10 @@ export default function FinishedGlobe({
                         <div className={short ? 'flex items-center gap-2.5' : undefined}>
                             <div className={cx('flex gap-2.5', short ? 'min-w-0 flex-1' : 'flex-wrap')}>{actions(short)}</div>
                             {short
-                                ? <IconButton size="lg" label={text.t('Save picture')} icon={<Download className="h-5 w-5" />} busy={saving} onClick={save} />
+                                ? <IconButton ref={saveButton} size="lg" label={text.t('Save picture')} icon={<Download className="h-5 w-5" />} busy={saving} onClick={save} />
                                 : (
                                     <Button
+                                        ref={saveButton}
                                         variant="quiet"
                                         size="lg"
                                         className={cx('mt-1', wide && '-ms-4')}
