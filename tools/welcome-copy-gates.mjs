@@ -26,7 +26,8 @@
 //   9. The water from the last button pressed to New course (entryWater.ts): it asks
 //      what the first course will be only when one can be started and the page is
 //      whole, waits no longer than it may, ends at a tap or a key, and is not there
-//      with motion switched off or when it is not ready at the press.
+//      with motion switched off or when it is not ready at the press. It foams from
+//      the first moment, and grows without a step back.
 // Red on the pre-fix code: 1 (step 1) and 2; 5 and 6 on 88ee6ffa; 7 on d9e6bd68.
 // No model, no network.
 import { createRequire } from 'node:module';
@@ -74,6 +75,7 @@ const bundle = (await esbuild.build({
             import * as entry from './src/components/welcome/entryWater';
             import LivingWater from './src/components/welcome/LivingWater';
             import * as landing from './src/components/welcome/water/landing';
+            import { TIMES, Water } from './src/components/welcome/water/scene';
             import { api } from './src/api';
             import { useShownLocation } from './src/hooks/useShownLocation';
             import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -94,7 +96,7 @@ const bundle = (await esbuild.build({
                 if (done && at !== '/projects') window.__today = true;
                 return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
             };
-            window.__gate = { entry, landing, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
+            window.__gate = { entry, landing, TIMES, Water, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -781,6 +783,16 @@ for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphi
         check(`New course ${where}: let go, the water still covers the page down to its lower edge`, foot(bottom, 0) < -.1, String(foot(bottom, 0)));
         const way = Array.from({ length: 33 }, (_, i) => foot(bottom, i / 41));
         check('...and its lower edge rises to the button without turning back', way.every((y, i) => !i || y >= way[i - 1] - 1e-9), way.map(y => y.toFixed(2)).join(' '));
+    }
+    // The start, asked of the scene without a canvas. K[1]: how much of the edge is in short waves, and foams on one side only.
+    const { TIMES, Water } = w.__gate;
+    for (const [where, asp, b] of [['a phone', 390 / 844, { x: .14, y: .42, w: .05, h: .026, r: .01 }], ['a computer', 1280 / 800, { x: .27, y: .4, w: .05, h: .025, r: .01 }]]) {
+        const scene = Object.assign(Object.create(Water.prototype), { asp }), at = (t) => scene.arrive(t, b);
+        const frames = Array.from({ length: 50 }, (_, n) => at(n / 60));
+        check(`${where}: the water foams, uneven, by the third frame after the press`, frames[3].ff >= 2 && frames[3].K[1] > .6 && frames[3].size > 0, JSON.stringify([frames[3].ff, frames[3].K]));
+        check('...grows from nothing without a step back, in numbers a graphics card can take', frames[0].size === 0 && frames.every((f, n) => (!n || f.size > frames[n - 1].size) && Object.values(f).flat(2).every(Number.isFinite)));
+        const late = at(TIMES.enter * .5);
+        check(`...and halfway over the page it foams on ${asp > 1 ? 'every side' : 'the side it runs up to'}`, asp > 1 ? late.K[1] === 0 : late.K[1] > .6 && late.K[2] < 1, String(late.K));
     }
     w.close();
 }

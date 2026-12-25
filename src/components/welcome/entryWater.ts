@@ -276,7 +276,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
             // the page is there again: a press goes to the page
             if (seen >= 1) { free = true; over.style.pointerEvents = 'none'; }
         }
-        water.draw({ t, gone, said: saidAt < 0 ? -1 : t - saidAt, from, plain, home: into });
+        water.draw({ t, gone, said: saidAt < 0 ? -1 : t - saidAt, from, home: into });
         frame = requestAnimationFrame(draw);
     };
     let frame = 0;
