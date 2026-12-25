@@ -1807,6 +1807,8 @@ export interface FeedHeaderData {
     stats: FeedStats | null;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
+    /** Today has a card about a day off or a catch-up, which `/api/breaks` draws. */
+    away?: boolean;
 }
 
 // ---- Atlas (GET /api/atlas — server/atlas.js) --------------------------------

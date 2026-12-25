@@ -71,5 +71,10 @@ class Hash {
 
 export const createHash = (name) => new Hash(name);
 export const randomBytes = (n) => Buffer.from(web.getRandomValues(new Uint8Array(n)));
+/** From `min`, and below `max`: 53 bits, of which the callers ask for 47. */
+export const randomInt = (min, max) => {
+    const [a, b] = web.getRandomValues(new Uint32Array(2));
+    return min + (a * 2 ** 21 + (b >>> 11)) % (max - min);
+};
 export const randomUUID = () => web.randomUUID();
-export default { createHash, randomBytes, randomUUID };
+export default { createHash, randomBytes, randomInt, randomUUID };
