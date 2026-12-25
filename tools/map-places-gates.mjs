@@ -489,6 +489,11 @@ const nearly = addProject('Nearly');
 for (let i = 0; i < 21; i++) addTopic(nearly, i < 19 ? topicOf(S[i % 3]) : null);
 await buildAtlas();
 check('with no more than a tenth of the library still to come, it is kept', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 19);
+wipe();
+const broken = addProject('Broken');
+for (let i = 0; i < 24; i++) addTopic(broken, i < 19 ? topicOf(S[i % 3]) : topicOf(S[0]).map(() => NaN));
+await buildAtlas();
+check('...and a vector that cannot be read is not one still to come', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 19);
 
 console.log('\n--- a large library ---');
 {

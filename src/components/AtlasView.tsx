@@ -592,7 +592,7 @@ export default function AtlasView() {
             lastAtlas = next;
             setData(next);
         } catch (e: any) {
-            addToast('error', tr("Could not redraw the map"), failureText(e, ''));
+            if (mine === redraws) addToast('error', tr("Could not redraw the map"), failureText(e, ''));
         } finally {
             setRedrawing(false);
         }
