@@ -214,17 +214,14 @@ function fillSoon(): void {
 if (typeof window !== 'undefined') {
     onCoursesChange(fillSoon);
     fillSoon();
-    const hereOrGone = () => {
-        leaveSoon();
-        // Started now, it is there when the first screen asks.
-        if (serverDown() && coursesOpen()) void inTurn(upToDate);
-    };
+    // Started now, it is there when the first screen asks.
+    const startAhead = () => { if (serverDown() && coursesOpen()) void inTurn(upToDate); };
+    startAhead();
     onServerReachChange(() => {
         // What was missing may have come since: it is tried again when the computer goes, too.
         failures = 0;
         hopeless = '';
-        hereOrGone();
+        leaveSoon();
+        startAhead();
     });
-    // The computer may have come and gone while this file was on its way, and a question may wait for it.
-    hereOrGone();
 }

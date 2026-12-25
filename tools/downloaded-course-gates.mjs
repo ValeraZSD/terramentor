@@ -1170,12 +1170,15 @@ scenario("an engine whose page side is late", async (c) => {
     };
     const ask = (tab) => tab.run((id) => { globalThis.first = t.askDevice({ method: 'GET', url: `/api/projects/${id}/nodes` }); }, mine.id);
     const said = (tab) => tab.run(() => globalThis.first.then((r) => r && r.status));
+    const ended = (tab, n) => until(() => tab.run((n) => globalThis.ended === n, n), 10_000);
 
     let tab = await gone();
     await sleep(500);
     c.check('fixture: it is asked for as the page opens, once, and no engine starts without it', await tab.run(() => late.length) === 1 && same(await starts(tab), []));
     await tab.run(() => late[0].comes());
     c.check('it comes, and the computer has gone meanwhile: the engine starts with nobody asking', await until(async () => (await starts(tab)).length === 1, 10_000));
+    await c.back(g, tab, NO_COPY);
+    c.check('the computer is back: it goes again', await ended(tab, 1), await tab.run(() => globalThis.ended));
     await tab.close();
     g.rule = UP;
 
@@ -1184,10 +1187,9 @@ scenario("an engine whose page side is late", async (c) => {
     await c.back(g, tab, NO_COPY);
     await tab.run(() => late[0].comes());
     c.check('it comes once the computer is back: what was asked before is answered', await said(tab) === 200);
-    const ended = (n) => until(() => tab.run((n) => globalThis.ended === n, n), 10_000);
-    c.check('…and the engine does not stay for good', await ended(1), await tab.run(() => globalThis.ended));
+    c.check('…and the engine does not stay for good', await ended(tab, 1), await tab.run(() => globalThis.ended));
     await ask(tab);
-    c.check('…nor does one that is started while the computer is there', await said(tab) === 200 && await ended(2), await tab.run(() => globalThis.ended));
+    c.check('…nor does one that is started while the computer is there', await said(tab) === 200 && await ended(tab, 2), await tab.run(() => globalThis.ended));
     await tab.close();
     g.rule = UP;
 
