@@ -8,6 +8,7 @@ import { FOCUS_RING, cx } from './ui/vocabulary';
 import { api } from '../api';
 import type { Citation, OpenedDocument, OpenedPassage } from '../types';
 import { atWords, layOutPassage, type PassageRun } from '../utils/passageText';
+import { ownDirection, textDirection } from '../utils/direction';
 import { planLink } from '../utils/sameOrigin';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 
@@ -24,11 +25,55 @@ function partTo(doc: OpenedDocument, citation: Citation | null): number {
     return doc.beginsTo ?? doc.start + Math.max(1, (citation?.to ?? 0) - (citation?.from ?? 0));
 }
 
-const Runs = ({ runs }: { runs: PassageRun[] }) => (
+/** `filled`: what they stand in has the mark's colour already, and the dark one is see-through. */
+const Runs = ({ runs, filled = false }: { runs: PassageRun[]; filled?: boolean }) => (
     <>{runs.map((r, i) => (r.marked
-        ? <mark key={i} data-passage="" className="rounded-sm bg-marked text-strong">{r.text}</mark>
+        ? <mark key={i} data-passage="" className={cx('rounded-sm text-strong', filled ? 'bg-transparent' : 'bg-marked')}>{r.text}</mark>
         : <span key={i}>{r.text}</span>))}</>
 );
+
+/** A table of the source. `lined`: the rows of the part an answer was given have the line beside them and a light tint, not a mark. */
+function PassageTable({ rows, head, width, lined }: { rows: PassageRun[][][]; head: boolean; width: number; lined: boolean }) {
+    const inPartAt = lined ? rows.findIndex(cells => cells.some(runs => runs.some(r => r.marked))) : -1;
+    // Opened at its headings where they are near the part: a value means little without them.
+    const fromTop = inPartAt >= 0 && inPartAt < 4;
+    // The table's own direction, whatever the app's: its columns are read in the order they were written.
+    const words = rows.flat().map(runs => runs.map(r => r.text).join('')).join(' ');
+    const dir = ownDirection(words) ?? textDirection(words) ?? 'ltr';
+    const line = (cells: PassageRun[][], i: number) => {
+        const Cell = head && i === 0 ? 'th' : 'td';
+        const inPart = lined && cells.some(runs => runs.some(r => r.marked));
+        const said = cells.filter(runs => runs.length);
+        const whole = !lined && said.length > 0 && said.every(runs => runs.every(r => r.marked));
+        return (
+            <tr key={i} className={inPart ? 'bg-accent/10' : undefined} {...(inPart && !fromTop ? { 'data-passage': '' } : {})}>
+                {cells.map((runs, k) => (
+                    <Cell key={k} colSpan={k === cells.length - 1 && cells.length < width ? width - k : undefined} {...(Cell === 'th' ? { scope: 'col' } : {})} className={cx(
+                        'break-words px-2 py-2 text-start sm:px-3 align-top',
+                        i < rows.length - 1 && 'border-b border-line',
+                        // A number keeps its unit beside it.
+                        /\d/.test(runs.map(r => r.text).join('')) && runs.reduce((n, r) => n + r.text.length, 0) <= 14 && 'whitespace-nowrap',
+                        Cell === 'th' && 'font-semibold text-strong',
+                        // Drawn over the cell: a border here is half taken from every other row, heading included.
+                        inPart && k === 0 && "relative before:absolute before:inset-y-0 before:start-0 before:border-s-4 before:border-accent before:content-['']",
+                        // Filled to the edges, empty cells too, so a marked row reads as one.
+                        whole && 'bg-marked',
+                    )}>
+                        {lined ? runs.map(r => r.text).join('') : <Runs runs={runs} filled={whole} />}
+                    </Cell>
+                ))}
+            </tr>
+        );
+    };
+    return (
+        <div dir={dir} data-table="" {...(fromTop ? { 'data-passage': '' } : {})} className="overflow-x-auto rounded-lg border border-line">
+            <table className="w-full border-collapse text-sm">
+                {head && <thead className="bg-inset">{line(rows[0], 0)}</thead>}
+                <tbody>{rows.map((r, i) => (head && i === 0 ? null : line(r, i)))}</tbody>
+            </table>
+        </div>
+    );
+}
 
 const siteOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
@@ -61,6 +106,7 @@ function PassageBody({ passage, partTo }: { passage: OpenedDocument; partTo: num
                         </div>
                     );
                 }
+                if (b.kind === 'table') return <PassageTable key={i} rows={b.rows} head={b.head} width={b.width} lined={lined} />;
                 const inPart = lined && b.runs.some(r => r.marked);
                 const words = lined ? b.runs.map(r => r.text).join('') : <Runs runs={b.runs} />;
                 // The line stands on the side the text starts from, so the block takes the text's direction.
@@ -126,6 +172,12 @@ export default function SourcePassageDialog({ citation, title, number, said, onC
         if (!passage || !scroller) return;
         const at = scroller.querySelector<HTMLElement>('[data-passage]');
         scrollIntoViewWithin(at, { boundary: scroller, block: passage.status === 'part' ? 'start' : 'center', padding: 16 });
+        // In a table wider than the window the words may stand in a column out of sight. A whole row starts at its first.
+        const table = at?.closest<HTMLElement>('[data-table]');
+        if (at && table && at !== table && at.tagName !== 'TR') {
+            const word = at.getBoundingClientRect(), box = table.getBoundingClientRect();
+            if (word.right > box.right || word.left < box.left) table.scrollBy({ left: (word.left + word.right - box.left - box.right) / 2 });
+        }
         scroller.focus({ preventScroll: true });
     }, [passage]);
 

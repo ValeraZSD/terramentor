@@ -511,6 +511,59 @@ check('a video: the line has its time beside it', said.blocks.some(b => b.time =
 const wrapped = 'The usual starting dose of the medicine is five\nhundred milligrams, taken twice a day with meals.\n-- 1 of 1 --';
 const re = layOutPassage(wrapped, wrapped.indexOf('five'), wrapped.indexOf(', taken'));
 check('a PDF\'s line breaks are read as spaces, the mark still on its words', markedOf(re) === 'five hundred milligrams' && re.blocks.some(b => b.runs?.map(r => r.text).join('').includes('five hundred milligrams, taken twice')));
+const tableOf = (text, words) => { const i = text.indexOf(words); return layOutPassage(text, i, i + words.length).blocks; };
+const cellsIn = (b) => b.rows.map(r => r.map(c => c.map(x => (x.marked ? `*${x.text}*` : x.text)).join('')).join(';')).join('/');
+const kinds = (bs) => bs.map(b => b.kind).join();
+{
+    const w = tableOf('Rules.\n\nAgent | Strength | Time\n\nChlorine | 1,000 ppm | 10 minutes\n\nAlcohol | 70 percent | 1 minute\n\nAfter it.', 'Chlorine | 1,000 ppm | 10 minutes');
+    check('a Word table is a table, its first row the headings, the row marked cell by cell', kinds(w) === 'text,table,text' && w[1].head && cellsIn(w[1]) === 'Agent;Strength;Time/*Chlorine*;*1,000 ppm*;*10 minutes*/Alcohol;70 percent;1 minute', JSON.stringify(w));
+    const s = tableOf('## Sheet: Doses\nDrug | Dose | Note\nA | 5 mg\n | 7 mg | night', '7 mg');
+    check('a sheet: a short row ends where it ends, an empty first cell stays, only the words marked', kinds(s) === 'heading,table' && cellsIn(s[1]) === 'Drug;Dose;Note/A;5 mg/;*7 mg*;night', JSON.stringify(s));
+    const m = tableOf('Before.\n| a | b |\n|---|:-:|\n| one | two |\n| | four |\nAfter.', 'two');
+    check('a markdown table: no bars, no rule, its headings', kinds(m) === 'text,table,text' && m[1].head && cellsIn(m[1]) === 'a;b/one;*two*/;four', JSON.stringify(m));
+    check('names beside values have no headings', tableOf('Name | Ann\nWard | North\nBed | 12', 'Ann')[0].head === false);
+    check('a table whose top is cut off has no headings', tableOf('Chlorine | 10 minutes\nAlcohol | 1 minute\nPeroxide | 15 minutes', 'Alcohol')[0].head === false);
+    for (const [name, text] of [['one line with a bar', 'Choose yes | no here.\n\nThen go on.'], ['a formula in two lines', 'So P(A | B) is high\nand P(B | A) is low.'],
+        ['piped code', '```\nThis is a.txt | sort\ncat b.txt | sort\n```'], ['a transcript', '[0:01] this | that\n[0:05] here | there'],
+        ['a list of types', 'type This = B | C;\ntype D = E | F;'], ['a rule with absolute values', '|this + y| <= |this| + |y|\n|x - y| >= |x| - |y|'], ['indented code', '    cat this | grep x\n    cat that | grep y'],
+        ['choices to a line', "type X =\n  | 'this'\n  | 'that'\n  | 'gone';"], ['values given', 'a = this | y\nb = x | y'],
+        ['a row wider than any table', `${'this | '.repeat(300)}x\na | b`], ['code with a fence inside', '````\n```\nthis | b\nc | d\n````']])
+        check(`${name} is not a table`, !kinds(tableOf(text, 'is')).includes('table'));
+    check('a dash for no value is a row, not a rule', cellsIn(tableOf('A | 5\n- | -\nB | 6', 'A')[0]) === '*A*;5/-;-/B;6');
+    check('numbered steps are rows', cellsIn(tableOf('Step | Time\n\n1) Wash | 20 s\n\n2) Dry | 10 s', '20 s')[0]) === 'Step;Time/1) Wash;*20 s*/2) Dry;10 s');
+    check('a text cut at its ends keeps the empty first and last cell', cellsIn(tableOf('| Mon | Tue\nAnn | 5 | 6\nB | 6 |', 'Mon')[0]) === ';*Mon*;Tue/Ann;5;6/B;6;');
+    const group = tableOf('# | Dose | Unit\nAdults\n1 | 5 | mg\n2 | 7 | mg', '7');
+    check('a row that names the rows under it stays in the table, a # over numbers is a heading of it', kinds(group) === 'table' && group[0].head && cellsIn(group[0]) === '#;Dose;Unit/Adults/1;5;mg/2;*7*;mg', JSON.stringify(group));
+    check('a name and a value first, numbers under them: no headings', tableOf('Name | Ann\nBed | 12\nAge | 47', 'Ann')[0].head === false);
+    const notes = `Item | Note | Cost\n  Soap | first; | 4\nGloves | ${'long '.repeat(60)} | 5\nMask (blue | on a hook | 6`;
+    check('an indent, a semicolon, a long note or an open bracket does not end a table', kinds(tableOf(notes, '5')) === 'table' && tableOf(notes, '5')[0].rows.length === 4);
+    check('a semicolon in two columns neither', cellsIn(tableOf('Item | Note\nA | first;\nB | two', 'first;')[0]) === 'Item;Note/A;*first;*/B;two');
+    check('a bar inside a markdown cell stays in it, the mark on its words', cellsIn(tableOf('| op | says |\n|---|---|\n| a \\| b | or |', 'or |')[0]).replace(/\*/g, '') === 'op;says/a \u200B| b;or'
+        && cellsIn(tableOf('| op | says |\n|---|---|\n| a \\| b c | or |', 'b c')[0]) === 'op;says/a \u200B| *b c*;or');
+    check('markdown with a bar at one side only has no empty column', cellsIn(tableOf('| a | b\n|---|---\n| c | d', 'c')[0]) === 'a;b/*c*;d' && cellsIn(tableOf('a | b |\n---|---|\nc | d |', 'c')[0]) === 'a;b/*c*;d');
+    check('a row of values left out is a row', cellsIn(tableOf('Sodium | 140\n-- | --\nPotassium | 4', '140')[0]) === 'Sodium;*140*/--;--/Potassium;4');
+    const care = 'Drug | Dose | Most\n\nFor pain:\nAlpha | 5 | 10\n\nFor sleep\nBeta | 6 | 12';
+    const cared = tableOf(care, 'Beta');
+    check('a Word table: the rows that name the rows under them stay in it, under its headings', kinds(cared) === 'table' && cared[0].head && cellsIn(cared[0]) === 'Drug;Dose;Most/For pain:/Alpha;5;10/For sleep/*Beta*;6;12', JSON.stringify(cared));
+    const apart = tableOf('Drug | Dose | Most\n\nAlpha | 5 | 10\n\nThe second ward\n\nBed | Name | Nurse\n\n4 | Ann | Bo', 'Bed');
+    check('a line between two tables with headings of their own is a paragraph', kinds(apart) === 'table,text,table', JSON.stringify(apart));
+    const ages = tableOf('Drug | Dose | Most\n\nAlpha | 5 | 10\n\nChildren\n\nAge | 0-5 years | 6-12 years\n\nAlpha | 1 | 2', 'Children');
+    check('...with numbers in the second one\'s headings too', kinds(ages) === 'table,text,table', JSON.stringify(ages));
+    const quarters = tableOf('| Team | Won | Lost |\n|---|---|---|\n| Ajax | 5 | 1 |\n\nBy quarter\n| Q1 | Q2 | Q3 |\n|---|---|---|\n| a | b | c |', 'Ajax');
+    check('...and in markdown', kinds(quarters) === 'table,text,table' && quarters[2].head, JSON.stringify(quarters));
+    check('...and typed line under line', kinds(tableOf('Drug | Dose | Most\nAlpha | 5 | 10\n\nChildren:\nAge | Low | High\nTwo | 1 | 2', 'Two')) === 'table,text,table');
+    check('commands under a rule are cells', cellsIn(tableOf('Command | Meaning\n---|---\nlist | ls -a\ndisk | df -h', 'list')[0]) === 'Command;Meaning/*list*;ls -a/disk;df -h');
+    check('a table that lists commands is a table', cellsIn(tableOf('| Task | Command |\n|---|---|\n| list | ls -a |\n| disk | df -h |', 'list')[0]) === 'Task;Command/*list*;ls -a/disk;df -h' && tableOf('Room | Use | Floor\nB12 | wc for visitors | 1\nB13 | store | 2', 'store')[0].rows.length === 3);
+    for (const rule of ['--|--', '-- | --']) for (const names of ['Name | City', 'Q1 | Q2']) check(`${names} over ${rule} are headings`, tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].head === true && tableOf(`${names}\n${rule}\nAnn | Oslo`, 'Ann')[0].rows.length === 2);
+    check('a sentence between two tables too', kinds(tableOf('A | 1 | 2\n\nB | 3 | 4\n\nMeasured again a week later.\n\nA | 5 | 6\n\nB | 7 | 8', 'week')) === 'table,text,table');
+    for (const [name, text] of [['commands', 'ps this | grep node\ncat log | wc -l'], ['a grammar', 'this ::= term | expr\nterm ::= factor | term'], ['a drawing of pipes', ' |  |\n this  v\n |  |'], ['a file of blocks', 'this: |\n  npm ci\ntest: |\n  npm test']])
+        check(`${name} without a fence are no table`, !kinds(tableOf(text, 'this')).includes('table'));
+    const t0 = performance.now(); tableOf(`this\n${' '.repeat(100000)}y`, 'this');
+    check('a long run of spaces is read at once', performance.now() - t0 < 2000, `${performance.now() - t0} ms`);
+    check('a short rule is a rule', cellsIn(tableOf('|a|b|\n|-|-|\n|c|d|', 'c')[0]) === 'a;b/*c*;d');
+    const two = tableOf('a | b\n\nc | d\n\ne | f | g\n\nh | i | j', 'c | d');
+    check('two tables of different widths stay two', kinds(two) === 'table,table', JSON.stringify(two));
+}
 check('a web link names the words, short ones whole', atWords('https://a.org/p', 'at most 2 g, a week') === 'https://a.org/p#:~:text=at%20most%202%20g%2C%20a%20week');
 const longLink = atWords('https://a.org/p', 'one two three four five six seven eight nine ten eleven twelve thirteen-b');
 check('...long ones by their two ends', longLink === 'https://a.org/p#:~:text=one%20two%20three%20four%20five,nine%20ten%20eleven%20twelve%20thirteen%2Db', longLink);
@@ -535,6 +588,28 @@ const two = cite('Rinse it and report it within the hour. [[src:1 "Report it wit
     await press(chips[1]);
     check('the chip opens its source at the first of its sentences', dialog()?.querySelector('mark')?.textContent === 'It is contraindicated below an eGFR of 30.');
     await close(); m.unmount();
+}
+{
+    const sheet = 'Agents of the ward.\n\nAgent | Strength | Time\n\nChlorine |  | 10 minutes\n\nAlcohol | 70 percent | 1 minute';
+    const at = sheet.indexOf('Chlorine'), whole = { status: 'found', id: 1, title: 'Agents', content: sheet, start: at, end: sheet.indexOf('\n\nAlcohol'), cutBefore: false, cutAfter: false, firstPage: null, original: false, address: null, webPage: false };
+    const was = globalThis.__api.openPassage;
+    for (const status of ['found', 'part']) {
+        globalThis.__api.openPassage = async () => ({ ...whole, status });
+        const m = mount({ content: two.text, citations: two.citations }); await settle();
+        await press(m.host.querySelector('[data-cite] button'));
+        const table = dialog()?.querySelector('table'), rows = [...(table?.querySelectorAll('tr') ?? [])];
+        if (status === 'found') check('a cited row is a marked row of a table, its headings above it', table?.querySelectorAll('thead th[scope="col"]').length === 3 && rows.map(r => r.querySelectorAll('.bg-marked:not(mark)').length).join() === '0,3,0' && [...table.querySelectorAll('mark')].map(x => x.textContent).join() === 'Chlorine,10 minutes' && !table.textContent.includes('|'), table?.outerHTML);
+        else check('...words not found: a line beside the rows of the part and a tint across them, nothing marked', rows.map(r => [...r.children].map(c => +/before:border-accent/.test(c.className)).join('')).join() === '000,100,000' && rows.map(r => +r.classList.contains('bg-accent/10')).join() === '0,1,0' && table.parentElement.dir === 'ltr' && !table.querySelector('[class~="border-s-4"]') && table.closest('[data-passage]') && !table.querySelector('mark, .bg-marked'), table?.outerHTML);
+        await close(); m.unmount();
+    }
+    // A table's columns run the way most of its words do, not its first one.
+    const arabic = 'ID | اسم الدواء | الجرعة\n\n1 | مورفين | 10\n\n2 | إيبوبروفين | 400';
+    globalThis.__api.openPassage = async () => ({ ...whole, content: arabic, start: arabic.indexOf('1 |'), end: arabic.indexOf('\n\n2') });
+    const m = mount({ content: two.text, citations: two.citations }); await settle();
+    await press(m.host.querySelector('[data-cite] button'));
+    check('an Arabic table that opens with a Latin word runs from the right', dialog()?.querySelector('[data-table]')?.dir === 'rtl', dialog()?.querySelector('[data-table]')?.outerHTML);
+    await close(); m.unmount();
+    globalThis.__api.openPassage = was;
 }
 {
     const m = mount({ content: two.text, citations: two.citations, streaming: true }); await settle();
@@ -670,6 +745,18 @@ const says = async (citation, content = 'It is so.\n\n---\nSources: Ward handboo
     let nest = p('deep'); for (let i = 0; i < 40; i++) nest = `<w:tbl>${row(nest + p('x'), p('y'))}</w:tbl>`;
     // Read twice at each depth, this would not end.
     check('tables in tables are read once each', (await word(nest)).includes('deep'));
+    const across3 = (s) => row(props('<w:gridSpan w:val="3"/>') + p(s));
+    const wards = await word(`<w:tbl>${head}${across3('For floors:')}${row(p('Chlorine'), p('1,000 ppm'), p('10'))}${across3('For hands')}${row(p('Alcohol'), p('70'), p('1'))}</w:tbl>${p('Children')}<w:tbl>${head}${row(p('Soap'), p('2'), p('3'))}</w:tbl>`);
+    const drawn = tableOf(wards, 'Alcohol');
+    check('a Word row across the table names the rows under it, a paragraph after it does not', kinds(drawn) === 'table,text,table' && drawn[0].head && cellsIn(drawn[0]).endsWith('/For floors:/Chlorine;1,000 ppm;10/For hands/*Alcohol*;70;1'), JSON.stringify([wards, drawn]));
+    check('...and a quote of its row is still found', /^(?:For hands\n)?Alcohol \| 70 \| 1$/.test(at(wards, { quote: 'Alcohol | 70 | 1' }) ?? ''), JSON.stringify(at(wards, { quote: 'Alcohol | 70 | 1' })));
+    const inside = (body) => word(`<w:tbl>${head}${row(p('A'), p('1'), p('2'))}${row(props('<w:gridSpan w:val="3"/>') + body)}${row(p('B'), p('3'), p('4'))}</w:tbl>`);
+    const nested = await inside(`<w:tbl>${row(p('Age'), p('Dose'))}${row(p('Child'), p('5'))}</w:tbl>${p('')}`), twoLines = await inside(p('Take with food') + p('Never crush'));
+    check('a table or two paragraphs in a row across the table keep their lines', /Age \| Dose\n+Child \| 5\n/.test(nested) && /Take with food\n+Never crush\n\n/.test(twoLines), JSON.stringify([nested, twoLines]));
+    const { default: ExcelJS } = await import('exceljs');
+    const book = new ExcelJS.Workbook(); book.addWorksheet('Doses').addRows([['Drug', 'Dose', 'Most'], ['Paracetamol', '500 mg\nevery 6 h', '4 g']]);
+    const read = (await parseOffice('xlsx', Buffer.from(await book.xlsx.writeBuffer()))).text;
+    check('a line break inside a sheet\'s cell does not cut its row', read.includes('Paracetamol | 500 mg every 6 h | 4 g'), JSON.stringify(read));
     const dotted = 'Agent | Strength | Time\n\nChlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes\n\nAlcohol | 70 percent | 1 minute';
     check('a full stop inside a cell does not cut its row', at(dotted, { quote: 'Contact time is ten minutes' }) === 'Chlorine | 1,000 ppm. Never on skin. | Contact time is ten minutes', at(dotted, { quote: 'Contact time is ten minutes' }));
     const prose = 'First. The probability of rain given clouds is written as\nP(R | C) and it equals the joint probability over the\nprobability of clouds. Last.';
