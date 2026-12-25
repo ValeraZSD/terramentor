@@ -3139,7 +3139,7 @@ export function createIslands(canvas, env) {
                     aside = (wide ? 3.2 : 7) * since(0.03, 0.76, 1.2),
                     along = wide ? 0 : o.w * 0.75 * ss(0, 0.1, i), // a button as wide as the page lets it out along its whole width
                     rise = o.y * 1.62 * since(0.1, 0.96, 1.4),
-                    E = [head * 1.5 + along + o.x * aside, head * 1.5 + along + (w - o.x) * aside, head * 1.1 + rise, head + (h - o.y) * 1.4 * since(0.04, 0.4, 1.2) + 2 * rise],
+                    E = [head * 1.5 + along + o.x * aside, head * 1.5 + along + (w - o.x) * aside, head * 1.1 + rise, head + (h - o.y) * (wide ? 2.6 * since(0.02, 0.13, 0.7) : 1.4 * since(0.04, 0.4, 1.2)) + 2 * rise], // it falls out of the button first: with foam all round, it is a pond on the page
                     size = wide ? (E[0] + E[1] + E[2] + E[3]) / 4 : E[2] * 1.4;
                 u('Ex', ...E.map((x) => Math.max(1, x)));
                 // the waves of its edge: how small, how high, how far they have run
