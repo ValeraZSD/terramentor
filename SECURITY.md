@@ -4,13 +4,21 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
+endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
+unless you turn on sync, or use the browser version at learn.terramentor.com, this project
+never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
-That shapes the whole threat model. The security claim here is **architectural, not
-cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
-your data at all." Those are different claims and we only make the second one.
+That shapes the whole threat model. With the app on your own machine and
+sync off, the security claim here is **architectural, not cryptographic**: it is not "we
+encrypt your data so we can't read it", it is "we never receive your data at all." Those are
+different claims and we only make the second one.
+
+**Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
+a copy of your library and runs the app on it, so that you can open it in any browser. It has to
+read that copy to do so: sync is not end-to-end encrypted, and whoever runs the server can read
+what you sync. That is this project for `learn.terramentor.com`, and you for a Terramentor server
+of your own. What is sent is listed under (h) in "What is protected".
 
 ## How the protections fit together
 
@@ -155,17 +163,19 @@ other limits.
     of its own. On Linux and macOS it must also come from a program of the account the app runs
     under, since other accounts on the computer can read a browser's command line; inside WSL a
     browser on Windows arrives through a relay that runs as root, which is accepted too.
-    While connected, the server receives the library's
-    changes (courses, cards, notes, progress and the library's own settings) and the stored files
-    they use, and sends back the changes and files made on your other devices, plus the
-    account label, storage used and the names and last activity of the computers on the account,
-    shown on the Sync screen. The key and the address live in
+    While connected, the server receives the library's changes (courses, cards, notes, answers,
+    progress and the library's own settings, your About you text among them) and the stored files
+    they use, what is still in Recently deleted included, and it can read all of it. Chats with
+    the assistant are not sent, nor are your "This is wrong" reports, though what they
+    changed in your questions, cards and lessons is. The server sends back the changes and files
+    made on your other devices, plus the account label, storage used and the names and last
+    activity of the computers on the account, shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
     followed. **Turn off** stops all of it at once and asks the server to drop this computer's
-    key; when the server cannot be reached then, the key stays listed there until it is
-    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    key. The copy already on the server stays until it is deleted there. If the server cannot be
+    reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
@@ -825,7 +835,8 @@ These are the edges of what the app can promise, and what to do at each one.
   never by forwarding a port to the internet.
 - **Your prompts go to whatever endpoint you configure.** If you point the app at a hosted API,
   your lesson content, questions, notes-in-context, photographed paper and your learner profile
-  (the lines you wrote about yourself, which ride along with every request) go to that provider
+  (the lines you wrote about yourself, which go with the requests that write for you or answer
+  you, never with the ones that grade you) go to that provider
   under *their* terms. So do passages from your own documents: the assistant's excerpts from your
   vault, and, when a course keeps documents with text, up to four passages of that course's
   documents (about 3,200 characters) with each feed lesson written for it, so the lesson can
@@ -946,7 +957,7 @@ would reach the network without you asking for something, so it is built to be c
   The same answer carries the release notes shown under "What's new", so reading them asks
   nothing more of the network. That includes the notes in your interface language: they are
   written once, while the release is built, and stored in the release itself, so your app
-  never contacts a translation service and your language is never sent anywhere. Building them
+  never contacts a translation service and the update check never sends your language. Building them
   sends the release's change titles (the same lines its release page shows) to Anthropic's API
   from the project's release workflow; nothing from any install is part of it.
 - **Turning it off stops it immediately**: the timer is cancelled, not merely ignored.
@@ -1693,7 +1704,7 @@ Do not trust this file. Trust a packet capture. The claim is designed to be fals
 about ten minutes:
 
 1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
-   Leave "Check automatically" off; it is off unless you turned it on.
+   Leave "Check automatically" and sync off; both are off unless you turned them on.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
@@ -1705,6 +1716,8 @@ about ten minutes:
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
+   With "Let lessons read their topic’s links" on (it is, unless you turned it off), writing a
+   lesson opens that topic's first two web links, whatever sites those are.
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that

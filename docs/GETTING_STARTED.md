@@ -266,7 +266,7 @@ Ways to bring things in, and to ask about them:
   and the key terms of any other lesson, come back as flashcards on their own, up to 12 a topic.
 
 All of it is written by the model you connected on the welcome screen; change it in Settings → AI
-& Models. Your library itself stays on this machine.
+& Models. Your library itself stays on this machine unless you turn on sync.
 
 ## What to do next
 

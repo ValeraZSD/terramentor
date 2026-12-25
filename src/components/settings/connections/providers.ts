@@ -69,7 +69,7 @@ export const PROVIDERS: ProviderInfo[] = [
         kind: 'kimi', group: 'key', name: 'Moonshot AI', family: 'Kimi', mono: 'M', blurb: k("Kimi models from Moonshot AI, with your own key."), keyPlaceholder: 'sk-…',
         regions: { global: k("International (moonshot.ai)"), china: k("Mainland China (moonshot.cn)") },
     },
-    { kind: 'ollama', group: 'local', name: 'Ollama', mono: 'laptop', blurb: k("With a model on this computer, lessons and answers are written here.") },
+    { kind: 'ollama', group: 'local', name: 'Ollama', mono: 'laptop', blurb: k("Models running on this computer.") },
     { kind: 'custom', group: 'local', name: k("Another server"), mono: 'server', blurb: k("LM Studio, llama.cpp, or any address that speaks the OpenAI API.") },
 ];
 
