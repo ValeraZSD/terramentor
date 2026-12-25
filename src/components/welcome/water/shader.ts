@@ -51,11 +51,11 @@ void main(){
  // a body between a square and a round one: its own distance, and which way its edge faces
  if(K.x>0.){vec2 a=abs(e)+1e-4,g;l=pow(pow(a.x,K.x)+pow(a.y,K.x),1./K.x);g=pow(a/l,vec2(K.x-1.))/ax;gd=mix(1.,am*length(g),ss(.15,.75,l));nb=normalize(sign(e)*g+1e-5);}
  // the mass of the water: a body that grows or shrinks
- // a wave this far out would lie on the page as a drop by itself
- if(J[0].w>0.)wb=mix(wb,min(wb,-.1),ss(.03,.13,l*am-O.x));
+ // a wave this far out would lie on the page as a drop by itself, and at the wide ends of a flat body it would be drawn out
+ if(J[0].w>0.)wb=mix(min(wb,.6),min(wb,-.1),ss(.02,.11,(l*am-O.x)/max(gd,.4)))*min(1.,max(gd,.4));
  km=(O.x-l*am+wo*wb)/max(gd,.4);
  float tip=0.;
- if(J[0].w>0.)for(int i=0;i<3;i++){vec2 r=vec2(mix(G.x,J[i].x,.3),G.y),d=J[i].xy-r,u=p-r;float a=clamp(dot(u,d)/max(dot(d,d),1e-5),0.,1.),j,h,v;
+ if(J[0].w>0.)for(int i=0;i<3;i++){vec2 r=vec2(mix(G.x,J[i].x,.6),G.y),d=J[i].xy-r,u=p-r;float a=clamp(dot(u,d)/max(dot(d,d),1e-5),0.,1.),j,h,v;
   u-=d*a;j=mix(J[i].w,J[i].z,a*(2.-a))-length(u)+wo*wb*.5;h=max(.16-abs(km-j),0.)/.16;v=ss(-.03,.03,j-km);
   km=max(km,j)+h*h*.04*ss(.008,.05,J[i].w);nb=mix(nb,u*inversesqrt(dot(u,u)+1e-5),v);tip=mix(tip,ss(.55,1.,a),v);}
  // the two hang together by a neck

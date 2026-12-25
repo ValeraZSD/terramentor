@@ -85,16 +85,17 @@ console.log('--- 1. the water runs on across the page change ---');
         const [a, b] = [.92, 1.08].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
         ok(`on a ${name} it does not turn darker in one step there`, Math.abs(a.deep - b.deep) < .1 && a.dp === b.dp, `${a.deep} to ${b.deep}`);
 
-        // It falls out of the button in tongues that overtake each other: a shape that is only enlarged has one leader and one speed.
+        // One tongue leads, and no two are level: side by side they are legs.
         const falling = Array.from({ length: 33 }, (_, n) => pourIn(.06 + n * .02, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
-        const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2])).filter((l) => Math.min(...l) > 0);
-        ok(`on a ${name} another tongue takes the lead on the way down`, new Set(lowest.map((l) => l.indexOf(Math.min(...l)))).size > 1);
+        const midway = [.22, .28, .34].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J.map((j) => j[1]).sort((p, q) => p - q));
+        ok(`on a ${name} one tongue leads and the others follow, each at its own height`, midway.every(([p, q, r]) => q - p > .06 && r - q > .02), midway.map((l) => l.map((y) => y.toFixed(2)).join('/')).join(' '));
         ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
-        // It is poured, not blown up: it does not climb while it falls, and only spreads for good once it is down.
-        const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), k = f.size * 4 / (f.E[0] + f.E[1] + f.E[2] + f.E[3]); return { up: f.B[1] + f.E[3] * k - .88, down: .88 - Math.min(f.B[1] - f.E[2] * k, ...f.J.map((j) => j[1] - j[2])), wide: (f.E[0] + f.E[1]) * k / asp }; };
-        const poured = [.1, .14, .18, .22, .26, .3].map(reach);
-        ok(`on a ${name} its top stays at the button while it falls`, poured.every((r) => r.up < .03) && poured.at(-1).down > .5, poured.map((r) => `${r.up.toFixed(2)}/${r.down.toFixed(2)}`).join(' '));
-        ok(`on a ${name} it spreads and rises from below`, reach(.3).wide < .75 && reach(.62).wide > 1.15 && reach(.62).up > .12, `${reach(.3).wide} ${reach(.62).wide} ${reach(.62).up}`);
+        // It is poured, not blown up: it opens to the width of the page while it is still high, and then one front runs down.
+        const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), k = f.size * 4 / (f.E[0] + f.E[1] + f.E[2] + f.E[3]); return { top: f.B[1] + f.E[3] * k, front: f.B[1] - f.E[2] * k, left: .05 - f.E[0] * k, right: .05 + f.E[1] * k }; };
+        const wide = reach(.4);
+        ok(`on a ${name} it is as wide as the page while its front is still high`, wide.left < -asp / 2 && wide.right > asp / 2 && wide.top > 1 && wide.front > .25, JSON.stringify(wide));
+        const fronts = falling.map((_, n) => reach(.06 + n * .02).front);
+        ok(`on a ${name} the front only goes down, and past the lower edge`, fronts.every((y, n) => !n || y < fronts[n - 1]) && fronts.at(-1) < 0);
         const first = pourIn(0,{ x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
         ok(`on a ${name} there is nothing of them before the press`, first.J.every((j) => j[2] < .002 && j[3] < .002));
         const rises = falling.map((f) => f.sink - f.D[1]);
