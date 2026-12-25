@@ -408,7 +408,7 @@ void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy;
   vec2 p=(m-vec2(0.,Wv.z))*Wv.x;float n=(texture2D(W,p*.00062+vec2(.31,.12+t*.05)).b-.5)*.95+(texture2D(W,p*.0019+vec2(.1-t*.08,.6)).b-.5)*.62+(texture2D(N,p*.0058+.7).r-.5)*.16;
   n=mix(min(n,.45),min(n,-.12),ss(.10,.55,-k/Wv.y))*Wv.y*ss(0.,.1,t); // so far out a wave would lie on the page as a drop by itself
   d=min(bt,-k-n);}
- float e=Go>.5?-d:min(-d,Ex.z+60.); // e: how far behind the edge, px; no deeper anywhere than straight below the front, or a wedge shows over the button
+ float e=Go>.5?-d:min(-d,max(Ex.z*.6,60.)); // e: how far behind the edge, px; no deeper anywhere than well below the front, or a wedge shows over the button
  vec4 o=vec4(0.);float sh=exp(-max(d,0.)/mix(9.,26.,up))*ss(.0,.10,t);o=vec4(vec3(0.),mix(.22,.42,dk)*sh*step(0.,d));
  if(e>-1.){float th=ss(0.,150.,e);vec4 w=texture2D(W,vec2(s.x*.0026,s.y*.0052+t*.55)),w2=texture2D(W,vec2(s.x*.0061+.3,s.y*.0125+t*1.1));
   vec2 g=(w.rg-.5)*.6+(w2.rg-.5)*.5;float home=ss(.70,.97,t),run=exp(-e/260.)*up*(1.-home); // home: at its end the tide is the sea itself, so nothing changes when the sea takes over
