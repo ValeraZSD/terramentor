@@ -267,14 +267,14 @@ in vec3 a,d;uniform float sz,rest;out vec2 v;out float r,al;
 vec2 at(vec3 n){vec3 q=n*1.0012-C;return vec2(dot(q,X),-dot(q,Y))*f/-dot(q,Z);}
 void main(){
   vec3 q=a*1.0012-C;float z=-dot(q,Z),fc=dot(normalize(-q),a);
-  r=clamp(f/z*.0145,2.6,6.)*sz;al=rest*smoothstep(.1,.26,fc);
+  r=clamp(f/z*.0155,3.,7.)*sz;al=rest*smoothstep(.1,.26,fc);
   vec2 e=normalize(at(a+d*.01)-at(a)),c=${CORNER};
-  v=c*(r+5.);
+  v=c*(r*1.2+7.);
   c=(shift+at(a)+e*v.x+vec2(-e.y,e.x)*v.y)/res*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);
 }`;
 export const ARROW_F = `${FRAG}in vec2 v;in float r,al;uniform vec3 line,casing;uniform float all,px;
 void main(){
-  float w=.7*px,y=abs(v.y),x=max(dot(vec2(v.x-r,y),vec2(.43,.903)),-v.x-r*.8+y*.35);
+  float w=.7*px,y=abs(v.y),x=max(dot(vec2(v.x-r*1.2,y),vec2(.3,.954)),-v.x-r*.55-y*.7);
   float A=1.-smoothstep(1.-w,1.+w,x);
   o=vec4(pow(mix(line,casing,smoothstep(-w,w,x)),vec3(1./2.2)),1.)*A*al*all;
 }`;
