@@ -489,7 +489,6 @@ console.log('--- "anything new?" ---');
         await A.idle();
     }
     tries.push(A.arrived - triesBefore);
-    clock -= 3 * 61_000;
     check('a repair that failed is tried again with no news, and the round it was in is no failure', [failed.error, failed.retryAt, ...tries], [null, null, 1, 2, 3, 3]);
     const changesNow = A.status().changes - 1;
     // Rows applied, then the file step lost the network: the rows are in the
@@ -721,6 +720,8 @@ console.log('--- an edit made while a round runs survives it ---');
 // ============================================================================
 console.log('--- the clock, and a master that needs an update ---');
 {
+    // The three minutes the repair above waited for: turned back there, the next question for news would be as far away.
+    clock -= 3 * 61_000;
     clock += 10 * 60_000;
     A.driver.syncNow();
     await A.idle();

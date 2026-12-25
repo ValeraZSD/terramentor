@@ -786,6 +786,15 @@ section('deleting the whole picture');
     const drawingNow = one('SELECT covers FROM flashcards WHERE id = ?', packed.cards[0].id).covers;
     const tooMany = await call('POST', `/api/deleted/flashcards/${packed.cards[1].id}/restore`);
     same('a part the picture has no room for stays in Recently deleted, and a sentence says why', [filled.status, filled.body?.cards?.length, tooMany.status, /at most 200/.test(tooMany.body?.error), !!one('SELECT deleted_at FROM flashcards WHERE id = ?', packed.cards[1].id).deleted_at, one('SELECT covers FROM flashcards WHERE id = ?', packed.cards[0].id).covers === drawingNow], [200, 200, 409, true, true, true]);
+    // Two devices drew them, and a sync brought them together: each card keeps its own drawing, and the editor says what is wrong.
+    db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(packed.cards[1].id);
+    const { settleCoverSets: settleAll } = await import(`${B}coverSets.js`);
+    const packedDrawings = () => all('SELECT covers FROM flashcards WHERE cover_set = ? ORDER BY id', packed.set).map(r => r.covers).join();
+    const drawnApart = packedDrawings();
+    settleAll();
+    const over = (await call('GET', `/api/covered-pictures/${packed.cards[0].id}`)).body;
+    const saveOver = await call('PUT', `/api/covered-pictures/${packed.cards[0].id}`, { ...over, heading: 'Name it' });
+    same('a picture with more parts than it can have opens with all of them, and a save says so', [over.shapes?.length, saveOver.status, /at most 200/.test(saveOver.body?.error), packedDrawings() === drawnApart], [201, 400, true, true]);
     db.prepare('DELETE FROM flashcards WHERE cover_set IN (?, ?)').run(many.set, packed.set);
 
     await edit([...moved, extra[0]]);
