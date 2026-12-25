@@ -124,11 +124,13 @@ interface RunsState {
     order: string[];
     /** The run whose screen is open, or null. */
     viewing: string | null;
+    /** That screen is growing over the form it was started from. */
+    rising: boolean;
     /** A form to reopen with what a failed run was started from ("Back"). */
     draft: CreationInput | null;
 }
 
-export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, draft: null }));
+export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null }));
 
 const LIVE: ReadonlySet<CreationStatus> = new Set(['starting', 'live', 'reattached']);
 export const isRunLive = (run: Pick<CreationRun, 'status'> | undefined | null) => !!run && LIVE.has(run.status);
@@ -560,10 +562,10 @@ interface Opening { key: string; at: { x: number; y: number; w: number; h: numbe
 let opening: Opening | null = null;
 const COVER_MS = 5000;
 
-/** A solid `rgb(...)` as three parts of one; anything see-through has no colour of its own. */
+/** A colour as three parts of one; one that is mostly see-through has none of its own. A button under the pointer is a little so. */
 function solid(color: string): [number, number, number] | null {
-    const v = /^rgb\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)\)$/.exec(color);
-    return v && [Number(v[1]) / 255, Number(v[2]) / 255, Number(v[3]) / 255];
+    const [r, g, b, a = 1] = (/^rgba?\((.+)\)$/.exec(color)?.[1] ?? '').split(/[\s,/]+/).map(Number);
+    return a > 0.5 && b !== undefined ? [r / 255, g / 255, b / 255] : null;
 }
 
 /**
@@ -583,9 +585,12 @@ export function openCreationRun(key: string, from?: Element | null, covered?: ()
         opening = {
             key,
             at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,
-            covered: covered && (() => { if (!told) { told = true; covered(); } }),
+            covered: covered && (() => { if (!told) { told = true; useCreationRuns.setState({ rising: false }); covered(); } }),
         };
-        if (covered) window.setTimeout(opening.covered!, COVER_MS);
+        if (covered) {
+            window.setTimeout(opening.covered!, COVER_MS);
+            useCreationRuns.setState({ rising: true });
+        }
     } else covered?.();
     useCreationRuns.setState({ viewing: key });
 }

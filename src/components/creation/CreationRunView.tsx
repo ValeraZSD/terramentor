@@ -387,7 +387,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
     const retryFirst = retryMayHelp(run.failure);
-    const study = <Button variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
+    // Its key keeps it the same button when Go to Course comes up beside it.
+    const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
@@ -500,11 +501,11 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
                                     </>
                                 ) : foot === 'finished' ? (
-                                    <Button variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                    <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                                 ) : foot === 'finished-study' ? (
-                                    // Start Studying keeps the place it had while the run went on.
+                                    // Each button is the one it was: a key pressed on it still lands, and none takes the other's colour.
                                     <>
-                                        <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
+                                        <Button key="course" {...plain} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
                                         {study}
                                     </>
                                 ) : foot === 'setup' ? (

@@ -182,6 +182,10 @@ section('a failed first status request is asked again');
     const calls = [];
     const gl = new Proxy({}, { get: (_, name) => (/^[A-Z_]+$/.test(name) ? 1 : (...x) => { calls.push(name); return x.length ? {} : undefined; }) });
     prepareIslands(gl);
+    // Chromium now and then loses what was just drawn on a canvas it keeps on the graphics card, and a
+    // phase stood without its count for the rest of the run. One kept in memory loses nothing.
+    const drawnOn = readFileSync(join(root, 'src/components/creation/islands/islandsScene.js'), 'utf8').match(/getContext\('2d'[^;,]*(, \{[^}]*\})?\)/g) ?? [];
+    check('the words of the picture are written on canvases kept in memory', drawnOn.length >= 2 && drawnOn.every(x => x.includes('willReadFrequently: true')), drawnOn.join(' '));
     check('the picture\'s programs are sent off as soon as they are asked for', calls.includes('linkProgram') && calls.at(-1) === 'flush', calls.slice(-3).join(' '));
 }
 // Reattaching happens once per page: each case below loads the store afresh.
@@ -468,7 +472,7 @@ if (!HEAD) {
         store: `const s = { theme: 'light', pageTint: null, projects: [], aiTasks: [], a11y: {}, openProject: async (id) => { globalThis.__opened.push(id); }, studyProject() {}, showConfirm: async (ask) => { globalThis.__asked = ask; return false; }, loadProjects() {}, addToast() {} };
             export const useStore = (sel) => sel(s); useStore.getState = () => s; globalThis.__store = s; export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
         i18n: stubs.i18n + "export const currentLocale = () => 'en';",
-        api: 'export const api = { getFirstLesson: async () => ({ written: globalThis.__lesson }) }; export const newAttemptId = () => "a";',
+        api: 'export const api = { getFirstLesson: async () => ({ written: await globalThis.__lesson }) }; export const newAttemptId = () => "a";',
         useAppNavigate: 'export const useAppNavigate = () => () => {};',
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
@@ -531,7 +535,8 @@ if (!HEAD) {
     const waterFrom = async (color) => { pressed.style.backgroundColor = color; await show({}); return screen.takeOpening('k').at; };
     const from = await waterFrom('rgb(51, 102, 255)');
     check('it starts in the middle of it, in its colour', from.x === 140 && from.y === 220 && from.fill?.join() === '0.2,0.4,1', JSON.stringify(from));
-    check('a button one can see through lends no colour', (await waterFrom('rgba(51, 102, 255, 0.5)')).fill === null);
+    check('...also under the pointer, where it is a little see-through', (await waterFrom('rgba(51, 102, 255, 0.91)')).fill?.join() === '0.2,0.4,1');
+    check('a button without a ground of its own lends no colour', (await waterFrom('rgba(51, 102, 255, 0)')).fill === null);
     delete pressed.getBoundingClientRect;
 
     section('every state of the run screen has its way on, and always one to close it');
@@ -572,6 +577,19 @@ if (!HEAD) {
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
     check('Start Studying stays while the last topic is still in the air', !!button('Start Studying') && !button('Go to Course'), names().join());
+    const study = button('Start Studying');
+    study.focus();
+    scene.landed = 4;
+    await elapse(3000);
+    check('...and is the same button, with the focus on it, when Go to Course comes up beside it',
+        !!button('Go to Course') && button('Start Studying') === study && doc.activeElement === study, names().join());
+    let written;
+    await show({ status: 'complete', tree: course(4) }, { lesson: new Promise(r => { written = r; }), landed: 4 });
+    const alone = names().join(), toCourse = button('Go to Course');
+    toCourse?.focus();
+    written(true);
+    await elapse(400);
+    check('...and so is Go to Course, when it was there first', !alone.includes("Start Studying") && !!button('Start Studying') && doc.activeElement === toCourse && button('Go to Course') === toCourse, `${alone} / ${names().join()}`);
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -647,10 +665,12 @@ if (!HEAD) {
     let covered = 0;
     await show({ covered: () => { covered++; } });
     await elapse(500);
+    const rising = () => screen.useCreationRuns.getState().rising;
     check('the form under the screen stays until the sea has covered it', covered === 0);
+    check('...and the task card is told to stay away as long', rising() === true);
     check('...and the scene that comes in over it is made once', scene.made === 1, `${scene.made} scene(s)`);
     await elapse(700);
-    check('...and is let go once', covered === 1, String(covered));
+    check('...and is let go once, the task card with it', covered === 1 && rising() === false, `${covered}, ${rising()}`);
     covered = 0;
     globalThis.__slow = true;
     await show({ covered: () => { covered++; } });
