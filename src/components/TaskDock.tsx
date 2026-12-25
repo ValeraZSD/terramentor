@@ -167,20 +167,25 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
     // more presses, but it is still in the DOM for a third of a second, and
     // leaving the keyboard inside an `aria-hidden` subtree is its own fault. It
     // goes on to the row below, else the one above, else the summary: dropped,
-    // the next Tab would start from the top of the page.
+    // the next Tab would start from the top of the page. Then it is shut, so
+    // that Tab does not come back in; not on the element, which would drop the
+    // focus before it is handed on.
     useEffect(() => {
-        if (!leaving) return;
         const el = ref.current;
+        if (!leaving || !el) return;
         const active = document.activeElement as HTMLElement | null;
-        if (!el || !active || !el.contains(active)) return;
-        const bar = el.closest('[data-task-bar]');
-        const rows = Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-open]') ?? [])
-            .filter(r => !r.closest('[aria-hidden="true"]'));
-        const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
-            ?? rows[rows.length - 1]
-            ?? Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-summary]') ?? []).find(r => !r.closest('[aria-hidden="true"]'));
-        if (next) next.focus();
-        else active.blur();
+        if (active && el.contains(active)) {
+            const bar = el.closest('[data-task-bar]');
+            const rows = Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-open]') ?? [])
+                .filter(r => !r.closest('[aria-hidden="true"]'));
+            const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
+                ?? rows[rows.length - 1]
+                ?? Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-summary]') ?? []).find(r => !r.closest('[aria-hidden="true"]'));
+            if (next) next.focus();
+            else active.blur();
+        }
+        el.toggleAttribute('inert', true);
+        return () => { el.toggleAttribute('inert', false); };
     }, [leaving]);
     return (
         <div

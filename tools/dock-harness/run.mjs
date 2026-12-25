@@ -570,8 +570,12 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await later(20000);
     check('...which stays for as long as the keyboard is there', !!card(), true);
     act(() => document.activeElement.blur());
+    const goes = () => $$('[data-task-open]')[0]?.closest('[aria-hidden="true"]');
+    for (let i = 0; i < 100 && card() && !goes(); i++) await act(() => new Promise(r => setTimeout(r, 10)));
+    check('...then fades, out of reach of the pointer and of Tab',
+        [goes()?.firstElementChild.style.pointerEvents, goes()?.hasAttribute('inert')], ['none', true]);
     await later(20000);
-    check('...and no longer', !!card(), false);
+    check('...and is gone', !!card(), false);
 
     await show([]);
     await show([write('c1', MUSIC, landed), lessons, map]);
