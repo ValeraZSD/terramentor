@@ -90,7 +90,12 @@ console.log('--- 1. the water runs on across the page change ---');
         const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2])).filter((l) => Math.min(...l) > 0);
         ok(`on a ${name} another tongue takes the lead on the way down`, new Set(lowest.map((l) => l.indexOf(Math.min(...l)))).size > 1);
         ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
-        const first = pourIn(0, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
+        const ahead = [.18, .22, .26, .3].map((t) => {
+            const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), body = f.size * f.E[2] / ((f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4);
+            return Math.max(...f.J.map((j) => .88 - j[1] + j[2])) / body;
+        });
+        ok(`on a ${name} they are well ahead of the water behind them`, Math.min(...ahead) > 1.12, ahead.map((n) => n.toFixed(2)).join(' '));
+        const first = pourIn(0,{ x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
         ok(`on a ${name} there is nothing of them before the press`, first.J.every((j) => j[2] < .002 && j[3] < .002));
         const rises = falling.map((f) => f.sink - f.D[1]);
         ok(`on a ${name} the water runs down inside and leaves the mark to rise`, rises.every((y, n) => !n || y >= rises[n - 1] - 1e-9) && falling[0].D[1] < -.2 && pourIn(1, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).D[1] === 0);
