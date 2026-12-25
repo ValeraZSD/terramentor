@@ -1089,8 +1089,8 @@ console.log('\n--- installing an update ends in one load of the new version ---'
      *  `resumed`: the page was loaded by hand in the middle of it instead, or (`phase` 'reloading') is the new version's own.
      *  `hidden`: nobody is looking at the tab until the film has been waiting for them. `oldFilm`: it cannot do `finish` yet.
      *  `noFilm`: its file never came. `page`: the build this page was loaded from.
-     *  `lost`: the new version's worker takes over as the page is being left, and the load goes with the old one. */
-    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build', noBuild = false, lost = false }) => {
+     *  `lost`: the new version's worker takes over as the page is being left, and the load goes with the old one; a number: so many loads are lost. */
+    const install = async ({ from, server, result = () => null, resumed = false, phase = 'installing', hidden = false, oldFilm = false, noFilm = false, page: ownBuild = phase === 'reloading' ? 'the-new-build' : 'the-old-build', noBuild = false, lost = 0 }) => {
         const seen = { pings: 0, whileHidden: null, asked: 0, last: undefined, reloadedOn: [], film: [], said: [], queued: [] };
         const film = {
             active: false, record: null, ready() { },
@@ -1113,7 +1113,7 @@ console.log('\n--- installing an update ends in one load of the new version ---'
         const load = new Promise((r) => { loaded = r; });
         globalThis.window = { terramentorMoment: noFilm ? undefined : film, location: { reload: () => {
             seen.reloadedOn.push(seen.last);
-            if (lost && seen.reloadedOn.length === 1) worker.dispatchEvent(new Event('controllerchange'));
+            if (seen.reloadedOn.length <= lost) { if (seen.reloadedOn.length === 1) worker.dispatchEvent(new Event('controllerchange')); }
             else loaded('loaded');
         } } };
         globalThis.location = { hostname: 'pc.example' };
@@ -1173,8 +1173,11 @@ console.log('\n--- installing an update ends in one load of the new version ---'
     check('the page loads once, when the new version answers', plain.reloadedOn, ['1.11.0']);
     check('...with the film kept for the page that follows', plain.film, ['start', 'carry']);
     check('...and the app\'s own reload for a new build is held back, not a second one', plain.queued, []);
-    const lost = await install({ from: '1.10.0', server: around, lost: true });
+    const lost = await install({ from: '1.10.0', server: around, lost: 1 });
     check('a load that is lost to the new worker taking over is asked for once more', [lost.end, lost.reloadedOn], ['loaded', ['1.11.0', '1.11.0']]);
+    const gone = await install({ from: '1.10.0', server: (n) => (n > 5 && n < 9 ? null : around(n)), lost: 2 });
+    check('one that is lost again is asked for later, from a server that is there', [gone.end, gone.reloadedOn, gone.asked], ['loaded', ['1.11.0', '1.11.0', '1.11.0'], 9]);
+    check('...with the film told that it takes longer', [gone.film, gone.said.at(-1)?.startsWith('This is taking longer than usual.')], [['start', 'carry'], true]);
     const byHand = await install({ from: '1.10.0', server: around, resumed: true });
     check('a page loaded by hand in the middle waits on, and loads the new version once', [byHand.reloadedOn, byHand.film], [['1.11.0'], ['carry']]);
     const after = await install({ from: '1.10.0', server: () => '1.11.0', resumed: true, phase: 'reloading' });

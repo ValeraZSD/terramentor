@@ -20,7 +20,8 @@ import i18n from '../i18n';
 import type { ReloadFilm } from '../reloadWater/film';
 import { motionReduced } from './accessibility';
 import { installNewBuild } from './installUpdate';
-import { ask, dropWaiting, fetchNewVersion, loadPage, pause, runWaiting } from './updateMoment';
+import { loadPage } from './loadPage';
+import { ask, dropWaiting, fetchNewVersion, pause, runWaiting } from './updateMoment';
 
 const SCRIPT = '/reload-water.js';
 /** Between two questions to a server that is away. */

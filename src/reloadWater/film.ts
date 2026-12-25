@@ -19,6 +19,7 @@
 import { POUR } from '../components/welcome/water/pour';
 import type { Box, Look } from '../components/welcome/water/scene';
 import type { Rgb } from '../components/welcome/water/textures';
+import { loadPage } from '../utils/loadPage';
 import { HELD, START, turn, type Pace } from './clock';
 import { Reel, WORDS, clock, saidAt, type News, type Order, type Said, type Setup } from './reel';
 
@@ -102,6 +103,8 @@ function film(): ReloadFilm {
     let saying: Promise<void> = Promise.resolve();
     /** Resolves once one sheet draws and nothing is about to change hands. */
     let settled: Promise<void> = Promise.resolve();
+    /** The page that was asked for from here, while anybody waits for it. */
+    let coming: AbortController | null = null;
     let leaving: Promise<void> | null = null, gone: () => void = () => { };
 
     const now = () => (clock() - kept!.zero) / 1000;
@@ -421,6 +424,7 @@ function film(): ReloadFilm {
 
         leave() {
             if (!api.active) return Promise.resolve();
+            coming?.abort();
             return leaving ??= (async () => {
                 const free = new Promise<void>((r) => { gone = r; });
                 forget();
@@ -453,7 +457,7 @@ function film(): ReloadFilm {
             })();
         },
 
-        drop() { forget(); clear(); },
+        drop() { coming?.abort(); forget(); clear(); },
     };
     let scale = 1;
 
@@ -478,7 +482,9 @@ function film(): ReloadFilm {
             void fetch('/api/build', { cache: 'no-store', credentials: 'include' }).then(async (res) => {
                 if (res.status >= 500 || mine !== press) return;
                 await api.carry();
-                if (kept && !leaving && mine === press) window.location.reload();
+                if (!kept || leaving || mine !== press) return;
+                coming?.abort();
+                loadPage((coming = new AbortController()).signal);
             }).catch(() => { /* not there: the button comes again */ });
         };
         stop = () => { void api.leave(); };

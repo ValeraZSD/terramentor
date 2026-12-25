@@ -18,6 +18,7 @@
 
 import i18n from '../i18n';
 import { ownBuildId } from './freshness';
+import { loadPage } from './loadPage';
 import { takeOverNow } from '../sw-register';
 import { pingNow } from '../hooks/useDesktop';
 import type { UpdateResult } from '../types';
@@ -48,6 +49,8 @@ const STUCK_MS = 180_000;
 /** The longest the new version's files are waited for before the page loads
  *  anyway and fetches the rest itself. */
 const FETCH_MS = 20_000;
+/** A page asked for that long ago and still not here is not coming. */
+const COME_MS = 30_000;
 /** The film is never shorter than this: a restart can take two seconds, and a
  *  picture that comes and goes at once reads as a glitch. */
 const LEAST_MS = 3_200;
@@ -211,23 +214,6 @@ export async function fetchNewVersion(): Promise<void> {
     })());
 }
 
-/** How long after a worker took over a page that is still here asks again. */
-const LOST_MS = 300;
-
-/**
- * Load this page again, and once more if a worker takes over meanwhile. The new
- * version's worker can take its time to, and then does so the moment the page is
- * being left: the old worker goes, and with it the load it was carrying, and
- * nothing would ever come. A load that was still coming only starts again.
- * `signal`: nobody waits for the page any longer.
- */
-export function loadPage(signal?: AbortSignal): void {
-    navigator.serviceWorker?.addEventListener('controllerchange', () => {
-        void pause(LOST_MS).then(() => { if (!signal?.aborted) window.location.reload(); });
-    }, { once: true, signal });
-    window.location.reload();
-}
-
 /** Load the page on the new version. Never resolves: the page ends. */
 async function goToNewVersion(): Promise<never> {
     pingNow();
@@ -235,8 +221,17 @@ async function goToNewVersion(): Promise<never> {
     if (film?.active) film.say(i18n.t("Almost there."));
     await fetchNewVersion();
     if (film?.active) film.carry();
-    loadPage();
-    return new Promise<never>(() => { });
+    for (;;) {
+        const waiting = new AbortController();
+        loadPage(waiting.signal);
+        // The page ends here. One that is still up was never answered: it asks
+        // again, and only a server that is there, or it would end on the
+        // browser's own error page.
+        await pause(COME_MS);
+        waiting.abort();
+        window.terramentorMoment?.say(stuckLine());
+        while (!await ask('/api/version')) await pause(ASK_MS);
+    }
 }
 
 /**
