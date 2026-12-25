@@ -147,7 +147,7 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     const piece = (v) => Buffer.from(new Int16Array(2400).fill(Math.round(v * 32767)).buffer).toString('base64');
     for (const v of [0.02, 0.15]) await t.push({ type: 'audio', data: piece(v) });
     const at = (seconds) => { sounds.currentTime = seconds; return Math.round(talk.tutorLevel() * 100) / 100; };
-    const seen = [at(0.01), at(0.08), at(0.17), at(0.3)];
+    const seen = [at(0.01), at(0.08), at(0.16), at(0.3)];
     ok('the tutor is seen as loud as it is heard: nothing before the sound, each piece in its turn, nothing after', seen.join() === '0,0.12,0.9,0', seen);
     sounds.currentTime = 0;
     await t.push({ type: 'audio', data: piece(0.15) });

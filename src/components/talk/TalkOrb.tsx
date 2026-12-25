@@ -42,8 +42,8 @@ export default function TalkOrb({ size, place, over = false, beside = false, mic
     const icon = (shown: boolean) => `absolute h-1/2 w-1/2 transition-opacity duration-200 ${shown ? '' : 'opacity-0'}`;
     return (
         <span data-talk-orb={place} data-talk-mode={mode} aria-hidden="true"
-            className={`pointer-events-none relative grid shrink-0 place-items-center ${filled ? 'text-on-accent' : 'text-secondary'}`} style={{ width: `${size}rem`, height: `${size}rem` }}>
-            <canvas ref={ref} className="absolute max-w-none" style={{ insetInlineStart: SPILL, top: SPILL, width: ROOM, height: ROOM }} />
+            className={`relative grid shrink-0 place-items-center ${filled ? 'text-on-accent' : 'text-secondary'}`} style={{ width: `${size}rem`, height: `${size}rem` }}>
+            <canvas ref={ref} className="pointer-events-none absolute max-w-none" style={{ insetInlineStart: SPILL, top: SPILL, width: ROOM, height: ROOM }} />
             <Mic className={icon(mark === 'mic')} />
             <MicOff className={icon(mark === 'off')} />
             <Pause className={icon(mark === 'pause')} />
@@ -71,5 +71,5 @@ export function TalkEdge({ side }: { side: 'top' | 'bottom' }) {
             drawEdge(canvas.c, canvas.w, canvas.h, f, colours(), { x, rise: side === 'top' ? 7 : 0, down: side === 'bottom' });
         });
     }, [side]);
-    return <canvas ref={ref} data-talk-edge="" data-side={side} aria-hidden="true" className={`pointer-events-none absolute inset-x-0 w-full ${side === 'top' ? 'bottom-full h-5' : 'top-full z-10 h-3'}`} />;
+    return <canvas ref={ref} data-talk-edge="" data-side={side} aria-hidden="true" className={`pointer-events-none absolute inset-x-0 w-full ${side === 'top' ? 'bottom-full z-10 h-5' : 'top-full z-10 h-3'}`} />;
 }

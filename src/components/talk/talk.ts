@@ -106,7 +106,7 @@ interface Run {
     voices: Set<AudioBufferSourceNode>;
     playhead: number;
     /** How loud each piece of the tutor's voice is, step by step from the moment it is heard. */
-    loud: { from: number; steps: number[] }[];
+    loud: { from: number; to: number; steps: number[] }[];
     quiet: ReturnType<typeof setTimeout> | null;
     queue: { pcm: ArrayBuffer; epoch: number }[];
     sending: boolean;
@@ -142,7 +142,7 @@ export function tutorLevel(): number {
     if (!run) return 0;
     const { ctx, loud } = run;
     const now = ctx.currentTime - (ctx.outputLatency || 0);
-    while (loud.length && loud[0].from + loud[0].steps.length * LOUD_STEP <= now) loud.shift();
+    while (loud.length && loud[0].to <= now) loud.shift();
     return loud.length && now >= loud[0].from ? loud[0].steps[Math.floor((now - loud[0].from) / LOUD_STEP)] ?? 0 : 0;
 }
 
@@ -208,7 +208,7 @@ function play(r: Run, data: string): void {
         for (let j = i; j < end; j++) sum += samples[j] * samples[j];
         steps.push(Math.min(1, Math.sqrt(sum / (end - i)) * 6));
     }
-    r.loud.push({ from: at, steps });
+    r.loud.push({ from: at, to: r.playhead, steps });
     r.voices.add(src);
     if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
     src.onended = () => {

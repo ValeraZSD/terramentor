@@ -61,7 +61,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
-            import { useTalk } from './src/components/talk/talk'; import TalkLine from './src/components/talk/TalkLine';
+            import { useTalk } from './src/components/talk/talk'; import TalkLine from './src/components/talk/TalkLine'; import TalkGuide from './src/components/talk/TalkGuide';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -76,12 +76,12 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            const mountTalk = (el) => {
+            const mountTalk = (el, Part = TalkLine) => {
                 const root = createRoot(el);
-                act(() => root.render(createElement(MemoryRouter, null, createElement(TalkLine))));
+                act(() => root.render(createElement(MemoryRouter, null, createElement(Part))));
                 return root;
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, useTalk, act, drawer };`,
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, useTalk, act, drawer };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1770,6 +1770,48 @@ section('the words a talk could not save');
     check('its Dismiss puts away the words and not the reason the talk ended', !line() && !panel() && notice()?.dataset.talkNotice === 'key', p.text());
     await set({ problem: null, over });
     check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
+    await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('a line about the talk points at its button');
+{
+    const p = page();
+    const { useTalk, mountTalk, TalkGuide } = p.w.__gate;
+    const doc = p.w.document;
+    // The one button on the screen, and whether a screen lies over it.
+    const button = doc.body.appendChild(doc.createElement('button'));
+    let covered = false, presses = 0;
+    button.addEventListener('click', () => { presses++; });
+    p.w.Element.prototype.getBoundingClientRect = () => ({ left: 980, right: 1020, top: 700, bottom: 740, width: 40, height: 40, x: 980, y: 700 });
+    doc.elementFromPoint = () => (covered ? doc.body : button);
+    const is = (name, value) => { for (const a of ['data-talk-way', 'data-assistant']) button.removeAttribute(a); button.setAttribute(name, value); };
+    const hint = () => doc.querySelector('[data-talk-hint]');
+    const shown = () => (hint() && hint().style.visibility !== 'hidden' ? hint().textContent : null);
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const open = (yes) => p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); });
+    const later = (ms) => p.act(async () => { await new Promise(r => setTimeout(r, ms)); await settle(); });
+    let root = null;
+    await p.act(async () => { root = mountTalk(doc.body.appendChild(doc.createElement('div')), TalkGuide); await settle(); });
+    await open(true);
+    is('data-talk-way', ''); covered = true;
+    await set({ phase: 'live' });
+    await open(false); await later(1200);
+    check('a line with nothing to point at goes by itself, unseen', !hint());
+    covered = false;
+    await open(true); await open(false);
+    check('...so it is still said the first time the button can be seen', /goes on here/.test(shown()), shown());
+    await open(true); await open(false);
+    check('...and never again', !hint(), shown());
+    is('data-talk-way', 'here');
+    await set({ phase: 'paused', why: 'quiet' });
+    check('a talk that paused by itself is said over a card review too', /nobody spoke/.test(shown()), shown());
+    await p.fire(hint().querySelector('button'), 'click');
+    check('...and its press is the press of the button it points at', presses === 1 && !hint(), presses);
+    is('data-assistant', '');
+    await set({ phase: 'idle', why: '', over: { why: 'elsewhere', liveMs: 90_000, usd: 0.1 } });
+    check('a talk that ended by itself is said at the assistant\'s own button', /another window/.test(shown()), shown());
+    await open(true); await open(false);
+    check('...and not again once the assistant was open', !hint(), shown());
     await p.act(async () => { root.unmount(); }); p.close();
 }
 

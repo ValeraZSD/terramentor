@@ -69,7 +69,7 @@ function storedAssistantWidth(): number {
  * the update button share: at `sm` the words dropped to 12px beside 14px tabs.
  * `subtle` while its screen is the one open.
  */
-function BarAction({ labelled, active = false, onClick, icon, text, label, title }: {
+function BarAction({ labelled, active = false, onClick, icon, text, label, title, assistant = false }: {
     labelled: boolean;
     active?: boolean;
     onClick: () => void;
@@ -78,12 +78,15 @@ function BarAction({ labelled, active = false, onClick, icon, text, label, title
     /** The name when only the icon is drawn. */
     label: string;
     title?: string;
+    /** The assistant's: what a line about a talk that ended points at (TalkGuide). */
+    assistant?: boolean;
 }) {
+    const shared = { 'data-assistant': assistant ? '' : undefined };
     const variant = active ? 'subtle' : 'quiet';
     const current = active ? 'page' as const : undefined;
     return labelled
-        ? <Button variant={variant} icon={icon} title={title} aria-current={current} onClick={onClick} className="whitespace-nowrap">{text}</Button>
-        : <IconButton variant={variant} icon={icon} label={label} title={title ?? label} aria-current={current} onClick={onClick} />;
+        ? <Button {...shared} variant={variant} icon={icon} title={title} aria-current={current} onClick={onClick} className="whitespace-nowrap">{text}</Button>
+        : <IconButton {...shared} variant={variant} icon={icon} label={label} title={title ?? label} aria-current={current} onClick={onClick} />;
 }
 
 /** The assistant, or, while a talk goes on with the assistant closed, the talk: as wide as the longest of its
@@ -103,6 +106,7 @@ function AssistantAction({ labelled, hasKeyboard }: { labelled: boolean; hasKeyb
                 text={t("Assistant")}
                 label={hasKeyboard ? t("Open the assistant (a)") : t("Open the assistant")}
                 title={hasKeyboard ? t("Ask the assistant (a)") : t("Ask the assistant")}
+                assistant
             />
         );
     }

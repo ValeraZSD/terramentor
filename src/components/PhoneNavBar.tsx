@@ -206,6 +206,7 @@ export default function PhoneNavBar() {
                         type="button"
                         data-tab=""
                         data-place={key}
+                        data-assistant={key === 'assistant' ? '' : undefined}
                         aria-haspopup={key === 'assistant' ? 'dialog' : undefined}
                         aria-expanded={key === 'assistant' ? assistantOpen : undefined}
                         // In a course, Courses is the place it belongs to, not this page.
