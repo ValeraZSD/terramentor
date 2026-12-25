@@ -267,7 +267,7 @@ const RUDDER = 0.16, // seconds until it lies where it is put
     TIGHT = 1 / 0.64, // its smallest turning circle, one over boats
     ROUND = 2.3, // and how fast it comes round at most: a sharp turn is sailed slowly
     FAST = 3, // boats a second
-    NARROW = 1.5, // between two coasts
+    NARROW = 1.9, // between two coasts
     CALM = 1.35;
 
 /**

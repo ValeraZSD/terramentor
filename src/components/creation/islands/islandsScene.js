@@ -2333,7 +2333,7 @@ export function createIslands(canvas, env) {
                 const c =
                     (o - 1) * 0.8 +
                     away(px, py) +
-                    tight(px, py) * 0.5 +
+                    tight(px, py) * 1 +
                     Math.min(C[cellOf(px, py)], 900) * 0.1 +
                     (px < HX + 16 || px > w - HX - 16 ? 40 : 0) +
                     (hyp(px - aim[0], py - aim[1]) / U) * 1.2 +
