@@ -755,6 +755,11 @@ try {
         const lost = await cut({ limitUsd: 5 });
         lost.f.emit({ type: 'link', up: false }); lost.f.emit({ type: 'link', up: true });
         ok('...and one the link was lost in', Math.abs(lost.s.state().usd - 0.603) < 1e-5, lost.s.state().usd);
+        const dear = await cut();
+        const asked = dear.f.prompts.length;
+        dear.f.emit({ type: 'link', up: false }); dear.f.emit({ type: 'link', up: true });
+        ok('one the link was lost in that goes past the limit pauses the talk, and no other answer is asked for',
+            dear.s.state().state === 'paused' && dear.s.state().why === 'limit' && dear.f.prompts.length === asked, [dear.s.state(), dear.f.prompts.length - asked]);
         ok('an answer the engine counted is not counted twice', Math.abs(whole.s.state().usd - 0.4) < 1e-5, whole.s.state().usd);
     }
     {

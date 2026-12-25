@@ -444,6 +444,8 @@ export function createTalkSession({
         // The count for an answer the link was lost in never comes.
         if (e.type === 'link' && !e.up) countCut();
         onEvent(e);
+        // That answer may have been the one past the limit: no other is asked for on the next link.
+        if (e.type === 'link' && !e.up && state === 'live' && usage.usd >= limit) pause('limit');
     }
 
     /** @param {any} e */
