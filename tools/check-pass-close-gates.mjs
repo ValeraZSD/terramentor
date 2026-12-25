@@ -194,11 +194,13 @@ const stubPlugin = {
 };
 const cacheDir = join(repo, 'node_modules', '.cache');
 mkdirSync(cacheDir, { recursive: true });
+// The ring of the checkout under test; one from before the ring has none, and its ring cases fail.
+const ringFile = join(ROOT, 'src', 'utils', 'checkRing.ts');
 const out = join(mkdtempSync(join(cacheDir, 'check-pass-close-gates-')), 'bundle.cjs');
 await esbuild.build({
     stdin: {
         contents: `export { default as MasteryGateModal } from '${join(compRoot, 'MasteryGateModal.tsx').replace(/\\/g, '/')}';
-            export * as ring from '${join(repo, 'src', 'utils', 'checkRing.ts').replace(/\\/g, '/')}';`,
+            ${existsSync(ringFile) ? `export * as ring from '${ringFile.replace(/\\/g, '/')}';` : 'export const ring = null;'}`,
         resolveDir: repo, loader: 'tsx',
     },
     bundle: true, format: 'cjs', platform: 'node', outfile: out,
@@ -603,7 +605,8 @@ console.log('--- the Atlas line opens the map on the topic ---');
 }
 
 console.log('--- the ring ---');
-{
+if (!ring) check('this checkout has a ring to draw', false, ringFile);
+else {
     // A length that is not a number draws nothing, and the canvas says nothing about it.
     // A missing value is the same fault, passed to a call or set on the canvas (a width, an opacity).
     // Points and paint are counted apart from the rest: clearing the canvas passes numbers too.
@@ -617,10 +620,12 @@ console.log('--- the ring ---');
         return k === 'createLinearGradient' ? { addColorStop: (...stop) => { seen.push(...stop); } } : undefined;
     }, set: (_, k, v) => { seen.push(v); return true; } });
     const bad = [], wrapped = [];
+    // Thirty frames a second, and the one it comes to rest on.
+    const moments = [...Array.from({ length: Math.ceil(ring.RING_END * 30) }, (_, i) => i / 30), ring.RING_END];
     ctxArc = (from, to, back) => { if (back && to > from + 1e-9) wrapped.push(`${from.toFixed(3)} to ${to.toFixed(3)}`); };
     for (let n = 1; n <= 30; n++) for (const phone of [true, false]) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
         const scene = ring.createRing(ctx, { width: 366, centre: 183, phone, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
-        for (let t = 0; t <= ring.RING_END; t += 1 / 30) {
+        for (const t of moments) {
             seen.length = points = painted = 0; scene.draw(t);
             if (!painted || seen.some(v => v === undefined || (typeof v === 'number' && !Number.isFinite(v)))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
         }
