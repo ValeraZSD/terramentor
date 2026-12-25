@@ -2421,6 +2421,7 @@
   "New description": "新しい説明",
   "New edition": "新しい版",
   "New flashcards per course per day": "コースごとの1日の新規フラッシュカード数",
+  "New on the map": "地図に加わりました",
   "New password": "新しいパスワード",
   "New password must be at least {{count}} characters_other": "新しいパスワードは {{count}} 文字以上にしてください",
   "New password must be at least 10 characters.": "新しいパスワードは10文字以上にしてください。",

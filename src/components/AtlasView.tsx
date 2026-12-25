@@ -11,6 +11,7 @@ import CourseList from './atlas/CourseList';
 import TopicMark from './atlas/TopicMark';
 import TracePanel from './atlas/TracePanel';
 import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
+import { newOnTheMap } from './atlas/homeView';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
@@ -274,6 +275,10 @@ export default function AtlasView() {
     // the resting state — the replay is a way of watching a path that is
     // already there, never the only way to see it.
     const [traceId, setTraceId] = useState<number | null>(null);
+    /** The course the map opened on because it was not on it the last time. */
+    const [arrivedId, setArrivedId] = useState<number | null>(null);
+    /** The reader has pressed something here: the map is theirs, and does not turn by itself. */
+    const touched = useRef(false);
     /** Whether the viewer's own settings are open — see `AtlasSettingsModal`. */
     const [settingsOpen, setSettingsOpen] = useState(false);
     /** The index's scroller — the one thing a pick on the map may move. */
@@ -405,6 +410,7 @@ export default function AtlasView() {
                 const inPlayer = !!closeRef.current?.closest('[role="group"]')?.contains(document.activeElement);
                 s.stop();
                 setTraceId(null);
+                setArrivedId(null);
                 if (inPlayer) stageRef.current?.canvas()?.focus();
             }
             else setFullscreen(false);
@@ -422,6 +428,8 @@ export default function AtlasView() {
     // here, and the player that shows it is handed to whichever surface is drawn.
     useEffect(() => {
         if (playing) stageRef.current?.followJourney();
+        // Not replayed, the course is still what this map is about: the other surface opens on it too.
+        else if (trace) requestAnimationFrame(() => requestAnimationFrame(() => stageRef.current?.frameOnCourse(trace)));
         // `playing` is deliberately not a dependency: this is about the SURFACE
         // changing under a running replay, and starting one already follows.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -481,8 +489,27 @@ export default function AtlasView() {
         });
     };
 
+    // The land keeps its places, so a course that was just added can lie anywhere, on a phone
+    // past the edge of the screen. The first time it is on the map the map opens on it, traced
+    // as if it had been picked: framed, named, and let go with the same ✕.
+    useEffect(() => {
+        if (!data?.available || touched.current) return;
+        const id = newOnTheMap(listCourses(data.regions).map(c => c.id));
+        if (id == null) return;
+        setArrivedId(id);
+        setTraceId(id);
+        const regionsNow = data.regions;
+        // Two frames on: the player has its place by then, and the map its size.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (touched.current) return;
+            const next = traceCourse(regionsNow, id);
+            if (next) stageRef.current?.frameOnCourse(next);
+        }));
+    }, [data]);
+
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);
+        setArrivedId(null);
         stop();
         // Go to the course, the way picking a region goes to the region.
         // Without this, choosing a course that lives in one or two bubbles
@@ -758,6 +785,7 @@ export default function AtlasView() {
             course={tracedCourse}
             swatch={swatches.find(s => s.id === tracedCourse.id)?.color ?? null}
             onClose={() => stopTracing(narrow)}
+            arrived={tracedCourse.id === arrivedId}
             trace={trace}
             step={journeyStep}
             playing={playing}
@@ -1129,7 +1157,13 @@ export default function AtlasView() {
         // the server rebuilds behind it, and since the cache follows progress
         // that rebuild takes seconds after a study session — seconds of a
         // greyed-out page over a map that is still right.
-        <div ref={rootRef} className="h-full">
+        <div
+            ref={rootRef}
+            className="h-full"
+            onPointerDownCapture={() => { touched.current = true; }}
+            onWheelCapture={() => { touched.current = true; }}
+            onKeyDownCapture={() => { touched.current = true; }}
+        >
             {/* The top bar already names the page; the heading is for the
                 outline a screen reader walks, not for the eye. */}
             <h1 className="sr-only">{tr("Atlas")}</h1>

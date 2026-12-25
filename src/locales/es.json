@@ -2887,6 +2887,7 @@
   "New description": "Descripción nueva",
   "New edition": "Nueva edición",
   "New flashcards per course per day": "Tarjetas nuevas por curso y día",
+  "New on the map": "Nuevo en el mapa",
   "New password": "Nueva contraseña",
   "New password must be at least {{count}} characters_many": "La nueva contraseña debe tener al menos {{count}} caracteres",
   "New password must be at least {{count}} characters_one": "La nueva contraseña debe tener al menos {{count}} carácter",
