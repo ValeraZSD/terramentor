@@ -206,8 +206,17 @@ console.log('\n--- determinism (a map must be recognisable next visit) ---');
 invalidateAtlas();
 const again = await buildAtlas({ refresh: true });
 const shape = (a) => JSON.stringify(a.regions.map(r => [r.label, r.size, r.x.toFixed(6), r.y.toFixed(6)]));
-check('two independent builds draw the identical map', shape(atlas) === shape(again),
+check('two builds draw the identical map', shape(atlas) === shape(again),
     `${shape(atlas)}\n      vs ${shape(again)}`);
+// The places are stored (`mapPlaces.js`), so the layout itself is only seen with none stored.
+const forgetPlaces = () => {
+    db.exec('DELETE FROM map_state; DELETE FROM map_regions');
+    invalidateAtlas();
+};
+forgetPlaces();
+const afresh = await buildAtlas({ refresh: true });
+check('two whole layouts of one library are identical', shape(atlas) === shape(afresh),
+    `${shape(atlas)}\n      vs ${shape(afresh)}`);
 check('bridges come out in the same order',
     JSON.stringify(atlas.bridges.map(b => [b.a.id, b.b.id])) ===
     JSON.stringify(again.bridges.map(b => [b.a.id, b.b.id])));

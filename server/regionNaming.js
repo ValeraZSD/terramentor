@@ -8,8 +8,9 @@
 //
 //   - An ENRICHMENT, never a step in drawing: no model, no cached name or a junk
 //     answer leaves the medoid label standing.
-//   - CACHED BY MEMBER SET, not region index (regions renumber as the library grows),
-//     so an unchanged region keeps its name across rebuilds.
+//   - CACHED BY THE REGION'S KEY: the hash of the topics it started with, which the
+//     stored map keeps for as long as the region lives (`mapPlaces.js`). A region that
+//     grows keeps its name, and is named again once it is `RENAME_GROWTH` times as big.
 //   - The model is NOT in that key. A name is validated prose, not a vector from an
 //     incomparable space; keying on the model hid most good names whenever the chat
 //     model changed. It is still RECORDED, as provenance and for failure counts.
@@ -171,8 +172,31 @@ function storeRegionName(signature, label, model, memberCount) {
     db.prepare(
         `INSERT INTO region_names (signature, label, model, member_count)
          VALUES (?, ?, ?, ?)
-         ON CONFLICT(signature) DO UPDATE SET label = excluded.label, model = excluded.model`
+         ON CONFLICT(signature) DO UPDATE SET label = excluded.label, model = excluded.model,
+           member_count = excluded.member_count`
     ).run(signature, label, model, memberCount);
+}
+
+/**
+ * What a region's name is stored under: the hash of the topics it STARTED with, kept on the
+ * stored map (`mapPlaces.js`) while it grows, else the hash of what it holds.
+ */
+const keyOf = (region) => region.key || regionSignature(region.members.map(m => m.id));
+
+/** A model names a region again once it is this many times the size it was named at. */
+export const RENAME_GROWTH = 1.5;
+
+/**
+ * Has the region outgrown a model's name? The old name stays on the map until a new one
+ * arrives. A name the learner typed is never outgrown.
+ */
+function outgrown(signature, size) {
+    try {
+        const row = db.prepare('SELECT model, member_count FROM region_names WHERE signature = ?').get(signature);
+        return !!row && row.model !== USER_MODEL && row.member_count > 0 && size >= row.member_count * RENAME_GROWTH;
+    } catch (_) {
+        return false;
+    }
 }
 
 /**
@@ -184,7 +208,7 @@ export function cachedNamesFor(regions) {
     const out = new Map();
     for (let i = 0; i < regions.length; i++) {
         const ids = regions[i].members.map(m => m.id);
-        const signature = regionSignature(ids);
+        const signature = keyOf(regions[i]);
         let label = getCachedRegionName(signature);
         if (!label && legacyModels.length) label = adoptLegacyName(ids, signature, legacyModels);
         if (label && !keepCachedName(signature, label)) label = null;
@@ -485,10 +509,10 @@ export function scheduleRegionNaming(regions, { onNamed = null } = {}) {
     let exhaustedCount = 0;
     for (const r of regions) {
         if (!r?.members || r.members.length < MIN_NAMEABLE) continue;
-        const signature = regionSignature(r.members.map(m => m.id));
-        if (getCachedRegionName(signature)) continue;
+        const signature = keyOf(r);
+        if (getCachedRegionName(signature) && !outgrown(signature, r.members.length)) continue;
         // This model has used its attempts here; a different model resets the count.
-        if (exhausted(signature, model)) { exhaustedCount++; continue; }
+        if (exhausted(signature, model)) { if (!getCachedRegionName(signature)) exhaustedCount++; continue; }
         pending.push({ region: r, signature });
         if (pending.length >= MAX_PER_SWEEP) break;
     }
@@ -529,6 +553,8 @@ async function runNamingSweep(pending, model, onNamed) {
                 if (isUnavailable(err) && ++unreachable >= MAX_CONSECUTIVE_FAILURES) break;
                 continue;
             }
+            // Renamed by hand while the model was thinking: the learner's name stands.
+            if (nameModelFor(signature) === USER_MODEL) continue;
             if (result.label) {
                 // Stored as the model that wrote it; a failure stays on the
                 // sweep's model, whose attempts the cap counts.

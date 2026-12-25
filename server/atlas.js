@@ -1,9 +1,10 @@
 // The library as ONE space instead of N trees.
 //
 //   • Regions: topics grouped by meaning, each named after its most central
-//   topic. No model is called, so the same library always draws the same atlas.
+//   topic. No model is called.
 //   • Layout: PCA of region centroids, refined so near on screen means alike. It
-//   is lossy; only the coarse structure survives.
+//   is lossy; only the coarse structure survives. It is worked out once and then
+//   kept: new topics are seated on it (server/mapPlaces.js).
 //   • Bridges: cross-project pairs that mean the same thing (see
 //   server/masteryTransfer.js).
 //
@@ -22,7 +23,8 @@ import { cleanRegionLabel } from './curriculumLabel.js';
 import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { countsInCards } from './progress.js';
 import { estimateProven, PROVING_EVIDENCE_SQL, PRACTICE_EVIDENCE_SQL } from './mastery.js';
-import { cachedNamesFor, scheduleRegionNaming, regionSignature, nameModelFor, USER_MODEL } from './regionNaming.js';
+import { cachedNamesFor, scheduleRegionNaming, nameModelFor, USER_MODEL } from './regionNaming.js';
+import { capsFor, placeTopics, regionKeys } from './mapPlaces.js';
 import {
     dot, normalizeInto, powerIteration, deflate, nearestNeighbours,
     INK_SHARE, LAYOUT_NEIGHBOURS, LAYOUT_ANCHOR as ANCHOR, LAYOUT_BUDGET,
@@ -88,12 +90,13 @@ const nextTick = () => new Promise(resolve => setImmediate(resolve));
 
 /**
  * Every mapped topic with the metadata the atlas paints onto it. Ordered by id
- * so the whole build is deterministic: region assignment is a single pass and
+ * so a whole layout is deterministic: region assignment is a single pass and
  * would otherwise depend on SQLite's row order.
  */
 async function loadTopics({ includeArchived = false } = {}) {
     const rows = db.prepare(`
-        SELECT n.id, n.title, n.status, n.project_id, n.parent_id,
+        SELECT n.id, n.title, n.status, n.project_id, n.parent_id, ne.text_hash,
+               COALESCE(p.status, 'active') = 'archived' AS archived,
                -- Normalised here rather than read raw, for the reason
                -- server/today.js normalises the same column: a 'T' sorts after
                -- a space, so a library holding both spellings would order the
@@ -131,6 +134,7 @@ async function loadTopics({ includeArchived = false } = {}) {
         JOIN live_nodes n ON n.id = v.rowid
         JOIN live_projects p ON p.id = n.project_id
         LEFT JOIN node_mastery nm ON nm.node_id = n.id
+        LEFT JOIN node_embeddings ne ON ne.node_id = n.id
         WHERE n.is_note = 0
           ${includeArchived ? '' : `AND COALESCE(p.status, 'active') != 'archived'`}
           -- A slice cut out of a deck's card order is PAGINATION, not a topic:
@@ -532,7 +536,7 @@ async function buildRegions(topics, threshold) {
  * that near on screen means alike. PCA alone keeps only the two widest
  * directions, which carry a small share of the variance of the embedding space.
  * Runs on REGIONS, not topics, so it is cheap. Deterministic (PCA uses a fixed
- * seed vector, see `powerIteration`), so the same library draws the same map.
+ * seed vector, see `powerIteration`): the same regions get the same places.
  * Falls back to a ring when there is no variance to project (one region, or
  * identical centroids).
  *
@@ -878,15 +882,17 @@ function pickLabel(region) {
             const cleaned = cleanRegionLabel(m.title);
             return { m, cleaned, score: centrality - labelPenalty(cleaned) };
         });
-    // Ties resolve by id via the stable sort above, so the same library always
-    // names the same place the same thing.
+    // Ties resolve by id via the stable sort above, so the same region always
+    // gets the same name.
     let best = scored[0];
     for (const s of scored) if (s.score > best.score) best = s;
     return { label: best.cleaned, topicId: best.m.id };
 }
 
-function summarise(region, id, threshold, positions, lineage, namedLabel = null, nameSource = null) {
-    const { label: medoidLabel, topicId } = pickLabel(region);
+function summarise(region, threshold, positions, lineage, namedLabel = null, nameSource = null) {
+    // The map keeps the topic a plain label was read off until the region outgrows it.
+    const kept = region.members.find(m => m.id === region.labelId);
+    const { label: medoidLabel, topicId } = kept ? { label: cleanRegionLabel(kept.title), topicId: kept.id } : pickLabel(region);
     // A cached model-written name wins; otherwise the medoid stands, including
     // on every failure path. `labelSource` is provenance.
     const label = namedLabel || medoidLabel;
@@ -948,7 +954,7 @@ function summarise(region, id, threshold, positions, lineage, namedLabel = null,
     }).sort((a, b) => b.centrality - a.centrality);
 
     return {
-        id,
+        id: region.id,
         label,
         /** Which member the name came from — the map's provenance, in one id. */
         labelTopicId: topicId,
@@ -959,10 +965,10 @@ function summarise(region, id, threshold, positions, lineage, namedLabel = null,
          */
         labelSource: namedLabel ? (nameSource === 'user' ? 'user' : 'model') : 'medoid',
         /**
-         * The region's stable identity: a hash of its member set. The client
-         * addresses a rename by it, since the index renumbers on every rebuild.
+         * The region's stable identity: the hash of the topics it started with
+         * (`mapPlaces.js`). The client addresses a rename by it.
          */
-        signature: regionSignature(region.members.map(m => m.id)),
+        signature: region.key,
         /** What the medoid rule would have said, so a model name is auditable. */
         medoidLabel,
         size: region.members.length,
@@ -1109,6 +1115,12 @@ function drawnStatements() {
     return drawnSql;
 }
 
+/** Topics the map would draw if every one had a vector. */
+const countTopics = (includeArchived) => db.prepare(
+    `SELECT COUNT(*) c FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
+     WHERE n.is_note = 0 AND ${TOPIC_NODE} ${includeArchived ? '' : `AND COALESCE(p.status, 'active') != 'archived'`}`
+).get()?.c || 0;
+
 let cache = { key: null, value: null };
 let drawnSignatures = null;
 
@@ -1121,6 +1133,58 @@ function unavailable(reason) {
 }
 
 /**
+ * A whole layout: the regions, where each lies on the globe (`u`, three components,
+ * `server/globe.js`) and where each topic lies inside its region (`off`, in radii of it).
+ */
+async function layoutAfresh(topics, threshold) {
+    const { regions, seedCapped } = await buildRegions(topics, threshold);
+    const globe = await globeLayout(regions);
+    const flat = flatLayout(regions);
+    for (let i = 0; i < regions.length; i++) {
+        const r = regions[i], at = flat.placed[i], radius = flat.sized[i];
+        const packed = packInside(layoutMembers(r, at, radius), at, radius, dotRadiusOf(r, radius));
+        r.u = globe.dirs[i];
+        r.off = new Map(r.members.map((m, k) => [m.id, [(packed[k].x - at.x) / radius, (packed[k].y - at.y) / radius]]));
+        if (i % 8 === 7) await nextTick();
+    }
+    return { regions, seedCapped };
+}
+
+/** The inside of one new region, laid out like the rest: each topic's place in radii of it. */
+function arrangeRegion(region) {
+    const at = { x: 0, y: 0 };
+    const packed = packInside(layoutMembers(region, at, 1), at, 1, 0.55 / Math.sqrt(region.members.length));
+    return new Map(region.members.map((m, k) => [m.id, [packed[k].x, packed[k].y]]));
+}
+
+const dotRadiusOf = (region, radius) =>
+    Math.max(0.003, Math.min(0.02, radius / Math.sqrt(region.members.length) * 0.55));
+
+/** The regions as bubbles on a flat canvas: where each lies and how wide it is. */
+function flatLayout(regions) {
+    // Radius scales with the SQUARE ROOT of the topic count, so drawn area
+    // tracks size. The constant is derived from the library: together the
+    // bubbles cover a fixed share of the canvas (INK_SHARE), however many there
+    // are.
+    const inked = regions.reduce((a, r) => a + r.members.length, 0) || 1;
+    const unit = Math.sqrt((INK_SHARE * 4) / (Math.PI * inked));
+    const radii = regions.map(r => Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, unit * Math.sqrt(r.members.length))));
+    const fitted = fitToFrame(relax(layoutRegions(regions), radii), radii);
+    return { placed: fitted.points, sized: fitted.radii };
+}
+
+/**
+ * The map at another similarity than the library's own (`?similarity=`, a tuning aid): laid
+ * out for this one answer. The stored map is neither read nor changed.
+ */
+async function drawApart(topics, threshold) {
+    const { regions, seedCapped } = await layoutAfresh(topics, threshold);
+    const caps = capsFor(regions.map(r => r.u), regions.map(r => r.members.length));
+    const keys = regionKeys(regions);
+    return { regions: regions.map((r, i) => ({ ...r, id: i, key: keys[i], cap: caps[i] })), seedCapped };
+}
+
+/**
  * One build at a time per set of options: a second caller arriving mid-build
  * joins the first. Keyed on the options AND the progress signature, so a request
  * after a topic was finished does not join a build that read the library before
@@ -1130,6 +1194,7 @@ function unavailable(reason) {
  * @param {number} [opts.regionSimilarity] override the derived region threshold
  * @param {boolean} [opts.includeArchived]
  * @param {boolean} [opts.refresh] rebuild even if the cache is warm
+ * @param {boolean} [opts.redraw] lay the whole map out again: every place moves
  */
 const inflight = new Map();
 
@@ -1137,7 +1202,7 @@ export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
-    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}`;
+    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${!!opts.redraw}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));
@@ -1149,6 +1214,7 @@ async function buildAtlasNow({
     regionSimilarity = null,
     includeArchived = false,
     refresh = false,
+    redraw = false,
 } = {}, sig) {
     // A library with no topics has nothing to map, whatever the model; that
     // is the reason to give, not the embedding model.
@@ -1160,7 +1226,7 @@ async function buildAtlasNow({
     if (!vecTableExists('vec_nodes')) return unavailable('No topics have been mapped yet.');
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
-    if (!refresh && cache.key === key && cache.value) return cache.value;
+    if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
 
     const topics = await loadTopics({ includeArchived });
     const totalTopics = db.prepare(
@@ -1173,29 +1239,23 @@ async function buildAtlasNow({
     }
 
     const threshold = regionSimilarity ?? await deriveThreshold(sample(topics, SAMPLE_SIZE));
-    const { regions, seedCapped } = await buildRegions(topics, threshold);
+    // Where everything lies is stored; only new topics are seated (`mapPlaces.js`).
+    const { regions, seedCapped } = regionSimilarity == null
+        ? await placeTopics(topics, {
+            redraw, threshold,
+            waiting: () => countTopics(includeArchived) - topics.length,
+            layout: (some) => layoutAfresh(some, threshold),
+            arrange: arrangeRegion,
+            labelOf: (r) => pickLabel(r).topicId,
+        })
+        : await drawApart(topics, threshold);
     if (regions.length === 0) return unavailable('The mapped topics could not be read as vectors.');
-    const points = layoutRegions(regions);
 
-    // Radius scales with the SQUARE ROOT of the topic count, so drawn area
-    // tracks size. The constant is derived from the library: together the
-    // bubbles cover a fixed share of the canvas (INK_SHARE), however many there
-    // are.
-    const inked = regions.reduce((a, r) => a + r.members.length, 0) || 1;
-    const unit = Math.sqrt((INK_SHARE * 4) / (Math.PI * inked));
-    const radii = regions.map(r => Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, unit * Math.sqrt(r.members.length))));
-    const fitted = fitToFrame(relax(points, radii), radii);
-    const placed = fitted.points;
-    const sized = fitted.radii;
+    // Topics are not sent twice: the client places them on the globe from the flat
+    // offsets, on the cap's tangent plane.
+    const { placed, sized } = flatLayout(regions);
 
-    // The same regions on a sphere: three components instead of two
-    // (`server/globe.js`). Computed on every build, so switching view costs no
-    // request. Topics are not sent twice: the client places them from the flat
-    // offsets on the cap's tangent plane, which keeps the arrangement inside a
-    // bubble identical in both views.
-    const globe = await globeLayout(regions);
-
-    // Names already earned for these exact member sets. Pure SQLite: nothing on
+    // Names already earned for these regions. Pure SQLite: nothing on
     // the request path may wait on a model.
     const names = cachedNamesFor(regions);
     // One pass over the whole mapped set before the per-region loop: a topic's
@@ -1210,19 +1270,21 @@ async function buildAtlasNow({
     const summaries = [];
     for (let i = 0; i < regions.length; i++) {
         const r = regions[i];
-        const dotRadius = Math.max(0.003, Math.min(0.02, sized[i] / Math.sqrt(r.members.length) * 0.55));
-        const seeded = layoutMembers(r, placed[i], sized[i]);
-        const packedTopics = packInside(seeded, placed[i], sized[i], dotRadius);
+        const dotRadius = dotRadiusOf(r, sized[i]);
+        const positions = r.members.map(m => {
+            const [x, y] = r.off.get(m.id);
+            return { x: placed[i].x + x * sized[i], y: placed[i].y + y * sized[i] };
+        });
         const named = names.get(i) || null;
         summaries.push({
-            ...summarise(r, i, threshold, packedTopics, lineage, named,
-                named && nameModelFor(regionSignature(r.members.map(m => m.id))) === USER_MODEL ? 'user' : 'model'),
+            ...summarise(r, threshold, positions, lineage, named,
+                named && nameModelFor(r.key) === USER_MODEL ? 'user' : 'model'),
             x: Number(placed[i].x.toFixed(5)),
             y: Number(placed[i].y.toFixed(5)),
             radius: Number(sized[i].toFixed(5)),
             topicRadius: Number(dotRadius.toFixed(5)),
-            u: globe.dirs[i].map(v => Number(v.toFixed(5))),
-            cap: Number(globe.caps[i].toFixed(5)),
+            u: r.u.map(v => Number(v.toFixed(5))),
+            cap: Number(r.cap.toFixed(5)),
         });
         if (i % 8 === 7) await nextTick();
     }
@@ -1286,6 +1348,11 @@ async function buildAtlasNow({
     scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() });
 
     return value;
+}
+
+/** Lay the whole map out again, on the learner's word: every region and topic may move. Names stay. */
+export function redrawAtlas({ includeArchived = false } = {}) {
+    return buildAtlas({ includeArchived, redraw: true });
 }
 
 /** Drop the cached atlas (used by the reindex endpoints). */
