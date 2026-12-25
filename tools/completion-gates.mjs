@@ -901,6 +901,8 @@ section('the film of any course');
             // Two stops close together were counted as one: 18, then 20.
             const brief = plan.beat.slice(1).map((b, k) => b - plan.beat[k]).map((gap, k) => [k + 2, gap])
                 .filter(([, gap]) => gap < Math.min(0.14, (plan.end - plan.start) / plan.stops.length / 1.6) - 1e-6);
+            const outside = plan.beat.filter((b, k) => b < plan.start - 1e-6 || b > plan.arrive[k] + 1e-6).length;
+            check(`${name}: nothing is counted before the line sets out or after its stop`, !outside, `${outside} of ${plan.beat.length}`);
             check(`${name}: every number of the count is up long enough to be read`, !brief.length, brief.slice(0, 5).map(([k, gap]) => `topic ${k} follows in ${gap.toFixed(3)} s`).join(' | '));
         }
         {

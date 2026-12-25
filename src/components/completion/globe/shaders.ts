@@ -269,7 +269,7 @@ void main(){
   vec3 q=a*1.0012-C;float z=-dot(q,Z),fc=dot(normalize(-q),a);
   r=clamp(f/z*.0145,2.6,6.)*sz;al=rest*smoothstep(.1,.26,fc);
   vec2 e=normalize(at(a+d*.01)-at(a)),c=${CORNER};
-  v=c*(r+3.);
+  v=c*(r+5.);
   c=(shift+at(a)+e*v.x+vec2(-e.y,e.x)*v.y)/res*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);
 }`;
 export const ARROW_F = `${FRAG}in vec2 v;in float r,al;uniform vec3 line,casing;uniform float all,px;

@@ -180,7 +180,7 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     } else if (!still) {
         // Every number is up long enough to be read: of two stops close together the first is counted a moment early.
         const gap = Math.min(COUNT_LEAST, journey / count / 1.6);
-        for (let k = n - 2; k > 0; k--) beat[k] = Math.min(beat[k], beat[k + 1] - gap);
+        for (let k = n - 2; k > 0; k--) beat[k] = Math.max(start, Math.min(beat[k], beat[k + 1] - gap));
     }
 
     const jumpy = each && !few && !world.own && n > 11;
