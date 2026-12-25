@@ -36,10 +36,11 @@ const CELEBRATED_SETTING = 'celebrated_projects';
 /** Which of them were opened up again after that: their next ending is not the first. */
 const REOPENED_SETTING = 'reopened_projects';
 
-function setSetting(key, value) {
+/** Rows of ids, all written or none: one statement. */
+function writeIds(rows) {
     try {
-        db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run(key, value);
+        db.prepare(`INSERT INTO settings (key, value) VALUES ${rows.map(() => '(?, ?)').join(', ')} ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+            .run(...rows.flatMap(([key, ids]) => [key, JSON.stringify([...ids])]));
     } catch { /* a locked database must not break a dismissal */ }
 }
 
@@ -55,12 +56,10 @@ function readIds(key) {
 /** Ids whose summary has been seen. One settings row, not one per project. */
 export const celebratedProjects = () => readIds(CELEBRATED_SETTING);
 
-const writeIds = (key, ids) => setSetting(key, JSON.stringify([...ids]));
-
 export function markCelebrated(projectId) {
     const ids = celebratedProjects();
     ids.add(Number(projectId));
-    writeIds(CELEBRATED_SETTING, ids);
+    writeIds([[CELEBRATED_SETTING, ids]]);
 }
 
 /**
@@ -72,8 +71,7 @@ export function markCelebrated(projectId) {
 export function clearCelebrated(projectId) {
     const ids = celebratedProjects();
     if (!ids.delete(Number(projectId))) return;
-    writeIds(CELEBRATED_SETTING, ids);
-    writeIds(REOPENED_SETTING, readIds(REOPENED_SETTING).add(Number(projectId)));
+    writeIds([[CELEBRATED_SETTING, ids], [REOPENED_SETTING, readIds(REOPENED_SETTING).add(Number(projectId))]]);
 }
 
 /**

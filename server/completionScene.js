@@ -11,7 +11,7 @@
 import db from './database.js';
 import { activityRows, projectCompletion } from './completion.js';
 import { WORK_LEAF } from './today.js';
-import { learnerTimeZone, localDate, minuteDates } from './studyDay.js';
+import { learnerTimeZone, minuteDates } from './studyDay.js';
 import { hourDate } from './studyTime.js';
 
 const DAY_MS = 86_400_000;
@@ -27,17 +27,18 @@ function statements() {
             ORDER BY position, id
         `),
         // A topic closed by meeting its cards has no `completed_at`: it was
-        // finished when its last new card was met.
+        // finished when its last new card was met. One marked finished with no
+        // date (an imported course) has none: a later review did not finish it.
         topics: db.prepare(`
             SELECT n.id AS id, n.status AS status,
-                   COALESCE(${stamp('n.completed_at')}, (
+                   CASE WHEN n.completed_at IS NOT NULL OR n.status = 'completed' THEN ${stamp('n.completed_at')} ELSE (
                        SELECT MAX(met.at) FROM (
                            SELECT MIN(${stamp('rl.reviewed_at')}) AS at
                            FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
                            WHERE f.node_id = n.id AND rl.source = 'app'
                            GROUP BY rl.card_id
                        ) met
-                   )) AS at
+                   ) END AS at
             FROM live_nodes n
             WHERE n.project_id = ? AND ${WORK_LEAF}
         `),
@@ -139,17 +140,21 @@ function everyDay({ minutes, hours }, span, measure, timeZone) {
     }
     const out = [];
     for (let ms = Date.parse(`${span.firstDay}T00:00:00Z`); ms <= Date.parse(`${span.lastDay}T00:00:00Z`); ms += DAY_MS) {
-        const day = localDate(ms, 'UTC');
+        const day = new Date(ms).toISOString().slice(0, 10);
         out.push({ day, value: value.get(day) || 0 });
     }
     return out;
 }
 
-/** The walk through one course, or null for an unknown project. */
+/**
+ * The walk through one course, or null for an unknown project. A course with
+ * something still open (a topic added since the summary was read) has no walk.
+ */
 export function completionScene(projectId) {
     const id = Number(projectId);
     const summary = projectCompletion(id);
     if (!summary) return null;
+    if (!summary.complete) return { topics: [], headings: [], cards: null, measure: 'count', days: [] };
 
     const s = statements();
     const timeZone = learnerTimeZone();
