@@ -881,14 +881,15 @@ section('the film of any course');
         eq(`${name}: on every screen the globe comes to rest clear of the words`, wrong.slice(0, 4).join('; '), '');
 
         const sky = globe.skyWords(plan, built.walk, said, 'en', Math.max(1, scene.days.length));
-        // Said while the line is there, not once it has left: by its stop, give or take the count's own lag (a long one runs in ninths of a second).
+        // Said while the line is there, not once it has left: by its stop, give or take the count's own lag (a long one runs in ninths of a second, a small one has none).
         if (plan.each && plan.stops.length > 1) {
             const behind = [];
-            const lag = plan.whole > 60 ? 0.22 : 0.12;
+            const lag = plan.whole > 60 ? 0.22 : plan.few ? 0 : 0.12;
             plan.steps.forEach((step, k) => {
                 const upTo = built.walk.steps.slice(0, built.walk.steps.findIndex(s => s.id === step.id) + 1).reduce((n, s) => n + s.counts, 0);
                 if (globe.countAt(plan, plan.arrive[k] + lag) < upTo) behind.push(`topic ${k + 1} is not counted when the line is at it`);
-                if (plan.few && k && step.title && !(sky.names.find(v => v.pieces[0].text === step.title)?.from <= plan.arrive[k])) behind.push(`topic ${k + 1} is not named when the line is at it`);
+                const name = sky.names.find(v => v.pieces[0].text === step.title);
+                if (plan.few && k && step.title && !(name?.from <= plan.arrive[k] && name.to > plan.arrive[k])) behind.push(`topic ${k + 1} is not named when the line is at it`);
             });
             check(`${name}: a topic is counted, and named, by the time the line is at its stop`, !behind.length, behind.slice(0, 5).join(' | '));
         }
