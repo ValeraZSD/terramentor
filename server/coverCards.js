@@ -265,16 +265,19 @@ export function updateCoverSet(cardId, body) {
         const live = byNumber();
         // The one the learner had open. A part of their own can still be on the picture an update replaced.
         const { media } = [...kept.values()].find(c => c.id === before.cardId);
+        const places = (list, n) => JSON.stringify(list.filter(s => s.n === n).map(({ name: _, ...s }) => s));
+        // The page shows every part on the open picture, and each card holds the whole drawing: once a part
+        // is drawn there, all the cards are on that picture. A save of words or of the mode moves none.
+        const drawnHere = coverNumbers(shapes).some(n => places(shapes, n) !== places(before.shapes, n));
         // In the page's order, so new cards are asked in the order their parts were covered.
         for (const drawnAs of coverNumbers(drawn)) {
             const n = renumbered.get(drawnAs) ?? drawnAs;
             const card = live.get(n);
             const was = card && parseCovers(card.covers);
-            const own = (list) => JSON.stringify(list.filter(s => s.n === n).map(({ name: _, ...s }) => s));
-            // A card brought back, or whose part was drawn again, takes the picture that was open; any other keeps its own, and that one's size.
-            const redrawn = !!was && own(was.shapes) !== own(shapes);
-            const onOpen = !was || back.has(card.id) || (redrawn && pictureOf(card)?.hash !== picture.hash);
-            const { w, h } = onOpen ? picture : was;
+            const redrawn = !!was && places(was.shapes, n) !== places(shapes, n);
+            // A card that stays on a picture of its own keeps that one's size.
+            const moved = !!was && (drawnHere || back.has(card.id)) && pictureOf(card)?.hash !== picture.hash;
+            const { w, h } = !was || moved || back.has(card.id) ? picture : was;
             const covers = coversColumn({ ask: n, hide, w, h, shapes });
             if (!card) {
                 stmt(`INSERT INTO flashcards (node_id, front, back, extra, media, generated_by, covers, cover_set, uuid)
@@ -296,12 +299,12 @@ export function updateCoverSet(cardId, body) {
             // the speech marks and tells a course update the learner changed them.
             const { status, json } = writeCard(card.id, text);
             if (status !== 200) throw new Error(json?.error ?? `card ${card.id}: ${status}`);
-            if (onOpen && card.media !== media) stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(media, card.id);
+            if (moved) stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(media, card.id);
             if (covers !== card.covers) {
                 stmt('UPDATE flashcards SET covers = ? WHERE id = ?').run(covers, card.id);
-                // This part or the mode, not another part of the drawing: that is its own card's edit, and a
+                // This part, its picture or the mode, not another part of the drawing: that is its own card's edit, and a
                 // course update asks about each edit it meets (the drawing is one again after it, coverSets.js).
-                if (hide !== was?.hide || asDrawn(was?.shapes ?? []) !== asDrawn(shapes)) markLearnerEdit('card', card.uuid, ['covers']);
+                if (moved || hide !== was?.hide || asDrawn(was?.shapes ?? []) !== asDrawn(shapes)) markLearnerEdit('card', card.uuid, ['covers']);
                 // Moving the reported cover is the repair as much as renaming it is.
                 if (!was || redrawn) cardEdited(card.id);
             }

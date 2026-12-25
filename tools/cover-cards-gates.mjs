@@ -821,6 +821,15 @@ section('deleting the whole picture');
     const page838 = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
     const movedThere = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...page838, shapes: page838.shapes.map(s => (s.n === here ? { ...s, at: [0.6, 0.6, 0.7, 0.7] } : s)) });
     same('…but a part drawn again is on the picture it was drawn on', [movedThere.status, pictures()], [200, [[false, 838], [false, 838]]]);
+    // Drawn on the first file while the other card is on another: that card holds the new place too, so it goes along.
+    db.prepare("UPDATE flashcards SET media = ?, covers = json_set(covers, '$.w', 999) WHERE id = ?").run(another, apart.cards[0].id);
+    db.prepare("INSERT OR REPLACE INTO course_base (project_id, kind, uuid, field, base_hash, edited) SELECT ?, 'card', uuid, 'covers', 'x', 0 FROM flashcards WHERE id = ?").run(project, apart.cards[0].id);
+    const pageOpen = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
+    const ownPart = pageOpen.cards.find(c => c.id === apart.cards[2].id).n;
+    const drawnOver = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...pageOpen, shapes: pageOpen.shapes.map(s => (s.n === ownPart ? { ...s, at: [0.2, 0.7, 0.3, 0.8] } : s)) });
+    const drawnAll = all('SELECT covers FROM live_flashcards WHERE cover_set = ?', apart.set).map(r => JSON.stringify(parseCovers(r.covers).shapes));
+    same('…and so is every card that shows it, which a course update then asks about', [drawnOver.status, pictures(), new Set(drawnAll).size,
+        one("SELECT edited FROM course_base WHERE field = 'covers' AND uuid = (SELECT uuid FROM flashcards WHERE id = ?)", apart.cards[0].id)?.edited], [200, [[false, 838], [false, 838]], 1, 1]);
 
     // A topic whose part the picture has no room for: nothing of it comes back.
     trash.softDelete('nodes', elsewhere);
