@@ -685,6 +685,11 @@ section('a photo and a change in the same answer');
         await p.answer(/\/ai\/conversations\/7\/messages$/, json(history));
         return p;
     };
+    for (const [name, block] of [['days off', '```break\nfrom: 2030-06-20\nto: 2030-06-22\n```'], ['a pace', '```catchup\ndays: 5\n```']]) {
+        const only = await open([msg(41, 'user', 'I need some time'), msg(42, 'assistant', block)]);
+        check(`an answer that is only ${name} to confirm is an answer`, !/gave no answer/.test(only.text()), only.text().slice(-200));
+        only.close();
+    }
     const live = await open([]);
     await live.type('show me one, and make it dark');
     const s = live.stream();

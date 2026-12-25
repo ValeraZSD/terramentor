@@ -18,6 +18,7 @@
 //                       the learner's own words asked for it
 //             'ask'     change_setting only prepares it; the learner presses Apply
 //             'links'   the search links' own tools
+//             'break'   it writes a ```break block, which the learner presses to add
 //   readOnly  instead of `act`: why the assistant never changes it. Said to the
 //             model, and through it to the learner
 //   rows      for 'apply' and 'ask': the `settings` rows change_setting takes, each
@@ -45,7 +46,7 @@ import { k } from './clientError.js';
 /**
  * @typedef {{ label: string, values?: Record<string, string>, offer?: string[], percent?: boolean, times?: boolean, lists?: string,
  *   levels?: readonly string[], words?: Record<string, string> }} GuideRow
- * @typedef {{ does: string, changes: string, act?: 'marker' | 'apply' | 'ask' | 'links', readOnly?: string,
+ * @typedef {{ does: string, changes: string, act?: 'marker' | 'apply' | 'ask' | 'links' | 'break', readOnly?: string,
  *   rows?: Record<string, GuideRow>, leave?: Record<string, string> }} GuideEntry
  */
 
@@ -117,6 +118,8 @@ export const SETTINGS_GUIDE = {
             mastery_check_size: { label: k("Questions in a mastery check") },
             decay_days: { label: k("Days before a proven topic fades") },
         } },
+    'days-off': { act: 'break', does: 'Days without study that they set beforehand, such as a holiday. They hold for every course at once.',
+        changes: 'No topic is planned on those days and reviews wait. The work moves to the days around them, and afterwards the cards that waited are shared out over several days. No deadline and no card\'s own schedule changes.' },
     'feed-topics': { act: 'ask', does: 'How many open topics the learning feed teaches side by side, and how many of those may come from one course.', changes: NEXT_BATCH,
         rows: { feed_focus_total: { label: k("Topics taught at once") }, feed_focus_per_project: { label: k("Topics taught at once from one course") } } },
     'feed-reviews': { act: 'ask', does: 'The most due flashcards the feed shows in one day.', changes: 'Due cards over this number wait for the next day. No card\'s own schedule changes.',
