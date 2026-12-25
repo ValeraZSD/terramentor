@@ -122,7 +122,7 @@ export default function TalkBar() {
             <div className="flex flex-wrap gap-2">
                 {phase !== 'starting' && (
                     // More money is never the button that looks like the way on.
-                    <Button ref={way} {...ACTION} variant={phase === 'paused' && why !== 'limit' ? 'primary' : 'neutral'} busy={resuming} onClick={() => void (phase === 'live' ? pauseTalk() : goOn())}>
+                    <Button ref={way} {...ACTION} variant={phase === 'paused' && why !== 'limit' ? 'primary' : 'neutral'} busy={resuming && phase === 'paused'} onClick={() => void (phase === 'live' ? pauseTalk() : goOn())}>
                         {phase === 'live' ? t("Pause") : why === 'limit' ? t("Go on for {{amount}} more", { amount: usd(moreUsd) }) : t("Resume")}
                     </Button>
                 )}

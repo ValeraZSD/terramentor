@@ -549,6 +549,8 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     } catch (err) {
         if (run !== r) return;
         finish(r, null);
+        // The conversation was deleted meanwhile: trying again begins a new one.
+        if ((err as { status?: number } | null)?.status === 404 && lastStart) { lastStart.conversationId = null; set({ conversationId: null }); }
         const data = (err as { data?: { reason?: string; talk?: number | null } } | null)?.data;
         set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '', reason: data?.reason, talk: data?.talk } });
     }
@@ -625,7 +627,8 @@ export async function resumeTalk(): Promise<void> {
     catch (err) {
         if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
         // Its stream may have said meanwhile that the talk goes on: only the answer was lost.
-        if (run !== r || r.held !== 'no' || get().phase !== 'paused') return;
+        if (run !== r || r.held !== 'no') return;
+        if (get().phase !== 'paused') return pauseIfAway();
         // Still paused as shown: a server that did go on is told so, and the microphone stays off.
         r.held = 'pause';
         set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });

@@ -369,7 +369,10 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     calls.length = 0;
     talk.retryTalk(); await settle();
     ok('a talk that broke off goes on in the conversation it was kept in', waiting('start')[0]?.args[1] === 7, waiting('start')[0]?.args);
-    waiting('start')[0].rej(new Error('no')); await settle();
+    waiting('start')[0].rej(Object.assign(new Error('gone'), { status: 404 })); await settle();
+    talk.retryTalk(); await settle();
+    ok('...or in a new one, once that conversation is deleted', waiting('start')[1]?.args[1] === null, waiting('start')[1]?.args);
+    waiting('start')[1].rej(new Error('no')); await settle();
 
     await begin();
     void talk.pauseTalk(); await settle();
