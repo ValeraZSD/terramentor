@@ -125,6 +125,8 @@ w.ResizeObserver = class { observe() { } unobserve() { } disconnect() { } };
 w.IntersectionObserver = class { observe() { } unobserve() { } disconnect() { } };
 w.IS_REACT_ACT_ENVIRONMENT = true;
 w.MessageChannel = MessageChannel;
+// Without one React listens for the webkit name of an animation's end.
+w.AnimationEvent = class extends w.Event { };
 w.HTMLElement.prototype.scrollIntoView = function () { };
 const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 const discarded = [];   // staged ids let go
@@ -454,9 +456,12 @@ await block(async () => {
 await block(async () => {
     await openTyped();
     await press('Create with AI');
-    // The form goes once the run's screen stands over it: here there is no
-    // picture to wait for, so its words come first, a moment later.
-    for (let i = 0; i < 12 && !log.length; i++) await settle();
+    // The form goes once the run's screen stands over it: here no picture comes,
+    // so plain water does, and jsdom plays no animation to its end.
+    for (let i = 0; i < 12 && !log.length; i++) {
+        await settle();
+        await act(async () => { body().querySelector('[data-creation-screen] > .animate-fade-in')?.dispatchEvent(new w.AnimationEvent('animationend', { bubbles: true })); });
+    }
     const createdLog = logged();
     check('Create with AI closes without asking', !asking() && createdLog === 'nc-close', { asking: !!asking(), log: createdLog });
     check('and the creation went out', created.some(c => c.name === 'Knots'), created.map(c => c.name));
