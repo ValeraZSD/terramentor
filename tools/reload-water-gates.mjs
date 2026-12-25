@@ -90,11 +90,11 @@ console.log('--- 1. the water runs on across the page change ---');
         const lowest = falling.map((f) => f.J.map((j) => j[1] - j[2])).filter((l) => Math.min(...l) > 0);
         ok(`on a ${name} another tongue takes the lead on the way down`, new Set(lowest.map((l) => l.indexOf(Math.min(...l)))).size > 1);
         ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
-        const ahead = [.18, .22, .26, .3].map((t) => {
-            const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), body = f.size * f.E[2] / ((f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4);
-            return Math.max(...f.J.map((j) => .88 - j[1] + j[2])) / body;
-        });
-        ok(`on a ${name} they are well ahead of the water behind them`, Math.min(...ahead) > 1.12, ahead.map((n) => n.toFixed(2)).join(' '));
+        // It is poured, not blown up: it does not climb while it falls, and only spreads for good once it is down.
+        const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), k = f.size * 4 / (f.E[0] + f.E[1] + f.E[2] + f.E[3]); return { up: f.B[1] + f.E[3] * k - .88, down: .88 - Math.min(f.B[1] - f.E[2] * k, ...f.J.map((j) => j[1] - j[2])), wide: (f.E[0] + f.E[1]) * k / asp }; };
+        const poured = [.1, .14, .18, .22, .26, .3].map(reach);
+        ok(`on a ${name} its top stays at the button while it falls`, poured.every((r) => r.up < .03) && poured.at(-1).down > .5, poured.map((r) => `${r.up.toFixed(2)}/${r.down.toFixed(2)}`).join(' '));
+        ok(`on a ${name} it spreads and rises from below`, reach(.3).wide < .75 && reach(.62).wide > 1.15 && reach(.62).up > .12, `${reach(.3).wide} ${reach(.62).wide} ${reach(.62).up}`);
         const first = pourIn(0,{ x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
         ok(`on a ${name} there is nothing of them before the press`, first.J.every((j) => j[2] < .002 && j[3] < .002));
         const rises = falling.map((f) => f.sink - f.D[1]);
