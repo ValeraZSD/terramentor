@@ -60,6 +60,7 @@ import { forgetRecord, listLiveSessions, recordLiveSession, recordOf } from '../
 import { createRecorder, readPicture, readRecord } from '../live/record.js';
 import { LIVE_PRICE } from '../live/price.js';
 import { DEFAULT_HELP_LEVEL, HELP_LEVELS, isHelpLevel } from '../live/instructions.js';
+import { sayWhenRunning, voiceInUseBeside } from '../live/inUse.js';
 import { isLocalRequest } from '../auth.js';
 import { isDesktop } from '../desktop.js';
 import { connectHelper } from '../live/helper.js';
@@ -96,6 +97,7 @@ let current = null;
 export function endLiveSession(/** @type {string} */ reason = 'shutdown') {
     try { current?.end(reason); } catch (err) { console.error('[live] the session did not end cleanly:', /** @type {Error} */ (err)?.message); }
 }
+sayWhenRunning('teacher', () => current !== null || startingWindow);
 /** @type {ReturnType<typeof setInterval> | null} */
 let ticker = null;
 
@@ -377,7 +379,7 @@ app.get('/api/live/history', (req, res) => {
         // A deployment can keep either Labs switch to itself: Settings then does not offer that one.
         switchRefused: settingRefused('labs_screen_teacher'),
         recordRefused: settingRefused('labs_screen_teacher_record'),
-        sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode: _mode, ...s }) => ({ ...s, recorded: !!s.recorded })),
+        sessions: listLiveSessions().filter(s => local || s.mode !== 'window').map(({ mode, ...s }) => ({ ...s, ...(mode === 'talk' ? { mode } : {}), recorded: !!s.recorded })),
     });
 });
 
@@ -447,6 +449,7 @@ app.post('/api/live/sessions', async (req, res) => {
     const key = geminiKey();
     if (!key) return refuse(res, 409, 'no-key', k('The screen teacher runs on Google\'s Gemini Live and needs a Gemini key on a paid plan. Add one in Settings, under AI & Models.'));
     if (current || startingWindow) return refuse(res, 409, 'busy', k('A screen teacher session is already running. End it first.'));
+    if (voiceInUseBeside('teacher')) return refuse(res, 409, 'talking', k('A talk with the tutor is running. End it first.'));
 
     /** @type {HelperLink | null} */
     let link = null;
