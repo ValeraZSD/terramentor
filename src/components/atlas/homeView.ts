@@ -7,13 +7,35 @@
  * works for one continent and fails for two: their mean is the sea between
  * them. So each surface asks its own question of the regions here.
  *
- * Both answers depend only on the regions' places and sizes — never on the
- * screen, the frame or the time — so the same library opens the same way.
+ * Both answers depend only on the regions' places and sizes, and on how the
+ * map opened here before: never on the screen, the frame or the time. The land
+ * keeps its places when a library grows, so the map opens where it did as long
+ * as that is still a good view: a new course must not turn the known land to
+ * another part of the screen.
  */
-import { Vec3, faceOn, unit3 } from './globeProjection';
+import { Vec3, faceOn, unit3, unrotate } from './globeProjection';
 import { reachOf } from './globeTerritories';
 
 export interface HomeRegion { u: Vec3; cap: number }
+export interface HomeView { yaw: number; pitch: number }
+
+const HOME_STORE = 'terramentor-map-home';
+type Surface = 'globe' | 'flat';
+
+/** How this surface opened last on this device, if it did. */
+export function lastHome(surface: Surface): HomeView | null {
+    try {
+        const v = JSON.parse(localStorage.getItem(HOME_STORE) ?? '{}')?.[surface];
+        return Number.isFinite(v?.yaw) && Number.isFinite(v?.pitch) ? { yaw: v.yaw, pitch: v.pitch } : null;
+    } catch { return null; }
+}
+
+export function keepHome(surface: Surface, { yaw, pitch }: HomeView) {
+    try {
+        const all = JSON.parse(localStorage.getItem(HOME_STORE) ?? '{}');
+        localStorage.setItem(HOME_STORE, JSON.stringify({ ...all, [surface]: { yaw, pitch } }));
+    } catch { /* private mode: it opens by the land alone */ }
+}
 
 /** Candidate directions the globe could open facing. */
 const VIEW_CANDIDATES = 600;
@@ -23,6 +45,14 @@ const VIEW_CANDIDATES = 600;
  *  half the land out of sight. cos^3 halves at about 37° from the middle and
  *  passes both (`atlas-world-gates.mjs`, `globe-gates.mjs`). */
 const VIEW_FOCUS = 3;
+/** The globe keeps the view it had while that shows this much of what the best
+ *  one would. */
+const VIEW_KEPT = 0.85;
+/** The flat map keeps its seam while it runs through regions that hold at most
+ *  this share of the land. */
+const SEAM_KEPT = 0.06;
+/** A region this near the seam counts as on it. */
+const SEAM_ROOM = Math.PI / 180;
 
 function spread(n: number): Vec3[] {
     const golden = Math.PI * (3 - Math.sqrt(5));
@@ -36,8 +66,9 @@ function spread(n: number): Vec3[] {
  * The globe's opening view: facing the most land, weighted toward the middle
  * of the picture. Each region counts by its cap's area, so it is the ground a
  * reader sees and not a crowd of small regions. Null for a planet with no land.
+ * `was` is kept while it is nearly as good.
  */
-export function landView(regions: HomeRegion[]): { yaw: number; pitch: number } | null {
+export function landView(regions: HomeRegion[], was: HomeView | null = null): HomeView | null {
     if (!regions.length) return null;
     // Start from the weight of the land — the right answer for one continent,
     // and the tie-break toward the axis the server chose.
@@ -60,6 +91,7 @@ export function landView(regions: HomeRegion[]): { yaw: number; pitch: number } 
         const s = score(v);
         if (s > top + 1e-12) { top = s; best = v; }
     }
+    if (was && score(unrotate([0, 0, 1], was.yaw, was.pitch)) >= top * VIEW_KEPT) return was;
     return best ? faceOn(best) : null;
 }
 
@@ -69,15 +101,35 @@ export function landView(regions: HomeRegion[]): { yaw: number; pitch: number } 
  * least land. A country on the seam is drawn twice, half at each edge. The
  * seam runs pole to pole, and the poles are sea, so the only question is which
  * meridian; of the equally good ones, the one nearest the weight of the land.
+ *
+ * With `was`, the seam stays there while it cuts little; when a region has
+ * grown over it, it moves to the nearest meridian that does.
  */
-export function flatHomeYaw(regions: HomeRegion[]): number {
+export function flatHomeYaw(regions: HomeRegion[], was: number | null = null): number {
     if (!regions.length) return 0;
     const at = regions.map(r => ({
         lat: Math.asin(Math.max(-1, Math.min(1, r.u[2]))),
         lon: Math.atan2(r.u[0], r.u[1]),
+        cap: r.cap,
         reach: r.cap + reachOf(r.cap),
         w: 1 - Math.cos(r.cap),
     }));
+    /** How far the region is from the seam's half of the meridian. */
+    const away = (r: typeof at[number], seam: number) => {
+        const d = Math.abs(((((r.lon - seam + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI);
+        return d <= Math.PI / 2
+            ? Math.asin(Math.min(1, Math.cos(r.lat) * Math.sin(d)))
+            : Math.PI / 2 - Math.abs(r.lat);
+    };
+    if (was != null) {
+        const land = at.reduce((sum, r) => sum + r.w, 0) * SEAM_KEPT;
+        for (let step = 0; step < 360; step++) {
+            const yaw = was + (Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI) / 180;
+            if (at.reduce((sum, r) => sum + (away(r, yaw + Math.PI) < r.cap + SEAM_ROOM ? r.w : 0), 0) <= land) {
+                return Math.atan2(Math.sin(yaw), Math.cos(yaw));
+            }
+        }
+    }
     let best = 0, least = Infinity;
     for (let step = 0; step < 360; step++) {
         // Nearest to yaw 0 first: 0, +1°, −1°, +2°… so a tie keeps the
@@ -87,11 +139,7 @@ export function flatHomeYaw(regions: HomeRegion[]): number {
         const seam = yaw + Math.PI;
         let cut = 0;
         for (const r of at) {
-            // How far the region is from the seam's half of the meridian.
-            let d = Math.abs(((r.lon - seam + 3 * Math.PI) % (2 * Math.PI)) - Math.PI);
-            d = d <= Math.PI / 2
-                ? Math.asin(Math.min(1, Math.cos(r.lat) * Math.sin(d)))
-                : Math.PI / 2 - Math.abs(r.lat);
+            const d = away(r, seam);
             if (d < r.reach) cut += r.w * (r.reach - d);
         }
         if (cut < least - 1e-12) { least = cut; best = yaw; }

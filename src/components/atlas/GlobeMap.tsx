@@ -38,7 +38,7 @@ import { CLOSED, PICKED_WASH, arrive, circleRadius, groundOf, openingOf, proofCo
 import { nameSpot, type NameSpot } from './countryNames';
 import { MOST_OVER, STAY, nameInside, overCost, placeOffset, placesRound, samePlace, type NamePlace } from './topicNames';
 import { importanceOf, keptOnSheet, sheetTolerance } from './lineDetail';
-import { landView, flatHomeYaw } from './homeView';
+import { flatHomeYaw, keepHome, landView, lastHome } from './homeView';
 import { OCEAN, SphereLine, Terrain, buildTerrain } from './globeTerritories';
 import { Locate, Maximize2, Minimize2, Minus, Plus, RotateCcw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -645,14 +645,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
 
     /**
      * Where each surface opens (`homeView.ts`): the planet facing the most
-     * land, and the sheet with its seam on the least. Asked of the regions
-     * alone, so the same library opens the same way.
+     * land, and the sheet with its seam on the least. It opens as it did last
+     * time while that is still a good view, so a library that grew is found
+     * where it was.
      */
     const home = useMemo(() => {
         const land = placed0.map(p => ({ u: p.u, cap: p.cap }));
-        if (flat) return { yaw: flatHomeYaw(land), pitch: 0 };
-        return landView(land) ?? { yaw: 0, pitch: EMPTY_PITCH };
+        if (flat) return { yaw: flatHomeYaw(land, lastHome('flat')?.yaw), pitch: 0 };
+        return landView(land, lastHome('globe')) ?? { yaw: 0, pitch: EMPTY_PITCH };
     }, [placed0, flat]);
+    useEffect(() => { if (placed0.length) keepHome(flat ? 'flat' : 'globe', home); }, [placed0, flat, home]);
     const homeRef = useRef(home);
     homeRef.current = home;
     /** The camera has been put somewhere: by the reader, or by a move. Until

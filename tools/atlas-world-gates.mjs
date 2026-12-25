@@ -192,7 +192,7 @@ if (P) {
 console.log('\n--- poles on sea, land toward the reader');
 const G = await serverModule('server/globe.js', ['globeLayout', 'poleLoad', 'fibonacciSphere']);
 const T = await load('src/components/atlas/globeTerritories.ts', ['buildTerrain', 'OCEAN', 'lineOf']);
-const H = await load('src/components/atlas/homeView.ts', ['landView', 'flatHomeYaw']);
+const H = await load('src/components/atlas/homeView.ts', ['landView', 'flatHomeYaw', 'lastHome', 'keepHome']);
 const libraries = [];
 if (G) {
     const lib = (n, seed, dim = 6) => {
@@ -255,6 +255,50 @@ if (G) {
             }
         }
     }
+}
+
+// ---- the map opens where it did, while that is still a good view ---------------
+console.log('\n--- the opening view keeps still');
+if (H && P) {
+    const deg = Math.PI / 180;
+    const at = (lon, lat, cap) => ({ u: [Math.cos(lat * deg) * Math.sin(lon * deg), Math.cos(lat * deg) * Math.cos(lon * deg), Math.sin(lat * deg)], cap: cap * deg });
+    const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) / deg;
+    // Two continents, sea at 180° and at 60°..100°; the seam is the far side of the view.
+    const land = [at(0, 10, 12), at(-30, -15, 10), at(30, 20, 10), at(140, 0, 12), at(150, 30, 8), at(-90, 5, 9), at(-120, -20, 9)];
+    const share = (rs, yaw) => {
+        const seam = at(yaw / deg + 180, 0, 0).u, all = rs.reduce((s, r) => s + 1 - Math.cos(r.cap), 0);
+        let cut = 0;
+        for (const r of rs) {
+            let near = Infinity; // the seam's own half meridian, walked in steps of a degree
+            for (let lat = -90; lat <= 90; lat++) near = Math.min(near, angle(r.u, [seam[0] * Math.cos(lat * deg), seam[1] * Math.cos(lat * deg), Math.sin(lat * deg)]));
+            if (near < r.cap) cut += 1 - Math.cos(r.cap);
+        }
+        return cut / all;
+    };
+    const was = H.flatHomeYaw(land);
+    const grown = [...land, at(-150 + (was / deg), 60, 5), at(75, 0, 9)];
+    const kept = H.flatHomeYaw(grown, was);
+    check('the flat map stays where it opened when a course joins beside its seam', turn(kept, was) < 1e-6,
+        `${turn(kept, was).toFixed(1)}° turned, ${turn(H.flatHomeYaw(grown), was).toFixed(1)}° without the old view`);
+    const over = [...land, at(was / deg + 180, 0, 11)];
+    const moved = H.flatHomeYaw(over, was);
+    check('...and moves when a region lies over the seam', share(over, was) > 0.06 && share(over, moved) <= 0.06, `${(100 * share(over, was)).toFixed(1)}% cut, then ${(100 * share(over, moved)).toFixed(1)}%`);
+    let nearest = 180;
+    for (let k = 0; k <= 180; k++) if ([k, -k].some(d => share(over, was + d * deg) <= 0.059)) { nearest = k; break; }
+    check('...no further than it must', turn(moved, was) <= nearest + 2, `${turn(moved, was).toFixed(0)}°, the nearest good meridian is ${nearest}° away`);
+
+    const view = H.landView(land);
+    const more = [...land, at(50, 0, 6)];
+    check('the globe keeps its view when a small course joins', JSON.stringify(H.landView(more, view)) === JSON.stringify(view), JSON.stringify(H.landView(more, view)));
+    const elsewhere = [...land, ...[-1, 0, 1].flatMap(i => [at(150 + i * 28, 20, 14), at(150 + i * 28, -18, 14)])];
+    const faced = H.landView(elsewhere, view);
+    check('...and turns when most of the land is elsewhere', turn(faced.yaw, view.yaw) > 45 && turn(faced.yaw, H.landView(elsewhere).yaw) < 1e-6, `${turn(faced.yaw, view.yaw).toFixed(0)}°`);
+    globalThis.localStorage = (() => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })();
+    H.keepHome('flat', { yaw: 1.5, pitch: 0 }); H.keepHome('globe', { yaw: -0.5, pitch: 0.2 });
+    check('each surface remembers its own', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]) === '[{"yaw":1.5,"pitch":0},{"yaw":-0.5,"pitch":0.2}]', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]));
+    localStorage.setItem('terramentor-map-home', '{"flat":{"yaw":"x"},"globe":');
+    check('a broken memory is no memory', H.lastHome('flat') === null, String(H.lastHome('flat')));
+    delete globalThis.localStorage;
 }
 
 // ---- countries open into cities of one size ------------------------------------
