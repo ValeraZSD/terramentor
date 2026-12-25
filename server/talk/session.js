@@ -33,6 +33,9 @@ import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
  *  turn is theirs no more. */
 export const TALK_VOICE = Object.freeze({ triggerTokens: 24000, targetTokens: 8000, silenceMs: 1200 });
 
+/** How long after a turn the engine may take to begin the answer to a search that is still owed. */
+const DUE_MS = 8000;
+
 /** Words the engine writes down this soon after the tutor began to speak are the end of the question
  *  it is answering, not an interruption: its transcript of the learner runs behind. */
 const LATE_WORDS_MS = 1500;
@@ -206,10 +209,10 @@ export function createTalkSession({
     let voicedMs = 0;
     /** The engine was given something to answer aloud: a typed turn, a start, what a search found. */
     let owed = false;
-    /** What a search found was given to it before this turn was over: its answer comes in the next one, and
-     *  what it says first ("let me look that up") does not stand for it. */
-    let due = false;
-    let turnNo = 0;
+    /** Searches it was given the outcome of and has not had a turn for since. The turn that follows may only
+     *  say that it will look, or answer another one, so for `DUE_MS` after each the next is let through too. */
+    let due = 0;
+    let dueUntil = -Infinity;
     /** The engine closed the first half of a sentence as a turn: what comes next is its second half. */
     let broken = false;
     /** @type {Set<number>} */
@@ -251,7 +254,7 @@ export function createTalkSession({
     const isHalf = () => { const words = tidy(asked); return words !== '' && misses < HOLD_MISSES && !FINISHED.test(words); };
 
     /** Speech nobody asked for: no words, no voice and nothing given to it since its last turn. */
-    const isUnasked = () => !tidy(asked) && !typed && !owed && voicedMs < VOICED_MS;
+    const isUnasked = () => !tidy(asked) && !typed && !owed && now() >= dueUntil && voicedMs < VOICED_MS;
     /** Gives the engine words to answer aloud. @param {string} text */
     const prompt = (text) => { owed = true; engine.prompt(text); };
 
@@ -353,9 +356,7 @@ export function createTalkSession({
         typed = false;
         heldOut = false;
         broken = false;
-        if (due) owed = true;
-        due = false;
-        turnNo++;
+        if (due) { due--; dueUntil = now() + DUE_MS; }
         cited = new Set();
         // A search that is not done, or whose answer has not begun, belongs to the turn that comes of it.
         searched = searched.filter(s => s.running || (!answer && !cut)).map(s => Object.assign(s, { at: 0 }));
@@ -385,9 +386,8 @@ export function createTalkSession({
 
     /** @param {{ id: string, name: string, args: unknown }} call */
     async function onTool({ id: callId, name, args }) {
-        const calledIn = turnNo;
         /** An answer it speaks about in a turn of its own. @param {Record<string, unknown>} response */
-        const reply = (response) => { owed = true; due = turnNo === calledIn; engine.answer(callId, name, response, 'WHEN_IDLE'); };
+        const reply = (response) => { owed = true; due++; engine.answer(callId, name, response, 'WHEN_IDLE'); };
         // Told to the model, never shown, so English.
         const refuse = (/** @type {string} */ why, /** @type {'WHEN_IDLE' | 'SILENT'} */ when = 'WHEN_IDLE') => (when === 'SILENT' ? engine.answer(callId, name, { error: why }, when) : reply({ error: why }));
         const call = readTalkCall(name, args);

@@ -528,9 +528,20 @@ try {
         for (let i = 0; i < 4; i++) { await lookUp(d, `e${i}`); speaks(d.f, `One moment ${i}.`); d.f.emit({ type: 'turn' }); }
         speaks(d.f, 'That is all I found.'); d.f.emit({ type: 'turn' });
         ok('...and when the search was refused and an answer asked for', lastWords(d) === 'That is all I found.', d.kept);
+        d.clock += 60_000;
         speaks(d.f, 'Hm, and another thing.'); d.f.emit({ type: 'turn' });
         speaks(d.f, 'And one more.'); d.f.emit({ type: 'turn' });
         ok('...while speech nobody asked for is still not heard', lastWords(d) === 'That is all I found.', d.kept);
+        d.s.end('learner');
+        d = await makeTalk({ find: file });
+        heard(d.f, 'What do stomata do?'); await lookUp(d, 'g1');
+        speaks(d.f, 'They open by day.'); d.f.emit({ type: 'turn' });
+        d.clock += 60_000;
+        speaks(d.f, 'Hm, a television.'); d.f.emit({ type: 'turn' });
+        ok('...also after an answer that needed no words before it', lastWords(d) === 'They open by day.', d.kept);
+        heard(d.f, 'And at night, and in the rain?'); await lookUp(d, 'g2'); await lookUp(d, 'g3', { query: 'rain' });
+        for (const said of ['Let me look.', 'At night they close.', 'In the rain they stay open.']) { speaks(d.f, said); d.f.emit({ type: 'turn' }); d.clock += 1000; }
+        ok('two searches asked for together are both answered', d.kept.slice(-3).map(x => x.text).join('|') === 'Let me look.|At night they close.|In the rain they stay open.', d.kept.map(x => x.text));
         d.s.end('learner');
         d = await makeTalk();
         heard(d.f, 'What do stomata do?'); speaks(d.f, 'They open.'); d.f.emit({ type: 'turn' });
