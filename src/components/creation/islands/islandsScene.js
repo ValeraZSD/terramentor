@@ -63,6 +63,8 @@ export function prepareIslands(gl) {
         gl.linkProgram(P);
         made[name] = P;
     }
+    // Sent off now: the browser keeps them back otherwise, and begins only when it is asked for one.
+    gl.flush();
     prepared.set(gl, made);
     return made;
 }

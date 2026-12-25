@@ -175,6 +175,15 @@ section('a failed first status request is asked again');
     check('once it has answered it does not ask again', calls === 2, `${calls} call(s)`);
 }
 
+{
+    // The programs are asked for while the form is open. A browser that is not told to send them off
+    // begins when it is first asked for one, which is after Create was pressed.
+    const { prepareIslands } = await import(new URL('../src/components/creation/islands/islandsScene.js', import.meta.url).href);
+    const calls = [];
+    const gl = new Proxy({}, { get: (_, name) => (/^[A-Z_]+$/.test(name) ? 1 : (...x) => { calls.push(name); return x.length ? {} : undefined; }) });
+    prepareIslands(gl);
+    check('the picture\'s programs are sent off as soon as they are asked for', calls.includes('linkProgram') && calls.at(-1) === 'flush', calls.slice(-3).join(' '));
+}
 // Reattaching happens once per page: each case below loads the store afresh.
 const freshClient = async (tag) => import(`${pathToFileURL(bundle).href}?${tag}`);
 // One fixed instant for the saved logs and the snapshots: nothing below reads the clock.
