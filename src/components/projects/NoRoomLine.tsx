@@ -8,6 +8,7 @@ import { CircleAlert } from 'lucide-react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useHeld } from '../../offline/downloads';
 import { isStudied, useAutomatic } from '../../offline/keepAll';
+import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
 import type { Project } from '../../types';
@@ -21,7 +22,7 @@ export function NoRoomLine({ courses, className }: { courses: Project[]; classNa
     return (
         // The live region is there first, so a sentence that comes while the page is open is read out.
         <div data-no-room={short} className={short ? cx('flex flex-wrap items-center gap-x-4 gap-y-2', className) : undefined}>
-            <p role="status" className="flex items-start gap-1.5 min-w-0 text-sm text-strong">
+            <p role="status" className={cx(ACTION_LINE_TEXT, 'sm:flex-initial flex items-start gap-1.5 text-sm text-strong')}>
                 {short && (
                     <>
                         <CircleAlert className="w-4 h-4 mt-[0.15em] shrink-0 text-warning" aria-hidden="true" />
@@ -29,7 +30,7 @@ export function NoRoomLine({ courses, className }: { courses: Project[]; classNa
                     </>
                 )}
             </p>
-            {short && <Button size="sm" onClick={() => navigate('/settings#downloads')}>{t("Downloads")}</Button>}
+            {short && <ActionLine className="sm:grow-0"><Button onClick={() => navigate('/settings#downloads')}>{t("Downloads")}</Button></ActionLine>}
         </div>
     );
 }

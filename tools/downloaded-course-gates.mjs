@@ -3354,6 +3354,12 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
     const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
     c.check('…in a place that was there before, empty and without height, as a live region has to be', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
+    const beside = [];
+    for (const [width, height] of [[390, 844], [1280, 800]]) {
+        await p.tab.size(width, height);
+        beside.push(await p.tab.run(() => { const [text, button] = ['[role="status"]', 'button'].map((x) => document.querySelector(`[data-no-room] ${x}`).getBoundingClientRect()); return { beside: button.left >= text.right && button.top < text.bottom, toTheEdge: Math.round(innerWidth - button.right), lines: Math.round(text.height / 20) }; }));
+    }
+    c.check('…with its button beside it, on a phone at the edge of the cards', beside.every((x) => x.beside) && beside[0].toTheEdge === 16 && same(beside.map((x) => x.lines), [2, 1]), beside);
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
