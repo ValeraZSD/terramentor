@@ -951,6 +951,45 @@ try {
         t.clock += 5000; await wait(1500 - 100); t.s.say('And water?'); await wait(600);
         ok('an answer that was lost is not asked for over a typed question', t.f.prompts.length === 2 && t.f.prompts[1] === 'And water?', t.f.prompts);
         t.s.end('learner');
+        // Stop, after the engine was asked to go on and before it does.
+        t = await makeTalk({ wordsMs: 40, goOnMs: 40 });
+        heard(t.f, 'Why green?');
+        tells(t.f, 'Leaves hold chlorophyll,', ' which absorbs'); t.s.heardTo(900);
+        breaks(t.f); quiet(t.f);
+        for (let i = 0; i < 40 && t.f.prompts.length < 2; i++) await wait(25);
+        t.s.hush();
+        const askedOn = t.f.prompts.length;
+        tells(t.f, ' the red light.'); t.f.emit({ type: 'turn' });
+        ok('Stop holds for the rest the engine was asked for', askedOn === 2 && words(t) === 'L:Why green? | T:Leaves hold chlorophyll,~' && t.events.at(-1).type !== 'audio', [askedOn, words(t)]);
+        heard(t.f, 'And water?'); tells(t.f, 'It splits.'); t.clock += 9000; t.f.emit({ type: 'turn' });
+        ok('...and not for what is asked next', words(t).endsWith(' | L:And water? | T:It splits.'), words(t));
+        t.s.end('learner');
+        // Two answers behind each other, and then a sound, or a new link, or both.
+        const queue = async (opts) => {
+            const q = await makeTalk({ wordsMs: 40, goOnMs: 200, ...opts });
+            heard(q.f, 'Why green?');
+            tells(q.f, 'One.');
+            for (const id of ['x', 'y']) { q.f.emit({ type: 'tool', id, name: 'find_in_files', args: { query: id } }); await settle(); }
+            q.f.emit({ type: 'turn' });
+            tells(q.f, 'Two.'); q.f.emit({ type: 'turn' });
+            return q;
+        };
+        t = await queue();
+        t.f.emit({ type: 'voice', on: true }); t.f.emit({ type: 'link', up: false }); t.f.emit({ type: 'link', up: true });
+        ok('a link lost in a sound costs no answer that is all there', words(t) === 'L:Why green? | T:One. | T:Two.' && t.f.prompts.length === 1 && t.events.filter(e => e.type === 'audio').length === 2 && types() === 'hold,go-on', [words(t), t.f.prompts, types()]);
+        t.s.end('learner');
+        t = await queue();
+        tells(t.f, 'Three'); breaks(t.f); quiet(t.f);
+        await wait(600); t.clock += 1100; await wait(1300); const soon = t.f.prompts.length;
+        t.clock += 9000; await wait(1500);
+        ok('an answer lost behind two others is asked for when both were heard', soon === 1 && t.f.prompts.length === 2 && words(t) === 'L:Why green? | T:One. | T:Two.', [soon, t.f.prompts, words(t)]);
+        t.s.end('learner');
+        t = await makeTalk({ wordsMs: 40, goOnMs: 200 });
+        tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
+        breaks(t.f); quiet(t.f); await wait(500); t.clock += 9000; await wait(1050);
+        t.f.emit({ type: 'voice', on: true }); await wait(400); const over = t.f.prompts.length; quiet(t.f); await wait(600);
+        ok('...and after a second sound, once it is quiet', over === 1 && t.f.prompts.length === 2, [over, t.f.prompts]);
+        t.s.end('learner');
         // What the next answer looks up and names is its own.
         t = await makeTalk({ find: async () => [{ title: 'b.pdf', content: 'Water splits.' }] });
         heard(t.f, 'Why green?');

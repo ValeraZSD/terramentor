@@ -464,11 +464,19 @@ export function createTalkSession({
         const { events, lost } = tail;
         finishTurn(false);
         send({ type: 'turn' });
-        if (lost) {
-            owed = true;
-            again = later(() => { again = null; if (state === 'live' && !voiceOn && !wait) prompt(SAY_AGAIN); }, goOnMs);
-        }
         for (const e of events) onEvent(e);
+        if (!lost) return;
+        // One that was whole is played first.
+        if (tail) { tail.lost = true; return; }
+        owed = true;
+        again = later(askAgain, goOnMs);
+    }
+
+    /** The engine did not begin the lost answer again by itself. */
+    function askAgain() {
+        if (voiceOn || wait) { again = later(askAgain, LOUD_MS); return; }
+        again = null;
+        if (state === 'live') prompt(SAY_AGAIN);
     }
 
     /** The engine gave up the answer it was in the middle of, while the page still plays the one before. */
@@ -695,6 +703,8 @@ export function createTalkSession({
                     if (state === 'live') {
                         if (!e.planned) counts.reconnects++;
                         // All of that answer is here: the page plays it to its end, and what waited behind it follows.
+                        // No words can come any more for a sound it was held for.
+                        if (tail && wait) judge(true);
                         while (tail && !wait) endTail();
                         dropping = false;
                         // So did one still being given: it is kept as far as it was heard, or the next
@@ -967,7 +977,10 @@ export function createTalkSession({
         hush() {
             if (state !== 'live') return;
             lastSound = now();
+            const spoke = speaking;
             cutOff();
+            // Asked to go on after a sound, it may not have begun yet.
+            if (spoke && !dropping) owed = false;
         },
         pause,
         /** Goes on after a pause. Past the limit, the learner's press allows the same amount again. */
