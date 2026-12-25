@@ -6,6 +6,8 @@ import { inlineArrow } from '../../utils/direction';
 export interface Segment<T extends string | number> {
     value: T;
     label: ReactNode;
+    /** A second, quieter line under the label: what this choice costs. */
+    detail?: ReactNode;
     /** Tooltip / accessible detail when the label alone is terse. */
     title?: string;
     /** A key that picks this segment from elsewhere, for `aria-keyshortcuts`. */
@@ -186,7 +188,9 @@ export function SegmentedControl<T extends string | number>({
         const usable = options.filter(o => !o.disabled);
         if (!usable.length) return;
         const at = usable.findIndex(o => o.value === value);
-        select(usable[(at + delta + usable.length) % usable.length].value);
+        // Nothing chosen: forwards begins at the first, backwards at the last.
+        const from = at < 0 && delta < 0 ? 0 : at;
+        select(usable[(from + delta + usable.length) % usable.length].value);
     };
 
     const onKeyDown = (e: React.KeyboardEvent) => {
@@ -243,7 +247,8 @@ export function SegmentedControl<T extends string | number>({
                 aria-checked={selected}
                 data-segment
                 data-selected={selected}
-                tabIndex={selected ? 0 : -1}
+                // Nothing chosen: the first is the way in.
+                tabIndex={selected || (o === options[0] && options.every(x => x.value !== value)) ? 0 : -1}
                 disabled={o.disabled}
                 title={o.title}
                 aria-keyshortcuts={o.keyshortcuts}
@@ -263,7 +268,12 @@ export function SegmentedControl<T extends string | number>({
                         : cx('text-secondary can-hover:hover:text-strong', outlined),
                 )}
             >
-                {o.label}
+                {o.detail == null ? o.label : (
+                    <span className="flex flex-col items-center py-1">
+                        <span>{o.label}</span>
+                        <span className="text-xs font-normal text-secondary">{o.detail}</span>
+                    </span>
+                )}
             </button>
         );
     };

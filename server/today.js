@@ -1,6 +1,8 @@
 import db, { NOT_REPORTED, NOW_ISO } from './database.js';
 import { calculatePace, daysUntil, countStudyDays, readStudyDays } from './scheduling.js';
 import { reviewDue } from './decks.js';
+import { daysOffRanges, storedDaysOff } from './daysOff.js';
+import { catchUpView } from './catchUp.js';
 import { TOPIC_NODE, isPagination } from './nodeRole.js';
 import { dayStudyTime, recentDays, studyTimeSince } from './studyTime.js';
 import { isReadyToProve } from './readyToProve.js';
@@ -160,7 +162,7 @@ export function deadlineInfo(project, today) {
     let studyDaysLeft = null;
     if (daysLeft >= 0) {
         const studyDays = readStudyDays(project.study_days);
-        studyDaysLeft = countStudyDays(today, project.deadline, studyDays);
+        studyDaysLeft = countStudyDays(today, project.deadline, studyDays, daysOffRanges());
     } else {
         studyDaysLeft = 0;
     }
@@ -441,6 +443,15 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
             + `. ${projectTool} reads ${others.length === 1 ? 'it' : 'any of them'}.`
         : null;
 
+    // Days off set ahead, and the reviews shared out after days away: what the
+    // assistant may change with ```break and ```catchup.
+    const daysOff = storedDaysOff().filter(b => b.last >= data.date).map(b => ({ from: b.first, to: b.last }));
+    const plan = catchUpView();
+    const catchingUp = plan && {
+        waiting: plan.total, leftToday: plan.todayLeft, days: plan.days,
+        choices: plan.options.map(o => ({ days: o.days, cardsPerDay: o.perDay, until: o.until })),
+    };
+
     let learnerProfile = null;
     try {
         const profile = db.prepare("SELECT value FROM settings WHERE key = 'user_profile'").get();
@@ -451,6 +462,8 @@ export function buildTodayBriefingContext({ decayDays = 14, projectTool = '', st
     return {
         date: data.date,
         totals: data.totals,
+        ...(daysOff.length ? { daysOff } : {}),
+        ...(catchingUp ? { catchingUp } : {}),
         projects,
         ...(otherActiveProjects ? { otherActiveProjects } : {}),
         completedToday: data.completedToday.nodes.slice(0, BRIEFING_COMPLETED_TITLES).map(n => n.title),

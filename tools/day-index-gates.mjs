@@ -62,7 +62,7 @@ let earliestCard = null;
 const realPrepare = db.prepare.bind(db);
 db.prepare = (sql) => {
     if (dayOf(sql)) {
-        const frame = new Error().stack.split('\n').slice(2).find(l => /[\\/]server[\\/](?!statements\.js)/.test(l)) ?? '';
+        const frame = new Error().stack.split('\n').slice(2).find(l => /[\\/]server[\\/]/.test(l) && !/[\\/]statements\.js:/.test(l)) ?? '';
         const at = /[\\/](server[\\/](?:routes[\\/])?\w+\.js):(\d+):/.exec(frame);
         prepared.set(at ? `${at[1].replace(/\\/g, '/')}:${at[2]}` : `unknown ${prepared.size}`, sql);
     }
@@ -72,7 +72,10 @@ db.prepare = (sql) => {
 };
 
 const { createApp } = await import('../server/app.js');
-const { deckCounts } = await import('../server/decks.js');
+const { deckCounts, deckForecast } = await import('../server/decks.js');
+const { catchUpView } = await import('../server/catchUp.js');
+const { setSettingValue } = await import('../server/settingsStore.js');
+const { studyToday } = await import('../server/studyDay.js');
 
 let server = null;
 const done = () => {
@@ -119,18 +122,26 @@ for (const path of ['/api/today', '/api/today/activity', '/api/feed', `/api/feed
     check(`GET ${path} answers`, res.ok, `status ${res.status}`);
 }
 deckCounts(deck);
+// Catching up, more owed than one day asks for: its counters run only then.
+for (const back of ['a', 'b']) db.prepare("INSERT INTO flashcards (node_id, front, back, next_review, review_count) VALUES (?, 'f', ?, '2026-01-01T00:00:00.000Z', 1)").run(deckTopic, back);
+setSettingValue('catch_up', JSON.stringify({ gap: '2026-01-01', from: studyToday(), perDay: 1, chosen: true }));
+check('the catch-up is on', catchUpView()?.todayLeft === 1, JSON.stringify(catchUpView()));
+deckForecast(deck);
+setSettingValue('catch_up', '');
 
-// Each IN_DAY call site in server/, as the line of the prepare() (or the cached
-// statement's `…Stmt(`) it sits in,
-// so a new counter has to be driven here too.
+// Each IN_DAY call site in server/, as the line of the prepare() it sits in,
+// so a new counter has to be driven here too. `stmt()` and a `…Stmt()` are a prepare() that is
+// kept, and a fragment (`const x = () => ...`) counts wherever it is put in.
 const sites = [];
 for (const dir of ['server', 'server/routes']) {
     for (const f of readdirSync(join(root, dir)).filter(n => n.endsWith('.js'))) {
         const lines = readFileSync(join(root, dir, f), 'utf8').replace(/\r\n/g, '\n').split('\n');
+        const isFragment = (line) => /^const (\w+) = \(\) => .*\$\{IN_DAY\(/.exec(line)?.[1];
+        const fragments = lines.map(isFragment).filter(Boolean);
         lines.forEach((line, i) => {
-            if (!/\$\{IN_DAY\(/.test(line)) return;
+            if (isFragment(line) || !(/\$\{IN_DAY\(/.test(line) || fragments.some(x => line.includes(`\${${x}()}`)))) return;
             let j = i;
-            while (j >= 0 && !/\b(?:prepare|\w+Stmt)\(/.test(lines[j])) j--;
+            while (j >= 0 && !/\b(?:prepare|stmt|\w+Stmt)\(/.test(lines[j])) j--;
             sites.push(`${dir}/${f}:${j + 1}`);
         });
     }
