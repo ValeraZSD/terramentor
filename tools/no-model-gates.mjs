@@ -515,17 +515,18 @@ try {
         // A course job on a connection of its own can start while the main model
         // is down (nothing listens there), but not once its saved model is gone.
         {
-            const other = addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' });
-            dropRow.run('ai_active_connection');
-            setJobRoute('courses', [{ connectionId: other, model: '', effort: '' }]);
-            const open = await (await api('/api/ai/status')).json();
-            db.prepare("UPDATE ai_connections SET model = ''").run();
+            const { useConnection } = await import('../server/aiConnections.js');
+            const [main, other] = ['m', 'other'].map(model => addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model }));
+            useConnection(main);
+            const asked = async (connectionId) => { setJobRoute('courses', [{ connectionId, model: '', effort: '' }]); return (await api('/api/ai/status')).json(); };
+            const same = await asked(main), open = await asked(other);
+            db.prepare("UPDATE ai_connections SET model = '' WHERE id = ?").run(other);
             const emptied = await (await api('/api/ai/status')).json();
             clearJobRoutes();
             db.prepare('DELETE FROM ai_connections').run();
-            dropRow.run('ai_active_connection');
-            check('a course can start on the course job\'s own model while the main one is down, and not on a connection with no model',
-                open.available === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([open, emptied].map(s => [s.available, s.coursesNow])));
+            for (const k of ['ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection']) dropRow.run(k);
+            check('with the main model down, a course can start on another connection, even at the same address, and not on that one or on one with no model',
+                open.available === false && same.coursesNow === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([same, open, emptied].map(s => [s.available, s.coursesNow])));
         }
         // The status is polled every minute: asking it files no connection
         // (a chat call does, aiConnections.js reconcile) and changes no row.

@@ -288,17 +288,20 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
 /**
  * Whether a call for `job` started now would be given a model. `jobReady` asks
  * no extension, so it stays true for one that refuses every model for now (a
- * spent allowance); this asks it, as the call would. `mainAnswers` is the main
- * model's own check: it decides only for a list that has nothing but the
- * server it checked.
+ * spent allowance); this asks it, as the call would. `mainAnswers` is the check
+ * of the main model's connection: a no decides only for a list with no other
+ * connection on it, since another one is not checked here.
  */
 export function jobOpen(job, mainAnswers) {
     if (!jobReady(job)) return false;
     try {
         const main = getAISettings();
         const server = (s) => `${s.provider} ${s.provider === 'ollama' ? s.ollamaUrl : s.baseUrl}`;
+        // Two connections can share an address (a key and a plan), so the saved
+        // one is compared where both have it; an extension's entry may not.
+        const other = (s) => (s.connectionId && main.connectionId ? s.connectionId !== main.connectionId : server(s) !== server(main));
         const chain = chainFor(job, { quiet: true });
-        return !!chain[0].model && (mainAnswers || chain.some((s) => server(s) !== server(main)));
+        return !!chain[0].model && (mainAnswers || chain.some(other));
     } catch {
         return false;
     }

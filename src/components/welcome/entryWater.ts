@@ -76,7 +76,7 @@ export async function prepareEntryWater(load: () => Promise<Scene> = () => impor
     if (stillOnly()) return;
     const mine = making;
     const scene = await load().catch(() => null);
-    if (!scene || mine !== making) return;
+    if (!scene || mine !== making || stillOnly()) return;
     const font = getComputedStyle(document.body).fontFamily || 'sans-serif';
     const detailedMark = useStore.getState().appIcon.style === 'full';
     const canvas = document.createElement('canvas');
@@ -218,8 +218,8 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         const t = now(), to = home;
         to?.button.removeEventListener('click', end, true);
         if (to && answer === true && water.ready()) {
-            // skipped: the button has its water, at rest
-            to.take({ water, scale, from, t, gone: goneAt < 0 ? 60 : t - goneAt });
+            // skipped, or left without a word: the button has its water, at rest
+            to.take({ water, scale, from, t, gone: goneAt < 0 || saidAt < 0 ? 60 : t - goneAt });
         } else {
             to?.take(null);
             water.dispose();
@@ -244,6 +244,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
     const unlock = useStore.subscribe((s) => {
         if (!s.authEnabled || s.authenticated) return;
         opened = true; focusUntil = 0;
+        film?.home(null);
         end();
     });
 

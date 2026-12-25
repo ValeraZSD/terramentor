@@ -85,7 +85,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             if (!able) { drop(); return; }
             if (water || forced.matches) return;
             const scene = await import('./water/scene').catch(() => null);
-            if (!scene || !live || water) return;
+            if (!scene || !live || water || forced.matches) return;
             const made = scene.Water.in(document.createElement('canvas'), { page: { w: window.innerWidth, h: window.innerHeight }, dark: pageDark(), accent: pageAccent() });
             if (!made) return;
             scale = Math.min(window.devicePixelRatio || 1, 2);
