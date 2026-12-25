@@ -2466,9 +2466,11 @@ export function createIslands(canvas, env) {
             S.forEach((s, j) => {
                 const mine = s.topics.length ? s.topics.reduce((a, x) => Math.max(a, x.doneAt ?? 1e9), 0) : 1e9,
                     dur = s.topics[0]?.atDur || 1,
-                    l = L.at(-1);
-                if (s.topics.length && end <= st.now && dur >= 1 && end > -900)
-                    go(Math.max(end, l.t + l.d * 0.9), 4.2, berth(ph, i, j, S.length), i);
+                    l = L.at(-1),
+                    leave = Math.max(end, l.t + l.d * 0.9);
+                // written faster than it sails: it has left for the next island by then
+                if (s.topics.length && end <= st.now && dur >= 1 && end > -900 && !(next && leave >= next.t))
+                    go(leave, 4.2, berth(ph, i, j, S.length), i);
                 end = Math.max(end, mine);
             });
         });
