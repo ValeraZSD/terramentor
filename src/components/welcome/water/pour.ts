@@ -17,21 +17,22 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 /** Seconds: over the page; off it. */
 export const POUR = { enter: .82, leave: .85 };
 
-/** What runs down ahead of the rest. One leads from the button, the others break out of the front later: side by side they would be legs. */
+/** What runs down ahead of the rest. One leads, the others start later and show once they are ahead of the front: side by side they would be legs. */
 function tongues(i: number, b: Vessel, wide: boolean): Frame['J'] {
     // when it starts, how long it takes to the lower edge, how it gathers speed, how far it goes aside, how thick it grows
     const all = wide ? [[0, .58, 1.5, -.2, .07], [.08, .62, 1.6, .42, .045], [.14, .62, 1.5, -.55, .045]] : [[0, .58, 1.5, .03, .05], [.1, .52, 1.6, -.2, .045], [.18, .52, 1.45, .13, .03]];
     return all.map(([from, takes, bend, aside, thick]) => {
         const s = max(0, i - from) / takes, r = .012 + thick * min(s, 1.4);
         const out = ease(0, .12, s);
-        // broad where it leaves the water, thin where it ends: a tube of one width with a round end is no running water
+        // broad at its root, thin where it ends: a tube of one width with a round end is no running water
         return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * mix(1, .45, ease(.1, .6, s)) * out + .001, r * mix(.7, 2, ease(.1, .5, s)) * out + .001];
     });
 }
 
 /** `t` seconds after the press on `b`, on a page `asp` as wide as it is high. */
 export function pourIn(t: number, b: Vessel, asp: number): Frame {
-    const f = still(), i = t / POUR.enter, wide = asp > .8;
+    // at the press itself it would have no size at all, and the shader divides by that
+    const f = still(), i = max(t, .004) / POUR.enter, wide = asp > .8;
     // It leaves the button, opens to the width of the page at once, and from then on it is one front that runs down,
     // as the water runs down when it leaves. All four sides at one speed would be one shape that gets larger: a balloon.
     const since = (from: number, to: number, bend: number) => pow(max(0, i - from) / (to - from), bend);

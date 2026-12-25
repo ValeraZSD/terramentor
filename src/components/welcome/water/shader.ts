@@ -14,7 +14,7 @@ export const FRAGMENT = `precision highp float;
 // B, E, O: the round body that wells up, its heart, how far it goes left, right, down, up; its size, its neck to the button, the film it leaves
 // K: a body that closes on the button from every side: how square it is (0: the round one), its lean (sine, cosine), and how far its foam has drawn together with it.
 // ...of the round one: how much of its edge is in short waves (and how little foam its upper side has), 1 and how far its waves have run down, and how much smaller all of them are
-// J: the tongues that fall out of a round one: where the tip is, how thick it is there, and at the button (0: none)
+// J: the tongues that fall out of a round one: where the tip is, how thick it is there, and at its root (0: none), which lies at the button's height, part of the way across to the tip
 // sk: the shade it throws on the page
 // S: the waves in the button. D: how far what lies in the water is moved
 uniform vec3 C,H,O;uniform vec4 G,E,Q,X,K,J[3];uniform vec2 B,D,S;uniform float V,deep,pu,gs,sd,sk,t,lg,lt,wd,sz,li,fa,ff,fw,wo,re,dn,up,dp,dw,px,cp;

@@ -167,7 +167,8 @@ export class Reel {
             if (tries > 200) { this.tell({ lost: 'the shader is not ready' }); return; }
             if (!this.water.ready()) { this.warm(tries + 1); return; }
             const { page } = this.look, full = most(this.setup.ratio, page);
-            const over: Moment = { t: 1.5, gone: -1, said: .5, from: { x: page.w / 2, y: page.h / 8, w: 90, h: 40, r: 8 }, home: null };
+            // the dearest picture there is: the page is covered, and the tongues are still drawn
+            const over: Moment = { t: .7, gone: -1, said: .5, from: { x: page.w / 2, y: page.h / 8, w: 90, h: 40, r: 8 }, home: null };
             for (const scale of [full, full * .6]) {
                 this.scale = scale;
                 this.fill();

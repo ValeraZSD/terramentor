@@ -92,12 +92,13 @@ console.log('--- 1. the water runs on across the page change ---');
         ok(`on a ${name} each gets thinner towards its end once it is on its way`, [.28, .36, .44].every((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J.every(([, y, end, root]) => y > .7 || root > end * 1.8)), JSON.stringify(pourIn(.36, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J));
         ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
         // It is poured, not blown up: it opens to the width of the page while it is still high, and then one front runs down.
-        const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), k = f.size * 4 / (f.E[0] + f.E[1] + f.E[2] + f.E[3]); return { top: f.B[1] + f.E[3] * k, front: f.B[1] - f.E[2] * k, left: .05 - f.E[0] * k, right: .05 + f.E[1] * k }; };
+        const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp); return { top: f.B[1] + f.E[3], front: f.B[1] - f.E[2], left: .05 - f.E[0], right: .05 + f.E[1] }; };
         const wide = reach(.4);
         ok(`on a ${name} it is as wide as the page while its front is still high`, wide.left < -asp / 2 && wide.right > asp / 2 && wide.top > 1 && wide.front > .25, JSON.stringify(wide));
         const fronts = falling.map((_, n) => reach(.06 + n * .02).front);
         ok(`on a ${name} the front only goes down, and past the lower edge`, fronts.every((y, n) => !n || y < fronts[n - 1]) && fronts.at(-1) < 0);
         const first = pourIn(0,{ x: .05, y: .88, w: .045, h: .025, r: .01 }, asp);
+        ok(`on a ${name} the first picture has a size to divide by`, first.E.every((e) => e > 0) && first.size > 0 && first.size < .001, JSON.stringify(first.E));
         ok(`on a ${name} there is nothing of them before the press`, first.J.every((j) => j[2] < .002 && j[3] < .002));
         const rises = falling.map((f) => f.sink - f.D[1]);
         ok(`on a ${name} the water runs down inside and leaves the mark to rise`, rises.every((y, n) => !n || y >= rises[n - 1] - 1e-9) && falling[0].D[1] < -.2 && pourIn(1, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).D[1] === 0);
@@ -239,7 +240,8 @@ const loadedAfter = async (seconds, load = .15) => {
 {
     // the page came, and its app does not: the server went away again
     const { after: p } = await loadedAfter(1.1);
-    const asked = [];
+    const asked = [], worker = new EventTarget();
+    Object.defineProperty(p.w.navigator, 'serviceWorker', { value: worker, configurable: true });
     let there = false;
     p.w.fetch = async (path) => { asked.push(path); if (!there) throw new TypeError('Failed to fetch'); return { status: 200 }; };
     await p.to(12);
@@ -252,6 +254,27 @@ const loadedAfter = async (seconds, load = .15) => {
     p.again().click();
     await p.to(24);
     check('...and does once it is back', [asked.length, p.loads.length], [2, 1]);
+    // the new version's worker takes over only now, and the load goes with the old one
+    worker.dispatchEvent(new Event('controllerchange'));
+    await p.to(24.2);
+    check('a load lost to that worker is not asked for in the same moment', p.loads.length, 1);
+    await p.to(24.5);
+    worker.dispatchEvent(new Event('controllerchange'));
+    await p.to(26);
+    check('...but once more, and only once', p.loads.length, 2);
+    p.close();
+}
+{
+    const { after: p } = await loadedAfter(1.1), worker = new EventTarget();
+    Object.defineProperty(p.w.navigator, 'serviceWorker', { value: worker, configurable: true });
+    p.w.fetch = async () => ({ status: 200 });
+    await p.to(12);
+    p.again().click();
+    await p.to(12.6);
+    worker.dispatchEvent(new Event('controllerchange'));
+    p.key('Escape');
+    await p.to(16);
+    check('...and not at all when nobody waits any more', [p.film.active, p.loads.length], [false, 1]);
     p.close();
 }
 {
