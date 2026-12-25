@@ -83,6 +83,11 @@ const bundle = async (contents, dev) => (await build({
     bundle: true, write: false, format: 'iife', globalName: 't', platform: 'browser', logLevel: 'silent',
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': dev ? 'globalThis.keepsNoApp' : 'false', 'import.meta.env.PROD': `${!dev}` },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
+    plugins: [{ name: 'late', setup: ({ onLoad }) => onLoad({ filter: /[\\/]offline[\\/]askEngine\.ts$/ }, ({ path }) => {
+        const [before, after, ...more] = readFileSync(path, 'utf8').split("import('./engineClient').catch");
+        if (after === undefined || more.length) throw new Error('askEngine.ts loads the engine in another way');
+        return { contents: `${before}(globalThis.onItsWay?.() ?? Promise.resolve()).then(() => import('./engineClient')).catch${after}`, loader: 'ts' };
+    }) }],
 })).outputFiles[0].text;
 const modules = `
     import './src/offline/deviceReplies';
@@ -103,7 +108,7 @@ const withStore = await bundle(`${modules}
 /** In the built app: its own modules cannot be reached from outside, so the course is kept by a second copy of them. */
 const keeper = await bundle(`export { downloadCourse, forgetCourses } from './src/offline/courses';`, false);
 
-/** Runs before the page's own script: what is wrong with this phone (`?room=none`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
+/** Runs before the page's own script: what is wrong with this phone (`?room=none`), that the engine's page side comes when the scenario says so (`?late`), that this page is the kept one (`?copy`), and what its first screen asks as it opens (`?project=`, `?due=`). */
 function phone() {
     const q = new URLSearchParams(location.search);
     globalThis.keepsNoApp = true;
@@ -116,6 +121,10 @@ function phone() {
         if (ms !== 5_000 || q.has('look') || !String(f).includes('refreshCourses')) return later(f, ms, ...a);
         globalThis.leftOut = 'its first look';
     };
+    if (q.has('late')) {
+        globalThis.late = [];
+        globalThis.onItsWay = () => new Promise((comes, lost) => { late.push({ comes, lost: () => lost(new TypeError('planted: it did not come')) }); });
+    }
     if (q.has('copy')) document.head.append(Object.assign(document.createElement('meta'), { name: 'from-copy' }));
     addEventListener('DOMContentLoaded', () => {
         if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
@@ -1141,6 +1150,54 @@ scenario('the courses that are not here, by name', async (c) => {
     c.check('fixture: kept again, and named', await names(tab) === 'AB' && !!(await row()));
     await tab.run(() => t.forgetCourses());
     c.check('signed out: gone as well', same([await mirror(), await row(), await names(tab)], [null, null, '']), [await mirror(), await row()]);
+});
+
+scenario("an engine whose page side is late", async (c) => {
+    const g = await c.device();
+    const mine = course();
+    await (await c.open(g)).run(inPage.keep, mine.id);
+    /** A page the computer has gone from, before what asks the engine is there. */
+    const gone = async () => {
+        const tab = await c.open(g, 'late');
+        await tab.run(() => {
+            const set = setTimeout, end = Worker.prototype.terminate;
+            globalThis.setTimeout = (f, ms, ...a) => set(f, ms === 120_000 ? 1_000 : ms, ...a);
+            globalThis.ended = 0;
+            Worker.prototype.terminate = function () { ended++; return end.call(this); };
+        });
+        await c.off(g, tab);
+        return tab;
+    };
+    const ask = (tab) => tab.run((id) => { globalThis.first = t.askDevice({ method: 'GET', url: `/api/projects/${id}/nodes` }); }, mine.id);
+    const said = (tab) => tab.run(() => globalThis.first.then((r) => r && r.status));
+
+    let tab = await gone();
+    await sleep(500);
+    c.check('fixture: it is asked for as the page opens, once, and no engine starts without it', await tab.run(() => late.length) === 1 && same(await starts(tab), []));
+    await tab.run(() => late[0].comes());
+    c.check('it comes, and the computer has gone meanwhile: the engine starts with nobody asking', await until(async () => (await starts(tab)).length === 1, 10_000));
+    await sleep(2_000);
+    c.check('…and stays', await tab.run(() => globalThis.ended) === 0);
+    await tab.close();
+    g.rule = UP;
+
+    tab = await gone();
+    await ask(tab);
+    await c.back(g, tab, NO_COPY);
+    await tab.run(() => late[0].comes());
+    c.check('it comes once the computer is back: what was asked before is answered', await said(tab) === 200);
+    c.check('…and the engine does not stay for good', await until(() => tab.run(() => globalThis.ended === 1), 10_000), await tab.run(() => globalThis.ended));
+    await tab.close();
+    g.rule = UP;
+
+    tab = await gone();
+    await ask(tab);
+    await tab.run(() => late[0].lost());
+    c.check('it does not come: there is nothing to say', await said(tab) === null);
+    await ask(tab);
+    c.check('…and the next question asks for it again', await until(() => tab.run(() => late.length === 2)), await tab.run(() => late.length));
+    await tab.run(() => late[1].comes());
+    c.check('…and is answered', await said(tab) === 200);
 });
 
 scenario('an engine whose file does not come', async (c) => {

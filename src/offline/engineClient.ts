@@ -206,17 +206,19 @@ function fillSoon(): void {
 if (typeof window !== 'undefined') {
     onCoursesChange(fillSoon);
     fillSoon();
-    // Started now, it is there when the first screen asks.
-    const startAhead = () => { if (serverDown() && coursesOpen()) void inTurn(upToDate); };
-    startAhead();
-    let leaves: ReturnType<typeof setTimeout> | null = null;
+    let leaves: ReturnType<typeof setTimeout> | undefined;
+    const hereOrGone = () => {
+        clearTimeout(leaves);
+        // Started now, it is there when the first screen asks.
+        if (serverDown()) { if (coursesOpen()) void inTurn(upToDate); return; }
+        leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+    };
     onServerReachChange(() => {
-        if (leaves) clearTimeout(leaves);
         // What was missing may have come since: it is tried again when the computer goes, too.
         failures = 0;
         hopeless = '';
-        startAhead();
-        if (serverDown()) return;
-        leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+        hereOrGone();
     });
+    // The computer may have come and gone while this file was on its way, and a question may wait for it.
+    hereOrGone();
 }
