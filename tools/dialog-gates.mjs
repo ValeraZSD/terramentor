@@ -68,7 +68,7 @@ section('every overlay shares the counted scroll lock, and one Escape closes one
 {
     // A hand-rolled overlay writing `body.style.overflow = ''` on close gave
     // the page its scroll back under a Modal still open beneath it.
-    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/drills/DrillModal.tsx'];
+    const overlays = ['src/components/completion/CompletionSummary.tsx', 'src/components/completion/GlobeScreen.tsx', 'src/components/drills/DrillModal.tsx'];
     for (const p of overlays) {
         const src = read(p);
         // Directly, or through useDialogFocus, which takes the same counted lock.
