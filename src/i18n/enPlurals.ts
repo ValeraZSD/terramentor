@@ -130,8 +130,6 @@ const enPlurals: Record<string, string> = {
     "{{count}} items_other": "{{count}} items",
     "{{count}} kept, because you studied or edited them_one": "{{count}} kept, because you studied or edited it",
     "{{count}} kept, because you studied or edited them_other": "{{count}} kept, because you studied or edited them",
-    "{{count}} lessons downloaded_one": "{{count}} lesson downloaded",
-    "{{count}} lessons downloaded_other": "{{count}} lessons downloaded",
     "{{count}} lines left out_one": "{{count}} line left out",
     "{{count}} lines left out_other": "{{count}} lines left out",
     "{{count}} lines left out._one": "{{count}} line left out.",

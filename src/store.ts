@@ -38,6 +38,7 @@ import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
 import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
+import { coursesListed } from './offline/keepAll';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
@@ -2752,7 +2753,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
-            if (!here) noteLibrary(projects);
+            if (!here) { noteLibrary(projects); coursesListed(projects); }
             set(state => ({
                 projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))] : projects,
                 projectsLoaded: true, projectsLoadError: null, loading: false,

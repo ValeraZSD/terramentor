@@ -83,12 +83,7 @@ export function RecordCard({ project, away = false, onChanged }: { project: Proj
                 <KindIcon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span dir="auto" className="truncate" title={what}>{what}</span>
             </span>
-            {download.row ?? (
-                <span className="flex flex-wrap gap-x-3 min-w-0">
-                    <span className="truncate">{when}</span>
-                    {download.mark}
-                </span>
-            )}
+            {download.row ?? <span className="truncate">{when}</span>}
         </span>
     );
 

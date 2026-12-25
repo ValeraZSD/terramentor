@@ -74,13 +74,13 @@ export function CompactCard({
                             aria-label={t("Open {{name}}", { name })}
                             title={name}
                             data-row="title"
-                            className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-strong line-clamp-2', FOCUS_RING)}
+                            className={cx('-mx-1 px-1 min-h-6 max-w-full text-start rounded font-medium leading-snug text-strong line-clamp-2 break-words', FOCUS_RING)}
                         >
                             {/* The name keeps its own direction (punctuation at its end) while the line stays on the card's start edge. */}
                             <bdi>{name}</bdi>
                         </button>
                     ) : (
-                        <span title={name} data-row="title" className="font-medium leading-snug text-muted line-clamp-2"><bdi>{name}</bdi></span>
+                        <span title={name} data-row="title" className="font-medium leading-snug text-muted line-clamp-2 break-words"><bdi>{name}</bdi></span>
                     )}
                 </h3>
                 {menu && <div className="shrink-0 -me-1" onClick={e => e.stopPropagation()}>{menu}</div>}

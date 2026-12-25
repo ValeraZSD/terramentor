@@ -147,13 +147,31 @@ Chrome → ⋮ → *Install app* / *Add to Home screen*.
 You get an icon, a full-screen app with no address bar, and it remembers you are
 signed in. Reviews, the feed, your courses and the atlas all work; so does
 everything that needs the model, because the model call happens on the computer.
+
+The installed app downloads every active course by itself and keeps each one up
+to date, so you can study them when the phone cannot reach the computer. What
+you answer then is sent when the phone can reach the computer again. Settings →
+Library & about → *Downloads* lists every active course with what the phone has
+of it, and has the switch, *Automatic downloads*. A course you stop or remove
+stays away until you choose *Download* there or in its menu on the Courses page,
+or turn *Automatic downloads* off and on again. That menu is also how a browser
+tab gets a course. Nothing new is downloaded by itself while Android's Data Saver
+is on or the phone has no room.
+
+The cards on the Courses page say nothing of downloads that need nothing from
+you. While the phone cannot reach the computer, a course it does not have is grey
+and says *Not downloaded*. If the phone has no room for every course, one line
+over the cards says so and leads to *Downloads*.
+
 When the phone cannot reach the computer (it is asleep, off, or the app is
 closed), a line under the header says so and anything that needs the computer
 waits for it. An answer the model checks (a short written answer or code) stays
 in its box, unmarked, and Check waits until the computer answers again; in the
 feed, choices, numbers, filled-in blanks and answers you put in order are still
-checked on the phone. A mastery check keeps your answers, and *Submit mastery check* works again
-once the computer answers.
+checked on the phone. A mastery check in a downloaded course works too: the
+phone marks what it can, and the computer's result counts once it has the check.
+In any other course the check keeps your answers, and *Submit mastery check*
+works again once the computer answers.
 
 ---
 
@@ -202,15 +220,17 @@ to be running on the computer, not the phone.
 
 **Reviews you did on the phone are not on the computer.** They are: it is one
 library on one machine, and both devices are looking at the same server. Reload
-the page on the computer.
+the page on the computer. Only what you answered while the phone could not reach
+the computer is still on the phone: open the app there once it can, and it is
+sent.
 
 ---
 
 ## What this does not change
 
-- Your data does not move. Pairing a phone needs no Terramentor account and syncs
-  nothing; the phone is a window onto the computer, and when the computer is off
-  there is nothing to look at.
+- Your library stays on the computer, and pairing a phone needs no Terramentor
+  account. The phone keeps copies of the courses it downloads, so you can study
+  those while the computer is off; the rest of the app needs the computer.
 - Nothing new is sent outbound. Tailscale carries your own traffic between your
   own devices; `SECURITY.md` lists everything the app itself ever calls.
 - Turning it off is one command (`tailscale serve reset`) and the app is back

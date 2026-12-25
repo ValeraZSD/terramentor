@@ -54,7 +54,7 @@ const SHUT = 'terramentor.coursesClosed';
 /** Changed with every write to the journal, so that another tab knows to read it again. */
 const STAMP = 'terramentor.courseJournal';
 /** The service worker knows it by this name (src/sw-template.js), as do the two places that clear caches. */
-const FILES = 'terramentor-offline';
+export const FILES = 'terramentor-offline';
 /** The newest kind of copy this build opens (server/offlineCopy.js). */
 const COPY_VERSION = 1;
 const LOOK_AGAIN_MS = 10 * 60_000;
@@ -237,15 +237,15 @@ function alone<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
 
 let asking: Promise<void> | null = null;
 /**
- * The list is as the disk has it. Never rejects, and a page may wait for it: a
- * disk that takes longer than LIST_MS leaves the mirror to go by.
+ * Is the list as the disk has it? Never rejects, and a page may wait for it: a
+ * disk that takes longer than `ms` leaves the mirror to go by, for now.
  */
-export function listKnown(): Promise<void> {
-    if (mended) return Promise.resolve();
-    return asking ??= Promise.race([
-        alone(async () => { }).catch((e) => { console.error('[courses] their list could not be read:', e); }),
-        new Promise<void>(ok => setTimeout(ok, LIST_MS)),
-    ]).finally(() => { asking = null; });
+export async function listKnown(ms = LIST_MS): Promise<boolean> {
+    if (!mended) {
+        asking ??= alone(async () => { }).catch((e) => { console.error('[courses] their list could not be read:', e); }).finally(() => { asking = null; });
+        await Promise.race([asking, new Promise(ok => setTimeout(ok, ms))]);
+    }
+    return mended;
 }
 
 /** What the computer last told this page. */
@@ -264,8 +264,10 @@ export function closeCourses(shut: boolean): void {
         .catch((e) => { console.error('[courses] shut or open could not be written down:', e); });
 }
 
+/** Does this device get to the courses, as far as the computer last said? */
+export const signedIn = (): boolean => word().is === 'open';
 /** Can a course be opened here now? */
-export const coursesOpen = (): boolean => heldCourses().length > 0 && word().is === 'open';
+export const coursesOpen = (): boolean => heldCourses().length > 0 && signedIn();
 /** Can this course be studied without the computer? */
 export const keptHere = (id: number): boolean => coursesOpen() && heldCourses().some(c => c.id === id);
 
@@ -424,6 +426,7 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
     return course;
 }
 class Gone extends Error { }
+let lasting: Promise<boolean> | undefined;
 /** The server's own word that there is no such course, which no gateway or older server says. */
 const isGone = (e: unknown) => e instanceof Gone || ((e as { status?: number }).status === 404 && (e as { data?: { messageKey?: string } }).data?.messageKey === 'Course not found');
 
@@ -449,8 +452,8 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
             // Stopped with all of it here.
             if (signal?.aborted && !wasHere) await drop([course.uuid]);
             signal?.throwIfAborted();
-            // Asks the browser not to clear this site when the device runs short. It may say no.
-            void navigator.storage?.persist?.().catch(() => false);
+            // Asks the browser not to clear this site when the device runs short. It may say no, or ask the learner: once a page.
+            lasting ??= navigator.storage?.persist?.().catch(() => false);
             return course;
         } catch (e) {
             await clearFiles().catch(() => { /* the next page does it */ });

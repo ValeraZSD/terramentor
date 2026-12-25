@@ -44,6 +44,7 @@ import { RecordCard } from './projects/RecordCard';
 import { AwayCard } from './projects/AwayCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
+import { NoRoomLine } from './projects/NoRoomLine';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
@@ -544,6 +545,7 @@ export default function ProjectsGrid() {
 
                     {show === 'active' && (
                         <>
+                            {!inReorder && !offline && <NoRoomLine courses={activeProjects} className="mb-4 max-w-2xl" />}
                             {/* Over the cards: the courses behind schedule, said
                                 once, at a reading width so each pace sits near
                                 its name. */}

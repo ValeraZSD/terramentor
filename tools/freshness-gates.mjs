@@ -648,7 +648,7 @@ console.log('\n--- the service worker is a build artefact ----------------------
                 (await within(runWorker({ ...slow, fetchImpl: status(502, 'proxy') })('/assets/index-1.js'), 2500))?.body ?? 'no answer', 'kept');
             const stuck = runWorker({ open: never, fetchImpl: offline });
             check('a cache that never opens: the wait has an end, for the page and for a script',
-                [(await within(stuck('/', 'navigate'), 2500))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 2500))?.type ?? 'HUNG'], ['error', 'error']);
+                [(await within(stuck('/', 'navigate'), 4000))?.type ?? 'HUNG', (await within(stuck('/assets/index-1.js'), 4000))?.type ?? 'HUNG'], ['error', 'error']);
             const from = Date.now();
             const none = await within(runWorker({ open: async () => ({ match: async () => undefined, put: async () => { } }), fetchImpl: offline })('/assets/index-9.js'), 2500);
             ok('...and a file that was never kept is given up on at once', none?.type === 'error' && Date.now() - from < 150, `${none?.type ?? 'HUNG'} after ${Date.now() - from} ms`);

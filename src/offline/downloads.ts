@@ -9,14 +9,17 @@ import { isThisComputer } from '../utils/thisComputer';
 import { canKeep, coursesOpen, downloadCourse, heldCourses, NotKeptError, onCoursesChange, TakenOff, type HeldCourse, type NotKept } from './courses';
 
 export type Download =
-    /** Behind another one of this page. */
-    | { is: 'waiting' }
-    | { is: 'running'; percent: number }
+    /** Behind another one of this page. `quiet`: nobody asked for it. */
+    | { is: 'waiting'; quiet?: true }
+    | { is: 'running'; quiet?: true; percent: number }
     /** `lost`: the computer gave no copy, or it did not arrive. */
     | { is: 'failed'; why: NotKept | 'lost' };
 
+type End = { course: HeldCourse } | { why: NotKept | 'lost' } | null;
+interface Running { by: AbortController; quiet: boolean; release?: () => void; end?: Promise<End> }
+
 const now = new Map<number, Download>();
-const running = new Map<number, AbortController>();
+const running = new Map<number, Running>();
 const watchers = new Map<number, Set<() => void>>();
 /** Those who list whichever there are, and what they read of it: a text, the same while nothing changed. */
 const listing = new Set<() => void>();
@@ -54,23 +57,39 @@ export function watchDownload(id: number, fn: () => void): () => void {
 }
 /** Does a screen show how this download goes? */
 export const isWatched = (id: number): boolean => !!watchers.get(id)?.size;
+/** Is it on its way, and has nobody asked for it? */
+export const isQuiet = (id: number): boolean => !!running.get(id)?.quiet;
 
-/** Its course, or what stood in the way. Null: it was stopped, was taken off in another tab meanwhile, or runs already. */
-export async function startDownload(id: number): Promise<{ course: HeldCourse } | { why: NotKept | 'lost' } | null> {
-    if (running.has(id)) return null;
-    const by = new AbortController();
-    running.set(id, by);
-    const mine = () => running.get(id) === by;
-    say(id, atWork ? { is: 'waiting' } : { is: 'running', percent: 0 });
+/**
+ * Its course, or what stood in the way. Null: it was stopped, was taken off in another tab meanwhile, or runs already.
+ * `quiet`: nobody asked for it, so no card says that it did not arrive. One that is on its way like that and is asked
+ * for now goes on from where it is.
+ */
+export function startDownload(id: number, { quiet = false } = {}): Promise<End> {
+    const it = running.get(id) ?? { by: new AbortController(), quiet: true };
+    if (it.end && (quiet || !it.quiet)) return Promise.resolve(null);
+    if (!quiet) {
+        it.quiet = false;
+        // It is this page's: the app does not reload itself meanwhile. One that nobody waits for begins again on the new page.
+        it.release = holdReload('a course on its way to this device');
+    }
+    const last = now.get(id);
+    if (it.end && last && last.is !== 'failed') say(id, { ...last, quiet: undefined });
+    return it.end ??= bring(id, it);
+}
+
+async function bring(id: number, it: Running): Promise<End> {
+    running.set(id, it);
+    const mine = () => running.get(id) === it;
+    const whose = () => (it.quiet ? { quiet: true } as const : {});
+    say(id, atWork ? { is: 'waiting', ...whose() } : { is: 'running', ...whose(), percent: 0 });
     atWork++;
-    // It is this page's: the app does not reload itself meanwhile.
-    const release = holdReload('a course on its way to this device');
     try {
         const course = await downloadCourse(id, {
-            signal: by.signal,
+            signal: it.by.signal,
             onShare: (share) => {
                 const percent = Math.min(ARRIVED, Math.floor(share * 100)), last = now.get(id);
-                if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', percent });
+                if (mine() && !(last?.is === 'running' && last.percent === percent)) say(id, { is: 'running', ...whose(), percent });
             },
         });
         if (!mine()) return null;
@@ -82,22 +101,22 @@ export async function startDownload(id: number): Promise<{ course: HeldCourse } 
         if (e instanceof TakenOff) return null;
         const why = e instanceof NotKeptError ? e.reason : 'lost';
         if (why === 'lost') console.error('[courses] a download failed:', e);
-        if (isWatched(id)) say(id, { is: 'failed', why });
+        if (isWatched(id) && !it.quiet) say(id, { is: 'failed', why });
         return { why };
     } finally {
         // Over, unless it was stopped and is asked for again already.
         if (!running.has(id) && now.get(id)?.is !== 'failed') say(id, undefined);
         atWork--;
-        release();
+        it.release?.();
     }
 }
 
 /** At once for whoever looks, whatever it is still busy with. Once all of it has arrived it is on its way for the moment it takes to go again: nobody is to read that it is here. */
 export function stopDownload(id: number): void {
-    const by = running.get(id);
-    if (!by) return;
+    const it = running.get(id);
+    if (!it) return;
     running.delete(id);
-    by.abort();
+    it.by.abort();
     const last = now.get(id);
     const arrived = heldCourses().some(c => c.id === id) || (last?.is === 'running' && last.percent === ARRIVED);
     if (!arrived) say(id, undefined);

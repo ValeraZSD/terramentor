@@ -11,19 +11,21 @@ import { setDeviceReplies } from '../api';
 import { answeredByServer, confirmUnreachable, noteSilence, onServerReachChange, serverDown } from '../utils/serverReach';
 import { coursesOpen, fromCopy, listKnown } from './courses';
 import { isRead, NUMBERED_FROM, paramsOf } from './engine/reads.js';
-import { asResponse, askDevice, type DeviceReply, type DeviceRequest } from './engineClient';
+import { asResponse, askDevice, type DeviceRequest } from './engineClient';
 import { ONLY_HERE } from './fromDevice';
 
 const SILENCE_MS = 2_500;
 /** What was asked before may still be answered this long after the computer is back. */
 const LATE_MS = 1_000;
+/** A phone that has just woken may be this long about its disk. */
+const LIST_LATE_MS = 30_000;
 const after = <T>(ms: number, value: T): Promise<T> => new Promise(ok => setTimeout(() => ok(value), ms));
 
-/** What this device says, or null as soon as the computer is back. */
-const unlessBack = (request: DeviceRequest) => new Promise<DeviceReply | null>((ok) => {
-    const done = (reply: DeviceReply | null) => { stop(); ok(reply); };
+/** What this device comes to, or null as soon as the computer is back. */
+const unlessBack = <T>(work: Promise<T>) => new Promise<T | null>((ok) => {
+    const done = (it: T | null) => { stop(); ok(it); };
     const stop = onServerReachChange(() => { if (!serverDown()) done(null); });
-    void askDevice(request).then(done);
+    void work.then(done);
 });
 
 /** What ends a request: its caller, or this page. */
@@ -65,7 +67,7 @@ async function reply(url: string, init: RequestInit & { headers: Headers }, netw
         if (!gone || caller?.aborted) return sent;
         noteSilence();
     }
-    const here = await unlessBack(request);
+    const here = await unlessBack(askDevice(request));
     if (here) {
         // A request nobody waits for would hold one of the few connections a browser opens.
         asked.abort();
@@ -82,13 +84,18 @@ async function reply(url: string, init: RequestInit & { headers: Headers }, netw
     return network(endedWith(caller).signal);
 }
 
-// A kept page asks at once, and what it can open is known for sure a moment later.
-let known: Promise<void> | null = fromCopy ? listKnown().then(() => {
+// A kept page asks at once, and what it can open is known for sure a moment
+// later. On a slow phone it is more than a moment: its screens load until then,
+// for nothing would ask again on a page that had said it has no course.
+let known: Promise<void> | null = fromCopy ? (async () => {
+    const sure = await listKnown();
+    if (coursesOpen() || !sure) {
+        noteSilence();
+        void confirmUnreachable();
+    }
+    if (!coursesOpen() && !sure) await unlessBack(listKnown(LIST_LATE_MS));
     known = null;
-    if (!coursesOpen()) return;
-    noteSilence();
-    void confirmUnreachable();
-}) : null;
+})() : null;
 
 setDeviceReplies((url, init, network) => {
     const path = new URL(url, window.location.origin).pathname;
