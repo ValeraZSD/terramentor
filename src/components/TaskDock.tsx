@@ -239,16 +239,15 @@ function useReadyWords(ready: CourseReady | null, only = false) {
     const { t: tr } = useTranslation();
     if (!ready) return null;
     const { say, lessons, projectId, projectName, work } = ready;
-    // What goes on, in one line, with the course it is for where that is another one.
+    // What goes on, and the course it is for where that is another one.
     const elsewhere = work.projectId != null && work.projectId !== projectId ? work.projectName : null;
-    const going = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
-    const doing = elsewhere ? `${going} · ${elsewhere}` : going;
-    if (say !== 'study') return { title: doing, doing, state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
+    const doing = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
+    if (say !== 'study') return { title: doing, doing, elsewhere, state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
     const title = tr("You can study now");
-    if (lessons) return { title, doing, state: doing, about: projectName ?? '', own: true };
+    if (lessons) return { title, doing, elsewhere, state: doing, about: projectName ?? '', own: true };
     // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
     // Not on a row with its own Stop: that says what it stops.
-    return projectName && !only ? { title, doing, state: projectName, about: '', own: false } : { title, doing, state: doing, about: '', own: true };
+    return projectName && !only ? { title, doing, elsewhere, state: projectName, about: '', own: false } : { title, doing, elsewhere, state: doing, about: elsewhere ?? '', own: true };
 }
 
 /** Its shape: a book to open, or work that goes on. */
@@ -435,7 +434,9 @@ function SummaryRow({ lead, running, ready, folded, count, phone, expanded, onTo
                 {expanded
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
-                    : folded && readyWords ? <span className="min-w-0 truncate text-help text-secondary">{readyWords.doing}</span>
+                    : folded && readyWords ? (readyWords.elsewhere
+                        ? <RowText phone={phone} ownTitle={false} title={readyWords.doing} state={readyWords.elsewhere} about="" own={false} />
+                        : <span className="min-w-0 truncate text-help text-secondary">{readyWords.doing}</span>)
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
