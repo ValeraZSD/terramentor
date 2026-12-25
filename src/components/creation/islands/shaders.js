@@ -402,8 +402,10 @@ void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy;
  float up=mix(ss(.02,.14,t),ss(.12,.42,t),Go),d;
  if(Go>.5){vec2 b=O.zw+Gv,q=abs(v)-b;d=length(max(q,0.))+min(max(q.x,q.y),0.);
   d+=((texture2D(N,vec2(s.x*.00062+.1,t*.10+s.y*.0003)).b-.5)*26.+(texture2D(N,vec2(s.x*.0021+.4,s.y*.0006-t*.16)).r-.5)*13.+(texture2D(N,vec2(s.x*.0085,s.y*.004+t*.1)).r-.5)*3.)*up;}
- else{vec2 q=abs(v)-O.zw+Rd,m=vec2(v.x,-v.y),ax=mix(Ex.xw,Ex.yz,.5+.5*m*inversesqrt(m*m+.35*m.yx*m.yx+1.)),e=m/ax;
-  float bt=length(max(q,0.))+min(max(q.x,q.y),0.)-Rd,l=length(e)+1e-4,k=(1.-l)*l/(length(e/ax)+1e-6);
+ else{vec2 q=abs(v)-O.zw+Rd,m=vec2(v.x,-v.y),ax=mix(Ex.xw,Ex.yz,.5+.5*m*inversesqrt(m*m+.35*m.yx*m.yx+1.)),e;
+  // on a wide page it runs out along the floor before it rises: a mound with long flanks, never a box with walls. h01: 0 at its top, 1 at the foot of the page
+  float wd=step(R.y*.8,R.x)*ss(.035,.09,t),H=Ex.z+R.y*px-O.y,h01=clamp((Ex.z-m.y)/H,0.,1.),tw=mix(.45,1.9,ss(.09,.34,t)),sp=mix(1.,mix(tw,2.8,h01),wd);if(m.y>0.)ax.y=mix(ax.y,Ex.z,wd);e=m/vec2(ax.x*sp,ax.y);
+  float bt=length(max(q,0.))+min(max(q.x,q.y),0.)-Rd,l=length(e)+1e-4,k=(1.-l)*l/(length(vec2(e.x/(ax.x*sp),e.y/ax.y+e.x*e.x*wd*(2.8-tw)/(H*sp)*step(.001,h01)*step(h01,.999)))+1e-6);
   // its waves: small ones while it is small, and they run up faster than it does
   vec2 p=(m-vec2(0.,Wv.z))*Wv.x;float n=(texture2D(W,p*.00062+vec2(.31,.12+t*.05)).b-.5)*.95+(texture2D(W,p*.0019+vec2(.1-t*.08,.6)).b-.5)*.62+(texture2D(N,p*.0058+.7).r-.5)*.16;
   n=mix(min(n,.45),min(n,-.12),ss(.10,.55,-k/Wv.y))*Wv.y*ss(0.,.1,t); // so far out a wave would lie on the page as a drop by itself

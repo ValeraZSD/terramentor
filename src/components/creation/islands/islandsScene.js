@@ -3143,7 +3143,7 @@ export function createIslands(canvas, env) {
                     size = wide ? (E[0] + E[1] + E[2] + E[3]) / 4 : E[2] * 1.4;
                 u('Ex', ...E.map((x) => Math.max(1, x)));
                 // the waves of its edge: how small, how high, how far they have run
-                u('Wv', Math.max(1, Math.pow((h * (wide ? 0.5 : 0.7)) / (size + 0.04 * h), 0.55)), h * Math.min(wide ? 0.3 : 0.2, 0.05 + (0.35 * size) / h), h * 0.9 * i);
+                u('Wv', Math.max(1, Math.pow((h * (wide ? 0.5 : 0.7)) / (size + 0.04 * h), 0.55)), h * Math.min(0.2, 0.05 + (0.35 * size) / h), h * 0.9 * i);
             }
             screen();
             if (wo > 0) {
