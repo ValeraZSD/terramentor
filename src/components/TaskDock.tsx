@@ -11,7 +11,7 @@ import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
-import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
+import { useCourseHere, usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { useCourseReady } from '../hooks/useCourseReady';
 import type { CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
@@ -251,10 +251,10 @@ function useReadyWords(ready: CourseReady | null) {
     return projectName ? { title, state: projectName, about: '', own: false } : { title, state: taskTitle(work, tr), about: '', own: true };
 }
 
-/** Its shape: a book to open, or work the learner is waiting on. */
-function ReadyIcon({ ready }: { ready: CourseReady }) {
-    const Icon = ready.say === 'study' ? BookOpen : Loader2;
-    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', ready.say !== 'study' && 'animate-spin')} aria-hidden="true" />;
+/** Its shape: a book to open, or work that goes on. */
+function ReadyIcon({ ready, working = false }: { ready: CourseReady; working?: boolean }) {
+    const Icon = ready.say === 'study' && !working ? BookOpen : Loader2;
+    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', Icon === Loader2 && 'animate-spin')} aria-hidden="true" />;
 }
 
 /** The two lines, in both kinds of row. */
@@ -402,8 +402,10 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
 
 /** Several tasks, as one row: how many, how the first of them is going, and,
  *  when that one is over, how far the work that is still going has got. */
-function SummaryRow({ lead, running, ready, count, phone, expanded, onToggle, onHold }: {
+function SummaryRow({ lead, running, ready, folded, count, phone, expanded, onToggle, onHold }: {
     lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+    /** Only its sign is shown; the words are there for a screen reader. */
+    folded: boolean;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
 }) {
@@ -425,14 +427,17 @@ function SummaryRow({ lead, running, ready, count, phone, expanded, onToggle, on
                 type="button"
                 data-task-summary=""
                 onClick={onToggle}
-                aria-expanded={expanded}
+                aria-expanded={count > 1 ? expanded : undefined}
+                aria-haspopup={count > 1 ? undefined : 'dialog'}
                 className={PRESS}
+                title={folded && readyWords ? `${readyWords.title} · ${readyWords.state}` : undefined}
             >
                 {/* Open, its words stay where they were, over the rows' own. */}
-                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
+                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} working={folded} /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
+                    : folded && readyWords ? <span className="sr-only">{readyWords.title}. {readyWords.state}</span>
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
@@ -468,9 +473,16 @@ export default function TaskDock() {
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
+    const courseHere = useCourseHere();
     const ready = useCourseReady(aiTasks);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
+    // On the pages of the very course it speaks of, "You can study now" says
+    // what the page says. The card would lie over that page for nothing, so it
+    // is a sign in the corner there, that still opens every task. The phone's
+    // row is in the page's flow and covers nothing.
+    const inCorner = !phone && ready?.say === 'study' && ready.projectId != null && courseHere === ready.projectId;
+    const folded = inCorner && !expanded;
 
     // What a press opened, by task id. Held HERE and not in the row, because
     // rows come and go (the list closes, two tasks become one) and a record
@@ -716,8 +728,9 @@ export default function TaskDock() {
             {tasks.map((task, i) => row(task, i === 0))}
         </div>
     );
-    const foot = tasks.length > 1
-        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
+    const foot = tasks.length > 1 || folded
+        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} folded={folded} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded}
+            onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
         : row(tasks[0], !phone, true);
 
     return (
@@ -742,7 +755,7 @@ export default function TaskDock() {
                 className={phone
                     // In the page flow above the places, `fixed` only over a topic.
                     ? cx('shrink-0 bg-surface safe-px-0', overTopic ? 'fixed inset-x-0 bottom-0 safe-pb-0' : 'relative', expanded ? 'z-[42]' : overTopic && 'z-40')
-                    : 'fixed left-1/2 z-40 w-[22rem] max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]'}
+                    : cx('fixed z-40 max-w-[calc(100vw-1.5rem-var(--assistant-w,0px)-var(--safe-left)-var(--safe-right))]', !inCorner && 'left-1/2', !folded && 'w-[22rem]')}
                 // Centred on the *app column*, not the viewport: `--assistant-w`
                 // is the width of the docked assistant (0 when closed), and a
                 // fixed element has no other way to learn that the page it
@@ -750,7 +763,9 @@ export default function TaskDock() {
                 // line's end, the left in right to left, so the column's centre
                 // moves the other way there (`--inline-sign`, index.css).
                 style={phone ? undefined : {
-                    transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
+                    ...(inCorner
+                        ? { insetInlineEnd: 'calc(0.75rem + var(--assistant-w, 0px) + max(var(--safe-left), var(--safe-right)))' }
+                        : { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))' }),
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
                     // The last row takes the card with it, not an empty frame.
                     opacity: allLeaving ? 0 : 1,

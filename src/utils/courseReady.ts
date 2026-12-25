@@ -19,6 +19,7 @@ export interface CourseReady {
     /** The writer of its lessons and practice is on this course. */
     lessons: boolean;
     /** The course this is about. */
+    projectId: number | null;
     projectName: string | null;
     /** Work that is still running, for a course nobody can name. */
     work: AITaskSummary;
@@ -64,13 +65,13 @@ export function courseToAsk(tasks: AITaskSummary[], written: WrittenCourses): nu
  * `opens` is the answer for `courseToAsk`: does its Study open on a written
  * lesson, null while nobody knows. `opened`: it has before. The question is
  * about the topic the learner is on, so a no after a yes is a later topic (or
- * a lesson being written again), never the first lesson. `name` is that course's.
+ * a lesson being written again), never the first lesson. `about` is that course.
  */
-export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, opens: boolean | null, opened: boolean, name: string | null): CourseReady | null {
+export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, opens: boolean | null, opened: boolean, about: { id: number | null; name: string | null }): CourseReady | null {
     if (!written.length || !tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t)))) return null;
     const lessons = lessonsOf(tasks, written);
     const work = lessons ?? tasks.find(isActive);
     if (!work || (!opens && !lessons)) return null;
     const say = opens ? 'study' : opens === false && !opened ? 'first' : 'more';
-    return { say, lessons: !!lessons, projectName: lessons?.projectName ?? name, work };
+    return { say, lessons: !!lessons, projectId: lessons?.projectId ?? about.id, projectName: lessons?.projectName ?? about.name, work };
 }

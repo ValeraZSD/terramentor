@@ -441,6 +441,34 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
     check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
 
+    // On that course's own pages the card would say what the page says, and lie over it.
+    const at = async (path) => {
+        act(() => { dom.window.history.pushState({}, '', path); dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')); });
+        await settle();
+    };
+    const card = () => $$('[data-task-bar]')[0];
+    const wide = () => card().className.includes('w-[22rem]');
+    await show([lessons, map]);
+    await at('/project/7/dashboard');
+    check("on the course's own page it is a sign in the corner, with its words for a screen reader",
+        [wide(), $$('[data-task-summary] > .sr-only').map(e => e.textContent), card().style.transform],
+        [false, ['You can study now. Preparing more lessons and practice'], '']);
+    await click(summary());
+    check('...a press still opens every task', [wide(), chips().length], [true, 2]);
+    await click(summary());
+    await show([lessons]);
+    check('...with one task left it is the same sign, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
+    await click(summary());
+    check('......that task\'s', $$('[role=dialog]').length, 1);
+    act(() => { dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await settle();
+    await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
+    check('...a failed task is shown whole there too', [wide(), said().includes('Failed')], [true, true]);
+    await show([lessons, map]);
+    await at('/project/70/dashboard');
+    check("...and on another course's page it is the card", [wide(), said().includes('You can study now')], [true, true]);
+    await at('/');
+
     check('the course page it stands over leaves its last tools room to scroll clear of it',
         /<div className="[^"]*sm:pb-\[calc\([^"]*var\(--task-dock-h/.test(readFileSync(join(here, '../../src/components/StudyDashboard.tsx'), 'utf8')), true);
 

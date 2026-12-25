@@ -12,6 +12,12 @@ const subscribeLocation = (onChange: () => void) => {
     };
 };
 
+/** The course whose pages the reader is on, or null. */
+export function useCourseHere(): number | null {
+    const where = useSyncExternalStore(subscribeLocation, readLocation);
+    return Number(/^\/project\/(\d+)(?=[/#]|$)/.exec(where)?.[1] ?? NaN) || null;
+}
+
 const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p);
 
 /**
