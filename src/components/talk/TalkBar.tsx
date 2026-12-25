@@ -96,7 +96,7 @@ export default function TalkBar() {
                 <div className="min-h-11 min-w-0 flex-1" role="status" aria-live="polite">
                     <p className="break-words text-body font-semibold leading-6 text-strong">{head}</p>
                     <div className="grid text-help text-secondary">
-                        <p className="col-start-1 row-start-1 break-words" dir="auto">{line}</p>
+                        <p className={`col-start-1 row-start-1 break-words ${mode === 'looking' ? 'line-clamp-1' : ''}`} dir="auto">{line}</p>
                         {phase === 'live' && lines.map(l => <p key={l} aria-hidden="true" className="invisible col-start-1 row-start-1 break-words">{l}</p>)}
                     </div>
                 </div>

@@ -4351,6 +4351,7 @@
   "Thinking": "思考",
   "Thinking about the topic…": "トピックについて考えています…",
   "Thinking models reason before they answer, often at several times the length of the answer. More thinking writes better lessons and answer keys, and costs more time per call, and more money or more of a ChatGPT plan's limit. The levels are the ones this model offers.": "思考型モデルは答える前に推論し、その長さは答えの何倍にもなることがあります。考えるほどレッスンや解答は良くなりますが、1 回ごとの時間が増え、費用または ChatGPT プランの上限の消費も増えます。レベルはこのモデルが提供するものです。",
+  "Thinking_talk": "考え中",
   "thinking…": "思考中…",
   "Thinking…": "思考中…",
   "This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.": "この{{label}}は、{{label}}自体ではなくアプリの不具合が原因で描画できなかったため、AIでは修正できません。ページを再読み込みすると直る場合があります。",

@@ -4871,6 +4871,7 @@
   "Thinking": "Réflexion",
   "Thinking about the topic…": "Réflexion sur le sujet…",
   "Thinking models reason before they answer, often at several times the length of the answer. More thinking writes better lessons and answer keys, and costs more time per call, and more money or more of a ChatGPT plan's limit. The levels are the ones this model offers.": "Les modèles à réflexion raisonnent avant de répondre, souvent sur plusieurs fois la longueur de la réponse. Plus de réflexion permet d'obtenir de meilleures leçons et de meilleurs corrigés, mais prend plus de temps par appel et coûte plus cher ou consomme une plus grande part de la limite d'un forfait ChatGPT. Les niveaux sont ceux que propose ce modèle.",
+  "Thinking_talk": "Réfléchit",
   "thinking…": "réflexion…",
   "Thinking…": "Réflexion…",
   "This {{label}} couldn't be drawn because of a fault in the app, not in the {{label}} itself, so the AI can't fix it. Reloading the page may help.": "L’application n’a pas pu afficher « {{label}} » à cause d’une erreur de sa part, et non d’un défaut de « {{label}} » ; l’IA ne peut donc pas y remédier. Recharger la page peut aider.",

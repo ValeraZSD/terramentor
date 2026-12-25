@@ -50,7 +50,7 @@ export function useTalkWord(): { word: string; all: string[] } {
     const mode = useTalk(talkMode);
     const words: Record<TalkMode, string> = {
         starting: t("Wait"), reconnecting: t("Wait"), listening: t("Listening"), speaking: t("Tutor"),
-        thinking: t("Thinking"), looking: t("Searching"), 'mic-off': t("Mic off"), paused: t("Paused"),
+        thinking: t("Thinking", { context: 'talk' }), looking: t("Searching"), 'mic-off': t("Mic off"), paused: t("Paused"),
     };
     return { word: words[mode], all: [...new Set(Object.values(words))] };
 }

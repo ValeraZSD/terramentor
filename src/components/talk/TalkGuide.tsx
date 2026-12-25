@@ -68,7 +68,7 @@ export default function TalkGuide() {
     const panelOpen = useStore(s => s.assistantOpen);
     const phase = useTalk(s => s.phase);
     const why = useTalk(s => s.why);
-    const mic = useTalk(s => s.mic);
+    const hears = useTalk(s => s.phase === 'live' && s.mic && s.linkUp);
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const over = useTalk(s => s.over);
@@ -97,7 +97,7 @@ export default function TalkGuide() {
     }, []);
 
     const paused = phase === 'paused' && (why === 'limit' || why === 'quiet');
-    const runs = phase !== 'idle', live = phase === 'live';
+    const runs = phase !== 'idle';
     useEffect(() => {
         const news = paused ? why : !runs && end ? over : null;
         if (panelOpen || !news) told.current = news;
@@ -105,12 +105,12 @@ export default function TalkGuide() {
         if (news && news !== told.current) {
             setText(paused ? head : end);
             onShown.current = () => { told.current = news; };
-        } else if (live && mic && !seen()) {
+        } else if (hears && !seen()) {
             setText(t("Still listening. Press here to pause or end the talk."));
             onShown.current = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode: said again next time */ } };
         } else setText('');
         // Said when it happens, not again when its words change.
-    }, [panelOpen, paused, runs, live, !!end]);
+    }, [panelOpen, paused, runs, hears, !!end]);
     useEffect(() => {
         if (!text) return;
         const timer = setTimeout(() => setText(''), HINT_MS);
