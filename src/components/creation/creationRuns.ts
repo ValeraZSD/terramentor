@@ -555,10 +555,16 @@ export function dismissCreationRun(key: string) {
 }
 
 /** What a run's screen grows out of: a pressed button (its middle, its size,
- *  its corners), and what to do once the screen covers the page. */
-interface Opening { key: string; at: { x: number; y: number; w: number; h: number; r: number } | null; covered?: () => void }
+ *  its corners, its colour), and what to do once the screen covers the page. */
+interface Opening { key: string; at: { x: number; y: number; w: number; h: number; r: number; fill: [number, number, number] | null } | null; covered?: () => void }
 let opening: Opening | null = null;
 const COVER_MS = 5000;
+
+/** A solid `rgb(...)` as three parts of one; anything see-through has no colour of its own. */
+function solid(color: string): [number, number, number] | null {
+    const v = /^rgb\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)\)$/.exec(color);
+    return v && [Number(v[1]) / 255, Number(v[2]) / 255, Number(v[3]) / 255];
+}
 
 /**
  * Open the screen of a run. `from`: the button it was opened with, else the
@@ -572,10 +578,11 @@ export function openCreationRun(key: string, from?: Element | null, covered?: ()
         const active = typeof document === 'undefined' ? null : document.activeElement;
         const el = from ?? (active === document.body ? null : active);
         const r = el?.getBoundingClientRect();
+        const look = el && getComputedStyle(el);
         let told = false;
         opening = {
             key,
-            at: el && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(getComputedStyle(el).borderRadius) || 0 } : null,
+            at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,
             covered: covered && (() => { if (!told) { told = true; covered(); } }),
         };
         if (covered) window.setTimeout(opening.covered!, COVER_MS);

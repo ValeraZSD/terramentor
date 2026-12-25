@@ -525,6 +525,15 @@ if (!HEAD) {
     const rows = () => dialog().querySelector('ol[aria-label="Phases"]');
     await act(async () => createRoot(doc.getElementById('root')).render(React.createElement(screen.View)));
 
+    section('the water rises out of the button that was pressed');
+    const pressed = doc.getElementById('opener');
+    pressed.getBoundingClientRect = () => ({ left: 100, top: 200, width: 80, height: 40 });
+    const waterFrom = async (color) => { pressed.style.backgroundColor = color; await show({}); return screen.takeOpening('k').at; };
+    const from = await waterFrom('rgb(51, 102, 255)');
+    check('it starts in the middle of it, in its colour', from.x === 140 && from.y === 220 && from.fill?.join() === '0.2,0.4,1', JSON.stringify(from));
+    check('a button one can see through lends no colour', (await waterFrom('rgba(51, 102, 255, 0.5)')).fill === null);
+    delete pressed.getBoundingClientRect;
+
     section('every state of the run screen has its way on, and always one to close it');
     const noModel = { status: 'error', projectId: null, tree: [], error: 'No model', failure: { noModel: true } };
     const feet = [
@@ -559,6 +568,10 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
+    await show({ tree: course(3) }, { lesson: true, landed: 3 });
+    await patchRun({ status: 'complete', tree: course(4) });
+    await elapse(40);
+    check('Start Studying stays while the last topic is still in the air', !!button('Start Studying') && !button('Go to Course'), names().join());
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -642,13 +655,33 @@ if (!HEAD) {
     globalThis.__slow = true;
     await show({ covered: () => { covered++; } });
     await elapse(600);
-    const plain = dialog().querySelector(':scope > .animate-fade-in');
+    const plain = dialog().querySelector(':scope > [data-plain-water]');
     check('a picture that takes long: the form stays while plain water comes in', !!plain && covered === 0, `${!!plain}, ${covered}`);
     globalThis.__slow = false;
     await elapse(64);
     check('...also when the picture is there before the water is', !!dialog().querySelector('canvas') && covered === 0, String(covered));
     await act(async () => plain.dispatchEvent(new window.Event('animationend', { bubbles: true })));
     check('...and is let go once the water stands', covered === 1, String(covered));
+    // The same opening in a browser that never says the animation ended, and on a window that goes
+    // too narrow for a picture and back while the water comes in.
+    for (const narrowed of [false, true]) {
+        covered = 0;
+        globalThis.__slow = true;
+        await show({ covered: () => { covered++; } });
+        await elapse(450);
+        const words = () => dialog().querySelector('h2')?.closest('.opacity-0') ?? null;
+        const waited = covered === 0 && !!words();
+        if (narrowed) {
+            globalThis.__width = 200;
+            await act(async () => window.dispatchEvent(new window.Event('resize')));
+            await elapse(32);
+            globalThis.__width = 1000;
+            await act(async () => window.dispatchEvent(new window.Event('resize')));
+            await elapse(32);
+        } else await elapse(500);
+        check(narrowed ? '...and a window that was too narrow for a moment does not take the words away again' : '...or when the browser never says that it does', waited && covered === 1 && !words() && !dialog().querySelector(':scope > .animate-fade-in'), `${waited}, ${covered}, ${!!words()}`);
+        globalThis.__slow = false;
+    }
     await show({ tree: course(3) }, { landed: 2 });
     doc.documentElement.setAttribute('data-motion', 'reduce');
     await patchRun({ summary: 'A course' });
@@ -748,7 +781,7 @@ if (!HEAD) {
     await show(finished, { landed: 4 });
     await elapse(600);
     Object.assign(store, { currentProjectId: null });
-    const water = () => !!dialog().querySelector(':scope > .animate-fade-in');
+    const water = () => !!dialog().querySelector(':scope > [data-plain-water]');
     const was = water();
     await click(button('Go to Course'));
     await elapse(300);

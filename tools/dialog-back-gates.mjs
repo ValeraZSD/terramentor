@@ -460,7 +460,7 @@ await block(async () => {
     // so plain water does, and jsdom plays no animation to its end.
     for (let i = 0; i < 12 && !log.length; i++) {
         await settle();
-        await act(async () => { body().querySelector('[data-creation-screen] > .animate-fade-in')?.dispatchEvent(new w.AnimationEvent('animationend', { bubbles: true })); });
+        await act(async () => { body().querySelector('[data-creation-screen] > [data-plain-water]')?.dispatchEvent(new w.AnimationEvent('animationend', { bubbles: true })); });
     }
     const createdLog = logged();
     check('Create with AI closes without asking', !asking() && createdLog === 'nc-close', { asking: !!asking(), log: createdLog });
