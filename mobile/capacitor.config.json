@@ -1,0 +1,5 @@
+{
+    "appId": "com.terramentor.app",
+    "appName": "Terramentor",
+    "webDir": "android/app/src/main/assets/client"
+}

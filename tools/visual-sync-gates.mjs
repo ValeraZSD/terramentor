@@ -232,7 +232,8 @@ const stubs = {
             globalThis.__store = useStore;
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt-1';
+            export const api = {
             authorVisual: async (kind, brief, opts = {}, onEvent, signal) => {
                 globalThis.__author.calls.push({ kind, brief, opts: { ...opts } });
                 onEvent?.({ buildKey: globalThis.__author.key });

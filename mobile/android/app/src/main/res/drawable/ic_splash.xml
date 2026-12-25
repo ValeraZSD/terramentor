@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Written by mobile/tools/make-icon.mjs from server/iconArt.js. Do not edit. -->
+<!-- The start-up icon, on the page itself: inside the 192dp circle, no icon background. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group
+        android:translateX="74.545"
+        android:translateY="77.451"
+        android:scaleX="0.372"
+        android:scaleY="0.372">
+        <group>
+            <clip-path android:pathData="M-400 -400 H800 V800 H-400 Z M368.02,8.09 L186.51,98.85 L186.51,280.36 L368.02,189.6 Z M5,189.6 L186.51,280.36 L186.51,98.85 L5,8.09 Z" />
+            <path
+                android:strokeColor="@color/splash_ink"
+                android:strokeWidth="17.362"
+                android:strokeLineCap="round"
+                android:strokeLineJoin="round"
+                android:pathData="M5,189.6 a181.51,181.51 0 1,1 363.02,0 a181.51,181.51 0 1,1 -363.02,0 Z" />
+            <group>
+                <path
+                    android:strokeColor="@color/splash_ink"
+                    android:strokeWidth="17.362"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M95.75,189.6 a90.76,181.51 0 1,1 181.52,0 a90.76,181.51 0 1,1 -181.52,0 Z" />
+                <path
+                    android:strokeColor="@color/splash_ink"
+                    android:strokeWidth="17.362"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M334.58,86.59 L38.44,86.59" />
+                <path
+                    android:strokeColor="@color/splash_ink"
+                    android:strokeWidth="17.362"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M335.38,292.61 L38.72,294.33" />
+                <path
+                    android:strokeColor="@color/splash_ink"
+                    android:strokeWidth="17.362"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round"
+                    android:pathData="M368.02,189.6 L5,189.6" />
+            </group>
+        </group>
+        <path
+            android:strokeColor="@color/splash_ink"
+            android:strokeWidth="17.362"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M368.02,8.09 L186.51,98.85 L186.51,280.36 L368.02,189.6 Z" />
+        <path
+            android:strokeColor="@color/splash_ink"
+            android:strokeWidth="17.362"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M5,8.09 L186.51,98.85 L186.51,280.36 L5,189.6 Z" />
+        <path
+            android:strokeColor="@color/splash_ink"
+            android:strokeWidth="17.362"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:pathData="M186.51,8.09 L186.51,371.11" />
+    </group>
+</vector>

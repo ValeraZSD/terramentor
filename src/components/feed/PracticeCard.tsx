@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
+import { isCancelledRefusal } from '../../cancelledRefusal';
 import { useStore } from '../../store';
 import Markdown from '../Markdown';
 import MathText from '../MathText';
@@ -20,6 +21,7 @@ import UncheckedKeyNote from '../UncheckedKeyNote';
 import { explainRegion } from '../../utils/lessonSelection';
 import { serverText } from '../../utils/serverText';
 import { useAnswerClock } from '../../hooks/useAnswerClock';
+import { holdReload } from '../../utils/freshness';
 
 interface Props {
     card: FeedPracticeCard;
@@ -72,6 +74,9 @@ export default function PracticeCard({ card, done, onDone }: Props) {
     // The server's word on the mark, not the card's: a later audit can confirm
     // the exercise while the learner works it, and then the mark counts.
     const [unproven, setUnproven] = useState(false);
+    // The photo and the ticks are on this page alone until they are sent.
+    const holding = busy || (phase !== 'brief' && phase !== 'result');
+    useEffect(() => (holding ? holdReload('paper-exercise') : undefined), [holding]);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
     const previewRef = useRef<HTMLDivElement>(null);
@@ -222,7 +227,8 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setProblem(result.status === 'unreadable' ? result.reason : serverText(result) ?? null);
             setPhase('adjust');
         } catch (err: any) {
-            setProblem(err.message);
+            // "Not now" to the model question is an answer, not a problem.
+            if (!isCancelledRefusal(err.message)) setProblem(err.message);
             setPhase('adjust');
         } finally {
             setBusy(false);
@@ -238,7 +244,7 @@ export default function PracticeCard({ card, done, onDone }: Props) {
             setSolution(referenceSolution);
             setPhase('selfmark');
         } catch (err: any) {
-            setProblem(err.message);
+            if (!isCancelledRefusal(err.message)) setProblem(err.message);
         } finally {
             setBusy(false);
         }

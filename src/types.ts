@@ -906,6 +906,8 @@ export interface AITaskFailure {
     final?: boolean | null;
     /** The final refusal is "no AI model is connected" (server/ai.js noModelError). */
     noModel?: boolean | null;
+    /** Only the learner's yes to the model was missing (server/modelPermission.js). */
+    modelPermission?: boolean | null;
     responseBody: string | null;
     rawResponse: string | null;
     causes: string[];
@@ -1797,9 +1799,22 @@ export interface ProjectStudyTime {
     predates: boolean;
 }
 
+/** A topic the plan has for today, in the order its course teaches them. */
+export interface TodayTopic {
+    nodeId: number;
+    title: string;
+    projectId: number;
+    /** Its course's name. */
+    project: string;
+}
+
 export interface FeedHeaderData {
     date: string;
     stats: FeedStats;
+    /** Absent while the server is one version behind the page. */
+    topics?: TodayTopic[];
+    /** Reviews owed now over every active course, as the phone counts them. Absent like `topics`. */
+    reviews?: number;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
 }
@@ -2105,6 +2120,8 @@ export interface LessonWrite {
     thinkingChars?: number | null;
     final?: boolean | null;
     noModel?: boolean | null;
+    /** Only the learner's yes to the model is missing (src/modelPermission.ts): nothing failed. */
+    modelPermission?: boolean | null;
     messageKey?: string | null;
     params?: Record<string, unknown> | null;
 }
@@ -2530,6 +2547,8 @@ export interface AIStatus {
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
+    /** The learner has not said yes to this model yet, where a deployment asks first (src/modelPermission.ts). */
+    modelPermission?: 'needed';
     /** Who answers the assistant: the `conversation` job's first model, which can differ from `model`. */
     chatModel?: ModelIdentity | null;
     /** How requests are written: `chatgpt` is a plan signed in to, at OpenAI's address. */

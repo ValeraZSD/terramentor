@@ -23,6 +23,7 @@ import ServingEndpointsPicker from './ServingEndpointsPicker';
 import ModelJobsSection from './ModelJobsSection';
 import JobModelsSection from './JobModelsSection';
 import LabsPanel from './LabsPanel';
+import { phoneApp } from '../../phoneApp';
 import { switchSaver } from '../../utils/switchSaver';
 import { failureText } from '../../utils/failureText';
 import { useEmbeddingStatus } from './useEmbeddingStatus';
@@ -793,7 +794,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                     <SubPageRow to="visuals" hint={tr("Diagrams, charts, animations, widgets")} />
                     <SubPageRow to="jobs" hint={tr("Links, photos, PDF formulas, semantic search")} />
                 </ListSection>
-                <LabsPanel active={active && sub === null} snapshot={snapshot} />
+                {/* The screen teacher needs a screen to share, which a phone app's page is never given. */}
+                {!phoneApp() && <LabsPanel active={active && sub === null} snapshot={snapshot} />}
             </MainPage>
 
             {/* Every kind the tutor may draw, with a switch each. */}

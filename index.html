@@ -35,7 +35,8 @@
          colour to the page's (`data-opening`, set by theme-boot.js); it holds the
          first for a moment, so a slow first drawing does not use up the start of
          the ease. The mark comes in after half a second, so a quick open shows
-         none, and leaves before the app comes in (src/utils/screenSwap.ts). -->
+         none, and leaves before the app comes in (src/utils/screenSwap.ts). The
+         phone app has the mark of its own start-up screen (src/index.css). -->
     <style>
         html { background-color: rgb(var(--c-slate-100, 244 244 244)); }
         html.dark { background-color: rgb(var(--c-slate-900, 23 23 23)); }
@@ -49,6 +50,7 @@
         @keyframes start-wait { 50% { opacity: .45; } }
         html[data-motion="reduce"] #start { animation-duration: 1ms; animation-delay: .5s !important; }
         html[data-motion="reduce"] #start svg { animation: none; }
+        html[data-phone-app] #start { display: none; }
     </style>
 
     <!-- Boot guard: FIRST, so it is watching before anything that could fail to

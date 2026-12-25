@@ -9,14 +9,18 @@ const ID = 'virtual:runner-worker';
 const RESOLVED = `\0${ID}`;
 
 export function runnerWorkerPlugin() {
+    let read = [];
     return {
         name: 'terramentor-runner-worker',
+        /** What it was built from, for the list of licences (vite-plugin-licenses.mjs). */
+        api: { inputs: () => read },
         resolveId(id) {
             return id === ID ? RESOLVED : null;
         },
         async load(id) {
             if (id !== RESOLVED) return null;
             const { code, inputs } = await buildRunnerWorker();
+            read = inputs;
             for (const file of inputs) this.addWatchFile(file);
             return `export default ${JSON.stringify(code)};`;
         },

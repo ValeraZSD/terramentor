@@ -135,12 +135,12 @@ const prepared = new Map();
 const fold = (text) => text.replace(/ё/g, 'е').replace(/Ё/g, 'Е');
 
 /** The offered entries with their fields in one language, prepared once (their trigram counts are kept). */
-function preparedIn(base, desktop) {
-    const id = `${base}|${desktop ? 'desktop' : 'web'}`;
+function preparedIn(base, desktop, phone) {
+    const id = `${base}|${desktop ? 'desktop' : 'web'}|${phone ? 'phone' : ''}`;
     let rows = prepared.get(id);
     if (!rows) {
         const table = tableOf(base);
-        rows = offeredEntries({ desktop }).map(item => {
+        rows = offeredEntries({ desktop, phone }).map(item => {
             const texts = Object.fromEntries(Object.entries(fieldsOf(item, table)).map(([name, text]) => [name, text && fold(text)]));
             return { item, fields: prepareFields(texts), text: Object.values(texts).filter(Boolean).join(' · ').toLowerCase() };
         });
@@ -180,17 +180,17 @@ function matchedPhrase(query, entry, table) {
 /**
  * The settings a query finds, best first, in `lang`.
  * @param {string} query
- * @param {{ lang?: string, limit?: number, desktop?: boolean }} [opts]
+ * @param {{ lang?: string, limit?: number, desktop?: boolean, phone?: boolean }} [opts]
  * @returns {SettingSearchResult[]}
  */
-export function searchSettings(query, { lang = 'en', limit = 6, desktop = process.env.TERRAMENTOR_DESKTOP === '1' } = {}) {
+export function searchSettings(query, { lang = 'en', limit = 6, desktop = process.env.TERRAMENTOR_DESKTOP === '1', phone = false } = {}) {
     const q = fold(extractWords(String(query ?? '').slice(0, MAX_QUERY)).slice(0, MAX_WORDS).join(' '));
     if (!q) return [];
     const base = baseLanguage(lang);
     const table = tableOf(base);
     // What the server refuses is asked now, not kept with the prepared fields.
-    const offered = new Set(offeredEntries({ desktop, refused: settingRefused }));
-    const rowsIn = (language) => preparedIn(language, desktop).filter(row => offered.has(row.item));
+    const offered = new Set(offeredEntries({ desktop, phone, refused: settingRefused }));
+    const rowsIn = (language) => preparedIn(language, desktop, phone).filter(row => offered.has(row.item));
     let { hits, whole } = rankIn(q, rowsIn(base));
     // A query in another language than the app's ("шрифт" with English set)
     // is matched in the language that finds it best; the results still read

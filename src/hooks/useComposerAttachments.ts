@@ -6,6 +6,7 @@ import { serverText } from '../utils/serverText';
 import { isPicture, preflightFiles, isHeicFile, ATTACH_MAX_BYTES, type RefusalReason } from '../utils/attachments';
 import { prepareImage } from '../utils/attachImage';
 import { failureText } from '../utils/failureText';
+import { holdReload } from '../utils/freshness';
 
 /**
  * The files waiting in the assistant composer, from the moment they are picked
@@ -55,6 +56,8 @@ export function useComposerAttachments() {
     const controllers = useRef(new Map<string, AbortController>());
     const filesRef = useRef(files);
     filesRef.current = files;
+    const waiting = files.length > 0;
+    useEffect(() => (waiting ? holdReload('attachments') : undefined), [waiting]);
 
     // Every live object URL by chip key, filled when the chip is made: what a
     // chip gives back never depends on the list having rendered it yet.

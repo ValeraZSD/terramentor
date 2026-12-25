@@ -17,6 +17,13 @@
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
         var still = mq('(prefers-reduced-motion: reduce)');
+        // For the few styles that differ inside the phone app (src/index.css),
+        // and the mark that stands there until the first screen does
+        // (`revealFirstScreen` in src/utils/screenSwap.ts takes it away).
+        if (window.Capacitor) {
+            root.setAttribute('data-phone-app', '');
+            root.setAttribute('data-starting', '');
+        }
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
         // cache and owns the attributes). Motion that follows the system is
@@ -38,15 +45,15 @@
         // The app's first open in a browser tab starts from an empty page,
         // white or near-black, and eases from that to the page's own colour
         // (index.html's styles). A later load in the same tab (a reload, a
-        // return from a sign-in) and an installed app, whose splash is the
-        // page's colour, start on it: easing those would be a flash. The tab
+        // return from a sign-in), an installed app and the phone app, whose
+        // splash is the page's colour, start on it: easing those would be a flash. The tab
         // keeps the mark; the referrer cannot say it, the server sends none.
         // A tab from before the mark existed still says "reload".
         try {
             var nav = performance.getEntriesByType('navigation')[0];
             var fresh = nav.type === 'navigate' && !sessionStorage.getItem('terramentor:opened');
             sessionStorage.setItem('terramentor:opened', '1');
-            if (fresh && !still && mq('(display-mode: browser)')) root.setAttribute('data-opening', '');
+            if (fresh && !still && !window.Capacitor && mq('(display-mode: browser)')) root.setAttribute('data-opening', '');
         } catch (e) { /* the tab cannot remember: no easing */ }
         var t = null;
         try { t = JSON.parse(localStorage.getItem('terramentor-theme')); } catch (e) { /* no storage, or a damaged cache */ }
@@ -66,6 +73,7 @@
                 t.theme = wanted;
                 t.themeVars = t.otherVars;
                 t.themeSurface = t.otherSurface;
+                if (t.otherAccentFgRgb) t.accentFgRgb = t.otherAccentFgRgb;
                 t.pagePattern = t.otherPagePattern;
                 t.pageVeilNarrow = t.otherPageVeilNarrow;
                 t.pageVeilLane = t.otherPageVeilLane;

@@ -54,9 +54,15 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
         detail = later
             ? t("Next: {{topic}}, part {{part}}.", { topic: next.title, part: next.part })
             : t("Next: {{topic}}.", { topic: next.title });
-        // Why, in plain words where the cause is known (as `LessonWriteFailed`).
-        const cause = next.reason ? plainCause(lessonFailureFacts(next), { rawShown: false }) : null;
-        why = cause ? t(cause.messageKey, cause.params) : next.reason || null;
+        // Only the learner's yes to the model is missing: nothing failed (as `LessonWriteFailed`).
+        if (next.modelPermission) {
+            mark = null;
+            title = t("AI writes your next lesson");
+        } else {
+            // Why, in plain words where the cause is known.
+            const cause = next.reason ? plainCause(lessonFailureFacts(next), { rawShown: false }) : null;
+            why = cause ? t(cause.messageKey, cause.params) : next.reason || null;
+        }
         actions = <FailureActions next={next} onRetry={onRetry} />;
     } else {
         mark = <CheckCircle2 className={icon} aria-hidden="true" />;
@@ -95,6 +101,7 @@ function FailureActions({ next, onRetry }: { next: FailedNext; onRetry: () => Pr
         setBusy(true);
         try { await onRetry(); } finally { setBusy(false); }
     };
+    if (next.modelPermission) return <Button size="sm" onClick={retry} busy={busy}>{t("Write the lesson")}</Button>;
     const tryAgain = <Button key="retry" size="sm" onClick={retry} busy={busy}>{t("Try again")}</Button>;
     const setUpAI = <Button key="ai" size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>;
     return <>{retryFirst ? [setUpAI, tryAgain] : [tryAgain, setUpAI]}</>;

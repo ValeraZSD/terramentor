@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s Thema für heute</item>
+        <item quantity="other">%s Themen für heute</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s Karte zum Wiederholen</item>
+        <item quantity="other">%s Karten zum Wiederholen</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">Thema für heute</item>
+        <item quantity="other">Themen für heute</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">Karte zum Wiederholen</item>
+        <item quantity="other">Karten zum Wiederholen</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s Thema</item>
+        <item quantity="other">%s Themen</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s Karte</item>
+        <item quantity="other">%s Karten</item>
+    </plurals>
+    <string name="topics_sample">Themen für heute</string>
+    <string name="cards_sample">Karten zum Wiederholen</string>
+    <string name="today_done">Für heute erledigt</string>
+    <string name="today_time">Zeit zum Lernen</string>
+    <string name="sign_in">Anmelden</string>
+    <string name="sign_in_again">Erneut anmelden</string>
+    <string name="signed_out">Du wurdest abgemeldet. Melde dich erneut an, um deine Kurse zu öffnen.</string>
+    <string name="widget_label">Heute</string>
+    <string name="widget_description">Die Themen für heute und die Karten zum Wiederholen.</string>
+    <string name="reminder_channel">Tägliche Erinnerung</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Angemeldet als %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Diese Datei ist kein PDF.</string>
+    <string name="share_too_big">Dieses PDF ist zu groß für die App. Füge es auf der Website hinzu.</string>
+    <string name="share_failed">Die App konnte diese Datei nicht lesen.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Die Datei konnte nicht gespeichert werden.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView aktualisieren</string>
+    <string name="update_text">Terramentor braucht eine neuere Version von Android System WebView. Dieser Teil deines Handys zeigt Webseiten an.</string>
+    <string name="update_button">Store öffnen</string>
+</resources>

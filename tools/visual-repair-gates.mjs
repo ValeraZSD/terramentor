@@ -71,7 +71,8 @@ const stubs = {
     store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt-1';
+            export const api = {
             repairVisual: async (kind, code, error, signal, onProgress, revise, onTask) => {
                 globalThis.__repair.calls.push({ kind, code, error });
                 onTask?.('task-' + globalThis.__repair.calls.length);

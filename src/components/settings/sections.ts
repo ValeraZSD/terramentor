@@ -36,6 +36,9 @@ export const SETTINGS_SECTIONS: {
     { id: 'library', label: k("Library & about"), summary: k("Backup, import, version, updates"), icon: Library },
 ];
 
+/** Library & about inside the phone app, which keeps the daily reminder there. */
+export const PHONE_LIBRARY_SUMMARY = k("Reminder, import, export, version");
+
 /**
  * Whether a section is offered. "Account & sync" only where this copy can
  * connect (the desktop app), and on another device only once it is connected:

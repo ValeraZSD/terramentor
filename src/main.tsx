@@ -2,6 +2,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
+import PhoneGate from './components/phone/PhoneGate';
 import './index.css';
 import { registerSW } from './sw-register';
 import { i18nReady } from './i18n';
@@ -23,7 +24,9 @@ void i18nReady.then(() => {
     ReactDOM.createRoot(document.getElementById('root')!).render(
         <React.StrictMode>
             <BrowserRouter>
-                <App />
+                <PhoneGate>
+                    <App />
+                </PhoneGate>
             </BrowserRouter>
         </React.StrictMode>
     );

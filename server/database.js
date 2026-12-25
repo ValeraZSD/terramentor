@@ -2338,6 +2338,13 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_item_reports_key ON item_reports(item_key);
   CREATE INDEX IF NOT EXISTS idx_item_reports_node ON item_reports(node_id);
+  -- A report on an assistant's answer, or on a drawing in one, holds a copy of
+  -- it: it goes with the message, however that goes (its conversation deleted,
+  -- a cascade, the orphan sweep).
+  CREATE TRIGGER IF NOT EXISTS item_reports_message_ad AFTER DELETE ON chat_messages BEGIN
+    DELETE FROM item_reports WHERE item_key = 'msg:' || old.id;
+    DELETE FROM item_reports WHERE kind = 'visual' AND CASE WHEN json_valid(undo) THEN json_extract(undo, '$.messageId') END = old.id;
+  END;
 `);
 // A file the assistant saved carries the description the model wrote, so the
 // document names its model (NULL: no model wrote any of it).

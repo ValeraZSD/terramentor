@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">今日のトピックが%s件あります</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="other">復習するカードが%s枚あります</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="other">今日のトピック</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">復習するカード</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">トピック%s件</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">カード%s枚</item>
+    </plurals>
+    <string name="topics_sample">今日のトピック</string>
+    <string name="cards_sample">復習するカード</string>
+    <string name="today_done">今日のタスク完了</string>
+    <string name="today_time">学習の時間です</string>
+    <string name="sign_in">サインイン</string>
+    <string name="sign_in_again">もう一度サインイン</string>
+    <string name="signed_out">サインアウトされました。コースを開くにはもう一度サインインしてください。</string>
+    <string name="widget_label">今日</string>
+    <string name="widget_description">今日のトピックと復習するカードの数を表示します。</string>
+    <string name="reminder_channel">毎日のリマインダー</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">%s としてサインインしました</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">このファイルは PDF ではありません。</string>
+    <string name="share_too_big">この PDF はアプリには大きすぎます。ウェブサイトで追加してください。</string>
+    <string name="share_failed">アプリでこのファイルを読み込めませんでした。</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">ファイルを保存できませんでした。</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView を更新してください</string>
+    <string name="update_text">Terramentor を使うには、より新しいバージョンの Android System WebView が必要です。これは、スマートフォンでウェブページを表示するための機能です。</string>
+    <string name="update_button">ストアを開く</string>
+</resources>

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Terramentor</string>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s topic for today</item>
+        <item quantity="other">%s topics for today</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s card to review</item>
+        <item quantity="other">%s cards to review</item>
+    </plurals>
+    <!-- Under a number of its own -->
+    <plurals name="topics_unit">
+        <item quantity="one">topic for today</item>
+        <item quantity="other">topics for today</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">card to review</item>
+        <item quantity="other">cards to review</item>
+    </plurals>
+    <!-- Two lines in the smallest widget -->
+    <plurals name="topics_short">
+        <item quantity="one">%s topic</item>
+        <item quantity="other">%s topics</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s card</item>
+        <item quantity="other">%s cards</item>
+    </plurals>
+    <!-- Under 3 and 12 in the list of widgets -->
+    <string name="topics_sample">topics for today</string>
+    <string name="cards_sample">cards to review</string>
+    <string name="today_done">Done for today</string>
+    <!-- Without a number: the last answer from the site is too old for one -->
+    <string name="today_time">Time to study</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="signed_out">You were signed out. Sign in again to open your courses.</string>
+    <string name="widget_label">Today</string>
+    <string name="widget_description">Topics for today and cards to review.</string>
+    <string name="reminder_channel">Daily reminder</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Signed in as %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">This file is not a PDF.</string>
+    <string name="share_too_big">This PDF is too large for the app. Add it on the website.</string>
+    <string name="share_failed">The app could not read this file.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Could not save the file.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Update Android System WebView</string>
+    <string name="update_text">Terramentor needs a newer version of Android System WebView, the part of your phone that shows web pages.</string>
+    <string name="update_button">Open the store</string>
+</resources>

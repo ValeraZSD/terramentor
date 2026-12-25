@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">Bugün için %s konu</item>
+        <item quantity="other">Bugün için %s konu</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">Tekrar edilecek %s kart</item>
+        <item quantity="other">Tekrar edilecek %s kart</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">bugünkü konu</item>
+        <item quantity="other">bugünkü konu</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">tekrar kartı</item>
+        <item quantity="other">tekrar kartı</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s konu</item>
+        <item quantity="other">%s konu</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s kart</item>
+        <item quantity="other">%s kart</item>
+    </plurals>
+    <string name="topics_sample">bugünkü konu</string>
+    <string name="cards_sample">tekrar kartı</string>
+    <string name="today_done">Bugünlük bu kadar</string>
+    <string name="today_time">Çalışma zamanı</string>
+    <string name="sign_in">Giriş yap</string>
+    <string name="sign_in_again">Yeniden giriş yap</string>
+    <string name="signed_out">Oturumunuz kapandı. Kurslarınızı açmak için yeniden giriş yapın.</string>
+    <string name="widget_label">Bugün</string>
+    <string name="widget_description">Bugünün konuları ve tekrar edilecek kartlar.</string>
+    <string name="reminder_channel">Günlük hatırlatıcı</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Giriş yapılan hesap: %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Bu dosya PDF değil.</string>
+    <string name="share_too_big">Bu PDF uygulama için çok büyük. Web sitesinden ekleyin.</string>
+    <string name="share_failed">Uygulama bu dosyayı okuyamadı.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Dosya kaydedilemedi.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Android System WebView bileşenini güncelleyin</string>
+    <string name="update_text">Terramentor için Android System WebView bileşeninin daha yeni bir sürümü gerekiyor. Bu bileşen, telefonunuzda web sayfalarını gösterir.</string>
+    <string name="update_button">Uygulama mağazasını aç</string>
+</resources>

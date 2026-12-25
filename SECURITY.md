@@ -4,9 +4,14 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
-receives what each request needs, under its own terms (see "What is NOT protected").
+endpoint **you** configure, usually a hosted one under your own key. The app you install on your
+computer needs no Terramentor server and no account, so this project never receives your data.
+The model provider you choose receives what each request needs, under its own terms (see "What is
+NOT protected").
+
+Everything below is about that app, except the section "The phone app". The app in `mobile/` opens a
+Terramentor site that you sign in to, so your library is on that site, under that site's privacy
+policy, which its Settings link. That section says how it signs in, what it keeps on the phone and what it sends by itself.
 
 That shapes the whole threat model. The security claim here is **architectural, not
 cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
@@ -754,9 +759,9 @@ with it, and a copy built from this repository loads none.
   build that holds it and nothing at run time can add one. `src/clientExtension.ts` lists what a
   module may provide.
 - **What a hook can change** is what the person running the server could change by editing the
-  code: who is signed in, which settings the page may write, which model a call uses and the
-  OpenAI-shaped requests sent to it (the native Ollama client does not go through the hook), and
-  when an isolated child process (a file reader, the instrument runner) may start: its
+  code: who is signed in, which settings the page may write, whether a model may be asked at all
+  (every request to one, Ollama's too), which model a call uses and the OpenAI-shaped requests sent
+  to it (the native Ollama client does not go through that last hook), and when an isolated child process (a file reader, the instrument runner) may start: its
   `childSlot` hook can hold a child back or refuse it, never change what the child runs or is
   given. It may hide the update and desktop controls; refusing their writes is its request guard's job. A
   request its `authenticate` hook signs in counts as holding the password
@@ -1500,6 +1505,47 @@ desktop app, or on an older Windows, the page shares a window through the browse
 - **What it logs.** Its log (copied into the server's) names kinds, counts and reasons, never a
   window title or the words on a window. Nothing of the window is written to disk, unless you
   turned on the session record above.
+
+## The phone app
+
+`mobile/` holds the app for Android and iPhone: the web client inside a native shell, built for one
+Terramentor site, `learn.terramentor.com` unless the build names another. You sign in to your account
+there, and the site keeps your library. The server in this repository has no accounts, so the app does
+not sign in to the one on your computer. The shell adds this on the phone:
+
+- **You sign in in the phone's browser, so the app never sees your password.** The app makes a secret
+  and sends the site its SHA-256. The site answers through the browser with a code, and gives a session
+  only for that code together with the secret (RFC 7636). The app ignores an answer that does not belong
+  to the sign-in it started, and an unfinished one ends after 30 minutes.
+- **No script of the page can read the session.** On Android it is a `Secure`, `HttpOnly` cookie of the
+  app's own web view; on iPhone it is in the keychain, for that phone alone. Android's backup is off for
+  everything the app holds.
+- **It talks over https only.** On Android a release trusts the certificate authorities that came with
+  the phone and none added later. On iPhone it trusts what iOS trusts, which includes a certificate you
+  installed and switched on yourself. A link to another site opens in the phone's browser.
+- **What it keeps for the reminder and the widget is numbers:** when cards come due, and how many topics
+  your plan has for each of the next days. No card, question or topic title is among them. It also keeps
+  your account's e-mail address and id, the reminder's time, and a PDF you shared with it until you say
+  which course it is for. A photo you take in the app and a copy of a file you open from it are deleted
+  when the app starts a day or more later. On Android the photo lies in the app's folder on the phone's
+  shared storage meanwhile; on Android 10 and older, apps with storage access can read it there. The page keeps on the phone what it keeps in any browser, such
+  as how you set it up and answers that did not reach the site yet.
+- **What it sends by itself.** About once a day, also while it is closed, it asks the site for the numbers
+  above, with your session. The Android app also looks for a newer build of the client, without your
+  session: when it starts or comes to the front, at most every four hours. When you sign in, the site is
+  told the phone's model (an iPhone says only that it is one), to name the phone in your account's list
+  of devices. There you can also sign out a phone you lost. Each request carries the version of the app and
+  of the phone's system, and on Android the phone's model, as a browser's requests do.
+- **Signing out ends the session on the site first, then erases all of that from the phone.** When the
+  site cannot be reached, the app says so and stays signed in, so no session is left behind that you
+  could not end from the phone.
+- **On Android the app takes another build of the client from its site only when it is signed** (ECDSA
+  with SHA-256) by a key the app was built with and newer than every one it took before, and each file
+  only when its SHA-256 is the one in the signed list. The private key belongs neither on the site's
+  server nor in this repository. An app goes on trusting its key until the app itself is updated.
+- **No analytics and no crash reporting**, and no library that brings them: the Android app is built from
+  Capacitor, Google's AndroidX and the Kotlin libraries those two need, the iPhone app from Capacitor
+  alone. The Android app also opts out of the usage data that Android's own web view can send to Google.
 
 ## The MCP server (an agent in another app)
 

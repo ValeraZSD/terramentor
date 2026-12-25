@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s tópico para hoje</item>
+        <item quantity="many">%s tópicos para hoje</item>
+        <item quantity="other">%s tópicos para hoje</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s cartão para rever</item>
+        <item quantity="many">%s cartões para rever</item>
+        <item quantity="other">%s cartões para rever</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">tópico para hoje</item>
+        <item quantity="many">tópicos para hoje</item>
+        <item quantity="other">tópicos para hoje</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">cartão para rever</item>
+        <item quantity="many">cartões para rever</item>
+        <item quantity="other">cartões para rever</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s tópico</item>
+        <item quantity="many">%s tópicos</item>
+        <item quantity="other">%s tópicos</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s cartão</item>
+        <item quantity="many">%s cartões</item>
+        <item quantity="other">%s cartões</item>
+    </plurals>
+    <string name="topics_sample">tópicos para hoje</string>
+    <string name="cards_sample">cartões para rever</string>
+    <string name="today_done">Concluído para hoje</string>
+    <string name="today_time">Hora de estudar</string>
+    <string name="sign_in">Iniciar sessão</string>
+    <string name="sign_in_again">Iniciar sessão de novo</string>
+    <string name="signed_out">A sua sessão foi terminada. Inicie sessão de novo para abrir os seus cursos.</string>
+    <string name="widget_label">Hoje</string>
+    <string name="widget_description">Os tópicos de hoje e os cartões para rever.</string>
+    <string name="reminder_channel">Lembrete diário</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Sessão iniciada como %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Este ficheiro não é um PDF.</string>
+    <string name="share_too_big">Este PDF é demasiado grande para a app. Adicione-o no site.</string>
+    <string name="share_failed">A app não conseguiu ler este ficheiro.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Não foi possível guardar o ficheiro.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Atualize o Android System WebView</string>
+    <string name="update_text">O Terramentor precisa de uma versão mais recente do Android System WebView, a parte do telemóvel que mostra páginas web.</string>
+    <string name="update_button">Abrir a loja de apps</string>
+</resources>

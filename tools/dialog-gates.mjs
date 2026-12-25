@@ -139,13 +139,15 @@ const stubs = {
     // Every call with options is kept in `__tCalls`, for a case that needs to see
     // what a sentence was handed (a number the reader's style must have written).
     'react-i18next': `export const useTranslation = () => ({ t: (k, o) => { if (o) (globalThis.__tCalls ??= []).push([k, o]); return o && o.count != null ? k.replace('{{count}}', o.count) : k; }, i18n: { language: 'en' } });`,
-    // The real helpers, with the four that make a file or reach the server
-    // replaceable by a case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
+    // The real helpers, with those that make or save a file replaceable by a
+    // case (\`globalThis.__exp\`): jsdom cannot rasterise an SVG.
     'exportVisual': `import * as real from '${join(root, 'src/utils/exportVisual.ts').replace(/\\/g, '/')}';
         const pick = (name) => (...a) => (globalThis.__exp?.[name] ?? real[name])(...a);
         export const { captionFromBrief, gifDelayCs, gifFrameCount, fileSlug, findExportable, DEFAULT_GIF_FPS } = real;
-        export const downloadBlob = pick('downloadBlob'), exportAnimationGif = pick('exportAnimationGif'),
+        export const exportAnimationGif = pick('exportAnimationGif'),
             exportStillPng = pick('exportStillPng'), previewFrame = pick('previewFrame');`,
+    'openOrSave': `import * as real from '${join(root, 'src/utils/openOrSave.ts').replace(/\\/g, '/')}';
+        export const saveBlob = (...a) => (globalThis.__exp?.saveBlob ?? real.saveBlob)(...a);`,
     'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
     // The fields the components read, and a `hideConfirm` the gate supplies.
     'store': `import { useSyncExternalStore } from 'react';
@@ -177,6 +179,7 @@ const stubPlugin = {
         b.onResolve({ filter: /^(\.\.\/)+i18n$/ }, () => ({ path: 'i18n', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+api$/ }, () => ({ path: 'api', namespace: 'stub' }));
         b.onResolve({ filter: /^(\.\.\/)+utils\/exportVisual$/ }, () => ({ path: 'exportVisual', namespace: 'stub' }));
+        b.onResolve({ filter: /^(\.\.\/)+utils\/openOrSave$/ }, () => ({ path: 'openOrSave', namespace: 'stub' }));
         b.onResolve({ filter: /^\.\.?\/(\.\.\/)*(Markdown|MathText)$/ }, () => ({ path: 'Markdown', namespace: 'stub' }));
         // The mastery check's answer key highlights code; the Prism registry it
         // loads does not survive a CJS bundle, and no case here shows code.
@@ -216,6 +219,7 @@ await esbuild.build({
             export { default as AddConnectionDialog } from '${from('settings/connections/AddConnectionDialog')}';
             export { default as UpdateControl } from '${from('update/UpdateControl')}';
             export { focusableIn } from './src/hooks/useDialogFocus';
+            export { PhoneError } from './src/phoneApp';
             export { setNumberPreference } from './src/utils/numberFormat';`,
         resolveDir: root,
         loader: 'tsx',
@@ -997,6 +1001,14 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         check('a failed encode says "The file could not be made.", not the encoder\'s own lower-case message',
             text.includes('The file could not be made.') && !text.includes('rasterized'), text.slice(-120));
         draw(false);
+        // Made, then refused by the phone the app runs in: its reason, not the drawing's.
+        globalThis.__exp = { exportAnimationGif: async () => new window.Blob(['x']), saveBlob: async () => { throw new surfaces.PhoneError('too_big', 'Too large for the app.'); } };
+        draw(true);
+        act(() => { button('Save GIF')?.click(); });
+        await settle();
+        const reason = dlg()?.textContent ?? '';
+        check('a save the phone refused says why', reason.includes('Too large for the app.') && !reason.includes('could not be made'), reason.slice(-120));
+        draw(false);
 
         // Escape while a PNG is being made: it cannot be interrupted part-way,
         // but no file may arrive after the reader stopped it.
@@ -1007,7 +1019,7 @@ section('Save a visual: Escape stops an encode, a late caption draft is dropped,
         let finishPng = () => { };
         globalThis.__exp = {
             exportStillPng: () => new Promise((res) => { finishPng = () => res(new window.Blob(['x'])); }),
-            downloadBlob: (_b, name) => { downloads.push(name); },
+            saveBlob: async (_b, name) => { downloads.push(name); return true; },
         };
         const savePng = async (stop) => {
             draw(true);

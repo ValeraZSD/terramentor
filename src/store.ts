@@ -3,8 +3,11 @@ import type { NavigateFunction } from 'react-router-dom';
 import { SearchProvider } from './utils/searchProviders';
 import { Project, ProjectUpdate, Node, NodeUpdate, TreeNode, Resource, Toast, EmptiedRow, WrapAsk, ScheduleConfig, PaceData, ConfirmDialogState, ShowConfirmOptions, DashboardData, SearchResults, FeedCard, FeedHeaderData, FeedStats, FeedConsumeResult, GlobalDueFlashcard, AITaskSummary, TransferInfo, PlacementHeadStart, LessonWrite, CourseNext, AtlasColorMode, AtlasSurface, AppVersion, UpdateStatus, UpdateChannel, ProjectCompletion, FeedScope, FeedPractice, scopeKey, AuthTailscaleHint, CourseUpdatePreview } from './types';
 import { api, newAttemptId } from './api';
+import { dueChanged, onPlanChanged } from './utils/dueChanged';
 import { isCancelledRefusal } from './cancelledRefusal';
-import { clientExtension } from './clientExtension';
+import { phoneApp } from './phoneApp';
+import { beforeSignOut, PhoneError } from './phoneApp';
+import { phoneSignedOut, takeSignedOut } from './phoneSession';
 import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
@@ -32,7 +35,7 @@ import { noteServerReconnected, canReloadNow } from './utils/freshness';
 import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
-import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow } from './offline/answerSender';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, firstSendsOver, sendNow } from './offline/answerSender';
 import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
@@ -111,7 +114,7 @@ function feedAnswerSaved(key: string, nodeId?: number) {
     }
 }
 
-type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas' | 'teacher';
+type View = 'today' | 'projects' | 'workspace' | 'settings' | 'atlas' | 'teacher' | 'review';
 /**
  * TWO QUESTIONS, NOT FOUR ANSWERS.
  *
@@ -212,6 +215,8 @@ interface ThemeCache {
     themeChoice?: ThemeChoice;
     otherVars?: Record<string, string>;
     otherSurface?: string;
+    /** Accent text in the other mode, swapped in with them. */
+    otherAccentFgRgb?: string;
     /** The tint, and the twelve variables it generates. BOTH, because the boot
      *  script in index.html runs before any module is parsed: it can apply a
      *  map of already-computed values, and it cannot import a ramp generator.
@@ -223,6 +228,8 @@ interface ThemeCache {
      *  the same reason. */
     themeSurface?: string;
     uiScale?: number;
+    /** The accent as chosen: before the settings load, a repaint works from it. */
+    accentColor?: string;
     accentRgb?: string;
     accentFgRgb?: string;
     /** The chosen icon as a data: URL, replayed by the boot script so the tab
@@ -287,7 +294,14 @@ const initialTheme = (): Theme => {
 
 const initialThemeChoice = (): ThemeChoice => {
     const cached = readThemeCache().themeChoice;
-    return cached && THEME_CHOICES.includes(cached) ? cached : initialTheme();
+    if (cached && THEME_CHOICES.includes(cached)) return cached;
+    return readThemeCache().theme ? initialTheme() : 'system';
+};
+
+/** A cache from before `accentColor` has only the painted accent. */
+const initialAccent = (): string => {
+    const { accentColor, accentRgb } = readThemeCache();
+    return parseCssColor(accentColor) ?? parseCssColor(`rgb(${accentRgb})`) ?? DEFAULT_ACCENT_COLOR;
 };
 
 /** More contrast, resolved; set with the accessibility preferences and read by
@@ -556,9 +570,10 @@ const applyAccentVars = (hex: string, theme: Theme, tint: string) => {
     // would be measured against stock white or stock slate-800 whatever the
     // reader had chosen.
     const accentFgRgb = accentFgTriplet(hex, isDark, accentTextSurface(isDark ? 'dark' : 'light', tint));
+    const otherAccentFgRgb = accentFgTriplet(hex, !isDark, accentTextSurface(isDark ? 'light' : 'dark', tint));
     root.style.setProperty('--accent-rgb', accentRgb);
     root.style.setProperty('--accent-fg-rgb', accentFgRgb);
-    patchThemeCache({ accentRgb, accentFgRgb });
+    patchThemeCache({ accentColor: hex, accentRgb, accentFgRgb, otherAccentFgRgb });
 };
 
 /**
@@ -613,6 +628,10 @@ const repaintA11y = (get: () => AppState, atOnce = false) => {
     applyAccentVars(accentColor, mode, themeTint);
     useStore.setState({ theme: mode, pageTint: themeTint, painted: { theme: mode, tint: themeTint, colour: pagePatternPref.colour, photo: pagePatternPref.photo } });
 };
+
+/** Keeps the page with the device's own dark mode, contrast and motion, from the
+ *  first screen on: a lock or start screen comes before any settings. */
+export const followSystemLook = (): (() => void) => watchSystemPreferences(() => repaintA11y(useStore.getState));
 
 /**
  * The page as the settings now say it: mode, tint, accent text and background,
@@ -669,7 +688,6 @@ const holdTransitions = () => {
         heldTransitions = requestAnimationFrame(() => root.removeAttribute('data-recolouring'));
     });
 };
-let stopSystemWatch: (() => void) | null = null;
 
 /**
  * WHAT A PHONE PAINTS BEFORE THIS CODE HAS RUN AT ALL.
@@ -686,14 +704,15 @@ let stopSystemWatch: (() => void) | null = null;
  * would not paint — at worst it falls back to the untinted page.
  *
  * Sent once per distinct value per session, and seeded from the settings load,
- * so opening the app writes nothing and changing the theme writes one row.
+ * so opening the app writes nothing and changing the theme writes one row. Until
+ * then (null: a lock or start screen) nothing is sent.
  */
-let paintedSurfaces = '';
+let paintedSurfaces: string | null = null;
 export const seedPaintedSurfaces = (row: string | null | undefined) => { paintedSurfaces = row || ''; };
 const rememberPaintedSurfaces = (theme: Theme, tint: string, header: string) => {
     const page = themeRamp(theme, tint)[theme === 'dark' ? '900' : '100'];
     const row = JSON.stringify({ mode: theme, tint, background: page, theme: header });
-    if (row === paintedSurfaces) return;
+    if (paintedSurfaces === null || row === paintedSurfaces) return;
     paintedSurfaces = row;
     // A locked app, a server that has gone away: the splash keeps the colour it
     // had, which is the failure this whole path is already tolerant of.
@@ -804,14 +823,14 @@ let routeSeq = 0;
  *  a pace answer asked for before the plan changed is not drawn after it. */
 let paceSeq = 0;
 /** How many plan changes asked for Today's header again. Of two, the later one's
- *  header stays, and a feed page asked for before one keeps the deadline and
- *  catch-up on screen. */
+ *  header stays, and a feed page asked for before one keeps the topics, the
+ *  deadline and catch-up on screen. */
 let feedHeaderSeq = 0;
 const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) => ({
     ...page, stats: withWaiting(page.stats, page.date),
-    ...(shown && asked !== feedHeaderSeq ? { deadline: shown.deadline, catchUp: shown.catchUp } : {}),
+    ...(shown && asked !== feedHeaderSeq ? { topics: shown.topics, reviews: shown.reviews, deadline: shown.deadline, catchUp: shown.catchUp } : {}),
 });
-/** Today's deadline chip after its plan changed. The stream and the reader's
+/** Today's topics and deadline chip after the plan or a topic changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
  *  An answer given meanwhile has newer counts than this header: they are
  *  kept while the day is the same. */
@@ -826,6 +845,8 @@ async function refreshFeedHeader() {
         feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
+// A topic closed, moved or skipped on any screen, not only a plan changed on this one.
+if (typeof window !== 'undefined') onPlanChanged(() => void refreshFeedHeader());
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1204,6 +1225,8 @@ interface AppState {
     /** A mock exam is being answered: the app's own chrome steps aside (ExamFrame). */
     examFocus: boolean;
     showScheduleModal: boolean;
+    /** The list of today's topics is open on Today (FeedHeader). */
+    todayTopicsOpen: boolean;
     scheduleModalProjectId: number | null;
     paceData: PaceData | null;
     paceLoading: boolean;
@@ -1455,7 +1478,8 @@ interface AppState {
      *  theme, the accent and the language: the change is the confirmation. */
     setThemeTint: (tint: string) => void;
     loadAuth: () => Promise<void>;
-    recheckAuth: () => Promise<void>;
+    /** True once the server has answered. */
+    recheckAuth: () => Promise<boolean>;
     login: (password: string) => Promise<void>;
     /** Set the first password from another device, with the server log's code. */
     setupFromRemote: (password: string, setupCode: string) => Promise<void>;
@@ -1568,6 +1592,9 @@ interface AppState {
     setWorkspaceView: (view: WorkspaceView) => void;
     setExamFocus: (on: boolean) => void;
     setShowScheduleModal: (show: boolean, projectId?: number | null) => void;
+    setTodayTopicsOpen: (open: boolean) => void;
+    /** Opens the list, and counts it anew: a card reviewed since moves no header by itself. */
+    showTodayTopics: () => Promise<void>;
     scheduleProject: (projectId: number, config: ScheduleConfig) => Promise<boolean>;
     removeSchedule: (projectId: number) => Promise<boolean>;
     loadPaceData: (projectId: number) => Promise<void>;
@@ -1694,6 +1721,18 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     });
 }
 
+/**
+ * The first question about signing in had no answer in time (a library that is
+ * still starting): the app opened without one, so it asks again until it has
+ * it. What an extension shows hangs on that answer (`authExtra`), and nothing
+ * else would ask before the next start.
+ */
+const askAuthAgain = (get: () => AppState, wait = 1000): void => {
+    setTimeout(() => {
+        void get().recheckAuth().then((answered) => { if (!answered) askAuthAgain(get, Math.min(wait * 2, 30_000)); });
+    }, wait);
+};
+
 /** How many times each project was asked about, so an older answer cannot end a newer question. */
 const completionAsked = new Map<number, number>();
 
@@ -1711,7 +1750,7 @@ export const useStore = create<AppState>((set, get) => ({
     a11y: cachedA11yPrefs(),
     themeTint: initialThemeTint(),
     pageTint: initialThemeTint(),
-    accentColor: DEFAULT_ACCENT_COLOR,
+    accentColor: initialAccent(),
     appIcon: DEFAULT_APP_ICON,
     pagePattern: pagePatternPref.id,
     patternStrength: pagePatternPref.strength,
@@ -1775,6 +1814,7 @@ export const useStore = create<AppState>((set, get) => ({
     workspaceView: 'dashboard',
     examFocus: false,
     showScheduleModal: false,
+    todayTopicsOpen: false,
     scheduleModalProjectId: null,
     paceData: null,
     paceLoading: false,
@@ -2002,6 +2042,7 @@ export const useStore = create<AppState>((set, get) => ({
         else if (view === 'projects') nav('/projects');
         else if (view === 'atlas') nav('/atlas');
         else if (view === 'teacher') nav('/teacher');
+        else if (view === 'review') nav('/review');
         else { const pid = get().currentProjectId; nav(pid ? `/project/${pid}` : '/'); }
     },
 
@@ -2041,8 +2082,8 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
-            // A client extension may take a signed-out page elsewhere (src/clientExtension.ts).
-            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            // A client extension or the phone app may take a signed-out page elsewhere (src/phoneSession.ts).
+            if (enabled && !authenticated && takeSignedOut(status)) return;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             // A QR code's `#pair=` on a page that opens anyway (its Tailscale
             // account let it in) is never spent by the lock screen; it leaves the
@@ -2054,6 +2095,7 @@ export const useStore = create<AppState>((set, get) => ({
             // If even the status probe fails, don't hard-lock the user out of a
             // local session — assume open and let real requests surface errors.
             set({ authChecked: true });
+            askAuthAgain(get);
         }
     },
 
@@ -2075,23 +2117,26 @@ export const useStore = create<AppState>((set, get) => ({
         try {
             const status = await api.getAuthStatus();
             const { enabled, authenticated, setupRequired, launchRequired, tailscale, exposed, elsewhere, ...extra } = status;
-            // As in loadAuth: a client extension may take a signed-out page elsewhere.
-            if (enabled && !authenticated && clientExtension.onSignedOut?.(status) === true) return;
+            // As in loadAuth: a signed-out page may be taken elsewhere.
+            if (enabled && !authenticated && takeSignedOut(status)) return true;
             const before = get();
             const wasLocked = before.authEnabled && !before.authenticated;
             if (before.authEnabled === enabled && before.authenticated === authenticated
                 && before.authSetupRequired === !!setupRequired && before.authLaunchRequired === !!launchRequired
                 && before.authTailscale === (tailscale ?? null)
                 && before.authExposed === !!exposed && before.authElsewhere === !!elsewhere
-                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return;
+                && JSON.stringify(before.authExtra) === JSON.stringify(extra)) return true;
             set({ authEnabled: enabled, authenticated, authChecked: true, authSetupRequired: !!setupRequired, authLaunchRequired: !!launchRequired, authTailscale: tailscale ?? null, authExposed: !!exposed, authElsewhere: !!elsewhere, authExtra: extra });
             if (wasLocked && (!enabled || authenticated)) {
                 await Promise.all([get().loadSettings(), get().loadProjects(), get().loadSearchProviders()]);
                 get().loadVersion();
             }
+            return true;
         } catch {
             // A failed probe is not a verdict — leave whatever we last knew
             // standing rather than locking or unlocking on a dropped request.
+            // Signed out is an answer: the phone app sends nothing until someone is in.
+            return phoneSignedOut();
         }
     },
 
@@ -2485,7 +2530,6 @@ export const useStore = create<AppState>((set, get) => ({
             // from the root font size, so it has to see the loaded one.
             applyUiScale(uiScale);
             repaintA11y(get, true);
-            if (!stopSystemWatch) stopSystemWatch = watchSystemPreferences(() => repaintA11y(get));
             applyIcon(appIcon);
             // The server's choice wins over this device's cache — a language picked
             // on the desktop reaches the phone on its next load.
@@ -2532,7 +2576,9 @@ export const useStore = create<AppState>((set, get) => ({
         const writePending = updateWritesInFlight > 0 || downloadPressesInFlight > 0;
         const startedBefore = updateWritesStarted;
         const downloadsBefore = downloadPressesStarted;
-        const [version, updates] = await Promise.allSettled([api.getVersion(), api.getUpdates()]);
+        // In the phone app the updates are the site's own, for whoever runs it:
+        // not asked for, so nothing in the app offers one.
+        const [version, updates] = await Promise.allSettled([api.getVersion(), phoneApp() ? null : api.getUpdates()]);
         if (version.status === 'fulfilled') set({ appVersion: version.value });
         if (updates.status === 'fulfilled' && !writePending && downloadPressesInFlight === 0 && updateWritesInFlight === 0
             && updateWritesStarted === startedBefore && downloadPressesStarted === downloadsBefore) {
@@ -3239,7 +3285,7 @@ export const useStore = create<AppState>((set, get) => ({
             return;
         }
         // GLOBAL VIEWS (Today hub, projects grid, atlas, screen teacher): clear any open project.
-        if (view === 'today' || view === 'projects' || view === 'atlas' || view === 'teacher') {
+        if (view === 'today' || view === 'projects' || view === 'atlas' || view === 'teacher' || view === 'review') {
             const s = get();
             if (s.view !== view || s.currentProjectId !== null) {
                 set({
@@ -3788,6 +3834,17 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    setTodayTopicsOpen: (open) => set({ todayTopicsOpen: open }),
+
+    showTodayTopics: async () => {
+        const known = () => !!get().feedHeader?.topics?.length;
+        // Before the page has loaded it waits for it: Today's header opens the list, or drops the wish when there is nothing to list.
+        const now = !get().feedHeader || known();
+        if (now) set({ todayTopicsOpen: true });
+        await refreshFeedHeader();
+        if (!now && known()) set({ todayTopicsOpen: true });
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3800,7 +3857,6 @@ export const useStore = create<AppState>((set, get) => ({
             // phases will overlap" (fewer study days than phases): the
             // verdict says whether a window that short can be met.
             await get().loadProjects();
-            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Plan saved'));
             return true;
@@ -3815,7 +3871,6 @@ export const useStore = create<AppState>((set, get) => ({
             await api.removeSchedule(projectId);
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
-            void refreshFeedHeader();
             if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
@@ -4073,6 +4128,7 @@ function feedRatingRefused(answer: WaitingAnswer) {
 onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
     const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
     if (outcome === 'recorded') {
+        if (answer.kind === 'rating' || answer.kind === 'undo') dueChanged('review');
         if (answer.kind === 'feed' && key) {
             const { feedHeader, updateFeedStats } = useStore.getState();
             const stats = (reply as { stats?: FeedStats } | undefined)?.stats;
@@ -4094,7 +4150,7 @@ onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
 });
 // Unlocked: what met the lock goes now, whatever pause it is in.
 const isLocked = (s: { authEnabled: boolean; authenticated: boolean }) => s.authEnabled && !s.authenticated;
-useStore.subscribe((now, before) => { if (isLocked(before) && !isLocked(now)) sendNow(); });
+useStore.subscribe((now, before) => { if (isLocked(before) && !isLocked(now)) void sendNow(); });
 /** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
 function sayOfAnswers(type: Toast['type'], message: string): void {
     toastAsIs = true;
@@ -4103,6 +4159,27 @@ function sayOfAnswers(type: Toast['type'], message: string): void {
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
 onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.")));
+// The phone app empties the page's storage at a sign-out, so they go first.
+beforeSignOut(async () => {
+    await answersKnown();
+    await firstSendsOver();
+    if (!waitingAnswers().length) return;
+    if (serverDown()) await confirmUnreachable();
+    await sendNow();
+}, async () => {
+    // Minutes and guesses are not asked about, nor what the server refused for good.
+    if (!allAnswers().some(a => a.refused === undefined && !QUIET.has(a.kind))) return true;
+    // The session ran out meanwhile: the start screen is up, no question can be seen, and the answers go after the next sign-in.
+    if (phoneSignedOut()) return false;
+    // The app cannot sign out without the site, so there is nothing to choose. Asked now: a connection just lost may not be known yet.
+    if (await confirmUnreachable()) throw new PhoneError('offline', 'signOut');
+    return useStore.getState().showConfirm({
+        title: i18n.t("Sign out and lose answers?"),
+        message: i18n.t("Some of your answers couldn't be saved yet. Signing out deletes them from this phone. If you stay signed in, they are saved as soon as possible."),
+        confirmLabel: i18n.t("Sign out"),
+        variant: 'warning',
+    });
+});
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

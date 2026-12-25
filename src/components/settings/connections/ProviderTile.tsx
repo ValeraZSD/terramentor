@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { ChevronRight, Laptop, Server } from 'lucide-react';
 import { FOCUS_RING, cx } from '../../ui/vocabulary';
-import type { ProviderInfo } from './providers';
+import { blurbOf, type ProviderInfo } from './providers';
 
 /** A service's initials, or a machine's icon, on a plain tile. */
 export function ProviderMark({ mono, active = false, size = 'md' }: { mono: string; active?: boolean; size?: 'sm' | 'md' }) {
@@ -25,7 +25,7 @@ export function ProviderMark({ mono, active = false, size = 'md' }: { mono: stri
  */
 export default function ProviderTile({ provider, onClick }: { provider: ProviderInfo; onClick: () => void }) {
     const { t } = useTranslation();
-    const blurb = provider.group !== 'key';
+    const blurb = provider.group === 'key' ? null : blurbOf(provider);
     return (
         <button
             type="button"
@@ -46,7 +46,7 @@ export default function ProviderTile({ provider, onClick }: { provider: Provider
                         <span className="text-sm font-normal text-muted">{provider.family}</span>
                     )}
                 </span>
-                {blurb && <span className="mt-0.5 block text-pretty text-sm text-muted">{t(provider.blurb)}</span>}
+                {blurb && <span className="mt-0.5 block text-pretty text-sm text-muted">{t(blurb)}</span>}
             </span>
             <ChevronRight className="w-4 h-4 shrink-0 text-faint can-hover:group-hover:text-accent-fg" aria-hidden="true" />
         </button>

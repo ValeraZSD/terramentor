@@ -8,8 +8,10 @@ import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import Switch from '../ui/Switch';
 import { GROUP_CAPTION, SettingNote, SettingRow } from '../ui/SettingRow';
 import ReportProblemDialog from '../ReportProblemDialog';
+import LicensesDialog from './LicensesDialog';
 import { diagnosticsBlock } from '../../utils/report';
 import { copyText } from '../../utils/clipboard';
+import { phoneApp } from '../../phoneApp';
 import { uiLocale } from '../../utils/locale';
 import { storedError } from '../../utils/serverText';
 import { Panel } from './SettingsParts';
@@ -46,6 +48,7 @@ export default function AboutSection() {
     const [checkingUpdate, setCheckingUpdate] = useState(false);
     const [copiedVersion, setCopiedVersion] = useState(false);
     const [reportOpen, setReportOpen] = useState(false);
+    const [licensesOpen, setLicensesOpen] = useState(false);
 
     return (
         <>
@@ -110,8 +113,9 @@ export default function AboutSection() {
                         allowed to reach the network; the toggle below is the
                         only thing that makes the app do it unattended, and it
                         ships off so SECURITY.md's idle-and-capture procedure
-                        stays true on a default install. */}
-                    <SettingRow
+                        stays true on a default install. Not in the phone app:
+                        the server is the site's, and the store updates the app. */}
+                    {!phoneApp() && <SettingRow
                         id={settingTargetId('updates')}
                         label={tr("Updates")}
                         detail={<>
@@ -222,7 +226,7 @@ export default function AboutSection() {
                             />
                         </div>
                         </>}
-                    />
+                    />}
 
                     {/* REPORTING. The details a maintainer needs are exactly
                         the ones a non-programmer cannot look up, so the app
@@ -281,8 +285,18 @@ export default function AboutSection() {
                             </ButtonLink>
                         }
                     />
+
+                    {/* The licences of what the app is built from ask to travel
+                        with it: the build carries them, and this shows them. */}
+                    <SettingRow
+                        id={settingTargetId('licences')}
+                        label={tr("Open-source software")}
+                        detail={tr("What the app is built from, with each licence.")}
+                        control={<Button onClick={() => setLicensesOpen(true)}>{tr("Show licences")}</Button>}
+                    />
                 </Panel>
                 <ReportProblemDialog open={reportOpen} onClose={() => setReportOpen(false)} />
+                <LicensesDialog open={licensesOpen} onClose={() => setLicensesOpen(false)} />
             </section>
         </>
     );

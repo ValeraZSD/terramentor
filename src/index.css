@@ -305,6 +305,8 @@ html:not(.dark) body::after {
   z-index: 2147483647;
   pointer-events: none;
 }
+/* The phone app draws dark icons over the light theme (`look`, src/phoneApp.ts). */
+html[data-phone-app] body::after { content: none; }
 
 :root {
   /* Theme accent (space-separated RGB triplet). Overridden per-project in the
@@ -754,6 +756,48 @@ html[data-first-screen="leaving"] #start {
 @keyframes start-out {
   from { opacity: var(--start-from); }
   to { opacity: 0; }
+}
+
+/* The phone app's start-up mark, where and as large as the phone's own
+   start-up screen draws it (`ic_splash.xml`; both come from
+   mobile/tools/make-icon.mjs), so a slow start is one still picture and not
+   an empty page. `public/theme-boot.js` sets it, screenSwap.ts ends it. The
+   drawing is under Vite's inline limit, so it is part of this stylesheet,
+   which the app's copy of the page keeps in <head> (mobile/tools/prepare.mjs),
+   and there in the page's first paint; a file of its own comes after it.
+   The first screen is drawn under it, behind a cover of the page's colour, so
+   it is ready when the two go. The cover is a hair short of solid: a browser
+   does not draw what a solid one hides. The reload panel of a page that never
+   starts (`public/boot-guard.js`) stays above both. */
+html[data-starting] #root {
+  opacity: 1;
+}
+
+html[data-starting]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483645;
+  background-color: inherit;
+  opacity: 0.999;
+  pointer-events: none;
+}
+
+html[data-starting]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 2147483646;
+  margin: auto;
+  width: 288px;
+  height: 288px;
+  background-color: rgb(var(--c-slate-900));
+  mask: url("./assets/start-mark.svg") center / contain no-repeat;
+  pointer-events: none;
+}
+
+html.dark[data-starting]::after {
+  background-color: rgb(var(--c-white));
 }
 
 /* Text spacing. The widest step is at least what WCAG 1.4.12 asks a page to

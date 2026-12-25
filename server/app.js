@@ -4,7 +4,7 @@
 import express from 'express';
 import cors from 'cors';
 import db, { DB_PATH } from './database.js';
-import { aiConcurrency, withAnswerScope } from './ai.js';
+import { aiConcurrency, getAISettings, withAnswerScope } from './ai.js';
 import { manifestFacts } from './promptContext.js';
 import { identifyRemoteAccess, mayPressUpdates, ownerPresent, ownerWindowCookie, passingStranger, requireAuth } from './auth.js';
 import * as tasks from './tasks.js';
@@ -15,12 +15,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isAllowedOrigin, originGuard } from './originGuard.js';
 import { extension } from './extension.js';
+import { mountModelRouteGuard } from './modelPermission.js';
 import { compressJson, precompressedStatic } from './httpCompression.js';
 import { slowRequestLog } from './slowLog.js';
 import { errorBody, keyed } from './clientError.js';
 import { freshPasswordWhen } from './reauth.js';
 import { settingSpec } from './settingsSchema.js';
 import { buildId } from './buildId.js';
+import { PAGE_HEADERS } from './pageHeaders.js';
 import { SANDBOX_FRAME_PATH, sendSandboxFrame } from './sandboxFrame.js';
 import { RUNNER_FRAME_PATH, sendRunnerFrame } from './runnerFrame.js';
 import { appVersion } from './version.js';
@@ -122,58 +124,10 @@ app.use(slowRequestLog());
 // `withAnswerScope`).
 app.use((req, res, next) => withAnswerScope(next));
 
-// Baseline headers, set first so every response carries them, refusals and
-// parser errors included. Most of the CSP stays REPORT-ONLY: enforcing it blind
-// would break the styles KaTeX and Mermaid inject.
-// `no-referrer`: saved links open external sites, and a local origin must not
-// be announced to them.
-const CSP_REPORT_ONLY = [
-    "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self' data:",
-    "connect-src 'self'",
-    "media-src 'self' blob:",
-    "frame-src 'self'",
-    "frame-ancestors 'self'",
-    "worker-src 'self' blob:",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-].join('; ');
-// The ENFORCED part: directives no feature relies on. Each shuts a door that injected markup would
-// otherwise have (an <object>, a <base href>, a <form action>).
-//
-// `frame-src`: a model-written sketch could navigate its own frame to another host carrying data,
-// and no policy of the frame governs that. The parent's frame-src does, so frames go only to this
-// app (widget-csp-gates.mjs and security-gates.mjs pin it). No `blob:`: a frame sent to a blob it
-// made would run without the frame's first script.
-//
-// `connect-src` and `worker-src`: the client talks only to this server (other hosts go through
-// netSafety.js), and its one worker, the atlas GIF encoder, is a built file.
-//
-// `script-src 'self'`: script that got in as markup does not run, and strings are not turned into
-// code. index.html has no inline script, and formulas and chart data are read by interpreters,
-// never compiled (math-codegen is aliased to src/components/visuals/mathCodegen.cjs). The frames
-// run inline script under their own policy: they load /sandbox.html (server/sandboxFrame.js)
-// instead of being srcdoc documents, which would inherit this one. tools/script-src-gates.mjs pins
-// the parts.
-const CSP_ENFORCED = [
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'self'",
-    "frame-src 'self'",
-    "connect-src 'self'",
-    "worker-src 'self' blob:",
-    "script-src 'self'",
-].join('; ');
+// The page's headers (server/pageHeaders.js), set first so every response
+// carries them, refusals and parser errors included.
 app.use((req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', CSP_ENFORCED);
-    res.setHeader('Content-Security-Policy-Report-Only', CSP_REPORT_ONLY);
+    for (const [name, value] of Object.entries(PAGE_HEADERS)) res.setHeader(name, value);
     next();
 });
 // The document sketch and widget frames start as, under its own policy
@@ -496,6 +450,9 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     // The embeddings provider decides where document text goes; switching the
     // feature on or naming its model does not.
     app.use('/api/embeddings/settings', freshPasswordWhen(req => writes(req) && req.body?.provider !== undefined));
+    // A request whose work is a model's waits for the learner's yes where a
+    // deployment asks for one (server/modelPermission.js): before every route.
+    mountModelRouteGuard(app, getAISettings);
     // A computer's key reads and writes the whole library until it is removed,
     // so giving one out asks as admitting a phone does; and connecting this
     // library, or choosing which of two libraries to keep, sends it to a server

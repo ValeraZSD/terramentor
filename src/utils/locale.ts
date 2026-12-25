@@ -111,3 +111,13 @@ export function dayLabel(iso: string, now: Date = new Date()): string {
     const sameYear = d.getFullYear() === now.getFullYear();
     return new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(d);
 }
+
+/** When something comes due: the time alone today, the day with it after that. */
+export function momentLabel(iso: string, now: Date = new Date()): string {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const time = { hour: 'numeric', minute: '2-digit' } as const;
+    if (d.toDateString() === now.toDateString()) return new Intl.DateTimeFormat(uiLocale(), time).format(d);
+    const sameYear = d.getFullYear() === now.getFullYear();
+    return new Intl.DateTimeFormat(uiLocale(), { weekday: 'long', day: 'numeric', month: 'long', ...(sameYear ? {} : { year: 'numeric' }), ...time }).format(d);
+}

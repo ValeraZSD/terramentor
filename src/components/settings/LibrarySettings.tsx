@@ -14,6 +14,7 @@ import { IMPORT_ACCEPT, importNoRoom, importProjectFile, installedEditionOf } fr
 import ExportProjectModal from '../ExportProjectModal';
 import ActivityLogPanel from './ActivityLogPanel';
 import ThisComputerSection from './ThisComputerSection';
+import ThisPhoneSection from './ThisPhoneSection';
 import RecentlyDeletedSection from './RecentlyDeletedSection';
 import AboutSection from './AboutSection';
 import { useReloadOnReturn } from '../LoadFailed';
@@ -151,6 +152,8 @@ export default function LibrarySettings({ active }: { active: boolean }) {
                 {showExport && <ExportProjectModal isOpen onClose={() => setShowExport(false)} />}
 
                 <ThisComputerSection active onQuit={() => setQuitting(true)} />
+
+                <ThisPhoneSection active />
 
                 <AboutSection />
 

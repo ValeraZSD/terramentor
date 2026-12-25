@@ -15,14 +15,14 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="SECURITY.md"><img alt="no account · no telemetry" src="https://img.shields.io/badge/no_account-no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="SECURITY.md"><img alt="on your computer: no account, no telemetry" src="https://img.shields.io/badge/on_your_computer-no_account%2C_no_telemetry-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
 Tell Terramentor what you want to learn and by when. The model you connect drafts the course
 and writes every lesson, diagram and question. Terramentor plans the course against your
 deadline, asks you to prove each topic rather than tick it off, and makes sure you remember what
-you learn. The app is free and has no account. The model is paid per use under your
+you learn. The app on your computer is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.

@@ -10,21 +10,38 @@
 //   DevicesPanel    the same screen's other-devices panel, the same way.
 //   AiPanel         Settings → AI & Models, a panel of its own above the
 //                   model's settings (none is there without it).
+//   ModelPermission the question before the model is first used, where the
+//                   server's `modelPermission` hook waits for the learner's yes
+//                   (src/modelPermission.ts). It asks, saves the answer itself,
+//                   then calls `onAnswer`: a yes sends the request again.
+//   reportTo        whoever runs this deployment takes reports of what its model
+//                   wrote: `Choice` stands in the report dialog, off until the
+//                   learner turns it on, and shows exactly what goes; `send`
+//                   sends it before the report is filed (ui/ReportItem.tsx).
 //   onSignedOut     a request came back signed out (a 401 with `authRequired`),
 //                   or the auth status says so: the server's body. Returns true
 //                   when it took over (sent the page elsewhere); the lock
-//                   screen is shown otherwise.
+//                   screen is shown otherwise. Never asked in the phone app,
+//                   whose own start screen takes it. A module that makes its
+//                   own requests hands a signed-out answer to `takeSignedOut`
+//                   (src/phoneSession.ts), and signs out by `signOutOfApp`.
 //
 // Texts a module's screens use, or texts it replaces, go beside it as
 // src/extensions/texts/<language>.json (src/i18n/index.ts). The fields a
 // server's sign-in hook adds to the auth status are in the store as
 // `authExtra` (`useStore(s => s.authExtra)`).
 import type { ComponentType, ReactNode } from 'react';
+import type { SentReport } from './utils/itemReports';
 
 export interface ClientExtension {
     SecurityPanel?: ComponentType<{ fallback: ReactNode }>;
     DevicesPanel?: ComponentType<{ fallback: ReactNode }>;
     AiPanel?: ComponentType;
+    ModelPermission?: ComponentType<{ onAnswer: (allowed: boolean) => void }>;
+    reportTo?: {
+        Choice: ComponentType<{ report: SentReport; checked: boolean; onChange: (checked: boolean) => void }>;
+        send: (report: SentReport) => Promise<void>;
+    };
     onSignedOut?: (body: Record<string, unknown>) => boolean;
 }
 

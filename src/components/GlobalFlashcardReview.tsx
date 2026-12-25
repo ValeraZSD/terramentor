@@ -45,6 +45,7 @@ import { ContentLang } from '../utils/contentLang';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { handOverReviews } from '../utils/dueHandOver';
 import { ConnectionLine, KeptNote } from './ConnectionLine';
 
 interface EnrichedFlashcard extends Flashcard {
@@ -140,7 +141,7 @@ const SESSION_TOOL = { size: 'sm', variant: 'quiet', className: 'shrink-0' } as 
  * containing block, and a surface that claims the screen must not depend on
  * which screen opened it.
  */
-function SessionSurface({ className = '', label, onBack, children }: { className?: string; label: string; onBack: () => void; children: ReactNode }) {
+function SessionSurface({ className = '', headed = false, label, onBack, children }: { className?: string; headed?: boolean; label: string; onBack: () => void; children: ReactNode }) {
     const { anchor, accent } = usePortalAccent(true);
     // It covers the whole page, so it keeps the keyboard the way a dialog does:
     // focus in, Tab kept inside (it walked out onto the hidden page behind),
@@ -171,6 +172,8 @@ function SessionSurface({ className = '', label, onBack, children }: { className
                     className={`${className ? `${SURFACE} ${className}` : SURFACE} outline-none`}
                     style={accent}
                 >
+                    {/* The header's colour, up under the phone's clock. */}
+                    {headed && <div className="absolute inset-x-0 top-0 safe-pt-0 bg-surface" aria-hidden="true" />}
                     {/* The session covers the header and its line: it says
                         itself that the computer cannot be reached. */}
                     <ConnectionLine />
@@ -308,6 +311,9 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // from under the learner because its parent re-rendered.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [projectId]);
+
+    // The phone's reminder counts from what this session leaves due.
+    useEffect(() => handOverReviews, []);
 
     const loadDueCards = async () => {
         setLoading(true);
@@ -805,7 +811,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const progressPercent = cards.length > 0 ? Math.round((queue.reviewedCount / cards.length) * 100) : 0;
 
     return (
-        <SessionSurface label={sessionLabel} onBack={onClose}>
+        <SessionSurface label={sessionLabel} onBack={onClose} headed>
             {/* Header. ONE row, not a title over a subtitle: the second line
                 cost 16px of a screen whose scarcest resource is vertical space,
                 to repeat a word ("Flashcard Review") that the four rating

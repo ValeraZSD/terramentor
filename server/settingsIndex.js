@@ -34,7 +34,10 @@
 //           picker waits for a connection); a jump falls back to it. A row a page
 //           draws only sometimes (no keyboard, a tray-hosted app) needs one too
 //   only    'desktop': on the desktop app's pages only; elsewhere it is not offered.
-//           It is about the build, not about whether the row is drawn: see `within`
+//           It is about the build, not about whether the row is drawn: see `within`.
+//           'phone': kept and drawn by the phone app alone; the search box says it runs
+//           there, and the assistant, which cannot tell, is not offered it
+//   notIn   'phone': the phone app leaves the row out, so its search does too
 //   needs   'keyboard': drawn only where there are keys to press; the search box
 //           leaves it out elsewhere instead of landing on its `within` row.
 //           'bottom-bar': drawn only where the phone's bottom bar is, likewise.
@@ -56,7 +59,8 @@ const k = (key) => key;
  * @typedef {{
  *   id: string, page: SettingsPage, sub?: keyof typeof SETTINGS_SUBPAGES, group: string, label: string, help?: string,
  *   words?: string, terms?: string[], keys?: string[], reader?: 'connections' | 'model' | 'autostart' | 'sync',
- *   secret?: boolean, within?: string, only?: 'desktop', needs?: 'keyboard' | 'bottom-bar' | 'sync', unlessRefused?: string[],
+ *   secret?: boolean, within?: string, only?: 'desktop' | 'phone', notIn?: 'phone', needs?: 'keyboard' | 'bottom-bar' | 'sync',
+ *   unlessRefused?: string[],
  * }} SettingsIndexEntry
  */
 
@@ -206,10 +210,10 @@ export const SETTINGS_INDEX = [
         help: k("Draws the atlas and searches your files by meaning. Keyword search works without it."),
         words: k("embeddings, embedding model, meaning search, vector search"), keys: ['embedding_enabled', 'embedding_provider', 'embedding_model'] },
     { id: 'labs-screen-teacher', page: 'ai', group: k("Labs"), label: k("Screen teacher"),
-        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'],
+        words: k("share screen, microphone, live tutor, talk to the tutor"), terms: ['Gemini Live'], keys: ['labs_screen_teacher'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher'] },
     { id: 'labs-screen-teacher-record', page: 'ai', group: k("Labs"), label: k("Keep a record of each session"), within: 'labs-screen-teacher',
-        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'],
+        words: k("recording, transcript, save the conversation, session history"), keys: ['labs_screen_teacher_record'], notIn: 'phone',
         unlessRefused: ['labs_screen_teacher', 'labs_screen_teacher_record'] },
 
     // ---- Account & sync -------------------------------------------------------
@@ -252,14 +256,21 @@ export const SETTINGS_INDEX = [
         words: k("full screen, maximised window"), keys: ['desktop_window_mode'] },
     { id: 'activity-log', page: 'library', sub: 'records', group: k("Records & diagnostics"), label: k("Keep a local log"),
         words: k("log, diagnostics, history of what happened"), keys: ['activity_log_enabled'] },
+    { id: 'daily-reminder', page: 'library', group: k("This phone"), label: k("Daily reminder"), only: 'phone',
+        help: k("On days with topics planned or cards to review."),
+        words: k("notifications, remind me, study reminder, alarm") },
+    { id: 'reminder-time', page: 'library', group: k("This phone"), label: k("Reminder time"), only: 'phone', within: 'daily-reminder',
+        words: k("notifications, remind me, study reminder, alarm") },
     { id: 'version', page: 'library', group: k("About"), label: k("Version"),
         words: k("about, which version, copy details") },
     { id: 'updates', page: 'library', group: k("About"), label: k("Updates"),
-        words: k("update, upgrade, new version, beta, release channel"), keys: ['update_check', 'update_channel'] },
+        words: k("update, upgrade, new version, beta, release channel"), keys: ['update_check', 'update_channel'], notIn: 'phone' },
     { id: 'report-problem', page: 'library', group: k("About"), label: k("Found a problem?"),
         words: k("bug, report a problem, feedback, issue, help"), },
     { id: 'source-code', page: 'library', group: k("About"), label: k("Source code"),
         words: k("open source, licence"), terms: ['GitHub'] },
+    { id: 'licences', page: 'library', group: k("About"), label: k("Open-source software"),
+        help: k("What the app is built from, with each licence."), words: k("open source, licence") },
 ];
 
 /**
@@ -353,10 +364,10 @@ export function settingHref(entry) {
 }
 
 /**
- * The entries a build offers: the desktop app's own rows only where they are drawn, and a row
+ * The entries a build offers: the desktop app's and the phone app's own rows only where they are drawn, and a row
  * Settings leaves out where the server refuses it (`unlessRefused`) only where it is taken.
- * @param {{ desktop?: boolean, refused?: (key: string) => boolean }} [opts]  `refused`: server/extension.js `settingRefused`
+ * @param {{ desktop?: boolean, phone?: boolean, refused?: (key: string) => boolean }} [opts]  `refused`: server/extension.js `settingRefused`
  */
-export function offeredEntries({ desktop = false, refused = () => false } = {}) {
-    return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' && desktop)) && !e.unlessRefused?.some(refused));
+export function offeredEntries({ desktop = false, phone = false, refused = () => false } = {}) {
+    return SETTINGS_INDEX.filter(e => (!e.only || (e.only === 'desktop' ? desktop : phone)) && !(phone && e.notIn === 'phone') && !e.unlessRefused?.some(refused));
 }

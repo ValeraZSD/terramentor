@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="zero">%s موضوع لليوم</item>
+        <item quantity="one">%s موضوع لليوم</item>
+        <item quantity="two">%s موضوعان لليوم</item>
+        <item quantity="few">%s مواضيع لليوم</item>
+        <item quantity="many">%s موضوعًا لليوم</item>
+        <item quantity="other">%s موضوع لليوم</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="zero">%s بطاقة للمراجعة</item>
+        <item quantity="one">%s بطاقة للمراجعة</item>
+        <item quantity="two">%s بطاقتان للمراجعة</item>
+        <item quantity="few">%s بطاقات للمراجعة</item>
+        <item quantity="many">%s بطاقة للمراجعة</item>
+        <item quantity="other">%s بطاقة للمراجعة</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="zero">موضوع لليوم</item>
+        <item quantity="one">موضوع لليوم</item>
+        <item quantity="two">موضوعان لليوم</item>
+        <item quantity="few">مواضيع لليوم</item>
+        <item quantity="many">موضوعًا لليوم</item>
+        <item quantity="other">موضوع لليوم</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="zero">بطاقة للمراجعة</item>
+        <item quantity="one">بطاقة للمراجعة</item>
+        <item quantity="two">بطاقتان للمراجعة</item>
+        <item quantity="few">بطاقات للمراجعة</item>
+        <item quantity="many">بطاقة للمراجعة</item>
+        <item quantity="other">بطاقة للمراجعة</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="zero">%s موضوع</item>
+        <item quantity="one">%s موضوع</item>
+        <item quantity="two">%s موضوعان</item>
+        <item quantity="few">%s مواضيع</item>
+        <item quantity="many">%s موضوعا</item>
+        <item quantity="other">%s موضوع</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="zero">%s بطاقة</item>
+        <item quantity="one">%s بطاقة</item>
+        <item quantity="two">%s بطاقتان</item>
+        <item quantity="few">%s بطاقات</item>
+        <item quantity="many">%s بطاقة</item>
+        <item quantity="other">%s بطاقة</item>
+    </plurals>
+    <string name="topics_sample">مواضيع لليوم</string>
+    <string name="cards_sample">بطاقة للمراجعة</string>
+    <string name="today_done">انتهت مهام اليوم</string>
+    <string name="today_time">حان وقت الدراسة</string>
+    <string name="sign_in">تسجيل الدخول</string>
+    <string name="sign_in_again">تسجيل الدخول مجددا</string>
+    <string name="signed_out">تم تسجيل خروجك. يلزم تسجيل الدخول مجددا لفتح دوراتك.</string>
+    <string name="widget_label">اليوم</string>
+    <string name="widget_description">مواضيع اليوم والبطاقات التي حان وقت مراجعتها.</string>
+    <string name="reminder_channel">تذكير يومي</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">تم تسجيل الدخول باسم %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">هذا الملف ليس بصيغة PDF.</string>
+    <string name="share_too_big">ملف PDF هذا أكبر من أن يفتحه التطبيق. يمكن إضافته من الموقع.</string>
+    <string name="share_failed">تعذّر على التطبيق قراءة هذا الملف.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">تعذر حفظ الملف.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">تحديث Android System WebView</string>
+    <string name="update_text">يحتاج Terramentor إلى إصدار أحدث من Android System WebView، وهو الجزء الذي يعرض صفحات الويب في الهاتف.</string>
+    <string name="update_button">فتح متجر التطبيقات</string>
+</resources>

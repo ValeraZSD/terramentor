@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s тема на сегодня</item>
+        <item quantity="few">%s темы на сегодня</item>
+        <item quantity="many">%s тем на сегодня</item>
+        <item quantity="other">%s темы на сегодня</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s карточка к повторению</item>
+        <item quantity="few">%s карточки к повторению</item>
+        <item quantity="many">%s карточек к повторению</item>
+        <item quantity="other">%s карточек к повторению</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">тема на сегодня</item>
+        <item quantity="few">темы на сегодня</item>
+        <item quantity="many">тем на сегодня</item>
+        <item quantity="other">темы на сегодня</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">карточка к повторению</item>
+        <item quantity="few">карточки к повторению</item>
+        <item quantity="many">карточек к повторению</item>
+        <item quantity="other">карточек к повторению</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s тема</item>
+        <item quantity="few">%s темы</item>
+        <item quantity="many">%s тем</item>
+        <item quantity="other">%s темы</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s карточка</item>
+        <item quantity="few">%s карточки</item>
+        <item quantity="many">%s карточек</item>
+        <item quantity="other">%s карточек</item>
+    </plurals>
+    <string name="topics_sample">темы на сегодня</string>
+    <string name="cards_sample">карточек к повторению</string>
+    <string name="today_done">На сегодня достаточно</string>
+    <string name="today_time">Пора заниматься</string>
+    <string name="sign_in">Войти</string>
+    <string name="sign_in_again">Войти снова</string>
+    <string name="signed_out">Вы вышли из аккаунта. Войдите снова, чтобы открыть свои курсы.</string>
+    <string name="widget_label">Сегодня</string>
+    <string name="widget_description">Темы на сегодня и карточки к повторению.</string>
+    <string name="reminder_channel">Ежедневное напоминание</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Вход выполнен как %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Это не PDF-файл.</string>
+    <string name="share_too_big">Этот PDF слишком большой для приложения. Добавьте его на сайте.</string>
+    <string name="share_failed">Приложению не удалось прочитать этот файл.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Не удалось сохранить файл.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Обновите Android System WebView</string>
+    <string name="update_text">Terramentor нужна более новая версия Android System WebView. Это часть телефона, которая показывает веб-страницы.</string>
+    <string name="update_button">Открыть магазин приложений</string>
+</resources>

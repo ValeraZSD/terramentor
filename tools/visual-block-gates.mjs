@@ -85,12 +85,14 @@ globalThis.__author = { calls: [], answer: null };
 globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, build: 'pending' };
 // The repair/rebuild endpoint: what it was asked, and its next answers.
 globalThis.__repair = { calls: [], answers: [] };
+globalThis.__refs = [];
 
 const stubs = {
     store: `export const useStore = (sel) => sel({ theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490' });
             export const isDarkTheme = () => false;
             export const themeKeyOf = (theme, tint) => theme + ':' + tint;`,
-    api: `export const api = {
+    api: `export const newAttemptId = () => 'attempt-1';
+            export const api = {
             authorVisual: async (kind, brief, opts = {}) => {
                 globalThis.__author.calls.push({ kind, brief, opts: { ...opts } });
                 const a = globalThis.__author.answer;
@@ -119,6 +121,8 @@ const stubs = {
             },
             reportRepairUnusable: async () => ({}),
             reportVisual: async () => ({ id: null }),
+            // Which drawings the block asks about: a report is filed under this ref.
+            listItemReports: async ({ refs }) => { globalThis.__refs.push(...refs); return { reports: globalThis.__reported ? refs.map((ref) => ({ id: 1, ref, undoneAt: null })) : [], written: {} }; },
             cancelTask: async () => ({}),
           };`,
     i18n: `const t = (k, o = {}) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o[n] ?? ''));
@@ -355,7 +359,7 @@ console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its r
     // Pressed only if there: on a row that never folds this reports, not crashes.
     const press = async (el) => { if (el) await click(el); };
     await press(more());
-    check('"More" lists Save, Code and Copy, in the row\'s order', JSON.stringify(names()) === '["Save","Code","Copy"]', JSON.stringify(names()));
+    check('"More" lists Save, Code and Copy, in the row\'s order', JSON.stringify(names()) === '["Save","Code","Copy","Report this drawing"]', JSON.stringify(names()));
     check('the code is not on screen yet', !host.textContent.includes(SPEC), text());
     const code = items().find(b => b.textContent.trim() === 'Code');
     await press(code);
@@ -363,7 +367,7 @@ console.log('\n--- the toolbar folds Save, Code and Copy under "More" when its r
     const focused = () => window.document.activeElement?.getAttribute('aria-label') || window.document.activeElement?.tagName;
     check('…and focus goes back to "More", not to the page', !!more() && window.document.activeElement === more(), focused());
     await press(more());
-    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy"]', JSON.stringify(names()));
+    check('…and the menu then offers Hide code', JSON.stringify(names()) === '["Save","Hide code","Copy","Report this drawing"]', JSON.stringify(names()));
 
     // The phone turned sideways with the menu open: now the row fits.
     const resize = async (block) => {
@@ -569,6 +573,51 @@ console.log('\n--- a resize redraws a graph, never a widget ---');
     await resize(560);
     check('a widget is not rendered again when its width changes', globalThis.__widget.calls.length === lookups, `${lookups} -> ${globalThis.__widget.calls.length} calls`);
     m.unmount();
+}
+
+console.log('\n--- a report is filed under the drawing\'s source ---');
+{
+    // The same id the client and the server make of a drawing (utils/itemReports.ts visualRef).
+    const refOf = (kind, code) => {
+        let h = 0x811c9dc5;
+        for (const c of `${kind}\u0000${code}`) { h ^= c.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+        return `vis:${h.toString(16).padStart(8, '0')}-${code.length.toString(36)}`;
+    };
+    const flagged = () => !!host.querySelector('button[aria-label="Report this drawing"]');
+    globalThis.__widths = { block: 900, row: 420 };
+    const code = '{"data":[{"fn":"BROKEN(x)"}]}';
+    globalThis.__refs = [];
+    globalThis.__repair.answers = [{ code: '{"data":[{"fn":"x"}]}' }];
+    const m = globalThis.__mount(host, { kind: 'plot', language: 'plot', code, live: false, surface: 'assistant', autoRepair: true });
+    await settle(900);
+    check('a repaired drawing has its flag', !!host.querySelector('[data-drawn]') && flagged(), text());
+    check('...under the source it repairs, which the next visit finds again', globalThis.__refs.length > 0 && globalThis.__refs.every((r) => r === refOf('plot', code)), JSON.stringify([globalThis.__refs, refOf('plot', code)]));
+    globalThis.__repair.answers = ['pending'];
+    await click(button(/Fix this/));
+    const note = host.querySelector('textarea, input[type="text"]');
+    await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(note), 'value').set.call(note, 'the line is too steep');
+        note.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+    await click(button(/^Save and rebuild$/));
+    await settle(300);
+    check('...and keeps it while the drawing is made again', globalThis.__repair.calls.length > 0 && globalThis.__repair.answers.length === 0 && flagged(), text());
+    m.unmount();
+
+    // A question about a drawing cannot be answered without it, and it still counts.
+    globalThis.__reported = true;
+    const reported = async (surface, fn) => {
+        const block = globalThis.__mount(host, { kind: 'plot', language: 'plot', code: `{"data":[{"fn":"${fn}"}]}`, live: false, surface, autoRepair: true });
+        await settle(900);
+        const seen = { shown: !!host.querySelector('[data-drawn]') && !host.querySelector('[data-drawn]').closest('.hidden'), undo: [...host.querySelectorAll('button[aria-label="Undo report"]')].filter((b) => !b.closest('.hidden')).length, flag: flagged() };
+        block.unmount();
+        return seen;
+    };
+    const inAnswer = await reported('assistant', 'x+1');
+    check('a reported drawing is put away', !inAnswer.shown && inAnswer.undo === 1, JSON.stringify(inAnswer));
+    const inQuestion = await reported('mastery_check', 'x+2');
+    check('...but stays in a question that asks about it, with its Undo and no second flag', inQuestion.shown && inQuestion.undo === 1 && !inQuestion.flag, JSON.stringify(inQuestion));
+    globalThis.__reported = false;
 }
 
 try { rmSync(scratch, { recursive: true, force: true }); } catch { /* the OS will */ }

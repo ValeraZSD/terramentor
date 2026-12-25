@@ -39,6 +39,10 @@ export interface GradedAnswer {
     /** Explain was pressed on the question before this answer
      *  (`useExplainHelp`): shown and marked as usual, recorded as no evidence. */
     helped?: boolean;
+    /** With `fallback`: only the learner's yes to the model is missing
+     *  (src/modelPermission.ts). The server's sentence, to show in place of
+     *  "could not be reached". */
+    refusal?: string;
 }
 
 /**
@@ -190,7 +194,8 @@ export async function gradeAnswer(
         // only when the task is about them, which a bare comparison cannot
         // tell: the server's fallback leaves both out the same way.
         const same = form ? normalizeTyped(answer) === normalizeTyped(question.correct_answer) : norm(answer) === norm(question.correct_answer);
-        return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation };
+        const refused = (err as { data?: { modelPermission?: boolean } } | null)?.data?.modelPermission === true;
+        return { correct: same, answer, gradedBy: 'fallback', explanation: question.explanation, ...(refused ? { refusal: (err as Error).message } : {}) };
     }
 }
 

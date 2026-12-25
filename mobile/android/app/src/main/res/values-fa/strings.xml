@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s مبحث برای امروز</item>
+        <item quantity="other">%s مبحث برای امروز</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s کارت برای مرور</item>
+        <item quantity="other">%s کارت برای مرور</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">مبحث برای امروز</item>
+        <item quantity="other">مبحث برای امروز</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">کارت برای مرور</item>
+        <item quantity="other">کارت برای مرور</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s مبحث</item>
+        <item quantity="other">%s مبحث</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s کارت</item>
+        <item quantity="other">%s کارت</item>
+    </plurals>
+    <string name="topics_sample">مبحث برای امروز</string>
+    <string name="cards_sample">کارت برای مرور</string>
+    <string name="today_done">برای امروز تمام شد</string>
+    <string name="today_time">وقت مطالعه است</string>
+    <string name="sign_in">ورود</string>
+    <string name="sign_in_again">ورود مجدد</string>
+    <string name="signed_out">از حساب خارج شدید. برای باز کردن دوره‌هایتان دوباره وارد شوید.</string>
+    <string name="widget_label">امروز</string>
+    <string name="widget_description">مبحث‌های امروز و کارت‌های آمادهٔ مرور.</string>
+    <string name="reminder_channel">یادآوری روزانه</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">واردشده با حساب %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">این فایل PDF نیست.</string>
+    <string name="share_too_big">این PDF برای برنامه بیش از حد بزرگ است. آن را در وب‌سایت اضافه کنید.</string>
+    <string name="share_failed">برنامه نتوانست این فایل را بخواند.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">ذخیره فایل ناموفق بود.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">به‌روزرسانی Android System WebView</string>
+    <string name="update_text">برنامه Terramentor به نسخه جدیدتری از Android System WebView نیاز دارد؛ بخشی از گوشی که صفحه‌های وب را نشان می‌دهد.</string>
+    <string name="update_button">باز کردن فروشگاه برنامه‌ها</string>
+</resources>

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="one">%s onderwerp voor vandaag</item>
+        <item quantity="other">%s onderwerpen voor vandaag</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="one">%s kaart te herhalen</item>
+        <item quantity="other">%s kaarten te herhalen</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="one">onderwerp vandaag</item>
+        <item quantity="other">onderwerpen vandaag</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="one">kaart te herhalen</item>
+        <item quantity="other">kaarten te herhalen</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="one">%s onderwerp</item>
+        <item quantity="other">%s onderwerpen</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="one">%s kaart</item>
+        <item quantity="other">%s kaarten</item>
+    </plurals>
+    <string name="topics_sample">onderwerpen vandaag</string>
+    <string name="cards_sample">kaarten te herhalen</string>
+    <string name="today_done">Voor vandaag klaar</string>
+    <string name="today_time">Tijd om te leren</string>
+    <string name="sign_in">Inloggen</string>
+    <string name="sign_in_again">Opnieuw inloggen</string>
+    <string name="signed_out">Je bent uitgelogd. Log opnieuw in om je cursussen te openen.</string>
+    <string name="widget_label">Vandaag</string>
+    <string name="widget_description">De onderwerpen voor vandaag en de kaarten om te herhalen.</string>
+    <string name="reminder_channel">Dagelijkse herinnering</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Ingelogd als %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Dit bestand is geen pdf.</string>
+    <string name="share_too_big">Deze pdf is te groot voor de app. Voeg hem toe op de website.</string>
+    <string name="share_failed">De app kon dit bestand niet lezen.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Het bestand kon niet worden opgeslagen.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Werk Android System WebView bij</string>
+    <string name="update_text">Terramentor heeft een nieuwere versie van Android System WebView nodig. Dat is het deel van je telefoon dat webpagina’s laat zien.</string>
+    <string name="update_button">Store openen</string>
+</resources>

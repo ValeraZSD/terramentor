@@ -706,7 +706,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     process.once('exit', cleanup);
     await esbuild.build({
         stdin: {
-            contents: "export { useComposerAttachments } from './src/hooks/useComposerAttachments.ts'; export { default as AttachmentFigure } from './src/components/attachments/AttachmentFigure.tsx';",
+            contents: "export { canReloadNow } from './src/utils/freshness.ts'; export { useComposerAttachments } from './src/hooks/useComposerAttachments.ts'; export { default as AttachmentFigure } from './src/components/attachments/AttachmentFigure.tsx';",
             resolveDir: repoRoot, loader: 'ts',
         },
         bundle: true, format: 'cjs', platform: 'node', outfile: bundle, jsx: 'automatic', packages: 'external', logLevel: 'silent',
@@ -714,7 +714,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
     });
     const React = require('react');
     const { createRoot } = require('react-dom/client');
-    const { useComposerAttachments, AttachmentFigure } = require(bundle);
+    const { canReloadNow, useComposerAttachments, AttachmentFigure } = require(bundle);
     const act = fn => React.act(fn);
     const settle = (ms = 25) => act(async () => { await new Promise(r => setTimeout(r, ms)); });
     const until = async cond => { for (let i = 0; i < 40 && !cond(); i++) await settle(); return cond(); };
@@ -746,6 +746,7 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
         await act(async () => m.hook().add([photo()]));
         await until(() => m.hook().files[0]?.state === 'ready');
         ok('a picked photo\'s chip holds the redrawn picture (the precondition of the next check)', m.hook().files[0]?.size === 100, JSON.stringify(m.hook().files.map(f => [f.name, f.size, f.state])));
+        ok('the page does not load itself again under a file that waits to be sent', !canReloadNow());
         await act(async () => m.hook().add([photo()]));
         ok('the same photo picked again is "already attached", not a second chip',
             m.hook().files.length === 1 && m.hook().refusals.length === 1 && m.hook().refusals[0].reason === 'duplicate',
@@ -753,6 +754,8 @@ console.log('\n9. the composer: the same photo twice, a dropped chip frees its p
         await act(async () => m.hook().add([photo('photo.jpg', 3000, 2000)]));
         await until(() => m.hook().files.length === 2);
         ok('control (holds before and after): a redrawn photo\'s lookalike with another date is a new chip', m.hook().files.length === 2, String(m.hook().files.length));
+        await act(async () => m.hook().files.forEach(f => m.hook().remove(f.key)));
+        ok('...and may again once none is left', canReloadNow());
         m.done();
     }
     {

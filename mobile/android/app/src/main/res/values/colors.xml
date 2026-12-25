@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#F4F4F4</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#171717</color>
+    <color name="ink_soft">#545454</color>
+    <!-- A count in the widget: the app's own blue. -->
+    <color name="count">#0369A1</color>
+    <!-- Between two counts in the widget. -->
+    <color name="line">#E7E7E7</color>
+</resources>

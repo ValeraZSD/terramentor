@@ -34,7 +34,11 @@
 //      the learner has it too) and the reports standing, is told how to check
 //      a claim, prepares a block the client reads, and the learner's press
 //      goes to the same endpoint;
-//  11. every surface that tests the learner mounts the one shared control.
+//  11. every surface that tests the learner mounts the one shared control;
+//  12. an assistant's answer and an AI drawing are reported the same way: the
+//      answer is no longer told back to the assistant, the drawing is named by
+//      its own code, no estimate moves, Undo takes it back, and a deleted
+//      conversation takes its reports with it.
 
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -1134,6 +1138,24 @@ ok('…and the assistant\'s report and undo previews hide the answer until then'
     && !/<ItemQuote item=\{[^}]+\} kind=\{[^}]+\} \/>/.test(proposals),
     'AssistantProposals.tsx');
 
+// The dialog's quote is read as a sentence: the marks a model writes are not in it.
+const quoted = [
+    ['Blood passes **twice** in one round.\n\n```mermaid\ngraph LR\n```\n\nThe valves keep it one way.', 'Blood passes twice in one round. … The valves keep it one way.'],
+    ['## Two circuits\n\n- the *lungs*\n- the body\n\n1. right\n2. left', 'Two circuits - the lungs - the body 1. right 2. left'],
+    ['What does `__init__` do, and is **`a*b*c`** a product?', 'What does __init__ do, and is a*b*c a product?'],
+    ['The area is $\\pi r^2$.', 'The area is π r².'],
+    ['It costs $5 and 3 * 4 is 12.', 'It costs $5 and 3 * 4 is 12.'],
+    // What the learner is reporting is never changed by losing its marks.
+    ['> 5 V', '> 5 V'], ['- 5', '- 5'], ['1945. The war ended.', '1945. The war ended.'],
+    ['What is 2 * 3 * 4?', 'What is 2 * 3 * 4?'], ['2 ** 3 ** 4', '2 ** 3 ** 4'], ['It is *2 * 3*.', 'It is *2 * 3*.'],
+    ['$$\nx = a\n* b\n- c\n$$', 'x = a * b - c'],
+    ['', ''],
+];
+for (const [from, to] of quoted) {
+    const got = reportsClient.quoteLine?.(from);
+    ok(`the dialog quotes ${JSON.stringify(from.slice(0, 28))} without its marks`, got === to, JSON.stringify(got));
+}
+
 // An edited card's report is settled, not standing: the undo preview neither
 // marks the card reported nor offers an Undo the server refuses.
 ok('the undo preview seeds no settled report into the store, offers no Undo for it, and says the edit settled it',
@@ -1189,6 +1211,58 @@ ok('a failed send looks the report up: a saved one is filed as on success; other
     && /t\("Couldn't tell whether the report was sent\. Sending it again will not file it twice\."\)/.test(control)
     && /const saved = await api\.itemReportTarget\(proposal\.ref\)\.then\(tg => tg\.report, \(\) => undefined\);/.test(proposals),
     'ReportItem.tsx, AssistantProposals.tsx');
+
+// ---- 12. an assistant's answer, an AI drawing --------------------------------------------------------
+section('12. an assistant\'s answer and an AI drawing are reported too, and no estimate moves');
+{
+    const conv = Number(db.prepare("INSERT INTO chat_conversations (title, created_at, updated_at) VALUES ('Sums', ?, ?)").run(pinned(), pinned()).lastInsertRowid);
+    const say = (role, content, model = null) => Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, generated_by, created_at) VALUES (?, ?, ?, ?, ?)')
+        .run(conv, role, content, model, pinned()).lastInsertRowid);
+    const asked = say('user', 'What is 2 + 2?');
+    const answered = say('assistant', 'It is SEVENTEEN, everybody knows.', JSON.stringify({ provider: 'openai', model: 'stub-model' }));
+    const beforeAll = JSON.stringify([evidenceOf(t1), masteryOf(t1)]);
+    const onAnswer = await report(`msg:${answered}`, 'offensive', 'Rude and wrong', 'assistant');
+    ok('an answer is reported as itself, for being offensive or harmful', onAnswer.status === 201 && onAnswer.json?.report?.kind === 'answer'
+        && onAnswer.json.report.reason === 'offensive' && onAnswer.json.report.item?.text === 'It is SEVENTEEN, everybody knows.' && onAnswer.json.report.canRewrite === false,
+        JSON.stringify(onAnswer));
+    ok('the learner\'s own message is not an answer to report', (await report(`msg:${asked}`, 'wrong')).status === 404);
+    ok('its flag knows a model wrote it', (await call('GET', `/api/item-reports?refs=msg:${answered}`)).json?.written?.[`msg:${answered}`]?.model === 'stub-model');
+    const { reportedAnswers } = IR;
+    ok('the assistant is no longer told the reported answer as its own', reportedAnswers?.([asked, answered])?.has(answered) === true && reportedAnswers([asked]).size === 0);
+    // Through a turn of the conversation: what the model is sent.
+    setSetting.run('ai_enabled', 'true');
+    modelCalls.length = 0;
+    await (await fetch(`${base}/api/ai/assistant/stream`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ message: 'And 2 + 3?', conversationId: conv, context: { view: 'today' }, timeZone: 'UTC' }),
+    })).text();
+    setSetting.run('ai_enabled', 'false');
+    const sent = JSON.stringify(modelCalls);
+    ok('…and the next question is sent without its text, the question before it still there',
+        /What is 2 \+ 2\?/.test(sent) && /The learner reported this answer/.test(sent) && !/SEVENTEEN/.test(sent), sent.slice(-600));
+    await undo(onAnswer.json?.report?.id);
+    ok('…and is again after Undo', reportedAnswers?.([asked, answered])?.size === 0);
+    const drawing = { kind: 'chart', code: '{"title":"A rising line"}' };
+    const vis = reportsClient.visualRef?.(drawing.kind, drawing.code) ?? 'vis:none';
+    ok('a drawing is never reported by a ref that is not its code\'s, nor without its code', (await call('POST', '/api/item-reports', { ref: vis, reason: 'wrong', visual: { ...drawing, code: 'another' } })).status === 400
+        && (await call('POST', '/api/item-reports', { ref: reportsClient.visualRef?.('chart', 'other') ?? 'vis:none', reason: 'wrong' })).status === 404);
+    const onDrawing = await call('POST', '/api/item-reports', { ref: vis, reason: 'offensive', surface: 'topic', visual: { ...drawing, nodeId: t1 } });
+    ok('a drawing is reported by its code, on the topic it is in', onDrawing.status === 201 && onDrawing.json?.report?.kind === 'visual' && onDrawing.json.report.nodeId === t1
+        && onDrawing.json.report.item?.code === drawing.code && onDrawing.json.report.item?.kind === 'chart', JSON.stringify([vis, onDrawing]));
+    ok('…and its list entry survives a reload', (await call('GET', `/api/item-reports?refs=${vis}`)).json?.reports?.[0]?.id === onDrawing.json?.report?.id);
+    ok('neither moved the topic\'s evidence or estimate', JSON.stringify([evidenceOf(t1), masteryOf(t1)]) === beforeAll);
+    ok('Undo clears the drawing\'s', (await undo(onDrawing.json?.report?.id)).json?.report?.undoneAt != null && (await call('GET', `/api/item-reports?refs=${vis}`)).json?.reports?.length === 0);
+    const onceMore = await report(`msg:${answered}`, 'offensive');
+    const inAnswer = await call('POST', '/api/item-reports', { ref: vis, reason: 'wrong', surface: 'assistant', visual: { ...drawing, messageId: answered } });
+    ok('a deleted conversation takes its reports, and the copies in them, with it: on the answer and on a drawing in it', onceMore.status === 201 && inAnswer.status === 201 && (await call('DELETE', `/api/ai/conversations/${conv}`)).status === 200
+        && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer' OR (kind = 'visual' AND undone_at IS NULL)").get().n === 0);
+    // A message can also go with its course, or in the sweep: then too.
+    const course = Number(db.prepare("INSERT INTO projects (name) VALUES ('Gone soon')").run().lastInsertRowid);
+    const kept = Number(db.prepare("INSERT INTO chat_messages (project_id, role, content, created_at) VALUES (?, 'assistant', 'Of that course.', ?)").run(course, pinned()).lastInsertRowid);
+    const ofCourse = await report(`msg:${kept}`, 'wrong');
+    db.prepare('DELETE FROM projects WHERE id = ?').run(course);
+    ok('an answer deleted with its course takes its report too', ofCourse.status === 201 && db.prepare("SELECT COUNT(*) AS n FROM item_reports WHERE kind = 'answer'").get().n === 0);
+}
 
 server.close(); stub.close();
 try { db.close(); } catch { /* closing */ }

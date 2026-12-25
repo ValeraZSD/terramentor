@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">%s chủ đề cho hôm nay</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="other">%s thẻ cần ôn tập</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="other">chủ đề cho hôm nay</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">thẻ cần ôn tập</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">%s chủ đề</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">%s thẻ</item>
+    </plurals>
+    <string name="topics_sample">chủ đề cho hôm nay</string>
+    <string name="cards_sample">thẻ cần ôn tập</string>
+    <string name="today_done">Xong cho hôm nay</string>
+    <string name="today_time">Đến giờ học</string>
+    <string name="sign_in">Đăng nhập</string>
+    <string name="sign_in_again">Đăng nhập lại</string>
+    <string name="signed_out">Bạn đã bị đăng xuất. Hãy đăng nhập lại để mở các khóa học của bạn.</string>
+    <string name="widget_label">Hôm nay</string>
+    <string name="widget_description">Chủ đề của hôm nay và thẻ cần ôn tập.</string>
+    <string name="reminder_channel">Lời nhắc hằng ngày</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">Đã đăng nhập bằng %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">Tệp này không phải là PDF.</string>
+    <string name="share_too_big">Tệp PDF này quá lớn đối với ứng dụng. Hãy thêm tệp trên trang web.</string>
+    <string name="share_failed">Ứng dụng không đọc được tệp này.</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">Không thể lưu tệp.</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">Cập nhật Android System WebView</string>
+    <string name="update_text">Terramentor cần phiên bản mới hơn của Android System WebView, phần hiển thị trang web trên điện thoại.</string>
+    <string name="update_button">Mở cửa hàng ứng dụng</string>
+</resources>

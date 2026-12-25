@@ -28,7 +28,7 @@
 
 import crypto from 'crypto';
 import db from './database.js';
-import { generateResponse, getAISettings, AI_PROMPTS } from './ai.js';
+import { generateResponse, aiMayWork, getAISettings, AI_PROMPTS } from './ai.js';
 import { chainFor } from './aiJobs.js';
 import { enqueueVectorJob, isUnavailable } from './embeddings.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
@@ -477,7 +477,7 @@ export function stripJsonName(raw) {
  */
 export function scheduleRegionNaming(regions, { onNamed = null } = {}) {
     const settings = getAISettings();
-    if (!settings.enabled) return null;
+    if (!settings.enabled || !aiMayWork()) return null;
     const model = namingModel();
     if (!model) return null;
 

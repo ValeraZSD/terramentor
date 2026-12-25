@@ -10,6 +10,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { isAIUsable } from '../utils/aiStatus';
 import { failureText } from '../utils/failureText';
+import { holdReload } from '../utils/freshness';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { currentLocale, isSupportedLanguage } from '../i18n';
 import { uiLocale } from '../utils/locale';
@@ -54,6 +55,8 @@ export default function WordListModal() {
     const [examples, setExamples] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const holding = open && text.trim() !== '';
+    useEffect(() => (holding ? holdReload('word-list') : undefined), [holding]);
     // undefined: still asking; null: no server answer (treated as no model).
     const [aiUsable, setAiUsable] = useState<boolean | undefined>(undefined);
     const fileRef = useRef<HTMLInputElement>(null);

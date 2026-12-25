@@ -14,6 +14,10 @@
 //     the client by the reports listed here, a probe question stops seeding.
 //   - Undo puts back exactly what was taken, from the record the report kept.
 //
+// An assistant's answer and an AI drawing test nothing, so their report moves
+// no evidence: the answer is no longer told back to the assistant
+// (`reportedAnswers`, chatTurn.js) and the drawing is not shown.
+//
 // The note is the learner's own words: it is kept here and handed to the
 // rewrite's prompt, never written to the activity log (metadata only).
 
@@ -27,12 +31,12 @@ import { bankRefOfFeedKey } from './questionTrust.js';
 import { cardAnswerIsCorrect } from './cardEvidence.js';
 import { askedAs } from './sittingReview.js';
 import { BY_APP, logScheduleEvent, restore, softDelete } from './softDelete.js';
-import { KeyedError } from './clientError.js';
+import { KeyedError, k } from './clientError.js';
 import { syncPhotoCards } from './photoCards.js';
 import { comparingTopics } from './comparisonTopics.js';
 import { unvoidAnswers, voidAnswers } from './answerLog.js';
 
-export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'other'];
+export const REPORT_REASONS = ['wrong', 'unclear', 'off_topic', 'offensive', 'other'];
 export const REPORT_NOTE_MAX = 1000;
 // Where a report was sent from: a closed vocabulary, so it may reach the
 // activity log beside the kind and the reason.
@@ -74,6 +78,12 @@ export function drillItemKey({ prompt, answer, cardId = null }) {
     return `i${fnv(`${String(prompt ?? '')}\u0000${String(answer ?? '')}`)}`;
 }
 
+/** A drawing's identity: its kind and code (`visualRef` in src/utils/itemReports.ts). */
+export const visualKey = (kind, code) => `${fnv(`${kind}\u0000${code}`)}-${String(code).length.toString(36)}`;
+const VISUAL_CODE_MAX = 200_000;
+// The most of an answer or a drawing's code a report keeps.
+const REPORT_COPY_CHARS = 20_000;
+
 /**
  * The drill's identity among a topic's drills — `drillKeyOf` on the client,
  * which hashes the fence's text as the markdown renderer hands it over: without
@@ -90,11 +100,15 @@ function drillKeyOf(body) { return `f${fnv(String(body).replace(/\n$/, ''))}`; }
  *   probe:<probeId>:<index>         a placement question
  *   drill:<nodeId>:<drillKey>:<itemKey>   one item of a drill
  *   photo:<uuid>                    a topic's photo, asked "which one is this?"
+ *   msg:<id>                        an answer of the assistant's
+ *   vis:<hash>                      an AI drawing, by its kind and code (`visualKey`)
  */
 export function parseRef(ref) {
     const s = String(ref ?? '').trim();
     let m;
     if ((m = /^photo:(.+)$/.exec(s)) && UUID.test(m[1])) return { type: 'photo', uuid: m[1] };
+    if ((m = /^msg:(\d{1,12})$/.exec(s))) return { type: 'msg', messageId: Number(m[1]) };
+    if ((m = /^vis:([0-9a-f]{8}-[0-9a-z]{1,6})$/.exec(s))) return { type: 'vis', key: m[1] };
     if ((m = /^fi:(\d{1,12})$/.exec(s))) return { type: 'fi', feedItemId: Number(m[1]) };
     if ((m = /^q:(.+)$/.exec(s)) && UUID.test(m[1])) return { type: 'q', uuid: m[1] };
     if ((m = /^card:(\d{1,12})$/.exec(s))) return { type: 'card', cardId: Number(m[1]) };
@@ -322,6 +336,10 @@ export function writtenBy(ref, memo = null) {
         const q = (probes ? probes.get(p.probeId) : getProbeById(p.probeId))?.questions?.[p.index];
         return q ? { model: stampModel(q.generated_by) } : null;
     }
+    if (p.type === 'msg') {
+        const row = stmt("SELECT generated_by FROM chat_messages WHERE id = ? AND role = 'assistant'").get(p.messageId);
+        return row ? { model: stampModel(row.generated_by) } : null;
+    }
     if (p.type === 'drill') {
         const drills = memo?.drills;
         if (drills && !drills.has(p.nodeId)) drills.set(p.nodeId, drillsOf(p.nodeId));
@@ -350,7 +368,7 @@ export function writtenByRefs(refs) {
 /**
  * The item a ref names, as the server holds it, or null.
  * `{ ref, kind, nodeId, projectId, item, modelWritten }` — `kind` is what the
- * learner sees: question | lesson | paper | card | drill | probe.
+ * learner sees: question | lesson | paper | card | drill | probe | photo | answer | visual.
  */
 export function resolveTarget(ref) {
     const p = typeof ref === 'string' ? parseRef(ref) : ref;
@@ -382,6 +400,8 @@ function refOf(p) {
     if (p.type === 'probe') return `probe:${p.probeId}:${p.index}`;
     if (p.type === 'drill') return `drill:${p.nodeId}:${p.drillKey}:${p.itemKey}`;
     if (p.type === 'photo') return `photo:${p.uuid}`;
+    if (p.type === 'msg') return `msg:${p.messageId}`;
+    if (p.type === 'vis') return `vis:${p.key}`;
     return null;
 }
 
@@ -446,7 +466,30 @@ function liveTarget(p) {
             item: { hash: row.hash, topic: row.title, subject: row.subject, shows: row.shows || '' }, modelWritten: true, parsed: p,
         };
     }
+    if (p.type === 'msg') {
+        const row = stmt("SELECT id, content FROM chat_messages WHERE id = ? AND role = 'assistant'").get(p.messageId);
+        return row ? {
+            ref: `msg:${row.id}`, kind: 'answer', nodeId: null, projectId: null,
+            item: { text: row.content.slice(0, REPORT_COPY_CHARS) }, modelWritten: true, parsed: p,
+        } : null;
+    }
     return null;
+}
+
+/**
+ * A drawing lives inside a text (a topic, a lesson, an answer), so no row is
+ * its own: the client sends its code, which has to be the one its ref names.
+ */
+function visualTarget(p, visual) {
+    if (!visual) return null;
+    if (visualKey(visual.kind, visual.code) !== p.key) throw new ReportError(400, BAD_REF);
+    const nodeId = visual.nodeId != null && projectOf(visual.nodeId) != null ? visual.nodeId : null;
+    return {
+        ref: refOf(p), kind: 'visual', nodeId, projectId: nodeId == null ? null : projectOf(nodeId),
+        item: { kind: visual.kind, code: visual.code.slice(0, REPORT_COPY_CHARS) }, modelWritten: true, parsed: p,
+        // The answer it stands in: the report goes when that does (database.js item_reports_message_ad).
+        messageId: visual.messageId,
+    };
 }
 
 const evidenceRow = (id) => stmt('SELECT * FROM mastery_evidence WHERE id = ?').get(id);
@@ -782,6 +825,13 @@ export function standingRefs(prefix) {
         .all(prefix, prefix).map(r => r.item_key));
 }
 
+/** Which of these messages a report stands on: not told to the assistant as its own words. */
+export function reportedAnswers(messageIds) {
+    return new Set(messageIds.filter(id => activeFor(`msg:${id}`)));
+}
+
+const BAD_REF = k('ref must name one item (fi:, q:, card:, probe:, drill:, photo:, msg: or vis:)');
+
 export class ReportError extends KeyedError {
     constructor(status, key, params) { super(key, params); this.status = status; }
 }
@@ -789,7 +839,7 @@ export class ReportError extends KeyedError {
 /** Validate what a client sent; returns the clean fields or throws a ReportError (400). */
 export function readReportBody(body) {
     const ref = typeof body?.ref === 'string' ? canonicalRef(body.ref) : null;
-    if (!ref) throw new ReportError(400, 'ref must name one item (fi:, q:, card:, probe:, drill: or photo:)');
+    if (!ref) throw new ReportError(400, BAD_REF);
     const reason = body?.reason;
     if (!REPORT_REASONS.includes(reason)) throw new ReportError(400, `reason must be one of: ${REPORT_REASONS.join(', ')}`);
     let note = body?.note;
@@ -797,17 +847,26 @@ export function readReportBody(body) {
     note = typeof note === 'string' ? note.trim() : '';
     if (note.length > REPORT_NOTE_MAX) throw new ReportError(400, `note must be at most ${REPORT_NOTE_MAX} characters`);
     const surface = typeof body?.surface === 'string' && REPORT_SURFACES.has(body.surface) ? body.surface : null;
-    return { ref, reason, note: note || null, surface };
+    let visual = null;
+    if (body.visual != null) {
+        const { kind, code, nodeId, messageId } = body.visual;
+        if (typeof kind !== 'string' || !/^[a-z0-9]{1,24}$/.test(kind) || typeof code !== 'string' || code.length > VISUAL_CODE_MAX) {
+            throw new ReportError(400, BAD_REF);
+        }
+        visual = { kind, code, nodeId: Number.isSafeInteger(nodeId) && nodeId > 0 ? nodeId : null, messageId: Number.isSafeInteger(messageId) && messageId > 0 ? messageId : null };
+    }
+    return { ref, reason, note: note || null, surface, visual };
 }
 
-const reportTx = db.transaction(({ ref, reason, note, surface }) => {
+const reportTx = db.transaction(({ ref, reason, note, surface, visual }) => {
     const existing = activeFor(ref);
     if (existing) return { report: publicReport(existing), existing: true };
-    const target = resolveTarget(ref);
+    const parsed = parseRef(ref);
+    const target = parsed.type === 'vis' ? visualTarget(parsed, visual) : resolveTarget(ref);
     if (!target) throw new ReportError(404, 'That item is not here any more.');
     if (!answerIsOn(target.nodeId)) throw new ReportError(409, 'This answer belongs to something that is no longer in this library.');
 
-    const undo = { evidence: [], mastery: [], banks: [], moved: {} };
+    const undo = { evidence: [], mastery: [], banks: [], moved: {}, ...(target.messageId ? { messageId: target.messageId } : {}) };
     const touched = new Set([target.nodeId].filter(n => n != null));
     // A bank question may also have been answered in the check of a topic
     // that compares its own (comparisonTopics.js).
@@ -1128,6 +1187,7 @@ const REASON_WORDS = {
     wrong: 'is wrong',
     unclear: 'is unclear',
     off_topic: 'is not about this topic',
+    offensive: 'is offensive or harmful',
     other: 'has a problem',
 };
 

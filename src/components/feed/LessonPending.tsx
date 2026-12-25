@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertCircle, Loader2 } from 'lucide-react';
+import { AlertCircle, Loader2, PenLine } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { LessonWrite } from '../../types';
@@ -27,6 +27,36 @@ export function LessonBeingWritten({ title }: { title?: string }) {
 }
 
 /**
+ * The same page where the learner's yes to the model is still missing
+ * (src/modelPermission.ts): nothing failed, so it offers the lesson, and the
+ * press asks.
+ */
+function LessonToWrite({ title, onWrite }: { title?: string; onWrite: () => Promise<void> }) {
+    const { t } = useTranslation();
+    const [busy, setBusy] = useState(false);
+    return (
+        <div className="flex-1 flex items-center justify-center px-6 py-12">
+            <div className="text-center max-w-sm">
+                <PenLine className="w-10 h-10 text-accent-fg mx-auto mb-4" aria-hidden="true" />
+                <p className="text-normal font-medium">{t("AI writes this lesson for you")}</p>
+                {title && <p className="mt-1 text-help text-muted break-words">{title}</p>}
+                <Button
+                    variant="primary"
+                    className="mt-6"
+                    busy={busy}
+                    onClick={async () => {
+                        setBusy(true);
+                        try { await onWrite(); } finally { setBusy(false); }
+                    }}
+                >
+                    {t("Write the lesson")}
+                </Button>
+            </div>
+        </div>
+    );
+}
+
+/**
  * The same page once the write failed: it says so, and why (in plain words
  * where the cause is recognisable, the model's own words otherwise), and
  * offers the two ways on: Try again, and Set up AI. Whichever the cause points
@@ -40,6 +70,7 @@ export function LessonWriteFailed({ write, title, onRetry }: { write: LessonWrit
     const navigate = useAppNavigate();
     const [busy, setBusy] = useState(false);
     const facts = lessonFailureFacts(write);
+    if (write.modelPermission) return <LessonToWrite title={title} onWrite={onRetry} />;
     const cause = write.reason ? plainCause(facts, { rawShown: false }) : null;
     const why = cause ? t(cause.messageKey, cause.params) : write.reason;
     const retryFirst = retryMayHelp(facts);

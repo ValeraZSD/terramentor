@@ -9,6 +9,7 @@ import { generateResponse, streamResponse } from '../ai.js';
 import { buildFlashcardPrompt, finalizeFlashcards, taughtLanguage } from '../studyMaterial.js';
 import * as tasks from '../tasks.js';
 import { globalStudyQueue, studyQueue } from '../decks.js';
+import { dueReviews } from '../dueTimes.js';
 import { answerIsKept } from '../answerTime.js';
 import { writeCard } from '../cardWrite.js';
 import { lateCardWrite } from '../lateRating.js';
@@ -199,9 +200,11 @@ app.get('/api/projects/:projectId/flashcards/due', (req, res) => {
 export const projectCardRoutes = app.takeRoutes();
 
 // Due cards across every active project, for the global review session; same
-// shape as the per-project route.
+// shape as the per-project route. `?only=reviews`: what is owed and no new
+// cards, for the screen that shows that number (/review).
 app.get('/api/flashcards/due', (req, res) => {
     try {
+        if (req.query.only === 'reviews') return res.json(withTopCategory(dueReviews()));
         // Every project introduces new cards through the same rationed queue
         // (server/decks.js); counting never-seen cards as due would dump them all
         // in one payload.

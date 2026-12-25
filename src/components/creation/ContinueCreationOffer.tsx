@@ -9,7 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircleDashed } from 'lucide-react';
-import { api } from '../../api';
+import { api, withModel } from '../../api';
 import { useStore } from '../../store';
 import { Button } from '../ui/Button';
 import { DashboardSection } from '../dashboard/DashboardSection';
@@ -77,7 +77,7 @@ function useContinueOffer(projectId: number) {
     const can = !live && offer?.projectId === projectId && offer.can;
     const press = () => {
         const project = useStore.getState().projects.find(p => p.id === projectId);
-        continueCreationForProject(projectId, project?.name ?? '', project?.color ?? '');
+        withModel(() => continueCreationForProject(projectId, project?.name ?? '', project?.color ?? ''));
     };
     return { can, press };
 }

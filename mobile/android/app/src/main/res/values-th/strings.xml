@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Topics planned for today and cards due: the widget and the reminder -->
+    <plurals name="topics_today">
+        <item quantity="other">หัวข้อสำหรับวันนี้ %s หัวข้อ</item>
+    </plurals>
+    <plurals name="due_count">
+        <item quantity="other">การ์ดที่ต้องทบทวน %s ใบ</item>
+    </plurals>
+    <plurals name="topics_unit">
+        <item quantity="other">หัวข้อสำหรับวันนี้</item>
+    </plurals>
+    <plurals name="cards_unit">
+        <item quantity="other">การ์ดที่ต้องทบทวน</item>
+    </plurals>
+    <plurals name="topics_short">
+        <item quantity="other">%s หัวข้อ</item>
+    </plurals>
+    <plurals name="cards_short">
+        <item quantity="other">การ์ด %s ใบ</item>
+    </plurals>
+    <string name="topics_sample">หัวข้อสำหรับวันนี้</string>
+    <string name="cards_sample">การ์ดที่ต้องทบทวน</string>
+    <string name="today_done">เสร็จสิ้นสำหรับวันนี้</string>
+    <string name="today_time">ถึงเวลาเรียน</string>
+    <string name="sign_in">ลงชื่อเข้าใช้</string>
+    <string name="sign_in_again">ลงชื่อเข้าใช้อีกครั้ง</string>
+    <string name="signed_out">คุณออกจากระบบแล้ว ลงชื่อเข้าใช้อีกครั้งเพื่อเปิดคอร์สของคุณ</string>
+    <string name="widget_label">วันนี้</string>
+    <string name="widget_description">หัวข้อสำหรับวันนี้และการ์ดที่ต้องทบทวน</string>
+    <string name="reminder_channel">การเตือนประจำวัน</string>
+
+    <!-- Signing in -->
+    <string name="signed_in_as">ลงชื่อเข้าใช้ในชื่อ %s</string>
+
+    <!-- A file from another app -->
+    <string name="share_not_pdf">ไฟล์นี้ไม่ใช่ PDF</string>
+    <string name="share_too_big">PDF นี้ใหญ่เกินไปสำหรับแอป โปรดเพิ่มบนเว็บไซต์</string>
+    <string name="share_failed">แอปอ่านไฟล์นี้ไม่ได้</string>
+
+    <!-- A file for the phone -->
+    <string name="save_failed">ไม่สามารถบันทึกไฟล์ได้</string>
+
+    <!-- The phone's web view is too old -->
+    <string name="update_title">อัปเดต Android System WebView</string>
+    <string name="update_text">Terramentor ต้องใช้ Android System WebView เวอร์ชันใหม่กว่านี้ ซึ่งเป็นส่วนของโทรศัพท์ที่แสดงหน้าเว็บ</string>
+    <string name="update_button">เปิดสโตร์</string>
+</resources>

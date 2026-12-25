@@ -276,7 +276,7 @@ ok('guard passes the dev proxy (the browser judged the page it sees)', runGuard(
 const indexForOrder = fs.readFileSync(path.join(root, 'server/app.js'), 'utf8');
 const at = (s) => indexForOrder.indexOf(s);
 ok('origin guard and headers run before the body parsers and CORS',
-    at("app.use('/api', originGuard)") > 0 && at("res.setHeader('X-Content-Type-Options', 'nosniff')") < at("app.use('/api', originGuard)")
+    at("app.use('/api', originGuard)") > 0 && at('Object.entries(PAGE_HEADERS)) res.setHeader(') > 0 && at('Object.entries(PAGE_HEADERS)) res.setHeader(') < at("app.use('/api', originGuard)")
     && at("app.use('/api', originGuard)") < at('app.use(PUBLIC_JSON_PATHS, publicJson)') && at("app.use('/api', originGuard)") < at('app.use(cors('));
 
 // --- 2b. the aggregate cap on a multipart upload ----------------------------
@@ -409,6 +409,7 @@ ok('a finished safeFetch leaves no socket open, under a 600 s keep-alive hint',
 
 // The server's HTTP layer as text, for the wiring scans below.
 const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
+const { PAGE_HEADERS } = await import('../server/pageHeaders.js');
 
 // --- 5b. …and the KEY does not travel with it ------------------------------
 // Re-vetting the address says nothing about whether the new host should be
@@ -1252,8 +1253,8 @@ const indexSrc = (await import('./lib/serverSource.mjs')).httpLayer();
         && /async sanitize\(uri: string\) \{[\s\S]{0,400}?throw new Error\(reason\);\s*\}/.test(vegaSrc));
     ok('charts: a refused address is the chart\'s error, not "zero rows"', /if \(refused\.length\) throw new Error\(refused\[0\]\);/.test(vegaSrc));
     ok('markdown: a pressed remote image sends no referrer', /<img src=\{src\}[^>]*referrerPolicy="no-referrer"/.test(md));
-    ok('enforced CSP carries object-src/base-uri/form-action/frame-ancestors/frame-src', /const CSP_ENFORCED = \[\s*"object-src 'none'",\s*"base-uri 'self'",\s*"form-action 'self'",\s*"frame-ancestors 'self'",\s*"frame-src 'self'",/.test(indexSrc)
-        && indexSrc.includes("res.setHeader('Content-Security-Policy', CSP_ENFORCED)"));
+    ok('enforced CSP carries object-src/base-uri/form-action/frame-ancestors/frame-src', ["object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'", "frame-src 'self'"]
+        .every((d) => PAGE_HEADERS['Content-Security-Policy'].split('; ').includes(d)));
 }
 
 // --- 12. a reader of untrusted input starts with almost no environment -------

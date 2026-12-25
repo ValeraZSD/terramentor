@@ -481,6 +481,41 @@ console.log('\n--- opening the app ---');
     // The film's wave shows the page. A second fade under it, or the start
     // screen's mark, would be seen through the wave.
     check('...with the start screen gone and no fade of the page\'s own', !state() && !doc.getElementById('start') && !steps.has('painting') && !steps.has('leaving'), [...steps].join(', '));
+
+    // In the phone app the mark of its start-up screen stands until there is a screen (public/theme-boot.js, index.css)
+    // and the phone has drawn it: a phone that draws slowly showed an empty page between the two.
+    let queue = [];
+    dom.window.requestAnimationFrame = (fn) => queue.push(fn);
+    const drawFrame = async () => { const due = queue; queue = []; for (const fn of due) fn(clock.now); await settle(); };
+    const marked = () => html.hasAttribute('data-starting');
+    const waiting = () => html.hasAttribute('data-first-screen');
+    appRoot.innerHTML = '';
+    startScreen(0);
+    html.setAttribute('data-starting', '');
+    revealFirstScreen();
+    await advance(FIRST_SCREEN_CAP_MS + 400);
+    check('the phone app\'s mark stays past the cap while nothing is drawn', marked() && waiting());
+    appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
+    await advance(40);
+    const over = marked() && !waiting();
+    await advance(5000);
+    check('...and over the first screen, whole or not, until the phone draws, however long that takes', over && marked(), `${over} ${marked()}`);
+    await drawFrame();
+    await drawFrame();
+    const twice = marked();
+    for (let i = 0; i < 8 && marked(); i++) await drawFrame();
+    check('...then goes, a few frames later, by itself', twice && !marked() && !queue.length, `${twice} ${marked()}`);
+    html.setAttribute('data-starting', '');
+    appRoot.innerHTML = '<main><p aria-busy="true">Your projects</p></main>';
+    revealFirstScreen();
+    await advance(200);
+    for (let i = 0; i < 8; i++) await drawFrame();
+    check('...and no number of frames takes it from a screen still loading', marked() && waiting());
+    appRoot.innerHTML = '<main><p>Your projects</p></main>';
+    await advance(60);
+    for (let i = 0; i < 8; i++) await drawFrame();
+    check('...which it leaves once that is whole, in one step, the page\'s own start screen gone with it',
+        !marked() && !waiting() && !doc.getElementById('start'));
 }
 
 // What stands before the app's code is here: index.html's own drawing and
@@ -491,11 +526,12 @@ console.log('\n--- before the app\'s code ---');
     const page = src('index.html');
     const boot = src('public/theme-boot.js');
     /** <html> after theme-boot has run on such a load. */
-    const booted = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false, noStorage = false } = {}) => {
+    const booted = ({ dark = false, still = false, cache = {}, type = 'navigate', opened = false, installed = false, phone = false, noStorage = false } = {}) => {
         const box = new JSDOM(page, { url: 'http://app.test/', runScripts: 'outside-only' });
         const win = box.window;
         win.matchMedia = (q) => ({ matches: /dark/.test(q) ? dark : /reduce/.test(q) ? still : /display-mode: browser/.test(q) ? !installed : false });
         win.performance.getEntriesByType = (t) => (t === 'navigation' ? [{ type }] : []);
+        if (phone) win.Capacitor = {};
         for (const [k, v] of Object.entries(cache)) win.localStorage.setItem(k, JSON.stringify(v));
         if (noStorage) Object.defineProperty(win, 'localStorage', { get() { throw new Error('storage is blocked'); } });
         const root = win.document.documentElement;
@@ -511,6 +547,9 @@ console.log('\n--- before the app\'s code ---');
     check('...nor does an installed app, whose splash is the page\'s colour', !eases({ installed: true }));
     check('...nor does one with motion reduced, by the system or in the app',
         !eases({ still: true }) && !eases({ cache: { 'terramentor-a11y': { motion: 'reduce' } } }));
+    check('...nor does the phone app, which has its own mark in place of the drawing',
+        !eases({ phone: true }) && booted({ phone: true }).hasAttribute('data-starting') && !booted().hasAttribute('data-starting')
+        && /html\[data-phone-app\] #start \{ display: none; \}/.test(page));
     const motion = (load) => booted(load).getAttribute('data-motion');
     check('...and the system\'s reduced motion holds where the browser blocks storage; a choice in the app wins over it',
         motion({ still: true, noStorage: true }) === 'reduce' && motion({ noStorage: true }) === 'full'
@@ -577,6 +616,17 @@ console.log('\n--- the app is wired to it ---');
     const rule = css.match(/html\[data-first-screen="pending"\] #root \{([^}]*)\}/);
     check('...hidden by opacity alone, so a field can still take focus and a click still lands',
         !!rule && /opacity:\s*0;/.test(rule[1]) && !/visibility|pointer-events|display/.test(rule[1]), rule?.[1] ?? 'no rule');
+    // Under the phone app's mark the screen is drawn from the start, behind a cover the browser does not take for solid:
+    // what a solid one hides is not drawn until it goes.
+    const part = (selector) => css.split(`\n${selector} {`)[1]?.split('}')[0] ?? '';
+    const cover = part('html[data-starting]::before');
+    const layer = (text) => Number(text.match(/z-index: (\d+)/)?.[1]);
+    const guard = Number(src('public/boot-guard.js').match(/zIndex = '(\d+)'/)?.[1]);
+    check('the phone app\'s first screen is drawn while its mark stands, under a cover of the page\'s colour',
+        css.indexOf('\nhtml[data-starting] #root {') > rule.index && /opacity: 1;/.test(part('html[data-starting] #root'))
+        && /inset: 0;/.test(cover) && /background-color: inherit;/.test(cover) && /opacity: 0\.99\d*;/.test(cover) && /pointer-events: none;/.test(cover), cover || 'no cover');
+    check('...the mark over the cover, and the reload panel of a page that never starts over both',
+        layer(cover) > 9999 && layer(cover) < layer(part('html[data-starting]::after')) && layer(part('html[data-starting]::after')) < guard, `${layer(cover)} ${layer(part('html[data-starting]::after'))} ${guard}`);
     check('...then painted too faint to see, and kept so until its fade begins',
         /\[data-first-screen="painting"\] #root \{\s*opacity:\s*0\.01;/.test(css)
         && /\[data-first-screen="leaving"\] #root \{\s*animation: [^;]* backwards;/.test(css)

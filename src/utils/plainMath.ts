@@ -180,9 +180,9 @@ export function toPlainText(input: string): string {
     // `keepDollarsInMath`: "$5 and \$10 more, or $20" is prose, not a formula.
     s = s.replace(/(?<!\\)\$(?!\s)((?:\\.|[^$\\\n])+?)(?<!\s)\$/g, (_, m) => flat(m));
     s = s.replace(/\\\$/g, DOLLAR);
-    // Light markdown.
-    s = s.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/__([^_]+)__/g, '$1');
-    s = s.replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, '$1$2');
+    // Light markdown. A mark touches the words it marks: `2 * 3 * 4` is a product.
+    s = s.replace(/\*\*(?!\s)([^*]+)(?<!\s)\*\*/g, '$1').replace(/__(?!\s)([^_]+)(?<!\s)__/g, '$1');
+    s = s.replace(/(^|[^*\w])\*(?!\s)([^*\n]+)(?<!\s)\*(?=[^*\w]|$)/g, '$1$2');
     s = s.replace(/`([^`]+)`/g, '$1');
     s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
     return s.replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, ' ').trim().replace(new RegExp(DOLLAR, 'g'), '$$');

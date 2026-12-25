@@ -32,6 +32,7 @@ import ScrollShade from '../ui/ScrollShade';
 import SegmentedControl from '../ui/SegmentedControl';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useStore } from '../../store';
+import { withModel } from '../../api';
 import { Explain } from '../ui/Disclosure';
 import { RunStatus, RunSteps } from './CreationProgress';
 import { ACTIVE_ROW_ATTR, ActivityLog, LiveStructureTree, RUN_BODY_ATTR, stripMarkdown } from './CreationRunParts';
@@ -291,7 +292,7 @@ export default function CreationRunView() {
                         // the way on, and what is there can be opened as it is.
                         <>
                             <Button variant="neutral" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>
-                            <Button variant="primary" block={stacked} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
+                            <Button variant="primary" block={stacked} onClick={() => withModel(() => continueCreationRun(run.key))}>{t("Continue creating")}</Button>
                         </>
                     ) : foot === 'finished' ? (
                         <Button variant="primary" block={stacked} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
@@ -313,11 +314,11 @@ export default function CreationRunView() {
                             {retry && retryFirst ? (
                                 <>
                                     <Button variant="neutral" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                    <Button variant="primary" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+                                    <Button variant="primary" block={stacked} onClick={() => withModel(() => retryCreationRun(run.key))}>{t("Try again")}</Button>
                                 </>
                             ) : (
                                 <>
-                                    {retry && <Button variant="neutral" block={stacked} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>}
+                                    {retry && <Button variant="neutral" block={stacked} onClick={() => withModel(() => retryCreationRun(run.key))}>{t("Try again")}</Button>}
                                     <Button variant="primary" block={stacked} onClick={setUpAI}>{t("Set up AI")}</Button>
                                 </>
                             )}

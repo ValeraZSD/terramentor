@@ -24,6 +24,14 @@
 // the stale stylesheet. When it refuses, the caller shows the update prompt
 // instead — the same one the service worker uses — so the reload is one tap
 // away rather than lost.
+//
+// The phone app never asks: it has its own copy of the build, so the site's id
+// says nothing about the files a reload would load, and a reload would find the
+// same old ones and ask again, for ever. There the app's native part says when
+// it has a newer build (utils/appBuild.ts), and only then a reload happens.
+
+import { phoneApp } from '../phoneApp';
+import { newBuildInApp } from './appBuild';
 
 const CHECK_URL = '/api/build';
 
@@ -113,6 +121,7 @@ async function readBuildId(): Promise<string | null> {
  * either reloads (and there is no "again") or raises a prompt that stays up.
  */
 export async function checkFreshness(force = false): Promise<void> {
+    if (phoneApp()) return;
     const now = Date.now();
     if (!force && now - lastCheck < MIN_GAP_MS) return;
     lastCheck = now;
@@ -171,6 +180,11 @@ export function watchFreshness(stale: () => void): () => void {
  *  the old one first. Without the cache purge a reload can be served the old
  *  bundle straight back out of the service worker's store. */
 export async function reloadOntoNewBuild(): Promise<void> {
+    if (phoneApp()) {
+        // No worker and no cache of the old build stands in between.
+        if (newBuildInApp()) window.location.reload();
+        return;
+    }
     try {
         if ('caches' in window) {
             const keys = await caches.keys();

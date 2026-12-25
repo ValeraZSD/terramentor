@@ -1,5 +1,6 @@
 import type { AITaskFailure, LessonWrite } from '../types';
 import { k } from '../i18n';
+import { phoneApp } from '../phoneApp';
 
 /** What a failure record must carry for a cause to be named: the message, and
  *  whichever of the record's facts the thrower knew. */
@@ -29,13 +30,16 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
 const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
 /** The sentence for it: a card shows "Add credits" only under this one. */
 export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
+/** In the phone app: it sends nobody to pay elsewhere. */
+export const NO_CREDIT_LEFT = k("The account at the AI provider is out of credit.");
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the
  *  one OpenRouter's own 402 names. Read from the endpoint's host, never from a
- *  link in the reply's body, which any endpoint could fill. */
+ *  link in the reply's body, which any endpoint could fill. None in the phone
+ *  app (`NO_CREDIT_LEFT`). */
 export function addCreditUrl(f: FailureFacts | null | undefined): string | null {
-    if (!f || !outOfCredit(f)) return null;
+    if (!f || !outOfCredit(f) || phoneApp()) return null;
     let host = '';
     try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
     return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;
@@ -112,7 +116,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (outOfCredit(f)) {
-        return { messageKey: OUT_OF_CREDIT };
+        return { messageKey: phoneApp() ? NO_CREDIT_LEFT : OUT_OF_CREDIT };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };

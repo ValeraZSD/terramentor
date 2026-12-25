@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { api } from '../../api';
+import { phoneApp } from '../../phoneApp';
 import { useStore } from '../../store';
 import { Button, ButtonLink } from '../ui/Button';
 import Stepper from '../ui/Stepper';
@@ -330,7 +331,8 @@ function MarkingScreen({ detail, onChange }: { detail: MockDetail; onChange: (d:
     const width = useElementWidth(wrapRef);
     const rem = useRootFontSize();
     const solution = paper.solutionDocumentId != null ? api.documentOriginalUrl(paper.solutionDocumentId) : null;
-    const side = width >= 48 * rem && solution != null && paper.solutionKind === 'pdf';
+    // The phone app's web view shows no PDF: there it stays a button.
+    const side = width >= 48 * rem && solution != null && paper.solutionKind === 'pdf' && !phoneApp();
 
     // The newest press per part: a failed write drops its part's draft unless
     // that part was pressed again since, so the screen never shows a grade the

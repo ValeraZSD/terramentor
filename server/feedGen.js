@@ -1,5 +1,6 @@
 import db, { NOT_REPORTED } from './database.js';
-import { generateResponse, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope, aiConfigured } from './ai.js';
+import { generateResponse, AI_PROMPTS, questionSource, aiProvenanceFields, withAnswerScope, aiConfigured, aiMayWork, getAISettings } from './ai.js';
+import { modelRefusal } from './modelPermission.js';
 import { parseObjectResponse, parseQuestionReply } from './agentic.js';
 import { getFocusNodes, normalizeModelQuestion, getFeedSettings } from './feed.js';
 import { codeLanguageIn, countsProcedure, showsAssembly } from './answerFormats.js';
@@ -313,10 +314,20 @@ function kickWhenBackoffEnds() {
  * up.
  */
 export function newVersionState(nodeId) {
-    if (!aiConfigured() || !newVersionPending(nodeId)) return null;
+    if (!aiMayWork() || !newVersionPending(nodeId)) return null;
     if (!(requested.get(nodeId) >= Date.now())) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) return 'failed';
     return 'writing';
+}
+
+/**
+ * The page's state while the learner's yes to the model is missing
+ * (modelPermission.js): the writer does not start, and the page offers one
+ * press, which asks for it. Null when nothing is missing.
+ */
+function heldForPermission(nodeId) {
+    const sentence = modelRefusal(getAISettings);
+    return sentence ? { nodeId, state: 'failed', reason: sentence, final: true, modelPermission: true, messageKey: sentence } : null;
 }
 
 /**
@@ -329,6 +340,8 @@ export function newVersionState(nodeId) {
  */
 export function lessonWriteState(nodeId) {
     if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
+    const held = heldForPermission(nodeId);
+    if (held) return held;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
         const { nodeId: _, message, ...facts } = lastFailure;
         return { nodeId, state: 'failed', reason: message, ...facts };
@@ -406,6 +419,8 @@ export function nextLessonState(nodeId) {
     // Which part comes next, so the page can name it. A plan written now starts
     // the topic over (`writePlan`): part 1.
     const part = missing.type === 'plan' ? 1 : written + 1;
+    const held = heldForPermission(nodeId);
+    if (held) return { ...held, part };
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
         const { nodeId: _, message, ...facts } = lastFailure;
         return { nodeId, state: 'failed', reason: message, ...facts, part };
@@ -1588,8 +1603,9 @@ export async function writeReask(f, miss, signal, scopeMoved = () => false) {
             confirm: (candidate) => samePoint(missed, candidate, { signal }),
         });
     } catch (err) {
-        // The burst backs off; the next one starts with other work.
-        if (err?.name !== 'AbortError') holdReask(miss, reverifyWait);
+        // The burst backs off; the next one starts with other work. Not after a
+        // yes taken back (modelPermission.js): it goes on when that is given again.
+        if (err?.name !== 'AbortError' && err?.modelPermission !== true) holdReask(miss, reverifyWait);
         throw err;
     }
     if (scopeMoved()) return;
@@ -2196,7 +2212,7 @@ function missedAgain() {
 }
 
 async function runBurst() {
-    if (!aiConfigured()) return;
+    if (!aiMayWork()) return;
     if (Date.now() < backoffUntil) { kickWhenBackoffEnds(); return; }
 
     let handle = null;
@@ -2383,6 +2399,12 @@ async function runBurst() {
         }
     } catch (err) {
         if (cancelled) {
+            if (handle) handle.cancelled();
+            return;
+        }
+        // The learner took their yes back during the step (modelPermission.js):
+        // not a failure, so no backoff waits for them when they give it again.
+        if (err?.modelPermission === true) {
             if (handle) handle.cancelled();
             return;
         }

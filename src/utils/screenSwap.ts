@@ -115,6 +115,9 @@ const PAINT_FRAMES = 3;
 /** Added to it when no animation ever reports its end, and the longest wait
  *  for those frames: a hidden tab has neither. */
 const LEAVE_SLACK_MS = 1000;
+/** Frames the first screen is drawn under the phone app's start-up mark before
+ *  that goes. Counted, not timed: the next frame waits for a slow drawing. */
+const FRAMES_UNDER_MARK = 4;
 
 /**
  * Show the app once its first screen is whole. Until then `#root` is hidden
@@ -125,6 +128,14 @@ const LEAVE_SLACK_MS = 1000;
  * something drawn at all: before the app knows whether a password or the
  * welcome comes first it draws nothing. Then the drawing fades out and the app
  * in.
+ *
+ * In the phone app the mark of its start-up screen stands instead of that
+ * drawing (`html[data-starting]`), also past the cap: with nothing drawn yet
+ * there is nothing to show in its place. It covers the first screen until the
+ * phone has drawn that, then goes in one step: taken away together with
+ * `data-first-screen`, it left an empty page for as long as the drawing took,
+ * seconds on a slow phone.
+ *
  * Resolves when it is shown. `covered`: something opaque is over the whole page
  * meanwhile (the film of an update, utils/updateMoment.ts). Then everything is
  * waited for up to the cap, the stream's cards too, so that it never leaves to
@@ -132,6 +143,7 @@ const LEAVE_SLACK_MS = 1000;
  */
 export function revealFirstScreen({ covered = false } = {}): Promise<void> {
     const root = document.documentElement;
+    const marked = root.hasAttribute('data-starting');
     let shown = () => {};
     const promise = new Promise<void>((resolve) => { shown = resolve; });
     let leaving = false;
@@ -147,7 +159,15 @@ export function revealFirstScreen({ covered = false } = {}): Promise<void> {
     // The fade's own end, not a timer of its length: a slow phone draws its
     // first frame late, and a timer would cut the fade short there.
     const ended = (e: Event) => { if (e.target === e.currentTarget) done(); };
+    const uncover = (frames: number) => {
+        if (frames > 0) window.requestAnimationFrame(() => uncover(frames - 1));
+        else root.removeAttribute('data-starting');
+    };
     const reveal = () => {
+        if (marked) {
+            done();
+            return uncover(FRAMES_UNDER_MARK);
+        }
         if (covered || root.getAttribute('data-motion') === 'reduce') return done();
         // An app at opacity 0 has never been painted, and on a slow device its
         // first paint can take half the fade's length: a fade started now would
@@ -175,8 +195,8 @@ export function revealFirstScreen({ covered = false } = {}): Promise<void> {
     let quiet = 0;
     const check = () => {
         const waited = performance.now() - started;
-        if (waited >= FIRST_SCREEN_CAP_MS) return reveal();
         const drawn = (document.getElementById('root')?.childElementCount ?? 0) > 0;
+        if (waited >= FIRST_SCREEN_CAP_MS && (drawn || !marked)) return reveal();
         const unfinished = covered || waited < FIRST_SCREEN_READS_MS
             ? readsOpenSince(0) > 0 || screenBusy('#root') || (covered && !!document.querySelector('#root [data-feed-building]'))
             : !!document.querySelector('#root [data-code-loading]');

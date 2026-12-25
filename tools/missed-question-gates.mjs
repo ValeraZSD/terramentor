@@ -30,7 +30,7 @@
 //
 // The model is a stub on loopback. Scratch database, never the real library.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -83,6 +83,11 @@ process.env.AI_MODEL = 'stub-model';
 process.env.AI_API_KEY = 'stub-key';
 
 const B = new URL('../server/', import.meta.url).href;
+// A deployment that asks for a yes before a model gets anything: given, until a check takes it back.
+const { loadExtension } = await import(B + 'extension.js');
+const hooks = join(scratch, 'hooks.mjs');
+writeFileSync(hooks, "export default { modelPermission: () => (globalThis.__noYes ? 'Say yes first.' : null) };");
+await loadExtension(hooks);
 const { default: db } = await import(B + 'database.js');
 const { composeFeed, consumeFeedItem, checkpointFacts } = await import(B + 'feed.js');
 const { logAnswers } = await import(B + 'answerLog.js');
@@ -498,6 +503,15 @@ const PAIRS = [
     replies.writer.push(...Array(9).fill(J(good))); replies.verifier.push(...Array(9).fill(ok(good)));
     await writeReask({ nodeId: away.nodeId, title: 'Model away' }, lost);
     check('a model that was away does not use up the tries', [threw, pendingReask({ nodeId: away.nodeId, now: days(3) })?.miss?.uuid], [3, lost.uuid]);
+
+    // The learner's yes taken back during the step: no wait once it is given again.
+    const unasked = topic(pid, 'Yes taken back');
+    answer(unasked.questions[0], unasked.nodeId, false);
+    const kept = missOf(unasked.nodeId);
+    globalThis.__noYes = true;
+    const refused = await writeReask({ nodeId: unasked.nodeId, title: 'Yes taken back' }, kept).then(() => null, e => e.modelPermission);
+    globalThis.__noYes = false;
+    check('a yes taken back leaves the miss to be written at once', [refused, pendingReask({ nodeId: unasked.nodeId })?.miss?.uuid], [true, kept.uuid]);
 
     const pic = topic(pid, 'With a picture');
     db.prepare('UPDATE feed_items SET content = ? WHERE id = ?').run(J({ ...old, media: [{ kind: 'image', url: 'x' }] }), pic.questions[0]);

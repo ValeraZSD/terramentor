@@ -14,13 +14,14 @@ import DevicesSettings from './settings/DevicesSettings';
 import LibrarySettings from './settings/LibrarySettings';
 import AISettings from './settings/AISettings';
 import SyncSettings from './settings/SyncSettings';
-import { SETTINGS_SECTIONS, SETTINGS_SUBPAGES, sectionShown, settingsPlaceOf, TWO_PANE_REM, type SettingsSection, type SettingsSubPage } from './settings/sections';
+import { PHONE_LIBRARY_SUMMARY, SETTINGS_SECTIONS, SETTINGS_SUBPAGES, sectionShown, settingsPlaceOf, TWO_PANE_REM, type SettingsSection, type SettingsSubPage } from './settings/sections';
 import { SubPageContext } from './settings/SubPage';
 import { useSyncState } from '../hooks/useSyncState';
 import { revealSetting } from '../utils/settingTarget';
 import { useElementWidth } from '../hooks/useElementWidth';
 import { useRootFontSize } from '../hooks/useRootFontSize';
 import { useAppBack } from '../utils/appBack';
+import { phoneApp } from '../phoneApp';
 
 /**
  * The Settings screen: which section is open, and how a reader moves between
@@ -212,7 +213,7 @@ export default function Settings() {
                                                 key={s.id}
                                                 icon={<Icon />}
                                                 label={tr(s.label)}
-                                                hint={tr(s.summary)}
+                                                hint={tr(s.id === 'library' && phoneApp() ? PHONE_LIBRARY_SUMMARY : s.summary)}
                                                 onOpen={() => open(s.id)}
                                                 data-row
                                                 data-section={s.id}

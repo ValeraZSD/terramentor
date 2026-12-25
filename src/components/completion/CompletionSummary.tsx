@@ -11,7 +11,8 @@ import { formatStudyTime } from '../../utils/studyTime';
 import { accentSolidTriplet } from '../../utils/color';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { readVisualPalette, parseColor, rgbToHex, ensureContrast, readableOn } from '../visuals/palette';
-import { downloadBlob, fileSlug } from '../../utils/exportVisual';
+import { fileSlug } from '../../utils/exportVisual';
+import { saveBlob } from '../../utils/openOrSave';
 import { Button, IconButton } from '../ui/Button';
 import { FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
 import { ProjectIcon, iconName, projectIconImage } from '../ProjectIcon';
@@ -140,7 +141,7 @@ export default function CompletionSummary() {
                 // filled label in the app does.
                 accentFg: readableOn(accent),
             });
-            downloadBlob(blob, `${fileSlug(project.name, 'course')}-complete.png`);
+            await saveBlob(blob, `${fileSlug(project.name, 'course')}-complete.png`);
         } catch (e: unknown) {
             addToast('error', t("Could not save the picture"), (e as Error)?.message);
         } finally {

@@ -30,6 +30,7 @@ import { createAnthropicFetch } from './anthropicWire.js';
 import { createChatgptFetch } from './chatgptWire.js';
 import { assertNotMetadata } from './netSafety.js';
 import { extension } from './extension.js';
+import { permitted } from './modelPermission.js';
 import { ERROR_BODY_BYTES, boundedResponse, errorSummary, readCappedText, secretsOf, withoutKeyLinks, withoutSecret } from './httpBody.js';
 
 const HOST_WIRES = {
@@ -352,7 +353,8 @@ const anthropicFetch = createAnthropicFetch({ fetchImpl: guardedFetch });
 export function wireFetch(settings, options = {}) {
     const inner = wireFetchOf(settings, options);
     const wrap = extension().modelFetch;
-    return typeof wrap === 'function' ? wrap(inner, settings) : inner;
+    // The learner's yes is asked for before anything else sees the request (modelPermission.js).
+    return permitted(typeof wrap === 'function' ? wrap(inner, settings) : inner, settings);
 }
 
 function wireFetchOf(settings, { fetchImpl = fetch } = {}) {

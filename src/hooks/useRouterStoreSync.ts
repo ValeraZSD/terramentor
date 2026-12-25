@@ -13,6 +13,7 @@ function decodeRoute(pathname: string): RouteState {
     if (matchPath('/schedule', pathname) || matchPath('/calendar', pathname)) return { view: 'projects' };
     if (matchPath('/atlas', pathname)) return { view: 'atlas' };
     if (matchPath('/teacher', pathname)) return { view: 'teacher' };
+    if (matchPath('/review', pathname)) return { view: 'review' };
 
     const m =
         matchPath('/project/:projectId/:view/:nodeId', pathname) ||

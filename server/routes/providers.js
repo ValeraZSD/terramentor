@@ -17,6 +17,7 @@ import { holdOpen, releaseHold } from '../signInHold.js';
 import { activeKeyOrigin, aiConnected, reconcile } from '../aiConnections.js';
 import { firstChoice, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
+import { modelRefusal } from '../modelPermission.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
 import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
@@ -86,7 +87,11 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
-        modelFixed: modelFixed(), ...health,
+        modelFixed: modelFixed(),
+        // The learner has not said yes to this model yet (modelPermission.js): the
+        // controls stay, and the first press asks.
+        ...(modelRefusal(settings) ? { modelPermission: 'needed' } : {}),
+        ...health,
     });
 }));
 

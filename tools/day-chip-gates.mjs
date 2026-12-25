@@ -41,6 +41,7 @@ const STUBS = {
         } });
         export const EVIDENCE_CHANGED = 'evidence-changed';
         export const newAttemptId = () => 'attempt';
+        export const withModel = (start) => { start(); };
         export const setAuthRequiredHandler = () => {};
         export const goToSiteSignIn = () => {};
         export default api;`,

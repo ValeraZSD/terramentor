@@ -401,6 +401,19 @@ console.log('\n4. search');
     check('the desktop-only row is offered only on the desktop app',
         !searchSettings('window', { lang: 'en' }).some(r => r.id === 'window-mode')
         && searchSettings('window', { lang: 'en', desktop: true }).some(r => r.id === 'window-mode'));
+    const inPhone = (q, phone) => searchSettings(q, { lang: 'en', phone }).some(r => r.id === (q === 'updates' ? 'updates' : 'daily-reminder'));
+    check('the reminder is found in the phone app only, by the words people use',
+        ['reminder', 'notifications', 'remind me'].every(q => inPhone(q, true) && !inPhone(q, false)));
+    check('the update check is not found in the phone app, which leaves its row out', inPhone('updates', false) && !inPhone('updates', true)
+        && /!phoneApp\(\) && <SettingRow\s+id=\{settingTargetId\('updates'\)\}/.test(read('src/components/settings/AboutSection.tsx')));
+    check('nor are the Labs rows, whose panel it leaves out', searchSettings('share screen', { lang: 'en' }).some(r => r.id === 'labs-screen-teacher')
+        && !searchSettings('share screen', { lang: 'en', phone: true }).some(r => r.id.startsWith('labs-'))
+        && SETTINGS_INDEX.filter(e => e.id.startsWith('labs-')).every(e => e.notIn === 'phone')
+        && /!phoneApp\(\) && <LabsPanel/.test(read('src/components/settings/AISettings.tsx')));
+    check('the page says when it runs in the phone app', /if \(phoneApp\(\)\) params\.set\('app', 'phone'\)/.test(read('src/api.ts'))
+        && /phone: client === 'phone'/.test(read('server/routes/search.js')));
+    check('the assistant, which cannot tell, is not offered the phone app\'s rows',
+        !findSetting('daily reminder').context.includes('daily-reminder') && !readSettings('library').context.includes('daily-reminder'));
     check('sync is found on the desktop app only, by the words people use',
         ['sync', 'cloud', 'another computer'].every(q => searchSettings(q, { lang: 'en', desktop: true }).slice(0, 2).some(r => r.id === 'sync-account')
             && !searchSettings(q, { lang: 'en' }).some(r => r.id === 'sync-account')));

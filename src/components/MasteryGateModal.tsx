@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, newAttemptId } from '../api';
-import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info } from 'lucide-react';
+import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info, PenLine } from 'lucide-react';
 import { QuizQuestion, DrawnQuestion } from '../types';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
@@ -37,7 +37,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** One graded answer of the check; `run` = the test rows behind a run-graded code answer. */
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean; refusal?: string; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -142,6 +142,8 @@ export default function MasteryGateModal({
     // the check until the verifier confirms some of them. Not a failure to
     // show raw output for; the learner comes back later.
     const [uncheckedOnly, setUncheckedOnly] = useState(false);
+    // Only the learner's yes to the model is missing (src/modelPermission.ts).
+    const [toWrite, setToWrite] = useState(false);
     // `someChecked`: a few are confirmed, too few to make a check of.
     const uncheckedMessage = (someChecked = false) => someChecked
         ? t("Too few of this topic's questions have been checked yet to count as a mastery check. The rest will be checked again in the background. Try again later.")
@@ -209,6 +211,7 @@ export default function MasteryGateModal({
         setRetake(false);
         setNotTopic(false);
         setUncheckedOnly(false);
+        setToWrite(false);
 
         let cancelled = false;
         const abort = new AbortController();
@@ -378,6 +381,18 @@ export default function MasteryGateModal({
                         }
                     }
 
+                    // "Not now" to the model question: nothing failed, the
+                    // questions are offered instead (as `LessonToWrite`).
+                    if (genErr?.modelPermission) {
+                        if (!cancelled) {
+                            setToWrite(true);
+                            setError(t("AI writes the questions for you"));
+                            setLoading(false);
+                            setGenerating(false);
+                        }
+                        return;
+                    }
+
                     if (genErr) {
                         if (!cancelled) {
                             setLoadingModel(false);
@@ -535,7 +550,7 @@ export default function MasteryGateModal({
                 if (!userAnswer.trim()) { results[i] = { correct: false, explanation: q.explanation, ...wasHelped }; continue; }
                 const graded = await gradeAnswer(q, userAnswer, { nodeId: q.ghostNodeId ?? nodeId });
                 if (graded.correct && !helped.has(i)) correct++;
-                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
+                results[i] = { correct: graded.correct, ...(graded.partial ? { partial: true } : {}), ...(notMarked(graded) ? { unmarked: true, ...(graded.refusal ? { refusal: graded.refusal } : {}) } : {}), ...wasHelped, explanation: graded.explanation, run: graded.run };
             }
             setAnswerResults(results);
 
@@ -552,7 +567,10 @@ export default function MasteryGateModal({
             // judges none): nothing is sent, so nothing is recorded, and the
             // answers stay for Submit to grade again.
             if (unmarked.size > 0 && total < minQ) {
-                const tooFew = t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", { marked: total, total: questions.length - out.size, min: minQ });
+                const counts = { marked: total, total: questions.length - out.size, min: minQ };
+                const tooFew = Object.values(results).some(r => r.refusal)
+                    ? t("Only {{marked}} of {{total}} answers could be marked without AI, and a mastery check needs at least {{min}}. Nothing was recorded.", counts)
+                    : t("The AI model could not be reached, so only {{marked}} of {{total}} answers could be marked, and a mastery check needs at least {{min}}. Nothing was recorded.", counts);
                 setSubmitError(`${tooFew} ${t("Your answers are still here: submit them again to try once more.")}`);
                 return;
             }
@@ -858,7 +876,8 @@ export default function MasteryGateModal({
 
                     {error && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12 text-center px-4">
-                            {uncheckedOnly
+                            {toWrite ? <PenLine className="w-10 h-10 text-accent-fg mb-3" aria-hidden="true" />
+                                : uncheckedOnly
                                 ? <Info className="w-10 h-10 text-slate-500 dark:text-slate-400 mb-3" aria-hidden="true" />
                                 : <AlertTriangle className="w-10 h-10 text-amber-500 mb-3" />}
                             <p className="text-slate-600 dark:text-slate-300">{error}</p>
@@ -998,7 +1017,9 @@ export default function MasteryGateModal({
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
                                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-3">
-                                        {t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
+                                        {Object.values(answerResults).some(r => r.refusal)
+                                            ? t("Answers that need AI to be marked are left out of the score.")
+                                            : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
                                 {!result.tooFew && helpedCount > 0 && (
@@ -1034,6 +1055,7 @@ export default function MasteryGateModal({
                                                     correct={answerResults[i]?.correct ?? false}
                                                     partial={answerResults[i]?.partial}
                                                     unmarked={answerResults[i]?.unmarked}
+                                                    refusal={answerResults[i]?.refusal}
                                                     explanation={answerResults[i]?.explanation}
                                                     run={answerResults[i]?.run}
                                                     nodeId={nodeId}
@@ -1134,7 +1156,7 @@ export default function MasteryGateModal({
                         )}
                         {!uncheckedOnly && !notTopic && (
                             <Button variant="primary" wrap className="shrink-0 max-w-[60%] only:max-w-full self-stretch" onClick={() => setDrawSeq(s => s + 1)}>
-                                {t("Try again")}
+                                {toWrite ? t("Write the questions") : t("Try again")}
                             </Button>
                         )}
                     </DialogFooter>

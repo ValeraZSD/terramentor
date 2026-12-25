@@ -37,9 +37,9 @@
 
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync, readdirSync, cpSync } from 'node:fs';
 import { join, resolve, dirname, extname } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { get } from 'node:http';
 import vm from 'node:vm';
 
@@ -262,6 +262,71 @@ check('server/sandboxFrame.js names the shell, its policy and its document',
     check('…and no directive reaches a host',
         Object.entries(expected).every(([d, s]) => d === 'frame-ancestors' || s.every((x) => ["'none'", "'unsafe-inline'", 'data:', 'blob:', 'allow-scripts'].includes(x))),
         JSON.stringify(expected));
+}
+
+// --- 1b. the headers as a list ------------------------------------------------
+// A copy of the built client served without this server (the phone app) sends
+// the headers server/pageHeaders.js and the two frame modules name. They must
+// be what the server really sends, so the answers are read over HTTP: `/` and a
+// built file exist only where dist/ does, so a copy of the server with a
+// one-file dist runs in a process of its own.
+{
+    const temp = join(root, 'temp');
+    mkdirSync(temp, { recursive: true });
+    const tree = mkdtempSync(join(temp, 'page-headers-'));
+    const code = (from) => !/[\\/](vault|logs|browser-profile|node_modules)$|\.db(-\w+)?$|\.env$/.test(from);
+    for (const part of ['server', 'src', 'package.json']) cpSync(join(root, part), join(tree, part), { recursive: true, filter: code });
+    mkdirSync(join(tree, 'dist', 'assets'), { recursive: true });
+    writeFileSync(join(tree, 'dist', 'index.html'), '<!doctype html><title>page</title>');
+    writeFileSync(join(tree, 'dist', 'assets', 'app-0a1b2c3d.js'), 'export {};');
+    const start = join(tree, 'start.mjs');
+    writeFileSync(start, `
+        process.env.DATA_DIR = ${JSON.stringify(join(tree, 'data'))};
+        process.env.DB_PATH = ${JSON.stringify(join(tree, 'data', 'gate.db'))};
+        process.env.VAULT_ROOT = ${JSON.stringify(join(tree, 'data', 'vault'))};
+        const { createApp } = await import('./server/app.js');
+        const srv = createApp().listen(0, '127.0.0.1', () => process.stdout.write('PORT=' + srv.address().port + '\\n'));
+    `);
+    mkdirSync(join(tree, 'data'), { recursive: true });
+    const child = spawn(process.execPath, [start], { cwd: tree, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let said = '';
+    const port = await new Promise((ok) => {
+        const timer = setTimeout(() => ok(0), 60000);
+        const done = (n) => { clearTimeout(timer); ok(n); };
+        child.stdout.on('data', (d) => { said += d; const m = said.match(/PORT=(\d+)/); if (m) done(Number(m[1])); });
+        child.stderr.on('data', (d) => { said += d; });
+        child.once('exit', () => done(0));
+    });
+    // What describes one answer, not the policy: its type, length, caching,
+    // the connection, the server's name, and what another origin's page may read.
+    const OWN = new Set(['content-type', 'content-length', 'cache-control', 'etag', 'last-modified', 'accept-ranges', 'vary',
+        'date', 'connection', 'keep-alive', 'x-powered-by', 'access-control-allow-credentials', 'access-control-expose-headers']);
+    const sent = async (path) => {
+        if (!port) return `the server did not start: ${said.slice(-400)}`;
+        const r = await new Promise((ok, no) => get({ host: '127.0.0.1', port, path, agent: false }, (a) => { a.resume(); ok(a); }).on('error', no));
+        return r.statusCode === 200 ? Object.fromEntries(Object.entries(r.headers).filter(([k]) => !OWN.has(k))) : `status ${r.statusCode}`;
+    };
+    const lower = (h) => Object.fromEntries(Object.entries(h || {}).map(([k, v]) => [k.toLowerCase(), v]));
+    const text = (h) => (typeof h === 'string' ? h : JSON.stringify(Object.entries(h).sort()));
+    let list = {};
+    try { list = await import(pathToFileURL(join(root, 'server/pageHeaders.js')).href); } catch { /* the checks below say it */ }
+    const { RUNNER_FRAME_CSP } = await import(pathToFileURL(join(root, 'server/runnerFrame.js')).href);
+    const framed = (csp) => { const h = { ...list.PAGE_HEADERS, 'Content-Security-Policy': csp }; delete h['Content-Security-Policy-Report-Only']; return h; };
+    const page = await sent('/');
+    check('the page is sent the enforced policy, the report-only one, nosniff and no-referrer',
+        /script-src 'self'/.test(page['content-security-policy']) && /style-src/.test(page['content-security-policy-report-only'])
+        && page['x-content-type-options'] === 'nosniff' && page['referrer-policy'] === 'no-referrer', text(page));
+    for (const [path, listed] of [
+        ['/', list.PAGE_HEADERS],
+        ['/assets/app-0a1b2c3d.js', list.FILE_HEADERS],
+        ['/sandbox.html', framed(frameModule?.SANDBOX_FRAME_CSP)],
+        ['/runner.html', framed(RUNNER_FRAME_CSP)],
+    ]) {
+        const real = text(await sent(path));
+        check(`${path} is sent with exactly the listed headers`, !!list.PAGE_HEADERS && real === text(lower(listed)), `\n    sent   ${real}\n    listed ${text(lower(listed))}`);
+    }
+    if (child.exitCode === null) await new Promise((r) => { child.once('exit', r); child.kill(); });
+    try { rmSync(tree, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* temp/ is scratch */ }
 }
 
 // --- 3b. the shell's message protocol ---------------------------------------

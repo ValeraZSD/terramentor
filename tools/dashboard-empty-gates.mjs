@@ -55,9 +55,13 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import StudyDashboard from './src/components/StudyDashboard';
+            import FeedHeader from './src/components/feed/FeedHeader';
+            import { api } from './src/api';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
+            const Top = () => { const header = useStore(s => s.feedHeader); return header && createElement(FeedHeader, { header, loading: false }); };
+            const mountTop = (el) => { const root = createRoot(el); act(() => root.render(createElement(Top))); return root; };
             const mount = (el) => { const root = createRoot(el); act(() => root.render(createElement(StudyDashboard))); return root; };
-            window.__gate = { useStore, mount, act };`,
+            window.__gate = { useStore, mount, mountTop, api, act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -263,7 +267,7 @@ for (const [label, date, answered, expected] of [
 for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a background pull', (st) => st.pullFeedUpdates({ force: true })], ['a reload', (st) => st.loadFeed()]]) {
     const s = await show({});
     const { useStore } = s.window.__gate;
-    const plan = (name, n) => ({ date: today, stats: { itemsDoneToday: n }, catchUp: { active: false }, deadline: name && { name } });
+    const plan = (name, n) => ({ date: today, stats: { itemsDoneToday: n }, topics: name ? [{ nodeId: 1, title: 'Limits', projectId: 1, project: name }] : [], catchUp: { active: false }, deadline: name && { name } });
     let landPage = null;
     s.window.fetch = (url) => {
         const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -277,7 +281,86 @@ for (const [label, go] of [['the next page', (st) => st.extendFeed()], ['a backg
     await s.act(async () => { await useStore.getState().removeSchedule(1); await settle(); });
     await s.act(async () => { landPage?.(); await asked; await settle(); });
     const h = useStore.getState().feedHeader;
-    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && !h.catchUp.active && h.stats.itemsDoneToday === 7, JSON.stringify(h));
+    check(`${label} asked for before a date was removed does not bring it back, and its counts are taken`, !!landPage && h.deadline === null && h.topics.length === 0 && !h.catchUp.active && h.stats.itemsDoneToday === 7, JSON.stringify(h));
+    s.close();
+}
+
+// ---------------------------------------------------------------------------
+// A phone's reminder says "3 topics for today" and opens this page, which showed
+// one lesson and no three. The number and the list are one answer of the server.
+section('the topics planned for today, at the top of Today');
+{
+    const s = await show({});
+    const { useStore, mountTop, api } = s.window.__gate;
+    const topic = (nodeId, title, projectId, project) => ({ nodeId, title, projectId, project });
+    const planned = [topic(11, 'Limits', 1, 'Calculus'), topic(12, 'Series', 1, 'Calculus'), topic(21, 'Waves', 2, 'Physics')];
+    const header = (topics) => ({ date: today, stats: { itemsDoneToday: 0, cardsReviewedToday: 0, accuracyToday: null }, topics, catchUp: { active: false }, deadline: null });
+    let left = planned, asked = 0, reviews = 0;
+    s.window.fetch = (url, init) => {
+        if (String(url).includes('/feed/header')) { asked++; return Promise.resolve(new Response(JSON.stringify({ ...header(left), reviews }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }
+        const done = /\/nodes\/(\d+)$/.exec(String(url));
+        if (done && JSON.parse(init?.body ?? '{}').status) left = left.filter(t => t.nodeId !== Number(done[1]));
+        return Promise.resolve(new Response('{"success":true}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    };
+    const set = (h) => s.act(async () => { useStore.setState({ feedHeader: h }); await settle(); });
+    const top = s.doc.body.appendChild(s.doc.createElement('div'));
+    await set(header(planned));
+    const root = mountTop(top);
+    const chip = () => [...top.querySelectorAll('button')].find(b => /for today$/.test(b.textContent.trim()));
+    const dialog = () => s.doc.querySelector('[role="dialog"]');
+    check('the page says how many', chip()?.textContent.trim() === '3 topics for today', String(chip()?.textContent));
+    await s.act(async () => { chip()?.click(); await settle(); });
+    const rows = () => [...(dialog()?.querySelectorAll('[data-row="today-topic"]') ?? [])];
+    check('…and opens to exactly those, by name and in order', rows().map(r => r.textContent.trim()).join() === 'Limits,Series,Waves', rows().map(r => r.textContent).join());
+    check('…under their courses, each named once', [...(dialog()?.querySelectorAll('section') ?? [])].map(x => `${x.querySelector('h2, h3')?.textContent}:${x.querySelectorAll('li').length}`).join() === 'Calculus:2,Physics:1', String(dialog()?.textContent));
+    await s.act(async () => { rows()[2]?.click(); await settle(); });
+    check('a row opens its topic to study, and the list closes', s.went.at(-1) === '/project/2/study/21' && !dialog(), JSON.stringify(s.went));
+
+    asked = 0;
+    await s.act(async () => { await api.updateNode(12, { status: 'completed' }); await settle(); });
+    check('a topic finished on any screen is one less, without a reload', asked === 1 && chip()?.textContent.trim() === '2 topics for today', `${asked} asked, ${chip()?.textContent}`);
+    await s.act(async () => { await api.updateFlashcard(5, { rating: 3 }); await api.updateNode(11, { title: 'Limits, again' }); await settle(); });
+    check('a card reviewed and a topic renamed ask for nothing', asked === 1, String(asked));
+    await set(header([planned[0]]));
+    check('one topic is said as one', chip()?.textContent.trim() === '1 topic for today', String(chip()?.textContent));
+    await set(header([]));
+    check('nothing planned for today: no such number', !chip() && top.textContent.length > 0, top.textContent);
+    await set(header(undefined));
+    check('…nor from a server that does not say it yet', !chip() && top.textContent.length > 0, top.textContent);
+
+    // A reminder that says "3 topics for today" was tapped: the app asks for the list, not for a press on the chip.
+    const tapped = () => s.act(async () => { useStore.getState().showTodayTopics(); await settle(); });
+    const shut = () => s.act(async () => { dialog()?.querySelector('button')?.click(); await settle(); });
+    left = planned;
+    await set(header([planned[0]]));
+    await tapped();
+    check('a tapped reminder opens the list, as the plan is now', rows().length === 3, rows().map(r => r.textContent).join());
+    await shut();
+    check('…and it closes like any other', !dialog());
+    await set(header([]));
+    await tapped();
+    check('…also when the page on the screen knew of none', rows().length === 3, rows().map(r => r.textContent).join());
+    await shut();
+    left = [];
+    await tapped();
+    left = planned;
+    await set(header(planned));
+    check('nothing left by then: no list, and none that opens by itself later', !dialog(), String(dialog()?.textContent));
+    await set(null);
+    await tapped();
+    await set(header(planned));
+    check('tapped before the page has loaded: the list opens with it', rows().length === 3, rows().map(r => r.textContent).join());
+    const cards = () => dialog()?.querySelector('[data-row="today-reviews"]');
+    check('no card to review: the list says nothing of cards', !cards() && !/card/.test(dialog()?.textContent ?? ''), String(dialog()?.textContent));
+    await shut();
+
+    // The reminder says "3 topics for today" and "8 cards to review": the list has both.
+    reviews = 8;
+    await s.act(async () => { chip()?.click(); await settle(); });
+    check('cards to review stand under the topics, counted as they are now', cards()?.textContent.trim() === '8 cards to review' && rows().at(-1)?.compareDocumentPosition(cards()) === 4, String(dialog()?.textContent));
+    await s.act(async () => { cards()?.click(); await settle(); });
+    check('…and open the review, and the list closes', s.went.at(-1) === '/review' && !dialog(), JSON.stringify(s.went));
+    s.act(() => root.unmount());
     s.close();
 }
 
