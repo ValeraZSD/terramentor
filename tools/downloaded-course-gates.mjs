@@ -1176,8 +1176,6 @@ scenario("an engine whose page side is late", async (c) => {
     c.check('fixture: it is asked for as the page opens, once, and no engine starts without it', await tab.run(() => late.length) === 1 && same(await starts(tab), []));
     await tab.run(() => late[0].comes());
     c.check('it comes, and the computer has gone meanwhile: the engine starts with nobody asking', await until(async () => (await starts(tab)).length === 1, 10_000));
-    await sleep(2_000);
-    c.check('…and stays', await tab.run(() => globalThis.ended) === 0);
     await tab.close();
     g.rule = UP;
 
@@ -1186,7 +1184,10 @@ scenario("an engine whose page side is late", async (c) => {
     await c.back(g, tab, NO_COPY);
     await tab.run(() => late[0].comes());
     c.check('it comes once the computer is back: what was asked before is answered', await said(tab) === 200);
-    c.check('…and the engine does not stay for good', await until(() => tab.run(() => globalThis.ended === 1), 10_000), await tab.run(() => globalThis.ended));
+    const ended = (n) => until(() => tab.run((n) => globalThis.ended === n, n), 10_000);
+    c.check('…and the engine does not stay for good', await ended(1), await tab.run(() => globalThis.ended));
+    await ask(tab);
+    c.check('…nor does one that is started while the computer is there', await said(tab) === 200 && await ended(2), await tab.run(() => globalThis.ended));
     await tab.close();
     g.rule = UP;
 

@@ -27,7 +27,7 @@ const START_MS = 60_000;
 const REPLY_MS = 30_000;
 /** Its files are on this device. One the browser has cleared may still come from the computer, unless that is silent. */
 const FILE_MS = 10_000;
-/** How long it stays after the computer is back, which may be for a moment. */
+/** How long it stays unasked while the computer is there, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
 /** How long the copies are left to change before a database is filled from them. */
 const AT_REST_MS = 20_000;
@@ -168,7 +168,15 @@ function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
     return mine;
 }
 
+let leaves: ReturnType<typeof setTimeout> | undefined;
+function leaveSoon(): void {
+    clearTimeout(leaves);
+    if (!serverDown()) leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+}
+
 const ofEngine = (ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> => inTurn(async () => {
+    // Also asked while the computer is there, about an answer that did not take.
+    leaveSoon();
     const e = await upToDate();
     return (e && await ask(e)) ?? null;
 });
@@ -206,12 +214,10 @@ function fillSoon(): void {
 if (typeof window !== 'undefined') {
     onCoursesChange(fillSoon);
     fillSoon();
-    let leaves: ReturnType<typeof setTimeout> | undefined;
     const hereOrGone = () => {
-        clearTimeout(leaves);
+        leaveSoon();
         // Started now, it is there when the first screen asks.
-        if (serverDown()) { if (coursesOpen()) void inTurn(upToDate); return; }
-        leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+        if (serverDown() && coursesOpen()) void inTurn(upToDate);
     };
     onServerReachChange(() => {
         // What was missing may have come since: it is tried again when the computer goes, too.
