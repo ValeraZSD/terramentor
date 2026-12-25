@@ -226,7 +226,13 @@ export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, 
 
     // The orb: filled while the talk is live, a flat neutral disc while it is not.
     circle(r); c.fillStyle = rgb(colour.idle, 1); c.fill();
-    if (live < 1) { circle(r - 0.5); c.lineWidth = 1; c.strokeStyle = rgb(colour.rim, 0.45 * (1 - live)); c.stroke(); }
+    const grey = 1 - live - mix.off;
+    if (grey > 0) { circle(r - 0.5); c.lineWidth = 1; c.strokeStyle = rgb(colour.rim, 0.45 * grey); c.stroke(); }
+    // The microphone is off and the talk still runs, and costs: its colour stays, as a ring. Only a paused one is grey.
+    if (mix.off > 0) {
+        circle(r); c.fillStyle = rgb(colour.accent, 0.25 * mix.off); c.fill();
+        circle(r - 1); c.lineWidth = 2; c.strokeStyle = rgb(colour.accent, mix.off); c.stroke();
+    }
     circle(r); c.fillStyle = rgb(colour.accent, live); c.fill();
     // Water in it, higher with the voice.
     const voice = Math.max(mix.speak * (0.3 + 0.7 * tutor), learner);

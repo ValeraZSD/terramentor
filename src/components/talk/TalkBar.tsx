@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Mic, MicOff, Send, Square } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
@@ -85,7 +85,16 @@ export default function TalkBar() {
     const { mode, head, line } = useTalkWords();
     const lines = useTalkLines();
     const [resuming, setResuming] = useState(false);
-    const goOn = async () => { setResuming(true); await resumeTalk(); setResuming(false); };
+    // Pause, Resume and going on past the limit are one button, so a keyboard keeps its place. While it
+    // waits it is switched off, which lets go of the focus: it is given back after.
+    const way = useRef<HTMLButtonElement>(null);
+    const focused = useRef(false);
+    const goOn = async () => { focused.current = document.activeElement === way.current; setResuming(true); await resumeTalk(); setResuming(false); };
+    useEffect(() => {
+        if (resuming) return;
+        if (focused.current && document.activeElement === document.body) way.current?.focus();
+        focused.current = false;
+    }, [resuming]);
     const ACTION = { size: 'lg', className: 'flex-1 min-w-fit' } as const;
 
     return (
@@ -111,15 +120,12 @@ export default function TalkBar() {
             {(phase === 'live' || (phase === 'paused' && typed)) && <TypeRow />}
             {why === 'limit' && phase === 'paused' && spent - limitUsd >= 0.005 && <p className="text-help text-secondary">{t("The last answer went a little over your limit.")}</p>}
             <div className="flex flex-wrap gap-2">
-                {phase === 'live' && (
-                    <Button {...ACTION} variant="neutral" onClick={() => void pauseTalk()}>{t("Pause")}</Button>
-                )}
-                {phase === 'paused' && (why === 'limit' ? (
+                {phase !== 'starting' && (
                     // More money is never the button that looks like the way on.
-                    <Button {...ACTION} variant="neutral" busy={resuming} onClick={() => void goOn()}>{t("Go on for {{amount}} more", { amount: usd(moreUsd) })}</Button>
-                ) : (
-                    <Button {...ACTION} variant="primary" busy={resuming} onClick={() => void goOn()}>{t("Resume")}</Button>
-                ))}
+                    <Button ref={way} {...ACTION} variant={phase === 'paused' && why !== 'limit' ? 'primary' : 'neutral'} busy={resuming} onClick={() => void (phase === 'live' ? pauseTalk() : goOn())}>
+                        {phase === 'live' ? t("Pause") : why === 'limit' ? t("Go on for {{amount}} more", { amount: usd(moreUsd) }) : t("Resume")}
+                    </Button>
+                )}
                 <Button {...ACTION} variant="neutral" onClick={() => void endTalk()}>{phase === 'starting' ? t("Cancel") : t("End the talk")}</Button>
             </div>
         </div>
