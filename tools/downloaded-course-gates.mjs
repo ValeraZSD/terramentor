@@ -111,6 +111,8 @@ function phone() {
     // step of a scenario that falls into, so it is left out, but where a scenario is about it (`?look`).
     const later = window.setTimeout;
     window.setTimeout = (f, ms, ...a) => {
+        // Nor does it fill the engine's database ahead of the next start, but where a scenario is about that (`?ahead`), and then at once.
+        if (ms === 20_000 && String(f).includes('fillAhead')) return q.has('ahead') ? later(f, 500) : 0;
         if (ms !== 5_000 || q.has('look') || !String(f).includes('refreshCourses')) return later(f, ms, ...a);
         globalThis.leftOut = 'its first look';
     };
@@ -119,10 +121,34 @@ function phone() {
         if (q.has('project')) globalThis.first = t.useStore.getState().openProject(Number(q.get('project')));
         if (q.has('due')) globalThis.first = t.api.getDueFlashcards(Number(q.get('due')));
     });
-    if (q.get('room') === 'none') {
-        const put = IDBObjectStore.prototype.put;
-        IDBObjectStore.prototype.put = function (...a) { if (this.name === 'copies') throw new DOMException('no room', 'QuotaExceededError'); return put.apply(this, a); };
+    // `none`: for a course. `tight`: for one, for an answer or for a file, once the filled database has gone, in a write of its own. `little`: for no filled database. `lost`: that one is there, and cannot be read.
+    const room = q.get('room'), { put, get, delete: drop } = IDBObjectStore.prototype, keepFile = Cache.prototype.put;
+    let made = false;
+    if (room) {
+        // As a browser says it: what it was asked for is given up as it ends.
+        const giveUp = (tx, why) => { Object.defineProperty(tx, 'error', { value: why }); queueMicrotask(() => tx.abort()); };
+        const isTight = () => room === 'tight' && globalThis.isTight && !made;
+        IDBObjectStore.prototype.delete = function (key) { made ||= key === 'filled' && this.transaction.objectStoreNames.length === 1; return drop.call(this, key); };
+        IDBObjectStore.prototype.put = function (...a) {
+            const full = new DOMException('no room', 'QuotaExceededError');
+            if ((this.name === 'copies' && room === 'none') || (['copies', 'journal'].includes(this.name) && isTight())) throw full;
+            if (room === 'little' && a[0].name === 'filled') { globalThis.tries = (globalThis.tries ?? 0) + 1; giveUp(this.transaction, full); }
+            return put.apply(this, a);
+        };
+        IDBObjectStore.prototype.get = function (key) {
+            if (room === 'lost' && key === 'filled' && !made) giveUp(this.transaction, new DOMException('Failed to read large IndexedDB value', 'DataError'));
+            return get.call(this, key);
+        };
+        Cache.prototype.put = async function (...a) {
+            // It has read the reply by then.
+            if (isTight()) { await a[1].arrayBuffer(); throw new DOMException('no room', 'QuotaExceededError'); }
+            return keepFile.apply(this, a);
+        };
     }
+    /** What each engine of this page was started with. */
+    globalThis.starts = [];
+    const say = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (said, ...rest) { if (said.wasm) starts.push(said.filled ? 'filled' : `${said.copies.length} copies`); return say.call(this, said, ...rest); };
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><meta name="study-engine" content="${Object.keys(FILES).join(' ')}"><script>(${phone})()</script><script>document.write('<script src="/' + (new URLSearchParams(location.search).has('store') ? 'store' : 'page') + '.js"><\\/script>')</script>`;
 
@@ -1168,6 +1194,253 @@ scenario('an engine that does not start, and one that did not', async (c) => {
     await spoil(1);
     const next = await tab.run(inPage.read, 'getNodes', mine.id);
     c.check('a request that fails says nothing of the next start: one that fails once is made once more', fails.unreached === true && next.got?.length === 1 && await left() === -1, [fails, next, await left()]);
+});
+
+/** What is kept of a filled database: its size, which engine and copies it is of, and whether it holds these words. */
+const filledWith = (tab, words = '') => tab.run(async (words) => {
+    const row = (key) => new Promise((ok, bad) => { const r = indexedDB.open('terramentor-courses'); r.onerror = bad; r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get(key); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; });
+    const [there, from] = [await row('filled'), await row('filledFrom')];
+    return { size: there?.bytes.length ?? 0, by: from?.of.split('\n')[0] ?? null, of: from?.of ?? null, says: !!there && !!words && new TextDecoder('latin1').decode(there.bytes).includes(words) };
+}, words);
+const starts = (tab) => tab.run(() => globalThis.starts.splice(0));
+
+scenario('the engine opens the database it has filled before', async (c) => {
+    const g = await c.device();
+    let tab = await c.open(g);
+    const mine = course(), other = course();
+    for (const { id } of [mine, other]) await tab.run(inPage.keep, id);
+    const open = async (how) => { g.rule = GONE; tab = await c.open(g, how); await c.off(g, tab); return tab; };
+    const nodes = async (d) => (await tab.run(inPage.read, 'getNodes', d.id)).got?.map((n) => n.title);
+    const outline = [[`Topic ${mine.name.slice(7)}`], [`Topic ${other.name.slice(7)}`]];
+    const both = async () => [await nodes(mine), await nodes(other)];
+    await open();
+    c.check('the first start fills it, from every copy', same(await both(), outline) && same(await starts(tab), ['2 copies']), await both());
+    c.check('…and it is kept, with what is in both', await until(async () => (await filledWith(tab)).size > 100_000) && (await filledWith(tab, outline[0][0])).says && (await filledWith(tab, outline[1][0])).says, await filledWith(tab, outline[0][0]));
+    // Given to an engine that filled its own: it may not be in what is kept, for the next one is given it again.
+    c.expect((await tab.run(inPage.rate, mine.node, mine.cards[0], 'good')).name);
+    const due = await tab.run(inPage.due, mine.id);
+    await open();
+    c.check('the next start opens it, and reads no copy', same(await both(), outline) && same(await starts(tab), ['filled']), await both());
+    c.check('…an answer given meanwhile counts, and once', same(await tab.run(inPage.due, mine.id), due) && due.length === 2, [due, await tab.run(inPage.due, mine.id)]);
+    c.expect((await tab.run(inPage.rate, mine.node, mine.cards[1], 'good')).name);
+    c.check('…and one is taken as ever', same(await tab.run(inPage.due, mine.id), [mine.cards[2]]), await tab.run(inPage.due, mine.id));
+
+    await starts(tab);
+    await tab.run(() => { const post = Worker.prototype.postMessage; let odd = 2; Worker.prototype.postMessage = function (said, ...rest) { if (said.url && !said.headers?.['X-Answer'] && odd-- > 0) throw new Error('planted: this request fails'); return post.call(this, said, ...rest); }; });
+    const fails = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('a request that fails says nothing of the database: the next engine opens it too', fails.unreached === true && same(await nodes(mine), outline[0]) && same(await starts(tab), ['filled', 'filled']), fails);
+
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    const was = (await filledWith(tab)).of;
+    await c.back(g, tab);
+    // It is gone with the first copy that changes, whatever comes after.
+    c.check('a copy changes: what was filled from the one before goes with it', await until(async () => { const now = await filledWith(tab); return now.of !== was && now.size === 0; }), await filledWith(tab));
+    await until(async () => (await tab.run(inPage.waiting)) === 0);
+    await tab.run(inPage.refresh);
+    await open();
+    c.check('…and the next start has the new one', same(await both(), [['Renamed'], outline[1]]) && (await starts(tab))[0] === '2 copies', await both());
+    await until(async () => (await filledWith(tab)).size > 0);
+
+    await tab.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), other.id);
+    c.check('a course taken off the phone is in nothing that is kept, at once', (await filledWith(tab)).size === 0, await filledWith(tab, outline[1][0]));
+    await open();
+    c.check('…nor in what is filled after it', same(await nodes(mine), ['Renamed']) && await until(async () => (await filledWith(tab)).size > 0) && !(await filledWith(tab, outline[1][0])).says && (await filledWith(tab, 'Renamed')).says && same(await starts(tab), ['1 copies']), await filledWith(tab, outline[1][0]));
+
+    // An update of the app brought another engine, whose tables may be others.
+    const { by, of } = await filledWith(tab);
+    c.check('fixture: it says which engine has filled it', by === Object.keys(FILES).join(), by);
+    await tab.run(inPage.setDisk, 'state', { name: 'filledFrom', of: of.replace(by, 'an older engine') }, true);
+    await open();
+    c.check('one that another engine has filled is not opened, but filled anew', same(await nodes(mine), ['Renamed']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab)).by === by), await filledWith(tab));
+
+    // A window with an older build of the app, which knows nothing of it, brings a newer copy.
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed again', mine.node);
+    const answer = await fetch(`http://127.0.0.1:${appPort}/api/projects/${mine.id}/offline`), held = (await tab.run(inPage.onDisk, 'courses'))[0];
+    await tab.run(inPage.setDisk, 'copies', { uuid: held.uuid, text: await answer.text() }, true);
+    await tab.run(inPage.setDisk, 'courses', { ...held, tag: answer.headers.get('etag') }, true);
+    await open();
+    c.check('one that is of a copy from before is not opened either', same(await nodes(mine), ['Renamed again']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await filledWith(tab));
+
+    for (const [what, bytes] of [['that is no database', 40_000], ['that is empty', 0]]) {
+        await tab.run(async (n, setDisk) => { const about = (await new Promise((ok) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const q = r.result.transaction('state').objectStore('state').get('filled'); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; })).about; await (0, eval)(`(${setDisk})`)('state', { name: 'filled', about, bytes: new Uint8Array(n).fill(7) }, true); }, bytes, String(inPage.setDisk));
+        await open();
+        c.check(`one ${what}: the course opens all the same`, same(await nodes(mine), ['Renamed again']), await tab.run(inPage.read, 'getNodes', mine.id));
+        c.check('…from its copy, and a good one takes its place', same(await starts(tab), ['filled', '1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await filledWith(tab));
+    }
+    await open('room=lost');
+    c.check('one that the browser can no longer read: the course opens from its copy, and another takes its place', same(await nodes(mine), ['Renamed again']) && same(await starts(tab), ['1 copies']) && await until(async () => (await filledWith(tab, 'Renamed again')).says), await tab.run(inPage.read, 'getNodes', mine.id));
+
+    await tab.run(() => t.forgetCourses());
+    c.check('signed out: it leaves the phone with the courses', same([await tab.run(inPage.onDisk, 'copies'), (await filledWith(tab)).size], [[], 0]), await filledWith(tab));
+});
+
+scenario('a window with an older build of the app takes the courses off', async (c) => {
+    const g = await c.device();
+    const mine = course();
+    let tab = await c.open(g);
+    // That build knows the copies and the list, and nothing of what an engine has made of them.
+    const older = () => tab.run(async () => {
+        await new Promise((ok) => { const r = indexedDB.open('terramentor-courses'); r.onsuccess = () => { const tx = r.result.transaction(['copies', 'courses'], 'readwrite'); tx.objectStore('copies').clear(); tx.objectStore('courses').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; });
+        localStorage.removeItem('terramentor.courses');
+        await caches.delete('terramentor-offline');
+    });
+    const filled = async () => {
+        g.rule = UP;
+        tab = await c.open(g);
+        await tab.run(inPage.keep, mine.id);
+        await c.off(g, tab);
+        await tab.run(inPage.read, 'getNodes', mine.id);
+        await until(async () => (await filledWith(tab)).size > 0);
+        return (await filledWith(tab, `Topic ${mine.name.slice(7)}`)).says;
+    };
+    c.check('fixture: one is kept', await filled(), await filledWith(tab));
+    await older();
+    g.rule = UP;
+    tab = await c.open(g);
+    c.check('the next page that opens takes away what is left of them', await until(async () => (await filledWith(tab)).size === 0), await filledWith(tab));
+    c.check('fixture: one is kept again', await filled(), await filledWith(tab));
+    const beside = tab;
+    tab = await c.open(g);
+    await older();
+    c.check('…and one that is open does so at once', await until(async () => (await filledWith(beside)).size === 0), await filledWith(beside));
+});
+
+scenario('signed out while the engine fills its database', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    // The copies are read, and the engine is long about them.
+    await tab.run(() => { const post = Worker.prototype.postMessage; Worker.prototype.postMessage = function (...a) { setTimeout(() => post.apply(this, a), 2_000); }; const made = Worker.prototype; globalThis.ready = new Promise((ok) => { const on = Object.getOwnPropertyDescriptor(made, 'onmessage'); Object.defineProperty(made, 'onmessage', { ...on, set(f) { on.set.call(this, (e) => { f(e); if (e.data.ready) ok(!!e.data.filled); }); } }); }); });
+    await c.off(g, tab);
+    await tab.run(() => { void t.askDevice({ method: 'GET', url: '/api/projects' }); });
+    await sleep(700);
+    await tab.run(() => t.forgetCourses());
+    c.check('fixture: it was done after that', await tab.run(() => globalThis.ready), 'not filled');
+    await sleep(500);
+    c.check('what it made of them is not kept', (await filledWith(tab)).size === 0 && same(await tab.run(inPage.onDisk, 'copies'), []), await filledWith(tab));
+});
+
+scenario('a database filled ahead, while the computer is there', async (c) => {
+    const g = await c.device();
+    const [tab, beside] = [await c.open(g, 'ahead'), await c.open(g, 'ahead')];
+    const mine = course(), other = course();
+    for (const one of [tab, beside]) await one.run(() => { const end = Worker.prototype.terminate; globalThis.ended = 0; Worker.prototype.terminate = function () { ended++; return end.call(this); }; });
+    const ended = async () => await tab.run(() => globalThis.ended) + await beside.run(() => globalThis.ended);
+    for (const { id } of [mine, other]) await tab.run(inPage.keep, id);
+    c.check('the copies have come: it is filled from them, with nobody asking', await until(async () => (await filledWith(tab)).size > 100_000, 15_000), await filledWith(tab));
+    const [here, there] = [await starts(tab), await starts(beside)];
+    c.check('…by one of the windows, once', same([...here, ...there], ['2 copies']), [here, there]);
+    c.check('…whose engine does not stay', await until(async () => await ended() === 1), await ended());
+    await tab.run(inPage.refresh);
+    await sleep(2_000);
+    c.check('asked about again, and nothing has changed: it is left as it is', same([...await starts(tab), ...await starts(beside)], []));
+    await c.off(g, tab);
+    c.check('the computer goes: the engine opens it', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(tab), ['filled']));
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    await beside.close();
+    await c.back(g, tab);
+    await tab.run(inPage.refresh);
+    c.check('back, with a course that has changed: it is filled ahead again, though an engine is still there', await until(async () => (await filledWith(tab, 'Renamed')).says, 15_000), await filledWith(tab));
+});
+
+scenario("the engine's file was not there when its database was to be filled ahead", async (c) => {
+    const g = await c.device();
+    let tab = await c.open(g);
+    const mine = course();
+    await tab.run(inPage.keep, mine.id);
+    const file = Object.keys(FILES)[1];
+    await tab.run(async (url) => { await (await caches.open('terramentor-offline')).delete(url); }, file);
+    const asked = later();
+    g.files[file] = [(res) => { res.writeHead(503); res.end(); asked.open(); }];
+    await tab.go(`${g.url}/?ahead`);
+    await asked;
+    await sleep(500);
+    c.check('fixture: nothing was filled', (await filledWith(tab)).size === 0 && same(await starts(tab), []), await filledWith(tab));
+    g.files[file] = FILES[file];
+    await tab.run(async (url) => { await (await caches.open('terramentor-offline')).add(url); }, file);
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('it has come since, and the computer goes: the course opens', r.got?.length === 1, r);
+});
+
+scenario('a phone with little room for a filled database', async (c) => {
+    const g = await c.device();
+    const mine = course(), other = course();
+    const little = await c.open(g, 'ahead&room=little');
+    await little.run(inPage.keep, mine.id);
+    const by = Object.keys(FILES).join();
+    c.check('none: that is written down', await until(async () => (await filledWith(little)).by === by, 15_000) && (await filledWith(little)).size === 0, await filledWith(little));
+    const once = await starts(little);
+    await little.run(inPage.refresh);
+    await sleep(2_000);
+    c.check('…and it is not filled ahead again for nothing', same([once, await starts(little)], [['1 copies'], []]), once);
+    await c.off(g, little);
+    c.check('…the course opens from its copy', (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(little), ['1 copies']));
+    const tries = await little.run(() => globalThis.tries);
+    await little.go(`${g.url}/?room=little`);
+    await little.run(() => t.answersRead);
+    c.check('…and a start without the computer does not write it for nothing either', (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && tries > 0 && await little.run(() => globalThis.tries ?? 0) === 0, tries);
+    // An update brought another engine, and there is no room for what that one makes beside the rest.
+    const plain = await c.open(g);
+    await plain.run(async (of, setDisk) => { const set = (0, eval)(`(${setDisk})`); await set('state', { name: 'filled', about: '[]', bytes: new Uint8Array(20_000) }, true); await set('state', { name: 'filledFrom', of: of.replace(/^.*/, 'an older engine') }, true); }, (await filledWith(little)).of, String(inPage.setDisk));
+    await plain.close();
+    for (const nth of ['the first', 'the next']) {
+        await little.go(`${g.url}/?room=little`);
+        await little.run(() => t.answersRead);
+        c.check(`one of an older engine is there: ${nth} start does not open it`, (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(little), ['1 copies']) && await until(async () => { const now = await filledWith(little); return now.size === 0 && now.by === by; }), await filledWith(little));
+    }
+    await little.close();
+    g.rule = UP;
+    const tight = await c.open(g, 'room=tight');
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
+    await tight.run(inPage.refresh);
+    await c.off(g, tight);
+    await tight.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept', await until(async () => (await filledWith(tight)).size > 0), await filledWith(tight));
+    await c.back(g, tight);
+    await tight.run(() => { globalThis.isTight = true; });
+    const kept = await tight.run(inPage.keep, other.id);
+    c.check('room for a course or for that: the course has it', kept.id === other.id && same((await tight.run(inPage.held)).sort((a, b) => a - b), [mine.id, other.id]) && (await filledWith(tight)).size === 0, [kept, await filledWith(tight)]);
+
+    const last = await c.open(g, 'room=tight');
+    await c.off(g, last);
+    await last.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept again', await until(async () => (await filledWith(last)).size > 0), await filledWith(last));
+    await c.back(g, last);
+    await last.run(() => { globalThis.isTight = true; });
+    const name = (await last.run(inPage.rate, mine.node, mine.cards[0], 'good')).name;
+    c.expect(name);
+    c.check('…and so has an answer the computer has taken, which no copy here has yet', await until(async () => (await last.run(inPage.onDisk, 'journal')).some((e) => e.id === name)) && (await filledWith(last)).size === 0, [await last.run(inPage.onDisk, 'journal'), await filledWith(last)]);
+
+    const updated = await c.open(g, 'room=tight');
+    await updated.run(inPage.refresh);
+    await c.off(g, updated);
+    await updated.run(inPage.read, 'getNodes', mine.id);
+    c.check('fixture: one is kept once more', await until(async () => (await filledWith(updated)).size > 0), await filledWith(updated));
+    await c.back(g, updated);
+    await updated.run(async () => { await caches.delete('terramentor-offline'); globalThis.isTight = true; });
+    await updated.run(inPage.refresh);
+    const files = await updated.run(async () => (await (await caches.open('terramentor-offline')).keys()).map((r) => new URL(r.url).pathname));
+    c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated)]);
+});
+
+scenario('a phone without the memory for a second database beside the engine', async (c) => {
+    const g = await c.device();
+    const [file] = Object.keys(FILES), [type, code] = FILES[file];
+    g.files[file] = [type, `{ const { slice } = Uint8Array.prototype; Uint8Array.prototype.slice = function (from, to) { if (to - from > 100_000) throw new RangeError('Array buffer allocation failed'); return slice.call(this, from, to); }; }\n${code}`];
+    const mine = course();
+    let tab = await c.open(g, 'ahead');
+    await tab.run(inPage.keep, mine.id);
+    c.check('none is kept, and that is written down', await until(async () => (await filledWith(tab)).by === Object.keys(FILES).join(), 15_000) && (await filledWith(tab)).size === 0 && same(await starts(tab), ['1 copies']), await filledWith(tab));
+    await c.off(g, tab);
+    const r = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('the computer goes: the course opens from its copy', r.got?.length === 1 && same(await starts(tab), ['1 copies']), r);
+    g.rule = UP;
+    tab = await c.open(g, 'ahead');
+    await tab.run(inPage.refresh);
+    await sleep(2_000);
+    c.check('…and it is not filled ahead again for nothing', same(await starts(tab), []));
 });
 
 scenario('a first download that was cut short', async (c) => {
@@ -2280,6 +2553,25 @@ for (const [slow, what] of [['list', 'the disk is long about which courses are h
         const app = (await p.pages()).filter((url) => url.startsWith(p.g.url));
         c.check('fixture: …and no other page of the app was there to help it', app.length === 1, app);
     }
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('the app, whose engine had time to get ready while the computer was there', async (c) => {
+    const mine = await imported(), other = await imported();
+    const p = await realPhone(c, 'ready');
+    for (const { id } of [mine, other]) await p.keep(id);
+    // The app itself hears of them as it opens.
+    await p.tab.go(`${p.g.url}/projects`);
+    c.check('its courses come to rest: what the engine makes of them is kept, with nothing pressed', await until(async () => (await filledWith(p.tab, 'Hermann Ebbinghaus')).says, 60_000), await filledWith(p.tab));
+    c.check('…by the engine of the app', (await filledWith(p.tab)).by === await p.tab.run(() => document.querySelector('meta[name="study-engine"]').content.split(' ').join()), await filledWith(p.tab));
+    p.g.close();
+    const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus', () => {
+        window.starts = [];
+        const say = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (said, ...rest) { if (said.wasm) window.starts.push(said.filled ? 'filled' : 'copies'); return say.call(this, said, ...rest); };
+    });
+    c.check(`killed, and started with the computer off: it opens that (${ms} ms)`, ms !== null && same(await p.tab.run(() => window.starts), ['filled']), [ms, await p.tab.run(() => window.starts)]);
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
 });

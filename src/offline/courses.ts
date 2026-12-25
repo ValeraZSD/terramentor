@@ -53,6 +53,8 @@ const NAMES = 'terramentor.courseNames';
 const SHUT = 'terramentor.coursesClosed';
 /** Changed with every write to the journal, so that another tab knows to read it again. */
 const STAMP = 'terramentor.courseJournal';
+/** A filled database has been kept here (`FILLED_ROW`). */
+const FILLED = 'terramentor.courseEngine';
 /** The service worker knows it by this name (src/sw-template.js), as do the two places that clear caches. */
 export const FILES = 'terramentor-offline';
 /** The newest kind of copy this build opens (server/offlineCopy.js). */
@@ -66,6 +68,17 @@ type Stores = (name: string) => IDBObjectStore;
 
 const disk = diskOf('terramentor-courses', { copies: 'uuid', courses: 'uuid', state: 'name', journal: 'id' }, 20_000);
 const SHUT_ROW = 'shut', NAMES_ROW = 'names';
+/**
+ * The engine's database as the copies have filled it, for the next start to open
+ * (src/offline/engine/engine.js). It goes in the same write as any copy that
+ * changes or goes. Beside it stands `of` which engine and copies it is
+ * (`madeOf`), also where there was no room for it.
+ */
+const FILLED_ROW = 'filled', FILLED_FROM = 'filledFrom';
+export interface Filled { bytes: Uint8Array; about: string }
+interface FilledFrom { name: string; of: string }
+/** By the copies' own names: a window with an older build of the app changes them and knows nothing of this. */
+const madeOf = (engine: string, courses: readonly HeldCourse[]) => [engine, ...courses.map(c => `${c.uuid} ${c.tag}`).sort()].join('\n');
 
 /** This page is the kept copy of the app, opened because the computer did not answer (src/sw-template.js). */
 export const fromCopy = typeof document !== 'undefined' && !!document.querySelector('meta[name="from-copy"]');
@@ -186,15 +199,29 @@ function coursesNamed(s: Stores): IDBRequest<HeldCourse[]> {
 const writing = <T>(work: () => Promise<T>): Promise<T> =>
     (navigator.locks ? navigator.locks.request('terramentor-courses-write', work) as Promise<T> : work());
 
+const unfill = (s: Stores) => { s('state').delete(FILLED_ROW); return s('state').delete(FILLED_FROM); };
+/** The copies, to change one of them. */
+const copiesOf = (s: Stores) => { unfill(s); return s('copies'); };
+/** The next start fills its database anew. */
+export const dropFilled = async (): Promise<void> => { await disk?.('readwrite', ['state'], unfill); };
+/** What goes in the same write makes no room for it, so where there is none the filled database goes first: a course, an answer and the engine's own files come before a quick start. */
+const withRoom = <T>(write: () => Promise<T>): Promise<T> => write().catch(async (e) => { if (!full(e)) throw e; await dropFilled(); return write(); });
+/** A window with an older build of the app takes the courses off, and leaves it. */
+export async function dropLeftFilled(): Promise<void> {
+    try { if (heldCourses().length || !window.localStorage.getItem(FILLED)) return; } catch { return; }
+    await dropFilled();
+    window.localStorage.removeItem(FILLED);
+}
+
 /** Change what is kept: texts and list in one write, all of it or nothing. With `kept`, only while that course still is: false when it is not. */
 const change = (act: (s: Stores) => void, kept?: string): Promise<boolean> => writing(async () => {
     if (!disk) return false;
     if (kept !== undefined && await disk('readonly', ['courses'], s => s('courses').getKey(kept)) === undefined) return false;
-    mirror(await disk('readwrite', ['copies', 'courses', 'state'], (s) => {
+    mirror(await withRoom(() => disk('readwrite', ['copies', 'courses', 'state'], (s) => {
         act(s);
         writeWord(s);
         return coursesNamed(s);
-    }));
+    })));
     return true;
 });
 
@@ -320,7 +347,7 @@ async function keepFiles({ signal, onShare }: Following = {}): Promise<number> {
     for (const url of missing) {
         const res = await fetch(url, { signal: within(FILE_MS, signal) });
         if (!res.ok || res.redirected || /^text\/html/i.test(res.headers.get('content-type') ?? '')) throw new Error(`${url} is not there`);
-        await cache.put(url, res);
+        await withRoom(() => cache.put(url, res.clone()));
         onShare?.(FILES_SHARE * ++here / (missing.length + 1));
     }
     const kept = await heardUntil(keepApp(), signal);
@@ -371,11 +398,11 @@ async function remember(answer: WaitingAnswer): Promise<void> {
     if (!entry.lacking.length) { journal.delete(entry.id); unwritten.delete(entry.id); return; }
     // With those whose own write failed. One that does not know its courses yet is still on its way here.
     const left = [...unwritten.values()].filter(e => e.lacking.length);
-    await disk?.('readwrite', ['journal'], (s) => {
+    await withRoom(async () => disk?.('readwrite', ['journal'], (s) => {
         let last: IDBRequest = s('journal').count();
         for (const e of left) last = s('journal').put(e);
         return last;
-    });
+    }));
     for (const e of left) if (unwritten.get(e.id) === e) unwritten.delete(e.id);
     stamp();
 }
@@ -418,8 +445,8 @@ async function fetchCourse(id: number, had?: HeldCourse, following: Following = 
         text = got.text;
     }
     if (!await change((s) => {
-        for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) { s('copies').delete(uuid); s('courses').delete(uuid); }
-        if (text !== null) s('copies').put({ uuid: course.uuid, text } satisfies Copy);
+        for (const { uuid } of heldCourses().filter(c => c.id === course.id && c.uuid !== course.uuid)) { copiesOf(s).delete(uuid); s('courses').delete(uuid); }
+        if (text !== null) copiesOf(s).put({ uuid: course.uuid, text } satisfies Copy);
         s('courses').put(course);
     }, had?.uuid)) throw new TakenOff();
     await hasThem(course.uuid, known).catch(() => { /* kept too long they do no harm */ });
@@ -463,7 +490,7 @@ export function downloadCourse(id: number, { signal, onShare }: Following = {}):
 }
 
 async function takeOff(uuids: readonly string[]): Promise<void> {
-    await change((s) => { for (const uuid of uuids) { s('copies').delete(uuid); s('courses').delete(uuid); } });
+    await change((s) => { for (const uuid of uuids) { copiesOf(s).delete(uuid); s('courses').delete(uuid); } });
     for (const uuid of uuids) await hasThem(uuid);
 }
 async function drop(uuids: readonly string[]): Promise<void> {
@@ -513,14 +540,57 @@ export function refreshCourses(): Promise<void> {
     }).catch((e) => { console.error('[courses] looking for changes failed:', e); }).finally(() => { looking = null; });
 }
 
-/** The texts of these courses, in their order. One the browser has cleared leaves the list. Null: none is here. */
-export async function courseTexts(courses: readonly HeldCourse[]): Promise<string[] | null> {
+/** What of this is there, and which copies: both as they are at this moment. */
+function lookFilled(s: Stores, then: (from: string | undefined, courses: HeldCourse[]) => void): IDBRequest<HeldCourse[]> {
+    const from = s('state').get(FILLED_FROM) as IDBRequest<FilledFrom | undefined>;
+    const courses = s('courses').getAll() as IDBRequest<HeldCourse[]>;
+    courses.onsuccess = () => then(from.result?.of, courses.result);
+    return courses;
+}
+
+/** What `engine` starts with: the database it has filled from these courses before, or their texts. `of`: which copies those are, where there may be room for what it makes of them. */
+export interface StartsWith { filled?: Filled; copies?: string[]; of?: string }
+/** One the browser has cleared leaves the list. Null: none is here. */
+export async function engineStart(courses: readonly HeldCourse[], engine: string): Promise<StartsWith | null> {
     if (!disk) return null;
-    const found = await disk('readonly', ['copies'], s => s('copies').getAll() as IDBRequest<Copy[]>);
-    const texts = courses.flatMap(c => found.find(f => f.uuid === c.uuid)?.text ?? []);
+    let filled: IDBRequest<Filled | undefined> | undefined, copies: IDBRequest<Copy[]> | undefined, noRoom = false;
+    const read = async () => disk?.('readonly', ['copies', 'courses', 'state'], (s) => {
+        filled = copies = undefined;
+        noRoom = false;
+        const readCopies = () => { copies = s('copies').getAll(); };
+        return lookFilled(s, (from, all) => {
+            if (from !== madeOf(engine, all)) return readCopies();
+            const there: typeof filled = filled = s('state').get(FILLED_ROW);
+            there.onsuccess = () => { if (!there.result) { noRoom = true; readCopies(); } };
+        });
+    });
+    // It may be the filled database alone that the browser can no longer read.
+    await read().catch(async (e) => { if (!filled) throw e; await dropFilled(); return read(); });
+    if (filled?.result) return { filled: filled.result };
+    const found = new Map(copies?.result.map(c => [c.uuid, c.text]));
+    const here = courses.filter(c => found.has(c.uuid));
     // Not waited for: a tab asking a silent computer about a course may be long about it.
-    if (texts.length < courses.length) void alone(dropLost).catch((e) => { console.error('[courses] one the browser cleared is still listed:', e); });
-    return texts.length ? texts : null;
+    if (here.length < courses.length) void alone(dropLost).catch((e) => { console.error('[courses] one the browser cleared is still listed:', e); });
+    return here.length ? { copies: here.map(c => found.get(c.uuid)!), of: noRoom ? undefined : madeOf(engine, here) } : null;
+}
+/** Would `engine` have to fill its database? */
+export async function isUnfilled(engine: string): Promise<boolean> {
+    let is = false;
+    await disk?.('readonly', ['courses', 'state'], s => lookFilled(s, (from, all) => { is = all.length > 0 && from !== madeOf(engine, all); }));
+    return is;
+}
+/** For the next start, while the copies are still those it is `of`. Without room for it, or with none made for want of memory, that alone is written down, or it would be filled ahead again and again. */
+export async function keepFilled(filled: Filled | undefined, of: string): Promise<void> {
+    const engine = of.split('\n')[0];
+    try { window.localStorage.setItem(FILLED, '1'); } catch { /* an older build may leave it, then */ }
+    const write = async (row?: Filled) => disk?.('readwrite', ['courses', 'state'], s => lookFilled(s, (_, all) => {
+        if (of !== madeOf(engine, all)) return;
+        // Without room for this one, one of another engine may still be there.
+        if (row) s('state').put({ name: FILLED_ROW, ...row }); else s('state').delete(FILLED_ROW);
+        s('state').put({ name: FILLED_FROM, of } satisfies FilledFrom);
+    }));
+    await write(filled).catch((e) => { if (!full(e)) throw e; return write(); })
+        .catch((e) => { console.error('[courses] the filled database was not kept:', e); });
 }
 async function dropLost(): Promise<void> {
     const texts = await disk!('readonly', ['copies'], s => s('copies').getAllKeys());
