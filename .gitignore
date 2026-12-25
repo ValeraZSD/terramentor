@@ -58,8 +58,9 @@ instance.key
 # Vault — user-uploaded original files (content-addressed blob store)
 server/vault/
 # Screen-teacher session records (server/live/record.js): what was said and the
-# pictures of the learner's window. In the data directory, which a checkout
-# without one puts in `server/`. At any depth, for a data folder in the tree.
+# pictures of the learner's window. Beside the library's database, which a
+# checkout without a data directory keeps in `server/`. At any depth, for a
+# database elsewhere in the tree.
 live-records/
 
 # Local HTTPS certificates (mkcert) — never commit private keys
