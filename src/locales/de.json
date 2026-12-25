@@ -1639,7 +1639,7 @@
   "Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.": "Heruntergeladene Kurse kannst du auf diesem Gerät ohne Verbindung öffnen. Sie werden aktualisiert, sobald dein Computer erreichbar ist.",
   "Downloaded courses stay on this device and are kept up to date. No others are downloaded automatically.": "Heruntergeladene Kurse bleiben auf diesem Gerät und werden weiter aktualisiert. Andere werden nicht automatisch heruntergeladen.",
   "Downloading": "Wird heruntergeladen",
-  "Downloading {{percent}}%": "Wird heruntergeladen {{percent}} %",
+  "Downloading {{percent}}%": "Wird heruntergeladen {{percent}} %",
   "Downloading Terramentor {{version}}": "Terramentor {{version}} wird heruntergeladen",
   "Downloading Terramentor {{version}}: {{received}} of {{total}} MB": "Terramentor {{version}} wird heruntergeladen: {{received}} von {{total}} MB",
   "Downloading version {{version}}.": "Version {{version}} wird heruntergeladen.",
