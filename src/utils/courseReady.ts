@@ -13,9 +13,10 @@ import type { AITaskSummary } from '../types';
  * failure give the bar back to the tasks.
  */
 export interface CourseReady {
-    /** Study opens on a written lesson. False: the first one is being written. */
-    canStudy: boolean;
-    /** The lesson writer is on this course. */
+    /** `study`: Study opens on a written lesson. `first`: the first one is being
+     *  written. `more`: neither can be said, only that the writer is on it. */
+    say: 'study' | 'first' | 'more';
+    /** The writer of its lessons and practice is on this course. */
     lessons: boolean;
     /** The course, when `lessons`. */
     projectName: string | null;
@@ -36,11 +37,12 @@ const isOwn = (t: AITaskSummary) => t.origin?.surface === 'app';
 /**
  * The courses to speak of. A finished creation leaves the list seconds later
  * (its row clears itself), so it is kept until the work that follows it is
- * over: the next thing the app does by itself is not about a new course.
+ * over: the next thing the app does by itself is not about a new course. A
+ * course that was deleted goes at once: the work on it may run a little longer.
  */
-export function keepWritten(was: WrittenCourses, tasks: AITaskSummary[]): WrittenCourses {
-    const now = tasks.filter(isWritten).map(t => t.projectId!);
-    const kept = tasks.some(isActive) ? was : NO_COURSES;
+export function keepWritten(was: WrittenCourses, tasks: AITaskSummary[], deleted: (id: number) => boolean): WrittenCourses {
+    const now = tasks.filter(isWritten).map(t => t.projectId!).filter(id => !deleted(id));
+    const kept = !tasks.some(isActive) ? NO_COURSES : was.some(deleted) ? was.filter(id => !deleted(id)) : was;
     const add = now.filter((id, i) => !kept.includes(id) && now.indexOf(id) === i);
     return add.length ? [...kept, ...add] : kept;
 }
@@ -58,11 +60,17 @@ export function courseToAsk(tasks: AITaskSummary[], written: WrittenCourses): nu
         ?? null;
 }
 
-/** `canStudy` is the answer for `courseToAsk`. */
-export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, canStudy: boolean): CourseReady | null {
+/**
+ * `opens` is the answer for `courseToAsk`: does its Study open on a written
+ * lesson, null while nobody knows. `opened`: it has before. The question is
+ * about the topic the learner is on, so a no after a yes is a later topic (or
+ * a lesson being written again), never the first lesson.
+ */
+export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, opens: boolean | null, opened: boolean): CourseReady | null {
     if (!written.length || !tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t)))) return null;
     const lessons = lessonsOf(tasks, written);
     const work = lessons ?? tasks.find(isActive);
-    if (!work || (!canStudy && !lessons)) return null;
-    return { canStudy, lessons: !!lessons, projectName: lessons?.projectName ?? null, work };
+    if (!work || (!opens && !lessons)) return null;
+    const say = opens ? 'study' : opens === false && !opened ? 'first' : 'more';
+    return { say, lessons: !!lessons, projectName: lessons?.projectName ?? null, work };
 }

@@ -238,11 +238,16 @@ function useRowWords(task: AITaskSummary) {
 function useReadyWords(ready: CourseReady | null) {
     const { t: tr } = useTranslation();
     if (!ready) return null;
-    const { canStudy, lessons, projectName, work } = ready;
-    if (!canStudy) return { title: tr("Writing your first lesson"), state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
+    const { say, lessons, projectName, work } = ready;
+    if (say !== 'study') {
+        return {
+            title: say === 'first' ? tr("Writing your first lesson") : tr("Preparing more lessons and practice"),
+            state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false,
+        };
+    }
     return {
         title: tr("You can study now"),
-        state: lessons ? tr("Preparing more lessons") : taskTitle(work, tr),
+        state: lessons ? tr("Preparing more lessons and practice") : taskTitle(work, tr),
         about: projectName ?? '',
         own: true,
     };
@@ -250,8 +255,8 @@ function useReadyWords(ready: CourseReady | null) {
 
 /** Its shape: a book to open, or work the learner is waiting on. */
 function ReadyIcon({ ready }: { ready: CourseReady }) {
-    const Icon = ready.canStudy ? BookOpen : Loader2;
-    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', !ready.canStudy && 'animate-spin')} aria-hidden="true" />;
+    const Icon = ready.say === 'study' ? BookOpen : Loader2;
+    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', ready.say !== 'study' && 'animate-spin')} aria-hidden="true" />;
 }
 
 /** The two lines, in both kinds of row. */

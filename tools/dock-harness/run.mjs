@@ -99,6 +99,7 @@ globalThis.fetch = async () => { throw new Error('the harness makes no network c
 const calls = [];
 let dismissFails = false;
 const firstLessons = new Set();
+const noAnswer = new Set();
 globalThis.__api = {
     dismissTask: async (id) => {
         calls.push(['dismiss', id]);
@@ -115,7 +116,7 @@ globalThis.__api = {
         id, title: 'Doppler Effect for Sound and Light', projectId: 7, projectName: 'Physics', status: 'in_progress', projectStatus: 'active', kind: 'topic',
     })),
     // Whether a course's Study opens on a written lesson yet.
-    getFirstLesson: async (id) => ({ nodeId: 1, written: firstLessons.has(id) }),
+    getFirstLesson: async (id) => { if (noAnswer.has(id)) throw new Error('no answer'); return { nodeId: 1, written: firstLessons.has(id) }; },
     // The task feed, held open: the harness pushes snapshots through the real
     // reader instead of a server, and never ends the stream — which is also
     // what a phone's dropped socket looks like from in here.
@@ -410,7 +411,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([write('c1', MUSIC), { ...lessons, progress: { ...lessons.progress, message: 'next' } }]);
     await show([write('c1', MUSIC, landed), lessons, map, words]);
     check('written, with a first lesson: the learner can study, and what goes on is named with its course',
-        said(), 'You can study nowPreparing more lessons · Music theory');
+        said(), 'You can study nowPreparing more lessons and practice · Music theory');
     check('...with no percentage and no line of progress', [said().includes('%'), lines()], [false, 0]);
     const readyTint = tint();
     await click(summary());
@@ -426,11 +427,11 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     // The finished row clears itself, then the small jobs end.
     await show([write('c1', MUSIC, landed), lessons, map]);
     await show([lessons, map]);
-    check('it goes on saying so when the finished row has cleared itself', said(), 'You can study nowPreparing more lessons · Music theory');
+    check('it goes on saying so when the finished row has cleared itself', said(), 'You can study nowPreparing more lessons and practice · Music theory');
     await show([lessons]);
     check('one task left says the same, on a row that still opens and still stops',
         [said(), $$('button').some(b => b.getAttribute('aria-label') === `Stop ${lessons.label}`), lines()],
-        ['You can study nowPreparing more lessons · Music theory', true, 0]);
+        ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
     check('...and what a screen reader calls it is what it shows', button().getAttribute('aria-label'), null);
     await show([map, words]);
     check('without the lesson writer it names the work that is on', said(), `You can study now${map.label}`);
@@ -453,9 +454,37 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('two written, the lessons on one that has none yet: that is what it says', said(), 'Writing your first lessonChess openings');
     firstLessons.add(8);
     await show([write('c2', CHESS, landed), { ...lessons, ...CHESS, progress: { ...lessons.progress, message: 'moved on' } }, map]);
-    check('...and once it has one, that course is named', said(), 'You can study nowPreparing more lessons · Chess openings');
+    check('...and once it has one, that course is named', said(), 'You can study nowPreparing more lessons and practice · Chess openings');
     await show([lessons, map]);
-    check('...or the other, when the lessons are on that', said(), 'You can study nowPreparing more lessons · Music theory');
+    check('...or the other, when the lessons are on that', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+
+    // The question is about the topic the learner is on, so it can turn to no again.
+    firstLessons.delete(7);
+    await show([{ ...lessons, progress: { ...lessons.progress, message: 'a later topic' } }, map]);
+    check('a later topic without its lesson is not called the first lesson', said(), 'Preparing more lessons and practiceMusic theory');
+    await show([]);
+    noAnswer.add(9);
+    const ART = { projectId: 9, projectName: 'Drawing' };
+    await show([write('c4', ART, landed), { ...lessons, ...ART }, map]);
+    check('while nobody knows whether the first lesson is there, neither is said', said(), 'Preparing more lessons and practiceDrawing');
+    await show([]);
+
+    // A course that is deleted while the work on it still runs.
+    firstLessons.add(7);
+    const list = (...ids) => act(() => globalThis.__store.setState({ projects: ids.map(id => ({ id, name: `Course ${id}` })) }));
+    list(8);
+    await show([write('c5', MUSIC, landed), lessons, map]);
+    check('a new course the list has not loaded yet is spoken of', said().includes('You can study now'), true);
+    list(7, 8);
+    await settle();
+    check('...and still is once the list has it', said().includes('You can study now'), true);
+    list(8);
+    await settle();
+    check('...and is not, from the moment it is deleted', [said().includes('study now'), said().includes('3 AI tasks')], [false, true]);
+    await show([lessons, map]);
+    check('...nor while its last work runs on', said().includes('2 AI tasks'), true);
+    list();
+    await show([]);
 
     // It ends with the work it is about.
     await show([]);
