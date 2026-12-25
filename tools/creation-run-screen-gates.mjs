@@ -435,6 +435,8 @@ if (!HEAD) {
         ResizeObserver: class { observe() { } disconnect() { } unobserve() { } },
     };
     for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    // Without one React listens for the webkit name of an animation's end.
+    window.AnimationEvent = class extends window.Event { };
     window.requestAnimationFrame = globals.requestAnimationFrame;
     window.cancelAnimationFrame = drop;
     window.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
@@ -627,6 +629,17 @@ if (!HEAD) {
     check('...and the scene that comes in over it is made once', scene.made === 1, `${scene.made} scene(s)`);
     await elapse(700);
     check('...and is let go once', covered === 1, String(covered));
+    covered = 0;
+    globalThis.__slow = true;
+    await show({ covered: () => { covered++; } });
+    await elapse(600);
+    const plain = dialog().querySelector(':scope > .animate-fade-in');
+    check('a picture that takes long: the form stays while plain water comes in', !!plain && covered === 0, `${!!plain}, ${covered}`);
+    globalThis.__slow = false;
+    await elapse(64);
+    check('...also when the picture is there before the water is', !!dialog().querySelector('canvas') && covered === 0, String(covered));
+    await act(async () => plain.dispatchEvent(new window.Event('animationend', { bubbles: true })));
+    check('...and is let go once the water stands', covered === 1, String(covered));
     await show({ tree: course(3) }, { landed: 2 });
     doc.documentElement.setAttribute('data-motion', 'reduce');
     await patchRun({ summary: 'A course' });

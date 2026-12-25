@@ -175,12 +175,14 @@ function RunScreen({ run }: { run: CreationRun }) {
     // screen grew out of goes when it is covered
     const opening = useRef(takeOpening(run.key));
     const [late, setLate] = useState(false);
-    const covered = !pictured || frame.covers || late;
+    /** The plain water of a late picture has come in: before, the page shows through it. */
+    const [flooded, setFlooded] = useState(false);
+    const covered = !pictured || (late ? flooded : frame.covers);
     useEffect(() => {
-        if (covered || frame.begun) return;
+        if (late || covered || frame.begun) return;
         const id = window.setTimeout(() => setLate(true), LATE_MS);
         return () => window.clearTimeout(id);
-    }, [covered, frame.begun]);
+    }, [late, covered, frame.begun]);
     useEffect(() => { if (covered) opening.current?.covered?.(); }, [covered]);
     const gone = useRef(false);
     useEffect(() => {
@@ -401,7 +403,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
             style={accent}
         >
-            {pictured && (late || frame.covers) && going !== 'ebbing' && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} />}
+            {pictured && (late || frame.covers) && going !== 'ebbing' && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
             {pictured && (
                 <CreationScene
                     memory={memory}
