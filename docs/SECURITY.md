@@ -1812,18 +1812,8 @@ of them reaches the downloaded file.
 
 ## Reporting a vulnerability
 
-Report privately, not as a public issue: **valerazsd@gmail.com**. Include what you did, what
-happened, and what you expected. You will get an acknowledgement within a few days.
-
-There is no bug bounty and no formal SLA. You will get an answer on whether it is a real
-problem and, if it is, a fix and a public note about it.
-
-Please do not test against anyone else's instance.
-
-## Supported versions
-
-Supported: the latest release and the current `main`. Security fixes are
-not backported to older tags.
+The address, what to send and which versions are supported are in
+[.github/SECURITY.md](../.github/SECURITY.md).
 
 ## Dependency advisories
 

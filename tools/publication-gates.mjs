@@ -41,7 +41,7 @@
  * anyway, and the same is asked of anything added here.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -56,6 +56,14 @@ try {
     console.log('SKIPPED: not a git checkout, so there is no published file set to read.');
     process.exit(0);
 }
+
+/** More text to refuse, for this checkout alone: `publication-terms` in the
+ *  repository's `.git/info/`, one regular expression per line, `#` for a comment. */
+const termsFile = join(repoRoot, execFileSync('git', ['rev-parse', '--path-format=relative', '--git-path', 'info/publication-terms'],
+    { cwd: repoRoot, encoding: 'utf8' }).trim());
+const localTerms = existsSync(termsFile)
+    ? readFileSync(termsFile, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+    : [];
 
 /** Read as text, or skip: a binary is not prose and `.png` has no sentences. */
 const BINARY = /\.(png|jpe?g|gif|webp|avif|ico|icns|woff2?|ttf|otf|mp3|mp4|wav|zip|gz|br|db|pdf|apkg)$/i;
@@ -90,7 +98,7 @@ const rules = [
         // The copyright line, the security contact, the signature table, the
         // package author and the trademark notice are all the point. Anywhere
         // else it is a note.
-        allow: [/^README\.md$/, /^LICENSE$/, /^CLA\.md$/, /^SECURITY\.md$/,
+        allow: [/^README\.md$/, /^LICENSE$/, /^CLA\.md$/,
             /^CODE_OF_CONDUCT\.md$/, /^TRADEMARKS\.md$/, /^package\.json$/, /^\.github\//],
         why: 'A design note signed with a name reads as private correspondence.',
     },
@@ -104,20 +112,19 @@ const rules = [
         // A macOS home directory, unless the name in it is a PLACEHOLDER: a
         // gate asserting where a launch agent is written has to say
         // `/Users/x/Library/…`, and an example path is the opposite of a leak.
-        re: /[A-Z]:[\\/](?:Users|3 - work)[\\/]|\/Users\/(?!(?:x|you|user|username|me|name|example|someone)\/)[a-z][\w.-]*\/|DESKTOP-JRL|Hermes-Brain|StudyPlanningApp|Programming[\\/]Terramentor-data/i,
+        re: /[A-Z]:[\\/]Users[\\/]|\/Users\/(?!(?:x|you|user|username|me|name|example|someone)\/)[a-z][\w.-]*\//i,
         why: 'An absolute path from the machine it was written on. Use a relative path or an example.',
     },
     {
-        name: 'a script that falls back to one machine\'s model server',
+        name: 'a script that falls back to a model server on this machine',
         // The shape, not the topic: an environment variable that, when unset,
-        // falls back to a loopback server on :8888 or to the model alias
-        // `hermes`. Both are one developer's local setup, so on anyone else's
+        // falls back to an OpenAI-style loopback endpoint. On anyone else's
         // machine the script either reaches nothing or reaches a server the
         // reader did not choose to spend on. A tool that calls a model names
         // its endpoint or refuses to start. A loopback URL as a documented
         // EXAMPLE (a comment, a placeholder, a preset the learner picks) is not
         // this shape and does not match.
-        re: /process\.env\.\w+\s*(?:\|\||\?\?)=?\s*['"`](?:https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):8888\b|hermes['"`])/i,
+        re: /process\.env\.\w+\s*(?:\|\||\?\?)=?\s*['"`]https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/v1\b/i,
         why: 'Require the variable and exit with a message naming it; never default a model call to a server on the machine the script was written on.',
     },
     {
@@ -132,7 +139,7 @@ const rules = [
         // `CoreIdea.md` quotes this register BACK at the reader — it takes
         // apart what habit-forming apps say — which is the opposite of the
         // fault, and those lines are in quotation marks.
-        allow: [/^CoreIdea\.md$/],
+        allow: [/^docs\/CoreIdea\.md$/],
         why: 'Cut it: the sentence says the same thing without it, and a public document that reassures reads as one that is unsure.',
     },
     {
@@ -200,6 +207,14 @@ const rules = [
         why: 'Cut the phrase and say the thing itself: what the picture shows, where the cut is.',
     },
 ];
+
+if (localTerms.length) {
+    rules.push({
+        name: 'a term this checkout lists',
+        re: new RegExp(localTerms.map((t) => `(?:${t})`).join('|'), 'i'),
+        why: 'It is on the list in `.git/info/publication-terms`.',
+    });
+}
 
 let failed = 0, scanned = 0, checks = 0;
 const findings = [];
