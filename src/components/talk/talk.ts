@@ -83,6 +83,8 @@ const get = useTalk.getState;
 const VOICE_RATE = 24000;
 /** Microphone sound waiting to be sent, in 100 ms chunks: past two seconds behind, the oldest goes. */
 const MAX_QUEUE = 20;
+/** The most sound the server takes in one request (server/routes/talk.js): all of a full queue. */
+const MAX_SEND_BYTES = 64 * 1024;
 const SEND_MS = 3000;
 /** The server ends a talk no page follows after 30 seconds. */
 const GIVE_UP_MS = 35_000;
@@ -184,11 +186,28 @@ function play(r: Run, data: string): void {
 
 // ---- the microphone ---------------------------------------------------------
 
+/** What waits, up to the next pause, as one piece: on a slow link a request for every 100 ms would fall behind
+ *  the voice, and the oldest words would be dropped. */
+function nextSound(r: Run): { pcm: ArrayBuffer; epoch: number } {
+    const { epoch } = r.queue[0];
+    const parts: ArrayBuffer[] = [];
+    let size = 0;
+    while (r.queue.length && r.queue[0].epoch === epoch && (!size || size + r.queue[0].pcm.byteLength <= MAX_SEND_BYTES)) {
+        const { pcm } = r.queue.shift()!;
+        parts.push(pcm);
+        size += pcm.byteLength;
+    }
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { all.set(new Uint8Array(part), at); at += part.byteLength; }
+    return { pcm: all.buffer, epoch };
+}
+
 async function pump(r: Run): Promise<void> {
     if (r.sending || !r.id) return;
     r.sending = true;
     while (r.queue.length && run === r && get().phase === 'live') {
-        const chunk = r.queue.shift()!;
+        const chunk = nextSound(r);
         const one = new AbortController();
         const limit = setTimeout(() => one.abort(), SEND_MS);
         try {

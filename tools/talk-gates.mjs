@@ -508,6 +508,37 @@ try {
         ok('...the refusal asks for one answer, and no later call for another, with or without a query', asked === 'WHEN_IDLE,SILENT,SILENT,SILENT', asked);
         t.s.end('learner');
 
+        const file = async () => [{ title: 'bio.pdf, page 9', content: 'Stomata open by day.' }];
+        const lookUp = (on, id, args = { query: 'stomata' }) => { on.f.emit({ type: 'tool', id, name: 'find_in_files', args }); return settle(); };
+        const lastWords = (on) => on.kept.at(-1)?.text;
+        let d = await makeTalk({ find: file });
+        heard(d.f, 'What do stomata do?'); await lookUp(d, 'd1');
+        speaks(d.f, 'Let me look that up.'); d.f.emit({ type: 'turn' });
+        speaks(d.f, 'They open by day.'); d.f.emit({ type: 'turn' });
+        ok('a search called before the tutor says it will look still gets its answer heard', lastWords(d) === 'They open by day.', d.kept);
+        d.s.end('learner');
+        d = await makeTalk({ find: file, holdMs: 40 });
+        heard(d.f, 'It is green because'); speaks(d.f, 'Let me look.'); await lookUp(d, 'd2'); d.f.emit({ type: 'turn' });
+        await wait(600);
+        speaks(d.f, 'They open by day.'); d.f.emit({ type: 'turn' });
+        ok('...also when the words before it were held back', lastWords(d) === 'They open by day.', d.kept);
+        d.s.end('learner');
+        d = await makeTalk({ find: file });
+        heard(d.f, 'Keep looking.');
+        for (let i = 0; i < 4; i++) { await lookUp(d, `e${i}`); speaks(d.f, `One moment ${i}.`); d.f.emit({ type: 'turn' }); }
+        speaks(d.f, 'That is all I found.'); d.f.emit({ type: 'turn' });
+        ok('...and when the search was refused and an answer asked for', lastWords(d) === 'That is all I found.', d.kept);
+        speaks(d.f, 'Hm, and another thing.'); d.f.emit({ type: 'turn' });
+        speaks(d.f, 'And one more.'); d.f.emit({ type: 'turn' });
+        ok('...while speech nobody asked for is still not heard', lastWords(d) === 'That is all I found.', d.kept);
+        d.s.end('learner');
+        d = await makeTalk();
+        heard(d.f, 'What do stomata do?'); speaks(d.f, 'They open.'); d.f.emit({ type: 'turn' });
+        d.s.say('typed one'); heard(d.f, 'Spoken after it.'); d.s.say('typed two');
+        speaks(d.f, 'Answer.'); d.f.emit({ type: 'turn' });
+        ok('words spoken between two typed turns are kept between them', d.kept.slice(2).map(x => x.text).join('|') === 'typed one|Spoken after it.|typed two|Answer.', d.kept.map(x => x.text));
+        d.s.end('learner');
+
         const many = await makeTalk({ find: async (q) => [1, 2, 3].map(i => ({ title: `${q}-${i}`, content: `found ${q} ${i}` })) });
         for (let i = 0; i < 8; i++) { heard(many.f, 'More?'); many.f.emit({ type: 'tool', id: `n${i}`, name: 'find_in_files', args: { query: `q${i}` } }); await settle(); speaks(many.f, 'Here.'); many.f.emit({ type: 'turn' }); }
         many.s.pause(); many.s.resume();

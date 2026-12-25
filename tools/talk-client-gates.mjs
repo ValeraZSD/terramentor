@@ -30,23 +30,24 @@ const calls = [];
 /** Every call waits until the test answers it. */
 const asks = (name) => (...args) => new Promise((res, rej) => { calls.push({ name, args, res, rej }); });
 let events = null;
+let sound = async () => ({ status: 204 });
 const holds = globalThis.__holds = [];
 globalThis.__api = {
     talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what) => asks(what)(id), talkEndRunning: asks('endRunning'),
-    talkSay: asks('say'), talkStop: asks('stop'), talkAudio: async () => ({ status: 204 }),
+    talkSay: asks('say'), talkStop: asks('stop'), talkAudio: (...args) => sound(...args),
     talkEvents: (id, signal, hooks) => events(id, signal, hooks),
 };
 const waiting = (name) => calls.filter(c => c.name === name);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 
-let micsOpen = 0;
+let micsOpen = 0, micNode = null;
 const node = () => ({ connect: (to) => to, disconnect() { }, port: {}, gain: {} });
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
     permissions: { query: async () => ({ state: 'granted' }) },
     mediaDevices: { getUserMedia: async () => { micsOpen++; const track = { stop() { micsOpen--; }, addEventListener() { } }; return { getTracks: () => [track], getAudioTracks: () => [track] }; } },
 } });
-globalThis.AudioContext = class { currentTime = 0; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
-globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); } };
+globalThis.AudioContext = class { currentTime = 0; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
+globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
 globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
 
@@ -121,6 +122,23 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     void finish(); await settle();
     waiting('pause')[1].res(state({ state: 'paused', epoch: 2 })); await settle();
     ok('End while Resume waits ends it, and nothing resumes', now().phase === 'idle' && waiting('resume').length === 1, [now().phase, calls.map(c => c.name)]);
+}
+{
+    // A phone on a slow link: many pieces of sound are made while one is on its way.
+    await begin();
+    const sent = [];
+    sound = (_id, pcm, epoch) => new Promise(res => { sent.push({ pcm: new Int16Array(pcm), epoch, res: () => res({ status: 204 }) }); });
+    const piece = (v) => micNode.port.onmessage({ data: { samples: new Float32Array(1600).fill(v / 100) } });
+    for (let i = 1; i <= 15; i++) piece(i);
+    await settle(); sent[0].res(); await settle();
+    const firsts = (s) => Array.from({ length: s.pcm.length / 1600 }, (_, i) => Math.round(s.pcm[i * 1600] / 327.67));
+    ok('sound that waited for a slow link goes in one request, in order', sent.length === 2 && firsts(sent[0]).join() === '1' && firsts(sent[1]).join() === '2,3,4,5,6,7,8,9,10,11,12,13,14,15', sent.map(firsts));
+    for (let i = 0; i < 30; i++) piece(20);
+    sent[1]?.res(); await settle();
+    ok('...never more than the server takes at once', sent.at(-1).pcm.byteLength === 64_000 && sent.at(-1).pcm.byteLength <= 64 * 1024, sent.at(-1).pcm.byteLength);
+    sent.at(-1).res(); await settle();
+    sound = async () => ({ status: 204 });
+    await finish();
 }
 {
     const t = await begin();
