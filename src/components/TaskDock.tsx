@@ -271,7 +271,7 @@ function RowProgress({ task }: { task: AITaskSummary }) {
 /** `first`: at the top of a card or a list that draws its own edge. */
 const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-center bg-surface', phone ? 'min-h-14' : 'min-h-12 [@media(pointer:coarse)]:min-h-14', !first && 'border-t border-hairline');
 /** The part of a row that is one press. The ring is inside: the bar clips. */
-const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset`;
+const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 interface TaskRowProps {
     task: AITaskSummary;

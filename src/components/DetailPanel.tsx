@@ -285,7 +285,7 @@ export default function DetailPanel() {
                 {!isMobile && !editingTitle && <Breadcrumbs />}
                 <div ref={headerRow} className="flex flex-wrap items-center gap-1">
                 {phoneNav && (
-                    <IconButton data-close="back" onClick={() => selectNode(null)} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
+                    <IconButton data-close="back" size="sm" onClick={() => selectNode(null)} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
                 )}
                 {editingTitle ? (
                     <input
