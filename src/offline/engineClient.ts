@@ -40,6 +40,8 @@ let engine: Engine | null = null;
 /** Started twice with this, it failed twice. Until the computer has been back: what was missing may have come from it. */
 let hopeless = '';
 let failures = 0;
+/** Did the last one start, and take every answer? What fails after that is one request's. */
+let up = false;
 
 function stop(): void {
     engine?.worker.terminate();
@@ -108,6 +110,7 @@ const keyOf = () => heldCourses().map(c => `${c.uuid} ${c.tag}`).join();
 
 /** An engine that knows all this device knows. */
 async function upToDate(): Promise<Engine | null> {
+    up = false;
     await answersKnown();
     if (!coursesOpen()) { stop(); return null; }
     const key = keyOf();
@@ -130,16 +133,17 @@ async function upToDate(): Promise<Engine | null> {
         engine.given.set(a.id, recorded ? undefined : reply);
     }
     failures = 0;
+    up = true;
     return engine;
 }
 
 let turn: Promise<unknown> = Promise.resolve();
-/** What fails is tried once more before the next has its turn: a screen gets all it asked for, or nothing. */
+/** What fails is tried once more before the next has its turn: nothing would ask again for a part of a screen that did not come. */
 function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
     const failed = (e: unknown) => {
         console.error('[study engine]', e);
         stop();
-        if (++failures >= 2) hopeless = keyOf();
+        if (!up && ++failures >= 2) hopeless = keyOf();
         return null;
     };
     const mine = turn.then(work).catch((e) => { failed(e); return work(); }).catch(failed);
