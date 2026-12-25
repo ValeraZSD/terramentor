@@ -1,6 +1,7 @@
-import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { api } from '../api';
+import { BreakProposals } from './breaks/BreakProposals';
 import { useStore } from '../store';
 import Markdown from './Markdown';
 import { splitOpenTargets, splitDestinations, splitTutorActions, type Destination } from '../utils/tutorActions';
@@ -58,6 +59,7 @@ import { AlertTriangle, ArrowDown, ArrowUpRight, History, Loader2, Paperclip, Re
 import { DEFAULT_WIDTH, MIN_WIDTH } from './assistantPanel';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
+import ActionLine from './ui/ActionLine';
 import { FOCUS_RING } from './ui/vocabulary';
 import { Chip } from './ui/Chip';
 import { TextInput } from './ui/Field';
@@ -73,6 +75,12 @@ import { speechAvailable } from '../utils/readAloud';
 import { questionHash } from '../utils/questionHash';
 import OwnLine from './ui/OwnLine';
 import { ConnectionLine } from './ConnectionLine';
+import TalkBar from './talk/TalkBar';
+import TalkButton from './talk/TalkButton';
+import TalkLog from './talk/TalkLog';
+import TalkNotice from './talk/TalkNotice';
+import LostWords from './talk/LostWords';
+import { askInTalk, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -114,6 +122,8 @@ const REATTACH_DELAY_MS = 1500;
 const STREAM_PAINT_MS = 80;
 /** Below this much room the search field scrolls with the list, so a whole result shows. */
 const PIN_FIELD_REM = 20;
+/** This close to the end of the log counts as at it, while a talk writes there. */
+const TALK_FOLLOWS_PX = 80;
 
 const QUICK_PROMPTS = [
     k('What should I do today?'),
@@ -148,9 +158,12 @@ function messageTargets(content: string, labels: Record<number, ResolvedTarget>)
         .filter((t): t is ResolvedTarget => Boolean(t));
 }
 
+/** A stored time as an instant: SQLite writes UTC as `YYYY-MM-DD HH:MM:SS`, which `new Date` reads as local. */
+const storedTime = (at: string) => new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(at) ? `${at.replace(' ', 'T')}Z` : at);
+
 /** Local calendar day of a timestamp, as a stable `YYYY-M-D` key. */
 function dayKey(iso: string): string {
-    const d = new Date(iso);
+    const d = storedTime(iso);
     if (Number.isNaN(d.getTime())) return '';
     return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 }
@@ -169,7 +182,7 @@ function dayKey(iso: string): string {
  * is also what `dayKey` groups by.
  */
 function dayLabel(iso: string, t: TFunction): string {
-    const d = new Date(iso);
+    const d = storedTime(iso);
     if (Number.isNaN(d.getTime())) return '';
     const today = new Date();
     const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
@@ -1641,8 +1654,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // one: the panel switches to it (the switcher is locked while a turn
     // streams, so this is only ever a turn started elsewhere or before a
     // reload, and it is in the newest conversation anyway).
+    //
+    // A talk holds the panel on its own conversation: a turn started elsewhere
+    // is followed once the talk is over.
+    const talkRuns = useTalk(s => s.phase !== 'idle');
     useEffect(() => {
-        if (!open || streaming) return;
+        if (!open || streaming || talkRuns) return;
         const active = useStore.getState().aiTasks.find(t => t.kind === 'today_chat'
             && (t.status === 'running' || t.status === 'queued'));
         if (!active || attachedRef.current.has(active.id)) return;
@@ -1663,7 +1680,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         loadHistory(target)
             .catch(() => null)
             .then(() => {
-                if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
+                // A talk began while it was read: followed once that is over.
+                if (useTalk.getState().phase !== 'idle') attachedRef.current.delete(active.id);
+                else if (openRef.current && !abortRef.current && conversationIdRef.current === target) attachToTask(active.id);
                 else {
                     attachedRef.current.delete(active.id);
                     if (conversationIdRef.current !== target) leftRef.current.add(active.id);
@@ -1671,7 +1690,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             });
         // The conversation is in the list for a turn left above: coming back
         // to it is what follows it then.
-    }, [open, streaming, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
+    }, [open, streaming, talkRuns, chatTasks, released, conversationId, loadHistory, attachToTask, switchTo]);
 
     // And a global turn that already FAILED while nobody was watching. The
     // question comes off the screen with the failure (the server drops an
@@ -1779,6 +1798,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const wasUnread = unreadRef.current;
         unreadRef.current = false;
         pickRef.current++;
+        // Words of a talk that are saved and not read back yet (that read
+        // failed, or is on its way) stay above the question: their own log
+        // goes with the talk's line, and the next history replaces them.
+        const talk = useTalk.getState();
+        if (talk.over && talk.conversationId === conversationIdRef.current) {
+            const held = new Set(messagesRef.current.map(m => m.id));
+            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
+            if (said.length) {
+                messagesRef.current = [...messagesRef.current, ...said];
+                setMessages(messagesRef.current);
+            }
+        }
+        clearTalkNotice();
 
         // A spliced bubble saying exactly what is being sent now IS that send's
         // text — retire it so the real send replaces it instead of stacking a
@@ -2107,14 +2139,19 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // that joined it) stays in the box for Send, and never leaves later by
     // itself.
     const turnRunning = streaming || chatTaskRunning;
+    // A talk holds the conversation it was started in: what is said goes there.
+    const talkPhase = useTalk(s => s.phase);
+    const talking = talkPhase !== 'idle';
     const holdsFiles = composer.busy || composer.ready.length > 0 || composer.failed.length > 0;
     useEffect(() => {
         if (asking === null) return;
         const mine = open && input === asking && !holdsFiles;
-        if (mine && !turnRunning && (loadingHistory || checking)) return;
+        if (mine && !turnRunning && (loadingHistory || checking || talkPhase === 'starting')) return;
         setAsking(null);
-        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning) void send(asking);
-    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, send]);
+        if (mine && !unreadRef.current && status && !statusStale && !cannotAnswer && !turnRunning && !talking) void send(asking);
+        // Asked while a talk goes on: the tutor in it answers, or a paused one says so and holds it in its field.
+        else if (mine && talking) void askInTalk(asking).then(said => { if (said) setInput(now => (now === asking ? '' : now)); });
+    }, [asking, open, input, holdsFiles, loadingHistory, status, statusStale, checking, cannotAnswer, turnRunning, talkPhase, talking, send]);
 
     // Coming back to the app re-reads the conversation. A phone suspends the
     // page while another app is in front; whatever this panel showed at that
@@ -2190,8 +2227,74 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (typingIsCheap()) requestAnimationFrame(() => inputRef.current?.focus());
     };
 
+    // The talk's own conversation comes on screen when it starts, and is read
+    // again as each turn is stored: the rows then replace the spoken words
+    // under them (TalkLog). A panel that was closed meanwhile catches up when
+    // it opens. An answer still being written here finishes first.
+    const talkBegun = useTalk(s => s.begun);
+    const talkKept = useTalk(s => s.kept);
+    const talkConversation = useTalk(s => s.conversationId);
+    const talkTitle = useTalk(s => s.title);
+    /** From the first word until the line saying what it cost is put away. */
+    const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
+    /** Words of a talk stand in the log: what a new chat says of itself does not belong around them. */
+    const talkWords = useTalk(s => s.turns.length > 0) && talkOnScreen;
+    const talkSeenRef = useRef<{ begun: number; kept: number; conversation: number | null }>({ begun: 0, kept: 0, conversation: null });
+    /** The reader is at the end of the log, so the talk keeps the newest words in sight; scrolled up, it leaves them where they are. */
+    const followTalkRef = useRef(true);
+    const showTalk = useRef<() => void>(() => { });
+    showTalk.current = () => {
+        const seen = talkSeenRef.current;
+        const begun = seen.begun !== talkBegun;
+        if (!begun && seen.kept === talkKept) return;
+        talkSeenRef.current = { begun: talkBegun, kept: talkKept, conversation: talkConversation };
+        // Once it is over the learner may be reading another conversation: that one stays.
+        if (!begun && !talking && conversationIdRef.current !== seen.conversation) return;
+        if (begun) followTalkRef.current = true;
+        if (begun ? (talkConversation === null || talkConversation !== conversationIdRef.current) : talkConversation !== conversationIdRef.current) {
+            setAsking(null);
+            switchTo(talkConversation);
+            // The first words made the conversation: what is on screen is it already.
+            if (begun) resetView();
+        }
+        if (begun) { setShowList(false); setStoppedPartial(false); }
+        if (talkConversation !== null) loadHistory().catch(() => { /* the spoken words stay on screen, and the next turn reads again */ });
+    };
+    useEffect(() => { if (open && !streaming) showTalk.current(); }, [open, streaming, talkBegun, talkKept]);
+    const keepTalkInSight = useCallback(() => { if (followTalkRef.current) scroll.toBottom(); }, [scroll]);
+    // Read back rows are taller than the spoken words they replace (their sources).
+    useLayoutEffect(() => { if (talkOnScreen) keepTalkInSight(); }, [talkOnScreen, talking, messages, keepTalkInSight]);
+    // The bar under the log grows and shrinks with what it says: the newest
+    // words stay above it.
+    useEffect(() => {
+        const log = scroll.ref.current;
+        if (!open || !talkOnScreen || !log || typeof ResizeObserver === 'undefined') return;
+        const watch = new ResizeObserver(keepTalkInSight);
+        watch.observe(log);
+        return () => watch.disconnect();
+    }, [open, docked, talkOnScreen, scroll, keepTalkInSight]);
+    // The bar takes the message box's place and gives it back: focus that was
+    // in the one that went does not fall out of the panel.
+    const talkBarRef = useRef<HTMLDivElement>(null);
+    const wasTalking = useRef(false);
+    useEffect(() => {
+        if (wasTalking.current === talking) return;
+        wasTalking.current = talking;
+        // Typed to the tutor and never sent: it waits in the message box instead.
+        const { text: typed, said } = talking ? { text: '', said: null } : takeTalkDraft();
+        if (typed) setInput(now => (now.trim() ? `${now}\n\n${typed}` : typed));
+        // The tutor did get it: it is not offered a second time, unless it was changed here since.
+        void said?.then(yes => { if (yes) setInput(now => (now === typed ? '' : now.endsWith(`\n\n${typed}`) ? now.slice(0, -typed.length - 2) : now)); });
+        if (!open || (document.activeElement && document.activeElement !== document.body)) return;
+        if (talking) talkBarRef.current?.focus({ preventScroll: true });
+        else if (typingIsCheap()) inputRef.current?.focus({ preventScroll: true });
+    }, [talking, open, inputRef]);
+    const heldIds = useMemo(() => new Set(messages.map(m => m.id)), [messages]);
+
     const openConversation = (c: ChatConversation, messageId?: number) => {
         if (streaming) return;
+        // Only the talk itself brings the view to its newest words, not coming back to it later.
+        if (!talking) followTalkRef.current = false;
         // A question still waiting to go was asked of the conversation before this one.
         setAsking(null);
         // Opened from a search's answer: the words of the answer on screen (a
@@ -2356,12 +2459,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         onDragEnter: (e: React.DragEvent) => {
             if (!isFileDrag(e.dataTransfer?.types)) return;
             dragDepth.current = nextDragDepth(dragDepth.current, 'enter');
-            setDragging(true);
+            // A talk takes no files: there is no message for them to go with.
+            if (!talking) setDragging(true);
         },
         onDragOver: (e: React.DragEvent) => {
             if (!isFileDrag(e.dataTransfer?.types)) return;
             e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
+            e.dataTransfer.dropEffect = talking ? 'none' : 'copy';
         },
         onDragLeave: (e: React.DragEvent) => {
             if (!isFileDrag(e.dataTransfer?.types)) return;
@@ -2375,7 +2479,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             setDragging(false);
             // Taken during a turn as well, like the "+" menu and a paste: the
             // file waits in the composer for the next message.
-            composer.add(e.dataTransfer.files);
+            if (!talking) composer.add(e.dataTransfer.files);
         },
     };
 
@@ -2388,6 +2492,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const key = dayKey(m.created_at);
         if (key && key !== lastDay) { dayStarts.add(m.id); lastDay = key; }
     }
+    // A conversation that is all from today needs no "Today" above it.
+    if (dayStarts.size === 1 && lastDay === dayKey(new Date().toISOString())) dayStarts.clear();
 
     // The in-flight turn is spliced into the list under its reserved id, so
     // when the stream ends the same slot/key hosts the final message and React
@@ -2422,11 +2528,13 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     // and so does this one once the chat job has a model of its own.
     const noModelCard = !!turnError?.noModel && isAINotConnected(status) && status?.chatReady !== true;
 
+    const talkAbout = selectedNodeId != null ? { nodeId: selectedNodeId } : feedFocusItemId != null ? { feedItemId: feedFocusItemId } : null;
+
     const panel = (
         <aside
             // Docked or not it runs the screen's full height at its right edge.
-            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-white dark:bg-slate-800 border-s border-slate-200 dark:border-slate-700 flex flex-col ${
-                docked ? 'shrink-0' : 'w-full sm:w-[28rem] max-w-full shadow-2xl'
+            className={`relative h-full min-h-0 safe-pt-0 safe-pb-0 safe-pe-0 bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 flex flex-col ${
+                docked ? 'shrink-0 border-s' : 'w-full sm:border-s sm:w-[28rem] max-w-full shadow-2xl'
             }`}
             style={docked ? { width } : undefined}
             aria-label={tr("Assistant")}
@@ -2471,15 +2579,16 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 />
             )}
 
-            <AssistantHeader status={status} loading={status ? statusStale : statusLoading}>
+            <AssistantHeader status={status} loading={status ? statusStale : statusLoading}
+                about={talking ? `Google Gemini · ${talkTitle || tr("Talk with the tutor")}` : undefined}>
                 <div className="flex items-center gap-1 shrink-0">
-                    {/* Both lock while a turn streams: the answer being written
-                        belongs to the conversation on screen. */}
+                    {/* Both lock while a turn streams or a talk runs: what is
+                        written or said belongs to the conversation on screen. */}
                     <IconButton
                         size="sm"
                         variant={showList ? 'subtle' : 'quiet'}
                         onClick={() => { if (!showList) refreshList(); setShowList(v => !v); }}
-                        disabled={streaming}
+                        disabled={streaming || talking}
                         aria-pressed={showList}
                         label={tr("Conversations")}
                         icon={<History className="w-4 h-4" />}
@@ -2487,7 +2596,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     <IconButton
                         size="sm"
                         onClick={newChat}
-                        disabled={streaming || (conversationId == null && messages.length === 0 && !showList)}
+                        disabled={streaming || talking || (conversationId == null && messages.length === 0 && !showList)}
                         label={tr("New chat")}
                         icon={<SquarePen className="w-4 h-4" />}
                     />
@@ -2512,6 +2621,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             <div className="relative flex-1 min-h-0 flex flex-col">
             <div
                 ref={scroll.scrollerRef}
+                onScroll={talkOnScreen ? e => {
+                    const el = e.currentTarget;
+                    followTalkRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < TALK_FOLLOWS_PX;
+                } : undefined}
                 role="log"
                 aria-live="off"
                 aria-label={tr("Conversation")}
@@ -2541,7 +2654,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     </div>
                 )}
 
-                {!loadingHistory && messages.length === 0 && !streaming && (
+                {!loadingHistory && messages.length === 0 && !streaming && !talking && !talkWords && (
                     <div className="text-sm text-slate-500 dark:text-slate-400 space-y-3">
                         <p>
                             {tr("Ask about your day, your backlog, whatever is on screen, or anything you are studying. With a topic open it knows that topic, its notes and its documents.")}
@@ -2578,7 +2691,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     let choicesDrawn = choices.length === 0;
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + choices.length
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
                         + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
@@ -2599,7 +2712,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                 <div className="flex flex-col items-end gap-1.5 w-full">
                                     {m.attachments?.length ? <MessageAttachments attachments={m.attachments} /> : null}
                                     {m.content ? (
-                                        <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-sm whitespace-pre-wrap break-words select-text">
+                                        <p className="max-w-[85%] px-3 py-2 rounded-2xl rounded-ee-sm bg-accent text-white text-body sm:text-sm whitespace-pre-wrap break-words select-text">
                                             {/* Who is speaking, for a screen reader reading the log. */}
                                             <span className="sr-only">{tr("You said:")} </span>
                                             {/* In its own direction: an English question in the Arabic interface. */}
@@ -2661,7 +2774,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                         <Markdown
                                                             content={shown}
                                                             // `read-answer`: what Read aloud reads.
-                                                            className="read-answer text-sm leading-6 text-slate-700 dark:text-slate-200 select-text"
+                                                            className="read-answer text-body leading-7 sm:text-sm sm:leading-6 text-slate-700 dark:text-slate-200 select-text"
                                                             streaming={arriving && j === pieces.length - 1}
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}
@@ -2702,7 +2815,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 newest message, so a reload draws the same. */}
                                             <ChoiceButtons
                                                 choices={choices}
-                                                live={!streaming && choicesLive(displayMessages, index, streaming)}
+                                                live={!streaming && !talking && choicesLive(displayMessages, index, streaming)}
                                                 disabled={cannotAnswer}
                                                 onPick={(answer, byKeyboard) => {
                                                     send(answer, { keepComposer: true });
@@ -2781,6 +2894,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 offered for About you: drawn only once
                                                 the server found it in their own typed
                                                 words and none of the refused kinds. */}
+                                            <BreakProposals breaks={writes.breaks} catchUps={writes.catchUps} />
                                             <RememberProposals
                                                 remembers={writes.remembers}
                                                 turnKey={turnKey}
@@ -2793,7 +2907,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                 `[[open:…]]` markers are stripped: they
                                                 are an instruction to this app, and mean
                                                 nothing anywhere else. */}
-                                            {(body.trim() || prepared) && (
+                                            {(body.trim() || prepared) && (writes.breaks.length + writes.catchUps.length === 0 || body.trim().length > 200) && (
                                                 <div className="flex items-center gap-1">
                                                     <ReadAloudButton
                                                         find={b => {
@@ -2852,7 +2966,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         /* A followed turn whose question text did not survive in the
                             task's meta has nothing to retry — an empty send would
                             silently do nothing. */
-                        retryDisabled={streaming || cannotAnswer || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
+                        retryDisabled={streaming || talking || cannotAnswer || (!turnError.text && (retryFiles ? !retryFiles.length : !composer.ready.length))}
                         onRetry={() => {
                             const t = turnError.text;
                             const tapped = turnError.keptIn === 'choices' || !!turnError.picked;
@@ -2900,6 +3014,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </p>
                     </>
                 )}
+                {/* A talk's first words make its conversation: until the panel is on it, they stand in the new chat. */}
+                {(talkOnScreen || (talking && conversationId === null)) && !streaming && <TalkLog held={heldIds} onGrow={keepTalkInSight} />}
                 </div>)}
             </div>
             {!showList && moreBelow && (
@@ -2920,6 +3036,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             </div>
 
             <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 p-3 space-y-2 select-none">
+                <LostWords className="rounded-lg px-3" />
+                <TalkNotice onLeave={() => { if (!docked) onClose(); }} />
+                {talking && (
+                    <div ref={talkBarRef} tabIndex={-1} className="space-y-3 outline-none">
+                        {/* A written answer still coming can be stopped, though its own button is in the box put away. */}
+                        {streaming && <ActionLine><Button size="sm" variant="neutral" icon={<Square className="w-4 h-4" aria-hidden="true" />} onClick={stop}>{tr("Stop generating")}</Button></ActionLine>}
+                        <TalkBar />
+                        <AiDisclosure />
+                    </div>
+                )}
+                {/* Kept while a talk runs, with what was typed in it. */}
+                <div className={talking ? 'hidden' : 'space-y-2'}>
                 {/* Said BEFORE the learner types, not after a send fails: with AI
                     off the header still names the model, and the first sign of
                     trouble was an error under a question already written. Only
@@ -2949,7 +3077,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 )}
                 {/* Not with files attached: a starter pressed then would send
                     the files with a question about something else. */}
-                {messages.length === 0 && !streaming && !showList && composer.files.length === 0 && (
+                {messages.length === 0 && !talkWords && !streaming && !showList && composer.files.length === 0 && (
                     <div className="flex flex-wrap gap-1.5">
                         {(behind ? [...QUICK_PROMPTS, BEHIND_PROMPT] : QUICK_PROMPTS).map(p => (
                             <Chip key={p} disabled={cannotAnswer} onClick={() => send(tr(p), { untyped: [tr(p)] })}>
@@ -3033,6 +3161,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         placeholder={offering ? tr("Or type your own answer…") : tr("Ask anything…")}
                         className="flex-1 min-w-0 min-h-11 px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none focus:ring-1 focus:ring-inset focus:ring-accent focus:border-accent dark:focus:border-accent transition resize-none select-text"
                     />
+                    {/* Talking about the topic on screen, in this conversation (Labs). */}
+                    {talkAbout && !streaming && (
+                        <TalkButton about={talkAbout} conversationId={conversationId} size="lg" variant="subtle" disabled={turnRunning || loadingHistory} />
+                    )}
                     {streaming ? (
                         <IconButton size="lg" variant="subtle" onClick={stop} label={tr("Stop generating")} tooltip={false} icon={<Square className="w-4 h-4" />} />
                     ) : (
@@ -3075,6 +3207,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         </span>
                     ) : null}
                 />
+                </div>
             </div>
         </aside>
     );

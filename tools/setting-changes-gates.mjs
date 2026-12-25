@@ -462,6 +462,7 @@ for (const e of SETTINGS_INDEX) {
     if (!said.includes(guide.does) || !said.includes(guide.changes) || !said.includes(`[[go:settings:${e.id}]]`)) poor.push(e.id);
     if (guide.readOnly && !(said.includes(guide.readOnly) && /cannot change/.test(said))) poor.push(`${e.id}: no reason`);
     if (guide.act === 'marker' && !(e.keys ?? []).filter(key => SETTABLE_KEYS.includes(key)).every(key => said.includes(`[[set:${key}:`))) poor.push(`${e.id}: no marker`);
+    if (guide.act === 'break' && !said.includes('```break')) poor.push(`${e.id}: no block`);
     for (const key of Object.keys(guide.rows ?? {})) if (!said.includes(key) || !said.includes(C.takes(key))) poor.push(`${e.id}: ${key}`);
     for (const why of Object.values(guide.leave ?? {})) if (!said.includes(why)) poor.push(`${e.id}: a row left out unsaid`);
     const brought = t.names().filter(n => ACTIONS.includes(n)).join();

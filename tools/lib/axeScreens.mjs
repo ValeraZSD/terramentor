@@ -16,7 +16,7 @@ export const READY = {
     'new-course-form': `document.querySelector('[role="dialog"] input, [role="dialog"] textarea')`,
     'course-dashboard': `document.querySelector('main [data-band]')`,
     outline: `document.querySelector('main [data-category-id]')`,
-    topic: `document.querySelector('[aria-label="Close detail panel"]')`,
+    topic: `document.querySelector('[data-close]')`,
     // The pressed tab wears the accent underline at once; its two lists stand
     // in their sections only once both have been read (a spinner until then).
     'topic-questions': `document.querySelector('[data-tab="questions"].border-accent') && document.querySelector('[data-section="questions"]') && document.querySelector('[data-section="cards"]')`,

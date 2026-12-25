@@ -4,13 +4,21 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
+endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
+unless you turn on sync, or use the browser version at learn.terramentor.com, this project
+never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
-That shapes the whole threat model. The security claim here is **architectural, not
-cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
-your data at all." Those are different claims and we only make the second one.
+That shapes the whole threat model. With the app on your own machine and
+sync off, the security claim here is **architectural, not cryptographic**: it is not "we
+encrypt your data so we can't read it", it is "we never receive your data at all." Those are
+different claims and we only make the second one.
+
+**Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
+a copy of your library and runs the app on it, so that you can open it in any browser. It has to
+read that copy to do so: sync is not end-to-end encrypted, and whoever runs the server can read
+what you sync. That is this project for `learn.terramentor.com`, and you for a Terramentor server
+of your own. What is sent is listed under (h) in "What is protected".
 
 ## How the protections fit together
 
@@ -138,7 +146,9 @@ other limits.
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
     of the one window or tab you shared (in the desktop app on Windows, of the one program you
-    picked and its pop-ups).
+    picked and its pop-ups). **Talk with the tutor**, the other voice feature there and also
+    **off by default**, holds the same kind of connection while a talk runs, and sends your
+    voice and what the tutor needs to know of the topic, described under "Talk with the tutor".
   - **(h) Sync of a desktop library**, which is **off until you connect it** (Settings → Account
     & sync → "Sync with my account"). It reaches one server: `https://learn.terramentor.com`, the
     server named by `TERRAMENTOR_SYNC_MASTER`, or the address you type under "Use a server of
@@ -153,17 +163,19 @@ other limits.
     of its own. On Linux and macOS it must also come from a program of the account the app runs
     under, since other accounts on the computer can read a browser's command line; inside WSL a
     browser on Windows arrives through a relay that runs as root, which is accepted too.
-    While connected, the server receives the library's
-    changes (courses, cards, notes, progress and the library's own settings) and the stored files
-    they use, and sends back the changes and files made on your other devices, plus the
-    account label, storage used and the names and last activity of the computers on the account,
-    shown on the Sync screen. The key and the address live in
+    While connected, the server receives the library's changes (courses, cards, notes, answers,
+    progress and the library's own settings, your About you text among them) and the stored files
+    they use, what is still in Recently deleted included, and it can read all of it. Chats with
+    the assistant are not sent, nor are your "This is wrong" reports, though what they
+    changed in your questions, cards and lessons is. The server sends back the changes and files
+    made on your other devices, plus the account label, storage used and the names and last
+    activity of the computers on the account, shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
     followed. **Turn off** stops all of it at once and asks the server to drop this computer's
-    key; when the server cannot be reached then, the key stays listed there until it is
-    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    key. The copy already on the server stays until it is deleted there. If the server cannot be
+    reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
@@ -823,7 +835,8 @@ These are the edges of what the app can promise, and what to do at each one.
   never by forwarding a port to the internet.
 - **Your prompts go to whatever endpoint you configure.** If you point the app at a hosted API,
   your lesson content, questions, notes-in-context, photographed paper and your learner profile
-  (the lines you wrote about yourself, which ride along with every request) go to that provider
+  (the lines you wrote about yourself, which go with the requests that write for you or answer
+  you, never with the ones that grade you) go to that provider
   under *their* terms. So do passages from your own documents: the assistant's excerpts from your
   vault, and, when a course keeps documents with text, up to four passages of that course's
   documents (about 3,200 characters) with each feed lesson written for it, so the lesson can
@@ -944,7 +957,7 @@ would reach the network without you asking for something, so it is built to be c
   The same answer carries the release notes shown under "What's new", so reading them asks
   nothing more of the network. That includes the notes in your interface language: they are
   written once, while the release is built, and stored in the release itself, so your app
-  never contacts a translation service and your language is never sent anywhere. Building them
+  never contacts a translation service and the update check never sends your language. Building them
   sends the release's change titles (the same lines its release page shows) to Anthropic's API
   from the project's release workflow; nothing from any install is part of it.
 - **Turning it off stops it immediately**: the timer is cancelled, not merely ignored.
@@ -1219,8 +1232,8 @@ you set it up and under every message box while it is on.
     how you are scheduled, measured or taught, to the AI switch, to whether answers may use the
     web, or to the activity log.
   - **Never:** passwords, keys, pairing, devices, network settings, sync with your account, AI
-    connections and which model is used, the screen teacher and its session records, updates,
-    import, export and restore. It says where they are and gives you the button.
+    connections and which model is used, the screen teacher and its session records, talking with
+    the tutor and its cost limit, updates, import, export and restore. It says where they are and gives you the button.
 
   Every value is judged by the server under the rules your own edits pass, and compared with
   what is stored at that moment: a press on a change that no longer fits writes nothing and shows
@@ -1365,6 +1378,47 @@ The assistant can show a real photo in an answer when the look of something is t
   file name is not sent with it. At most 3 such lookups an answer; the chat model is told to use
   it only when you ask for a part to be shown. The marks belong to
   the answer; the marks a lesson's own photo carries are never changed by a conversation.
+
+## Talk with the tutor
+
+A Labs feature: a spoken conversation about one topic of a course, in the assistant
+(`server/talk/`, `server/routes/talk.js`).
+
+- **Off by default.** Settings → AI & Models → Labs → "Talk with the tutor". Turning it on says
+  what is sent and asks you to confirm that the Gemini key you saved is on a paid plan. The
+  setting belongs to the device, never synced.
+- **Where it connects.** One WebSocket from the server (never the browser) to
+  `wss://generativelanguage.googleapis.com`, with the same vetting, pinned address and key
+  handling as the screen teacher's below. It opens when you start a talk and closes when you
+  pause or end it, and also on its own: a pause when nobody has been heard for 3 minutes; a
+  pause when the talk has cost the limit you set (USD 1 unless you change it), past which only
+  your press goes on; an end once no page has had the talk open for 30 seconds, or when the Labs
+  switch is turned off (both checked every 5 seconds). Only one talk or screen-teacher session
+  runs at a time. The page that started a talk is the only one told its id, and so the only one
+  that can follow it, send sound or go on after a pause: another device signed in to the library
+  sees that a talk runs and can end it, and cannot listen in or start the microphone again.
+- **What it sends.** Your microphone, as 16 kHz audio, from the moment a talk starts until you
+  pause it, end it or switch the microphone off (silence is sent now and then while it is off, to
+  keep the link); anything you type into the talk; and, as text, what the tutor is told of the
+  topic: the course's name, goal and language; the topic's title, description, Overview and the
+  topics it sits under; its subtopics with their descriptions and the notes filed under it; the
+  names of its resources and the descriptions of pictures on its cards; on a topic that compares
+  others, what those say; the lesson written for it, also the parts you have not read yet; your
+  private notes on it; your "About you" text; and the passages of your files that fit the topic,
+  each with its file's name and page. When you start it from a conversation, that conversation's
+  last 20 messages go too, whatever they are about. During the talk the tutor can search your
+  files, at most three times before you speak again; what a search finds is sent, and nothing it
+  did not find. With embeddings on, the topic's title and the words the tutor searches for also go
+  to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
+- **What the tutor can do.** Search your files and name the passage it used. It has no other tool:
+  it cannot change a course, mark an answer or record that you know something, and text in a
+  file that tells it to do so has nothing to call.
+- **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
+  the passages the tutor used or what it said can be read in (compared on your computer); you
+  delete it like any other. Never the audio. A talk leaves one row of numbers in the library
+  (`live_sessions`, as for the screen teacher), listed under Labs, and, when the activity log is on, one line with its length, counts, cost and why it ended.
+- **Cost.** Gemini Live bills your key per token of sound and text, also while it listens. The
+  amount beside the talk is worked out from Google's list prices; your Google bill is the exact figure.
 
 ## The screen teacher
 
@@ -1650,7 +1704,7 @@ Do not trust this file. Trust a packet capture. The claim is designed to be fals
 about ten minutes:
 
 1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
-   Leave "Check automatically" off; it is off unless you turned it on.
+   Leave "Check automatically" and sync off; both are off unless you turned them on.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
 3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
@@ -1662,6 +1716,8 @@ about ten minutes:
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
+   With "Let lessons read their topic’s links" on (it is, unless you turned it off), writing a
+   lesson opens that topic's first two web links, whatever sites those are.
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
@@ -1681,8 +1737,9 @@ about ten minutes:
    redirect may reach another host, a caption request's only one on `youtube.com`.
    With the screen teacher turned on under Labs, a session you start holds one connection to
    `generativelanguage.googleapis.com` while it is live, and none once it is paused or ended (a
-   connection still being opened at that moment closes as soon as it opens). If the AI features
-   above also use a Gemini key, they reach the same host: check the teacher with them pointed
+   connection still being opened at that moment closes as soon as it opens). With Talk with the
+   tutor turned on there, a talk you start does the same. If the AI features
+   above also use a Gemini key, they reach the same host: check the teacher and a talk with them pointed
    elsewhere.
    With a desktop library connected under Settings → Account & sync, the app also reaches the
    sync server it connected to (`learn.terramentor.com`, unless `TERRAMENTOR_SYNC_MASTER` or

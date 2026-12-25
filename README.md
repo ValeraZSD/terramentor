@@ -15,14 +15,14 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="SECURITY.md"><img alt="no account · no telemetry" src="https://img.shields.io/badge/no_account-no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="SECURITY.md"><img alt="no account needed · no telemetry" src="https://img.shields.io/badge/no_account_needed-no_telemetry-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
 Tell Terramentor what you want to learn and by when. The model you connect drafts the course
 and writes every lesson, diagram and question. Terramentor plans the course against your
 deadline, asks you to prove each topic rather than tick it off, and makes sure you remember what
-you learn. The app is free and has no account. The model is paid per use under your
+you learn. The app is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
@@ -205,12 +205,14 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Nothing reports back to this project. What leaves the machine is what a lesson or an
-answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, nothing reports back to this project. If you turn sync on, the server you
+connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
+project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
-needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
+needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research).
+Talk with the tutor and the screen teacher, off until you turn them on, connect to Google with your own Gemini key. [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 

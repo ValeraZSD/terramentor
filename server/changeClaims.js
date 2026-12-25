@@ -44,8 +44,8 @@ const ASKED_SHOWN = 400;
 
 /** The words of a line a setting's title can be known by: "of" and "the" name nothing. */
 const longWords = (text) => String(text).toLowerCase().match(/[\p{L}\p{M}\p{N}]{4,}/gu) ?? [];
-/** Words of titles that any question holds: "About you" is not named by "about". */
-const FILLER = new Set(['about', 'after', 'before', 'does', 'each', 'every', 'from', 'have', 'into', 'more', 'most', 'other', 'than', 'that', 'them', 'they', 'this', 'what', 'when', 'where', 'which', 'with', 'word', 'words', 'your']);
+/** Words of titles that any question holds: "About you" is not named by "about", nor "Talk with the tutor" by "did we talk about it?". */
+const FILLER = new Set(['about', 'after', 'before', 'does', 'each', 'every', 'from', 'have', 'into', 'more', 'most', 'other', 'talk', 'than', 'that', 'them', 'they', 'this', 'what', 'when', 'where', 'which', 'with', 'word', 'words', 'your']);
 /** @type {Map<string, Set<string>>} */
 const titleWords = new Map();
 /** Every word of the settings' titles, in the interface's language and in English. */
