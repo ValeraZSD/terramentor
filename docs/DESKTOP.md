@@ -3,7 +3,7 @@
 Terramentor runs as a desktop program on Windows, macOS and Linux: download a
 zip, unpack it, double-click (on a Mac, drag the app into Applications first).
 On Windows an installer is the other way in. The app carries its own runtime,
-so your machine needs nothing else, and there is no account.
+so your machine needs nothing else, and you need no account.
 
 This page is for two readers: someone running it, and someone changing how it
 is built. The first half is for the first reader.
