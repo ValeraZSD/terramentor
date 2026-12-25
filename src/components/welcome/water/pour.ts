@@ -23,7 +23,9 @@ function tongues(i: number, b: Vessel, wide: boolean): Frame['J'] {
     const all = wide ? [[0, .58, 1.5, -.2, .07], [.08, .62, 1.6, .42, .045], [.14, .62, 1.5, -.55, .045]] : [[0, .58, 1.5, .03, .05], [.1, .52, 1.6, -.2, .045], [.18, .52, 1.45, .13, .03]];
     return all.map(([from, takes, bend, aside, thick]) => {
         const s = max(0, i - from) / takes, r = .012 + thick * min(s, 1.4);
-        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.7, 1, ease(.1, .5, s)) * ease(0, .12, s) + .001];
+        const out = ease(0, .12, s);
+        // broad where it leaves the water, thin where it ends: a tube of one width with a round end is no running water
+        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * mix(1, .45, ease(.1, .6, s)) * out + .001, r * mix(.7, 2, ease(.1, .5, s)) * out + .001];
     });
 }
 

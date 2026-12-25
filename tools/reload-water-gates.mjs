@@ -89,6 +89,7 @@ console.log('--- 1. the water runs on across the page change ---');
         const falling = Array.from({ length: 33 }, (_, n) => pourIn(.06 + n * .02, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp));
         const midway = [.22, .28, .34].map((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J.map((j) => j[1]).sort((p, q) => p - q));
         ok(`on a ${name} one tongue leads and the others follow, each at its own height`, midway.every(([p, q, r]) => q - p > .06 && r - q > .02), midway.map((l) => l.map((y) => y.toFixed(2)).join('/')).join(' '));
+        ok(`on a ${name} each gets thinner towards its end once it is on its way`, [.28, .36, .44].every((t) => pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J.every(([, y, end, root]) => y > .7 || root > end * 1.8)), JSON.stringify(pourIn(.36, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp).J));
         ok(`on a ${name} each falls faster and faster`, [0, 1, 2].every((k) => { const y = falling.map((f) => f.J[k][1]); return y.at(-1) < .3 && y.every((v, n) => n < 2 || y[n - 2] >= .88 || v - y[n - 1] < y[n - 1] - y[n - 2] - 1e-5); }));
         // It is poured, not blown up: it opens to the width of the page while it is still high, and then one front runs down.
         const reach = (t) => { const f = pourIn(t, { x: .05, y: .88, w: .045, h: .025, r: .01 }, asp), k = f.size * 4 / (f.E[0] + f.E[1] + f.E[2] + f.E[3]); return { top: f.B[1] + f.E[3] * k, front: f.B[1] - f.E[2] * k, left: .05 - f.E[0] * k, right: .05 + f.E[1] * k }; };

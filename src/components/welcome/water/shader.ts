@@ -56,18 +56,23 @@ void main(){
  km=(O.x-l*am+wo*wb)/max(gd,.4);
  float tip=0.;
  if(J[0].w>0.)for(int i=0;i<3;i++){vec2 r=vec2(mix(G.x,J[i].x,.6),G.y),d=J[i].xy-r,u=p-r;float a=clamp(dot(u,d)/max(dot(d,d),1e-5),0.,1.),j,h,v;
-  u-=d*a;j=mix(J[i].w,J[i].z,a*(2.-a))-length(u)+wo*wb*.5;h=max(.16-abs(km-j),0.)/.16;v=ss(-.03,.03,j-km);
+  u-=d*a;j=mix(J[i].w,J[i].z,a)-length(u)+wo*wb*.5;h=max(.16-abs(km-j),0.)/.16;v=ss(-.03,.03,j-km);
   km=max(km,j)+h*h*.04*ss(.008,.05,J[i].w);nb=mix(nb,u*inversesqrt(dot(u,u)+1e-5),v);tip=mix(tip,ss(.55,1.,a),v);}
  // the two hang together by a neck
  float hk=max(O.y-abs(kv-km),0.)/O.y,k=max(kv,km)+hk*hk*O.y*.25,z0=sqrt(H.z),fast=K.x>0.?1.:ss(.8,1.25,length(m)/(l*am)),inV=ss(-.06,.06,kv-km);
  vec2 qv=q2*vec2(G.w/G.z,1.),n=mix(nb,qv*inversesqrt(dot(qv,qv)+.15*G.w*G.w),inV);
  float s=k;vec4 o=vec4(0.);
+ // poured: the lower edge foams along its whole width, also where the sides are faster than it
+ if(J[0].w>0.)fast=max(fast,ss(.1,-.3,nb.y));
  // it stands on the page and throws a shade there
  float sh=sk*fa*exp(min(k,0.)*75.)*ss(-.05,0.,k);
  if(s>-.05-O.z){
   // foam: on the edge that moves, and for a moment on what it has left behind
-  vec2 f=K.x>0.?m*K.w:p-normalize(m+1e-5)*O.x*.55,g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
-  float fi=ff*mix(.35,1.,max(fast,tip))*(K.x>0.?1.:max(.85*tip,1.-K.y*(ss(-.3,.9,nb.y)+.8*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
+  vec2 f=K.x>0.?m*K.w:p-normalize(m+1e-5)*O.x*.55,g;
+  // ...and its foam runs down with it: around a flat body the round pattern would be drawn out into streaks
+  if(J[0].w>0.)f=p+vec2(0.,E.z*.55);
+  g=A(f*vec2(1.7,1.3)+t*vec2(.1,.2)).rg-.5;f+=g*.035;f*=mix(1.,z0,.6);
+  float fi=ff*mix(.35,1.,max(fast,tip))*(K.x>0.?1.:max(.85*tip,1.-K.y*(ss(-.3,.9,nb.y)+.5*ss(.02,-.2,N(p*2.3+vec2(0.,dr+1.))))));
   float fo=F(f*vec2(1.9,2.1)-t*.05),fb=F(f*vec2(5.1,5.4)+vec2(.4+t*.12,t*.16)),lace=max(fo*(.72+.4*fb),fb*.9),b0=ss(-.22,.25,N(p*1.1-t*.1)),pa=ss(-.18,.2,N(p*1.5+vec2(-t*.1,.6+t*.2)));
   s+=fi*fw*(N(f*2.6+t*vec2(-.1,.4))*.5+.45*abs(N(f*3.4+t*.3+.3))+(fb-.5)*.1)/z0;
   float S=max(s,0.)*z0,z=S/fw/(.4+.9*b0*b0),w=(S+li)/(.95+N(vec2(y.x*1.3+.3,s*.4-t*.2)))+g.x*.08*fa*exp(-S*9.),
