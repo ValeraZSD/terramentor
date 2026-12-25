@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
-import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
+import { X, Check, AlertTriangle, BookOpen, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
 import { useTyping } from './PhoneNavBar';
@@ -12,6 +12,8 @@ import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
 import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
+import { useCourseReady } from '../hooks/useCourseReady';
+import type { CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
@@ -230,6 +232,28 @@ function useRowWords(task: AITaskSummary) {
     return { kindLabel, title, state, about: said(kindLabel) ? '' : kindLabel, own: false };
 }
 
+/** The same two lines while the app prepares a course that was just written:
+ *  what the learner can do, then what goes on by itself. No percentage and no
+ *  line along the edge; how far each task has got is in the list. */
+function useReadyWords(ready: CourseReady | null) {
+    const { t: tr } = useTranslation();
+    if (!ready) return null;
+    const { canStudy, lessons, projectName, work } = ready;
+    if (!canStudy) return { title: tr("Writing your first lesson"), state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
+    return {
+        title: tr("You can study now"),
+        state: lessons ? tr("Preparing more lessons") : taskTitle(work, tr),
+        about: projectName ?? '',
+        own: true,
+    };
+}
+
+/** Its shape: a book to open, or work the learner is waiting on. */
+function ReadyIcon({ ready }: { ready: CourseReady }) {
+    const Icon = ready.canStudy ? BookOpen : Loader2;
+    return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', !ready.canStudy && 'animate-spin')} aria-hidden="true" />;
+}
+
 /** The two lines, in both kinds of row. */
 function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
     phone: boolean; title: string; ownTitle: boolean; state: string; about: string; own: boolean;
@@ -285,11 +309,16 @@ interface TaskRowProps {
     onDismiss: () => void;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
+    /** The only row there is, while a new course is prepared. */
+    ready?: CourseReady | null;
 }
 
-function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
+function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
     const { t: tr } = useTranslation();
-    const accentVars = useTaskAccent(task.projectColor);
+    // The app's own colour while it speaks to the learner: in the course's, a red
+    // course read as something gone wrong.
+    const accentVars = useTaskAccent(ready ? null : task.projectColor);
+    const readyWords = useReadyWords(ready);
     const { kindLabel, title, state, about, own } = useRowWords(task);
     const written = progressSize(task);
     const active = isActive(task);
@@ -322,7 +351,7 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
             onFocusCapture={e => onHold(keyboardFocus(e.target))}
             onBlurCapture={() => onHold(false)}
         >
-            <RowProgress task={task} />
+            {!ready && <RowProgress task={task} />}
             <button data-dock
                 type="button"
                 data-task-open=""
@@ -333,12 +362,18 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
                 onClick={onDetails}
                 aria-haspopup="dialog"
                 className={PRESS}
-                aria-label={diagnosed
+                // Its two lines are its name then.
+                aria-label={ready ? undefined : diagnosed
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
-                <StateIcon task={task} />
-                <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
+                {ready && readyWords ? <>
+                    <ReadyIcon ready={ready} />
+                    <RowText phone={phone} ownTitle={false} {...readyWords} />
+                </> : <>
+                    <StateIcon task={task} />
+                    <RowText phone={phone} title={title} ownTitle={!task.labelKey} state={written ? `${state} · ${written}` : state} about={about} own={own} wraps={task.status === 'error'} />
+                </>}
             </button>
             {canOpen && place && (
                 <Button size={size} variant="neutral" className="me-1 shrink-0" onClick={onOpen} aria-label={tr(place.openKey)} title={tr(place.openKey)}>
@@ -364,13 +399,14 @@ function TaskRow({ task, phone, first, canOpen, onDetails, onOpen, onStop, onDis
 
 /** Several tasks, as one row: how many, how the first of them is going, and,
  *  when that one is over, how far the work that is still going has got. */
-function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }: {
-    lead: AITaskSummary; running: AITaskSummary | undefined; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+function SummaryRow({ lead, running, ready, count, phone, expanded, onToggle, onHold }: {
+    lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
 }) {
     const { t: tr } = useTranslation();
-    const accentVars = useTaskAccent((running ?? lead).projectColor);
+    const accentVars = useTaskAccent(ready ? null : (running ?? lead).projectColor);
+    const readyWords = useReadyWords(ready);
     const { title, state } = useRowWords(lead);
     const holdRef = useRef(onHold);
     holdRef.current = onHold;
@@ -381,7 +417,7 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
             onFocusCapture={e => onHold(keyboardFocus(e.target))}
             onBlurCapture={() => onHold(false)}
         >
-            {!expanded && running && <RowProgress task={running} />}
+            {!expanded && !ready && running && <RowProgress task={running} />}
             <button data-dock
                 type="button"
                 data-task-summary=""
@@ -390,13 +426,14 @@ function SummaryRow({ lead, running, count, phone, expanded, onToggle, onHold }:
                 className={PRESS}
             >
                 {/* Open, its words stay where they were, over the rows' own. */}
-                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : <StateIcon task={lead} />}
+                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
+                    : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
-                {!expanded && running && running !== lead && (
+                {!expanded && !ready && running && running !== lead && (
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
                         <Loader2 className="h-4 w-4 animate-spin text-accent-fg" aria-hidden="true" />
                         <span className="sr-only">{tr("Running")}</span>
@@ -428,6 +465,7 @@ export default function TaskDock() {
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
+    const ready = useCourseReady(aiTasks);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
 
@@ -649,12 +687,13 @@ export default function TaskDock() {
 
     const tasks = sortTasks(aiTasks);
     const allLeaving = tasks.every(t => leaving.has(t.id));
-    const row = (task: AITaskSummary, first: boolean) => (
+    const row = (task: AITaskSummary, first: boolean, only = false) => (
         <RowExit key={task.id} leaving={leaving.has(task.id)}>
             <TaskRow
                 task={task}
                 phone={phone}
                 first={first}
+                ready={only ? ready : null}
                 canOpen={task.status === 'done' && !!taskPlace(task) && !isHere(taskPlace(task))}
                 onDetails={() => setReading({ id: task.id, what: task.status === 'error' && task.failure ? 'failure' : 'record' })}
                 onOpen={() => goTo(task)}
@@ -675,8 +714,8 @@ export default function TaskDock() {
         </div>
     );
     const foot = tasks.length > 1
-        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
-        : row(tasks[0], !phone);
+        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onToggle={() => setExpanded(v => !v)} />
+        : row(tasks[0], !phone, true);
 
     return (
         <>

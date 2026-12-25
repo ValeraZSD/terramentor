@@ -323,7 +323,9 @@ export default function StudyDashboard() {
 
     return (
         <div className="flex-1 overflow-auto page-canvas [--lane:36rem]">
-            <div className="max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+            {/* The task bar floats over the foot of the page: the last tools scroll
+                clear of it (0px when it is not up, and on a phone). */}
+            <div className="max-w-6xl mx-auto p-4 pb-[calc(1rem+var(--task-dock-h,0px))] sm:p-6 sm:pb-[calc(1.5rem+var(--task-dock-h,0px))] space-y-6">
 
                 {/* A creation that stopped before it finished this course (the
                     app closed mid-run, a failure) is carried on from here. It

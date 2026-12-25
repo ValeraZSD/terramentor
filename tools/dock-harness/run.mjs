@@ -98,6 +98,7 @@ globalThis.fetch = async () => { throw new Error('the harness makes no network c
 // fail, which is the "it is still running, you may not dismiss it" answer.
 const calls = [];
 let dismissFails = false;
+const firstLessons = new Set();
 globalThis.__api = {
     dismissTask: async (id) => {
         calls.push(['dismiss', id]);
@@ -113,6 +114,8 @@ globalThis.__api = {
     resolveNodeLabels: async (ids) => ids.filter(id => id === 42).map(id => ({
         id, title: 'Doppler Effect for Sound and Light', projectId: 7, projectName: 'Physics', status: 'in_progress', projectStatus: 'active', kind: 'topic',
     })),
+    // Whether a course's Study opens on a written lesson yet.
+    getFirstLesson: async (id) => ({ nodeId: 1, written: firstLessons.has(id) }),
     // The task feed, held open: the harness pushes snapshots through the real
     // reader instead of a server, and never ends the stream — which is also
     // what a phone's dropped socket looks like from in here.
@@ -140,8 +143,8 @@ await require('esbuild').build({
             // The store's own `./api` — the only thing that would leave the
             // process. Everything else (the store, the dock, i18n) is real.
             // `../api` too: the record's title lookup (hooks/useOriginTitle)
-            // reaches it from one directory down.
-            build.onResolve({ filter: /^\.\.?\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
+            // reaches it from one directory down, the first-lesson question from two.
+            build.onResolve({ filter: /^(\.\.?\/)+api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const goToSiteSignIn = () => {};
                 export const newAttemptId = () => Math.random().toString(36).slice(2, 14);
@@ -381,6 +384,89 @@ globalThis.__pushTasks(queue.slice(0, 2));
 await click(summary());
 globalThis.__pushTasks(queue.slice(1, 2));
 check('with one task left the bar is that task\'s own row', [chips().length, !!summary()], [1, false]);
+
+console.log('\n--- a course was just written, and the app goes on by itself ---------');
+{
+    const own = (id, kind, job, over = {}) => task({ id, kind, label: `Job ${id}`, status: 'running', finishedAt: null, projectColor: '#EF4444',
+        origin: { surface: 'app', job }, progress: { percent: 19, content: 0, thinking: 0, phase: '', message: `${id}` }, ...over });
+    const MUSIC = { projectId: 7, projectName: 'Music theory' }, CHESS = { projectId: 8, projectName: 'Chess openings' };
+    const write = (id, course, over = {}) => task({ id, kind: 'create_project', label: course.projectName, status: 'running', finishedAt: null,
+        projectColor: '#EF4444', origin: { surface: 'projects' }, progress: { percent: 60, content: 0, thinking: 0, phase: '', message: '' }, ...course, ...over });
+    const landed = { status: 'done', finishedAt: ago(0) };
+    const lessons = own('l1', 'feed', 'feed', MUSIC), map = own('m1', 'embed', 'index_topics'), words = own('s1', 'search_words', 'search_words');
+    const show = async (list) => { globalThis.__pushTasks(list); await settle(); };
+    const button = () => summary() ?? $$('[data-task-open]')[0];
+    const said = () => button()?.textContent ?? '';
+    const lines = () => $$('[data-task-progress]').length;
+    const tint = () => button().parentElement.style.getPropertyValue('--accent-rgb');
+    firstLessons.clear();
+
+    await show([]);
+    await show([write('c1', MUSIC), lessons]);
+    check('while it is being written the bar speaks of the writing', [said().includes('2 AI tasks'), said().includes('study now')], [true, false]);
+
+    // The writing ends and the first lesson is there.
+    firstLessons.add(7);
+    await show([write('c1', MUSIC), { ...lessons, progress: { ...lessons.progress, message: 'next' } }]);
+    await show([write('c1', MUSIC, landed), lessons, map, words]);
+    check('written, with a first lesson: the learner can study, and what goes on is named with its course',
+        said(), 'You can study nowPreparing more lessons · Music theory');
+    check('...with no percentage and no line of progress', [said().includes('%'), lines()], [false, 0]);
+    const readyTint = tint();
+    await click(summary());
+    check('...and a press opens every task, each with how far it has got', [chips().length, lines() > 0, said()], [4, true, '4 AI tasks']);
+    await click(summary());
+    globalThis.__pushTasks([]);
+    globalThis.__pushTasks([own('x', 'visual', 'feed', { projectColor: null })]);
+    const appTint = tint();
+    globalThis.__pushTasks([own('x', 'visual', 'feed')]);
+    check('...in the colour of the app, not of the course', [readyTint === appTint, tint() === appTint], [true, false]);
+    await show([]);
+
+    // The finished row clears itself, then the small jobs end.
+    await show([write('c1', MUSIC, landed), lessons, map]);
+    await show([lessons, map]);
+    check('it goes on saying so when the finished row has cleared itself', said(), 'You can study nowPreparing more lessons · Music theory');
+    await show([lessons]);
+    check('one task left says the same, on a row that still opens and still stops',
+        [said(), $$('button').some(b => b.getAttribute('aria-label') === `Stop ${lessons.label}`), lines()],
+        ['You can study nowPreparing more lessons · Music theory', true, 0]);
+    check('...and what a screen reader calls it is what it shows', button().getAttribute('aria-label'), null);
+    await show([map, words]);
+    check('without the lesson writer it names the work that is on', said(), `You can study now${map.label}`);
+
+    check('the course page it stands over leaves its last tools room to scroll clear of it',
+        /<div className="[^"]*sm:pb-\[calc\([^"]*var\(--task-dock-h/.test(readFileSync(join(here, '../../src/components/StudyDashboard.tsx'), 'utf8')), true);
+
+    // A failure is never talked over.
+    await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }, words]);
+    check('one job failed: the bar says that', [said().includes('Failed'), said().includes('study now')], [true, false]);
+    await show([lessons, words]);
+    check('...and is calm again when the failed row is gone', said().includes('You can study now'), true);
+    await show([lessons, task({ id: 'q1', kind: 'quiz', label: 'My quiz', status: 'queued', queuePosition: 1, finishedAt: null, origin: { surface: 'topic', nodeId: 3, projectId: 7 } })]);
+    check('something the learner asked for is spoken of as a task', said().includes('study now'), false);
+
+    // Two courses at once.
+    await show([lessons, write('c2', CHESS)]);
+    check('a second course being written takes the bar', [said().includes('2 AI tasks'), said().includes('study now')], [true, false]);
+    await show([write('c2', CHESS, landed), { ...lessons, ...CHESS }, map]);
+    check('two written, the lessons on one that has none yet: that is what it says', said(), 'Writing your first lessonChess openings');
+    firstLessons.add(8);
+    await show([write('c2', CHESS, landed), { ...lessons, ...CHESS, progress: { ...lessons.progress, message: 'moved on' } }, map]);
+    check('...and once it has one, that course is named', said(), 'You can study nowPreparing more lessons · Chess openings');
+    await show([lessons, map]);
+    check('...or the other, when the lessons are on that', said(), 'You can study nowPreparing more lessons · Music theory');
+
+    // It ends with the work it is about.
+    await show([]);
+    await show([lessons, map]);
+    check('when that work is over, the next is a task like any other', said().includes('2 AI tasks'), true);
+    await show([]);
+    await show([write('c3', MUSIC)]);
+    await show([write('c3', MUSIC, { status: 'cancelled', finishedAt: ago(0) }), lessons]);
+    check('a course whose writing was stopped is not called ready', said().includes('study now') || said().includes('first lesson'), false);
+    await show([]);
+}
 
 console.log('\n--- a row says each thing once --------------------------------------');
 const rowText = (over) => { globalThis.__pushTasks([]); globalThis.__pushTasks([task({ id: 'w1', ...over })]); return chips()[0]; };

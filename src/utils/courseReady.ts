@@ -1,0 +1,68 @@
+import type { AITaskSummary } from '../types';
+
+/**
+ * THE TASK BAR RIGHT AFTER A COURSE IS WRITTEN.
+ *
+ * The outline is complete and the app goes on by itself: more lessons, search
+ * words, the map. "4 AI tasks · 19%" over that read as "not finished", straight
+ * after "Course fully created!". So while nothing in the list is anybody's
+ * question, the bar says what the learner can do, and what is being prepared.
+ *
+ * It says so only while it is true. A course counts once its writing ended
+ * well; anything the learner started, another course being written, and any
+ * failure give the bar back to the tasks.
+ */
+export interface CourseReady {
+    /** Study opens on a written lesson. False: the first one is being written. */
+    canStudy: boolean;
+    /** The lesson writer is on this course. */
+    lessons: boolean;
+    /** The course, when `lessons`. */
+    projectName: string | null;
+    /** The work the bar stands for when it is not lessons. */
+    work: AITaskSummary;
+}
+
+/** Written while the app was open, oldest first. */
+export type WrittenCourses = readonly number[];
+export const NO_COURSES: WrittenCourses = [];
+
+const isActive = (t: AITaskSummary) => t.status === 'running' || t.status === 'queued';
+const writesCourse = (t: AITaskSummary) => t.kind === 'create_project' || t.kind === 'short_course';
+const isWritten = (t: AITaskSummary) => writesCourse(t) && t.status === 'done' && t.projectId != null;
+/** The app's own work, that nobody pressed anything for. */
+const isOwn = (t: AITaskSummary) => t.origin?.surface === 'app';
+
+/**
+ * The courses to speak of. A finished creation leaves the list seconds later
+ * (its row clears itself), so it is kept until the work that follows it is
+ * over: the next thing the app does by itself is not about a new course.
+ */
+export function keepWritten(was: WrittenCourses, tasks: AITaskSummary[]): WrittenCourses {
+    const now = tasks.filter(isWritten).map(t => t.projectId!);
+    const kept = tasks.some(isActive) ? was : NO_COURSES;
+    const add = now.filter((id, i) => !kept.includes(id) && now.indexOf(id) === i);
+    return add.length ? [...kept, ...add] : kept;
+}
+
+/** The lesson writer, where it is on one of these courses. */
+const lessonsOf = (tasks: AITaskSummary[], written: WrittenCourses) =>
+    tasks.find(t => t.kind === 'feed' && isActive(t) && t.projectId != null && written.includes(t.projectId));
+
+/** Whose first lesson to ask about: the course being prepared, else the one
+ *  being written, so the answer is there when the writing ends. */
+export function courseToAsk(tasks: AITaskSummary[], written: WrittenCourses): number | null {
+    return lessonsOf(tasks, written)?.projectId
+        ?? written[written.length - 1]
+        ?? tasks.find(t => writesCourse(t) && t.status === 'running' && t.projectId != null)?.projectId
+        ?? null;
+}
+
+/** `canStudy` is the answer for `courseToAsk`. */
+export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, canStudy: boolean): CourseReady | null {
+    if (!written.length || !tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t)))) return null;
+    const lessons = lessonsOf(tasks, written);
+    const work = lessons ?? tasks.find(isActive);
+    if (!work || (!canStudy && !lessons)) return null;
+    return { canStudy, lessons: !!lessons, projectName: lessons?.projectName ?? null, work };
+}
