@@ -267,6 +267,8 @@ function joinNeighbours(regions) {
         if (region && angleBetween(r.u, region.u) <= (r.cap + region.cap) * CAP_GAP * BESIDE) { small = r; host = region; }
     }
     if (!small) return null;
+    // Side by side, the ground of the larger is the one to keep.
+    if (host.size < small.size) [small, host] = [host, small];
     regions.splice(regions.indexOf(small), 1);
     // The larger region's name stands, unless only the smaller was named by the learner.
     const byLearner = (r) => !!r.key && nameModelFor(r.key) === USER_MODEL;
@@ -364,8 +366,9 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
 
     // Ground kept for topics in the bin is not drawn, and does not count.
     const drawn = () => map.reduce((n, r) => n + (r.members.length ? 1 : 0), 0);
+    const made = [];
     const remeasure = () => {
-        const total = map.reduce((a, r) => a + r.size, 0);
+        const total = [...map, ...made].reduce((a, r) => a + r.size, 0);
         for (const r of map) { if (r.gained || r.stale) r.centroid = middleOf(r); r.cap = capRadius(r.size, total); }
     };
     const joinTwo = () => {
@@ -376,7 +379,6 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         return !!joined;
     };
 
-    const made = [];
     if (strays.length) {
         const groups = [];
         for (const s of strays) {
@@ -409,6 +411,8 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
             region.off = arrange(region);
             made.push(region);
         }
+        // One whose last guests have gone to a new region is about nothing any more, and hosts nobody.
+        remeasure();
         const hosts = [...map, ...made];
         for (const g of groups) if (!founds.has(g)) for (const s of g.list) {
             if (!s.host) seat(nearestRegion(hosts, s.topic.vec).region, s.topic, true);
@@ -664,7 +668,9 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, like
         r.centroid = r.members.length ? centroidOf(r.members) : null;
     }
     if (changed) {
-        let nextId = regions.reduce((most, r) => Math.max(most, r.id ?? -1), -1) + 1;
+        // Never the number of one that is stored: a row left there by a topic made a note would be on it.
+        const stands = whole ? -1 : db.prepare('SELECT COALESCE(MAX(id), -1) FROM map_regions').pluck().get();
+        let nextId = regions.reduce((most, r) => Math.max(most, r.id ?? -1), stands) + 1;
         for (const r of regions) r.id ??= nextId++;
         keepLabels(regions, labelOf);
         regionKeys(regions).forEach((key, i) => { regions[i].key = key; });
