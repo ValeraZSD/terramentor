@@ -43,6 +43,8 @@ async function breathe() {
 
 /** The share of a push an existing region takes when a new one needs the room. */
 const OLD_SHARE = 0.08;
+/** What new land at a pole costs, as radians further from the regions it is most like. */
+const HIGH_LAND = 2;
 /** Fewer alike topics than this are no region: they stay guests of the nearest one. */
 export const MIN_FOUND = 3;
 /** No region above this share of the topics, and none cut below this many (as `atlas.js` splits). */
@@ -156,7 +158,7 @@ async function settle(region, isNew) {
     }
 }
 
-/** Free ground for a new region: beside the three it is most like, off its neighbours and off the poles. */
+/** Free ground for a new region: beside the three it is most like, off its neighbours, in the middle latitudes. */
 function findSpot(regions, made) {
     if (regions.length === 0) return [0, 1, 0];
     const known = regions.filter(r => r.centroid && r.u);
@@ -166,6 +168,9 @@ function findSpot(regions, made) {
         let cost = 0;
         for (const { item, w } of pull) cost += (w / pull[0].w) * angleBetween(p, item.u);
         cost += Math.max(0, shortOfPole(Math.asin(p[2]), made.cap)) * 12;
+        // Far north and south the flat map stretches land and the globe turns it away from the
+        // reader. The fourth power, as the whole layout weighs it (`poleLoad`): nothing at the middle.
+        cost += HIGH_LAND * Math.sin(Math.min(Math.PI / 2, Math.asin(Math.min(1, Math.abs(p[2]))) + made.cap)) ** 4;
         for (const r of regions) {
             if (cost >= least) break;
             const over = (r.cap + made.cap) * CAP_GAP + 0.02 - angleBetween(p, r.u);

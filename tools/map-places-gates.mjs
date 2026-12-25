@@ -422,6 +422,7 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     const polar = await growMap(wantsPole, Array.from({ length: 6 }, (_, k) => ({ id: 7500 + k, vec: Float32Array.from(topicOf(unit(A.map((x, d) => x + S[22][d] * 1.6)))) })), { threshold: 0.85, limit: 10, arrange: flat });
     const cold = polar.find(r => r.members.some(m => m.id >= 7500));
     check('a new region between two on either side of a pole does not lie on it', shortOfPole(Math.asin(cold.u[2]), cold.cap) <= 0.001, shortOfPole(Math.asin(cold.u[2]), cold.cap).toFixed(3));
+    check('...nor high up beside it, where the map stretches land', Math.abs(Math.asin(cold.u[2])) * DEG < 50, (Math.asin(cold.u[2]) * DEG).toFixed(0));
     const south = region(3, S[15], 30), edge = region(4, S[17], 30);
     edge.u = [Math.cos(0.95), 0, Math.sin(0.95)]; south.u = [Math.cos(0.4), 0, Math.sin(0.4)];
     const swell = Array.from({ length: 90 }, (_, k) => ({ id: 7600 + k, vec: Float32Array.from(topicOf(S[15], 0.05)) }));
