@@ -317,8 +317,9 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
     });
     let n = 0;
     /** `server(k, seconds)`: the k-th answer to "are you there?": true, false (gone), or a status. `during`: what the person does, by second.
-     *  `answers`: whether the load the page asks for ever ends it. */
-    const reload = async ({ server = () => true, during = {}, answers = true, reduced = false, able = true, hidden = false, breaks = false, forced = false }) => {
+     *  `answers`: whether the load the page asks for ever ends it. `takenOver`: so long after the first load is asked for, the
+     *  new version's worker takes the page over, and that load is lost with the old worker that carried it. */
+    const reload = async ({ server = () => true, during = {}, answers = true, takenOver = null, reduced = false, able = true, hidden = false, breaks = false, forced = false }) => {
         const clock = handClock(T0), seen = { loads: 0, at: [], film: [], asked: 0, stopped: 0 };
         let press, loaded = false;
         const film = {
@@ -329,10 +330,15 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
         };
         const secs = () => (clock.now() - T0) / 1000;
         globalThis.__plain = 0; globalThis.__reduced = reduced;
-        globalThis.window = { terramentorReload: film, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => { seen.loads++; seen.at.push(secs()); if (answers) loaded = true; } } };
+        globalThis.window = { terramentorReload: film, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => {
+            seen.loads++; seen.at.push(secs());
+            if (takenOver !== null && seen.loads === 1) clock.setTimeout(() => worker.dispatchEvent(new Event('controllerchange')), takenOver);
+            else if (answers) loaded = true;
+        } } };
         globalThis.document = { visibilityState: hidden ? 'hidden' : 'visible', querySelector: () => null };
         globalThis.location = { hostname: 'pc.example' };
-        Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+        const worker = new EventTarget();
+        Object.defineProperty(globalThis, 'navigator', { value: { serviceWorker: worker }, configurable: true, writable: true });
         globalThis.fetch = async (path) => {
             if (path !== '/api/build') return { ok: true, status: 200, text: async () => '<html></html>', json: async () => ({}) };
             const there = server(++seen.asked, secs());
@@ -376,6 +382,12 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
     check('Escape ends the wait at once', [given.loads, given.film, given.end < 4.1], [0, ['start', 'leave', 'made'], true]);
     const hang = await reload({ answers: false });
     check('a page that never comes is not asked for twice, and the wait has an end', [hang.loads, hang.stopped, hang.film, hang.end >= 30 && hang.end < 32], [1, 1, ['start', 'carry', 'leave', 'made'], true]);
+    const lost = await reload({ takenOver: 20 });
+    check('a load that is lost to the worker taking over is asked for once more, at once', [lost.loads, lost.at[1] - lost.at[0] < 1, lost.film], [2, true, ['start', 'carry']]);
+    const twice = await reload({ takenOver: 20, answers: false });
+    check('...and only once more', [twice.loads, twice.film.at(-1), twice.end < 32], [2, 'made', true]);
+    const left = await reload({ takenOver: 200, answers: false, during: { 1.05: 'stop' } });
+    check('...and not at all when the person has gone back to the page', [left.loads, left.film.at(-1)], [1, 'made']);
     const retry = await reload({ answers: false, during: { 12: 'again' } });
     ok('...but is, once, when Try again is pressed', retry.loads === 2 && retry.at[1] >= 12 && retry.at[1] < 13, JSON.stringify(retry.at));
     for (const [why, how] of [['motion switched off', { reduced: true }], ['forced colours', { forced: true }], ['water that is not ready', { able: false }], ['a tab nobody looks at', { hidden: true }]]) {

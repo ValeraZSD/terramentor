@@ -6,7 +6,8 @@
 //
 //   1. cover the page, and meanwhile ask whether the server is there,
 //   2. fetch the new version's files and let its service worker take over,
-//   3. ask once more, and load the page ONCE; the water goes on where it was,
+//   3. ask once more, and load the page ONCE (again only if that load was lost to
+//      the worker taking over); the water goes on where it was,
 //   4. the new page's first screen is whole: the water leaves (`finishReloadWater`).
 //
 // A server that is away is asked again under the water, and nothing is loaded
@@ -28,6 +29,8 @@ const ASK_MS = 700;
 export const GIVE_UP_MS = 30_000;
 /** What a page that was asked for gets at least, however late it was asked for. */
 const LOAD_MS = 10_000;
+/** After a worker has taken over, how soon a page whose load went through would have gone. */
+const LOST_MS = 300;
 
 let loading: Promise<ReloadFilm | null> | null = null;
 /** What the water is to be made with; null once the card has gone. */
@@ -95,11 +98,20 @@ async function behindWater(film: ReloadFilm, button: HTMLElement): Promise<void>
         if (go) {
             await film.carry();
             if (stopped) break;
+            // The new version's worker can take its time to take over, and then
+            // does so the moment this page is being left. The old worker goes,
+            // and with it the load it was carrying: nothing would ever come. A
+            // page that is still here after that asks once more.
+            const waiting = new AbortController();
+            navigator.serviceWorker?.addEventListener('controllerchange', () => {
+                void pause(LOST_MS).then(() => { if (!waiting.signal.aborted) window.location.reload(); });
+            }, { once: true, signal: waiting.signal });
             window.location.reload();
             // The page ends here. A server that takes the request and never
             // answers it leaves this one up: the next press is heard, and the
             // wait has the same end as any other.
             await Promise.race([again, pause(Math.max(LOAD_MS, asked + GIVE_UP_MS - Date.now()))]);
+            waiting.abort();
             window.stop();
         } else await Promise.race([again, pause(ASK_MS)]);
     }
