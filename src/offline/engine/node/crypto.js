@@ -74,6 +74,7 @@ export const randomBytes = (n) => Buffer.from(web.getRandomValues(new Uint8Array
 /** From `min`, and below `max`, each as likely as the next: a draw past the last whole share of 2 ** 53 is made again. */
 export const randomInt = (min, max) => {
     const range = max - min;
+    if (!(range > 0 && range <= 2 ** 53)) throw new RangeError(`no number is drawn from ${min} to ${max} on the phone`);
     const shares = 2 ** 53 - 2 ** 53 % range;
     for (;;) {
         const [a, b] = web.getRandomValues(new Uint32Array(2));
