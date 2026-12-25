@@ -2,7 +2,7 @@
 /**
  * tools/downloaded-course-gates.mjs — a course kept on a phone opens when the computer is off, and what was answered in it reaches the library once.
  *
- * Run:  node tools/downloaded-course-gates.mjs [--only WORDS] [--browser PATH] [--verbose]
+ * Run:  node tools/downloaded-course-gates.mjs [--only WORDS] [--jobs N] [--browser PATH] [--verbose]
  *
  * tools/study-engine-gates.mjs holds what the phone answers to what the server
  * does. This one is about everything around it, in a real Chromium: IndexedDB,
@@ -22,7 +22,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -985,12 +985,21 @@ scenario('a download, as the cards show it', async (c) => {
     c.check('…and nothing holds the app back', await tab.run(() => t.canReloadNow()) === true);
 
     // One that comes by itself (src/offline/keepAll.ts) begins again on a new page, and nobody waits for it.
-    const quiet = bigCourse();
+    const quiet = bigCourse(), last = later();
     rest = later();
+    c.atEnd(() => last.open());
+    g.rule = (r) => (isCopy(r) ? { of: 3, piece: (i) => [null, rest, last][i] } : 'pass');
     await tab.run((id) => { ends.length = 0; void t.startDownload(id, { quiet: true }).then((end) => ends.push(end?.course?.id)); }, quiet.id);
     c.check('nor does one that nobody asked for, while it is on its way', await until(() => tab.run((id) => t.downloadOf(id)?.percent > 20, quiet.id), 10_000) && await tab.run(() => t.canReloadNow()) === true);
+    const far = (await of(quiet)).percent, copies = () => g.log.filter((r) => r.path === `/api/projects/${quiet.id}/offline`).length;
+    await press(quiet);
+    const wanted = await of(quiet);
+    c.check('asked for meanwhile: from then on it is one that somebody waits for, and it goes on from where it is', wanted.is === 'running' && !wanted.quiet && wanted.percent >= far && far > 20 && copies() === 1 && await tab.run(() => t.canReloadNow()) === false, [far, wanted, copies()]);
     rest.open();
-    await until(async () => (await ends()).length === 1);
+    c.check('…for as long as it is', await until(() => tab.run((id, far) => { const it = t.downloadOf(id); return it?.percent > far && !it.quiet; }, quiet.id, wanted.percent), 10_000), await of(quiet));
+    last.open();
+    await until(async () => (await ends()).length === 2);
+    c.check('…whoever asked hears that it is here, and nothing holds the app back', same(await ends(), [quiet.id, quiet.id]) && await tab.run(() => t.canReloadNow()) === true, await ends());
 
     // Stopped while it looks which files are here, which does not notice: it goes on to the next step.
     await tab.run(() => {
@@ -1125,12 +1134,16 @@ scenario('an engine that does not start, and one that did not', async (c) => {
     const tab = await c.open(g);
     const mine = course();
     await tab.run(inPage.keep, mine.id);
-    /** So many times what it is started with is not its file. */
-    const spoil = (times) => tab.run((n) => {
+    /** So many times what it is started with is not its file; or, `asks`, a request does not reach it. */
+    const spoil = (times, asks = 0) => tab.run((n, asks) => {
         globalThis.bad = n;
-        const post = Worker.prototype.postMessage;
-        Worker.prototype.postMessage = function (said, ...rest) { return said.wasm && globalThis.bad-- > 0 ? post.call(this, { ...said, wasm: new ArrayBuffer(8) }) : post.call(this, said, ...rest); };
-    }, times);
+        globalThis.odd = asks;
+        const post = (Worker.prototype.own ??= Worker.prototype.postMessage);
+        Worker.prototype.postMessage = function (said, ...rest) {
+            if (said.url && globalThis.odd-- > 0) throw new Error('planted: this request fails');
+            return said.wasm && globalThis.bad-- > 0 ? post.call(this, { ...said, wasm: new ArrayBuffer(8) }) : post.call(this, said, ...rest);
+        };
+    }, times, asks);
     const left = () => tab.run(() => globalThis.bad);
     await spoil(1);
     g.rule = GONE;
@@ -1149,6 +1162,12 @@ scenario('an engine that does not start, and one that did not', async (c) => {
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
     c.check('the computer was back in between: it is tried again, and is there', r.got?.length === 1, r);
+    // It is up, and one request fails, each time it is made.
+    await spoil(0, 2);
+    const fails = await tab.run(inPage.read, 'getNodes', mine.id);
+    await spoil(1);
+    const next = await tab.run(inPage.read, 'getNodes', mine.id);
+    c.check('a request that fails says nothing of the next start: one that fails once is made once more', fails.unreached === true && next.got?.length === 1 && await left() === -1, [fails, next, await left()]);
 });
 
 scenario('a first download that was cut short', async (c) => {
@@ -1452,7 +1471,14 @@ const onScreen = {
 };
 /** The built app on a device of its own: a browser that can be killed. `away`: it knows the computer by a name, as a phone does ('http': and not by https). */
 async function realPhone(c, name, away) {
-    const g = await gateway(appPort, undefined, away && 'computer.tailnet.ts.net');
+    // The library is every scenario's, and the summary of a course that another one has just finished would open over this page.
+    const noEnding = (path, res) => {
+        if (!/^\/api\/projects\/\d+\/completion$/.test(path) || g.rule({ method: 'GET', path, id: null }) !== 'pass') return false;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{}');
+        return true;
+    };
+    const g = await gateway(appPort, noEnding, away && 'computer.tailnet.ts.net');
     // A phone gets there by https, without which the browser gives it no service worker.
     const flags = away ? ['--host-resolver-rules=MAP *.ts.net 127.0.0.1', ...(away === 'http' ? [] : [`--unsafely-treat-insecure-origin-as-secure=${g.url}`]), '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable'] : [];
     const profile = join(scratch, name);
@@ -1462,6 +1488,7 @@ async function realPhone(c, name, away) {
     const before = [];
     /** What went wrong in any page of it, killed ones too. */
     p.errors = () => [...before, ...p.tab.errors];
+    p.pages = () => on.pages();
     /** Kill the browser and start it again, on `path`; milliseconds until the page says `words`. `first` runs before the page's own scripts. */
     p.coldStart = async (path, words, first) => {
         await on.kill();
@@ -1759,10 +1786,11 @@ scenario('a course is downloaded, when it is not that simple', async (c) => {
         root.style.fontSize = '25.6px';
         for (let i = 0; i < 3; i++) await new Promise((ok) => requestAnimationFrame(ok));
         const all = [...document.querySelectorAll('[role="dialog"] button')].map((b) => { const r = document.createRange(); r.selectNodeContents(b); return new Set([...r.getClientRects()].map((x) => Math.round(x.top))).size; });
+        const open = [...document.querySelectorAll('[role="dialog"]')].map((d) => [d.getAttribute('aria-label') ?? d.querySelector('h1, h2, h3')?.innerText, d.parentElement.className.slice(0, 60), [...d.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.innerText)]);
         root.style.fontSize = was;
-        return all;
+        return { all, open };
     });
-    c.check('…and with the largest text each of its two buttons has its words on one line', same(lines, [1, 1]), lines);
+    c.check('…and with the largest text each of its two buttons has its words on one line', same(lines.all, [1, 1]), lines);
     await p.press('Got it', DIALOG);
     await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
     await sleep(500);
@@ -2113,7 +2141,10 @@ scenario('the downloads are listed in Settings', async (c) => {
     // The number beside what the row is, and under it where both would be columns of single words.
     for (const [why, scale, beside] of [['on a phone', 100, true], ['with the largest text', 160, false]]) {
         await p.tab.size(390, 844);
-        const at = await p.tab.run(inSettings.openerAt, scale);
+        // The settings, as they arrive, give the page the text size that is set there.
+        let at, times = 0;
+        do { at = await p.tab.run(inSettings.openerAt, scale); times++; } while (at.size !== 16 * scale / 100 && times < 20);
+        if (times > 1) console.log(`  (the text size was set ${times} times)`);
         c.check(`${why} the number is ${beside ? 'beside' : 'under'} the words, and neither is a column of single words`,
             at.size === 16 * scale / 100 && at.hint.lines <= 3 && at.value.lines <= 2 && (beside ? at.value.left >= at.hint.right && at.value.end === at.end : at.value.top >= at.hint.bottom && at.value.left === at.hint.left), at);
     }
@@ -2152,6 +2183,8 @@ async function rateNext(p) {
     await sleep(600);
     return rated;
 }
+/** A disk that was silent is left alone for a minute (src/offline/disk.ts): what is written there may come after it. */
+const RESTED_MS = 75_000;
 /** The kinds of the answers this phone still has to send. */
 const answersWaiting = (p) => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.map((a) => a.kind).sort()); }; }; }));
 
@@ -2243,7 +2276,9 @@ for (const [slow, what] of [['list', 'the disk is long about which courses are h
     for (const [path, words] of [['dashboard', 'Study 10 cards'], [`study/${mine.topic}`, 'Hermann Ebbinghaus']]) {
         const ms = await p.coldStart(`/project/${mine.id}/${path}`, words, slowPhone[slow]);
         c.check(`${path.replace(/\d+/, ':topic')} is there all the same, with nothing pressed (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 500)).catch((e) => e.message));
-        c.check('fixture: the phone was slow, and not after it', await p.tab.run(() => window.slow <= performance.now()), await p.tab.run(() => [window.slow, performance.now()]));
+        c.check('fixture: the phone was slow before that', await p.tab.run(() => typeof window.slow === 'number'), await p.tab.run(() => [String(window.slow), performance.now(), document.querySelector('meta[name="from-copy"]') ? 'the kept app' : 'the app from a computer']));
+        const app = (await p.pages()).filter((url) => url.startsWith(p.g.url));
+        c.check('fixture: …and no other page of the app was there to help it', app.length === 1, app);
     }
     const wrong = p.errors();
     c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
@@ -2734,8 +2769,7 @@ async function passedAway(c, name, change) {
     await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
     await p.press('Submit mastery check', DIALOG);
     c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
-    // A disk that was silent is left alone for a minute, and the check is written there after it.
-    const asked = await until(() => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check')?.body.asked); }; }; })), 75_000);
+    const asked = await until(() => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check')?.body.asked); }; }; })), RESTED_MS);
     if (!asked) throw new Error('the check did not reach the disk');
     change(mine, asked);
     return { mine, p };
@@ -2783,7 +2817,7 @@ for (const [what, name, change, says] of [
     c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
     c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
     // It is told before the answer is off this device's disk.
-    const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, 10_000);
+    const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, RESTED_MS);
     const held = checksOf(mine.topic);
     c.check('…as the computer has it', settled && held.status !== 'completed' && held.evidence === (name === 'after' ? 1 : 0), [held, await answersWaiting(p)]);
     if (name === 'after') { given++; heldOnce += held.evidence === 1 && held.attempts === 1; }
@@ -2807,7 +2841,7 @@ for (const killed of [false, true]) scenario(`a mastery check passed and closed 
     p.g.log.length = 0;
     await p.g.back();
     await isBack(p);
-    c.check('the computer is on: it has the check', await until(async () => (await answersWaiting(p)).length === 0 && checksOf(mine.topic).evidence === 1), [await answersWaiting(p), checksOf(mine.topic)]);
+    c.check('the computer is on: it has the check', await until(async () => (await answersWaiting(p)).length === 0 && checksOf(mine.topic).evidence === 1, RESTED_MS), [await answersWaiting(p), checksOf(mine.topic)]);
     const asked = () => { const sent = p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check') && r.reached); return p.g.log.some((r, i) => i > sent && r.reached && r.path.includes(`/${mine.topic}`)); };
     await until(asked, 5_000);
     await sleep(2_000);
@@ -3117,12 +3151,32 @@ scenario('a course that is not to come by itself', async (c) => {
     c.check('its menu offers it, as if it were not on its way: nothing on the card says that it is', offered.indexOf('Download') === offered.indexOf('Export') + 1 && !offered.some((x) => /Stop|Remove/.test(x)) && (await p.card(stopped)).says === null, [offered, await p.card(stopped)]);
     await p.press('Download', MENU);
     c.check('pressed: from then on its card shows how far it is, with its Stop', await until(async () => /^Downloading [1-9][0-9]*% Stop$/.test((await p.card(stopped)).row)), await p.card(stopped));
+    c.check('…which is as far as it had come: it is not fetched anew', p.asked(stopped) === 1, p.asked(stopped));
     c.check('…and no other card a thing', (await Promise.all(others.map((d) => p.card(d)))).every((x) => x.says === null), await Promise.all(others.map((d) => p.card(d))));
+    // As another window says it.
+    const says = (record) => p.tab.run((text) => { localStorage.setItem('terramentor.keepAll', text); dispatchEvent(new StorageEvent('storage', { key: 'terramentor.keepAll' })); }, JSON.stringify(record));
+    await says({ off: true });
+    await sleep(500);
+    c.check('…nor does it end when no more are to come by themselves: somebody has asked for it', /^Downloading [1-9][0-9]*% Stop$/.test((await p.card(stopped)).row), await p.card(stopped));
+    await says({});
     await p.tab.run(onCard.press, stopped.name, 'Stop');
     c.check('stopped there: it says that it will not come by itself', await until(async () => (await p.toasts()).includes(stoppedSay(stopped))) && (await p.card(stopped)).says === null, [await p.toasts(), await p.card(stopped)]);
     c.check('…and the next one goes on', await until(() => others.some((d) => p.asked(d))), p.asked());
+    // The other two are asked for on their way as well: one arrives, and one does not.
+    const arrives = others.find((d) => p.asked(d)), fails = others.find((d) => d !== arrives), cut = later();
+    c.atEnd(() => cut.open());
+    p.g.rule = (r) => (isCopy(r) && r.path.includes(`/${fails.id}/`) ? { status: 500, after: cut } : HALF(r));
+    const takeOver = async (d) => { await p.tab.run(onCard.menu, d.name); await p.press('Download', MENU); return until(async () => (await p.card(d)).row?.startsWith('Downloading')); };
+    c.check('fixture: one of the others is asked for on its way', await takeOver(arrives), await p.card(arrives));
     rest.open();
-    c.check('…and the others come', await p.has(...others), await p.held());
+    const isHere = `“\u2068${arrives.name}\u2069” is downloaded.`;
+    c.check('…it arrives, and that is said, as of any that somebody asked for', await until(async () => (await p.toasts()).includes(isHere)) && p.came(arrives) === 1, [await p.toasts(), p.came(arrives)]);
+    c.check('fixture: the last one is asked for on its way', await until(() => p.asked(fails)) && await takeOver(fails) && p.asked(fails) === 1, [p.asked(fails), await p.card(fails)]);
+    cut.open();
+    c.check('…it does not arrive, and its card says so', await until(async () => (await p.card(fails)).row?.startsWith('Could not download it.')), await p.card(fails));
+    p.g.rule = UP;
+    await p.tab.run(onCard.press, fails.name, 'Try again');
+    c.check('…with the way to try again: both are here', await p.has(...others), await p.held());
     p.g.log.length = 0;
     await p.go('/projects', true);
     c.check('it does not come back by itself, in the app opened anew either', same(await p.held(), others.map((d) => d.id)) && p.asked(stopped) === 0 && (await p.card(stopped)).says === null, [await p.held(), p.asked(stopped)]);
@@ -3253,7 +3307,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     const FULL = 'Not enough space on this device. Free some space.', FULL_OF_THESE = 'Not enough space on this device. Remove a download or free some space.';
     const wordless = async () => { const both = [await p.card(one), await p.card(two)]; return both.every((x) => x.row === null && x.says === null); };
     /** The one line over the cards. */
-    const line = () => p.tab.run(() => document.querySelector('[data-no-room]')?.innerText.replace(/\s+/g, ' ').trim() ?? null);
+    const line = () => p.tab.run(() => document.querySelector('[data-no-room="true"]')?.innerText.replace(/\s+/g, ' ').trim() ?? null);
     const NOT_ALL = 'Not enough space on this device to download every course. Downloads';
     await p.set('saveData');
     await p.home();
@@ -3267,6 +3321,9 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await p.go('/settings#downloads', true);
     c.check('it saves data: none is asked for, and the switch says why', p.asked() === 0 && (await p.automatic())?.says === `${AUTOMATIC} Paused while Data Saver is on.` && (await p.automatic()).on, [p.asked(), await p.automatic()]);
     c.check('…each course is listed, with the way to have it all the same', await p.lists([one, two], () => ABSENT), await p.rows());
+    await p.go('/projects');
+    c.check('…and over the cards nothing is said of it, nor on them', await until(() => p.card(one)) && await wordless() && await line() === null, [await p.card(one), await p.card(two), await line()]);
+    await p.go('/settings#downloads');
     await onRow(p, two, 'Download');
     c.check('…which brings that one alone', await p.has(two) && p.asked(one) === 0, [await p.held(), p.asked(one)]);
     await onRow(p, two, 'Remove');
@@ -3291,10 +3348,13 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     p.g.log.length = 0;
     await p.set('full');
     await p.go('/projects');
+    const before = await until(() => p.tab.run(() => { globalThis.region = document.querySelector('[data-no-room] [role="status"]'); return globalThis.region && [globalThis.region.innerText, globalThis.region.parentElement.offsetHeight]; }));
     await until(() => p.asked() > 0);
     await sleep(IN_VAIN_MS);
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
-    await p.press('Downloads', '[data-no-room]');
+    const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
+    c.check('…in a place that was there before, empty and without height: a screen reader reads out what comes into one', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
+    await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
     c.check('…nor is it tried again when the app is opened anew', p.asked() === 1, p.asked());
@@ -3437,9 +3497,11 @@ scenario('an answer given while the courses come by themselves', async (c) => {
     p.noErrors();
 }, 'alone');
 
-// At the same time, a few at once: most of each is waiting for a timer.
+// At the same time, a few at once: most of each is waiting for a timer. On four
+// processors three are as fast as five, and each of them takes a third less time
+// of what it is given.
 const queue = scenarios.filter((s) => !s.alone).reverse();
-await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? 5) }, async () => { while (queue.length) await play(queue.shift()); }));
+await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? (availableParallelism() > 4 ? 5 : 3)) }, async () => { while (queue.length) await play(queue.shift()); }));
 for (const one of scenarios.filter((s) => s.alone)) {
     db.prepare("UPDATE projects SET status = 'archived'").run();
     await play(one);
