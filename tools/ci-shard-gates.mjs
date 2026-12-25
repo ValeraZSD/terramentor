@@ -296,6 +296,10 @@ console.log('\n6. the server type-check runs wherever the frontend one does');
         r.errors.length === 1 && r.errors[0] === out.split('\n').slice(0, 2).join('\n'), JSON.stringify(r));
     check('…a listed file with no error left is named', !r.broken && r.clean.join() === 'server/typed.js', JSON.stringify(r));
     check('…an error in the configuration counts', judge('error TS18003: No inputs were found.', 2, list).errors.length === 1);
+    check('…and takes no file off the list', judge('error TS18003: No inputs were found.', 2, list).clean.length === 0);
+    // TypeScript stops at the first file that does not parse, so nothing else was checked.
+    const unparsed = judge('server/old.js(1,7): error TS1134: Variable declaration expected.', 2, list, 2);
+    check('…a listed file that does not parse is not a pass, and takes no file off the list', unparsed.broken && unparsed.clean.length === 0, JSON.stringify(unparsed));
     check('…an exit with no error to read, or no exit code, is not a pass', judge('Cannot find module', 1, list).broken && judge('', null, list).broken);
 }
 

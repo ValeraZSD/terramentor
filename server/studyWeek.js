@@ -50,9 +50,9 @@ export function getISODay(dateStr) {
 
 /** @param {string} startDate @param {string} endDate */
 export function daysBetween(startDate, endDate) {
-    const s = /** @type {Date} */ (parseDate(startDate));
-    const e = /** @type {Date} */ (parseDate(endDate));
-    return Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24));
+    const s = parseDate(startDate);
+    const e = parseDate(endDate);
+    return Math.round((Number(e) - Number(s)) / (1000 * 60 * 60 * 24));
 }
 
 /** Mon–Fri, the study week a project has until somebody says otherwise. */
@@ -83,11 +83,17 @@ export function readStudyDays(raw) {
 export const MAX_SCHEDULE_DAYS = 366 * 20;
 
 /**
+ * A string `isScheduleDate` said yes to. A type of its own, because a string it
+ * said no to is still a string.
+ * @typedef {string & { readonly scheduleDate: true }} ScheduleDate
+ */
+
+/**
  * A real calendar date written `YYYY-MM-DD` (2026-02-30 is not one), in the
  * years 1900–2199 — so even a date judged alone, with no start beside it,
  * bounds the loops that walk up to it from today.
  * @param {unknown} value
- * @returns {value is string}
+ * @returns {value is ScheduleDate}
  */
 export function isScheduleDate(value) {
     if (typeof value !== 'string' || !/^(19|20|21)\d{2}-\d{2}-\d{2}$/.test(value)) return false;

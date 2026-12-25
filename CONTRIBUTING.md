@@ -258,7 +258,11 @@ file stays `.js`:
 
 ```js
 /** @param {string} key @param {number | null} [limit] */
+function read(key, limit) { /* … */ }
+
 /** @type {Map<string, number>} */
+const seen = new Map();
+
 const row = /** @type {{ id: number, title: string } | undefined} */ (stmt.get(id));
 ```
 

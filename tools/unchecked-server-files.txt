@@ -1,6 +1,7 @@
 # Server files that are not type-checked yet: tools/check-server-types.mjs leaves out
 # their errors. Take a file off when it has none left (--tidy does it); a new file never
-# goes on.
+# goes on. The few that are not in the tree come with pull requests opened before this
+# check; a line whose pull request was closed can go.
 server/activityLog.js
 server/agentBuilds.js
 server/agentReads.js

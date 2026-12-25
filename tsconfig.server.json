@@ -21,7 +21,7 @@
         "resolveJsonModule": true,
         "types": ["node"]
     },
-    "include": ["server/**/*.js"],
+    "include": ["server/**/*.js", "server/**/*.mjs", "server/**/*.cjs"],
     // What a server started from the checkout keeps beside its code.
     "exclude": ["server/browser-profile", "server/logs", "server/vault"]
 }
