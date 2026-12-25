@@ -236,12 +236,14 @@ export const SCENE3D_KIT_JS = String.raw`
         m.userData.anchor = curve.getPointAt(0.5);
         return finish(m);
     };
+    // Winds like a right-handed screw, as DNA and an alpha helix do: y is up and
+    // z points at the reader, so the turn goes through -z.
     api.helix = function (o) {
         o = o || {};
         var r = o.r || 1, h = o.height || 4, turns = o.turns || 2, ph = T.MathUtils.degToRad(o.phase || 0), at = o.at || [0, 0, 0], n = Math.max(24, Math.round(turns * 48)), pts = [];
         for (var i = 0; i <= n; i++) {
             var k = i / n, a = ph + k * turns * Math.PI * 2;
-            pts.push([at[0] + Math.cos(a) * r, at[1] - h / 2 + k * h, at[2] + Math.sin(a) * r]);
+            pts.push([at[0] + Math.cos(a) * r, at[1] - h / 2 + k * h, at[2] - Math.sin(a) * r]);
         }
         return pts;
     };

@@ -70,6 +70,19 @@ label(H1, 'Hydrogen');
 label(H2, 'Hydrogen');
 caption('The two bonds meet at 104.5°, so the molecule is bent.');
 views({'Front': [0, 0, 1], 'Above': [0, 1, 0.01]});`;
+// Which way a helix() winds, worked out from its own points: the torsion of
+// a curve is positive when it turns like a right-handed screw, the way DNA
+// and an alpha helix do. A mirrored one draws without any error.
+const HELIX = `title('A double strand');
+const A = helix({r: 1, height: 6, turns: 2}), B = helix({r: 1, height: 6, turns: 2, phase: 180, at: [0.5, 0, 0]});
+tube(A, {r: 0.08, color: 'blue'});
+tube(B, {r: 0.08, color: 'orange'});
+const winds = (p) => {
+    const v = (i) => new THREE.Vector3(...p[i]);
+    const step = (i) => v(i + 1).sub(v(i));
+    return step(10).cross(step(11)).dot(step(12)) > 0 ? 'right' : 'left';
+};
+caption(winds(A) + ', ' + winds(B));`;
 // Something that moves: a planet on its orbit, a caption per half.
 const ORBIT = `title('A year around the Sun');
 const sun = sphere({r: 0.8, color: 'yellow'});
@@ -900,6 +913,16 @@ async function inBrowser(browserPath, threeCode) {
             const still = await pixels(a0, await shot(b.stage));
             check(`with less motion asked for, it waits with a Play of its own (${seen.play}; ${pct(still.changed)} changed)`, seen.play && still.changed < 0.002);
         } else check(`with less motion asked for it still draws (${r})`, false);
+
+        // ---- which way a helix winds ----
+        section('a double strand from the kit\'s helix()');
+        await open();
+        r = await draw(HELIX, { width: 300, still: true });
+        check(`it draws (${r})`, r === 'ok');
+        if (r === 'ok') {
+            const seen = await read(await frame());
+            check(`both strands wind right-handed, as DNA does (${seen.caption})`, seen.caption === 'right, right');
+        }
 
         // ---- a wide, crowded scene on a phone card ----
         section('a wide scene with six names on a 300px card, dark');
