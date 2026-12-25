@@ -49,7 +49,7 @@ export function usePastSessions(active: boolean) {
 }
 
 /**
- * The screen teacher's past sessions, newest first: when, how long, how many replies and marks,
+ * The past sessions of the screen teacher and of spoken talks, newest first: when, how long, how many replies and marks,
  * and what each cost on the learner's Gemini key at Google's prices (server/live/history.js).
  * Shown under the Labs switch once there is one (mount it with at least one: the list is measured).
  */
@@ -84,6 +84,7 @@ export default function PastSessions({ sessions, onRecordGone }: { sessions: Liv
                     const minutes = Math.round(s.liveMs / 60000);
                     const length = s.liveMs < 60000 ? t("under a minute") : t("{{n}} min", { n: fmt(minutes) });
                     const parts = [length, t("{{n}} replies", { count: s.replies, n: fmt(s.replies) })];
+                    if (s.mode === 'talk') parts.unshift(t("Talk with the tutor"));
                     if (s.marks > 0) parts.push(t("{{n}} marks", { count: s.marks, n: fmt(s.marks) }));
                     // The cost and the button beside the date and counts, each in a column every row
                     // shares, so the costs line up whether or not a session kept a record.

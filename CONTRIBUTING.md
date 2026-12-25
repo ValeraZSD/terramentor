@@ -71,9 +71,10 @@ Things that will be declined regardless of quality:
 - **Gamification.** No streaks, no badges, no leaderboards, no "don't break your chain". This is
   a mastery engine for adults who chose to be here; the whole point is that the feedback is
   honest rather than motivating.
-- **Telemetry, analytics, crash reporting.** The no-outbound-traffic claim in `SECURITY.md` is
-  verifiable and must stay that way. The one exception, and the shape any future outbound
-  feature has to take: the update check is a **button**, plus an **automatic check that ships off**,
+- **Telemetry, analytics, crash reporting.** The no-telemetry claim in `SECURITY.md` is
+  verifiable and must stay that way, and that file lists every connection the app makes: a new
+  one is added there in the same pull request. The update check shows the shape a request to
+  this project has to take: it is a **button**, plus an **automatic check that ships off**,
   it sends the version and nothing about you (the only other header is the ETag GitHub
   returned last time, held in memory), and it is named in `SECURITY.md` with a procedure for
   catching it lying. An unconditional ping, an install identifier, or anything counted per user
