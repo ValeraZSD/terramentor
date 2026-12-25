@@ -43,8 +43,9 @@ export function ownShapes(card, covers) {
  * with the same cards write the same drawing and have nothing more to tell each
  * other. Returns how many cards changed, or null when the parts are together more
  * than a picture can have: each card then keeps the drawing it has, whole.
+ * `gone`: numbers of cards the learner deleted for good, which no row tells of.
  */
-export function settleCoverSet(set, projectId, { last = [] } = {}) {
+export function settleCoverSet(set, projectId, { last = [], gone = [] } = {}) {
     const cards = [];
     for (const card of cardsOfSet(set, projectId)) {
         const covers = parseCovers(card.covers);
@@ -54,7 +55,7 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
     if (!cards.length || cards[0].late) return 0;
     const own = new Map();
     for (const { card, covers } of cards) if (!own.has(covers.ask)) own.set(covers.ask, ownShapes(card, covers));
-    const known = new Set(numbersOf(set, projectId));
+    const known = new Set([...numbersOf(set, projectId), ...gone]);
     const shapes = [], placed = new Set();
     const place = (n) => { if (!placed.has(n)) { placed.add(n); shapes.push(...own.get(n)); } };
     for (const s of cards[0].covers.shapes) {

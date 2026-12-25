@@ -325,15 +325,17 @@ section('two pages on one picture');
     db.prepare('UPDATE flashcards SET review_count = 5 WHERE id = ?').run(id);
     same('…nor for a page already open', (await put(page)).status, 200);
     // A course update brings another file under the same covers while the editor shows the first one.
-    const onFirst = await open(), rows = all('SELECT id, media, covers FROM flashcards WHERE cover_set = ?', own);
+    const onFirst = await open(), rows = all('SELECT id, front, media, covers FROM flashcards WHERE cover_set = ?', own);
     const kept = live().length, moved = { shapes: [...onFirst.shapes, box(onFirst.highest + 1, 0.75, 'Bronchus')] };
     const swapped = [];
-    for (const change of ["media = json_set(media, '$.front[0].hash', 'another')", "covers = json_set(covers, '$.w', 320)"]) {
-        db.prepare(`UPDATE flashcards SET ${change} WHERE cover_set = ?`).run(own);
+    const sibling = `id = ${live().at(-1).id}`;
+    for (const [change, which] of [["media = json_set(media, '$.front[0].hash', 'another')", '1'], ["covers = json_set(covers, '$.w', 320)", '1'],
+        ["media = json_set(media, '$.front[0].hash', 'another')", sibling], ["front = 'Of the author'", sibling]]) {
+        db.prepare(`UPDATE flashcards SET ${change} WHERE cover_set = ? AND ${which}`).run(own);
         swapped.push((await put(onFirst, moved)).status, live().length - kept);
-        for (const r of rows) db.prepare('UPDATE flashcards SET media = ?, covers = ? WHERE id = ?').run(r.media, r.covers, r.id);
+        for (const r of rows) db.prepare('UPDATE flashcards SET front = ?, media = ?, covers = ? WHERE id = ?').run(r.front, r.media, r.covers, r.id);
     }
-    same('a cover drawn on a picture that was replaced or resized since is refused', swapped, [409, 0, 409, 0]);
+    same('a cover drawn on a picture that was replaced or resized since is refused, also when another of its cards was, or got another heading', swapped, [409, 0, 409, 0, 409, 0, 409, 0]);
 
     // A save whose answer never came, pressed again.
     const old = await open();
@@ -532,6 +534,48 @@ section('a course file');
         same('a covered card never loses its picture to a file that does not bring the new one', row(card.id), kept);
         run((of) => { of(card.uuid).media = null; }, { withMedia: true, mediaByName: new Map() });
         same('…nor to one that names none', row(card.id), kept);
+        // A drawing made on another picture: the plain file cannot bring it, the full one does, also under the name of the old one.
+        const redraw = (of) => { const c = of(card.uuid); c.covers.shapes[0].at = [0.4, 0.4, 0.6, 0.6]; return c; };
+        const otherHash = 'ab'.repeat(32), wasCovers = readBase(at).entities.get(`card:${card.uuid}`).fields.covers.hash;
+        const sizes = [];
+        for (const other of [{ picture: otherHash }, { picture: undefined, w: 4321, h: 1234 }]) {
+            const did = run((of) => Object.assign(redraw(of).covers, other), { withMedia: false });
+            sizes.push(did.changed, row(card.id).covers === kept.covers, readBase(at).entities.get(`card:${card.uuid}`).fields.covers.hash === wasCovers);
+        }
+        same('a drawing made on another picture waits for a file that brings it', sizes, [0, true, true, 0, true, true]);
+        const name = [...pictures.keys()][0], replacing = new Map([[name, { ...known, hash: otherHash }]]);
+        const bring = (of) => { Object.assign(redraw(of).covers, { picture: otherHash }); of(card.uuid).media = { front: [{ name, kind: 'image' }], back: [] }; };
+        run(bring, { withMedia: true, mediaByName: new Map() });
+        same('…also when a full file misses it', row(card.id), kept);
+        run(bring, { withMedia: true, mediaByName: replacing });
+        same('…and comes with it', [JSON.parse(row(card.id).media).front[0].hash, parseCovers(row(card.id).covers).shapes.some(s => s.at[0] === 0.4)], [otherHash, true]);
+        undoLastUpdate(at);
+        same('…undone, both are as they were', row(card.id), kept);
+        // The same on a card that shows the picture and has no covers yet.
+        const { markLearnerEdit } = await import(`${B}courseUpdate.js`);
+        const bare = JSON.stringify({ front: [{ hash: known.hash, kind: 'image', name }], back: [] });
+        db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(bare, plainId);
+        const coverOther = (of) => { cover(of); of(plainUuid).covers = { ...covered, picture: otherHash }; };
+        run(coverOther, { withMedia: false });
+        same('…and a card with the old picture is not covered with a drawing of the new one', row(plainId), { ...before, media: bare });
+        run(coverOther, { withMedia: true, mediaByName: replacing });
+        same('…until its picture comes', [JSON.parse(row(plainId).media).front[0].hash, parseCovers(row(plainId).covers)?.ask], [otherHash, 1]);
+        undoLastUpdate(at);
+        db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(before.media, plainId);
+        // The learner's drawing stays, so the picture it was made on does too.
+        const mineOnly = coversColumn({ ...parseCovers(kept.covers), hide: parseCovers(kept.covers).hide === 'one' ? 'all' : 'one' });
+        db.prepare('UPDATE flashcards SET covers = ? WHERE id = ?').run(mineOnly, card.id);
+        markLearnerEdit('card', card.uuid, ['covers']);
+        const newName = new Map([['new.png', { ...known, hash: otherHash }]]);
+        const renew = (of) => { Object.assign(redraw(of).covers, { picture: otherHash }); of(card.uuid).media = { front: [{ name: 'new.png', kind: 'image' }], back: [] }; };
+        const unpicture = (of) => { const c = of(card.uuid); delete c.covers; c.media = null; c.front = 'As text'; c.back = 'Only'; };
+        const stays = [];
+        for (const change of [renew, renew, unpicture]) {
+            run(change, { withMedia: true, mediaByName: newName });
+            stays.push(row(card.id).media === kept.media, parseCovers(row(card.id).covers)?.shapes[0].at.join() === parseCovers(kept.covers).shapes[0].at.join());
+        }
+        same('a drawing the learner keeps, keeps its picture, at every update', stays, [true, true, true, true, true, true]);
+        db.prepare('UPDATE flashcards SET front = ?, back = ?, media = ?, covers = ? WHERE id = ?').run(kept.front, kept.back, kept.media, kept.covers, card.id);
         // The same file moves the card and drops the topic it was in.
         const whereIs = () => one('SELECT n.title, n.deleted_at FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE f.id = ?', card.id);
         const from = whereIs().title;
@@ -566,6 +610,23 @@ section('a course file');
     const names = mySet().map(c => c.back);
     ok('an update keeps the learner\'s part and brings the author\'s', updated.status === 200 && names.includes('Of the author') && names.includes('Of the learner'), { updated: updated.body, names });
     ok('…and every card of the picture covers both', mySet().every(c => { const v = parseCovers(c.covers); return ['Of the author', 'Of the learner'].every(n => v.shapes.some(s => s.name === n)) && v.shapes.length === mySet().length; }), mySet().map(c => parseCovers(c.covers).shapes.length));
+
+    // The learner deletes a part for good, and the author moves another one: the drawing that comes does not bring it back.
+    {
+        const [stay, purged] = mySet().map(c => c.id), goneAs = one('SELECT back, covers FROM flashcards WHERE id = ?', purged);
+        await call('DELETE', `/api/ai/flashcards/${purged}`);
+        await call('DELETE', `/api/deleted/flashcards/${purged}`);
+        const n = parseCovers(goneAs.covers).ask, movedPart = ofSet[0].covers.shapes.find(s => s.n !== n && s.kind === 'box').n;
+        for (const c of [...ofSet, ...cardsIn(newer.nodes ?? newer.project?.nodes ?? newer.curriculum?.nodes).filter(x => x.back === 'Of the author')]) {
+            c.covers.shapes = c.covers.shapes.map(s => (s.n === movedPart ? { ...s, at: [0.42, 0.42, 0.52, 0.52] } : s));
+        }
+        theirZip.file(courseName, JSON.stringify(newer));
+        const once = await upload('/api/course-updates/commit', 'file', await theirZip.generateAsync({ type: 'nodebuffer' }), 'anatomy.zip', { projectId: String(mine) });
+        const read = (await call('GET', `/api/covered-pictures/${stay}`)).body;
+        const headed = await call('PUT', `/api/covered-pictures/${stay}`, { ...read, heading: 'Another heading' });
+        same('a part deleted for good does not come back with the author\'s next drawing',
+            [once.status, mySet().some(c => parseCovers(c.covers).shapes.some(s => s.at?.[0] === 0.42)), read.shapes.some(s => s.n === n), headed.status, headed.body?.added], [200, true, false, 200, 0]);
+    }
 
     // An update made before cards could hold covers, undone by this version. The stored
     // fingerprint named the card columns of that time, so it is worked out here from those.
@@ -756,6 +817,10 @@ section('deleting the whole picture');
     const onOld = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
     const savedOld = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...onOld, heading: 'Name it' });
     same('…and a save never gives a picture the size of another', [savedOld.status, pictures()], [200, [[true, 999], [false, 838]]]);
+    const here = savedOld.body.cards.find(c => c.id === apart.cards[0].id).n;
+    const page838 = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
+    const movedThere = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...page838, shapes: page838.shapes.map(s => (s.n === here ? { ...s, at: [0.6, 0.6, 0.7, 0.7] } : s)) });
+    same('…but a part drawn again is on the picture it was drawn on', [movedThere.status, pictures()], [200, [[false, 838], [false, 838]]]);
 
     // A topic whose part the picture has no room for: nothing of it comes back.
     trash.softDelete('nodes', elsewhere);

@@ -13,8 +13,8 @@ import { marksStillTrue, parseSpeechMarks, speechMarksColumn } from './speechMar
 import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
-import { coveredPicture, coversColumn, parseCovers } from './pictureCovers.js';
-import { settleCoverSets } from './coverSets.js';
+import { coveredPicture, coversColumn, onOtherPicture, parseCovers } from './pictureCovers.js';
+import { settleCoverSet, settleCoverSets } from './coverSets.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -122,6 +122,8 @@ export function readInstalledCourse(projectId) {
             entities.push({
                 kind: 'card', uuid: c.uuid, id: c.id, parentUuid: node.uuid,
                 fields: { front: c.front, back: c.back, extra: text(c.extra), extra_front: text(c.extra_front), media: mediaNames(c.media), say: sayField(c.say), covers: coversField(c.covers) },
+                // What its drawing was made on: names in `media` cannot tell two pictures apart.
+                held: c.media ? { media: c.media, covers: c.covers } : null,
                 hasState: (c.review_count || 0) > 0 || !!c.last_reviewed || reviewed.has(c.id),
                 label: c.front || c.back, where: node.title,
             });
@@ -539,11 +541,13 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const sets = [];
             const vals = [];
             const covered = o.source?.covers;
-            const row = prep('SELECT media, cover_set FROM live_flashcards flashcards WHERE id = ?').get(o.id);
-            // Its picture as the file has it, or the one the card has when it only now gets its covers.
+            const row = prep('SELECT media, covers, cover_set FROM live_flashcards flashcards WHERE id = ?').get(o.id);
+            // Its picture as the file has it, or the one the card has when it only now gets its covers. A drawing
+            // made on another picture comes with that one, which can have the name of the old.
             let picture = null;
-            if (covered && ('media' in o.fields || ('covers' in o.fields && !row?.cover_set))) {
-                picture = coveredPicture('media' in o.fields ? resolveMedia(o.fields.media) : row?.media ?? null, covered);
+            const other = covered && 'covers' in o.fields && !!row && onOtherPicture(covered, row);
+            if (covered && ('media' in o.fields || other || ('covers' in o.fields && !row?.cover_set))) {
+                picture = coveredPicture('media' in o.fields ? resolveMedia(o.fields.media) : other ? resolveMedia(o.source.media) : row?.media ?? null, covered);
                 if (!picture) {
                     waiting.add(o.uuid);
                     // It still goes where the file has it: the plan may take the topic it was in away.
@@ -603,6 +607,8 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
         for (const o of byKind('delete', 'card')) softDelete('flashcards', o.id, { by: BY_APP });
         // The learner's parts and the file's in one drawing: a card that kept its own knows no new part.
         settleCoverSets(projectId);
+        // A part the learner deleted, for good too, is in the file's drawing still: it would be a part without a card.
+        for (const [set, gone] of plan.partsLeftOut ?? []) settleCoverSet(set, projectId, { gone });
 
         for (const o of byKind('update', 'resource')) {
             const sets = [];

@@ -148,17 +148,32 @@ export const coverMedia = ({ hash, name = null, credit = null }) => ({
     back: [],
 });
 
+const pictureIn = (media) => {
+    try { return (typeof media === 'string' ? JSON.parse(media) : media)?.front?.find(m => m?.kind === 'image') ?? null; } catch { return null; }
+};
+
+/**
+ * Whether a file's drawing was made on another picture than the card has here:
+ * by the picture's hash, or by its size in a file that does not name one.
+ */
+export function onOtherPicture(covers, { media, covers: held }) {
+    const hash = pictureIn(media)?.hash;
+    if (covers.picture && hash) return covers.picture !== hash;
+    const has = parseCovers(held);
+    return !!(covers.w && covers.h && has?.w && has.h) && (covers.w !== has.w || covers.h !== has.h);
+}
+
 /**
  * A covered card in a course file: `covers` is the column's object with the set
- * it belongs to and the picture's credit, beside the picture's name in `media`.
+ * it belongs to, the picture's credit and its hash (a plain file has no
+ * picture, and the drawing is only true of that one), beside the picture's name
+ * in `media`.
  */
 export function coversForFile(card) {
     const covers = parseCovers(card.covers);
     if (!covers) return null;
-    let media = null;
-    try { media = JSON.parse(card.media); } catch { /* no credit to carry */ }
-    const credit = pictureCredit(media?.front?.find(m => m?.kind === 'image')?.credit);
-    return { set: card.cover_set, ...covers, ...(credit ? { credit } : {}) };
+    const picture = pictureIn(card.media), credit = pictureCredit(picture?.credit);
+    return { set: card.cover_set, ...covers, ...(credit ? { credit } : {}), ...(picture?.hash ? { picture: picture.hash } : {}) };
 }
 
 /** A covered card's stored `media` from what a file's names resolved to, or null when its picture is not there. */
@@ -172,7 +187,8 @@ export function coveredPicture(media, covers) {
 export function coversFromFile(raw, isUuid) {
     const covers = raw && typeof raw === 'object' ? parseCovers(raw) : null;
     if (!covers) return null;
-    return { set: isUuid(raw.set) ? String(raw.set).toLowerCase() : null, ...covers, credit: pictureCredit(raw.credit) };
+    return { set: isUuid(raw.set) ? String(raw.set).toLowerCase() : null, ...covers, credit: pictureCredit(raw.credit),
+        picture: /^[0-9a-f]{64}$/.test(raw.picture) ? raw.picture : null };
 }
 
 /** The highest number a cover can have in Anki, which makes no card for one above it. */
