@@ -317,8 +317,8 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
     });
     let n = 0;
     /** `server(k, seconds)`: the k-th answer to "are you there?": true, false (gone), or a status. `during`: what the person does, by second.
-     *  `answers`: whether the load the page asks for ever ends it. `takenOver`: so long after the first load is asked for, the
-     *  new version's worker takes the page over, and that load is lost with the old worker that carried it. */
+     *  `answers`: whether the load the page asks for ever ends it. `takenOver`: so long after a load is asked for, a
+     *  new worker takes the page over, and that load is lost with the old one that carried it: the first load, or with `answers` false each. */
     const reload = async ({ server = () => true, during = {}, answers = true, takenOver = null, reduced = false, able = true, hidden = false, breaks = false, forced = false }) => {
         const clock = handClock(T0), seen = { loads: 0, at: [], film: [], asked: 0, stopped: 0 };
         let press, loaded = false;
@@ -332,7 +332,7 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
         globalThis.__plain = 0; globalThis.__reduced = reduced;
         globalThis.window = { terramentorReload: film, matchMedia: () => ({ matches: forced }), stop: () => { seen.stopped++; }, location: { reload: () => {
             seen.loads++; seen.at.push(secs());
-            if (takenOver !== null && seen.loads === 1) clock.setTimeout(() => worker.dispatchEvent(new Event('controllerchange')), takenOver);
+            if (takenOver !== null && (seen.loads === 1 || !answers)) clock.setTimeout(() => worker.dispatchEvent(new Event('controllerchange')), takenOver);
             else if (answers) loaded = true;
         } } };
         globalThis.document = { visibilityState: hidden ? 'hidden' : 'visible', querySelector: () => null };
@@ -357,6 +357,8 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
             for (const [s, what] of Object.entries(during)) { await clock.to(T0 + s * 1000, () => loaded); if (!loaded) press[what](); }
             await clock.to(T0 + 90_000, () => loaded || seen.film.includes('leave'));
             seen.end = secs();
+            // what was still on its way when the wait ended would come now
+            await clock.to(clock.now() + 1000, () => loaded);
             await settle();
             seen.plain = globalThis.__plain;
         } finally { globalThis.setTimeout = realTimeout; Date.now = realNow; delete globalThis.document; delete globalThis.window; }
@@ -383,11 +385,11 @@ console.log('\n--- 3. one load, and only from a server that is there ---');
     const hang = await reload({ answers: false });
     check('a page that never comes is not asked for twice, and the wait has an end', [hang.loads, hang.stopped, hang.film, hang.end >= 30 && hang.end < 32], [1, 1, ['start', 'carry', 'leave', 'made'], true]);
     const lost = await reload({ takenOver: 20 });
-    check('a load that is lost to the worker taking over is asked for once more, at once', [lost.loads, lost.at[1] - lost.at[0] < 1, lost.film], [2, true, ['start', 'carry']]);
+    check('a load that is lost to the worker taking over is asked for once more, at once', [lost.loads, lost.at[1] - lost.at[0] > .2 && lost.at[1] - lost.at[0] < 1, lost.film], [2, true, ['start', 'carry']]);
     const twice = await reload({ takenOver: 20, answers: false });
     check('...and only once more', [twice.loads, twice.film.at(-1), twice.end < 32], [2, 'made', true]);
-    const left = await reload({ takenOver: 200, answers: false, during: { 1.05: 'stop' } });
-    check('...and not at all when the person has gone back to the page', [left.loads, left.film.at(-1)], [1, 'made']);
+    const left = await reload({ takenOver: 100, answers: false, during: { 1.1: 'stop' } });
+    check('...and not at all when the person goes back to the page just after the worker took over', [left.loads, left.at[0] + .1 < 1.1 && left.at[0] + .4 > 1.1, left.film.at(-1)], [1, true, 'made']);
     const retry = await reload({ answers: false, during: { 12: 'again' } });
     ok('...but is, once, when Try again is pressed', retry.loads === 2 && retry.at[1] >= 12 && retry.at[1] < 13, JSON.stringify(retry.at));
     for (const [why, how] of [['motion switched off', { reduced: true }], ['forced colours', { forced: true }], ['water that is not ready', { able: false }], ['a tab nobody looks at', { hidden: true }]]) {

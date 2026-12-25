@@ -6,8 +6,8 @@
 //
 //   1. cover the page, and meanwhile ask whether the server is there,
 //   2. fetch the new version's files and let its service worker take over,
-//   3. ask once more, and load the page ONCE (again only if that load was lost to
-//      the worker taking over); the water goes on where it was,
+//   3. ask once more, and load the page ONCE (once more if the new worker takes
+//      over only then, `loadPage`); the water goes on where it was,
 //   4. the new page's first screen is whole: the water leaves (`finishReloadWater`).
 //
 // A server that is away is asked again under the water, and nothing is loaded

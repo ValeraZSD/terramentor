@@ -211,14 +211,15 @@ export async function fetchNewVersion(): Promise<void> {
     })());
 }
 
-/** After a worker has taken over, how soon a page whose load went through would have gone. */
+/** How long after a worker took over a page that is still here asks again. */
 const LOST_MS = 300;
 
 /**
- * Load this page again, and once more if that load is lost. The new version's
- * worker can take its time to take over, and then does so the moment the page
- * is being left: the old worker goes, and with it the load it was carrying, and
- * nothing would ever come. `signal`: nobody waits for the page any longer.
+ * Load this page again, and once more if a worker takes over meanwhile. The new
+ * version's worker can take its time to, and then does so the moment the page is
+ * being left: the old worker goes, and with it the load it was carrying, and
+ * nothing would ever come. A load that was still coming only starts again.
+ * `signal`: nobody waits for the page any longer.
  */
 export function loadPage(signal?: AbortSignal): void {
     navigator.serviceWorker?.addEventListener('controllerchange', () => {
