@@ -26,6 +26,7 @@ import db from './database.js';
 import { TOPIC_NODE } from './nodeRole.js';
 import { regionSignature, nameModelFor, RENAME_GROWTH, USER_MODEL } from './regionNaming.js';
 import { dot, normalizeInto } from './vectors.js';
+import { k, learnerError } from './clientError.js';
 import {
     CAP_GAP, angleBetween, capRadius, fibonacciSphere, moveAlong, scaleCaps, shortOfPole,
     spareTangent, tangentToward, worstOverlap,
@@ -439,7 +440,7 @@ const sameSpace = (state, space) => state.dim === space.dim
 
 /** The stored map with the topics at hand on it, or null when nothing is stored. */
 function readMap(topics) {
-    const state = db.prepare('SELECT space, dim, threshold, seed_capped FROM map_state WHERE id = 1').get();
+    const state = db.prepare('SELECT space, dim, threshold, measured, seed_capped FROM map_state WHERE id = 1').get();
     if (!state) return null;
     const regions = new Map(db.prepare('SELECT id, signature, ux, uy, uz, label_node_id, label_size FROM map_regions ORDER BY id').all()
         .map(r => [r.id, {
@@ -523,10 +524,10 @@ const writeMap = db.transaction((regions, state, places) => {
         for (const p of r.away) put(p.node_id, p.x, p.y, p.loose, p.text_hash);
     }
     db.prepare(`
-        INSERT INTO map_state (id, space, dim, threshold, seed_capped) VALUES (1, ?, ?, ?, ?)
+        INSERT INTO map_state (id, space, dim, threshold, measured, seed_capped) VALUES (1, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET space = excluded.space, dim = excluded.dim,
-            threshold = excluded.threshold, seed_capped = excluded.seed_capped`)
-        .run(state.space, state.dim, state.threshold, state.seed_capped);
+            threshold = excluded.threshold, measured = excluded.measured, seed_capped = excluded.seed_capped`)
+        .run(state.space, state.dim, state.threshold, state.measured, state.seed_capped);
 });
 
 /**
@@ -563,6 +564,8 @@ let chain = Promise.resolve();
  * @param {(topics:object[]) => Promise<object>} opts.layout a whole layout: `{ regions, threshold,
  *   seedCapped }`, each region with `members`, `centroid`, `u` and `off`. `threshold` is the likeness
  *   that makes a region; it is kept with the map, so a later course is measured as the first was
+ * @param {(topics:object[]) => Promise<number>} opts.likeness that likeness measured again, for a
+ *   library twice as large as the one it was measured on
  * @param {(region:object) => Map<number, number[]>} opts.arrange
  * @param {(region:object) => number} opts.labelOf the topic a region's plain label is read off
  * @returns {Promise<{ regions: object[], threshold: number, seedCapped: boolean }>}
@@ -573,7 +576,7 @@ export function placeTopics(topics, opts) {
     return run;
 }
 
-async function placeNow(topics, { archived, redraw, limit, waiting, layout, arrange, labelOf }) {
+async function placeNow(topics, { archived, redraw, limit, waiting, layout, likeness, arrange, labelOf }) {
     const space = spaceOf(topics);
     const stored = readMap(topics);
     const moved = !!stored && !sameSpace(stored.state, space);
@@ -581,19 +584,25 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, arra
     const early = () => { const n = waiting(); return n > MAX_WAITING * (topics.length + n); };
     // None of the topics on the map has its new vector yet: there is no other picture to draw.
     const bare = moved && stored.regions.every(r => !r.members.length);
+    // Drawn without them, a map would lose the places of every topic still to come.
+    if (redraw && early()) throw Object.assign(learnerError(k('Some topics are not mapped yet. Redraw the map once they are.')), { status: 409 });
+    // Archived topics never shape the map: they are seated on it.
+    const active = topics.filter(t => !t.archived);
+    const shaping = active.length ? active : topics;
 
     let regions, state, whole = false;
     if (redraw || !stored || bare || (moved && !early())) {
-        // Archived topics never shape the map: they are seated on it.
-        const active = topics.filter(t => !t.archived);
-        const drawn = await layout(active.length ? active : topics);
+        const drawn = await layout(shaping);
         regions = drawn.regions.map((r, id) => ({
             id, key: null, u: r.u, labelId: null, labelSize: 0, size: r.members.length,
             members: r.members, away: [], off: r.off, loose: new Set(),
         }));
         takeOverKeys(regions, stored);
+        // On a map never stored a region's name is kept under the topics it has now, before
+        // the archived ones join it.
+        if (!stored) regionKeys(regions).forEach((key, i) => { regions[i].key = key; });
         state = {
-            space: space.model, dim: space.dim, threshold: drawn.threshold, seed_capped: drawn.seedCapped ? 1 : 0,
+            space: space.model, dim: space.dim, threshold: drawn.threshold, measured: shaping.length, seed_capped: drawn.seedCapped ? 1 : 0,
         };
         whole = true;
     } else {
@@ -606,10 +615,16 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, arra
     if (whole || !moved) {
         const homes = new Set(regions.flatMap(r => r.members.map(m => m.id)));
         const fresh = topics.filter(t => !homes.has(t.id));
+        // Measured on one short course, it would hold for a whole library. No place changes with it.
+        if (shaping.length >= 2 * state.measured) {
+            state.threshold = await likeness(shaping);
+            state.measured = shaping.length;
+            changed = true;
+        }
         if (!whole) {
             const { out, rewritten } = await takeOutRewritten(regions, stored.places, state.threshold);
             fresh.push(...out);
-            changed = rewritten;
+            changed ||= rewritten;
         }
         if (fresh.length) {
             fresh.sort((a, b) => a.id - b.id);

@@ -312,6 +312,8 @@ async function deriveThreshold(sampled, percentile = NN_PERCENTILE) {
     return Math.max(MIN_REGION_SIMILARITY, Math.min(MAX_REGION_SIMILARITY, t));
 }
 
+const likenessIn = (topics) => deriveThreshold(sample(topics, SAMPLE_SIZE));
+
 function newRegion(t, dim) {
     const sum = new Float64Array(dim);
     for (let d = 0; d < dim; d++) sum[d] = t.vec[d];
@@ -1255,7 +1257,8 @@ async function buildAtlasNow({
         ? await placeTopics(everything, {
             archived: includeArchived, redraw, limit: MAX_REGIONS,
             waiting: () => countTopics() - everything.length - unreadable,
-            layout: async (some) => layoutAfresh(some, await deriveThreshold(sample(some, SAMPLE_SIZE))),
+            layout: async (some) => layoutAfresh(some, await likenessIn(some)),
+            likeness: likenessIn,
             arrange: arrangeRegion,
             labelOf: (r) => pickLabel(r).topicId,
         })

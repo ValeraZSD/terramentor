@@ -5,7 +5,7 @@ import { buildAtlas, drawnRegionSignatures, invalidateAtlas, redrawAtlas } from 
 import { clearRegionName, regionNameStats, setRegionName, validateUserName } from '../regionNaming.js';
 import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
-import { errorBody, k, keyed } from '../clientError.js';
+import { errorBody, k, keyed, sendError } from '../clientError.js';
 
 const app = routeTable('atlas');
 
@@ -33,8 +33,8 @@ app.post('/api/atlas/redraw', async (req, res) => {
     try {
         res.json(await redrawAtlas());
     } catch (err) {
-        console.error('[Atlas] Error:', err.message);
-        res.status(500).json(errorBody(err));
+        if (err.status !== 409) console.error('[Atlas] Error:', err.message);
+        sendError(res, err);
     }
 });
 

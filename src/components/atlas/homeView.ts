@@ -32,7 +32,8 @@ export function lastHome(surface: Surface): HomeView | null {
 
 export function keepHome(surface: Surface, { yaw, pitch }: HomeView) {
     try {
-        const all = JSON.parse(localStorage.getItem(HOME_STORE) ?? '{}');
+        let all = {};
+        try { all = JSON.parse(localStorage.getItem(HOME_STORE) ?? '{}'); } catch { /* unreadable: written anew */ }
         localStorage.setItem(HOME_STORE, JSON.stringify({ ...all, [surface]: { yaw, pitch } }));
     } catch { /* private mode: it opens by the land alone */ }
 }
@@ -138,15 +139,16 @@ export function flatHomeYaw(regions: HomeRegion[], was: number | null = null): n
     }
     if (was == null) return best;
     // The land the seam runs through, and how much more of it lies before the
-    // reader than behind. The meridian found above passes its own test, or the
-    // map it chose would not be kept the next time.
+    // reader than behind. Both the meridian found above and the one returned
+    // pass their own test, or the map would not open there again.
     const through = (yaw: number) => at.reduce((sum, r) => sum + (away(r, yaw + Math.PI) < r.cap + SEAM_ROOM ? r.w : 0), 0);
     const before = (yaw: number) => at.reduce((sum, r) => sum + r.w * Math.cos(r.lat) * Math.cos(r.lon - yaw), 0);
-    if (before(was) < Math.min(0, before(best)) - 1e-12) return best;
+    const facing = Math.min(0, before(best)) - 1e-12;
+    if (before(was) < facing) return best;
     const most = Math.max(at.reduce((sum, r) => sum + r.w, 0) * SEAM_KEPT, through(best)) + 1e-12;
     for (let step = 0; step < 360; step++) {
         const yaw = was + (Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI) / 180;
-        if (through(yaw) <= most) return step ? Math.atan2(Math.sin(yaw), Math.cos(yaw)) : was;
+        if (through(yaw) <= most && before(yaw) >= facing) return step ? Math.atan2(Math.sin(yaw), Math.cos(yaw)) : was;
     }
     return best;
 }

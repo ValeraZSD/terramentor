@@ -296,6 +296,12 @@ if (H && P) {
         const first = H.flatHomeYaw(rs), globe = H.landView(rs);
         return Math.max(turn(H.flatHomeYaw(rs, first), first), turn(H.landView(rs, globe).yaw, globe.yaw));
     });
+    const again = Array.from({ length: 1500 }, () => {
+        const rs = Array.from({ length: 3 + Math.floor(r() * 12) }, () => at(r() * 360 - 180, (r() - 0.5) * 120, 8 + r() * 20));
+        const opened = H.flatHomeYaw(rs, H.flatHomeYaw(rs.slice(0, -2)));
+        return turn(H.flatHomeYaw(rs, opened), opened);
+    });
+    check('...also when it had to move for a new course', Math.max(...again) < 1e-6, `${again.filter(t => t > 1e-6).length} turned, the most ${Math.max(...again).toFixed(0)}°`);
     check('the same library opens the same way again, 1500 of them', Math.max(...turned) < 1e-6, `${turned.filter(t => t > 1e-6).length} turned, the most ${Math.max(...turned).toFixed(0)}°`);
 
     const view = H.landView(land);
@@ -309,6 +315,8 @@ if (H && P) {
     check('each surface remembers its own', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]) === '[{"yaw":1.5,"pitch":0},{"yaw":-0.5,"pitch":0.2}]', JSON.stringify([H.lastHome('flat'), H.lastHome('globe')]));
     localStorage.setItem('terramentor-map-home', '{"flat":{"yaw":"x"},"globe":');
     check('a broken memory is no memory', H.lastHome('flat') === null, String(H.lastHome('flat')));
+    H.keepHome('flat', { yaw: 1, pitch: 0 });
+    check('...and does not stay broken', H.lastHome('flat')?.yaw === 1, String(localStorage.getItem('terramentor-map-home')));
     delete globalThis.localStorage;
 }
 

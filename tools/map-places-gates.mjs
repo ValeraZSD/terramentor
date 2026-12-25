@@ -40,7 +40,7 @@ const B = new URL('../server/', import.meta.url).href;
 const { default: db, vecAvailable } = await import(B + 'database.js');
 const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
-const { setRegionName } = await import(B + 'regionNaming.js');
+const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
 const { capsFor, growMap, placeTopics, regionKeys } = await import(B + 'mapPlaces.js');
 const { angleBetween, shortOfPole, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
@@ -543,10 +543,60 @@ console.log('\n--- a join, stored ---');
     const extra2 = addTopic(lively.p, topicOf(S[4]));
     topics.push({ id: extra2, vec: Float32Array.from(topicOf(S[4])), text_hash: null, archived: 0 });
     db.prepare('UPDATE map_places SET region_id = region_id').run();
-    const joined = await placeTopics(topics, { archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, arrange: null, labelOf: (r) => r.members[0].id });
+    const joined = await placeTopics(topics, { archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, likeness: async () => 0.8, arrange: null, labelOf: (r) => r.members[0].id });
     const stands = db.prepare('SELECT signature FROM map_regions').pluck().all();
     check('a region joined to another is gone from the store, and the name the learner gave it stands', joined.regions.length === 4 && stands.length === 4 && stands.includes(least.signature), stands.length);
     check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 26);
+}
+
+console.log('\n--- the first map of a library that had one before places were stored ---');
+{
+    wipe();
+    const now = addCourse('Now', S.slice(0, 4), 6), past = addCourse('Past', S.slice(0, 2), 5);
+    archive(past.p, true);
+    const mine = now.ids.slice(0, 6);
+    setRegionName(regionSignature(mine), 'Typed long ago', 6); invalidateAtlas();
+    const opened = await buildAtlas();
+    check('a region that archived topics join keeps the name it had', homeOf(opened, mine[0]).label === 'Typed long ago' && past.ids.every(placed), homeOf(opened, mine[0]).label);
+
+    const lay = rows();
+    const unread = Array.from({ length: 9 }, () => addTopic(now.p, null));
+    let status = 200;
+    const refused = await new Promise((done) => route.args.at(-1)({ query: {}, body: {} }, { status(s) { status = s; return this; }, json: done }));
+    check('a map is not drawn again while much of the library has no vector', status === 409 && !!refused.messageKey && !refused.regions, `${status} ${refused.error ?? ''}`);
+    check('...and keeps every place', rows() === lay);
+    for (const id of unread) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+}
+
+console.log('\n--- a library that began with two topics ---');
+{
+    wipe();
+    const begun2 = addCourse('Small', [S[0]], 2);
+    const tiny = await buildAtlas();
+    addCourse('Large', S.slice(1, 9), 6, 0.35);
+    const large = await buildAtlas();
+    const like = (await buildAtlas({ redraw: true })).stats.regionSimilarity;
+    check('the likeness that makes a region is measured again once the library has doubled', tiny.stats.regionSimilarity < like - 0.05 && Math.abs(large.stats.regionSimilarity - like) < 0.03, `${tiny.stats.regionSimilarity} then ${large.stats.regionSimilarity}, drawn anew ${like}`);
+    check('...and what was there stays where it was', begun2.ids.every(id => sameSeat(tiny, large, id)) && homeOf(tiny, begun2.ids[0]).id === homeOf(large, begun2.ids[0]).id);
+}
+
+console.log('\n--- one at a time ---');
+{
+    wipe();
+    const both = addCourse('Both', S.slice(0, 3), 5);
+    const topicsOf = () => db.prepare('SELECT rowid id, embedding FROM vec_nodes ORDER BY rowid').all().map(v => ({ id: Number(v.id), vec: new Float32Array(v.embedding.buffer.slice(v.embedding.byteOffset, v.embedding.byteOffset + v.embedding.byteLength)), text_hash: `text ${v.id}`, archived: 0 }));
+    await buildAtlas();
+    let go;
+    const held = new Promise(r => { go = r; });
+    const asLaid = async (some) => { await held; return { threshold: 0.8, seedCapped: false, regions: [0, 1, 2].map(i => ({ members: some.slice(i * 5, i * 5 + 5), u: unit(S[i].slice(0, 3)), off: new Map(some.slice(i * 5, i * 5 + 5).map((m, k) => [m.id, [k / 5 - 0.4, 0]])) })) }; };
+    const opts = { archived: false, limit: 240, waiting: () => 0, likeness: async () => 0.8, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 9 - 0.4, 0]])), labelOf: (r) => r.members[0].id };
+    const long = placeTopics(topicsOf(), { ...opts, redraw: true, layout: asLaid });
+    const late = addTopic(both.p, topicOf(S[7]));
+    const short = placeTopics(topicsOf(), { ...opts, redraw: false, layout: null });
+    await Promise.race([short, new Promise(r => setTimeout(r, 200))]);
+    go();
+    await Promise.all([long, short]);
+    check('a topic seated while the map is drawn again is still on it afterwards', placed(late) && both.ids.every(placed));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
