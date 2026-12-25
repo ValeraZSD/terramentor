@@ -70,8 +70,8 @@ export function travelled({ pace, start }: Pick<Plan, 'pace' | 'start'>, t: numb
 }
 
 /** How far the filling is: the line's own way, or, where there is only one place to be, the time. */
-export function filling({ stops, start, end, pace }: Pick<Plan, 'stops' | 'pace' | 'start' | 'end'>, t: number): number {
-    return stops.length < 2 ? clamp((t - start) / (end - start), 0, 1) : travelled({ pace, start }, t);
+export function filling({ start, end, pace }: Pick<Plan, 'pace' | 'start' | 'end'>, t: number): number {
+    return pace.length < 2 ? clamp((t - start) / (end - start), 0, 1) : travelled({ pace, start }, t);
 }
 
 const meanOf = (s: Stop) => sum(s.of) / s.of.length;
@@ -104,8 +104,10 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     };
     const route = layRoute(at, away, !each);
 
-    const start = n < 2 ? 1.75 : 0.9;
     const whole = route.stops[n - 1];
+    // One topic, or all of them in one spot: there is no way to go.
+    const still = whole < 1e-3;
+    const start = still ? 1.75 : 0.9;
     const groundFor = new Map(world.countries.flatMap(c => c.fields.map(f => [f.topic, groundOf(c, f)] as const)));
     const grounds = steps.map((s, k): Ground => groundFor.get(s.id) ?? { loops: [], inside: () => false, reach: 0.1, at: places[k] });
 
@@ -113,14 +115,14 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     const main = new Map<number, number>();
     stops.forEach((s, i) => main.set(s.of.reduce((a, q) => (dot(places[q], s.p) > dot(places[a], s.p) ? q : a), s.of[0]), i));
     const windows: { from: number; to: number; way: [number, number]; crossed: boolean }[] = [];
-    if (n < 2) places.forEach(() => windows.push({ from: 0, to: 1, way: [0, 0], crossed: false }));
+    if (still) places.forEach(() => windows.push({ from: 0, to: 1, way: [0, 0], crossed: false }));
     else {
         const SAMPLES = 900;
         const samples = Array.from({ length: SAMPLES + 1 }, (_, i) => ({ s: whole * i / SAMPLES, g: pointAt(route, whole * i / SAMPLES), through: 0 }));
         let i = 0;
         for (const q of samples) {
             while (i < n - 2 && route.stops[i + 1] < q.s) i++;
-            q.through = mix(meanOf(stops[i]), meanOf(stops[i + 1]), clamp((q.s - route.stops[i]) / (route.stops[i + 1] - route.stops[i]), 0, 1)) / count;
+            q.through = mix(meanOf(stops[i]), meanOf(stops[i + 1]), clamp((q.s - route.stops[i]) / (route.stops[i + 1] - route.stops[i] || 1), 0, 1)) / count;
         }
         places.forEach((p, k) => {
             const ground = grounds[k];
@@ -138,25 +140,25 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
             const way = crossing(route, ground, at);
             if (way && way[1] - way[0] > 0.012) windows.push({ from: way[0], to: way[1], way, crossed: true });
             else {
-                const half = Math.max(0.05, ground.reach * 0.7);
+                const half = Math.min(whole / 2, Math.max(0.05, ground.reach * 0.7));
                 const past: [number, number] = [clamp(at - half, 0, whole - half), clamp(at + half, half, whole)];
                 windows.push({ from: past[0], to: past[1], way: past, crossed: false });
             }
         });
     }
-    const pace = n < 2 ? [0] : paced(route, each ? windows.filter(w => w.crossed).map(w => [w.from, w.to]) : [],
+    const pace = still ? [0] : paced(route, each ? windows.filter(w => w.crossed).map(w => [w.from, w.to]) : [],
         { ...(few ? FEW : MANY), ...(brief && { exact: JOURNEY_BRIEF }) });
-    const journey = n < 2 ? JOURNEY_ONE : (pace.length - 1) / PACE_RATE;
+    const journey = still ? JOURNEY_ONE : (pace.length - 1) / PACE_RATE;
     const end = start + journey;
     const when = (s: number) => {
-        if (n < 2) return start + s * journey;
+        if (still) return start + s * journey;
         let a = 0;
         let b = pace.length - 1;
         while (b - a > 1) { const m = (a + b) >> 1; if (pace[m] < s) a = m; else b = m; }
         return start + (a + clamp((s - pace[a]) / (pace[b] - pace[a] || 1), 0, 1)) / PACE_RATE;
     };
     // Full as the line goes out, so a field it only clips begins a moment before.
-    if (n > 1) for (const w of windows) {
+    if (!still) for (const w of windows) {
         w.from = Math.min(w.from, travelled({ pace, start }, when(w.to) - (w.crossed ? LEAST : LEAST_BY / 2)));
         if (!w.crossed) w.to = Math.max(w.to, travelled({ pace, start }, when(w.from) + LEAST_BY));
     }

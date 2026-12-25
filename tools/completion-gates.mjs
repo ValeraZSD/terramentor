@@ -746,6 +746,8 @@ section('the film of any course');
             };
         });
     };
+    /** The same map with the course's topics `ids` all in one spot. */
+    const heaped = (mine, ids) => map(mine).map(c => ({ ...c, topics: c.topics.map(v => (ids.includes(v.id) ? { ...v, u: c.topics.find(o => o.id === ids[0]).u } : v)) }));
     const said = { t: (key, vars = {}) => key.replace(/\{\{(\w+)\}\}/g, (_, v) => vars[v]), num: String, date: String, shortDate: String, duration: () => '1 hr' };
     const COURSES = {
         'one topic': [course(1)], 'two topics': [course(2)], 'three topics': [course(3)], 'ten topics': [course(10)],
@@ -753,7 +755,7 @@ section('the film of any course');
         'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
         'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
-        'finished again': [course(30), null, true],
+        'finished again': [course(30), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
     const near = (a, b, by) => Math.abs(a - b) <= by;
@@ -797,7 +799,7 @@ section('the film of any course');
         const early = plan.steps.filter((_, k) => share(k, start) > 1e-6).length;
         const late = plan.steps.filter((_, k) => share(k, end) < 0.999).length;
         check(`${name}: no land is lit before the line sets out, and all of it is when the line is home`, !early && !late, `${early} early, ${late} not full`);
-        if (stops.length < 2) return;
+        if (stops.length < 2 || globe.travelled(plan, end) === 0) return;
 
         const frames = Math.round((end - start) * 60);
         const head = Array.from({ length: frames + 1 }, (_, i) => globe.pointAt(route, globe.travelled(plan, start + i / 60)));
@@ -809,6 +811,7 @@ section('the film of any course');
             if (least < 0.3) wrong.push(`the line all but stops: ${least.toFixed(2)} of its usual speed`);
             if (most > 2.2) wrong.push(`the line leaps: ${most.toFixed(2)} times its usual speed`);
         }
+        if (!(usual > 0)) wrong.push('the line is too short to be judged');
         const jolt = Math.max(...speed.slice(1).map((v, i) => Math.abs(v - speed[i]))) / usual;
         if (jolt > 0.25) wrong.push(`from one frame to the next its speed changes by ${jolt.toFixed(2)} of the usual`);
 
@@ -821,7 +824,7 @@ section('the film of any course');
                 let [into, out] = [i, i];
                 while (into > 0 && land.has(head[into - 1])) into--;
                 while (out < frames && land.has(head[out + 1])) out++;
-                if (shareAt(k, Math.min(frames, out + 1)) < 0.98) wrong.push(`topic ${k + 1} is ${shareAt(k, out).toFixed(2)} full when the line leaves it`);
+                if (shareAt(k, Math.min(frames, out + 1)) < 0.98) wrong.push(`topic ${k + 1} is ${shareAt(k, Math.min(frames, out + 1)).toFixed(2)} full when the line leaves it`);
                 // A field crossed in a moment may begin a moment before.
                 const before = Math.min(into, out - 11) - 2;
                 if (before >= 0 && shareAt(k, before) > 0.02) wrong.push(`topic ${k + 1} is ${shareAt(k, before).toFixed(2)} full before the line is there`);
@@ -834,7 +837,7 @@ section('the film of any course');
     };
     for (const [name, [scene, regions = null, brief = false]] of Object.entries(COURSES)) {
         const walk = globe.walkOf(scene);
-        const built = globe.buildGlobe(JSON.parse(JSON.stringify({ ...walk, regions, brief })));
+        const built = structuredClone(globe.buildGlobe(JSON.parse(JSON.stringify({ ...walk, regions, brief })))); // as the worker hands it over
         const { plan } = built;
         check(`${name}: every finished topic has its land, but one the map does not know`,
             built.walk.steps.filter(s => !s.at).length === (/no place/.test(name) && !plan.own ? 1 : 0), String(built.walk.steps.filter(s => !s.at).length));
@@ -855,7 +858,7 @@ section('the film of any course');
             let [readable, hintOn] = [0, false];
             for (let t = 0; t <= plan.secs; t += 1 / 20) {
                 const m = film.at(t);
-                if (![m.x, m.y, m.r, m.ring, m.words, m.look.head, m.look.f, ...m.look.C, ...m.look.headAt].every(Number.isFinite)) { say('not a number', t); break; }
+                if (![m.x, m.y, m.r, m.ring, m.words, m.look.head, m.look.fill, m.look.f, ...m.look.C, ...m.look.headAt].every(Number.isFinite)) { say('not a number', t); break; }
                 if (m.words > 0.35 && !(wide ? m.x + m.r < text.left + 24 : m.y + m.r < text.top + 24)) say('the words stand on the globe', t);
                 if (before && Math.hypot(m.x - before.x, m.y - before.y) > Math.max(w, h) * 0.12) say('the globe jumps', t);
                 before = m;

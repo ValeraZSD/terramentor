@@ -18,8 +18,6 @@ export interface Lighting {
     /** Arc length at which the line comes into the field, and at which it has left. */
     from: number;
     to: number;
-    /** The line runs through the field itself, not only past it. */
-    crossed: boolean;
     /** The line through the field. */
     path: Vec3[];
     /** Squared, how near two points of `path` count as the same distance away. */
@@ -48,8 +46,8 @@ function along(l: Pick<Lighting, 'path' | 'blur' | 'trail'>, p: Vec3): number {
 
 /** How full the land at `p` is, 0 to 1, when the line has come to `head`. */
 export function filledAt(l: Lighting, p: Vec3, head: number): number {
-    const x = clamp((head - l.from) / (l.to - l.from), 0, 1);
-    if (x === 0 || x === 1) return x;
+    if (head <= l.from || head >= l.to) return head < l.to ? 0 : 1;
+    const x = (head - l.from) / (l.to - l.from);
     const late = clamp((along(l, p) - l.first) / l.spread, 0, 1);
     const u = clamp((x * (1 + FRONT) - late) / FRONT, 0, 1);
     return u * u * (3 - 2 * u);
@@ -112,7 +110,7 @@ export function crossing(route: Route, ground: Ground, at: number): [number, num
 }
 
 /** The filling of one field while the line goes from `from` to `to`; it spreads from the stretch `way` that lies in it. */
-export function lightingOf(route: Route, ground: Ground, { from, to, way, crossed }: { from: number; to: number; way: [number, number]; crossed: boolean }): Lighting {
+export function lightingOf(route: Route, ground: Ground, { from, to, way }: { from: number; to: number; way: [number, number] }): Lighting {
     const path = Array.from({ length: FILL_POINTS }, (_, i) => pointAt(route, mix(way[0], way[1], i / (FILL_POINTS - 1))));
     const apart = Math.max(ground.reach * 0.12, (way[1] - way[0]) / (FILL_POINTS - 1));
     const l = { path, blur: (0.8 * apart) ** 2, trail: TRAIL / ground.reach };
@@ -126,5 +124,6 @@ export function lightingOf(route: Route, ground: Ground, { from, to, way, crosse
         }
     }
     path.forEach(p => { if (length(add(p, ground.at, -1)) <= ground.reach) see(p); });
-    return { ...l, from, to, crossed, first, spread: Math.max(1e-3, last - first) };
+    if (last < first) see(ground.at);
+    return { ...l, from, to, first, spread: Math.max(1e-3, last - first) };
 }

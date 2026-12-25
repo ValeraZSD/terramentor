@@ -142,14 +142,18 @@ void main(){
   if(ci>0){
     vec4 c=texelFetch(D,ivec2(ci-1,0),0),c2=texelFetch(D,ivec2(ci-1,1),0);
     // \`filledAt\` in fill.ts: where this place lies along the line, and whether the line has come so far.
-    float all8=0.,way=0.,near=9.;
-    for(int i=0;i<POINTS;i++){
-      vec3 e=n-texelFetch(D,ivec2(ci-1,3+i),0).xyz;float d2=dot(e,e),w=c2.w/(d2+c2.w);w*=w*w;
-      all8+=w;way+=w*float(i);near=min(near,d2);
+    on=c2.z<.5&&fill>=c.y?1.:0.;
+    if(c2.z<.5&&fill>c.x&&fill<c.y){
+      float all8=0.,way=0.,near=9.;
+      for(int i=0;i<POINTS;i++){
+        vec3 e=n-texelFetch(D,ivec2(ci-1,3+i),0).xyz;float d2=dot(e,e),w=c2.w/(d2+c2.w);w*=w*w;
+        all8+=w;way+=w*float(i);near=min(near,d2);
+      }
+      float late=clamp((way/all8/float(POINTS-1)+sqrt(near)*c2.x-c.z)/c.w,0.,1.);
+      float u=clamp(((fill-c.x)/(c.y-c.x)*(1.+FRONT)-late)/FRONT,0.,1.);
+      on=u*u*(3.-2.*u);
     }
-    float late=clamp((way/all8/float(POINTS-1)+sqrt(near)*c2.x-c.z)/c.w,0.,1.);
-    float u=clamp((clamp((fill-c.x)/(c.y-c.x),0.,1.)*(1.+FRONT)-late)/FRONT,0.,1.);
-    on=c2.z<.5?max(u*u*(3.-2.*u),done):0.;
+    if(c2.z<.5)on=max(on,done);
     front=on*(1.-on)*4.*(1.-done);
     fresh=on*exp(-max(fill-c.y,0.)*3.5)*(1.-done);
     vec3 tint=mix(land*(dark>.5?.6:.8),mix(land,hi,dark>.5?.55:.4),c2.y);

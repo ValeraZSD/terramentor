@@ -8,7 +8,6 @@ import { add, clamp, dot, length, mix, sum } from './sphere';
 
 /** Samples of the way per second. */
 export const PACE_RATE = 120;
-const CELLS = 1600;
 
 export interface Pace {
     /** Seconds to fill one field, at the least. */
@@ -35,17 +34,20 @@ const COME_HOME = 0.9;
 export function paced(route: Route, fields: [number, number][], pace: Pace): number[] {
     const { stops, points } = route;
     const whole = stops[stops.length - 1];
-    const ds = whole / CELLS;
-    const slow: number[] = Array(CELLS);
+    // Pieces of the way to work in: a short one needs fewer of them.
+    const secs = (stops.length - 1) * pace.leg + whole * pace.radian + fields.length * pace.field;
+    const cells = clamp(Math.ceil(secs * 200), 300, 1600);
+    const ds = whole / cells;
+    const slow: number[] = Array(cells);
     let leg = 0;
-    for (let i = 0; i < CELLS; i++) {
+    for (let i = 0; i < cells; i++) {
         const s = (i + 0.5) * ds;
         while (leg < stops.length - 2 && stops[leg + 1] < s) leg++;
         slow[i] = pace.leg / Math.max(0.02, stops[leg + 1] - stops[leg]) + pace.radian;
     }
     for (const [from, to] of fields) {
         const q = pace.field / Math.max(0.01, to - from);
-        for (let i = Math.max(0, Math.floor(from / ds)); i < Math.min(CELLS, to / ds); i++) slow[i] = Math.max(slow[i], q);
+        for (let i = Math.max(0, Math.floor(from / ds)); i < Math.min(cells, to / ds); i++) slow[i] = Math.max(slow[i], q);
     }
     // Round a bend it may turn so many radians a second.
     const TURN = 9;
@@ -55,7 +57,7 @@ export function paced(route: Route, fields: [number, number][], pace: Pace): num
         const [la, lb] = [length(a), length(b)];
         if (la < 1e-6 || lb < 1e-6) continue;
         const bend = Math.acos(clamp(dot(a, b) / (la * lb), -1, 1)) / ((la + lb) / 2);
-        const cell = Math.min(CELLS - 1, Math.floor(points[i].s / ds));
+        const cell = Math.min(cells - 1, Math.floor(points[i].s / ds));
         slow[cell] = Math.max(slow[cell], Math.min(bend / TURN, slow[cell] * 1.7));
     }
 
@@ -65,18 +67,18 @@ export function paced(route: Route, fields: [number, number][], pace: Pace): num
         const at = [0];
         for (const v of q) at.push(at[at.length - 1] + v * ds);
         const sd = pace.calm;
-        const from = q;
-        q = from.map((_, i) => {
+        const logs = q.map(Math.log);
+        q = q.map((_, i) => {
             const mid = (at[i] + at[i + 1]) / 2;
             let w = 0;
             let v = 0;
             for (const way of [-1, 1]) {
-                for (let j = way < 0 ? i : i + 1; j >= 0 && j < CELLS; j += way) {
+                for (let j = way < 0 ? i : i + 1; j >= 0 && j < cells; j += way) {
                     const d = (at[j] + at[j + 1]) / 2 - mid;
                     if (Math.abs(d) > 3 * sd) break;
                     const k = Math.exp(-((d / sd) ** 2) / 2) * (at[j + 1] - at[j]);
                     w += k;
-                    v += k * Math.log(from[j]);
+                    v += k * logs[j];
                 }
             }
             return Math.exp(v / w);
@@ -101,9 +103,9 @@ export function paced(route: Route, fields: [number, number][], pace: Pace): num
         return a * a * (3 - 2 * a) * b * b * (3 - 2 * b);
     };
     const steps = Array.from({ length: frames }, (_, i) => speed((i + 0.5) / frames * journey));
-    const fit = reach[CELLS] / sum(steps);
+    const fit = reach[cells] / sum(steps);
     for (let i = 0; i <= frames; i++) {
-        while (cell < CELLS - 1 && reach[cell + 1] < time) cell++;
+        while (cell < cells - 1 && reach[cell + 1] < time) cell++;
         const k = clamp((time - reach[cell]) / (reach[cell + 1] - reach[cell]), 0, 1);
         out.push(i === frames ? whole : mix(cell, cell + 1, k) * ds);
         time += (steps[i] ?? 0) * fit;
