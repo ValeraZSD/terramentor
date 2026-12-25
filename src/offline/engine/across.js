@@ -9,9 +9,12 @@ const AWAY = 'Without your computer, the feed shows lessons already written, you
 const spoken = (item) => (item.key === 'notice-ai' ? { ...item, message: AWAY, away: true }
     : item.kind === 'revisit' ? { ...item, needsComputer: true } : item);
 
+/** The card about days off is the computer's, and Today would wait for it (`FeedScreen`). */
+const without = header => ({ ...header, away: false });
 /** On every phone: study time is counted on topics since deleted too, and those stay on the computer. By route, the reply without it. */
 export const NEVER_HERE = {
-    '/api/feed': reply => ({ ...reply, items: reply.items.map(spoken) }),
+    '/api/feed': reply => ({ ...reply, header: without(reply.header), items: reply.items.map(spoken) }),
+    '/api/feed/header': without,
     '/api/study-time': ({ todayMs: _, ...reply }) => reply,
     '/api/today/activity': reply => ({ ...reply, time: null }),
 };
@@ -19,7 +22,9 @@ export const NEVER_HERE = {
 /** In place of what says that nothing is left: here that is true of these courses only. */
 const NO_MORE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
 const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
-const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE, away: true } : item);
+/** On a day off, which is one in every course. */
+const DAY_OFF = 'Nothing is planned and your reviews wait.';
+const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: item.message === DAY_OFF ? DAY_OFF : NO_MORE, away: true } : item);
 /** The stream of every course. With nothing on its first page, the page would say that there is no course to study. */
 const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE, away: true }]);
 

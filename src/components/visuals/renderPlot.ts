@@ -4,7 +4,10 @@ import { appendCaption, takeTitle } from './chartTitle';
 import { readCurve, validatePlotRender } from './validatePlot';
 import { fitYDomain } from './plotDomain';
 import { functionPlotParts } from './functionPlotModule';
-import { settlePlotGestures } from './plotGestures';
+import { labelledTicks, tickGaps, tickText } from './axisLabels';
+import { num } from '../../utils/numberFormat';
+import { BASE_ROOT_PX, readRootFontSize } from '../../hooks/useRootFontSize';
+import { settlePlotGestures, type GestureChart } from './plotGestures';
 import { attachKeyPoints, coordinatesAt, type KeyPointChart } from './plotKeyPointLayer';
 import { attachReadouts } from './plotReadoutLayer';
 
@@ -16,44 +19,53 @@ import { attachReadouts } from './plotReadoutLayer';
  */
 /**
  * Room a tick label needs from the next one before it stops being a label and
- * becomes a smudge: the type is 10px, so vertically that is the height of two
- * lines, and horizontally the width of the widest label a linear axis writes
- * ("−0.25"). function-plot hands d3 no tick count, and d3's default is ten
- * ticks WHATEVER the axis measures in pixels — so a y domain of [-1.5, 1.5]
+ * becomes a smudge. For 10px type, and grown with it: vertically the height of
+ * two lines, and horizontally the width of the widest label a linear axis
+ * writes ("−0.25"). function-plot hands d3 no tick count, and d3's default is
+ * ten ticks WHATEVER the axis measures in pixels — so a y domain of [-1.5, 1.5]
  * asks for sixteen labels whether the plot is 300px tall or 100.
  */
 const MIN_TICK_GAP_Y_PX = 15;
 const MIN_TICK_GAP_X_PX = 26;
+/** Room for a label left of the y axis: function-plot's margin of 40, less its 3 to the axis and one to the edge. */
+const Y_LABEL_PX = 36;
+/** The type d3 writes tick labels in, at the interface's own text size. */
+const TICK_FONT_PX = 10;
+/** Room added right of the plot for each step of larger text: the last number stands centred on the edge. */
+const RIGHT_PX = 20;
+/** Width of one character of a tick label: zoomed in, "−0.125" is wider than the gap above. */
+const TICK_CHAR_PX = 5.2;
 
 /**
- * Drop tick labels until the ones left have room, keeping every nth so the
- * axis still reads as a scale. The GRIDLINE stays — a grid with unlabelled
+ * Drop tick labels until the ones left have room, by value so the axis still
+ * reads as a scale (labelledTicks). The GRIDLINE stays — a grid with unlabelled
  * lines between the labelled ones is how every other chart in the app draws —
  * and the origin is kept as the anchor, because an axis whose 0 is unlabelled
  * reads as the wrong axis.
+ *
+ * Run again after every redraw: a zoom brings new ticks at a new spacing. d3
+ * keeps the elements of the ticks that stay, so a label is hidden rather than
+ * removed, and each run begins by showing them all. `wide` measures a label;
+ * `pushed` is how far one is moved off the picture's edge, toward the next.
  */
-function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number): void {
+function thinAxisLabels(stage: HTMLElement, axis: 'x' | 'y', minGap: number, charPx: number, wide: (label: string) => number = () => 0, pushed = 0): void {
     const ticks = Array.from(stage.querySelectorAll(`g.${axis}.axis g.tick`));
+    for (const t of ticks) t.querySelector('text')?.removeAttribute('display');
     if (ticks.length < 3) return;
-    const at = (t: Element): number => {
-        const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(t.getAttribute('transform') || '');
-        return m ? parseFloat(axis === 'x' ? m[1] : m[2]) : NaN;
-    };
     const placed = ticks
-        .map(t => ({ t, at: at(t), zero: (t.textContent || '').trim() === '0' }))
+        .map(t => ({ t, at: tickPlace(t, axis), value: Number((t as Element & { __data__?: unknown }).__data__), chars: (t.textContent || '').trim().length }))
         .filter(p => Number.isFinite(p.at))
         .sort((a, b) => a.at - b.at);
     if (placed.length < 3) return;
-    let gap = Infinity;
-    for (let i = 1; i < placed.length; i++) gap = Math.min(gap, Math.abs(placed[i].at - placed[i - 1].at));
-    if (!(gap > 0)) return;
-    const stride = Math.ceil(minGap / gap);
-    if (stride <= 1) return;
-    const anchor = Math.max(0, placed.findIndex(p => p.zero));
-    placed.forEach((p, i) => {
-        if ((i - anchor) % stride === 0) return;
-        p.t.querySelector('text')?.remove();
-    });
+    const widest = axis === 'x' ? Math.max(...placed.map(p => Math.max(charPx * p.chars, wide(p.t.textContent ?? '')))) + pushed : 0;
+    const kept = labelledTicks(placed, Math.max(minGap, widest));
+    placed.forEach((p, i) => { if (!kept[i]) p.t.querySelector('text')?.setAttribute('display', 'none'); });
+}
+
+/** Where a tick stands along its axis, in px from the plot's left or top. */
+function tickPlace(tick: Element, axis: 'x' | 'y'): number {
+    const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)/.exec(tick.getAttribute('transform') || '');
+    return m ? parseFloat(axis === 'x' ? m[1] : m[2]) : NaN;
 }
 
 const renderPlot: VisualRenderer = async (el, code, ctx) => {
@@ -156,7 +168,13 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     // x ∈ ±0.3 in y ∈ ±0.15 — an empty grid with both lines above it.
     // The drawing area's shape (function-plot's margins are 40+20 across, 20+20
     // down), so a circle drawn parametrically stays a circle.
-    const aspect = (height - 40) / Math.max(1, width - 60);
+    // Larger interface text writes larger numbers on the axes, never smaller
+    // than d3's own, and the margins that hold them grow by as much.
+    // A polar graph has no axis numbers and no margins.
+    const larger = options.coordinateSystem === 'polar' ? 1 : Math.max(1, readRootFontSize() / BASE_ROOT_PX);
+    const addLeft = Math.round(Y_LABEL_PX * (larger - 1)), addRight = Math.round(RIGHT_PX * (larger - 1));
+    stage.style.setProperty('--vb-plot-left', `${40 + addLeft}px`);
+    const aspect = (height - 40) / Math.max(1, width - 60 - addLeft - addRight);
     const fitted = fitYDomain(options, (d, prop, vars) => EvalBuiltIn(d, prop, vars), aspect);
     if (fitted) {
         const yAxis = options.yAxis && typeof options.yAxis === 'object' && !Array.isArray(options.yAxis)
@@ -170,22 +188,53 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // function-plot throws synchronously on unparseable expressions — exactly
     // what we want; the shell catches it and shows the source.
-    type Chart = KeyPointChart & { meta: { zoomBehavior?: { filter?: (f: (e: Event) => boolean) => unknown } } };
+    type Chart = KeyPointChart & GestureChart;
     // The cursor's own readout, written in the reader's number style and to
     // the precision the window reads to, rather than function-plot's fixed
     // "(3.322, 9.998)" with a decimal point in every language.
     let drawn: Chart | null = null;
     const tip = options.tip && typeof options.tip === 'object' && !Array.isArray(options.tip) ? options.tip as Record<string, unknown> : {};
     if (typeof tip.renderer !== 'function') {
-        options.tip = { ...tip, renderer: (x: number, y: number) => drawn ? coordinatesAt(drawn, x, y) : `(${x.toFixed(3)}, ${y.toFixed(3)})` };
+        options.tip = {
+            ...tip,
+            renderer: (x: number, y: number) => {
+                if (!drawn) return `(${x.toFixed(3)}, ${y.toFixed(3)})`;
+                const said = coordinatesAt(drawn, x, y);
+                // function-plot writes it up and to the right of the ring,
+                // where the plot's edge cut it off: near an edge it goes on
+                // the ring's other side.
+                const text = stage.querySelector<SVGTextElement>('g.tip text');
+                if (text) {
+                    text.textContent = said;
+                    const wide = text.getComputedTextLength() + 8, scale = drawn.meta.xScale, ends = scale.domain().map(v => scale(v));
+                    const flip = scale(x) + wide > Math.max(...ends) && scale(x) - wide > 0;
+                    text.setAttribute('text-anchor', flip ? 'end' : 'start');
+                    text.setAttribute('transform', `translate(${flip ? -7 : 5},${drawn.meta.yScale(y) < 18 ? 16 : -5})`);
+                }
+                return said;
+            },
+        };
     }
-    const draw = (): Chart => functionPlot({
-        grid: true,
-        ...options,
-        target: stage,
-        width,
-        height,
-    } as never) as unknown as Chart;
+    const draw = (): Chart => {
+        const made = functionPlot({
+            grid: true,
+            ...options,
+            target: stage,
+            width: width - addLeft - addRight,
+            height,
+        } as never) as unknown as Chart & { meta: { margin?: { left: number; top: number } } };
+        // Its margins are fixed at 40 and 20: the room is added round the
+        // finished drawing, and a redraw places the plot by this same object.
+        const margin = made.meta.margin, svg = stage.querySelector('svg.function-plot');
+        if (addLeft && margin && svg) {
+            margin.left += addLeft;
+            svg.setAttribute('width', String(width));
+            svg.querySelector('g.canvas')?.setAttribute('transform', `translate(${margin.left},${margin.top})`);
+            svg.querySelector('.top-right-legend')?.setAttribute('x', String(width - addRight - 20));
+        }
+        for (const axis of stage.querySelectorAll('g.axis')) axis.setAttribute('font-size', String(TICK_FONT_PX * larger));
+        return made;
+    };
     let chart = draw();
     drawn = chart;
 
@@ -208,20 +257,53 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
 
     // The page keeps the wheel and the one-finger scroll; the graph takes a
     // Ctrl/⌘ wheel, two fingers and a mouse drag (plotGestures.ts).
-    settlePlotGestures(stage, chart.meta?.zoomBehavior);
+    settlePlotGestures(stage, chart);
 
-    thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX);
-    thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX);
-    // function-plot writes a whole tick through d3 ("−1", U+2212) and a
-    // fractional one with toString ("-0.5", a hyphen): one axis, two minus
-    // signs. Every redraw (a pan or zoom) writes them afresh.
-    const minusSigns = () => {
-        for (const t of stage.querySelectorAll('g.axis g.tick text')) {
-            if (t.textContent?.startsWith('-')) t.textContent = '−' + t.textContent.slice(1);
+    // Every redraw (a pan or zoom) writes the ticks afresh.
+    const writeTicks = () => {
+        const mark = num(1.5, { decimals: 1 }).includes(',') ? ',' : '.';
+        for (const axis of stage.querySelectorAll('g.axis')) {
+            const ticks = Array.from(axis.querySelectorAll<SVGElement & { __data__?: unknown }>('g.tick'));
+            const gaps = tickGaps(ticks.map(t => Number(t.__data__)));
+            ticks.forEach((t, i) => {
+                const text = t.querySelector('text');
+                if (text) text.textContent = tickText(Number(t.__data__), text.textContent ?? '', mark, gaps[i]);
+            });
+        }
+        // −1.2×10⁻⁵ is wider than the room beside the axis and lost its minus
+        // sign at the picture's edge: such a label is drawn narrower. Measured on
+        // a canvas, since the first draw is not on the page yet, where SVG text
+        // has no width.
+        const ruler = document.createElement('canvas').getContext('2d');
+        if (ruler) ruler.font = `${TICK_FONT_PX * larger}px sans-serif`;
+        const wide = (label: string) => ruler?.measureText(label).width ?? 0;
+        // A label stands centred on its tick, and 1.000004M on the plot's right
+        // edge lost its M at the picture's: such a one is moved in to fit.
+        const xLabels = Array.from(stage.querySelectorAll('g.x.axis g.tick'), t => ({ at: tickPlace(t, 'x'), text: t.querySelector('text') }));
+        const edge = width - addLeft - 40 - 1;
+        const past = xLabels.map(({ at, text }) => Math.max(0, at + wide(text?.textContent ?? '') / 2 - edge) || 0);
+        const pushed = Math.max(0, ...past);
+        xLabels.forEach(({ text }, i) => { if (past[i]) text?.setAttribute('dx', String(-past[i])); else text?.removeAttribute('dx'); });
+        thinAxisLabels(stage, 'y', MIN_TICK_GAP_Y_PX * larger, TICK_CHAR_PX * larger);
+        thinAxisLabels(stage, 'x', MIN_TICK_GAP_X_PX * larger, TICK_CHAR_PX * larger, wide, pushed && pushed + 4);
+        // In the corner a wide first number of the x axis runs under the lowest
+        // one of the y axis: that one stands a little higher there.
+        const under = xLabels.some(({ at, text }) => text && !text.hasAttribute('display') && at - wide(text.textContent ?? '') / 2 < -8 * larger);
+        for (const t of stage.querySelectorAll('g.y.axis g.tick')) {
+            const text = t.querySelector('text');
+            if (under && tickPlace(t, 'y') > height - 40 - 4 * larger) text?.setAttribute('y', String(-5 * larger)); else text?.removeAttribute('y');
+        }
+        const room = Y_LABEL_PX + addLeft;
+        for (const text of stage.querySelectorAll<SVGTextElement>('g.y.axis g.tick text')) {
+            text.removeAttribute('textLength');
+            const label = text.textContent ?? '';
+            if (label.length <= 6 || !ruler || ruler.measureText(label).width <= room) continue;
+            text.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+            text.setAttribute('textLength', String(room));
         }
     };
-    minusSigns();
-    chart.on('after:draw', minusSigns);
+    writeTicks();
+    chart.on('after:draw', writeTicks);
 
     // Now that the curve exists in the DOM, assert it is actually a curve. A
     // flat or NaN-filled line renders without complaint, so this is the only
@@ -247,7 +329,7 @@ const renderPlot: VisualRenderer = async (el, code, ctx) => {
     const points = attachKeyPoints({ stage, chart, data, evaluate, xLog: xAxis.type === 'log', palette: ctx.palette, keep: ctx.keep });
     let readouts: () => void;
     try {
-        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints });
+        readouts = attachReadouts({ el, stage, chart, data, evaluate, palette: ctx.palette, keep: ctx.keep, onDots: points.setValuePoints, namedPoints: points.named, unpin: points.unpin, onEmptyTap: points.onEmptyTap });
     } catch (err) {
         points.detach();
         throw err;
