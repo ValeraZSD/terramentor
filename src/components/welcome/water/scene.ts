@@ -173,9 +173,11 @@ export class Water {
         const reach = [b.x + asp / 2, asp / 2 - b.x, b.y, 1 - b.y], big = max(...reach);
         f.E = reach.map((v) => max(v, big * .72)) as typeof f.E;
         const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4, i = t / TIMES.enter, run = i * i * 1.22 / (i + .22), { wide } = this;
-        f.sd = .35; f.wo = wide ? mix(.46, .34, ease(.1, .45, i)) : mix(.46, .32, ease(.1, .7, i)) * (1 - .2 * ease(.5, .8, i));
+        // the page under it changes at i = 1: between a phone and a wide page its corners are further away, and high waves would still leave one bare
+        const calm = mix(.2, .62, ease(.47, .72, asp));
+        f.sd = .35; f.wo = wide ? mix(.46, .34, ease(.1, .45, i)) : mix(.46, .32, ease(.1, .7, i)) * (1 - calm * ease(.5, .8, i));
         f.B = [b.x, b.y]; f.size = 1.5 * mean * min(run, 1.4) + .03 * ease(0, .1, t); f.deep = 1.6 * ease(.75, 1.7, i); f.stand = -1;
-        // short waves in its edge, small as it is at first, that run up with it; the foam is on the side it runs to.
+        // short waves in its edge, small as it is at first, that run up with it, and foam on its upper side.
         // on a wide page it soon runs to every side, and foams on all of them: there short waves would stand out of it like thumbs
         f.K = [0, .7 * (wide ? 1 - ease(.12, .45, i) : 1), 1 - .8 * i, max(1, pow((wide ? .6 : .85) / (f.size + .04), .55))];
         f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
