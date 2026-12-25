@@ -403,8 +403,7 @@ const regionLabel = (snap) => {
     return named.sort((a, b) => b.region.size - a.region.size)[0] || null;
 };
 /** How far the MAP moved between two frames: the shift most of its circles
- *  agree on, or most of its names while no circle is out. One name is not
- *  enough: it may slide on its own land to a better place as the map moves. */
+ *  agree on, or most of its names while no circle is out. */
 const mapShift = (a, b) => {
     // A snapshot can hold several frames; the last one is where the map is.
     const circles = (snap) => {
@@ -608,7 +607,8 @@ reset();
 // pinch, which is the state the fade has to survive.
 wheelTo(8, zoomAt?.x ?? 450, zoomAt?.y ?? 300);
 const arrival = [];
-for (let i = 0; i < 14; i++) {
+// Under half a second: the countries' names go first.
+for (let i = 0; i < 28; i++) {
     reset();
     flush(1);
     const alphas = nameAlphas();
@@ -708,6 +708,7 @@ console.log('\n--- search lights up the map ---');
     // pointing at it has to answer with the topic, not the country round it.
     const found = searched.arcs.filter(a => a.r > 2 && a.r < 12 && a.a > 0.5 && inFrame(a));
     const said = found.map(a => { pointer('pointermove', a.x, a.y); flush(2); return card(); });
+    check('…and none of them is under a country\'s name', new Set(found.map(a => `${a.x | 0} ${a.y | 0}`)).size >= matchIds.size, `${found.length} for ${matchIds.size} found circles are seen`);
     check('zoomed out, a topic the search found answers a hover itself', said.length > 0 && said.every(k => k === 'topic'),
         `${said.length} found circles say ${said.join(', ')}`);
     pointer('pointermove', 3, 3);
@@ -719,6 +720,94 @@ console.log('\n--- search lights up the map ---');
     const shrunk = [...sizes(searched)].filter(([name, size]) => calm.has(name) && calm.get(name) !== size);
     check('…and the names of the countries it found nothing in keep their size', calm.size > 3 && shrunk.length === 0,
         `${shrunk.length} of ${calm.size}: ${shrunk.slice(0, 4).map(([n, s]) => `${n} ${calm.get(n)} to ${s}`).join(', ')}`);
+}
+
+console.log('\n--- a country\'s name rides its land ---');
+// Reported from a clip: "all the titles of countries jump around constantly with
+// even small smooth movements". Under a hand moving at one speed a thing on the
+// land moves by nearly the same step every frame; a name that looks for a better
+// place takes one step that is nothing like the last.
+{
+    const countries = (snap) => new Map(snap.texts.filter(t => t.weight >= 700).map(t => [t.t, t]));
+    /** Every name through these moves, one drawn frame each: its worst change of
+     *  step, and whether it ever went and came back. */
+    const ride = (moves) => {
+        const frames = moves.map(move => { reset(); move(); flush(1); return countries(snapshot()); });
+        let worst = 0, who = '', seen = 0, back = 0;
+        for (const name of new Set(frames.flatMap(f => [...f.keys()]))) {
+            const at = frames.map(f => f.get(name));
+            for (let i = 2; i < at.length; i++) {
+                if (at[i] && !at[i - 1] && at.slice(0, i - 1).some(Boolean)) back++;
+                if (!at[i] || !at[i - 1] || !at[i - 2]) continue;
+                seen++;
+                const jump = Math.hypot(at[i].x - 2 * at[i - 1].x + at[i - 2].x, at[i].y - 2 * at[i - 1].y + at[i - 2].y);
+                if (jump > worst) { worst = jump; who = name; }
+            }
+        }
+        return { worst, who, seen, back };
+    };
+    const told = (r) => `${r.worst.toFixed(2)} px at most (${r.who}), ${r.back} came back, ${r.seen} steps`;
+    home();
+    wheelTo(1.6, 450, 300);
+    settle();
+    pointer('pointerdown', 450, 300);
+    // Past the first pixels, where a press is not a drag yet, and up to speed.
+    for (let i = 1; i < 6; i++) { pointer('pointermove', 450 - i * 2, 300 - i * 0.5); flush(1); }
+    const drag = ride(Array.from({ length: 80 }, (_, i) => () => pointer('pointermove', 438 - i * 2, 297 - i * 0.5)));
+    pointer('pointerup', 280, 257.5);
+    check('dragged slowly, no country\'s name takes a step of its own', drag.seen > 80 && drag.worst < 0.5 && !drag.back, told(drag));
+    home();
+    const zoom = ride(Array.from({ length: 30 }, () => () => wheel(-14, 450, 300)));
+    check('…nor through a slow zoom', zoom.seen > 50 && zoom.worst < 3 && !zoom.back, told(zoom));
+
+    home();
+    const opening = countries(settle()).size;
+    check('the opening view names its countries', opening >= 5, `${opening} names`);
+
+    // A name at the frame's edge is there whole or not at all.
+    const cut = [];
+    let nearEdge = 0;
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+        home();
+        wheelTo(1.6, 450, 300);
+        settle();
+        for (let i = 0; i < 12; i++) {
+            pointer('pointerdown', 450, 300);
+            for (let j = 1; j <= 4; j++) { pointer('pointermove', 450 + dx * j * 7, 300 + dy * j * 7); flush(1); }
+            pointer('pointerup', 450 + dx * 28, 300 + dy * 28);
+            flush(120);
+            await new Promise(r => setTimeout(r, 80));
+            for (const t of settle().texts.filter(t => t.weight >= 700 && t.a > 0.05)) {
+                // The recorder's letters are 6.2 px wide.
+                const room = Math.min(t.x - t.t.length * 3.1, 900 - t.x - t.t.length * 3.1, t.y - t.size * 0.7, 600 - t.y);
+                if (room < 0) cut.push(`${t.t} by ${(-room).toFixed(1)}`);
+                if (room < 40) nearEdge++;
+            }
+        }
+    }
+    check('no country\'s name is cut by the edge of the map', nearEdge > 10 && !cut.length, `${nearEdge} near an edge; cut: ${cut.slice(0, 4).join(', ')}`);
+
+    // "When we are zoomed in and see names of cities, the names of countries
+    // should not be visible": at any zoom one of the two is on the map, never both.
+    const both = [], none = [];
+    let open = 0, shut = 0;
+    for (const pick of [null, biggest.id]) {
+        renderWith({ selectedId: pick });
+        home();
+        for (let k = 1; k <= 8; k *= 1.18) {
+            wheelTo(k, 450, 300);
+            // The last of a fade runs on the map's own timer, a real one.
+            flush(120);
+            await new Promise(r => setTimeout(r, 80));
+            const snap = settle(), cities = snap.texts.filter(isTopicName).length, lands = countries(snap).size;
+            if (cities && lands) both.push(`${k.toFixed(1)}: ${[...countries(snap).keys()].join(', ')}`);
+            if (cities) open++; else if (lands) shut++; else none.push(k.toFixed(1));
+        }
+    }
+    renderWith({});
+    check('with the cities\' names on the map no country\'s is, picked or not', open > 5 && shut > 5 && !both.length, both.join(' | '));
+    check('…and far out it is the countries that are named', none.length <= 2, `no name at all at ${none.join(', ')}`);
+    home();
 }
 
 console.log('\n--- a fresh copy of the atlas leaves the camera where the reader put it ---');
@@ -744,7 +833,39 @@ console.log('\n--- a fresh copy of the atlas leaves the camera where the reader 
         ...sheetProps, ref: sheet.ref, regions: atlas.regions.map(r => ({ ...r })),
     })));
     flush(10);
-    const after = sheet.ref.current.camera();
+    // Finding every name's place again takes longer than one frame may: none
+    // goes meanwhile, and none moves.
+    const clock = performance.now, named3 = () => new Map(snapshot().texts.filter(t => t.weight >= 700).map(t => [t.t, t]));
+    flush(60); reset(); flush(1); press('pointermove', 331, 251); flush(1);
+    const stood = named3(), gone = [];
+    let ticks = 0;
+    performance.now = () => clock() + (ticks += 2);
+    globalThis.__act(() => sheet.root.render(globalThis.__element({
+        ...sheetProps, ref: sheet.ref, regions: atlas.regions.map(r => ({ ...r, topics: r.topics.map(t => ({ ...t })) })),
+    })));
+    for (let i = 0; i < 20; i++) {
+        reset(); flush(1);
+        const now = named3();
+        if (snapshot().fills.length) for (const [t, was] of stood) {
+            const is = now.get(t);
+            if (!is || is.a < was.a - 0.01 || Math.hypot(is.x - was.x, is.y - was.y) > 0.01) gone.push(`${t} on frame ${i}`);
+        }
+    }
+    performance.now = clock;
+    check('…nor takes a country\'s name off the map or moves it', stood.size > 2 && !gone.length, `${stood.size} names; ${gone.slice(0, 4).join(', ')}`);
+    // A rebuild numbers the regions afresh, on a map that is close in at the time.
+    const kept3 = sheet.ref.current.camera();
+    const near = (by) => { const e = new window.Event('wheel', { bubbles: true, cancelable: true }); Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 }); globalThis.__act(() => c3.dispatchEvent(e)); };
+    const rest3 = async () => { for (let i = 0; i < 4; i++) { flush(60); await new Promise(r => setTimeout(r, 260)); } flush(60); reset(); press('pointermove', 5 + Math.random(), 5); flush(1); return snapshot(); };
+    near(6);
+    const closeIn = (await rest3()).texts.filter(isTopicName).length;
+    const renumbered = atlas.regions.map(r => ({ ...r, id: r.id + 5000, topics: r.topics.map(t => ({ ...t, ...('regionId' in t ? { regionId: r.id + 5000 } : {}) })) }));
+    globalThis.__act(() => sheet.root.render(globalThis.__element({ ...sheetProps, ref: sheet.ref, regions: renumbered })));
+    flush(10);
+    near(1 / 6);
+    const farOut = (await rest3()).texts.filter(t => t.weight >= 700).length;
+    check('a rebuild that numbers the regions afresh keeps the countries\' names', closeIn > 0 && farOut > 2, `${closeIn} topics named close in, ${farOut} countries far out`);
+    const after = kept3;
     check('a new copy of the same atlas does not send a dragged camera home',
         Math.abs(after.yaw - dragged.yaw) < 1e-6 && Math.abs(after.pitch - dragged.pitch) < 1e-6,
         `yaw ${dragged.yaw.toFixed(3)} → ${after.yaw.toFixed(3)}, pitch ${dragged.pitch.toFixed(3)} → ${after.pitch.toFixed(3)}`);
@@ -823,7 +944,7 @@ check('framing the course puts every step of the route on screen',
     const stops = inkOf(framed).flatMap(s => [s.pts[0], s.pts.at(-1)]);
     const full = stops.filter(p => fullAt(framed, p)), unmarked = stops.filter(p => !fullAt(framed, p) && !underName(framed, p));
     check('…and each stop on it is a full circle, however far out the course is framed',
-        full.length > stops.length / 2 && unmarked.length === 0,
+        full.length === stops.length && unmarked.length === 0,
         `${full.length} of ${stops.length} leg ends on a full circle, ${unmarked.length} with neither a circle nor a name over them`);
 }
 {
@@ -1147,6 +1268,9 @@ check('equal slices of the beat cover equal stretches of the leg',
 // A jump is a cut, not a flight: choosing a course, rewinding, restarting. The
 // reference is taken in the SAME camera, for the same reason.
 renderWith({ trace, journeyStep: trace.journey.length });
+// A country's name comes back on the map's own timer, a real one.
+flush(120);
+await new Promise(r => setTimeout(r, 260));
 const drawnWhole = settle();
 renderWith({ trace, journeyStep: 1 });
 flightFrame(FLOWN);
@@ -1779,8 +1903,10 @@ console.log('\n--- the planet draws what shows ---');
     };
     const homes = [];
     for (const to of [4, 5, 6, 7]) homes.push(...crossed(await rested(k0 * to)));
+    // A third, not a quarter: with the country's name gone, the topics it used to
+    // keep silent are named too, long ones in small places among them.
     const over = homes.filter(t => t.cuts);
-    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length < homes.length * 0.25,
+    check('close in, topics\' names stand inside their own borders', homes.length > 10 && over.length <= homes.length / 3,
         `${over.length} of ${homes.length} lines cross a border: ${over.slice(0, 4).map(t => t.t).join(', ')}`);
     // Close in or not, no name stands mostly on other ground: there it would be
     // read as that ground's. One with no better place waits for the reader.
@@ -1973,13 +2099,60 @@ for (const flat of [false, true]) {
         new PointerEventPolyfill(type, { clientX: x, clientY: y, bubbles: true, buttons: 1 })));
     at('pointerdown', 300, 300);
     let drew = 0;
-    const moves = 40;
+    const moves = 40, seenAt = [];
     for (let i = 1; i <= moves; i++) {
+        reset();
         at('pointermove', 300 + i * 5, 300);
-        for (let f = 0; f < 5; f++) { if (rafQueue.length) drew++; flush(1); }
+        for (let f = 0; f < 5; f++) { if (rafQueue.length) { drew++; reset(); } flush(1); }
+        seenAt.push(new Map(snapshot().texts.filter(t => t.weight >= 700).map(t => [t.t, t])));
     }
+    // On both surfaces a name turns with its land: its step hardly changes.
+    let worst = 0, steps = 0;
+    for (let i = 4; i < moves; i++) for (const [name, c] of seenAt[i]) {
+        const a = seenAt[i - 2].get(name), b = seenAt[i - 1].get(name);
+        if (!a || !b) continue;
+        steps++;
+        worst = Math.max(worst, Math.hypot(c.x - 2 * b.x + a.x, c.y - 2 * b.y + a.y));
+    }
+    check('…and no country\'s name takes a step of its own', steps > 40 && worst < 1, `${worst.toFixed(2)} px at most, ${steps} steps`);
     check(`${flat ? 'the sheet' : 'the planet'} is drawn about once for every move of the hand`, drew >= moves * 0.9 && drew <= moves * 1.5, `${drew} frames for ${moves} moves`);
+    // Let go on the very move that zoomed the names away: they finish on their own.
+    const bold = () => snapshot().texts.filter(t => t.weight >= 700), light = () => snapshot().texts.filter(isTopicName);
+    const zoom6 = (by) => {
+        const e = new window.Event('wheel', { bubbles: true, cancelable: true });
+        Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
+        globalThis.__act(() => canvas6.dispatchEvent(e));
+    };
     at('pointerup', 500, 300);
+    const swaps = [], ends = [];
+    for (const by of [6, 1 / 6]) {
+        zoom6(by);
+        for (let f = 0; f < 90; f++) {
+            // The map's own timers run on the real clock.
+            if (!rafQueue.length) await new Promise(r => setTimeout(r, 70));
+            reset(); flush(1);
+            const a = bold().filter(t => t.a > 0.26).length, b = light().filter(t => t.a > 0.26).length;
+            if (a && b) swaps.push(`${by > 1 ? 'in' : 'out'} ${f}: ${a} and ${b}`);
+            if (a || b) ends[by > 1 ? 0 : 1] = { bold: a, light: b, least: Math.min(...[...bold(), ...light()].map(t => t.a)) };
+        }
+    }
+    check('…the countries\' names are gone before the topics\' come, and the other way round',
+        !swaps.length && ends[0]?.light > 0 && !ends[0].bold && ends[1]?.bold > 0 && !ends[1].light, `${swaps.slice(0, 4).join('; ')} ${JSON.stringify(ends)}`);
+    // A drag that ends while names are fading leaves none half there.
+    at('pointerdown', 450, 300);
+    let half = 0;
+    for (let i = 1; i <= 60 && !half; i++) {
+        reset(); at('pointermove', 450 + i * 6, 300); flush(1);
+        half = bold().filter(t => t.a > 0.05 && t.a < 0.9).length;
+    }
+    at('pointerup', 0, 0);
+    const byItself = [];
+    for (let i = 0; i < 40; i++) {
+        await new Promise(r => setTimeout(r, 40));
+        if (rafQueue.length) { reset(); flush(1); byItself.push(bold().filter(t => t.a > 0.05 && t.a < 0.9).length); }
+    }
+    check('…and a drag that ends while a name fades leaves none half there', half > 0 && byItself.length > 0 && byItself.at(-1) === 0 && !rafQueue.length,
+        `${half} half there at the end of the drag, then ${byItself.join(' ')}`);
     globalThis.__act(() => g.root.unmount());
     el6.remove();
 }
