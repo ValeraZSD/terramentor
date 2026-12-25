@@ -23,6 +23,7 @@
 // hands its own layout functions in, so this module does not import it back.
 
 import db from './database.js';
+import { TOPIC_NODE } from './nodeRole.js';
 import { regionSignature, nameModelFor, RENAME_GROWTH, USER_MODEL } from './regionNaming.js';
 import { dot, normalizeInto } from './vectors.js';
 import {
@@ -31,6 +32,14 @@ import {
 } from './globe.js';
 
 const nextTick = () => new Promise((resolve) => setImmediate(resolve));
+/** Lets the server answer others once the arithmetic has held it this long. */
+const HOLD_MS = 12;
+let heldSince = 0;
+async function breathe() {
+    if (performance.now() - heldSince < HOLD_MS) return;
+    await nextTick();
+    heldSince = performance.now();
+}
 
 /** The share of a push an existing region takes when a new one needs the room. */
 const OLD_SHARE = 0.08;
@@ -87,16 +96,17 @@ function pullOf(items, simOf) {
 /**
  * Put a topic inside a region, beside the members it is most like. Every seat of an
  * even net is tried; one that crowds a topic already there costs more. Offsets are in
- * radii of the region, so they hold whatever size it is drawn at.
+ * radii of the region, so they hold whatever size it is drawn at. `pull`: its nearest, where
+ * they are known.
  */
-function seat(region, topic, loose = false) {
+function seat(region, topic, loose = false, pull = null) {
     const seated = region.members.filter(m => region.off.has(m.id));
     region.members.push(topic);
     region.size++;
     region.gained = true;
     if (loose) region.loose.add(topic.id); else region.loose.delete(topic.id);
     if (seated.length === 0) { region.off.set(topic.id, [0, 0]); return; }
-    const pull = pullOf(seated, m => dot(m.vec, topic.vec));
+    pull ??= pullOf(seated, m => dot(m.vec, topic.vec));
     let x = 0, y = 0, sum = 0;
     for (const { item, w } of pull) {
         const o = region.off.get(item.id);
@@ -104,16 +114,16 @@ function seat(region, topic, loose = false) {
     }
     x /= sum; y /= sum;
     const gap = 1 / Math.sqrt(region.members.length);
+    const taken = seated.map(m => region.off.get(m.id));
     let best = [x, y], least = Infinity;
     for (let i = 0; i < SEATS; i++) {
         const r = Math.sqrt((i + 0.5) / SEATS) * 0.95, a = i * GOLDEN_ANGLE;
         const px = Math.cos(a) * r, py = Math.sin(a) * r;
         let cost = Math.hypot(px - x, py - y);
-        for (const m of seated) {
+        for (const o of taken) {
             if (cost >= least) break;
-            const o = region.off.get(m.id);
-            const d = Math.hypot(o[0] - px, o[1] - py);
-            if (d < gap) cost += (gap - d) * 4;
+            const dx = o[0] - px, dy = o[1] - py, d2 = dx * dx + dy * dy;
+            if (d2 < gap * gap) cost += (gap - Math.sqrt(d2)) * 4;
         }
         if (cost < least) { least = cost; best = [px, py]; }
     }
@@ -121,7 +131,7 @@ function seat(region, topic, loose = false) {
 }
 
 function unseat(region, topic) {
-    region.lost = true;
+    region.stale = true;
     region.members = region.members.filter(m => m !== topic);
     region.size--;
     region.off.delete(topic.id);
@@ -132,13 +142,17 @@ function unseat(region, topic) {
  * Seat the new topics of a region again, now that they can see each other: the first of a
  * course was seated before the topics it is most like had come.
  */
-function settle(region, isNew) {
+async function settle(region, isNew) {
     const fresh = region.members.filter(isNew);
     if (fresh.length < 2 || fresh.length === region.members.length) return;
+    // Who is near whom does not change, only where they sit.
+    const pulls = new Map();
+    for (const m of fresh) { pulls.set(m, pullOf(region.members.filter(o => o !== m), o => dot(o.vec, m.vec))); await breathe(); }
     for (let pass = 0; pass < 2; pass++) for (const m of fresh) {
         const loose = region.loose.has(m.id);
         unseat(region, m);
-        seat(region, m, loose);
+        seat(region, m, loose, pulls.get(m));
+        await breathe();
     }
 }
 
@@ -318,7 +332,7 @@ export function capsFor(dirs, counts) {
  */
 export async function growMap(regions, fresh, { threshold, limit, arrange }) {
     const newIds = new Set(fresh.map(t => t.id));
-    let map = regions.map(r => ({ ...r, old: true, gained: false, centroid: middleOf(r) }));
+    let map = regions.map(r => ({ ...r, old: true, gained: false, stale: false, centroid: middleOf(r) }));
 
     // Earlier guests are asked again with the new topics: a course that arrives in small batches
     // would otherwise never found its own region, two topics at a time, nor call in the first
@@ -330,9 +344,9 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         const { topic, host } = asked[i];
         const { region, sim } = nearestRegion(map, topic.vec);
         if (!region || sim < threshold) strays.push(asked[i]);
-        else if (region === host) host.loose.delete(topic.id);
+        else if (region === host) { host.loose.delete(topic.id); host.stale = true; }
         else { if (host) unseat(host, topic); seat(region, topic); }
-        if (i % 64 === 63) await nextTick();
+        await breathe();
     }
 
     const made = [];
@@ -342,8 +356,12 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
             let best = null, sim = -Infinity;
             for (const g of groups) { const v = dot(g.centroid, s.topic.vec); if (v > sim) { sim = v; best = g; } }
             if (best && sim >= threshold - (best.list.length < MIN_FOUND ? PAIR_SLACK : 0)) {
-                best.list.push(s); best.centroid = centroidOf(best.list.map(x => x.topic));
-            } else groups.push({ list: [s], centroid: Float32Array.from(s.topic.vec) });
+                best.list.push(s);
+                for (let d = 0; d < best.sum.length; d++) best.sum[d] += s.topic.vec[d];
+                const middle = Float32Array.from(best.sum);
+                if (normalizeInto(middle)) best.centroid = middle;
+            } else groups.push({ list: [s], sum: Float64Array.from(s.topic.vec), centroid: Float32Array.from(s.topic.vec) });
+            await breathe();
         }
         const founding = groups.filter(g => g.list.length >= MIN_FOUND);
         // Nothing on the map to be a guest of: the largest group founds it, however small.
@@ -358,12 +376,13 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
             region.off = arrange(region);
             made.push(region);
         }
-        for (const g of groups) if (!founding.includes(g)) for (const s of g.list) {
-            if (!s.host) seat(nearestRegion([...map, ...made], s.topic.vec).region, s.topic, true);
+        const hosts = [...map, ...made], founds = new Set(founding);
+        for (const g of groups) if (!founds.has(g)) for (const s of g.list) {
+            if (!s.host) seat(nearestRegion(hosts, s.topic.vec).region, s.topic, true);
+            await breathe();
         }
-        await nextTick();
     }
-    for (const r of map) { settle(r, m => newIds.has(m.id)); await nextTick(); }
+    for (const r of map) await settle(r, m => newIds.has(m.id));
 
     // A region all of whose topics left has nothing to stand for.
     map = map.filter(r => r.size > 0);
@@ -377,7 +396,7 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         map.push(r);
         await nextTick();
     }
-    for (const r of map) if (r.gained || r.lost) r.centroid = middleOf(r);
+    for (const r of map) if (r.gained || r.stale) r.centroid = middleOf(r);
 
     // Ground kept for topics in the bin is not drawn, and does not count.
     const drawn = () => map.reduce((n, r) => n + (r.members.length ? 1 : 0), 0);
@@ -424,7 +443,10 @@ function readMap(topics) {
         }]));
     const byId = new Map(topics.map(t => [t.id, t]));
     const places = new Map();
-    for (const p of db.prepare('SELECT node_id, region_id, x, y, loose, text_hash FROM map_places ORDER BY node_id').all()) {
+    // One made a note since has no ground on the map, though its row may still be there.
+    for (const p of db.prepare(`
+        SELECT p.node_id, p.region_id, p.x, p.y, p.loose, p.text_hash FROM map_places p JOIN nodes n ON n.id = p.node_id
+        WHERE n.is_note = 0 AND ${TOPIC_NODE} ORDER BY p.node_id`).all()) {
         const region = regions.get(p.region_id);
         if (!region) continue;
         places.set(p.node_id, p);
@@ -516,7 +538,7 @@ function takeOverKeys(regions, earlier) {
         if (r.key) continue;
         const shared = new Map();
         for (const m of r.members) { const was = homeOf.get(m.id); if (was) shared.set(was, (shared.get(was) || 0) + 1); }
-        for (const [was, n] of shared) if (!taken.has(was.key) && n * 2 > r.members.length && n * 2 > was.size) claims.push({ r, was });
+        for (const [was, n] of shared) if (!taken.has(was.key) && n * 2 > r.members.length && n * 2 > was.members.length) claims.push({ r, was });
     }
     for (const { r, was } of claims) r.key = was.key;
 }
@@ -552,9 +574,11 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, arra
     const moved = !!stored && !sameSpace(stored.state, space);
     // Too much of the library still has no vector: a layout of the rest would be kept for good.
     const early = () => { const n = waiting(); return n > MAX_WAITING * (topics.length + n); };
+    // None of the topics on the map has its new vector yet: there is no other picture to draw.
+    const bare = moved && stored.regions.every(r => !r.members.length);
 
     let regions, state, whole = false;
-    if (redraw || !stored || (moved && !early())) {
+    if (redraw || !stored || bare || (moved && !early())) {
         // Archived topics never shape the map: they are seated on it.
         const active = topics.filter(t => !t.archived);
         const drawn = await layout(active.length ? active : topics);
@@ -644,7 +668,10 @@ async function takeOutRewritten(regions, places, threshold) {
             if (region.members.length === 1) continue;
             const here = dot(centroid, m.vec);
             const elsewhere = Math.max(...known.map(k => (k.region === region ? -Infinity : dot(k.centroid, m.vec))));
-            if (here >= threshold - FAR_OUTSIDE || elsewhere <= here) continue;
+            if (here >= threshold) region.loose.delete(m.id);
+            if (here >= threshold - FAR_OUTSIDE) continue;
+            // Nowhere better: it stays as a guest, and does not say what the region is about.
+            if (elsewhere <= here) { region.loose.add(m.id); continue; }
             unseat(region, m);
             out.push(m);
         }

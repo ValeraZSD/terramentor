@@ -585,9 +585,10 @@ export default function AtlasView() {
         });
         if (!ok) return;
         setRedrawing(true);
-        redraws++;
+        const mine = ++redraws;
         try {
             const next = await api.redrawAtlas();
+            if (mine !== redraws) return;
             lastAtlas = next;
             setData(next);
         } catch (e: any) {

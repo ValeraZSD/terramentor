@@ -133,7 +133,7 @@ const first = addCourse('First', S.slice(0, 5), 9);
 const second = addCourse('Second', S.slice(5, 9), 8);
 const one = await buildAtlas();
 check('the first map is drawn', one.available && one.stats.mapped === 77, one.reason || one.stats.mapped);
-check('...with each subject in a place of its own', S.slice(0, 5).every((_, i) => togetherIn(one, first.ids.slice(i * 9, i * 9 + 9)) === 9), one.regions.map(r => r.size).join(' '));
+check('...with each subject in a place of its own', S.slice(0, 5).every((_, i) => togetherIn(one, first.ids.slice(i * 9, i * 9 + 9)) === 9 && homeOf(one, first.ids[i * 9]).size === 9), one.regions.map(r => r.size).join(' '));
 check('...and it is stored, every topic once', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 77);
 const stored = rows();
 invalidateAtlas();
@@ -205,6 +205,19 @@ check('a topic deleted while the map is worked out does not cost it the rest', p
 const [shown, whole] = await Promise.all([buildAtlas(), buildAtlas({ includeArchived: true })]);
 check('two maps asked for at once seat a new topic in one place', sameSeat(shown, whole, stays));
 check('a deleted topic leaves no place behind', !placed(gone));
+const noted = addCourse('Notes', [S[23]], 6);
+const wasTopics = await buildAtlas();
+const asNote = db.prepare('UPDATE nodes SET is_note = ? WHERE id = ?');
+for (const id of noted.ids) asNote.run(1, id);
+addTopic(fourth, topicOf(S[2]));
+await buildAtlas();
+check('topics made notes give up their ground', !db.prepare('SELECT 1 FROM map_regions WHERE id = ?').get(homeOf(wasTopics, noted.ids[0]).id) && !noted.ids.some(placed));
+db.prepare('DELETE FROM nodes WHERE project_id = ?').run(noted.p);
+const cracked = addTopic(fourth, topicOf(S[2]).map((x, d) => (d === 3 ? NaN : x)));
+const sound = addTopic(fourth, topicOf(S[2]));
+const around = await buildAtlas();
+check('a vector that is not all numbers costs only its own topic', placed(sound) && !homeOf(around, cracked), around.reason ?? '');
+db.prepare('DELETE FROM nodes WHERE id = ?').run(cracked);
 
 // ---- text that changes ------------------------------------------------------
 console.log('\n--- a topic is rewritten ---');
@@ -227,6 +240,14 @@ await buildAtlas({ refresh: true });
 for (const id of db.prepare('SELECT id FROM nodes').pluck().all()) db.prepare('INSERT OR REPLACE INTO node_embeddings (node_id, text_hash, model, status) VALUES (?, ?, ?, ?)').run(id, `text ${id} again`, 'space-one', 'indexed');
 const over = await buildAtlas({ refresh: true });
 check('...nor does the end of it', first.ids.filter(id => id !== meant && homeOf(left, id)).every(id => sameSeat(left, over, id)));
+
+putVector(wanderer, topicOf(S[21]), 'like nothing here');
+await buildAtlas({ refresh: true });
+const guestOf = db.prepare('SELECT loose FROM map_places WHERE node_id = ?').pluck();
+check('rewritten to something like nothing here, it is a guest and says nothing about its region', guestOf.get(wanderer) === 1);
+putVector(wanderer, topicOf(S[10]), 'another subject again');
+await buildAtlas({ refresh: true });
+check('...until it is something again', guestOf.get(wanderer) === 0);
 
 // ---- names ------------------------------------------------------------------
 console.log('\n--- a region keeps its name ---');
@@ -355,6 +376,11 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     const at = (id) => called.find(r => r.members.some(m => m.id === id));
     check('a guest goes to the region of its own subject once there is one', at(7100).id === 9 && !at(7100).loose.has(7100));
     check('...and one that turns out to belong is a guest no more, and stays put', at(7101).id === 8 && !at(7101).loose.has(7101) && at(7101).off.get(7101).join() === '0,0.5');
+    const lone = region(8, A, 1), joins = { id: 7110, vec: Float32Array.from(topicOf(A, 0.5)) };
+    lone.members.push(joins); lone.size++; lone.off.set(7110, [0, 0.5]); lone.loose.add(7110);
+    const [knit] = await growMap([lone, region(9, S[16], 6)], [{ id: 7111, vec: Float32Array.from(topicOf(S[16])) }], { threshold: 0.8, limit: 240, arrange: flat });
+    const mean = unit(Array.from(lone.members[0].vec, (x, d) => x + joins.vec[d]));
+    check('...and has its say in what the region is about', knit.loose.size === 0 && mean.reduce((n, x, d) => n + x * knit.centroid[d], 0) > 0.9999);
     const loners = await growMap([], [S[17], S[18], S[18]].map((s, k) => ({ id: 7200 + k, vec: Float32Array.from(topicOf(s)) })), { threshold: 0.8, limit: 240, arrange: flat });
     check('with nothing on the map, the largest group founds it', loners.length === 1 && [...loners[0].loose].join() === '7200', loners.map(r => `${r.members.length} (${r.loose.size})`).join(' '));
     // Two topics of a subject are less alike than a topic and the middle of it: three of these, each 0.78 like the others.
@@ -381,7 +407,7 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     const ten = S.slice(0, 10).map((s, i) => region(i, s, 6 + i));
     const births = Array.from({ length: 3 }, (_, k) => ({ id: 7400 + k, vec: Float32Array.from(topicOf(S[12])) }));
     const held = await growMap(ten, births, { threshold: 0.6, limit: 10, arrange: flat });
-    check('past the limit, a region founded just now is not the one that goes', held.length === 10 && !held.some(r => r.id === 0) && held.some(r => r.members.length === 3 && r.members.every(m => m.id >= 7400)), held.map(r => `${r.id}:${r.members.length}`).join(' '));
+    check('past the limit, a region founded just now is not the one that goes', held.length === 10 && !held.some(r => r.id === 0) && held.some(r => r.id === null && births.every(b => r.members.includes(b))), held.map(r => `${r.id}:${r.members.length}`).join(' '));
     const row = (id) => ({ node_id: id, x: 0, y: 0, loose: 0, text_hash: null });
     const binned = S.slice(0, 11).map((s, i) => region(i, s, 6 + i));
     binned[0].away = Array.from({ length: 9 }, (_, k) => row(k)); binned[0].size += 9;
@@ -415,17 +441,33 @@ const route = routes.calls.find(c => c.method === 'post' && c.args[0] === '/api/
 const redrawn = await new Promise((done) => route.args.at(-1)({ query: {}, body: {} }, { status() { return this; }, json: done }));
 check('drawing the map again moves it', median(movesOf(asGrown, redrawn)) > 5, `${median(movesOf(asGrown, redrawn)).toFixed(1)}°`);
 check('...keeps the name of a region that is still there', homeOf(redrawn, insider).label === 'The first half');
-check('...and is what stands from then on', JSON.stringify((await buildAtlas()).regions) === JSON.stringify(redrawn.regions));
+for (const id of left1.slice(0, 13)) db.prepare(`UPDATE nodes SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?`).run(id);
+const thin = await buildAtlas({ redraw: true });
+const stillNamed = thin.regions.find(r => r.label === 'The first half');
+check('...also when most of its topics are in the bin', !!stillNamed && left1.slice(13).some(id => homeOf(thin, id) === stillNamed), thin.regions.map(r => r.size).join(' '));
+db.prepare('UPDATE nodes SET deleted_at = NULL').run();
+const restored = await buildAtlas({ redraw: true });
+check('...and is what stands from then on', JSON.stringify((await buildAtlas()).regions) === JSON.stringify(restored.regions));
 
 console.log('\n--- another embedding model ---');
 setSetting.run('embedding_model', 'space-two');
+ensureVecTable(DIM, 'vec_nodes');
+{
+    const keptRows = db.prepare('SELECT COUNT(*) FROM map_places').pluck();
+    const before2 = keptRows.get();
+    const firstOnes = Array.from({ length: 5 }, () => addTopic(two2, topicOf(S[21])));
+    const bare = await buildAtlas({ refresh: true });
+    check('while only new topics have a vector of the new model, they are drawn', bare.available && bare.stats.mapped === 5, bare.reason ?? '');
+    check('...and the stored places are left alone', keptRows.get() === before2 && !firstOnes.some(placed));
+    for (const id of firstOnes) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+    db.prepare('DELETE FROM vec_nodes').run();
+}
 const T = Array.from({ length: 24 }, subject);
 const ids = db.prepare('SELECT id FROM nodes ORDER BY id').pluck().all();
-ensureVecTable(DIM, 'vec_nodes');
 ids.slice(0, 20).forEach((id, i) => putVector(id, topicOf(T[i % 3])));
 const newcomer = addTopic(two2, topicOf(T[0]));
 const during = await buildAtlas({ refresh: true });
-check('while the library is indexed again, topics show where they were', during.stats.mapped === 20 && [...placesOf(during)].every(([id]) => homeOf(during, id).signature === homeOf(redrawn, id).signature));
+check('while the library is indexed again, topics show where they were', during.stats.mapped === 20 && [...placesOf(during)].every(([id]) => homeOf(during, id).signature === homeOf(restored, id).signature));
 const held = db.prepare('SELECT COUNT(*) c FROM map_places').get().c;
 check('...a new one waits, for its vector cannot be compared with theirs', !placed(newcomer));
 check('...and no place is given up', held === ids.length, `${held} of ${ids.length}`);
@@ -447,6 +489,33 @@ const nearly = addProject('Nearly');
 for (let i = 0; i < 21; i++) addTopic(nearly, i < 19 ? topicOf(S[i % 3]) : null);
 await buildAtlas();
 check('with no more than a tenth of the library still to come, it is kept', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 19);
+
+console.log('\n--- a large library ---');
+{
+    wipe();
+    const large = addProject('Large');
+    const ids3 = db.transaction(() => Array.from({ length: 420 }, (_, i) => addTopic(large, topicOf(S[i % 10]))))();
+    await buildAtlas();
+    db.transaction(() => { for (let i = 0; i < 6; i++) addTopic(large, topicOf(S[11])); })();
+    // Reading 426 topics takes a pause, reading 396 does not: the plain request overtakes.
+    const slower = buildAtlas({ redraw: true });
+    for (const id of ids3.slice(0, 30)) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+    const faster = buildAtlas();
+    await Promise.all([slower, faster]);
+    const kept = await buildAtlas(); invalidateAtlas();
+    const lie = (m) => JSON.stringify(m.regions.map(r => [r.id, r.u]));
+    check('a request that overtakes a redraw does not leave the old map to be shown', lie(kept) === lie(await buildAtlas()) && lie(kept) !== lie(await faster));
+    let last = performance.now(), most = 0, ticking = true;
+    (function tick() { const now = performance.now(); most = Math.max(most, now - last); last = now; if (ticking) setImmediate(tick); })();
+    const wide = 768, axis = (k) => { const v = new Float32Array(wide); v[k % wide] = 1; v[(k * 7 + 1) % wide] += 0.2; return v; };
+    const old = { id: 0, key: 'k', u: [0, 1, 0], labelId: null, labelSize: 0, size: 10, away: [], loose: new Set(), members: Array.from({ length: 10 }, (_, i) => ({ id: i, vec: axis(0) })), off: new Map(Array.from({ length: 10 }, (_, i) => [i, [i / 10 - 0.5, 0]])) };
+    const batch = [...Array.from({ length: 700 }, (_, i) => ({ id: 100 + i, vec: axis(0) })), ...Array.from({ length: 500 }, (_, i) => ({ id: 1000 + i, vec: axis(i + 1) }))];
+    const t0 = performance.now();
+    await growMap([old], batch, { threshold: 0.7, limit: 240, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 700 - 0.5, 0]])) });
+    ticking = false;
+    const took = performance.now() - t0;
+    check('1,200 topics at once do not hold the server up', most < took / 8, `${Math.round(most)} of ${Math.round(took)} ms`);
+}
 
 console.log('\n--- what an archived course has to say ---');
 wipe();

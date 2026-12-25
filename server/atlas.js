@@ -161,7 +161,10 @@ async function loadTopics() {
         const raw = vecStmt.get(r.id)?.embedding;
         if (!Buffer.isBuffer(raw) || raw.byteLength < 4 || raw.byteLength % 4 !== 0) continue;
         const copy = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
-        out.push({ ...r, vec: new Float32Array(copy) });
+        const vec = new Float32Array(copy);
+        // One number that is none makes every comparison with it false.
+        if (!Number.isFinite(vec.reduce((s, v) => s + v, 0))) continue;
+        out.push({ ...r, vec });
         // Yield: this loop is the longest uninterrupted stretch of the build.
         if (i % YIELD_EVERY === YIELD_EVERY - 1) await nextTick();
     }
@@ -1230,7 +1233,7 @@ async function buildAtlasNow({
     if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
     // Whoever asks from here on waits for the new map.
     if (redraw) invalidateAtlas();
-    const began = edition;
+    let began = edition;
 
     const everything = await loadTopics();
     const active = everything.filter(t => !t.archived);
@@ -1255,6 +1258,8 @@ async function buildAtlasNow({
             labelOf: (r) => pickLabel(r).topicId,
         })
         : await drawApart(topics, regionSimilarity);
+    // One that read the library after this was asked for may still have been drawn on the old map.
+    if (redraw) { invalidateAtlas(); began = edition; }
     if (regions.length === 0) return unavailable('The mapped topics could not be read as vectors.');
 
     // Topics are not sent twice: the client places them on the globe from the flat
