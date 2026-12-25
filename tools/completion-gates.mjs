@@ -435,6 +435,9 @@ clockSince('2019-01-01');
         s.topics.map(t => `${t.id}:${t.day}`).join(' '), `${carded}:2026-07-08 ${closed}:2026-07-09 ${undated}:null`);
     mkReview(mkCard(undated, true), '2026-07-20T10:00:00Z');
     eq('a card met later does not date a topic that was finished without one', completionScene(course).topics.find(t => t.id === undated).day, null);
+    const passed = mkNode(course, 'passed over', { position: 3, status: 'skipped' });
+    mkReview(mkCard(passed, true), '2026-07-21T10:00:00Z');
+    eq('…nor one that was skipped', completionScene(course).topics.find(t => t.id === passed).day, null);
     mkNode(course, 'added since', { position: 3 });
     eq('a course with something open again has no walk', completionScene(course).topics.length, 0);
 }
@@ -769,6 +772,7 @@ section('the film of any course');
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
         'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
         'a topic in every country, to and fro': [course(18), apart(18)], 'twelve topics, five without a date': [dated(course(12), 7)],
+        'sixty topics, fifteen without a date': [dated(course(60), 45), map(60)], 'sixty topics, three nobody dated': [dated(course(60), 57)],
         'three countries far apart': [course(24), scattered(24)], 'finished again': [course(30), null, true], 'a small course finished again': [course(6), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
@@ -936,7 +940,16 @@ section('the film of any course');
         }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
-        if (/without a date/.test(name)) check(`${name}: the sky has no date over them`, sky.dates.length > 0 && sky.dates.every(d => d.to <= plan.beat[7] + 0.01), JSON.stringify([plan.beat[7], sky.dates.map(d => d.to)]));
+        // Where the line does not take the topics in turn, a date may stand over one or two of the undated, never over most of what lights.
+        if (/without a date/.test(name)) {
+            const lights = plan.steps.map((s, i) => ({ t: plan.beat[i], day: s.day }));
+            const undated = Math.min(...lights.filter(l => !l.day).map(l => l.t));
+            const over = sky.dates.map(d => lights.filter(l => l.t > d.from && l.t < d.to - 0.12)).map(under => [under.filter(l => !l.day).length, under.length]);
+            check(`${name}: the sky has no date over them`, sky.dates.length > 0 && (plan.each ? sky.dates.every(d => d.to <= undated + 0.02) : over.every(([not, all]) => not <= all * 0.4)), JSON.stringify([undated, sky.dates.map(d => [d.from, d.to]), over]));
+        }
+        if (/three nobody dated/.test(name)) check(`${name}: the others keep their dates`, !plan.each && sky.dates.length > 0 && sky.dates.at(-1).to > plan.beat.toSorted((a, b) => a - b).at(-8), JSON.stringify([plan.end, sky.dates.map(d => [d.from, d.to])]));
+        const alone = [sky.dates, sky.names].flatMap(line => line.filter((v, i) => (v.cutOut && line[i + 1]?.from !== v.to) || (v.cutIn && line[i - 1]?.to !== v.from)));
+        check(`${name}: a heading goes without a fade only where the next one takes its place`, !alone.length, JSON.stringify(alone));
         if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
     }

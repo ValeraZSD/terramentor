@@ -268,14 +268,34 @@ export function skyWords(plan: Plan, walk: Walk, text: SummaryText, locale: stri
             });
         }
     }
-    // Topics nobody dated come last, and the sky has no date over them.
-    const undated = firstDated < 0 ? -1 : steps.findIndex((s, i) => i > firstDated && !s.day);
-    if (undated > 0) {
-        const until = Math.min(...beat.slice(undated)) - lead;
-        dates = dates.filter(v => until - v.from >= 0.7).map(v => ({ ...v, to: Math.min(v.to, until) }));
-    }
     together(dates, names, plan);
-    return { dates, names };
+    return { dates: untilUndated(dates, plan, firstDated, lead), names };
+}
+
+/**
+ * Topics nobody dated come last, and the sky has no date over them. A line that does
+ * not take the topics in turn may meet one early: the dates end where the fewest topics
+ * are on the wrong side, and one that is not true of most of what lights under it goes.
+ */
+function untilUndated(dates: Caption[], { steps, beat, whole }: Plan, firstDated: number, lead: number): Caption[] {
+    if (firstDated < 0 || !steps.some((s, i) => i > firstDated && !s.day)) return dates;
+    const lit = steps.map((s, i) => ({ t: beat[i], dated: !!s.day })).slice(firstDated).sort((a, b) => a.t - b.t);
+    let wrong = lit.filter(v => v.dated).length;
+    let least = wrong;
+    let cut = 0;
+    lit.forEach((v, i) => {
+        wrong += v.dated ? -1 : 1;
+        if (wrong < least) { least = wrong; cut = i + 1; }
+    });
+    const edge = cut < lit.length ? lit[cut].t - lead : Infinity;
+    const until = whole > 60 ? onTick(edge) : edge;
+    const kept = dates.filter(v => until - v.from >= 0.7).map(v => ({ ...v, to: Math.min(v.to, until) })).filter(v => {
+        const under = lit.slice(0, cut).filter(({ t }) => t >= v.from && t < v.to);
+        return under.length > 0 && under.filter(({ dated }) => dated).length >= under.length * 0.6;
+    });
+    // One whose neighbour went fades like any other.
+    const meets = (a?: Caption, b?: Caption) => !!a && !!b && Math.abs(b.from - a.to) < 1e-6;
+    return kept.map((v, i) => ({ ...v, cutIn: meets(kept[i - 1], v), cutOut: meets(v, kept[i + 1]) }));
 }
 
 /** Date, name and count change at the same moment, so nothing blinks out between two of them. */

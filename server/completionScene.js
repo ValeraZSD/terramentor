@@ -29,9 +29,10 @@ function statements() {
         // A topic closed by meeting its cards has no `completed_at`: it was
         // finished when its last new card was met. One marked finished with no
         // date (an imported course) has none: a later review did not finish it.
+        // Nor did a review finish one that was skipped.
         topics: db.prepare(`
             SELECT n.id AS id, n.status AS status,
-                   CASE WHEN n.completed_at IS NOT NULL OR n.status = 'completed' THEN ${stamp('n.completed_at')} ELSE (
+                   CASE WHEN n.completed_at IS NOT NULL OR n.status IN ('completed', 'skipped') THEN ${stamp('n.completed_at')} ELSE (
                        SELECT MAX(met.at) FROM (
                            SELECT MIN(${stamp('rl.reviewed_at')}) AS at
                            FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
