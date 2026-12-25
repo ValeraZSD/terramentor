@@ -1026,7 +1026,7 @@ scenario('a download, as the cards show it', async (c) => {
     g.rule = (r) => (ofFive(r) && asked() ? { hold: wait } : 'pass');
     await tab.run(() => { ends.length = 0; });
     await press(five);
-    await until(() => asked() === 2, 10_000);
+    await until(async () => asked() === 2 && (await other.run(inPage.held)).includes(five.id), 10_000);
     await other.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), five.id);
     wait.open();
     await until(async () => (await ends()).length === 1, 10_000);
