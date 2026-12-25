@@ -13,7 +13,7 @@ import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
 import { useCourseHere, usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { useCourseReady } from '../hooks/useCourseReady';
-import type { CourseReady } from '../utils/courseReady';
+import { worksOn, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
@@ -235,24 +235,26 @@ function useRowWords(task: AITaskSummary) {
 /** The same two lines while the app prepares a course that was just written:
  *  what the learner can do, then what goes on by itself. No percentage and no
  *  line along the edge; how far each task has got is in the list. */
-function useReadyWords(ready: CourseReady | null, only = false) {
+function useReadyWords(ready: CourseReady | null, { only = false, here = false } = {}) {
     const { t: tr } = useTranslation();
     if (!ready) return null;
     const { say, lessons, projectId, projectName, work } = ready;
     // What goes on, and the course it is for where that is another one.
     const elsewhere = work.projectId != null && work.projectId !== projectId ? work.projectName : null;
     const doing = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
-    if (say !== 'study') return { title: doing, doing, elsewhere, state: projectName ?? tr(KIND_LABEL.feed), ownState: !!projectName, about: '', own: false };
+    if (say !== 'study') return { title: doing, state: projectName ?? tr(KIND_LABEL.feed), ownState: !!projectName, about: '', own: false };
     const title = tr("You can study now");
-    if (lessons) return { title, doing, elsewhere, state: doing, about: projectName ?? '', own: true };
+    // On its own pages the course is all there is to say: work for others is in the list.
+    if (here && projectName) return { title, state: projectName, ownState: true, about: '', own: false };
+    if (lessons) return { title, state: doing, about: projectName ?? '', own: true };
     // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
     // Not on a row with its own Stop: that says what it stops.
-    return projectName && !only ? { title, doing, elsewhere, state: projectName, ownState: true, about: '', own: false } : { title, doing, elsewhere, state: doing, about: elsewhere ?? '', own: true };
+    return projectName && !only ? { title, state: projectName, ownState: true, about: '', own: false } : { title, state: doing, about: elsewhere ?? '', own: true };
 }
 
 /** Its shape: a book to open, or work that goes on. */
-function ReadyIcon({ ready, working = false }: { ready: CourseReady; working?: boolean }) {
-    const Icon = ready.say === 'study' && !working ? BookOpen : Loader2;
+function ReadyIcon({ ready }: { ready: CourseReady }) {
+    const Icon = ready.say === 'study' ? BookOpen : Loader2;
     return <Icon className={cx('h-5 w-5 shrink-0 text-accent-fg', Icon === Loader2 && 'animate-spin')} aria-hidden="true" />;
 }
 
@@ -320,7 +322,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
     // The app's own colour while it speaks to the learner: in the course's, a red
     // course read as something gone wrong.
     const accentVars = useTaskAccent(ready ? null : task.projectColor);
-    const readyWords = useReadyWords(ready, true);
+    const readyWords = useReadyWords(ready, { only: true });
     const { kindLabel, title, state, about, own } = useRowWords(task);
     const written = progressSize(task);
     const active = isActive(task);
@@ -401,16 +403,16 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
 
 /** Several tasks, as one row: how many, how the first of them is going, and,
  *  when that one is over, how far the work that is still going has got. */
-function SummaryRow({ lead, running, ready, folded, count, phone, expanded, onToggle, onHold }: {
+function SummaryRow({ lead, running, ready, here, count, phone, expanded, onToggle, onHold }: {
     lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
-    /** On the course's own pages: only what goes on, in one line. */
-    folded: boolean;
+    /** On the course's own pages. */
+    here: boolean;
     /** The keyboard is on this row, or has left it. */
     onHold: (held: boolean) => void;
 }) {
     const { t: tr } = useTranslation();
     const accentVars = useTaskAccent(ready ? null : (running ?? lead).projectColor);
-    const readyWords = useReadyWords(ready);
+    const readyWords = useReadyWords(ready, { here });
     const { title, state } = useRowWords(lead);
     const holdRef = useRef(onHold);
     holdRef.current = onHold;
@@ -428,15 +430,13 @@ function SummaryRow({ lead, running, ready, folded, count, phone, expanded, onTo
                 onClick={onToggle}
                 aria-expanded={count > 1 ? expanded : undefined}
                 aria-haspopup={count > 1 ? undefined : 'dialog'}
-                className={PRESS}            >
+                className={PRESS}
+            >
                 {/* Open, its words stay where they were, over the rows' own. */}
-                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} working={folded} /> : <StateIcon task={lead} />}
+                {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
-                    : folded && readyWords ? (readyWords.elsewhere
-                        ? <RowText phone={phone} ownTitle={false} title={readyWords.doing} state={readyWords.elsewhere} ownState about="" own={false} />
-                        : <span className="min-w-0 truncate text-help text-secondary">{readyWords.doing}</span>)
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
@@ -473,21 +473,20 @@ export default function TaskDock() {
     const typing = useTyping();
     const isHere = usePlaceIsHere();
     const courseHere = useCourseHere();
-    const ready = useCourseReady(aiTasks);
+    const { ready, calm } = useCourseReady(aiTasks);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
-    // On the pages of the very course it speaks of, "You can study now" says
-    // what the page says. The card would lie over that page for nothing, so it
-    // is one line in the corner there, that still opens every task. It keeps to
-    // that corner until the reader leaves the course or the tasks are gone: a
-    // card that moves when a job ends or fails moves from under the pointer.
-    // The phone's row is in the page's flow and covers nothing.
+    // On the pages of a course just written the bar speaks of that course alone,
+    // small and in the corner, and it still opens every task. It keeps to that
+    // corner until the reader leaves the course or the tasks are gone: a card
+    // that moves when a job ends or fails moves from under the pointer. The
+    // phone's row is in the page's flow and covers nothing.
     const speaksHere = ready?.projectId != null && courseHere === ready.projectId;
     const [corner, setCorner] = useState<number | null>(null);
     const cornerNow = speaksHere ? courseHere : aiTasks.length && corner === courseHere ? corner : null;
     useLayoutEffect(() => setCorner(cornerNow), [cornerNow]);
     const inCorner = !phone && cornerNow != null;
-    const folded = inCorner && speaksHere && !expanded;
+    const folded = speaksHere && !expanded;
 
     // What a press opened, by task id. Held HERE and not in the row, because
     // rows come and go (the list closes, two tasks become one) and a record
@@ -495,6 +494,30 @@ export default function TaskDock() {
     const [reading, setReading] = useState<{ id: string; what: 'record' | 'failure' } | null>(null);
     // The task the "Stop this task?" question is about.
     const [asking, setAsking] = useState<string | null>(null);
+
+    const covered = !!reading || !!asking;
+
+    // Once nothing works on that course any more, the bar has nothing to say on
+    // its pages, and goes by itself. Other work goes on, and is spoken of on
+    // every other page. Not from under a pointer, a key or an open list.
+    const calmHere = courseHere != null && calm.includes(courseHere);
+    const busyHere = worksOn(aiTasks, courseHere);
+    const idleHere = calmHere && !busyHere;
+    const [quiet, setQuiet] = useState<number | null>(null);
+    const [parting, setParting] = useState(false);
+    const silent = calmHere && (!speaksHere || (idleHere && quiet === courseHere)) && !expanded && !covered;
+    useEffect(() => {
+        if (busyHere) setQuiet(null);
+        if (!idleHere || !speaksHere || silent) return;
+        let since = Date.now(), end = 0;
+        const timer = window.setInterval(() => {
+            if (pointerRef.current || summaryRef.current || expanded || covered) { since = Date.now(); return; }
+            if (end || Date.now() - since < autoDismissMs('done')) return;
+            setParting(true);
+            end = window.setTimeout(() => setQuiet(courseHere), motionReduced() ? 0 : EXIT_MS);
+        }, 500);
+        return () => { window.clearInterval(timer); window.clearTimeout(end); setParting(false); };
+    }, [busyHere, idleHere, speaksHere, silent, courseHere, expanded, covered]);
 
     // Which rows are on their way out, so they keep their place for the length
     // of the exit. The id leaves the set at the same moment the task leaves the
@@ -623,7 +646,7 @@ export default function TaskDock() {
     // the bottom bars. Measured, not guessed; 0px whenever the bar is not up.
     // Typing on a phone leaves no room for it, as for the places under it: the
     // component stays, so countdowns and announcements go on.
-    const shown = aiTasks.length > 0 && !(phone && typing);
+    const shown = aiTasks.length > 0 && !(phone && typing) && !silent;
     useEffect(() => {
         const root = document.documentElement;
         const el = barRef.current;
@@ -647,7 +670,6 @@ export default function TaskDock() {
     // it lies over the page) on a press outside it.
     const listOpen = expanded && shown;
     useBackClose(listOpen && phone, () => setExpanded(false));
-    const covered = !!reading || !!asking;
     useEffect(() => {
         if (!listOpen || !phone || covered) return;
         const onDown = (e: Event) => {
@@ -706,7 +728,7 @@ export default function TaskDock() {
     if (!shown) return <>{dialogs}</>;
 
     const tasks = sortTasks(aiTasks);
-    const allLeaving = tasks.every(t => leaving.has(t.id));
+    const allLeaving = parting || tasks.every(t => leaving.has(t.id));
     const row = (task: AITaskSummary, first: boolean, only = false) => (
         <RowExit key={task.id} leaving={leaving.has(task.id)}>
             <TaskRow
@@ -734,8 +756,10 @@ export default function TaskDock() {
         </div>
     );
     const foot = tasks.length > 1 || folded
-        ? <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} folded={folded} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded}
-            onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
+        ? <RowExit leaving={parting}>
+            <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded}
+                onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
+        </RowExit>
         : row(tasks[0], !phone, true);
 
     return (

@@ -441,7 +441,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
     check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
 
-    // On that course's own pages the card would say what the page says, and lie over it.
+    // On that course's own pages the bar speaks of that course alone, small and in the corner.
     const at = async (path) => {
         act(() => { dom.window.history.pushState({}, '', path); dom.window.dispatchEvent(new dom.window.PopStateEvent('popstate')); });
         await settle();
@@ -451,8 +451,9 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     const corner = () => !card().className.includes('left-1/2') && card().style.transform === '' && card().style.insetInlineEnd !== '';
     await show([lessons, map]);
     await at('/project/7/dashboard');
-    check("on the course's own page it is one line in the corner that says what goes on",
-        [wide(), corner(), said()], [false, true, 'Preparing more lessons and practice']);
+    check("on the course's own page it is small, in the corner, and says that course can be studied",
+        [wide(), corner(), said()], [false, true, 'You can study nowMusic theory']);
+    check('...in the direction of its name, not of the interface', $$('[data-task-bar] [data-own-line]').map(x => x.textContent), ['Music theory']);
     await click(summary());
     check('...a press still opens every task', [wide(), corner(), chips().length], [true, true, 2]);
     const over = { status: 'done', finishedAt: ago(0) };
@@ -461,11 +462,34 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await click(summary());
     check('...as does the card', [wide(), corner()], [true, true]);
     await show([write('c1', MUSIC, landed), lessons, map]);
-    await show([map, words]);
-    check('...with only small jobs left it names the one that runs', [wide(), corner(), said()], [false, true, map.label]);
-    await show([{ ...map, status: 'queued', queuePosition: 1 }, { ...lessons, projectId: 5, projectName: 'Human anatomy' }]);
-    check('...and work for another course names that course on a line of its own', said(), 'Preparing more lessons and practiceHuman anatomy');
-    check('...in the direction of that name, not of the interface', $$('[data-task-bar] [data-own-line]').map(x => x.textContent), ['Human anatomy']);
+    const anatomy = { ...lessons, id: 'l5', projectId: 5, projectName: 'Human anatomy' };
+    // The bar looks at the clock twice a second: a wait is the clock put forward.
+    const later = async (ms) => {
+        const real = Date.now;
+        Date.now = () => real() + ms;
+        await act(async () => { await new Promise(r => setTimeout(r, 1100)); });
+        Date.now = real;
+        await settle();
+    };
+    await show([anatomy, map]);
+    check('...work for another course is not named there', [corner(), said()], [true, 'You can study nowMusic theory']);
+    await click(summary());
+    check('......it is in the list behind the row', $$('[data-task-list]')[0]?.textContent.includes('Human anatomy'), true);
+    await later(20000);
+    check('......that stays open while it is read', !!card(), true);
+    await click(summary());
+    await show([anatomy, { ...map, progress: { ...map.progress, percent: 40 } }]);
+    check('...with nothing left to do for this course the row stands a moment', !!card(), true);
+    await later(20000);
+    check('......and goes by itself', !!card(), false);
+    await at('/project/70/dashboard');
+    check('......while other pages go on speaking of the work', !!card(), true);
+    await at('/project/7/study');
+    check('......and it does not come back with the page', !!card(), false);
+    await show([anatomy, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
+    check('......a job that fails brings it back', said().includes('Failed'), true);
+    await show([anatomy, lessons]);
+    check('......and so does work on this course', said(), 'You can study nowMusic theory');
     await show([lessons]);
     check('...with one task left it is the same line, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
     await click(summary());
@@ -476,11 +500,11 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...a failed task is shown whole, in the same corner', [wide(), corner(), said().includes('Failed')], [true, true, true]);
     firstLessons.delete(7);
     await show([{ ...lessons, progress: { ...lessons.progress, message: 'the topic after' } }, map]);
-    check('...a topic whose lesson is not there yet does not bring the card back over the page', [wide(), corner(), said()], [false, true, 'Preparing more lessons and practice']);
+    check('...a topic whose lesson is not there yet does not bring the card back over the page', [wide(), corner(), said()], [false, true, 'Preparing more lessons and practiceMusic theory']);
     firstLessons.add(7);
     await show([lessons, map]);
     setPhone(true);
-    check('...and a phone keeps its whole row there', said(), 'You can study nowPreparing more lessons and practice · Music theory');
+    check('...and a phone says the same', said(), 'You can study nowMusic theory');
     setPhone(false);
     await at('/project/70/dashboard');
     check("...and on another course's page it is the card", [wide(), corner(), said().includes('You can study now')], [true, false, true]);

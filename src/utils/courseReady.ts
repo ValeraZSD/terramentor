@@ -48,6 +48,14 @@ export function keepWritten(was: WrittenCourses, tasks: AITaskSummary[], deleted
     return add.length ? [...kept, ...add] : kept;
 }
 
+/** The written courses, while nothing in the list is anybody's question: no failure, nothing the learner started. */
+export function calmFor(tasks: AITaskSummary[], written: WrittenCourses): WrittenCourses {
+    return tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t))) ? written : NO_COURSES;
+}
+
+/** Work of this very course that is still to end. */
+export const worksOn = (tasks: AITaskSummary[], id: number | null) => id != null && tasks.some(t => isActive(t) && t.projectId === id);
+
 /** The lesson writer, where it is on one of these courses. */
 const lessonsOf = (tasks: AITaskSummary[], written: WrittenCourses) =>
     tasks.find(t => t.kind === 'feed' && isActive(t) && t.projectId != null && written.includes(t.projectId));
@@ -68,7 +76,7 @@ export function courseToAsk(tasks: AITaskSummary[], written: WrittenCourses): nu
  * a lesson being written again), never the first lesson. `about` is that course.
  */
 export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, opens: boolean | null, opened: boolean, about: { id: number | null; name: string | null }): CourseReady | null {
-    if (!written.length || !tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t)))) return null;
+    if (!calmFor(tasks, written).length) return null;
     const lessons = lessonsOf(tasks, written);
     const work = lessons ?? tasks.find(t => t.status === 'running') ?? tasks.find(isActive);
     if (!work || (!opens && !lessons)) return null;
