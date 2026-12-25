@@ -531,7 +531,8 @@ if (!HEAD) {
     const waterFrom = async (color) => { pressed.style.backgroundColor = color; await show({}); return screen.takeOpening('k').at; };
     const from = await waterFrom('rgb(51, 102, 255)');
     check('it starts in the middle of it, in its colour', from.x === 140 && from.y === 220 && from.fill?.join() === '0.2,0.4,1', JSON.stringify(from));
-    check('a button one can see through lends no colour', (await waterFrom('rgba(51, 102, 255, 0.5)')).fill === null);
+    check('...also under the pointer, where it is a little see-through', (await waterFrom('rgba(51, 102, 255, 0.91)')).fill?.join() === '0.2,0.4,1');
+    check('a button without a ground of its own lends no colour', (await waterFrom('rgba(51, 102, 255, 0)')).fill === null);
     delete pressed.getBoundingClientRect;
 
     section('every state of the run screen has its way on, and always one to close it');

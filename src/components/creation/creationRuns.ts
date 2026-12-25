@@ -560,10 +560,10 @@ interface Opening { key: string; at: { x: number; y: number; w: number; h: numbe
 let opening: Opening | null = null;
 const COVER_MS = 5000;
 
-/** A solid `rgb(...)` as three parts of one; anything see-through has no colour of its own. */
+/** A colour as three parts of one; one that is mostly see-through has none of its own. A button under the pointer is a little so. */
 function solid(color: string): [number, number, number] | null {
-    const v = /^rgb\(([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)\)$/.exec(color);
-    return v && [Number(v[1]) / 255, Number(v[2]) / 255, Number(v[3]) / 255];
+    const [r, g, b, a = 1] = (/^rgba?\((.+)\)$/.exec(color)?.[1] ?? '').split(/[\s,/]+/).map(Number);
+    return a > 0.5 && b !== undefined ? [r / 255, g / 255, b / 255] : null;
 }
 
 /**
