@@ -64,8 +64,10 @@ export function setTalkEngineForTest(/** @type {typeof realEngine | null} */ fn)
 /** @typedef {ReturnType<typeof createTalkSession>} TalkSession */
 /** @type {{ n: number, session: TalkSession, nodeId: number, title: string, conversationId: () => number | null } | null} */
 let current = null;
-/** What the End of the last talk answers, for a page that did not hear it end. @type {{ id: string, answer: Record<string, unknown> } | null} */
-let last = null;
+/** How many talks that ended are remembered. */
+const ENDED_KEPT = 8;
+/** What End answers for the talks that ended last, by id: a page that did not hear its talk end asks later, and another may have run since. @type {Map<string, Record<string, unknown>>} */
+const ended = new Map();
 /** A start on its way; another meanwhile is refused, as with one running. One that was called off is
  *  nobody's any more: it reaches no engine, or lets go of the one it has.
  *  @type {{ off: boolean, n: number, conversationId: number | null } | null} */
@@ -184,7 +186,10 @@ app.post('/api/talk', async (req, res) => {
             onTurn: (turn, all) => store.keep(turn, all),
             forgotten: store.gone,
             onEnd: (summary) => {
-                if (told) last = { id: made.id, answer: { ...made.state(), nodeId: node.id, title: node.title, conversationId: store.conversationId(), lost: made.unsaved() } };
+                if (told) {
+                    ended.set(made.id, { ...made.state(), nodeId: node.id, title: node.title, conversationId: store.conversationId(), lost: made.unsaved() });
+                    for (const id of ended.keys()) { if (ended.size <= ENDED_KEPT) break; ended.delete(id); }
+                }
                 if (current?.session === made) current = null;
                 if (!current && ticker) { clearInterval(ticker); ticker = null; }
                 store.tell();
@@ -292,8 +297,9 @@ for (const what of /** @type {const} */ (['pause', 'resume'])) {
 // Also for a talk that is over: it says which words the library did not take.
 app.post('/api/talk/:id/end', (req, res) => {
     if (current?.session.id === req.params.id) current.session.end('learner');
-    if (last?.id !== req.params.id) return res.status(404).json(apiError('no such talk'));
-    res.json(last.answer);
+    const answer = ended.get(req.params.id);
+    if (!answer) return res.status(404).json(apiError('no such talk'));
+    res.json(answer);
 });
 
 export const routes = app.takeRoutes();

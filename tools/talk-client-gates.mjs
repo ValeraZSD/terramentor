@@ -76,7 +76,7 @@ const now = () => talk.useTalk.getState();
 
 mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: 1_000_000 });
 let seq = 0, talks = 0;
-const state = (over = {}) => ({ id: `t${talks}`, seq: ++seq, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
+const state = (over = {}) => ({ id: `t${talks}`, seq: ++seq, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, turns: 99, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
 /** A talk that runs; `push` is the server saying something on its stream. */
 async function begin() {
     talks++;
@@ -329,10 +329,34 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     const slow = waiting('say')[3];
     talk.typeInTalk('Half a thought');
     await finish();
-    ok('what was not sent is handed back at the end, once', talk.takeTalkDraft() === 'Half a thought' && talk.takeTalkDraft() === '');
+    const back = talk.takeTalkDraft();
+    ok('what was not sent is handed back at the end, once', back.text === 'Half a thought' && back.said === null && talk.takeTalkDraft().text === '', back);
     await begin();
     slow.rej(new Error('old talk'));
     ok('an answer to the talk before says nothing in the next', await old === false && now().problem === null && now().draft === null, [now().problem, now().draft]);
+    await finish();
+    talk.clearLostWords();
+}
+for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]) {
+    await begin();
+    talk.typeInTalk('Why green? ');
+    const sent = talk.sayInTalk('Why green?'); await settle();
+    await finish();
+    const back = talk.takeTalkDraft();
+    if (arrives) waiting('say')[0].res({ ok: true }); else waiting('say')[0].rej(new Error('ended'));
+    await sent;
+    ok(`a question still on its way at the End is handed back, and says later that it ${how}`, back.text === 'Why green?' && back.said !== null && await back.said === arrives, back);
+    talk.clearLostWords();
+}
+{
+    // The answer to a press was made before the turn the stream has told of since.
+    const t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'user', text: 'Hi.', cut: false, unsaved: true });
+    void talk.pauseTalk(); await settle();
+    const early = state({ state: 'paused', epoch: 1, unsaved: 0, turns: 1 });
+    await t.push({ type: 'kept', n: 2, role: 'assistant', text: 'Hello.', cut: false, unsaved: true });
+    waiting('pause')[0].res(early); await settle();
+    ok('a state clears the turns that were saved when it was made, and no later one', now().phase === 'paused' && now().turns.map(x => x.text).join() === 'Hello.', now().turns);
     await finish();
     talk.clearLostWords();
 }

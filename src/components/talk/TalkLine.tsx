@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { MessageSquare } from 'lucide-react';
@@ -9,8 +10,8 @@ import { pauseTalk, talkMode, useTalk } from './talk';
 import LostWords from './LostWords';
 import { useTalkEnd, useTalkWords } from './useTalkWords';
 
-/** Full-window screens drawing the line themselves: the page under them leaves it out. */
-const useCovered = create<{ by: number }>(() => ({ by: 0 }));
+/** Full-window screens drawing the line themselves: the page under them leaves it out. `whole`: those that cover the assistant too. */
+const useCovered = create<{ by: number; whole: number }>(() => ({ by: 0, whole: 0 }));
 
 /**
  * The line itself, for a screen that covers the page and its header (a phone's
@@ -19,9 +20,10 @@ const useCovered = create<{ by: number }>(() => ({ by: 0 }));
  */
 export function TalkLineOverPage({ canOpen = true }: { canOpen?: boolean }) {
     useLayoutEffect(() => {
-        useCovered.setState(s => ({ by: s.by + 1 }));
-        return () => useCovered.setState(s => ({ by: s.by - 1 }));
-    }, []);
+        const whole = canOpen ? 0 : 1;
+        useCovered.setState(s => ({ by: s.by + 1, whole: s.whole + whole }));
+        return () => useCovered.setState(s => ({ by: s.by - 1, whole: s.whole - whole }));
+    }, [canOpen]);
     return <Line canOpen={canOpen} />;
 }
 
@@ -43,16 +45,21 @@ export default function TalkLine() {
     return <><Said />{!covered && <Line />}</>;
 }
 
-/** Said aloud with the assistant closed: what the learner has to know, never whose turn it is. */
+/**
+ * Said aloud with the assistant closed or covered: what the learner has to
+ * know, never whose turn it is. Beside the page, not in it: a card review
+ * makes the page inert, and nothing in an inert page is read out.
+ */
 function Said() {
     const { t } = useTranslation();
     const mode = useTalk(talkMode);
     const idle = useTalk(s => s.phase === 'idle');
-    const panelOpen = useStore(s => s.assistantOpen);
+    const covered = useCovered(s => s.whole > 0);
+    const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const news = idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : t("The talk goes on.");
-    return <p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : news}</p>;
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : news}</p>, document.body);
 }
 
 /** Ended with the assistant closed: what was lost is said here too, until it is put away. */

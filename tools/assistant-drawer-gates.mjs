@@ -62,7 +62,7 @@ const bundle = (await esbuild.build({
             import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
-            import { useTalk } from './src/components/talk/talk'; import TalkLine from './src/components/talk/TalkLine'; import TalkGuide from './src/components/talk/TalkGuide';
+            import * as talk from './src/components/talk/talk'; import TalkLine, { TalkLineOverPage } from './src/components/talk/TalkLine'; import { useInertPage } from './src/hooks/useInertPage'; import TalkGuide from './src/components/talk/TalkGuide';
             import { MemoryRouter } from 'react-router-dom';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client';
             const mount = (el, props) => {
@@ -82,7 +82,7 @@ const bundle = (await esbuild.build({
                 act(() => root.render(createElement(MemoryRouter, null, createElement(Part))));
                 return root;
             };
-            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, useTalk, act, drawer };`,
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, mountTalk, TalkGuide, talk, useTalk: talk.useTalk, act, drawer, Review: () => { useInertPage(true); return createElement(TalkLineOverPage, { canOpen: false }); } };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -1764,12 +1764,23 @@ section('the words a talk could not save');
     check('...and all the words that were lost', copied[0] === 'You said: Why green?\n\nAssistant said: Chlorophyll.', JSON.stringify(copied));
     await set({ phase: 'live' });
     check('a talk that runs takes no line of the page: the assistant\'s button shows it', !line() && !header.querySelector('[data-talk-line]'));
-    const said = () => header.querySelector('[data-talk-said]')?.textContent;
+    const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
     const goes = said();
     await set({ speaking: true });
     const talks = said();
     await set({ speaking: false, phase: 'paused', why: 'quiet' });
     check('...a screen reader is told that it goes on and that it paused, and never whose turn it is', goes === 'The talk goes on.' && talks === goes && said() === 'Paused: nobody spoke for 3 minutes', [goes, talks, said()].join(' / '));
+    // A card review covers the page and the assistant, and makes the page inert.
+    const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    let review = null;
+    await p.act(async () => { review = mountTalk(cover, p.w.__gate.Review); await settle(); });
+    const region = p.w.document.querySelectorAll('[data-talk-said]');
+    check('over a card review it is still told, by one region outside the inert page', region.length === 1 && region[0].parentElement === p.w.document.body && /nobody spoke/.test(said()), `${region.length}: ${said()}`);
+    await p.act(async () => { p.useStore.setState({ assistantOpen: true }); await settle(); });
+    check('...also with the assistant open under the review', /nobody spoke/.test(said()), said());
+    await p.act(async () => { review.unmount(); await settle(); });
+    check('...and not twice once the assistant is in sight again', said() === '', said());
+    await p.act(async () => { p.useStore.setState({ assistantOpen: false }); await settle(); });
     await set({ phase: 'idle', problem: { kind: 'server', text: '', reason: 'key' } });
     await p.fire(line().querySelector('[aria-label="Dismiss"]'), 'click');
     await open(true);
@@ -1806,6 +1817,10 @@ section('a line about the talk points at its button');
     covered = false;
     await open(true); await open(false);
     check('...so it is still said the first time the button can be seen', /The talk goes on/.test(shown()), shown());
+    await later(200);
+    await open(true); await open(false);
+    check('...and again when the assistant was opened before it came into sight', /The talk goes on/.test(shown()), shown());
+    await later(800);
     await open(true); await open(false);
     check('...and never again', !hint(), shown());
     is('data-talk-way', 'here');
@@ -1852,6 +1867,30 @@ section('a talk and the conversation on screen');
     await set({ kept: kept() });
     await read();
     check('once a talk is over, its words put away or saved late do not take the reader back to it', p.text().includes('A wave carries energy.') && !p.text().includes('What does a leaf need?'), p.text().slice(-300));
+    p.close();
+}
+for (const [how, changed, left] of [['is taken out of the message box again', false, 'My note'], ['stays when it was changed there', true, 'My note\n\nWhy green? And red?']]) {
+    // Typed to the tutor, ended before the answer came: the tutor did get it.
+    const p = page();
+    const { talk } = p.w.__gate;
+    p.w.AudioContext = class { constructor() { this.currentTime = 0; this.destination = {}; this.audioWorklet = { addModule: async () => { } }; } createMediaStreamSource() { return { connect: (to) => to, disconnect() { } }; } createGain() { return { gain: {}, connect: (to) => to, disconnect() { } }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } };
+    p.w.AudioWorkletNode = class { constructor() { this.port = { postMessage() { } }; } connect(to) { return to; } disconnect() { } };
+    Object.defineProperty(p.w.navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }), enumerateDevices: async () => [], addEventListener() { }, removeEventListener() { } } });
+    const state = (over = {}) => json({ id: 't1', seq: 1, state: 'live', why: '', epoch: 0, liveMs: 0, link: true, usd: 0, limitUsd: 1, moreUsd: 1, unsaved: 0, turns: 0, nodeId: 5, title: 'Leaves', conversationId: null, ...over });
+    const box = () => p.w.document.querySelector('textarea');
+    const write = (text) => p.act(async () => { Object.getOwnPropertyDescriptor(p.w.HTMLTextAreaElement.prototype, 'value').set.call(box(), text); box().dispatchEvent(new p.w.Event('input', { bubbles: true })); await settle(); });
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([]));
+    await write('My note');
+    await p.act(async () => { void talk.startTalk({ nodeId: 5 }); await settle(); });
+    await p.answer(/\/api\/talk$/, state(), { method: 'POST' });
+    await p.act(async () => { talk.typeInTalk('Why green?'); void talk.sayInTalk('Why green?'); await settle(); });
+    await p.act(async () => { void talk.endTalk(); await settle(); });
+    await p.answer(/\/talk\/t1\/end$/, state({ seq: 2, state: 'ended', lost: [] }));
+    const offered = box()?.value;
+    if (changed) await write('My note\n\nWhy green? And red?');
+    await p.answer(/\/talk\/t1\/say$/, json({ ok: true }));
+    check(`a question the tutor got after the talk ended ${how}`, offered === 'My note\n\nWhy green?' && box()?.value === left, JSON.stringify([offered, box()?.value]));
     p.close();
 }
 {

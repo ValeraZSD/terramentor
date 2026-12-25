@@ -56,6 +56,8 @@ function fly(from: DOMRect, to: DOMRect, land: HTMLElement): void {
 const SEEN_KEY = 'terramentor-talk-goes-on-seen';
 const seen = () => { try { return localStorage.getItem(SEEN_KEY) === '1'; } catch { return false; } };
 const HINT_MS = 8000;
+/** The hint is in sight: the delay and the length of `animate-talk-hint` (index.css). */
+const IN_SIGHT_MS = 660;
 
 /**
  * What ties the talk in the assistant to the orb on the assistant's button: the
@@ -127,7 +129,8 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
     const said = useRef({ onShown, onDone });
     said.current = { onShown, onDone };
     useLayoutEffect(() => {
-        let misses = 0, shown = false;
+        let misses = 0;
+        let sight: ReturnType<typeof setTimeout> | undefined;
         const follow = () => {
             // Its full size: what is on screen is smaller while it opens.
             const box = ref.current && { width: ref.current.offsetWidth, height: ref.current.offsetHeight };
@@ -144,11 +147,11 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
             const under = to.top - screen.top < box.height + 24;
             const next = { left, top: under ? to.bottom + 10 : to.top - box.height - 14, tip: Math.max(16, Math.min(box.width - 16, x - left)), under };
             setAt(was => (was && JSON.stringify(was) === JSON.stringify(next) ? was : next));
-            if (!shown) { shown = true; said.current.onShown(); }
+            sight ??= setTimeout(() => said.current.onShown(), IN_SIGHT_MS);
         };
         follow();
         const timer = setInterval(follow, 150);
-        return () => clearInterval(timer);
+        return () => { clearInterval(timer); clearTimeout(sight); };
     }, [text]);
     return (
         <div ref={ref} data-talk-hint=""

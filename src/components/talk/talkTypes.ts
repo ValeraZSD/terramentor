@@ -20,6 +20,8 @@ export interface TalkSessionState {
     moreUsd: number;
     /** Turns the library has not taken yet; the server keeps trying. */
     unsaved: number;
+    /** The number of the last turn that ended before this was said. */
+    turns: number;
 }
 
 /** A turn the library has not taken. */

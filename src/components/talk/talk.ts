@@ -346,7 +346,9 @@ function takeState(r: Run, s: TalkSessionState & { conversationId?: number | nul
     // Made while this page heard nothing.
     if (s.conversationId != null && s.conversationId !== get().conversationId) set(p => ({ conversationId: s.conversationId, kept: p.kept + 1 }));
     // Saved while this page heard nothing: the conversation holds them, under numbers it was not told.
-    if (!s.unsaved && get().turns.some(turn => turn.id === null)) set(p => ({ turns: p.turns.filter(turn => turn.id !== null), kept: p.kept + 1 }));
+    // A turn that ended after the server said this is not among them.
+    const saved = (turn: TalkTurn) => turn.id === null && turn.n <= s.turns;
+    if (!s.unsaved && get().turns.some(saved)) set(p => ({ turns: p.turns.filter(turn => !saved(turn)), kept: p.kept + 1 }));
     if (s.state === 'paused') {
         silence(r);
         closeMic(r);
@@ -708,13 +710,20 @@ export function switchMic(on: boolean): void {
     if (spoke && r.id && get().phase === 'live') void api.talkAudio(r.id, new ArrayBuffer(48_000), r.epoch).catch(() => { });
 }
 
+/** What was typed and is on its way to the talk; a talk may end before the answer comes. */
+const onTheWay = new Set<{ text: string; said: Promise<boolean> }>();
+
 /** A turn typed instead of said. False when it did not reach the talk, with the reason shown. */
 export async function sayInTalk(text: string): Promise<boolean> {
     const r = run;
     if (!r?.id || !text.trim()) return false;
     silence(r);
     const typed = get().draft;
-    try { await api.talkSay(r.id, text); }
+    const sending = api.talkSay(r.id, text);
+    const mine = { text: text.trim(), said: sending.then(() => true, () => false) };
+    onTheWay.add(mine);
+    void mine.said.then(() => onTheWay.delete(mine));
+    try { await sending; }
     catch (err) { if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } }); return false; }
     r.lastWords = Date.now();
     r.lastLoud = 0;
@@ -735,11 +744,11 @@ export async function askInTalk(text: string): Promise<boolean> {
     return true;
 }
 
-/** What the field still held when the talk ended, once. */
-export function takeTalkDraft(): string {
-    const { draft } = get();
-    if (draft !== null) set({ draft: null });
-    return draft?.trim() ?? '';
+/** What the field still held when the talk ended, once. `said` is there when it is still on its way to the tutor: true when it did get there. */
+export function takeTalkDraft(): { text: string; said: Promise<boolean> | null } {
+    const text = get().draft?.trim() ?? '';
+    if (get().draft !== null) set({ draft: null });
+    return { text, said: [...onTheWay].find(one => one.text === text)?.said ?? null };
 }
 
 export const clearTalkNotice = () => set({ problem: null, over: null });

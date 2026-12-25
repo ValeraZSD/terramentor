@@ -567,6 +567,8 @@ export function PanelPopover({ open, onClose, anchorRef, label, describedBy, ali
                 <div
                     ref={panelRef}
                     role="dialog"
+                    // The keys are the panel's while it is open (`useFlashcardKeys` stands down).
+                    data-panel-popover=""
                     aria-label={label}
                     aria-describedby={describedBy}
                     // Where focus lands when nothing inside asks for it.

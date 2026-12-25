@@ -2281,8 +2281,10 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (wasTalking.current === talking) return;
         wasTalking.current = talking;
         // Typed to the tutor and never sent: it waits in the message box instead.
-        const typed = talking ? '' : takeTalkDraft();
+        const { text: typed, said } = talking ? { text: '', said: null } : takeTalkDraft();
         if (typed) setInput(now => (now.trim() ? `${now}\n\n${typed}` : typed));
+        // The tutor did get it: it is not offered a second time, unless it was changed here since.
+        void said?.then(yes => { if (yes) setInput(now => (now === typed ? '' : now.endsWith(`\n\n${typed}`) ? now.slice(0, -typed.length - 2) : now)); });
         if (!open || (document.activeElement && document.activeElement !== document.body)) return;
         if (talking) talkBarRef.current?.focus({ preventScroll: true });
         else if (typingIsCheap()) inputRef.current?.focus({ preventScroll: true });

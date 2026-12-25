@@ -242,7 +242,7 @@ export function createTalkSession({
     };
     const liveNow = () => liveMs + (linkUpAt === null ? 0 : now() - linkUpAt);
     const snapshot = () => ({
-        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length,
+        id, seq: ++seq, state, why, epoch, liveMs: liveNow(), link: linkUpAt !== null, usd: usage.usd, limitUsd: limit, moreUsd: limitUsd, unsaved: unkept.length, turns: keptTurns,
     });
     const sayState = () => send({ type: 'state', ...snapshot() });
     /** A conversation the learner deleted is not told to the engine again. */

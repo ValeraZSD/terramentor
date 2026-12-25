@@ -980,6 +980,7 @@ try {
         ok('...and is told which words were not saved', JSON.stringify(r.json?.lost?.map(u => u.text)) === '["And water?","Yes."]' && r.json.conversationId !== null, told);
         r = await call('POST', `/api/talk/${id}/end`, {});
         ok('...also when it is asked again, since the first answer may not arrive', r.status === 200 && r.text === told, r.text);
+        const firstId = id;
         ok('the page hears that it ended', await until('"type":"ended"'));
         await reading;
         const after = library();
@@ -1021,6 +1022,11 @@ try {
         r = await call('POST', '/api/talk/end', { talk: named });
         const gone = await call('GET', '/api/talk');
         ok('another page can end the running talk without knowing which it is', r.status === 200 && engine.closed === 1 && gone.json?.running === false, gone.text);
+        r = await call('POST', `/api/talk/${firstId}/end`, {});
+        ok('a page that comes back after other talks have run still learns how its own ended', r.status === 200 && r.text === told, r.text);
+        for (let i = 0; i < 9; i++) { r = await call('POST', '/api/talk', { nodeId: node }); await call('POST', `/api/talk/${r.json.id}/end`, {}); }
+        r = await call('POST', `/api/talk/${firstId}/end`, {});
+        ok('...for a while: many talks later it is forgotten', r.status === 404, r.text);
 
         {
             const { createTalkStore } = await import('../server/talk/store.js');
