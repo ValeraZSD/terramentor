@@ -2,6 +2,7 @@
 import { MIN_SIMILARITY, searchNodesSemantic, similarNodes } from '../nodeEmbeddings.js';
 import { applyTransfer, computeTransfer, getTransferInfo } from '../masteryTransfer.js';
 import { buildAtlas, drawnRegionSignatures, invalidateAtlas, redrawAtlas } from '../atlas.js';
+import { mapArrivals } from '../atlasArrivals.js';
 import { clearRegionName, regionNameStats, setRegionName, validateUserName } from '../regionNaming.js';
 import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
@@ -32,6 +33,18 @@ app.get('/api/atlas', async (req, res) => {
 app.post('/api/atlas/redraw', async (req, res) => {
     try {
         res.json(await redrawAtlas());
+    } catch (err) {
+        console.error('[Atlas] Error:', err.message);
+        res.status(500).json(errorBody(err));
+    }
+});
+
+// A course that is being written takes its places on the map (server/atlasArrivals.js).
+app.post('/api/atlas/arrivals', async (req, res) => {
+    try {
+        const projectId = Number(req.body?.projectId);
+        if (!Number.isInteger(projectId) || projectId < 1) return res.status(400).json(keyed('Not a course.'));
+        res.json(await mapArrivals(projectId));
     } catch (err) {
         console.error('[Atlas] Error:', err.message);
         res.status(500).json(errorBody(err));

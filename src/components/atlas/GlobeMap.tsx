@@ -122,6 +122,35 @@ export interface GlobeMapHandle {
     citiesSettled: () => boolean;
     /** Close the floating card if one is open; true when there was one. */
     dismissCard: () => boolean;
+    /** A topic's own direction on the planet, in the middle of its city once that is built. */
+    placeOf: (topicId: number) => Vec3 | null;
+    /** The planet as it is on screen now, for a page that draws over it; null before its first size. */
+    view: () => GlobeView | null;
+    /** Turn, and come as close as fits, until these places are in front of the reader. */
+    face: (places: Vec3[], opts?: { omega?: number; closest?: number; instant?: boolean }) => void;
+}
+
+export interface GlobeView {
+    cx: number;
+    cy: number;
+    /** The planet's radius in CSS pixels. */
+    R: number;
+    k: number;
+    /** Where a direction is on screen, `lift` radii above the ground; `front` is 1 in the middle, 0 at the rim, below 0 round the back. */
+    spot: (u: Vec3, lift?: number) => { x: number; y: number; front: number };
+}
+
+/** The planet as the picture behind a page's own words: it can be turned and zoomed, and
+ *  nothing on it is pressed, named by a card or controlled by a button. */
+export interface GlobeStage {
+    /** How much of the box's bottom the page's words take, in CSS pixels. */
+    inset: number;
+    /** Turn slowly for as long as this holds. */
+    drift: boolean;
+    /** Called at the end of every frame the planet draws. */
+    onPaint: () => void;
+    /** The reader took the planet in hand. */
+    onTake: () => void;
 }
 
 interface Props {
@@ -185,6 +214,7 @@ interface Props {
      * replay — is the planet's, drawn through the other projection.
      */
     flat?: boolean;
+    stage?: GlobeStage;
 }
 
 /** How much of the shorter side the planet spans at rest. */
@@ -250,6 +280,8 @@ const IDLE_SPIN = 0.078;
  */
 const DRIFT_MS = 4800;
 const DRIFT_EASE_MS = 1600;
+/** …and how long a stage's own turn takes to begin or to come to rest, in seconds. */
+const STAGE_EASE_S = 1.2;
 let driftSpent = false;
 /** A flick keeps going, and this is how fast it dies away (per second). */
 const SPIN_DECAY = 2.6;
@@ -420,7 +452,7 @@ type Hit = HeldHit<AtlasRegion, AtlasTopic>;
 const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     regions, selectedId, onSelect, onOpenTopic, matches, dark, themeTint, accent,
     colorMode, hues, trace, journeyStep, fullscreen, onToggleFullscreen, controls = true, clearDock = false, children, player,
-    pace = DEFAULT_PACE, regionNames = true, capture = null, flat = false,
+    pace = DEFAULT_PACE, regionNames = true, capture = null, flat = false, stage,
 }, ref) {
     const { t: tr } = useTranslation();
     const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -429,6 +461,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     /** Which projection, read by callbacks that are built once. */
     const flatRef = useRef(flat);
     flatRef.current = flat;
+    const stageRef = useRef(stage);
+    stageRef.current = stage;
+    /** How far the stage's slow turn is up to speed, 0 to 1. */
+    const stageTurn = useRef(0);
     const sheet = useMemo<Surface>(() => {
         const floor = () => {
             const { w, h } = sizeRef.current;
@@ -483,7 +519,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      */
     // A sheet does not drift: a map that moves by itself is a map you cannot read.
     const [spinning, setSpinning] = useState(
-        () => !flat && !driftSpent && !motionReduced(),
+        () => !flat && !stage && !driftSpent && !motionReduced(),
     );
     // The first planet of the session spends the drift, whether it finished
     // or a hand stopped it: the next visit opens on a still planet.
@@ -855,6 +891,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // The reader has put the camera somewhere: a fresh copy of the atlas
         // (the cached one replaced, a region renamed) must not take it home.
         placedCamRef.current = true;
+        stageTurn.current = 0;
+        stageRef.current?.onTake();
     }, []);
 
     const dismissCard = useCallback(() => {
@@ -895,6 +933,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      * answers for it there as well, and so does a stop's on a picked course.
      */
     const pick = useCallback((px: number, py: number): Hit | null => {
+        if (stageRef.current) return null;
         const world = worldAt(px, py);
         if (!world) return null;                       // off the planet
         const { placed: all, open } = drawnRef.current;
@@ -1158,6 +1197,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             cam.yaw += spinRef.current * dt;
             spinRef.current *= Math.exp(-SPIN_DECAY * dt);
             moving = true;
+        } else if (stageRef.current && !reduceMotion && (stageRef.current.drift || stageTurn.current > 0)) {
+            // Up to speed and to rest again softly: the page stops it before it changes the land.
+            stageTurn.current = clamp(stageTurn.current + (stageRef.current.drift ? dt : -dt) / STAGE_EASE_S, 0, 1);
+            const f = stageTurn.current;
+            cam.yaw += IDLE_SPIN * f * f * (3 - 2 * f) * dt;
+            moving = true;
         } else if (spinning && !reduceMotion && !pinnedRef.current) {
             spinRef.current = 0;
             // A few seconds from the first frame it turned, the last of them
@@ -1192,9 +1237,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // While a course is traced the disc rises into the box above the
         // player's strip (`framing.ts`), eased so the planet slides up as the
         // player arrives instead of jumping.
-        const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift : 0;
+        const liftGoal = tracing || stageRef.current ? viewAbove(w, h, stageRef.current?.inset ?? insetRef.current).lift : 0;
         if (liftRef.current !== liftGoal) {
-            const e = reduceMotion ? 1 : 1 - Math.exp(-LIFT_OMEGA * dt);
+            const e = reduceMotion || stageRef.current ? 1 : 1 - Math.exp(-LIFT_OMEGA * dt);
             liftRef.current += (liftGoal - liftRef.current) * e;
             if (Math.abs(liftGoal - liftRef.current) < 0.5) liftRef.current = liftGoal;
             else moving = true;
@@ -2569,6 +2614,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         drawHead?.();
 
         drawnRef.current = { placed: all, open: opened };
+        stageRef.current?.onPaint();
 
         // The card follows whatever it is anchored to, because the thing it is
         // anchored to MOVES: on a turning planet a card that stayed put would
@@ -2642,7 +2688,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     // names switch, the replay's pace) changed nothing on a still planet until
     // something else happened to move it.
     useEffect(() => { requestDraw(); },
-        [placed, terrain, selectedId, matches, colorMode, hues, palette, spinning, trace, journeyStep,
+        [placed, terrain, selectedId, matches, colorMode, hues, palette, spinning, stage?.inset, stage?.drift, trace, journeyStep,
             tracePlaces, tracedRegions, pace, regionNames, cityMap, topicById, requestDraw]);
 
     // The card is on the page a moment after the pointer found its place, and
@@ -3043,6 +3089,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         turnTo(middle, clamp(fit, S.minK, S.followK), ease, instant);
     }, [turnTo, reachK]);
 
+    const face = useCallback((places: Vec3[], { omega = EASE_OMEGA, closest = S.followK, instant = false }: { omega?: number; closest?: number; instant?: boolean } = {}) => {
+        const middle = meanDirection(places.map(u => ({ u, w: 1 })));
+        if (!middle) return;
+        const reach = places.reduce((a, u) => Math.max(a, angleBetween(middle, u)), 0);
+        turnTo(middle, clamp(reach > 1e-4 ? reachK(reach) : closest, 1, closest), { omega, kOmega: omega }, instant);
+    }, [turnTo, reachK, S]);
+
     const frameOnCourse = useCallback((course: CourseTrace, opts?: { instant?: boolean }) => {
         takeInCourse(course, undefined, !!opts?.instant);
     }, [takeInCourse]);
@@ -3091,7 +3144,26 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             dismissCard();
             return true;
         },
-    }), [flyTo, reset, frameOnCourse, endJourney, followJourney, dismissCard]);
+        placeOf: id => {
+            for (const p of live.current.placed) for (const t of p.topics) if (t.topic.id === id) return t.u;
+            return null;
+        },
+        view: () => {
+            const { w, h } = sizeRef.current;
+            if (!w || !h) return null;
+            const { yaw, pitch, k } = camRef.current, R = radius();
+            const { cx, cy } = discView(w, h, liftRef.current);
+            return {
+                cx, cy, R, k,
+                spot: (u, lift = 0) => {
+                    const v = rotate(u, yaw, pitch, flatRef.current);
+                    const s = project(v, cx, cy, R * (1 + lift));
+                    return { x: s.x, y: s.y, front: v[2] };
+                },
+            };
+        },
+        face,
+    }), [flyTo, reset, frameOnCourse, endJourney, followJourney, dismissCard, radius, face]);
 
     const zoomBy = useCallback((f: number) => {
         takeCamera();
@@ -3162,7 +3234,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 style={{ cursor: 'grab' }}
             />
 
-            <MapOverlay top={children} player={player} onInset={onInset} clearDock={clearDock} controls={controls ? [
+            {!stage && <MapOverlay top={children} player={player} onInset={onInset} clearDock={clearDock} controls={controls ? [
                 { icon: Plus, name: tr("Zoom in"), act: () => zoomBy(1.4) },
                 { icon: Minus, name: tr("Zoom out"), act: () => zoomBy(1 / 1.4) },
                 flat
@@ -3173,7 +3245,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                     name: fullscreen ? tr("Leave full screen") : tr("Full screen"),
                     act: onToggleFullscreen,
                 },
-            ] : null} />
+            ] : null} />}
 
             {card && anchor && (
                 <AtlasCard

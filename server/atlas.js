@@ -1130,9 +1130,10 @@ let cache = { key: null, value: null };
 let edition = 0;
 let drawnSignatures = null;
 
-function unavailable(reason) {
+/** `off`: this computer makes no vectors at all, so waiting for the map to fill is no use. */
+function unavailable(reason, off = false) {
     return {
-        available: false, reason,
+        available: false, reason, ...(off && { off }),
         stats: { topics: 0, mapped: 0, projects: 0, regions: 0, proven: 0, learning: 0, untouched: 0 },
         regions: [], bridges: [],
     };
@@ -1201,6 +1202,7 @@ async function drawApart(topics, threshold) {
  * @param {boolean} [opts.includeArchived]
  * @param {boolean} [opts.refresh] rebuild even if the cache is warm
  * @param {boolean} [opts.redraw] lay the whole map out again: every place moves
+ * @param {boolean} [opts.names] false: ask no model to name what is new; a later build does
  */
 const inflight = new Map();
 
@@ -1208,7 +1210,7 @@ export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
-    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${!!opts.redraw}`;
+    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${!!opts.redraw}|${opts.names !== false}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));
@@ -1221,18 +1223,19 @@ async function buildAtlasNow({
     includeArchived = false,
     refresh = false,
     redraw = false,
+    names: naming = true,
 } = {}, sig) {
     // A library with no topics has nothing to map, whatever the model; that
     // is the reason to give, not the embedding model.
     if (!db.prepare('SELECT 1 FROM live_nodes n JOIN live_projects p ON p.id = n.project_id WHERE n.is_note = 0 LIMIT 1').get()) {
         return { ...unavailable('There is nothing to map yet.'), empty: true };
     }
-    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.');
-    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.');
+    if (!vecAvailable) return unavailable('sqlite-vec is not loaded on this build, so topics are not mapped.', true);
+    if (!embeddingReady()) return unavailable('Semantic search is switched off, so topics are not mapped.', true);
     if (!vecTableExists('vec_nodes')) return unavailable('No topics have been mapped yet.');
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
-    if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
+    if (!refresh && !redraw && cache.key === key && cache.value && (cache.naming || !naming)) return cache.value;
     // Whoever asks from here on waits for the new map.
     if (redraw) invalidateAtlas();
     let began = edition;
@@ -1347,7 +1350,7 @@ async function buildAtlasNow({
     // The build yields, so a write meanwhile can split the result. Answer with
     // it, but cache only if the library is still the one the key describes.
     if (edition === began && signature(includeArchived) === sig) {
-        cache = { key, value, plain: regionSimilarity == null && !includeArchived };
+        cache = { key, value, naming, plain: regionSimilarity == null && !includeArchived };
         if (cache.plain) drawnSignatures = summaries.map(r => r.signature).filter(Boolean);
     }
 
@@ -1358,7 +1361,7 @@ async function buildAtlasNow({
     // `onNamed` drops the atlas cache, because the cache key does not read region
     // names. It is a callback, not an import: regionNaming.js importing this
     // module back would be a cycle that `node --check` cannot see.
-    scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() });
+    if (naming) scheduleRegionNaming(regions, { onNamed: () => invalidateAtlas() });
 
     return value;
 }

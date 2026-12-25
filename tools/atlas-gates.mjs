@@ -2050,7 +2050,7 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift : 0;/.test(globeSrc)
+        /const liftGoal = tracing \|\| stageRef\.current \? viewAbove\(w, h, stageRef\.current\?\.inset \?\? insetRef\.current\)\.lift : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
