@@ -554,7 +554,7 @@ const TOTAL = WEIGHTS.reduce((s, [, w]) => s + w, 0);
  */
 export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch = false, onEnd = null } = {}) {
     const rng = rngOf(seed);
-    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Set(), log: [], did: '' };
+    const sim = { rng, now: EPOCH, step: 0, created: new Map(), goneEver: new Set(), exempt: new Set(), lostFiles: new Map(), log: [], did: '' };
     const counts = { moves: 0, rounds: 0, faults: 0, restores: 0, merged: 0, refused: 0, kept: 0 };
     const tick = (k) => { counts[k] = (counts[k] || 0) + 1; };
     const master = new Copy(sim, 'master', template, { master: true });
@@ -570,6 +570,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     const copies = [master, ...desktops];
     let snapshot = null;
     const problems = [];
+    const keyOfFile = (f) => `${f.store} ${f.hash}`;
+    const held = (f) => copies.some(c => c.stores[f.store].exists(f.hash));
 
     const noteGone = () => {
         for (const k of master.db.prepare("SELECT row_key FROM sync_log WHERE grp = 'gone'").pluck().iterate()) sim.goneEver.add(k);
@@ -637,6 +639,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             log('master backed up');
         } else if (roll < 0.25 && snapshot && sim.step > snapshot.step + 5) {
             log(`master restored from step ${snapshot.step}`);
+            // Named by a row until now: a copy must hold it, and a file none holds was lost, not deleted.
+            const live = new Set(copies.flatMap(c => [...namedFiles(c.db).values()].map(keyOfFile)));
             // The site restored last night's backup: everything after it is gone from the master.
             master.db.close();
             master.db = new Database(snapshot.buf);
@@ -646,9 +650,9 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             snapshot = null;
             counts.restores++;
             // A backup taken after a row came and before its file did brings back the row alone.
-            // Where the learner had deleted it for good since, no copy has the file any more.
+            // Where every copy had deleted it for good since, none has the file any more.
             for (const f of namedFiles(master.db).values()) {
-                if (!copies.some(c => c.stores[f.store].exists(f.hash))) sim.lostFiles.add(`${f.store} ${f.hash}`);
+                if (!live.has(keyOfFile(f)) && !held(f)) sim.lostFiles.set(keyOfFile(f), f);
             }
         } else if (roll < 0.28) {
             // A delete racing a new card: one copy deletes a topic another adds to.
@@ -670,6 +674,8 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             sim.did = '';
             if (c.stamp(() => MOVES[name](c))) { tick(name); counts.moves++; log(`${c.name} ${name} ${sim.did}`); }
         }
+        // The same bytes added again: from here on they must not be lost.
+        for (const [key, f] of sim.lostFiles) if (held(f)) sim.lostFiles.delete(key);
         if (watch) {
             const broken = copies.flatMap(whole);
             if (broken.length) {
@@ -682,7 +688,7 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
     // Rows made while a copy's clock was more than a day ahead wait on that copy
     // until their date comes (syncDevice.js `refusedAbsent`): it comes.
     sim.now += Math.max(0, ...desktops.map(d => d.offset));
-    const neverBack = (f) => sim.lostFiles.has(`${f.store} ${f.hash}`) && !copies.some(c => c.stores[f.store].exists(f.hash));
+    const neverBack = (f) => sim.lostFiles.has(keyOfFile(f)) && !held(f);
     // Everyone syncs until nothing moves.
     let settled = false;
     for (let pass = 0; pass < 12 && !settled; pass++) {
