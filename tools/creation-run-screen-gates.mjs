@@ -462,7 +462,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw(moment) { g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw(moment) { if (g.__throws) throw new Error('no picture'); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -542,10 +542,12 @@ if (!HEAD) {
     check('...in the frame it lands', has('Topics: 3 of about 6'), dialog().textContent);
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
-    check('a run that ended is not called ready over a topic still in the air', !has('Course fully created!') && !button('Go to Course') && has('Topics: 3 of 4'), dialog().textContent);
+    const announced = () => dialog().querySelector('p[role="status"]').textContent;
+    check('a run that ended is not called ready over a topic still in the air', !announced() && !has('Course fully created!') && !button('Go to Course') && has('Topics: 3 of 4'), dialog().textContent);
     scene.landed = 4;
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
+    check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -707,11 +709,42 @@ if (!HEAD) {
     check('...and the words that have gone are out of the keyboard\'s reach', !!button('Go to Course').closest('[inert]'));
     await elapse(400);
     check('...and not for ever; pressing again, before or after, opened nothing more', state() === 'ebbing' && globalThis.__opened.length === 1, `${state()}, ${globalThis.__opened}`);
+    await depart();
+    Object.assign(store, { currentProjectId: 7 });
+    await elapse(300);
+    const ebbs = state() === 'ebbing';
+    waiting = waiting.filter(w => !w.frame);
+    await elapse(2600);
+    check('a tide that is never drawn to its end does not hold the screen up', ebbs && !dialog(), state());
     await show(finished, { webgl: false, landed: 4 });
     Object.assign(store, { currentProjectId: 7, dashboardLoading: false });
     await click(button('Go to Course'));
     await elapse(600);
     check('without a picture it fades, and closes', !dialog(), state());
+    // The words come before a picture that takes long to make, over plain water.
+    globalThis.__slow = true;
+    await show(finished, { landed: 4 });
+    await elapse(600);
+    Object.assign(store, { currentProjectId: null });
+    const water = () => !!dialog().querySelector(':scope > .animate-fade-in');
+    const was = water();
+    await click(button('Go to Course'));
+    await elapse(300);
+    check('left before there is a picture: the water stays over the page that is being opened', was && water() && state() === 'waiting', `${was}, ${water()}, ${state()}`);
+    Object.assign(store, { currentProjectId: 7 });
+    await elapse(400);
+    check('...and the screen does not wait for the picture', !dialog(), state());
+    globalThis.__slow = false;
+    const ofScene = console.warn;
+    console.warn = () => { };
+    await show(finished, { landed: 4 });
+    globalThis.__throws = true;
+    await elapse(200);
+    check('a picture that breaks gives way to the list, and its context is given back', !!rows() && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
+    await show(finished, { landed: 4 });
+    check('...also one that never drew at all', !!rows() && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
+    globalThis.__throws = false;
+    console.warn = ofScene;
 
     section('what it says of itself');
     const turning = () => !!dialog().querySelector('.animate-spin:not(ol *)');

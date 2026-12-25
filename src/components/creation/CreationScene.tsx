@@ -173,12 +173,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             canvas.addEventListener('pointermove', onMove);
             try {
                 scene = createIslands(canvas, { ...env, gl: got.gl, dpr });
-            } catch (e) {
-                console.warn('[creation] the scene could not be drawn', e);
-                stop();
-                live.current.onNone();
-                return;
-            }
+            } catch (e) { giveUp(e); return; }
             empty = null;
             // Its second 0 is its first frame, not the press: making it took a moment.
             const first = made.current++ === 0;
@@ -201,7 +196,9 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 const t = Math.max(0, (now - openedAt.current) / 1000);
                 const moment = sceneAt(m, t);
                 const leave = left === null ? -1 : Math.max(0, (now - left) / 1000);
-                scene.draw({ ...moment, open: first ? m.open : 'mid', t, leave });
+                try {
+                    scene.draw({ ...moment, open: first ? m.open : 'mid', t, leave });
+                } catch (e) { giveUp(e); return; }
                 const said = { landed: scene.landed(), said: moment.said, begun: true, covers: env.still || !first || t >= ENTER_S };
                 settled = said.landed >= m.done && (m.end !== 'complete' || said.said);
                 const key = Object.values(said).join();
@@ -209,6 +206,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 if (leave >= (env.still ? 0.4 : LEAVE_S)) { cancelAnimationFrame(frame); live.current.onLeft(); }
             };
             draw(performance.now());
+            if (!scene) return;
             at.append(canvas);
             setMadeFor([env.w, env.h]);
             live.current.onDrawn();
@@ -228,6 +226,12 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             empty = null;
             scene = null;
             canvas = null;
+        };
+        /** The plain list takes its place. */
+        const giveUp = (e: unknown) => {
+            console.warn('[creation] the scene could not be drawn', e);
+            stop();
+            live.current.onNone();
         };
         const under = (e: MouseEvent) => {
             if (!scene || !canvas) return null;

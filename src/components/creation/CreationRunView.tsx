@@ -60,6 +60,8 @@ import {
 type Going = 'open' | 'pressed' | 'waiting' | 'ebbing' | 'fading';
 
 const FADE_MS = 220;
+/** The tide has run out by then, or never will. */
+const EBB_MOST_MS = 2500;
 /** How long the sea is held for the next page. */
 const READY_MS = 1800;
 /** The words are seen to go before the next page is made: making it can hold the browser up. */
@@ -205,9 +207,14 @@ function RunScreen({ run }: { run: CreationRun }) {
     useDialogFocus(held, root, { onEscape: close, onBack: close });
     // Watching a course being written is not studying it.
     useStudyClock(null, { enabled: held, layer: 'dialog' });
+    // Only a picture that stands there can run out; before it, the page fades.
+    const standing = useRef(drawn);
+    standing.current = drawn;
     useEffect(() => {
-        if (going === 'fading' || (going === 'ebbing' && !pictured)) {
-            const id = window.setTimeout(closeCreationView, FADE_MS);
+        if (going === 'fading' || going === 'ebbing') {
+            // The tide says when it is out. One that never does (the window has no
+            // size any more) must not leave the screen over the page for good.
+            const id = window.setTimeout(closeCreationView, going === 'ebbing' && pictured ? EBB_MOST_MS : FADE_MS);
             return () => window.clearTimeout(id);
         }
         if (going !== 'pressed' && going !== 'waiting') return;
@@ -218,7 +225,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             if (going === 'pressed' && performance.now() - from >= PRESS_MS) {
                 setGoing('waiting');
                 ahead.current?.go();
-            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing('ebbing');
+            } else if (going === 'waiting' && (ahead.current?.ready() || performance.now() - from > READY_MS)) setGoing(standing.current ? 'ebbing' : 'fading');
             else id = requestAnimationFrame(look);
         });
         return () => cancelAnimationFrame(id);
@@ -394,7 +401,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
             style={accent}
         >
-            {pictured && (late || frame.covers) && open && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} />}
+            {pictured && (late || frame.covers) && (open || !frame.begun) && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} />}
             {pictured && (
                 <CreationScene
                     memory={memory}
@@ -423,6 +430,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                     (pictured || !open) && 'pointer-events-none')}
                 style={pictured ? { color: sea.ink } : undefined}
             >
+                {/* What a stop or a failure says for itself further down. */}
+                <p role="status" className="sr-only">{run.status === 'complete' && !landing ? now : null}</p>
                 <div className="flex shrink-0 items-start justify-between gap-2">
                     <div ref={starts} className={cx('flex', press)}>
                         {narrow
