@@ -22,7 +22,9 @@ export const NEVER_HERE = {
 /** In place of what says that nothing is left: here that is true of these courses only. */
 const NO_MORE = "That's everything for now from the courses on this device. Your other courses are on your computer.";
 const ENDS = new Set(['notice-clear', 'notice-today', 'notice-empty']);
-const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: NO_MORE, away: true } : item);
+/** On a day off, which is one in every course. */
+const DAY_OFF = 'Nothing is planned and your reviews wait.';
+const ofThese = (item) => (ENDS.has(item.key) ? { ...item, message: item.message === DAY_OFF ? DAY_OFF : NO_MORE, away: true } : item);
 /** The stream of every course. With nothing on its first page, the page would say that there is no course to study. */
 const homeStream = (items, { exclude }) => (items.length || exclude ? items.map(ofThese) : [{ key: 'notice-clear', kind: 'notice', message: NO_MORE, away: true }]);
 

@@ -59,7 +59,7 @@ export function dispatcher(copies, { everyCourse, wholeRecord }) {
     const clocks = [answerClock(isOtherRow), learnerClock];
     const left = uncounted(copies);
     const without = [NEVER_HERE, ...(everyCourse ? [] : [WITHOUT_EVERY_COURSE]), ...(wholeRecord ? [] : [WITHOUT_THE_RECORD])];
-    if (!wholeRecord) { recordIsPartial(); studyIsPartial(); }
+    if (!wholeRecord) { recordIsPartial(); studyIsPartial({ everyCourse }); }
 
     async function run({ method = 'GET', url, headers = {}, body }) {
         const at = new URL(url, 'http://phone');

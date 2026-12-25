@@ -242,6 +242,24 @@ section('2. A day off');
     await off.settle();
     check('…its card is the first thing there', !!off.named('End my days off'), off.text());
     off.close();
+    // A phone draws the stream from its downloaded courses while the computer is gone, and says nothing of days off.
+    const phone = await page('FeedScreen', {}, { data: { breaks: [current], current, catchUp: null, hold: '/breaks' }, store: { ...store, feedHeader: { ...header, away: false } } });
+    const drawn = phone.el.querySelector('.page-canvas') ?? phone.el.firstElementChild;
+    const asks = () => phone.calls.filter(c => c === 'GET /breaks').length, before = asks();
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, away: true } }));
+    await phone.settle();
+    check('the computer back on a day off: the stream stays while the days off are asked for again', phone.el.contains(drawn) && phone.text() === words && asks() === before + 1, [phone.text(), before, asks()]);
+    phone.state.hold = null;
+    phone.state.release();
+    await phone.settle();
+    check('…and then the card is there', !!phone.named('End my days off'), phone.text());
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, date: day(3), away: false } }));
+    await phone.settle();
+    check('the computer gone again, on their last day it stays', !!phone.named('End my days off'), phone.text());
+    phone.act(() => phone.useStore.setState({ feedHeader: { ...header, date: day(4), away: false } }));
+    await phone.settle();
+    check('…and the day after, the stream is back', !phone.named('End my days off') && phone.text() === words, phone.text());
+    phone.close();
 }
 
 section('3. Settings');
