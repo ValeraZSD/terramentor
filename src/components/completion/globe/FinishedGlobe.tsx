@@ -270,13 +270,15 @@ export default function FinishedGlobe({
         if (names.current) names.current.style.color = colours.name;
         if (!painter) { fail(); return () => canvas.remove(); }
         canvas.addEventListener('webglcontextlost', fail);
-        drawNow.current();
-        return () => {
+        const release = () => {
             canvas.removeEventListener('webglcontextlost', fail);
             parts.current.painter = null;
             painter.free();
             canvas.remove();
         };
+        // An effect that throws has no cleanup.
+        try { drawNow.current(); } catch (err) { release(); throw err; }
+        return release;
     }, [ready, world, plan, themeKey, project.color]);
 
     // A new size or language is drawn at once, whether the clock runs or not.
