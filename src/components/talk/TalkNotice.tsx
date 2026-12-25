@@ -11,6 +11,9 @@ import { useTalkEnd, useTalkLength } from './useTalkWords';
 /** Reasons only Settings can put right. */
 const IN_SETTINGS = new Set(['labs-off', 'no-key', 'key']);
 
+/** Ends nobody chose. */
+const BROKE_OFF = new Set(['page-gone', 'engine', 'engine-error', 'shutdown']);
+
 /**
  * What stands above the bar or the message box once something has to be said
  * about a talk: why it could not start or lost the microphone, with the press
@@ -68,11 +71,15 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     if (!over || phase !== 'idle') return null;
     if (!why && !sum) return null;
     return (
-        <div role="status" data-talk-notice="over" className="flex items-center gap-2 rounded-lg bg-inset px-3 py-2">
-            {/* No tick beside words that were lost. */}
-            {!lost && <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
-            <p className="min-w-0 flex-1 text-help text-secondary">{[why, sum].filter(Boolean).join(' ')}</p>
-            <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
+        <div role="status" data-talk-notice="over" className="space-y-2 rounded-lg bg-inset px-3 py-2">
+            <div className="flex items-center gap-2">
+                {/* No tick beside words that were lost. */}
+                {!lost && <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
+                <p className="min-w-0 flex-1 text-help text-secondary">{[why, sum].filter(Boolean).join(' ')}</p>
+                <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
+            </div>
+            {/* It broke off: the same conversation goes on from here. */}
+            {over && BROKE_OFF.has(over.why) && <ActionLine><Button size="sm" variant="neutral" onClick={retryTalk}>{t("Go on talking")}</Button></ActionLine>}
         </div>
     );
 }

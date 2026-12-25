@@ -305,7 +305,11 @@ export function drawEdge(c: CanvasRenderingContext2D, w: number, h: number, f: T
         const near = Math.exp(-((d / 78) ** 2));
         return hold + voice * room * near * (0.52 + 0.33 * Math.sin(d * 0.115 + way) + 0.15 * Math.sin(d * 0.061 + way * 0.7 + 1));
     };
-    const from = Math.max(0, x - REACH), to = Math.min(w, x + REACH);
+    // Only where it leaves the bar's own border: a line over a line would show as a thicker piece.
+    let from = Math.max(0, x - REACH), to = Math.min(w, x + REACH);
+    while (from < to && tall(from) < 0.1) from += 2;
+    while (to > from && tall(to) < 0.1) to -= 2;
+    if (to <= from) return;
     // As thick as the browser draws the bar's own border, which it lies on: whole pixels of the screen.
     const px = c.getTransform().a || 1, thick = Math.max(1, Math.floor(px)) / px;
     const y = (up: number) => (down ? thick / 2 + up : h - thick / 2 - up);

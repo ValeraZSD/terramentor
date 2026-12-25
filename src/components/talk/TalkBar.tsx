@@ -18,7 +18,8 @@ function MicButton() {
     return (
         <IconButton
             size="lg"
-            variant="subtle"
+            // Off is the state to notice, and switching it on the way back into the talk.
+            variant={mic ? 'subtle' : 'primary'}
             label={mic ? t("Switch the microphone off") : t("Switch the microphone on")}
             onClick={() => switchMic(!mic)}
             icon={mic ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
@@ -103,7 +104,7 @@ export default function TalkBar() {
                 {phase !== 'starting' && (
                     <p className="shrink-0 text-end text-help tabular-nums text-secondary" title={t("What this talk has cost on your Gemini key, and the limit where it pauses. Your Google bill is the exact figure.")}>
                         <span className="block leading-6 text-strong">{usd(spent)}</span>
-                        <span className="block">{t("of {{limit}}", { limit: usd(limitUsd) })}</span>
+                        <span className="block">{t("limit {{limit}}", { limit: usd(limitUsd) })}</span>
                     </p>
                 )}
             </div>

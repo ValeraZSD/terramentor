@@ -552,7 +552,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     }
 }
 
-/** Starts the talk that did not start, from the same press. */
+/** Starts the talk that did not start, or broke off, from the same press. */
 export function retryTalk(): void {
     if (lastStart) void startTalk(lastStart.about, lastStart.conversationId);
     else set({ problem: null });
