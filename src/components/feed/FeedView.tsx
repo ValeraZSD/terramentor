@@ -65,6 +65,8 @@ const HOME_ENDS = [
     k("That's everything for now — come back later or open a course to go deeper."),
     k("That's everything for now from the courses on this device. Your other courses are on your computer."),
 ];
+/** The notice of a day off ends the stream in its own words. */
+const ENDED = [...HOME_ENDS, 'Nothing is planned and your reviews wait.'];
 
 /**
  * ONE STREAM, THREE SCOPES — the same component draws all of them, because
@@ -847,7 +849,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                                 </Button>
                             </div>
                         </div>
-                    ) : !feedCards.some(c => c.kind === 'notice' && HOME_ENDS.includes(c.message)) && (
+                    ) : !feedCards.some(c => c.kind === 'notice' && ENDED.includes(c.message)) && (
                         <p className="text-center text-sm text-slate-500 dark:text-slate-400 py-4">
                             {tr(HOME_ENDS[feedHeader && !feedHeader.stats ? 1 : 0])}
                         </p>

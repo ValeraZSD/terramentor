@@ -34,10 +34,10 @@ export default function FeedScreen(props: Omit<ComponentProps<typeof FeedView>, 
     // rather than after it.
     const hasCourse = useStore(s => s.projects.length > 0);
     useEffect(() => { if (hasCourse) void cardCode.preload(); }, [hasCourse]);
-    if (error) return <ChunkFailure error={error} />;
     const there = useRef(false);
     const wait = waiting || (today && away && !breaks.asked && !there.current);
     useEffect(() => { there.current ||= !wait && date != null; }, [wait, date]);
+    if (error) return <ChunkFailure error={error} />;
     if (wait) return <BuildingFeed />;
     // Read before the computer went quiet: the days off can be over since.
     const over = date != null && !!breaks.data?.current && breaks.data.current.back <= date;

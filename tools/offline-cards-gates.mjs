@@ -766,13 +766,14 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
         ['with some of the courses, and a notice that says it', null, [notice(HERE)], HERE],
         ['with every course, and a notice that says it', STATS, [notice(LEFT)], LEFT],
         ['with every course again, after this device said its own', STATS, [notice(HERE)], HERE],
+        ['on a day off, which has its own words', null, [notice('Nothing is planned and your reviews wait.')], undefined],
     ]) {
         const p = page();
         p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], projectsLoaded: true });
         const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } }));
         await p.wait();
         const lines = f.host.textContent.match(/That's everything for now[^.]*\.(?: Your other courses are on your computer\.)?/g) ?? [];
-        check(`the home feed's end, ${what}: said once, and of what is here`, lines.length === 1 && lines[0] === says, JSON.stringify(lines));
+        check(`the home feed's end, ${what}: ${says ? 'said once, and of what is here' : 'nothing more is said'}`, lines.length === (says ? 1 : 0) && lines[0] === says, JSON.stringify(lines));
         p.close();
     }
 }
