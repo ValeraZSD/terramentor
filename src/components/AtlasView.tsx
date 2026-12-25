@@ -68,14 +68,16 @@ import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
  * It is worth keeping because it is expensive at both ends: the payload is
  * hundreds of kB of JSON for a large library, and the server needs seconds to
  * build it after a restart (milliseconds once its own cache is warm).
- * Re-fetching all of that to redraw a map that is deterministic — same topics
- * in, same picture out — would make the atlas feel slow.
+ * Re-fetching all of that to redraw a map that keeps its places would make the
+ * atlas feel slow.
  *
  * Held for the session only, and always revalidated behind the drawn map, so a
  * newly embedded topic or a newly proven one still appears: the server's cache
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
+/** How often the map was asked to be drawn again: an answer asked for before the last one is the old map. */
+let redraws = 0;
 
 /**
  * Below this page width the index stops being a column beside the map and
@@ -180,6 +182,7 @@ export default function AtlasView() {
     const navigate = useAppNavigate();
     const openProjectNode = useStore(s => s.openProjectNode);
     const addToast = useStore(s => s.addToast);
+    const showConfirm = useStore(s => s.showConfirm);
     const colorMode = useStore(s => s.atlasColorMode);
     const setAtlasColorMode = useStore(s => s.setAtlasColorMode);
     const surface = useStore(s => s.atlasSurface);
@@ -195,6 +198,7 @@ export default function AtlasView() {
     const pace = useMemo(() => paceOf(viewer), [viewer]);
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
+    const [redrawing, setRedrawing] = useState(false);
     const [loading, setLoading] = useState(false);
     /** The failed first load, for `LoadFailed` to read its reason from. */
     const [error, setError] = useState<unknown>(null);
@@ -289,8 +293,10 @@ export default function AtlasView() {
     const load = async (refresh = false) => {
         setLoading(true);
         setError(null);
+        const asked = redraws;
         try {
             const next = await api.getAtlas({ refresh });
+            if (asked !== redraws) return;
             lastAtlas = next;
             setData(next);
         } catch (e: any) {
@@ -565,6 +571,31 @@ export default function AtlasView() {
     const stopTracing = (narrow: boolean) => {
         traceCourseById(null, narrow);
         stageRef.current?.canvas()?.focus();
+    };
+
+    // The map keeps every place by itself, so this is the one way to have it
+    // laid out afresh, and it asks: the learner knows where things are by now.
+    const redraw = async () => {
+        const ok = await showConfirm({
+            title: tr("Redraw the map?"),
+            message: tr("Every region and topic may move to a new place. A region that keeps most of its topics keeps its name."),
+            confirmLabel: tr("Redraw"),
+            cancelLabel: tr("Keep this map"),
+            variant: 'info',
+        });
+        if (!ok) return;
+        setRedrawing(true);
+        const mine = ++redraws;
+        try {
+            const next = await api.redrawAtlas();
+            if (mine !== redraws) return;
+            lastAtlas = next;
+            setData(next);
+        } catch (e: any) {
+            addToast('error', tr("Could not redraw the map"), failureText(e, ''));
+        } finally {
+            setRedrawing(false);
+        }
     };
 
     const openTopic = (t: AtlasTopic) => openProjectNode(t.projectId, t.id);
@@ -875,6 +906,13 @@ export default function AtlasView() {
                     <div className="px-1.5 pt-4">
                         <BridgeList bridges={data.bridges} />
                     </div>
+                    {!query.trim() && (
+                        <div className="px-1.5 pt-4">
+                            <Button variant="quiet" size="sm" onClick={() => void redraw()} busy={redrawing} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                                {tr("Redraw the map")}
+                            </Button>
+                        </div>
+                    )}
                 </section>
             ) : (
                 <section aria-label={tr("Courses")}>

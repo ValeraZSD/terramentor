@@ -1,7 +1,7 @@
 // /api/atlas and the topic-similarity routes built on the same vectors.
 import { MIN_SIMILARITY, searchNodesSemantic, similarNodes } from '../nodeEmbeddings.js';
 import { applyTransfer, computeTransfer, getTransferInfo } from '../masteryTransfer.js';
-import { buildAtlas, drawnRegionSignatures, invalidateAtlas } from '../atlas.js';
+import { buildAtlas, drawnRegionSignatures, invalidateAtlas, redrawAtlas } from '../atlas.js';
 import { clearRegionName, regionNameStats, setRegionName, validateUserName } from '../regionNaming.js';
 import { getGateConfig } from '../settingsStore.js';
 import { routeTable } from './routeTable.js';
@@ -27,6 +27,17 @@ app.get('/api/atlas', async (req, res) => {
     }
 });
 
+// Lay the whole map out again. Only ever on the learner's word: every place moves, and the
+// map otherwise keeps them (server/mapPlaces.js). Answers with the new map.
+app.post('/api/atlas/redraw', async (req, res) => {
+    try {
+        res.json(await redrawAtlas());
+    } catch (err) {
+        console.error('[Atlas] Error:', err.message);
+        res.status(500).json(errorBody(err));
+    }
+});
+
 // How the region naming is going, for Settings → AI & Models, where the
 // naming model is chosen. It never builds the atlas (a build is seconds of
 // CPU, and opening Settings is not a reason to spend them): it counts against
@@ -39,9 +50,8 @@ app.get('/api/atlas/naming', (req, res) => {
     }
 });
 
-// Name a region by hand. Addressed by SIGNATURE, not index: a region has no id
-// of its own and is renumbered on every rebuild, while its member set
-// identifies it across builds (the name cache's key).
+// Name a region by hand. Addressed by SIGNATURE, the name cache's key: the hash of
+// the topics the region started with, which stays its own while it grows.
 app.put('/api/atlas/regions/:signature/name', (req, res) => {
     try {
         const signature = String(req.params.signature || '');
