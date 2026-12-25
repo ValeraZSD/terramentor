@@ -68,6 +68,8 @@ const READY_MS = 1800;
 const PRESS_MS = 110;
 /** A picture that takes longer to come is not waited for: the words come first, on plain water. */
 const LATE_MS = 400;
+/** The plain water stands after 0.2 s; a browser that never says so is not waited for. */
+const FLOOD_MS = 400;
 /** Less open water than this holds no islands with their names: the list is shown. */
 const LEAST_SEA = 130;
 /** A window lower than this and at least this wide has the words beside the sea, not under it. */
@@ -157,11 +159,15 @@ function RunScreen({ run }: { run: CreationRun }) {
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = drawable && !narrow && noRoom !== envKey;
+    /** The plain water of a late picture has come in: before, the page shows through it. */
+    const [flooded, setFlooded] = useState(false);
     const listed = useRef(false);
     useEffect(() => {
         if (pictured) return;
         // A picture that comes later takes up here: nothing arrives a second time.
         listed.current = true;
+        // The list hides the page already: the water behind that picture does not fade in from it.
+        setFlooded(true);
         setFrame({ landed: m.done, said: m.end === 'complete', begun: true, covers: true });
     }, [pictured, m.done, m.end]);
     // Until the first picture is drawn the words say what the run says.
@@ -175,14 +181,17 @@ function RunScreen({ run }: { run: CreationRun }) {
     // screen grew out of goes when it is covered
     const opening = useRef(takeOpening(run.key));
     const [late, setLate] = useState(false);
-    /** The plain water of a late picture has come in: before, the page shows through it. */
-    const [flooded, setFlooded] = useState(false);
     const covered = !pictured || (late ? flooded : frame.covers);
     useEffect(() => {
         if (late || covered || frame.begun) return;
         const id = window.setTimeout(() => setLate(true), LATE_MS);
         return () => window.clearTimeout(id);
     }, [late, covered, frame.begun]);
+    useEffect(() => {
+        if (!late || flooded) return;
+        const id = window.setTimeout(() => setFlooded(true), FLOOD_MS);
+        return () => window.clearTimeout(id);
+    }, [late, flooded]);
     useEffect(() => { if (covered) opening.current?.covered?.(); }, [covered]);
     const gone = useRef(false);
     useEffect(() => {
@@ -403,7 +412,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
             style={accent}
         >
-            {pictured && (late || frame.covers) && going !== 'ebbing' && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
+            {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
             {pictured && (
                 <CreationScene
                     memory={memory}
