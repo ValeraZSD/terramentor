@@ -573,6 +573,12 @@ if (!HEAD) {
     await patchRun({ status: 'complete', tree: course(4) });
     await elapse(40);
     check('Start Studying stays while the last topic is still in the air', !!button('Start Studying') && !button('Go to Course'), names().join());
+    const study = button('Start Studying');
+    study.focus();
+    scene.landed = 4;
+    await elapse(3000);
+    check('...and is the same button, with the focus on it, when Go to Course comes up beside it',
+        !!button('Go to Course') && button('Start Studying') === study && doc.activeElement === study, names().join());
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });
@@ -648,10 +654,12 @@ if (!HEAD) {
     let covered = 0;
     await show({ covered: () => { covered++; } });
     await elapse(500);
+    const rising = () => screen.useCreationRuns.getState().rising;
     check('the form under the screen stays until the sea has covered it', covered === 0);
+    check('...and the task card is told to stay away as long', rising() === true);
     check('...and the scene that comes in over it is made once', scene.made === 1, `${scene.made} scene(s)`);
     await elapse(700);
-    check('...and is let go once', covered === 1, String(covered));
+    check('...and is let go once, the task card with it', covered === 1 && rising() === false, `${covered}, ${rising()}`);
     covered = 0;
     globalThis.__slow = true;
     await show({ covered: () => { covered++; } });

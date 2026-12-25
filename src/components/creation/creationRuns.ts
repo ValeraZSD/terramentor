@@ -124,11 +124,13 @@ interface RunsState {
     order: string[];
     /** The run whose screen is open, or null. */
     viewing: string | null;
+    /** That screen is growing over the form it was started from. */
+    rising: boolean;
     /** A form to reopen with what a failed run was started from ("Back"). */
     draft: CreationInput | null;
 }
 
-export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, draft: null }));
+export const useCreationRuns = create<RunsState>(() => ({ runs: {}, order: [], viewing: null, rising: false, draft: null }));
 
 const LIVE: ReadonlySet<CreationStatus> = new Set(['starting', 'live', 'reattached']);
 export const isRunLive = (run: Pick<CreationRun, 'status'> | undefined | null) => !!run && LIVE.has(run.status);
@@ -583,9 +585,12 @@ export function openCreationRun(key: string, from?: Element | null, covered?: ()
         opening = {
             key,
             at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,
-            covered: covered && (() => { if (!told) { told = true; covered(); } }),
+            covered: covered && (() => { if (!told) { told = true; useCreationRuns.setState({ rising: false }); covered(); } }),
         };
-        if (covered) window.setTimeout(opening.covered!, COVER_MS);
+        if (covered) {
+            window.setTimeout(opening.covered!, COVER_MS);
+            useCreationRuns.setState({ rising: true });
+        }
     } else covered?.();
     useCreationRuns.setState({ viewing: key });
 }

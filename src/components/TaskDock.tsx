@@ -4,6 +4,7 @@ import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
+import { useCreationRuns } from './creation/creationRuns';
 import { useTyping } from './PhoneNavBar';
 import { KIND_LABEL, taskPlace, taskStateKey, taskTitle } from '../utils/taskPlace';
 import { useTranslation } from 'react-i18next';
@@ -434,6 +435,7 @@ export default function TaskDock() {
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
     const isHere = usePlaceIsHere();
+    const rising = useCreationRuns(s => s.rising);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
 
@@ -716,8 +718,10 @@ export default function TaskDock() {
                 style={phone ? undefined : {
                     transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
-                    // The last row takes the card with it, not an empty frame.
-                    opacity: allLeaving ? 0 : 1,
+                    // The last row takes the card with it, not an empty frame. And a
+                    // course just asked for is shown by its own screen: the card
+                    // would come up under the form for the blink before that covers it.
+                    opacity: allLeaving || rising ? 0 : 1,
                     transition: motionReduced() ? 'none' : `opacity ${EXIT_COLLAPSE_MS}ms ease`,
                 }}
             >
