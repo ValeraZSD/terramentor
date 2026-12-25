@@ -395,6 +395,7 @@ const NOT_DRIVEN = {
     'vision.describe': 'a picture on a card',
     'visual.author': 'draws from a self-contained brief, cached by the brief alone',
     'widget.compile': 'compiles a widget from its spec',
+    'covers.picture_searches': 'the learner\'s words with the course, section and topic titles, covered by tools/cover-cards-gates.mjs',
     'photos.plan': 'course creation: the course goal and topic titles, covered by tools/topic-photos-gates.mjs',
     'photos.choose': 'picks among an archive\'s search results by number: no topic context',
     'photos.look': 'a picture checked against its example\'s name',

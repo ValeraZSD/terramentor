@@ -54,6 +54,94 @@ export interface NewPicture { src: string; blob: Blob; name: string; w: number; 
 /** The largest picture the server takes (`COVER_PICTURE_BYTES`). */
 export const MAX_PICTURE_BYTES = 12 * 1024 * 1024;
 
+/** A label the app found on a picture (server/labelFinder.js): offered, never a cover until the learner takes it. */
+export interface FoundLabel { at: Box; name: string; /** False: a name read with doubt. */ sure: boolean }
+
+/** The found labels no cover lies on yet. */
+export const labelsLeft = (labels: FoundLabel[], shapes: Cover[]) => labels.filter(l => !shapes.some(s => shareUnder(l.at, s.at) > 0.5));
+
+/**
+ * The covers with the found labels a box lies over, each as a piece of its own
+ * for `takeIn`: a box over "Left" and "Ventricle" is one part with both words.
+ * A smaller name between two in large letters (a town between the halves of its
+ * province's name) lies under the cover and gives it no word.
+ * `before`: the covers as they were before the box, whose labels are theirs.
+ */
+export function withLabelsUnder(shapes: Cover[], labels: FoundLabel[], box: Box, before: Cover[], n: number): { shapes: Cover[]; under: FoundLabel[] } {
+    // One already covered is no piece of its own here, but it still shows which name the others stand between.
+    const read = inReadingOrder(labels.filter(l => shareUnder(l.at, box) >= TAKEN_IN)), left = labelsLeft(read, before);
+    const between = (l: FoundLabel, i: number) => read.some((big, j) => j < i && smallerType(big, l)) && read.some((big, j) => j > i && smallerType(big, l));
+    const under = read.flatMap((l, i) => (!left.includes(l) ? [] : [between(l, i) ? { ...l, name: '' } : l]));
+    return { shapes: [...shapes, ...under.map((l, i): Cover => ({ n: n + i, kind: 'box', at: l.at, ...(l.name ? { name: l.name } : {}) }))], under };
+}
+
+/** `b` in plainly smaller type than `a`: lower, and narrower for each letter (as in server/labelBoxes.js). */
+function smallerType(a: FoundLabel, b: FoundLabel): boolean {
+    const letter = (l: FoundLabel) => (l.at[2] - l.at[0]) / (l.name.match(/[\p{L}\p{N}]/gu)?.length || 1);
+    return a.at[3] - a.at[1] > (b.at[3] - b.at[1]) * 1.15 && letter(a) > letter(b) * 1.2;
+}
+
+/** What a label's name is compared by, or null for one too short or too doubtful to say that two are the same. */
+const spoken = (l: FoundLabel) => {
+    const said = l.sure ? l.name.normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/g, ' ').trim() : '';
+    return /(\p{L}\P{L}*){3}|[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\p{sc=Hang}]{2}/u.test(said) ? said : null;
+};
+/** Not a marker read as a label (a number, a dot). A name nobody could read is still one. */
+const isWord = (l: FoundLabel) => !l.name || /\p{L}/u.test(l.name);
+const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => shareUnder(l.at, s.at) > 0.5);
+/** The sure names of the found labels under a cover. */
+const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
+
+/** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */
+export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabel[] {
+    const said = new Set(chosen.flatMap(l => spoken(l) ?? []));
+    return [...chosen, ...labels.filter(l => !chosen.includes(l) && said.has(spoken(l) ?? ''))];
+}
+
+/**
+ * Covers for `chosen` out of the found `labels`, one number for each name: two
+ * that say the same are one part, and so is one whose twin already has a cover
+ * of its own: under "Left ventricle" in one cover, "ventricle" is only a piece.
+ * A part whose cover was taken off before (`before`, as in `nameThere`) has its
+ * own name again. Numbers start at `n`.
+ */
+export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
+    const partOf = new Map<string, { n: number; name: string }>();
+    for (const s of shapes) if (labelsUnder(labels, s).filter(isWord).length === 1) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    return chosen.map((l): Cover => {
+        const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
+        if (said) partOf.set(said, part);
+        return { n: part.n, kind: 'box', at: l.at, ...(part.name ? { name: part.name } : {}) };
+    });
+}
+
+/**
+ * Before a box joins what lies under it: a part that is one name printed twice
+ * comes apart, so "Left" and "Ventricle" become one part and the other
+ * "Ventricle" on the picture keeps its own. A group that is no such pair (an
+ * imported one) stays together. Fresh numbers start at `n`.
+ */
+export function leaveTwins(shapes: Cover[], labels: FoundLabel[], at: Box, place: number | null, n: number): Cover[] {
+    const under = shapes.filter((s, i) => i === place || shareUnder(s.at, at) >= TAKEN_IN);
+    const fresh = new Map<number, number>();
+    return shapes.map(s => {
+        const twins = under.includes(s) ? [] : under.filter(u => u.n === s.n).flatMap(u => spokenUnder(labels, u));
+        if (!spokenUnder(labels, s).some(said => twins.includes(said))) return s;
+        if (!fresh.has(s.n)) fresh.set(s.n, n++);
+        return { ...s, n: fresh.get(s.n)!, name: nameOfCover(shapes, s.n) };
+    });
+}
+
+/** The label a press at (x, y) means: the nearest one within reach, for a finger is wider than a word. Reach is in fractions too. */
+export function labelNear(labels: FoundLabel[], x: number, y: number, [rx, ry]: [number, number]): FoundLabel | null {
+    let best: FoundLabel | null = null, least = 1;
+    for (const l of labels) {
+        const off = Math.hypot(Math.max(l.at[0] - x, 0, x - l.at[2]) / rx, Math.max(l.at[1] - y, 0, y - l.at[3]) / ry);
+        if (off < least) { best = l; least = off; }
+    }
+    return best;
+}
+
 /** A drag shorter than this on the screen, both ways, was a press, not a drawing. */
 const MIN_DRAWN_PX = 8;
 /** What a drag along a line of text covers at the least: a small label's height. */
@@ -162,24 +250,29 @@ export function takeIn(shapes: Cover[], at: Box, place: number | null, saved: Re
     return { shapes: out, place: out.indexOf(joined) };
 }
 
-/** The drawing before a change. `joined`: the number the change gave to a part made of several. */
-export interface CoverStep { shapes: Cover[]; joined?: number }
+/** The drawing before a change, and the parts whose name was in doubt then. `joined`: the number the change gave to a part made of several. */
+export interface CoverStep { shapes: Cover[]; unsure?: ReadonlySet<number>; joined?: number }
 
 /**
  * Undo: the last step that differs from the drawing now, and the steps before it.
  * It takes back covers, not typing: a part keeps the name it has now, except a
  * joined one, whose name was made by the join. A drag given up halfway (a second
  * finger, a corner that became a new box) left a step that changes nothing.
+ * A name is in doubt again as it was then, unless its part has been checked since.
  */
-export function stepBack(past: CoverStep[], now: Cover[]): { past: CoverStep[]; shapes: Cover[] | null } {
+export function stepBack(past: CoverStep[], now: Cover[], unsure: ReadonlySet<number> = new Set()): { past: CoverStep[]; shapes: Cover[] | null; unsure: Set<number> } {
     const drawn = (all: Cover[]) => JSON.stringify(all.map(s => ({ ...s, name: undefined })));
     let at = past.length - 1;
     while (at >= 0 && drawn(past[at].shapes) === drawn(now)) at--;
-    if (at < 0) return { past: [], shapes: null };
-    const { shapes, joined } = past[at];
+    if (at < 0) return { past: [], shapes: null, unsure: new Set(unsure) };
+    const { shapes, joined, unsure: then } = past[at];
     // By part, not by cover: two covers can be one part, and only one of them may carry its name.
     const names = new Map(coverParts(now).filter(p => p.n !== joined).map(p => [p.n, p.name]));
-    return { past: past.slice(0, at), shapes: shapes.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s)) };
+    return {
+        past: past.slice(0, at),
+        shapes: shapes.map(s => (names.has(s.n) ? { ...s, name: names.get(s.n) } : s)),
+        unsure: new Set([...then ?? []].filter(n => !names.has(n) || unsure.has(n))),
+    };
 }
 
 /** Each part's place in the list, from 1: what the learner sees as its number. */

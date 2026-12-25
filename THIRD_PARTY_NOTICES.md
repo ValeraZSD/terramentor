@@ -57,6 +57,22 @@ CPython's interpreter and standard library (`python_stdlib.zip`), under the
 Python Software Foundation License, a permissive licence whose copyright
 notice travels inside that archive.
 
+## ONNX Runtime (MIT, with Eigen under MPL-2.0)
+
+`onnxruntime-web` (1.31.1, Microsoft Corporation, MIT) runs the two models that
+find the labels of a diagram, on the learner's machine (`server/labelFinder.js`).
+Its package carries no licence file, so its licence and the notices of what is
+compiled into its WebAssembly file are shipped beside the models:
+`server/labelModels/onnxruntime-LICENSE.txt` and
+`server/labelModels/onnxruntime-ThirdPartyNotices.txt`.
+
+One of those parts, the matrix library Eigen, is under the Mozilla Public License
+2.0. It is not modified here, and its source is available at
+`gitlab.com/libeigen/eigen`, commit `1d8b82b0740839c0de7f1242a3585e3390ff5f33`,
+the one ONNX Runtime 1.31.1 names in `cmake/deps.txt`.
+
+## The JavaScript runner
+
 The JavaScript runner, `quickjs-emscripten-core` with the
 `@jitl/quickjs-ng-wasmfile-release-sync` build of QuickJS-ng (both 0.32.0,
 pinned exact), is MIT.
@@ -93,7 +109,8 @@ Notable direct dependencies by licence:
 - **ISC**: `lucide-react`
 - **MIT OR Apache-2.0**: `sqlite-vec` (taken under MIT)
 - **MIT**: everything remaining, including `react`, `express`,
-  `better-sqlite3`, `@napi-rs/canvas`, `mermaid`, `katex`, `ts-fsrs`,
+  `better-sqlite3`, `@napi-rs/canvas`, `onnxruntime-web` (Microsoft
+  Corporation), `mermaid`, `katex`, `ts-fsrs`,
   `zustand`, `vite` and `tailwindcss`
 
 ## Fonts, models and data
@@ -105,8 +122,12 @@ draws instrument pictures with Noto Sans (Regular and Bold), shipped in
 `server/instruments/fonts` with its licence beside it (SIL Open Font License
 1.1, Copyright 2022 The Noto Project Authors). No other font is vendored.
 
-One model file does ship: the English OCR data that PDF math recovery
+Two sets of model files ship. One is the English OCR data that PDF math recovery
 uses (`@tesseract.js-data/eng`, packaged under MIT; the trained data itself comes
 from the Tesseract project's `tessdata`, Apache-2.0), so that recovery never
-downloads anything. The language model is whichever endpoint the reader configures;
+downloads anything. The other finds and reads the labels of a diagram
+(`server/labelModels/`): PP-OCRv6 tiny detection and PP-OCRv6 small recognition,
+by the PaddleOCR team at PaddlePaddle (Baidu), Apache-2.0, code and weights,
+unchanged but for their file names. Their sources, revisions and checksums are in
+`server/labelModels/README.md`, the licence text beside it. The language model is whichever endpoint the reader configures;
 it is not shipped, not downloaded by the app, and not covered by this file.

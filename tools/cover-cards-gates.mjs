@@ -24,7 +24,9 @@
 //   8. a picture found in an archive (server/pictureSources.js, the archive
 //      stubbed): one of each drawing, its file through this server, its credit
 //      on every card, and no card from a picture whose licence is not free;
-//   9. the real editor in jsdom: a letter typed on a cover goes into its name,
+//   9. the words in any language become searches the archive answers when a
+//      model is connected (stubbed), and are searched for as they are without one;
+//  10. the real editor in jsdom: a letter typed on a cover goes into its name,
 //      and Ctrl+Enter saves.
 
 import { mkdtempSync, readdirSync, rmSync, existsSync } from 'node:fs';
@@ -889,7 +891,7 @@ section('deleting the whole picture');
 // ---------------------------------------------------------------------------
 section('the page: moving, stretching, listing');
 {
-    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'cardChange', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'nameThere'] });
+    const page = await bundleTs('src/utils/covers.ts', scratch, { what: 'the page side of covers', needs: ['moveCover', 'fitCover', 'cardChange', 'coverParts', 'partOrder', 'drawnBox', 'cardRows', 'takeIn', 'stepBack', 'labelsLeft', 'withLabelsUnder', 'labelNear', 'withTwins', 'coversOn', 'leaveTwins', 'nameThere'] });
     if (page) {
         const near = (a, b) => JSON.stringify(a.flat().map(v => Math.round(v * 1e6))) === JSON.stringify(b.flat().map(v => Math.round(v * 1e6)));
         const box = { n: 1, kind: 'box', at: [0.6, 0.1, 0.9, 0.2], name: 'Aorta' };
@@ -904,6 +906,48 @@ section('the page: moving, stretching, listing');
         same('a press draws nothing', page.drawnBox([0.5, 0.5, 0.503, 0.502], 1000, 800), null);
         const flat = page.drawnBox([0.2, 0.5, 0.4, 0.502], 1000, 800);
         ok('a flat swipe along a label covers a line of it', flat && near([flat[0], flat[2]], [0.2, 0.4]) && (flat[3] - flat[1]) * 800 >= 17.9 && flat[1] < 0.5 && flat[3] > 0.5, flat);
+        const aorta = { at: [0.1, 0.1, 0.2, 0.14], name: 'Aorta', sure: true }, vein = { at: [0.1, 0.16, 0.2, 0.2], name: 'Vein', sure: true };
+        same('a found label under a cover is not offered again', page.labelsLeft([aorta, vein], [{ n: 1, kind: 'box', at: [0.09, 0.09, 0.21, 0.145] }]).map(l => l.name), ['Vein']);
+        same('…and is offered while a cover only touches it', page.labelsLeft([aorta], [{ n: 1, kind: 'box', at: [0.18, 0.1, 0.4, 0.14] }]).length, 1);
+        const none = new Set();
+        const drawn = (shapes, at) => { const all = page.withLabelsUnder(shapes, [aorta, vein], at, shapes, 5); return page.takeIn(all.shapes, at, null, none)?.shapes.map(s => [s.n, s.name ?? '']) ?? null; };
+        same('a box drawn over one label takes its name', drawn([], [0.08, 0.09, 0.22, 0.15]), [[5, 'Aorta']]);
+        same('…over two of them, both, as one part', drawn([], [0.08, 0.09, 0.22, 0.21]), [[5, `Aorta ${vein.name}`]]);
+        same('…over the corner of one, none', page.withLabelsUnder([], [aorta], [0.18, 0.12, 0.4, 0.15], [], 5).under.length, 0);
+        same('…beside them, none', drawn([], [0.5, 0.5, 0.6, 0.6]), null);
+        same('…and over a covered one and one that is not, the cover\'s number stays', drawn([{ n: 2, kind: 'box', at: aorta.at, name: 'The aorta' }], [0.08, 0.09, 0.22, 0.21]), [[2, `The aorta ${vein.name}`]]);
+        const over2 = [{ n: 1, kind: 'box', at: [0.08, 0.09, 0.22, 0.21], name: 'Aorta' }];
+        same('a cover stretched over a label takes that one in, not the label it already had', page.withLabelsUnder(over2, [aorta, vein], over2[0].at, [{ ...over2[0], at: aorta.at }], 5).under.map(l => l.name), [vein.name]);
+
+        // A hand with "Phalanges" printed at two places, and "Left" and "Right" each over a "Ventricle".
+        const said = (name, x, y, sure = true) => ({ at: [x, y, x + 0.1, y + 0.04], name, sure });
+        const hand = [said('Phalanges', 0.1, 0.1), said('Wrist', 0.1, 0.3), said('PHALANGES', 0.7, 0.1), said('phalanges', 0.7, 0.3, false)];
+        same('a pressed label takes the one that says the same with it, not one read with doubt', page.withTwins([hand[2]], hand).map(l => hand.indexOf(l)), [2, 0]);
+        same('…a name of its own comes alone', page.withTwins([hand[1]], hand).map(l => hand.indexOf(l)), [1]);
+        same('…and two letters alike say nothing', page.withTwins([said('Na', 0, 0)], [said('Na', 0.5, 0.5)]).length, 1);
+        same('…while two signs of a script without letters do', page.withTwins([said('心臓', 0, 0)], [said('心臓', 0.5, 0.5)]).length, 2);
+        same('a name printed twice is one part with two covers', page.coversOn(hand, hand, [], 4).map(s => [s.n, s.name]), [[4, 'Phalanges'], [5, 'Wrist'], [4, 'Phalanges'], [6, 'phalanges']]);
+        const fingers = [{ n: 2, kind: 'box', at: hand[0].at, name: 'Finger bones' }];
+        same('…also when its twin was covered before, under the name that one has now', page.coversOn([hand[2]], hand, fingers, 4).map(s => [s.n, s.name]), [[2, 'Finger bones']]);
+        same('…and a part covered again has the name the learner gave it, not the one read there', page.coversOn([hand[1], hand[2]], hand, [], 4, [[{ n: 1, kind: 'box', at: hand[1].at, name: 'Carpus' }], fingers]).map(s => s.name), ['Carpus', 'PHALANGES']);
+        // A province in large letters, broken around the town between its halves.
+        const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];
+        const around = (...list) => page.withLabelsUnder([], list, lake, [], 1).shapes.map(s => s.name ?? '');
+        same('a smaller name between the halves of a large one gives it no word', around(large('FLEVO', 0.1, 0.1), said('LELYSTAD', 0.12, 0.2), large('LAND', 0.1, 0.3)), ['FLEVO', '', 'LAND']);
+        const flevo = large('FLEVO', 0.1, 0.1), lies = [{ n: 1, kind: 'box', at: flevo.at, name: 'FLEVO' }];
+        same('…also when one of its halves is covered already', page.takeIn(page.withLabelsUnder(lies, [flevo, said('LELYSTAD', 0.12, 0.2), large('LAND', 0.1, 0.3)], lake, lies, 2).shapes, lake, null, none).shapes.map(s => s.name), ['FLEVO LAND']);
+        same('…and one beside them does', around(large('FLEVO', 0.1, 0.1), large('LAND', 0.1, 0.2), said('LELYSTAD', 0.12, 0.3)), ['FLEVO', 'LAND', 'LELYSTAD']);
+        const words = [said('Left', 0.1, 0.1), said('Ventricle', 0.1, 0.14), said('Right', 0.7, 0.1), said('Ventricle', 0.7, 0.14)];
+        const halves = page.coversOn(words, words, [], 1), overLeft = [0.09, 0.09, 0.21, 0.19];
+        const joinLeft = (shapes, labels) => page.takeIn(page.leaveTwins(shapes, labels, overLeft, null, 9), overLeft, null, none)?.shapes.map(s => [s.n, s.name]);
+        same('a box over one of two that say the same leaves the other its name and its own card', joinLeft(halves, words), [[1, 'Left Ventricle'], [3, 'Right'], [9, 'Ventricle']]);
+        same('…and a part of several covers with nothing printed under them stays one part', joinLeft(halves, []), [[1, 'Left Ventricle'], [3, 'Right'], [1, 'Left Ventricle']]);
+        const joinedLeft = page.takeIn(page.withLabelsUnder([], words, overLeft, [], 1).shapes, overLeft, null, none).shapes;
+        same('…and the other, covered after the join, is a part of its own', [joinedLeft.map(s => s.name), page.coversOn([words[2], words[3]], words, joinedLeft, 9).map(s => [s.n, s.name])], [['Left Ventricle'], [[9, 'Right'], [10, 'Ventricle']]]);
+        const marker = (l) => ({ ...l, at: l.at.map((v, i) => (i % 2 ? v + 0.001 : v)) }), pair = [said('Aorta', 0.1, 0.1), marker(said('1', 0.1, 0.1)), said('Aorta', 0.6, 0.6)];
+        same('a number printed under a cover does not hide what it covers', page.coversOn([pair[2]], pair, [{ n: 5, kind: 'box', at: pair[0].at, name: 'Aorta' }], 9).map(s => s.n), [5]);
+        same('a box over both of them keeps them one part', page.leaveTwins(halves, words, [0, 0, 1, 1], null, 9).map(s => s.n), halves.map(s => s.n));
+        same('a press means the nearest label within reach', [page.labelNear([aorta, vein], 0.15, 0.147, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.15, 0.158, [0.02, 0.02])?.name, page.labelNear([aorta, vein], 0.25, 0.12, [0.02, 0.02])], ['Aorta', 'Vein', null]);
         const least = v => v[2] - v[0] >= 0.00499 && v[3] - v[1] >= 0.00499;
         ok('far zoomed in, a box is still no smaller than the server keeps', [[0.5, 0.5, 0.6, 0.5002], [0.999, 0.5, 1, 0.6], [0.5, 0.5, 0.501, 0.501]].every(d => least(page.drawnBox(d, 20_000, 60_000))),
             [[0.5, 0.5, 0.6, 0.5002], [0.999, 0.5, 1, 0.6], [0.5, 0.5, 0.501, 0.501]].map(d => page.drawnBox(d, 20_000, 60_000)));
@@ -925,7 +969,6 @@ section('the page: moving, stretching, listing');
             { n: 2, kind: 'box', at: [0.5, 0.2, 0.6, 0.24], name: 'Aorta' },
             { n: 3, kind: 'box', at: [0.12, 0.2, 0.28, 0.24], name: 'Superior' },
         ];
-        const none = new Set();
         const over = page.takeIn(two, [0.09, 0.19, 0.29, 0.29], null, none);
         ok('a box drawn over two covers makes one part of them, named in reading order', over && JSON.stringify(over.shapes.map(s => [s.n, s.name])) === JSON.stringify([[1, 'Superior vena cava'], [2, 'Aorta']]) && over.place === 0, over);
         ok('…and covers all the two did', over && near(over.shapes[0].at, [0.09, 0.19, 0.3, 0.29]), over?.shapes[0].at);
@@ -944,7 +987,9 @@ section('the page: moving, stretching, listing');
         const shifted = two.map(s => ({ ...s, at: s.n === 1 ? [0.1, 0.4, 0.3, 0.44] : s.at, ...(s.n === 1 ? { name: 'Vena cava' } : {}) }));
         same('Undo of a moved cover keeps the name typed since', names(page.stepBack([{ shapes: two }], shifted).shapes), ['Vena cava', 'Aorta', 'Superior']);
         const first = [two[0]];
-        same('Undo passes a step that changed nothing', [page.stepBack([{ shapes: first }, { shapes: two }], two), page.stepBack([{ shapes: two }], two)], [{ past: [], shapes: first }, { past: [], shapes: null }]);
+        same('Undo passes a step that changed nothing', [page.stepBack([{ shapes: first }, { shapes: two }], two), page.stepBack([{ shapes: two }], two)].map(s => [s.past, s.shapes]), [[[], first], [[], null]]);
+        const doubted = (now, unsure, joined) => [...page.stepBack([{ shapes: two, unsure: new Set([1, 2]), joined }], now, new Set(unsure)).unsure];
+        same('Undo brings a doubt about a name back with its part, not one that was looked at since', [doubted(over.shapes, [2], 1), doubted(over.shapes, [], 1), doubted(two.slice(1).map(s => ({ ...s, at: [0, 0, 0.1, 0.1] })), [2])], [[1, 2], [1], [1, 2]]);
     }
 }
 
@@ -978,6 +1023,7 @@ section('a picture found in the archive');
     const searched = () => asked.map(u => new URL(u).searchParams.get('gsrsearch')?.replace(' filetype:bitmap|drawing', '') ?? `^${new URL(u).searchParams.get('gpssearch')}`);
     ok('only the archive was asked, for its light ranking', asked.every(u => new URL(u).hostname === 'commons.wikimedia.org' && new URL(u).searchParams.get('gsrqiprofile') === 'classic_noboostlinks'), asked);
     same('…for names that say the words, then, since few fit, for pages that do', searched(), ['intitle:heart intitle:x', 'intitle:heart* intitle:x -filemime:jpeg', 'heart labels x']);
+    same('…and what it was asked is said', [hits.body?.searches, hits.body?.written], [['heart labels x'], false]);
     same('search syntax is taken out of the words', [searchWords('incategory:Hearts  a|b'), searchWords('  ')], ['Hearts a b', '']);
     const first = hits.body?.pictures?.[0];
     asked.length = 0;
@@ -1009,6 +1055,9 @@ section('a picture found in the archive');
     answer = () => ({ query: { pages: [page(1, 'Heart model in Spanish.png'), page(2, 'Heart unlabeled.png'), page(3, 'Heart parts.png'), page(4, 'Heart beat.gif'), page(5, 'Spanish heart drawing-ru.png')] } });
     same('labels nobody here can read, and pictures without any, come last', (await find('heart')).body?.pictures?.map(p => p.name), ['Heart parts', 'Spanish heart drawing-ru', 'Heart model in Spanish', 'Heart unlabeled', 'Heart beat']);
     same('…unless the learner asked for them', (await find('unlabeled heart in Spanish')).body?.pictures?.map(p => p.name)[1], 'Heart unlabeled');
+    answer = () => ({ query: { pages: ['Volcano hummingbird.jpg', 'Volcano structure.png', 'Volcano diagram.jpg'].map((n, i) => page(i + 1, n)) } });
+    same('a photo that only shares the word comes after the drawings', (await find('volcano')).body?.pictures?.map(p => p.name), ['Volcano diagram', 'Volcano structure', 'Volcano hummingbird']);
+    same('…and not when a photo was asked for', (await find('volcano photo')).body?.pictures?.map(p => p.name)[0], 'Volcano hummingbird');
     // The archive finds a word anywhere on a picture's page.
     const about = (p, description, categories = '') => { Object.assign(p.imageinfo[0].extmetadata, { ImageDescription: { value: description }, Categories: { value: categories } }); return p; };
     const said = async (words, pages) => { answer = () => ({ query: { pages } }); return (await find(words)).body?.pictures?.map(p => (p.close ? '' : '~') + p.name); };
@@ -1052,7 +1101,7 @@ section('a picture found in the archive');
     await find('The bones of the hand');
     same('one word alone is looked for as a diagram, then as any drawing, parts of a thing as such, a photo by its page', ['The heart', 'parts of a flower', 'heart diagram', 'heart photo', 'names'].map(w => nameSearches(w)).map(s => [s.strict, s.loose]), [
         ['intitle:heart intitle:diagram', 'intitle:heart -filemime:jpeg'], ['intitle:parts intitle:flower', 'intitle:flower intitle:diagram'], ['intitle:heart intitle:diagram', 'intitle:heart -filemime:jpeg'], [null, null], [null, null]]);
-    same('names that say the words are enough: the archive is asked once', searched(), ['intitle:bones intitle:hand']);
+    same('names that say the words are enough: the archive is asked for nothing else', searched(), ['intitle:bones intitle:hand intitle:diagram', 'intitle:bones intitle:hand']);
     asked.length = 0;
     answer = archive(q => (/map/.test(q) ? pages() : pages('Provinces of the Netherlands.png', 'Netherlands, provinces.svg')), () => ({ query: { pages: [about(page(8, 'Mushroom.jpg'), 'Province Drenthe, the Netherlands')] } }));
     same('a map whose name does not say "map" is found, and the photo of a mushroom there is not shown beside it', [(await find('Netherlands map with province names')).body?.pictures?.map(p => p.name), searched()],
@@ -1062,6 +1111,13 @@ section('a picture found in the archive');
 
     const byLookup = (titles, search) => () => (new URL(asked.at(-1)).searchParams.get('generator') === 'prefixsearch' ? { query: { pages: titles } } : search());
     asked.length = 0;
+    const [one1, two, three, four] = ['Heart.png', 'Heart valves.png', 'Heart old.png', 'Valentine.png'].map((n, i) => page(i + 1, n));
+    answer = archive(() => pages(), q => ({ query: { pages: /diagram/.test(q) ? [one1, two] : [{ ...three, index: 1 }, { ...one1, index: 2 }, { ...four, index: 3 }] } }));
+    /** The full searches: each comes after the same words among the files' names. */
+    const inFull = () => searched().filter(q => !/intitle:/.test(q));
+    same('a bare thing is searched for with "diagram" first, then as typed, the two answers in turn and no file twice',
+        [(await find('heart')).body?.pictures?.map(p => p.name), inFull()], [['Heart', 'Heart old', 'Heart valves', 'Valentine'], ['heart diagram', 'heart']]);
+    asked.length = 0;
     answer = byLookup([page(1, 'Heart diagram.png')], tooBusy);
     same('a search too busy to answer finds files by the start of their name', [(await find('The heart diagram')).body?.pictures?.map(p => p.name), asked.length, new URL(asked[1]).searchParams.get('gpssearch')], [['Heart diagram'], 2, 'heart diagram']);
     asked.length = 0;
@@ -1069,15 +1125,75 @@ section('a picture found in the archive');
     answer = byLookup([], () => (tries++ ? { query: { pages: [page(1, 'Vulcan.png')] } } : tooBusy()));
     same('…and is asked again when no name starts so', [(await find('Volcano diagram')).body?.pictures?.map(p => p.name), asked.length], [['Vulcan'], 3]);
 
+    // The archive gives an answer for the first search and stops there.
+    asked.length = 0;
+    answer = () => { if (asked.length > 1) throw new Error('cut off'); return { query: { pages: [page(1, 'Heart.png')] } }; };
+    same('an archive that stops answering halfway keeps what it gave', [(await find('heart')).body?.pictures?.map(p => p.name), asked.length > 1], [['Heart'], true]);
+
     same('no words is said plainly', (await find('  ')).status, 400);
     answer = () => ({ error: { code: 'cirrussearch-too-busy-error', info: 'busy' } });
+    asked.length = 0;
     const busy = await find('heart');
     ok('a busy archive says to try again', busy.status === 503 && /busy/.test(busy.body?.error), busy);
     setPhotoFetchForTest(async () => { throw new Error('offline'); });
     const off = await find('heart');
     ok('no connection is said as such', off.status === 502 && /Could not reach/.test(off.body?.error), off);
+    // ── A connected model writes the searches ──
+    const { readSearches, PICTURE_SEARCH } = await import(`${B}pictureSearches.js`);
+    same('a model\'s searches are read as short plain phrases, each once, three at most',
+        readSearches('```json\n{"searches": ["human heart  diagram", "Human Heart Diagram", "https://evil.example/x", "", 7, "a b c d e f g h i j", "heart valves", "heart walls", "heart cells"]}\n```'),
+        ['human heart diagram', 'heart valves', 'heart walls']);
+    same('…and anything else as none', ['no', '{"searches": "heart"}', '{}', ''].map(readSearches), [[], [], [], []]);
+    let reply = '{"searches": ["human heart diagram", "heart valves diagram"]}', prompts = [], hold = false;
+    const model = createServer((req, res) => {
+        let text = '';
+        req.on('data', d => { text += d; }).on('end', () => {
+            if (!req.url.endsWith('/chat/completions')) { res.writeHead(404).end('{}'); return; }
+            prompts.push(JSON.parse(text).messages);
+            if (hold) return;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ model: 'stub', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: reply } }] }));
+        });
+    });
+    await new Promise(r => model.listen(0, '127.0.0.1', r));
+    const setting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    for (const [k, v] of Object.entries({ ai_enabled: 'true', ai_provider: 'openai', ai_openai_base_url: `http://127.0.0.1:${model.address().port}/v1`, ai_openai_model: 'stub', ai_model: 'stub' })) setting.run(k, v);
+    setPhotoFetchForTest(async (url) => {
+        asked.push(String(url));
+        return new Response(JSON.stringify(answer()), { headers: { 'content-type': 'application/json' } });
+    });
+    asked.length = 0;
+    answer = () => ({ query: { pages: [page(1, 'Heart.png')] } });
+    const viaModel = await find('Het hart');
+    same('words in another language are searched for in the archive\'s', [viaModel.body?.searches, viaModel.body?.written, inFull()], [['human heart diagram', 'heart valves diagram'], true, ['human heart diagram', 'heart valves diagram']]);
+    const told = JSON.stringify(prompts[0] ?? '');
+    ok('the model is told the words and where they stand in the course', prompts.length === 1 && told.includes('Het hart') && told.includes(one('SELECT title FROM nodes WHERE id = ?', sectionNode).title), told.slice(-400));
+    const plainReply = reply, plainAnswer = answer;
+    reply = '{"searches": ["naked heart", "nude_woman anatomy", "human heart diagram"]}';
+    answer = () => ({ query: { pages: [about(page(1, 'Heart study.png'), '', 'Nude women'), page(2, 'Heart.png')] } });
+    const kept = await find('Het hart');
+    same('a model\'s searches cannot ask for explicit pictures', [kept.body?.searches, kept.body?.pictures?.map(p => p.name)], [['human heart diagram'], ['Heart']]);
+    same('…only the learner\'s own words can', (await find('nude heart')).body?.searches, ['naked heart', 'nude_woman anatomy', 'human heart diagram']);
+    reply = '{"searches": ["naked mole-rat diagram", "nude mouse anatomy", "naked virus structure", "naked woman"]}';
+    answer = () => ({ query: { pages: [page(1, 'Naked mole rat.png'), page(2, 'Naked woman.png')] } });
+    const mole = await find('Nacktmull');
+    same('…and an animal or a virus that is called naked is not one', [mole.body?.searches, mole.body?.pictures?.map(p => p.name)], [['naked mole-rat diagram', 'nude mouse anatomy', 'naked virus structure'], ['Naked mole rat']]);
+    [reply, answer] = [plainReply, plainAnswer];
+    asked.length = 0;
+    reply = 'I cannot help with that.';
+    same('an answer that is no list of searches leaves the learner\'s own words', [(await find('Het hart')).body?.written, inFull()], [false, ['Het hart diagram', 'Het hart']]);
+    asked.length = 0;
+    hold = true;
+    PICTURE_SEARCH.limitMs = 200;
+    const slow = await find('Het hart');
+    same('…and so does a model that takes too long', [slow.status, slow.body?.written, inFull()], [200, false, ['Het hart diagram', 'Het hart']]);
+    setting.run('ai_enabled', 'false');
+    model.closeAllConnections();
+    model.close();
+
     forgetFound();
     same('a picture no longer known asks for a new search', (await call('GET', `/api/covered-pictures/found/${first?.id}`)).status, 404);
+    same('…and so do its labels', (await call('GET', `/api/covered-pictures/found/${first?.id}/labels`)).status, 404);
     setPhotoFetchForTest(null);
 }
 
@@ -1099,13 +1215,17 @@ section('the editor and the keyboard');
     const outfile = join(scratch, 'editor.cjs');
     await require('esbuild').build({
         stdin: {
-            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun'; import CoverFace from '../src/components/covers/CoverFace'; import { openFile } from '../src/utils/openPicture';
+            contents: `import * as React from 'react'; import '../src/i18n'; import { createRoot } from 'react-dom/client'; import CoverEditor from '../src/components/covers/CoverEditor'; import CoverStage from '../src/components/covers/CoverStage'; import FindPictures from '../src/components/covers/FindPictures'; import { useTopicCardsRun } from '../src/components/feed/topicCardsRun'; import CoverFace from '../src/components/covers/CoverFace'; import { openFile } from '../src/utils/openPicture';
                 globalThis.__openFile = openFile;
                 globalThis.__act = React.act;
                 const mount = node => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(node); return { el, root }; };
                 globalThis.__find = props => { const m = mount(React.createElement(FindPictures, props)); return { el: m.el, close: () => m.root.unmount() }; };
                 const Topic = ({ cards }) => { const { offer, run } = useTopicCardsRun(cards); globalThis.__offer = offer; return React.createElement('div', null, run); };
                 globalThis.__topic = cards => { const m = mount(React.createElement(Topic, { cards })); return { el: m.el, show: c => m.root.render(React.createElement(Topic, { cards: c })) }; };
+                // A new picture with one name on it three times: a press on one covers them all.
+                const petals = [0.1, 0.4, 0.7].map(x => ({ at: [x, 0.5, x + 0.1, 0.55], name: 'Petal', sure: true })), none = () => { };
+                const Twins = () => { const [shapes, cover] = React.useState([]); return <CoverStage src="x" w={800} h={600} shapes={shapes} labels={shapes.length ? [] : petals} looking={false} chosen={null} canUndo={false} onChoose={none} onLabel={() => cover(petals.map(l => ({ n: 1, kind: 'box', ...l })))} onAdd={none} onStart={none} onShape={none} onShaped={none} onRemove={none} onUndo={none} onName={none} />; };
+                globalThis.__twins = () => { const m = mount(<Twins />); return () => m.root.unmount(); };
                 globalThis.__face = props => { const m = mount(React.createElement(CoverFace, props)); return { el: m.el, show: p => m.root.render(React.createElement(CoverFace, p)), close: () => m.root.unmount() }; };
                 globalThis.__open = props => { const el = document.body.appendChild(document.createElement('div')), root = createRoot(el); root.render(React.createElement(CoverEditor, props)); return () => root.unmount(); };`,
             resolveDir: here, loader: 'tsx',
@@ -1123,8 +1243,9 @@ section('the editor and the keyboard');
     });
     const drawn = { cardId: 1, nodeId: 1, picture: { hash: 'x', w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 2, shapes: [box(1, 0.1, 'Aorta'), box(2, 0.5, 'Septum')], cards: [{ id: 1, n: 1 }, { id: 2, n: 2 }] };
     const saves = [];
+    let found;
     globalThis.__api = {
-        getCoverSet: async () => drawn, getFlashcards: async () => { throw new Error('gone'); },
+        getCoverSet: async () => drawn, savedLabels: () => new Promise(r => { found = r; }), getFlashcards: async () => { throw new Error('gone'); },
         updateCoverSet: async (_id, data) => { saves.push(data); return { ...drawn, ...data, rows: [{ id: 1 }, { id: 2 }] }; },
     };
     require(outfile);
@@ -1143,6 +1264,27 @@ section('the editor and the keyboard');
         return at;
     };
     const cover = i => doc.querySelector(`[data-cover-at="${i}"]`);
+    const looking = () => !!doc.querySelector('[role="dialog"] [role="status"] .animate-spin');
+    const wasLooking = looking();
+    await act(async () => { found([{ at: [0.1, 0.5, 0.2, 0.55], name: 'Left ventricle', sure: true }, { at: [0.5, 0.5, 0.6, 0.55], name: 'Right ventricle', sure: true }]); });
+    const outlines = () => doc.querySelector('[role="listbox"]');
+    same('saved cards say that labels are looked for, until they are outlined', [wasLooking, looking(), outlines()?.children.length], [true, false, 2]);
+    const activeId = () => outlines()?.getAttribute('aria-activedescendant');
+    await press(outlines(), { key: 'Home' });
+    await press(outlines(), { key: 'Enter', ctrlKey: true });
+    same('Ctrl+Enter on the outlines is the dialog\'s: it covers none', outlines()?.children.length, 2);
+    await press(outlines(), { key: 'ArrowRight' });
+    const onRight = activeId(), named = doc.getElementById(onRight)?.getAttribute('aria-label');
+    await press(outlines(), { key: 'Enter' });
+    ok('…and the label the arrows are on then has an id of its own, so a screen reader says it', activeId() && activeId() !== onRight && doc.getElementById(activeId())?.getAttribute('aria-label') === 'Left ventricle', [onRight, activeId()]);
+    same('the arrow keys go along the outlines and Enter covers the one they are on', [named, doc.querySelector('[data-cover-part="3"] textarea')?.value, outlines()?.children.length, doc.activeElement === outlines()], ['Right ventricle', 'Right ventricle', 1, true]);
+    await press(outlines(), { key: 'Enter', repeat: true });
+    const stillOne = outlines()?.children.length;
+    await press(outlines(), { key: 'Enter' });
+    same('…once for a key held down, and the last one\'s cover takes the focus', [stillOne, outlines(), doc.activeElement?.dataset.coverAt], [1, null, '3']);
+    await press(cover(3), { key: 'Delete' });
+    await press(cover(2), { key: 'Delete' });
+    await settle();
     const field = n => doc.querySelector(`[data-cover-part="${n}"] textarea`);
     ok('on a touch screen it opens without a keyboard over the picture', field(1) && doc.activeElement !== field(1), doc.activeElement?.outerHTML?.slice(0, 120));
     const into = await press(cover(1), { key: 'l' });
@@ -1159,6 +1301,12 @@ section('the editor and the keyboard');
     await settle();
     same('Ctrl+Enter in a name saves the cards and closes', [saves.length, closed, kept.field === field(1) || !field(1)], [1, 1, true]);
     same('…and hands on the cards the save answered with, though the topic\'s list cannot be read', handed, [{ id: 1 }, { id: 2 }]);
+    await act(async () => { close(); });
+    await act(async () => { close = globalThis.__twins(); });
+    await press(outlines(), { key: 'Home' });
+    const three = outlines()?.children.length;
+    await press(outlines(), { key: 'Enter' });
+    same('one press that covers every label left, as they say the same, puts the focus on the first of their covers', [three, outlines()?.children.length ?? 0, doc.activeElement?.dataset.coverAt], [3, 0, '0']);
     await act(async () => { close(); });
 
     // Ctrl+Z where that key types a letter of another alphabet.
@@ -1215,7 +1363,8 @@ section('the editor and the keyboard');
     const coming = { Heart: [], Lungs: [] };
     Object.assign(globalThis.__api, {
         foundPictureUrl: id => `/${id}`,
-        findPictures: async () => ({ pictures: ['Heart', 'Lungs'].map(pictureOf) }),
+        findPictures: async () => ({ pictures: ['Heart', 'Lungs'].map(pictureOf), searches: ['heart'] }),
+        foundLabels: async () => [],
         foundPicture: id => new Promise((give, refuse) => { coming[id].push({ give: () => give(new Blob(['x'], { type: 'image/png' })), refuse }); }),
     });
     await act(async () => { close = globalThis.__open({ nodeId: 1, topicTitle: 'The heart', onSaved() { }, onClose() { } }); });
@@ -1288,6 +1437,31 @@ section('the editor and the keyboard');
     await act(async () => { close = globalThis.__open({ card: { id: 2 }, onSaved() { }, onClose() { } }); });
     await settle();
     ok('with a keyboard at hand it opens in the name of the card\'s own part, ready to type over', doc.activeElement === field(2) && field(2).selectionStart === 0 && field(2).selectionEnd === 'Septum'.length, doc.activeElement?.outerHTML?.slice(0, 120));
+    await act(async () => { close(); });
+
+    // A finger. The cover of the first part ends at 0.2 by 0.2; a label stands right under that corner.
+    window.HTMLElement.prototype.setPointerCapture = () => { };
+    window.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600, x: 0, y: 0 });
+    await act(async () => { close = globalThis.__open({ card: { id: 1 }, onSaved() { }, onClose() { } }); });
+    await settle();
+    await act(async () => { found([{ at: [0.2, 0.21, 0.3, 0.25], name: 'Left atrium', sure: true }]); });
+    const pointer = (type, el, x, y) => act(async () => { el.dispatchEvent(Object.assign(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }), { pointerId: 1, pointerType: 'touch' })); });
+    /** Pressed on the chosen cover's last corner at the first place, let go at the last. */
+    const drag = async (...way) => {
+        const stage = doc.querySelector('[data-cover-stage]');
+        await pointer('pointerdown', doc.querySelector('[data-corner="3"]'), ...way[0]);
+        for (const p of way.slice(1)) await pointer('pointermove', stage, ...p);
+        await pointer('pointerup', stage, ...way.at(-1));
+    };
+    const size = () => cover(0).style.cssText;
+    const first = size();
+    await drag([150, 112], [152, 113]);
+    same('a finger that touches a corner without dragging it leaves the cover as it is', [size() === first, names()], [true, ['Aorta', 'Septum']]);
+    await drag([168, 130], [169, 131]);
+    same('…and covers the label it is on, within the corner\'s reach', [size() === first, names()], [true, ['Aorta', 'Septum', 'Left atrium']]);
+    await act(async () => { cover(0).focus(); });
+    await drag([160, 120], [176, 132]);
+    ok('…while a drag still stretches the cover', size() !== first && names().length === 3, size());
     await act(async () => { close(); });
 }
 

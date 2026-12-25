@@ -4,3 +4,7 @@
 # Locale files merge by key (tools/locale-merge.mjs). Without the driver
 # registered in the repository config, git merges them line by line.
 src/locales/*.json merge=locale-json
+
+# Models: never line-ended, merged or shown as text.
+*.onnx binary
+server/labelModels/characters.txt binary

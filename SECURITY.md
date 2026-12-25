@@ -961,7 +961,7 @@ Docker and git installs are shown the command to run instead (see below).
   and then, by HTTP Range requests, only
   the files that changed, from the release's zip on `github.com/<owner>/<repo>/releases/download/`
   (GitHub redirects the bytes to its file host). Between two releases that is typically a few
-  megabytes of a ~120 MB zip. A server that refuses ranges gets the whole zip instead, resumed
+  megabytes of a ~160 MB zip. A server that refuses ranges gets the whole zip instead, resumed
   after a cut. The `User-Agent` names the app and its version, as for the check.
 - **Each press asks again first.** "Download" and "Restart to update" each repeat the check
   above once (the same single GET, at most one a minute however often it is pressed), so the
@@ -1374,16 +1374,21 @@ Cards can hide the parts of a picture and ask for them. The picture is your own 
 look for in Wikimedia Commons from the same dialog (`server/pictureSources.js`).
 
 - **Only when you press Search.** The field starts with the topic's title; nothing is sent before
-  the press. No model writes the words or picks the picture.
+  the press. The searches made are shown over the results.
+- **With a model connected, it words the search** (`server/pictureSearches.js`). Your words and the
+  course, section and topic titles go to the model you connected, which answers with up to three
+  short English searches. Without one, or when it does not answer in 20 seconds, your own words are
+  searched for, once with "diagram" behind them. No model picks a picture.
 - **Where it connects, and how.** The same hosts, licence filter, User-Agent and size limits as
-  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. One press
-  asks the same address up to three times: for files named after your words, then the names once
-  more, less strictly, then the full search, and stops as soon as enough fit. When the archive is too
-  busy to answer, the start of a file's name is looked up instead, and the search is asked again
-  only when that finds nothing. The pictures shown,
-  at most 12, are fetched one at a time without the pause a course's photos keep.
-- **What it sends.** The words in the field, with the archive's search operators taken out, at
-  most 120 characters, and your IP, as a browser would.
+  "Photos for topics learned by sight": the same code, through `server/netSafety.js`. For each
+  search the same address is asked up to three times: for files named after the words, then the
+  names once more, less strictly, then the full search, and no more once enough fit. When the
+  archive is too busy to answer, the start of a file's name is looked up instead, and the search is
+  asked again only when that finds nothing. The pictures shown, at most 12, are fetched one at a
+  time without the pause a course's photos keep.
+- **What it sends.** Those searches, with the archive's search operators taken out, at most 120
+  characters each, and your IP, as a browser would. The labels on each picture are counted on
+  this computer.
 - **What is kept.** The pictures found wait in memory for an hour, served to the page by the app
   itself. One you make cards of is stored in the library with its author, licence and source page,
   each checked again when the cards are saved: a picture that is not free, or names no author where
