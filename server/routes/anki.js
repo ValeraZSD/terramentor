@@ -11,6 +11,7 @@ import multer from 'multer';
 import { mediaStorage } from '../vaultStorage.js';
 import { answerRoomError, importsInTurn } from '../storageRoom.js';
 import { buildProjectApkg } from '../ankiExport.js';
+import { arrivedFinished } from '../completion.js';
 import { studyDay } from '../studyDay.js';
 import { rejectOversizedBody } from '../uploadGuard.js';
 import { wrap } from './request.js';
@@ -84,6 +85,7 @@ app.post('/api/import/anki/commit', wrap(async (req, res) => {
             color: pickedColor,
         });
         dropStaged(stagingId);
+        arrivedFinished(result.projectId);
         // Declining media leaves the extracted blobs unreferenced; reclaim now
         // rather than at the next restart, without waiting for an import under way.
         if (includeMedia === false) void sweepInTurn();
@@ -119,7 +121,7 @@ app.get('/api/export/:projectId/anki', async (req, res) => {
     const projectId = Number(req.params.projectId);
     if (!Number.isInteger(projectId)) return res.status(400).json(keyed('Invalid course id'));
     try {
-        const { zip, stats } = await buildProjectApkg({ db, mediaStorage, day: studyDay() }, projectId);
+        const { zip, stats } = await buildProjectApkg({ db, mediaStorage, day: studyDay() }, projectId, { progress: req.query.progress !== '0' });
         if (!stats.notes) {
             // An empty .apkg is a valid archive and a useless download; say why
             // rather than handing over a file that imports as nothing.

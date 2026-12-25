@@ -26,7 +26,9 @@
 // env set IN-PROCESS, with a guard that it is serving the fixture.
 
 import { mkdtempSync, rmSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -76,14 +78,14 @@ const raw = (path, init = {}) => new Promise((resolve, reject) => {
     if (init.body) req.write(init.body);
     req.end();
 });
-const upload = (buf, name = 'x.studyvault') => {
+const upload = (buf, name = 'x.studyvault', path = '/api/import/bundle', field = 'bundle') => {
     const boundary = `----gate${Date.now()}${Math.floor(Math.random() * 1e6)}`;
     const body = Buffer.concat([
-        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="bundle"; filename="${name}"\r\nContent-Type: application/zip\r\n\r\n`),
+        Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="${name}"\r\nContent-Type: application/zip\r\n\r\n`),
         buf,
         Buffer.from(`\r\n--${boundary}--\r\n`),
     ]);
-    return raw('/api/import/bundle', {
+    return raw(path, {
         method: 'POST', body,
         headers: { 'Content-Type': `multipart/form-data; boundary=${boundary}`, 'Content-Length': String(body.length) },
     });
@@ -308,6 +310,24 @@ console.log('\n--- the other doors: JSON export opt-in, and library with nothing
     check('...and includes them when asked', JSON.stringify(jsonOpt).includes(PRIVATE));
     const missing = await raw('/api/export/99999/bundle');
     check('a bundle for a project that does not exist is a 404', missing.status === 404, `${missing.status}`);
+    // The Anki door says in the file's own cards whether the learner's schedule went along.
+    const { default: Database } = await import('better-sqlite3');
+    const card = db.prepare('SELECT f.id FROM flashcards f JOIN nodes n ON n.id = f.node_id WHERE n.project_id = ? LIMIT 1').pluck().get(A);
+    db.prepare("UPDATE flashcards SET review_count = 4, last_interval = 9, last_reviewed = '2026-12-01T10:00:00.000Z', next_review = '2026-12-10T10:00:00.000Z' WHERE id = ?").run(card);
+    const studied = async (query) => {
+        const deck = await raw(`/api/export/${A}/anki${query}`);
+        const c = new Database(await (await JSZip.loadAsync(deck.buf)).file('collection.anki2').async('nodebuffer'));
+        const n = c.prepare('SELECT COUNT(*) FROM cards WHERE type = 2 AND reps = 4').pluck().get();
+        c.close();
+        return n;
+    };
+    same('an Anki deck carries the schedule, and leaves it behind when told to', [await studied(''), await studied('?progress=0')], [1, 0]);
+    // A deck studied to its last card arrives finished: nobody finished it just now, so nothing celebrates it.
+    db.prepare("UPDATE flashcards SET review_count = 4, last_interval = 9, last_reviewed = '2026-12-01T10:00:00.000Z', next_review = '2026-12-10T10:00:00.000Z'").run();
+    const seen = await upload((await raw(`/api/export/${A}/anki`)).buf, 'a.apkg', '/api/import/anki/inspect', 'deck');
+    const came = await json('/api/import/anki/commit', 'POST', { stagingId: seen.body?.stagingId, projectName: 'Studied elsewhere' });
+    const finished = (await raw(`/api/projects/${came.body?.projectId}/completion`)).body;
+    same('a deck studied to its last card opens no finished screen when it is imported', [finished?.complete, finished?.celebrated], [true, true]);
     // /api/export/library must not be read as a project id.
     const shadow = await raw('/api/export/library');
     check('"library" is never mistaken for a project id on the JSON route', shadow.status === 404, `${shadow.status}`);
@@ -348,7 +368,13 @@ console.log('\n--- no screen offers one door without the other (source scan) ---
     check('Settings no longer writes private notes without being asked', !/includeNotes:\s*true/.test(data));
     const modal = read('src/components/ExportProjectModal.tsx');
     check('the export dialog offers the format choice and writes through projectFiles', /exportProjectToFile\(/.test(modal) && /SegmentedControl/.test(modal));
+    check('...Anki is one of the formats, with its own word on the schedule', /value: 'apkg'/.test(modal) && /My review schedule/.test(modal));
+    const ankiExporters = offenders(/api\.exportAnki\(/, ['src/utils/projectFiles.ts']);
+    check('...and no screen writes that deck by itself', ankiExporters.length === 0, ankiExporters.join(', '));
     check('...with private notes off by default', /useState\(false\)/.test(modal.slice(modal.indexOf('includeNotes'), modal.indexOf('includeNotes') + 120)) || /\[includeNotes, setIncludeNotes\] = useState\(false\)/.test(modal));
+    const card = read('src/components/ProjectCard.tsx');
+    check('...and it opens fresh each time, so a tick set for one file cannot decide the next',
+        [data, card].every(src => /\{show\w+ && <ExportProjectModal\b/.test(src)));
     const zone = read('src/components/ProjectImportZone.tsx');
     check('the Projects import zone still takes .studyvault', /IMPORT_ACCEPT = '[^']*\.studyvault/.test(zone));
 
@@ -403,6 +429,30 @@ console.log('\n--- an imported document\'s kind comes from its bytes ---');
     same('a real picture is a picture whatever the label says', docs['a real picture labelled text']?.file_type, 'png');
     same('a document with no original and a label no document can have is text', docs['no original, odd label']?.file_type, 'text');
     same('...and one with a label a document can have keeps it', docs['no original, known label']?.file_type, 'docx');
+}
+
+console.log('\n--- two Anki files of one course can be told apart ---');
+{
+    // The real writer over a stand-in for the server: what the learner sees is
+    // the name of the download and the notice's title.
+    const { build } = createRequire(import.meta.url)('esbuild');
+    const stub = { api: `export const api = { exportAnki: async () => ({ blob: new Blob(['x']), filename: 'Human anatomy.apkg', stats: { cards: 14, decks: 1, mediaFiles: 1, missingMedia: [] } }) };`, i18next: 'export default { t: (k) => k };' };
+    const out = (await build({
+        entryPoints: [fileURLToPath(new URL('src/utils/projectFiles.ts', ROOT))], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
+        plugins: [{ name: 'stubs', setup(b) {
+            b.onResolve({ filter: /^i18next$|^\.\.\/api$/ }, a => ({ path: a.path.replace('../', ''), namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, a => ({ contents: stub[a.path], loader: 'js' }));
+        } }],
+    })).outputFiles[0].text;
+    const saved = [];
+    const before = globalThis.document;
+    globalThis.document = { createElement: () => ({ click() { saved.push(this.download); } }), body: { appendChild() {}, removeChild() {} } };
+    const { exportProjectToFile } = await import(`data:text/javascript;base64,${Buffer.from(out).toString('base64')}`);
+    const give = (includeProgress) => exportProjectToFile(1, { format: 'apkg', includeNotes: false, includeResources: false, includeProgress });
+    const [mine, theirs] = [await give(true), await give(false)];
+    globalThis.document = before;
+    check('the downloads have different names, and the one without the reviews says so', saved[0] === 'Human anatomy.apkg' && saved[1] === 'Human anatomy (new cards).apkg', saved.join(' | '));
+    check('...and each notice says in its title whether the reviews went along', /review schedule/.test(mine.notice?.title) && /every card new/.test(theirs.notice?.title), `${mine.notice?.title} | ${theirs.notice?.title}`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

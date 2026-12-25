@@ -1530,11 +1530,16 @@ export interface AnkiSample {
     /** The real pictures and clips, already in the blob store — a sample card
      *  renders exactly what the imported card will. */
     media: { front: CardMediaRef[]; back: CardMediaRef[] };
+    /** The card asks for a covered part of its picture (server/pictureCovers.js). */
+    covers?: import('./utils/covers').CardCovers;
 }
 
 export interface AnkiStats {
     notes: number;
     cards: number;
+    /** Cards that ask for a covered part of a picture: without the pictures they stay out. */
+    coverCards?: number;
+    coverPictures?: number;
     skipped: number;
     withImages: number;
     withSounds: number;
@@ -1562,6 +1567,8 @@ export interface AnkiStats {
      *  server with the same function that will do the cutting — the client must
      *  never carry a second copy of that rule. 0 or 1 = the deck stays whole. */
     decks: { name: string; count: number; stages?: number }[];
+    /** What comes when the pictures are left out, and with them the cards about a covered one. Absent where that changes nothing. */
+    withoutPictures?: Pick<AnkiStats, 'cards' | 'decks' | 'links' | 'skipped' | 'skipReasons'>;
     noteTypes: { name: string; count: number }[];
     /** reason -> how many notes were dropped for it. Never hidden. */
     skipReasons: Record<string, number>;

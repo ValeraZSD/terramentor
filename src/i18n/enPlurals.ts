@@ -334,6 +334,8 @@ const enPlurals: Record<string, string> = {
     "{{totalWeight}} marks_other": "{{totalWeight}} marks",
     "{{value}} / {{value2}} cards met_one": "{{value}} / {{value2}} card met",
     "{{value}} / {{value2}} cards met_other": "{{value}} / {{value2}} cards met",
+    "{{value}} cards ask about a part of a picture and stay out without it._one": "{{value}} card asks about a part of a picture and stays out without it.",
+    "{{value}} cards ask about a part of a picture and stay out without it._other": "{{value}} cards ask about a part of a picture and stay out without it.",
     "{{value}} chars_one": "{{value}} char",
     "{{value}} chars_other": "{{value}} chars",
     "{{value}} links come across — on the cards, and gathered under their topics._one": "{{value}} link came across — on the cards, and gathered under its topic.",

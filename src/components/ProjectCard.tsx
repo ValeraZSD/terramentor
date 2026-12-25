@@ -403,11 +403,12 @@ export default function ProjectCard({ project }: { project: Project }) {
                 <MaterialPassPanel projectId={project.id} />
             </Modal>
 
-            <ExportProjectModal
-                isOpen={showExport}
+            {/* Mounted per opening: a tick left on or off for one file must not decide the next. */}
+            {showExport && <ExportProjectModal
+                isOpen
                 onClose={() => setShowExport(false)}
                 initialProjectId={project.id}
-            />
+            />}
         </>
     );
 }

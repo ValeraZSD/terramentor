@@ -735,6 +735,9 @@ other limits.
   (`server/isolatedProcess.js`), so other imports and Office text extraction wait for it. A
   reader ends itself if the app stops first, which matters on Linux and macOS,
   where a child process outlives its parent (`tools/anki-gates.mjs`).
+  A picture's masks can be SVG files. They are read as data and never drawn, with limits on
+  their size, elements and outline points, for one file and for a deck
+  (`server/ankiCovers.js`, `tools/anki-covers-gates.mjs`).
   Archive entry names are never used as filesystem paths — media files and vault originals are
   stored under the SHA-256 of their own bytes.
 

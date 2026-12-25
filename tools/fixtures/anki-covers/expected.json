@@ -1,0 +1,1120 @@
+{
+ "from": "Read out of the two decks by Anki's own library, version 26.11. Shapes are in pixels of the picture.",
+ "native": [
+  {
+   "slug": "plant-hide-all",
+   "guid": "Or~J#Iq/_m",
+   "mode": "hide_all_guess_one",
+   "tags": [],
+   "picture": {
+    "file": "tm_plant_cell.png",
+    "width": 800,
+    "height": 600
+   },
+   "shapes": [
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 30,
+     "y": 50,
+     "w": 170,
+     "h": 50
+    },
+    {
+     "numbers": [
+      2
+     ],
+     "type": "rect",
+     "x": 30,
+     "y": 215,
+     "w": 170,
+     "h": 50
+    },
+    {
+     "numbers": [
+      3
+     ],
+     "type": "rect",
+     "x": 600,
+     "y": 362,
+     "w": 170,
+     "h": 50
+    },
+    {
+     "numbers": [
+      4
+     ],
+     "type": "rect",
+     "x": 600,
+     "y": 135,
+     "w": 170,
+     "h": 50
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "number": 1,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      0
+     ],
+     "type": 2,
+     "due": 98,
+     "interval": 39,
+     "factor": 2500,
+     "reps": 6,
+     "lapses": 0,
+     "dueDate": "2027-01-30",
+     "lastReview": 1797959810,
+     "reviews": 6
+    },
+    {
+     "ord": 1,
+     "number": 2,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      1
+     ],
+     "type": 2,
+     "due": 40,
+     "interval": 4,
+     "factor": 2300,
+     "reps": 6,
+     "lapses": 1,
+     "dueDate": "2026-12-03",
+     "lastReview": 1795972606,
+     "reviews": 6
+    },
+    {
+     "ord": 2,
+     "number": 3,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 47,
+     "interval": 4,
+     "factor": 2200,
+     "reps": 4,
+     "lapses": 0,
+     "dueDate": "2026-12-10",
+     "lastReview": 1796577408,
+     "reviews": 4
+    },
+    {
+     "ord": 3,
+     "number": 4,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      3
+     ],
+     "type": 0,
+     "due": 1,
+     "interval": 0,
+     "factor": 0,
+     "reps": 0,
+     "lapses": 0,
+     "dueDate": null,
+     "lastReview": null,
+     "reviews": 0
+    }
+   ]
+  },
+  {
+   "slug": "circuit-hide-one",
+   "guid": "y{y!_xp~e.",
+   "mode": "hide_one_guess_one",
+   "tags": [],
+   "picture": {
+    "file": "tm_circuit.png",
+    "width": 1000,
+    "height": 500
+   },
+   "shapes": [
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 420,
+     "y": 40,
+     "w": 160,
+     "h": 44
+    },
+    {
+     "numbers": [
+      2
+     ],
+     "type": "rect",
+     "x": 690,
+     "y": 228,
+     "w": 110,
+     "h": 44
+    },
+    {
+     "numbers": [
+      3
+     ],
+     "type": "rect",
+     "x": 200,
+     "y": 228,
+     "w": 130,
+     "h": 44
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "number": 1,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      0
+     ],
+     "type": 2,
+     "due": 47,
+     "interval": 8,
+     "factor": 2500,
+     "reps": 2,
+     "lapses": 0,
+     "dueDate": "2026-12-10",
+     "lastReview": 1796231807,
+     "reviews": 2
+    },
+    {
+     "ord": 1,
+     "number": 2,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      1
+     ],
+     "type": 1,
+     "due": 1797874133,
+     "interval": 0,
+     "factor": 0,
+     "reps": 1,
+     "lapses": 0,
+     "dueDate": "2026-12-21",
+     "lastReview": 1797873410,
+     "reviews": 1
+    },
+    {
+     "ord": 2,
+     "number": 3,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 44,
+     "interval": 9,
+     "factor": 2500,
+     "reps": 4,
+     "lapses": 0,
+     "dueDate": "2026-12-07",
+     "lastReview": 1795886206,
+     "reviews": 4
+    }
+   ]
+  },
+  {
+   "slug": "water-group-ellipse-polygon",
+   "guid": "bM#d|@SPwj",
+   "mode": "hide_all_guess_one",
+   "tags": [],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "shapes": [
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 420,
+     "y": 280,
+     "w": 120,
+     "h": 46
+    },
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 680,
+     "y": 130,
+     "w": 120,
+     "h": 46
+    },
+    {
+     "numbers": [
+      2
+     ],
+     "type": "ellipse",
+     "x": 55,
+     "y": 45,
+     "rx": 65,
+     "ry": 65
+    },
+    {
+     "numbers": [
+      3
+     ],
+     "type": "polygon",
+     "points": [
+      [
+       720,
+       222
+      ],
+      [
+       900,
+       520
+      ],
+      [
+       515,
+       520
+      ],
+      [
+       640,
+       340
+      ]
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "number": 1,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      0,
+      1
+     ],
+     "type": 3,
+     "due": 1797528493,
+     "interval": 1,
+     "factor": 2300,
+     "reps": 4,
+     "lapses": 1,
+     "dueDate": "2026-12-17",
+     "lastReview": 1797527809,
+     "reviews": 4
+    },
+    {
+     "ord": 1,
+     "number": 2,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 68,
+     "interval": 22,
+     "factor": 2500,
+     "reps": 5,
+     "lapses": 0,
+     "dueDate": "2026-12-31",
+     "lastReview": 1796836608,
+     "reviews": 5
+    },
+    {
+     "ord": 2,
+     "number": 3,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      3
+     ],
+     "type": 0,
+     "due": 3,
+     "interval": 0,
+     "factor": 0,
+     "reps": 0,
+     "lapses": 0,
+     "dueDate": null,
+     "lastReview": null,
+     "reviews": 0
+    }
+   ]
+  },
+  {
+   "slug": "flower-extras-rotated-text",
+   "guid": "qL+!_bH/+6",
+   "mode": "hide_one_guess_one",
+   "tags": [
+    "botany",
+    "exam::spring"
+   ],
+   "picture": {
+    "file": "tm_flower.png",
+    "width": 600,
+    "height": 900
+   },
+   "shapes": [
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 420,
+     "y": 110,
+     "w": 150,
+     "h": 44
+    },
+    {
+     "numbers": [
+      2
+     ],
+     "type": "rect",
+     "x": 30,
+     "y": 250,
+     "w": 150,
+     "h": 44
+    },
+    {
+     "numbers": [
+      3
+     ],
+     "type": "rect",
+     "x": 90,
+     "y": 650,
+     "w": 150,
+     "h": 44,
+     "angle_deg": 20
+    },
+    {
+     "numbers": [
+      0
+     ],
+     "type": "text",
+     "x": 40,
+     "y": 840,
+     "text": "Front view: 1:1 scale",
+     "font_px": 30
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "number": 1,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      0
+     ],
+     "type": 2,
+     "due": 54,
+     "interval": 14,
+     "factor": 2500,
+     "reps": 5,
+     "lapses": 0,
+     "dueDate": "2026-12-17",
+     "lastReview": 1796318207,
+     "reviews": 5
+    },
+    {
+     "ord": 1,
+     "number": 2,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      1
+     ],
+     "type": 2,
+     "due": 58,
+     "interval": 8,
+     "factor": 2500,
+     "reps": 4,
+     "lapses": 0,
+     "dueDate": "2026-12-21",
+     "lastReview": 1797182209,
+     "reviews": 4
+    },
+    {
+     "ord": 2,
+     "number": 3,
+     "deck": "Picture covers::Biology",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 58,
+     "interval": 3,
+     "factor": 2500,
+     "reps": 3,
+     "lapses": 0,
+     "dueDate": "2026-12-21",
+     "lastReview": 1797614209,
+     "reviews": 3
+    }
+   ]
+  },
+  {
+   "slug": "edges-gap-multi-fill-multiline",
+   "guid": "Cb-y1cCvUd",
+   "mode": "hide_all_guess_one",
+   "tags": [],
+   "picture": {
+    "file": "tm four quadrants.png",
+    "width": 640,
+    "height": 480
+   },
+   "shapes": [
+    {
+     "numbers": [
+      1
+     ],
+     "type": "rect",
+     "x": 90,
+     "y": 90,
+     "w": 140,
+     "h": 50
+    },
+    {
+     "numbers": [
+      2
+     ],
+     "type": "rect",
+     "x": 410,
+     "y": 90,
+     "w": 140,
+     "h": 50
+    },
+    {
+     "numbers": [
+      1,
+      2
+     ],
+     "type": "rect",
+     "x": 90,
+     "y": 330,
+     "w": 140,
+     "h": 50
+    },
+    {
+     "numbers": [
+      5
+     ],
+     "type": "rect",
+     "x": 410,
+     "y": 330,
+     "w": 140,
+     "h": 50
+    },
+    {
+     "numbers": [
+      0
+     ],
+     "type": "text",
+     "x": 240,
+     "y": 5,
+     "text": "Compass\nquadrants",
+     "font_px": 22
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "number": 1,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      0,
+      2
+     ],
+     "type": 2,
+     "due": 63,
+     "interval": 10,
+     "factor": 2500,
+     "reps": 4,
+     "lapses": 0,
+     "dueDate": "2026-12-26",
+     "lastReview": 1797441409,
+     "reviews": 4
+    },
+    {
+     "ord": 1,
+     "number": 2,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      1,
+      2
+     ],
+     "type": 0,
+     "due": 5,
+     "interval": 0,
+     "factor": 0,
+     "reps": 0,
+     "lapses": 0,
+     "dueDate": null,
+     "lastReview": null,
+     "reviews": 0
+    },
+    {
+     "ord": 4,
+     "number": 5,
+     "deck": "Picture covers::Physics",
+     "asked": [
+      3
+     ],
+     "type": 0,
+     "due": 5,
+     "interval": 0,
+     "factor": 0,
+     "reps": 0,
+     "lapses": 0,
+     "dueDate": null,
+     "lastReview": null,
+     "reviews": 0
+    }
+   ]
+  }
+ ],
+ "enhanced": [
+  {
+   "id": "a4262121d928458c8d4042dce7a5bfef-ao-1",
+   "mode": "hide_all_guess_one",
+   "tags": [
+    "geography",
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "120",
+     "y": "280",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "200",
+     "y": "400",
+     "x": "130"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "65",
+     "rx": "65",
+     "cy": "110",
+     "cx": "120"
+    },
+    {
+     "tag": "path",
+     "d": "m720,222l180,298l-385,0l125,-180z"
+    },
+    {
+     "tag": "g",
+     "children": [
+      {
+       "tag": "rect",
+       "height": "46",
+       "width": "120",
+       "y": "130",
+       "x": "680"
+      },
+      {
+       "tag": "rect",
+       "height": "110",
+       "width": "250",
+       "y": "80",
+       "x": "380"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      0
+     ],
+     "type": 2,
+     "due": 88,
+     "interval": 35,
+     "factor": 2500,
+     "reps": 6,
+     "lapses": 0,
+     "dueDate": "2027-01-20",
+     "lastReview": 1797441419,
+     "reviews": 6
+    }
+   ]
+  },
+  {
+   "id": "a4262121d928458c8d4042dce7a5bfef-ao-2",
+   "mode": "hide_all_guess_one",
+   "tags": [
+    "geography",
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "120",
+     "y": "280",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "200",
+     "y": "400",
+     "x": "130"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "65",
+     "rx": "65",
+     "cy": "110",
+     "cx": "120"
+    },
+    {
+     "tag": "path",
+     "d": "m720,222l180,298l-385,0l125,-180z"
+    },
+    {
+     "tag": "g",
+     "children": [
+      {
+       "tag": "rect",
+       "height": "46",
+       "width": "120",
+       "y": "130",
+       "x": "680"
+      },
+      {
+       "tag": "rect",
+       "height": "110",
+       "width": "250",
+       "y": "80",
+       "x": "380"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      1
+     ],
+     "type": 2,
+     "due": 45,
+     "interval": 1,
+     "factor": 2300,
+     "reps": 5,
+     "lapses": 1,
+     "dueDate": "2026-12-08",
+     "lastReview": 1796663817,
+     "reviews": 5
+    }
+   ]
+  },
+  {
+   "id": "a4262121d928458c8d4042dce7a5bfef-ao-3",
+   "mode": "hide_all_guess_one",
+   "tags": [
+    "geography",
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "120",
+     "y": "280",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "200",
+     "y": "400",
+     "x": "130"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "65",
+     "rx": "65",
+     "cy": "110",
+     "cx": "120"
+    },
+    {
+     "tag": "path",
+     "d": "m720,222l180,298l-385,0l125,-180z"
+    },
+    {
+     "tag": "g",
+     "children": [
+      {
+       "tag": "rect",
+       "height": "46",
+       "width": "120",
+       "y": "130",
+       "x": "680"
+      },
+      {
+       "tag": "rect",
+       "height": "110",
+       "width": "250",
+       "y": "80",
+       "x": "380"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 56,
+     "interval": 4,
+     "factor": 2500,
+     "reps": 3,
+     "lapses": 0,
+     "dueDate": "2026-12-19",
+     "lastReview": 1797355019,
+     "reviews": 3
+    }
+   ]
+  },
+  {
+   "id": "a4262121d928458c8d4042dce7a5bfef-ao-4",
+   "mode": "hide_all_guess_one",
+   "tags": [
+    "geography",
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "120",
+     "y": "280",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "200",
+     "y": "400",
+     "x": "130"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "65",
+     "rx": "65",
+     "cy": "110",
+     "cx": "120"
+    },
+    {
+     "tag": "path",
+     "d": "m720,222l180,298l-385,0l125,-180z"
+    },
+    {
+     "tag": "g",
+     "children": [
+      {
+       "tag": "rect",
+       "height": "46",
+       "width": "120",
+       "y": "130",
+       "x": "680"
+      },
+      {
+       "tag": "rect",
+       "height": "110",
+       "width": "250",
+       "y": "80",
+       "x": "380"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      3
+     ],
+     "type": 0,
+     "due": 4,
+     "interval": 0,
+     "factor": 0,
+     "reps": 0,
+     "lapses": 0,
+     "dueDate": null,
+     "lastReview": null,
+     "reviews": 0
+    }
+   ]
+  },
+  {
+   "id": "a4262121d928458c8d4042dce7a5bfef-ao-5",
+   "mode": "hide_all_guess_one",
+   "tags": [
+    "geography",
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_water_cycle.png",
+    "width": 900,
+    "height": 700
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "120",
+     "y": "280",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "46",
+     "width": "200",
+     "y": "400",
+     "x": "130"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "65",
+     "rx": "65",
+     "cy": "110",
+     "cx": "120"
+    },
+    {
+     "tag": "path",
+     "d": "m720,222l180,298l-385,0l125,-180z"
+    },
+    {
+     "tag": "g",
+     "children": [
+      {
+       "tag": "rect",
+       "height": "46",
+       "width": "120",
+       "y": "130",
+       "x": "680"
+      },
+      {
+       "tag": "rect",
+       "height": "110",
+       "width": "250",
+       "y": "80",
+       "x": "380"
+      }
+     ]
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      4
+     ],
+     "type": 1,
+     "due": 1797787762,
+     "interval": 0,
+     "factor": 0,
+     "reps": 1,
+     "lapses": 0,
+     "dueDate": "2026-12-20",
+     "lastReview": 1797787020,
+     "reviews": 1
+    }
+   ]
+  },
+  {
+   "id": "b6662a18f424423c8fc33e588918a60a-oa-1",
+   "mode": "hide_one_guess_one",
+   "tags": [
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_circuit.png",
+    "width": 1000,
+    "height": 500
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "160",
+     "y": "40",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "110",
+     "y": "228",
+     "x": "690"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "30",
+     "rx": "70",
+     "cy": "250",
+     "cx": "265"
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      0
+     ],
+     "type": 2,
+     "due": 55,
+     "interval": 14,
+     "factor": 2350,
+     "reps": 5,
+     "lapses": 0,
+     "dueDate": "2026-12-18",
+     "lastReview": 1796404616,
+     "reviews": 5
+    }
+   ]
+  },
+  {
+   "id": "b6662a18f424423c8fc33e588918a60a-oa-2",
+   "mode": "hide_one_guess_one",
+   "tags": [
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_circuit.png",
+    "width": 1000,
+    "height": 500
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "160",
+     "y": "40",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "110",
+     "y": "228",
+     "x": "690"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "30",
+     "rx": "70",
+     "cy": "250",
+     "cx": "265"
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      1
+     ],
+     "type": 2,
+     "due": 59,
+     "interval": 4,
+     "factor": 2500,
+     "reps": 1,
+     "lapses": 0,
+     "dueDate": "2026-12-22",
+     "lastReview": 1797614219,
+     "reviews": 1
+    }
+   ]
+  },
+  {
+   "id": "b6662a18f424423c8fc33e588918a60a-oa-3",
+   "mode": "hide_one_guess_one",
+   "tags": [
+    "ioe"
+   ],
+   "picture": {
+    "file": "tm_circuit.png",
+    "width": 1000,
+    "height": 500
+   },
+   "original": [
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "160",
+     "y": "40",
+     "x": "420"
+    },
+    {
+     "tag": "rect",
+     "height": "44",
+     "width": "110",
+     "y": "228",
+     "x": "690"
+    },
+    {
+     "tag": "ellipse",
+     "ry": "30",
+     "rx": "70",
+     "cy": "250",
+     "cx": "265"
+    }
+   ],
+   "cards": [
+    {
+     "ord": 0,
+     "deck": "Picture covers IOE",
+     "asked": [
+      2
+     ],
+     "type": 2,
+     "due": 47,
+     "interval": 4,
+     "factor": 2500,
+     "reps": 3,
+     "lapses": 0,
+     "dueDate": "2026-12-10",
+     "lastReview": 1796577417,
+     "reviews": 3
+    }
+   ]
+  }
+ ]
+}

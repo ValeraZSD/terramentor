@@ -13,6 +13,7 @@ import { mapNoteFields } from './ankiFields.js';
 import { templateSides } from './ankiTemplates.js';
 import { sanitizeUrl } from './urlSafety.js';
 import { splitAiWrittenTag } from './ankiAiTag.js';
+import { readCoverNote } from './ankiCoverNotes.js';
 
 /** Anki's field separator; schema 18 also joins deck levels with it. */
 export const FIELD_SEP = '\x1f';
@@ -23,6 +24,14 @@ export const SKIP_REASONS = {
     MEDIA_ONLY: 'only an image or audio clip, no text',
     NO_BACK: 'no answer side',
     UNSUPPORTED: 'unsupported note type',
+    // Cards that ask for a covered part of a picture (ankiCoverImport.js).
+    COVER_NONE: 'no cover left on the picture for this card to ask about',
+    COVER_PICTURE: 'picture under the covers missing, or of a kind the app cannot show',
+    COVER_FILE: 'covers file missing or unreadable',
+    COVER_TWICE: 'a second card for the same cover',
+    COVER_MANY: 'more covers on one picture than the app can hold',
+    COVER_DECK: 'more covers in one deck than the app can hold',
+    COVER_UNSEEN: 'picture left out, and the card asks about it',
 };
 
 const ENTITIES = {
@@ -281,6 +290,10 @@ export const isStepEnd = (due) => Number(due) > 1_000_000_000;
 /**
  * Every note of a collection (`readCollection`) as flashcards, with each
  * refusal counted under its reason and the media filenames the cards reference.
+ *
+ * A note that covers parts of a picture adds a row to `pictures` and one card
+ * per cover, each naming its row; the drawing itself waits for the picture's
+ * size (`finishCovers`, ankiCoverImport.js).
  */
 export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRows, lastReviews }) {
     const cardsByNote = new Map();
@@ -304,6 +317,8 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
     // Only referenced files are extracted: decks carry orphans (Anki prunes
     // only on "Check Media").
     const wantedMedia = new Set();
+    const pictures = [];
+    const batches = new Map();   // the add-on's batch and picture -> its row in `pictures`
 
     for (const note of noteRows) {
         const model = noteTypes.get(Number(note.mid));
@@ -316,6 +331,68 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
         // Our own export's `ai-written::<model>` is the card's claim, not a tag
         // to file the deck by (ankiAiTag.js).
         const { model: generatedBy, tags } = splitAiWrittenTag(String(note.tags ?? '').trim().split(/\s+/).filter(Boolean));
+
+        // A card row as this app's schedule, or null for a card Anki has no row for.
+        const schedOfRow = (c) => (c ? {
+            // Anki's card id, to attach the deck's revlog later.
+            ankiCardId: Number(c.id),
+            interval: Math.max(0, Number(c.ivl) || 0),
+            // Anki stores ease x1000; 0 means "never reviewed".
+            ease: c.factor ? Number(c.factor) / 1000 : null,
+            reps: Math.max(0, Number(c.reps) || 0),
+            lapses: Math.max(0, Number(c.lapses) || 0),
+            // Read as days of the learner's at commit (ankiDates.js).
+            type: Number(c.type) || 0,
+            due: Number(c.due),
+            lastReview: lastReviews?.get(Number(c.id)) ?? null,
+        } : null);
+
+        const covered = readCoverNote({ raw: rawValues, values, model, templates: cardTemplates.get(Number(note.mid)) ?? [], clean: stripAnkiHtml });
+        if (covered) {
+            const skip = (reason) => skipped.push({ note: note.id, reason });
+            const rows = notecards.map(c => Number(c.ord));
+            const numbers = covered.number ? [covered.number]
+                : [...new Set((covered.entries?.shapes ?? []).flatMap(s => s.numbers))].sort((a, b) => a - b);
+            // A card whose cover was deleted stays in Anki, blank, until its "Empty Cards".
+            // (The add-on makes one note, with one card, per cover.)
+            const bare = covered.number ? [] : rows.filter(ord => !numbers.includes(ord + 1));
+            for (const _ of bare) skip(SKIP_REASONS.COVER_NONE);
+            if (!numbers.length) {
+                if (!bare.length) skip(SKIP_REASONS.COVER_NONE);
+                continue;
+            }
+            withImages++;
+            if (covered.image) wantedMedia.add(covered.image.file);
+            const key = covered.batch ? `${covered.batch} ${covered.image?.file}` : null;
+            let picture = key ? batches.get(key) : undefined;
+            if (picture === undefined) {
+                picture = pictures.length;
+                pictures.push({
+                    form: covered.form, image: covered.image, guid: note.guid ?? null, noteId: Number(note.id), batch: covered.batch ?? null,
+                    entries: covered.entries ?? null, hide: covered.hide ?? covered.entries.hide, masks: [], comments: 0, otherMedia: 0, credit: covered.credit ?? null,
+                });
+                if (key) batches.set(key, picture);
+            }
+            const row = pictures[picture];
+            if (covered.batch) row.masks.push({ number: covered.number, noteId: Number(note.id), question: covered.question, original: covered.original });
+            if (covered.comments) row.comments++;
+            row.otherMedia += covered.otherMedia;
+            for (const n of numbers) {
+                // Only the card's own row is its schedule: a cover without one was never studied.
+                const c = notecards.find(x => Number(x.ord) === (covered.number ? 0 : n - 1));
+                const deck = decks.get(Number((c ?? notecards[0])?.did)) ?? 'Imported';
+                deckCounts.set(deck, (deckCounts.get(deck) ?? 0) + 1);
+                const words = covered.words?.get(n);
+                out.push({
+                    front: covered.heading, back: words?.name ?? '', extra: [words?.note, covered.note].filter(Boolean).join('\n'), deck, tags, generated_by: generatedBy, cloze: false,
+                    noteType: typeName, images: 1, sched: schedOfRow(c),
+                    order: c && Number(c.type) === 0 && Number.isFinite(Number(c.due)) ? Number(c.due) : null, noteId: Number(note.id),
+                    media: { front: covered.image ? [covered.image] : [], back: [] },
+                    picture, ask: n,
+                });
+            }
+            continue;
+        }
 
         const media = {
             i: values.reduce((n, v) => n + v.images.length, 0),
@@ -340,20 +417,7 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
         const schedOf = (ord) => {
             const c = notecards.find(x => x.ord === ord)
                 ?? [...notecards].sort((a, b) => (b.reps ?? 0) - (a.reps ?? 0))[0];
-            if (!c) return null;
-            return {
-                // Anki's card id, to attach the deck's revlog later.
-                ankiCardId: Number(c.id),
-                interval: Math.max(0, Number(c.ivl) || 0),
-                // Anki stores ease x1000; 0 means "never reviewed".
-                ease: c.factor ? Number(c.factor) / 1000 : null,
-                reps: Math.max(0, Number(c.reps) || 0),
-                lapses: Math.max(0, Number(c.lapses) || 0),
-                // Read as days of the learner's at commit (ankiDates.js).
-                type: Number(c.type) || 0,
-                due: Number(c.due),
-                lastReview: lastReviews?.get(Number(c.id)) ?? null,
-            };
+            return schedOfRow(c);
         };
 
         const joined = rawValues.join(' ');
@@ -379,10 +443,9 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
                 (i) => hasContent(values[i]),
                 (i) => values[i]?.text ?? '',
             );
-            // Image occlusion stores rectangles as cloze deletions
-            // (`{{c1::image-occlusion:rect:left=...}}`); expanded, the answer is
-            // a coordinate list. The template is the signal, the text marker
-            // the fallback.
+            // Covers on a picture were read above (`readCoverNote`). What draws
+            // on a canvas in another way has no text: expanded, its answer
+            // would be a coordinate list.
             if (clozeSides?.unsupported || /image-occlusion:/i.test(source)) {
                 skipped.push({ note: note.id, reason: SKIP_REASONS.UNSUPPORTED });
                 continue;
@@ -435,7 +498,7 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
                 (i) => values[i]?.text ?? '',
             );
 
-            // A scripted template (Image Occlusion's canvas) has no text to extract.
+            // A template that draws covers its own way has no text to extract.
             if (sides?.unsupported) {
                 skipped.push({ note: note.id, reason: SKIP_REASONS.UNSUPPORTED });
                 continue;
@@ -499,5 +562,5 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
     // The links each card carries, found here so the commit never runs these
     // patterns over the deck's text on the server's thread.
     for (const card of out) card.links = linksOfCard(card);
-    return { cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia: [...wantedMedia] };
+    return { cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia: [...wantedMedia], pictures };
 }
