@@ -211,14 +211,30 @@ export async function fetchNewVersion(): Promise<void> {
     })());
 }
 
-/** Load the page on the new version, once. Never resolves: the page ends. */
+/** After a worker has taken over, how soon a page whose load went through would have gone. */
+const LOST_MS = 300;
+
+/**
+ * Load this page again, and once more if that load is lost. The new version's
+ * worker can take its time to take over, and then does so the moment the page
+ * is being left: the old worker goes, and with it the load it was carrying, and
+ * nothing would ever come. `signal`: nobody waits for the page any longer.
+ */
+export function loadPage(signal?: AbortSignal): void {
+    navigator.serviceWorker?.addEventListener('controllerchange', () => {
+        void pause(LOST_MS).then(() => { if (!signal?.aborted) window.location.reload(); });
+    }, { once: true, signal });
+    window.location.reload();
+}
+
+/** Load the page on the new version. Never resolves: the page ends. */
 async function goToNewVersion(): Promise<never> {
     pingNow();
     const film = window.terramentorMoment;
     if (film?.active) film.say(i18n.t("Almost there."));
     await fetchNewVersion();
     if (film?.active) film.carry();
-    window.location.reload();
+    loadPage();
     return new Promise<never>(() => { });
 }
 

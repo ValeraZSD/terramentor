@@ -20,7 +20,7 @@ import i18n from '../i18n';
 import type { ReloadFilm } from '../reloadWater/film';
 import { motionReduced } from './accessibility';
 import { installNewBuild } from './installUpdate';
-import { ask, dropWaiting, fetchNewVersion, pause, runWaiting } from './updateMoment';
+import { ask, dropWaiting, fetchNewVersion, loadPage, pause, runWaiting } from './updateMoment';
 
 const SCRIPT = '/reload-water.js';
 /** Between two questions to a server that is away. */
@@ -29,8 +29,6 @@ const ASK_MS = 700;
 export const GIVE_UP_MS = 30_000;
 /** What a page that was asked for gets at least, however late it was asked for. */
 const LOAD_MS = 10_000;
-/** After a worker has taken over, how soon a page whose load went through would have gone. */
-const LOST_MS = 300;
 
 let loading: Promise<ReloadFilm | null> | null = null;
 /** What the water is to be made with; null once the card has gone. */
@@ -98,15 +96,8 @@ async function behindWater(film: ReloadFilm, button: HTMLElement): Promise<void>
         if (go) {
             await film.carry();
             if (stopped) break;
-            // The new version's worker can take its time to take over, and then
-            // does so the moment this page is being left. The old worker goes,
-            // and with it the load it was carrying: nothing would ever come. A
-            // page that is still here after that asks once more.
             const waiting = new AbortController();
-            navigator.serviceWorker?.addEventListener('controllerchange', () => {
-                void pause(LOST_MS).then(() => { if (!waiting.signal.aborted) window.location.reload(); });
-            }, { once: true, signal: waiting.signal });
-            window.location.reload();
+            loadPage(waiting.signal);
             // The page ends here. A server that takes the request and never
             // answers it leaves this one up: the next press is heard, and the
             // wait has the same end as any other.
