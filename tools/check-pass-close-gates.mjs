@@ -605,6 +605,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
 console.log('--- the ring ---');
 {
     // A length that is not a number draws nothing, and the canvas says nothing about it.
+    // A missing value is the same fault, passed to a call or set on the canvas (a width, an opacity).
     // Points and paint are counted apart from the rest: clearing the canvas passes numbers too.
     const seen = [];
     let points = 0, painted = 0, ctxArc = () => { };
@@ -613,15 +614,15 @@ console.log('--- the ring ---');
         if (k === 'lineTo' || k === 'arc') points++;
         if (k === 'arc') ctxArc(a[3], a[4], a[5]);
         if ((k === 'fill' || k === 'stroke') && points) painted++;
-        return k === 'createLinearGradient' ? { addColorStop() { } } : undefined;
-    }, set: () => true });
+        return k === 'createLinearGradient' ? { addColorStop: (...stop) => { seen.push(...stop); } } : undefined;
+    }, set: (_, k, v) => { seen.push(v); return true; } });
     const bad = [], wrapped = [];
     ctxArc = (from, to, back) => { if (back && to > from + 1e-9) wrapped.push(`${from.toFixed(3)} to ${to.toFixed(3)}`); };
     for (let n = 1; n <= 30; n++) for (const phone of [true, false]) for (const passed of [true, false]) for (const wrong of new Set([0, Math.min(1, n - 1), n])) {
         const scene = ring.createRing(ctx, { width: 366, centre: 183, phone, dark: true, scale: 2, bar: { x: 24, y: 41, w: 318, h: 8 }, fill: [167, 139, 250], accent: [124, 58, 237], card: [41, 41, 41], results: Array.from({ length: n }, (_, i) => i >= wrong), passed });
         for (let t = 0; t <= ring.RING_END; t += 1 / 30) {
             seen.length = points = painted = 0; scene.draw(t);
-            if (!painted || seen.some(v => typeof v === 'number' && !Number.isFinite(v))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
+            if (!painted || seen.some(v => v === undefined || (typeof v === 'number' && !Number.isFinite(v)))) { bad.push(`${n}/${wrong}@${t.toFixed(2)}`); break; }
         }
     }
     check('every size of check from 1 to 30 draws real numbers at every moment', !bad.length, bad.join(' '));
