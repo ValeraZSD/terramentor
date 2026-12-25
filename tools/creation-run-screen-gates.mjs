@@ -378,6 +378,11 @@ section('the islands show the run the page counts: one tree, one moment');
     check('a short course says so, and a size once known is not lost again',
         fold(wait, run({ shape: 'short' }), 2).short === true && fold(sized, run({ shape: null }), 5).short === false && fold(sized, run({ shape: null }), 5).sizedAt === 3);
 
+    const small = fold(wait, run({ shape: 'short' }), 2), grown = fold(small, run({}), 7), on9 = fold(grown, run({ tree: course(1) }), 9);
+    check('one that began short and goes on with phases keeps when it was short',
+        small.wasShort === null && [grown, on9].every(s => s.short === false && s.sizedAt === 7 && s.wasShort?.from === 2 && s.wasShort.to === 7),
+        JSON.stringify([small.wasShort, grown.wasShort, on9.wasShort]));
+
     // The reported number and the drawn tree come at different moments after a
     // reload: the count has to be the tree's own.
     const early = fold(null, run({ status: 'reattached', tree: course(1), track: about(18, false, 3) }), 0, 'return');

@@ -1446,14 +1446,17 @@ export function createIslands(canvas, env) {
             one = st.tree.length ? ph.length === 1 : st.short === true,
             sized = Math.max(0, Math.min(st.short == null ? 1e9 : st.sizedAt, planAt ?? 1e9)),
             single = st.short ? sized : planAt, // from when it is known that there is only one island
-            waited = planAt == null || planAt > -900;
+            waited = planAt == null || planAt > -900,
+            swap = still ? 0.4 : 1.2,
+            back = one ? null : st.wasShort, // begun as a short course: the island in the middle goes under again and the first place comes up
+            gone = one ? (single < 0.2 ? 0 : 1 - ss(0, swap, t - single)) : back ? ss(0, swap, t - back.to) : 1;
         // how far bank j of the first island has come in the wait: nearly to the surface before anybody knows whether there will be phases, and out of the water after that
         const early = (j) => {
             if (!waited) return 0;
             const v = still
                 ? (j < 3 ? 1 : 0) * (0.3 * ss(0, 0.4, t) + 0.7 * ss(0, 0.4, t - sized))
                 : 0.3 * (1 - Math.exp(-Math.max(0, t - 0.5 - 0.5 * j) / 1.6)) + 0.7 * (1 - Math.exp(-Math.max(0, t - sized - 0.2 - 1.9 * j) / (j ? 3.4 : 2.2)));
-            return v * (one ? 1 - ss(0, still ? 0.4 : 1.2, t - single) : 1);
+            return v * gone;
         };
         // the four banks an island begins with, where its parts will be
         const banks = (f, id, up, w) => {
@@ -1467,7 +1470,7 @@ export function createIslands(canvas, env) {
                     X = f.x + (ux * cx - uz * sn) * f.rx,
                     Z = f.z + (ux * sn + uz * cx) * f.rz;
                 if (v > 0)
-                    put('n' + id + j, f.x.toFixed(3) + f.z.toFixed(3) + f.rx.toFixed(3), [v, 1], () => {
+                    put('n' + id + j, [X, Z, r].map((q) => q.toFixed(3)).join(), [v, 1], () => {
                         const q = hill(X, Z, r * 0.96, r * 0.76, 1, 0, 1, 1.0);
                         return [
                             [q, aL, 0, 1.15],
@@ -1490,16 +1493,17 @@ export function createIslands(canvas, env) {
                             [glow(o.x, o.z, o.r * 2.4, o.r * 2.0, o.r * 2.4), lB, 1, 2.4],
                         ]);
                 };
-            const gone = one ? 1 - ss(0, still ? 0.4 : 1.2, t - single) : 1;
             shallow('bank', { x: first.x, z: first.z, r: first.rx * 0.6 }, q9(come(0) * off * gone));
-            if (planAt == null) banks(first, 'p0', (j) => [early(j), ss(0.5, 0.66, early(0)) * gone * (1 - sk)], true);
-            if (one) {
-                const since = single < 0.6 ? 0 : single,
+            if (planAt == null || (one && gone > 0)) banks(first, one ? 'f' : 'p0', (j) => [early(j), ss(0.5, 0.66, early(0)) * gone * (1 - sk)], true);
+            const mid = one ? 1 : back ? 1 - ss(0, swap, t - back.to) : 0;
+            if (mid > 0) {
+                const from = one ? single : back.from,
+                    since = from < 0.6 ? 0 : from,
                     tw = (planAt == null ? t : Math.min(t, planAt + 1)) - since;
-                shallow('bank1', bank, q9(come(since)));
+                shallow('bank1', bank, q9(come(since) * mid));
                 let g0 = 0;
                 shoals.forEach((o, j) => {
-                    const g = q9(still ? (j < 3 ? ss(0, 0.4, t - since) : 0) : 1 - Math.exp(-Math.max(0, tw - o.t) / o.d));
+                    const g = q9(mid * (still ? (j < 3 ? ss(0, 0.4, t - since) : 0) : 1 - Math.exp(-Math.max(0, tw - o.t) / o.d)));
                     if (!j) g0 = g;
                     if (g > 0)
                         put('bank' + (j + 2), '', [g], () => [[hill(o.x, o.z, o.r * 0.86, o.r * 0.66, o.c, o.s, 1, 0.8), aL, 0, j ? 1.25 : 1.05]]);
@@ -1741,7 +1745,8 @@ export function createIslands(canvas, env) {
                 const first1 = every.length ? Math.min(...every.map((x) => x.at)) : null,
                     away = first1 == null ? 0 : ss(0, still ? 0.4 : go.d < 1 ? 0.15 : 1.4, t - first1),
                     tau = go.d < 1 ? 0.12 : 5,
-                    k = mine ? Math.round(ss(0, still ? 0.01 : clamp(1.7 * p.atDur, 0.6, 2.6), t - p.at) * 90) / 90 : 1,
+                    steps = clamp(Math.ceil(Math.hypot(f.x - first.x, f.z - first.z) / (0.5 * texel)), 1, 90), // no finer than the ground is drawn: every step makes it anew
+                    k = mine ? Math.round(ss(0, still ? 0.01 : clamp(1.7 * p.atDur, 0.6, 2.6), t - p.at) * steps) / steps : 1,
                     at = k < 1 ? { ...f, x: mix(first.x, f.x, k), z: mix(first.z, f.z, k), rx: mix(first.rx, f.rx, k), rz: mix(first.rz, f.rz, k) } : f,
                     g = (j) =>
                         Math.max(
