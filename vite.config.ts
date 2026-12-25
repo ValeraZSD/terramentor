@@ -83,6 +83,12 @@ export default defineConfig({
                             if (/[\/]node_modules[\/]@dnd-kit[\/]/.test(id)) return 'vendor-dnd';
                             return null;
                         },
+                    }, {
+                        // The store and all it imports are in every first load.
+                        // Whole, whatever a later file shares with it: cut in
+                        // pieces it packs worse than that file saves.
+                        name: 'store',
+                        test: /[\\/]src[\\/]store\.ts$/,
                     }],
                 },
             },
