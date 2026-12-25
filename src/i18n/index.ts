@@ -31,6 +31,7 @@ import i18next from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import enPlurals from './enPlurals';
 import { intlTag } from './intlTag';
+import { signsStay } from './signs';
 
 /** Locales the app can be read in. Native names, because a person looking for
  *  their language in a list is looking for it in their language. Order is by
@@ -156,10 +157,14 @@ function discoverExtensionTexts(): Record<string, Record<string, string>> {
 }
 const extensionTexts = discoverExtensionTexts();
 
+function addTexts(code: string, texts: Record<string, string>) {
+    const read = Object.fromEntries(Object.entries(texts).map(([key, text]) => [key, signsStay(text, code)]));
+    i18next.addResourceBundle(code, 'translation', read, true, true);
+}
+
 /** Laid over a language's own file, so an extension's text wins over the app's. */
 function addExtensionTexts(code: string) {
-    const texts = extensionTexts[code];
-    if (texts) i18next.addResourceBundle(code, 'translation', texts, true, true);
+    if (extensionTexts[code]) addTexts(code, extensionTexts[code]);
 }
 
 const loaded = new Set<string>([DEFAULT_LANGUAGE]);
@@ -174,7 +179,7 @@ async function ensureLoaded(code: string): Promise<void> {
     if (!load) return;
     try {
         const mod = await load();
-        i18next.addResourceBundle(code, 'translation', mod.default, true, true);
+        addTexts(code, mod.default);
         addExtensionTexts(code);
         loaded.add(code);
     } catch {
