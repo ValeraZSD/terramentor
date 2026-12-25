@@ -19,7 +19,7 @@ export function NoRoomLine({ courses, className }: { courses: Project[]; classNa
     const held = useHeld();
     const short = full && courses.some(c => isStudied(c) && !held.some(h => h.id === c.id));
     return (
-        // The live region stays mounted, so the sentence is read out when it appears.
+        // The live region is there first, so a sentence that comes while the page is open is read out.
         <div data-no-room={short} className={short ? cx('flex flex-wrap items-center gap-x-4 gap-y-2', className) : undefined}>
             <p role="status" className="flex items-start gap-1.5 min-w-0 text-sm text-strong">
                 {short && (

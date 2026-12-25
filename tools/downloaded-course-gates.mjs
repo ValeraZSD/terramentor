@@ -3353,7 +3353,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
     await sleep(IN_VAIN_MS);
     c.check('no room: tried once, and that is said once, over the cards, and on none of them', p.asked() === 1 && await line() === NOT_ALL && await wordless(), [p.asked(), await line(), await p.card(one), await p.card(two)]);
     const region = await p.tab.run(() => [globalThis.region?.isConnected, globalThis.region?.innerText.trim()]);
-    c.check('…in a place that was there before, empty and without height: a screen reader reads out what comes into one', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
+    c.check('…in a place that was there before, empty and without height, as a live region has to be', same(before, ['', 0]) && same(region, [true, 'Not enough space on this device to download every course.']), [before, region]);
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
