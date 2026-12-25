@@ -195,7 +195,7 @@ export async function poster({ tale, globe, project, themeKey, host }: {
     const director = direct(globe.plan, stage, home, home);
     painter.render({
         ...director.frame(director.end),
-        all: 1, cover: 1, rest: 1, now: 99, done: 1, head: 1e3, headAt: [0, 0, 1], glow: 0, lamp: 0, lampSize: 1,
+        all: 1, cover: 1, rest: 1, now: 99, done: 1, head: 1e3, headAt: [0, 0, 1], fill: 1e3, glow: 0, lamp: 0, lampSize: 1,
         least: 2, wave: 3, waveOn: 0, stops: 1.5,
     }, w, h, 2);
     x.imageSmoothingQuality = 'high';

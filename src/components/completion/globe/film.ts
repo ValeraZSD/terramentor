@@ -5,7 +5,7 @@
  */
 import { globeRadius, project, TICK_RADIUS, type Director, type Home, type Stage } from './camera';
 import type { Look } from './paint';
-import { travelled, type Plan } from './plan';
+import { filling, travelled, type Plan } from './plan';
 import { badgeAt } from './ring';
 import { pointAt } from './route';
 import { clamp, ease, mix, settle, turn } from './sphere';
@@ -98,6 +98,8 @@ export function filmOf(plan: Plan, director: Director, stage: Stage, home: Home,
                 cover: mix(ease(0.06, 0.42, t), 1, e),
                 rest: home2, now: t, done: e,
                 head: mix(s, total, e) + (s >= total - 1e-5 ? 0.01 + Math.max(0, t - end) : e * 0.02),
+                // Once the line is home the light it left goes on fading.
+                fill: filling(plan, t) + Math.max(0, t - end),
                 headAt: pointAt(route, s),
                 glow: live,
                 lamp: live * (1 - ease(end, end + 0.14, t)),

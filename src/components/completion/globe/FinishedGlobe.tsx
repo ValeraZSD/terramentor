@@ -300,6 +300,7 @@ export default function FinishedGlobe({
 
         let frame = 0;
         let before = 0;
+        let usual = 1 / 60;
         let seen = 0;
         let spent = 0;
         const step = (now: number) => {
@@ -307,7 +308,9 @@ export default function FinishedGlobe({
             const ms = before ? now - before : 0;
             before = now;
             const c = clock.current;
-            const dt = Math.min(0.1, ms / 1000);
+            // After a dropped frame the film goes on where it was: it slows down, the line does not leap.
+            const dt = Math.min(0.1, ms / 1000, usual * 1.6);
+            if (ms) usual += (Math.min(0.1, ms / 1000) - usual) * 0.12;
             c.t += dt;
             if (c.skip >= 0) c.skip += dt;
             if (!straightToEnd && seen < FRAMES_JUDGED && ms) {

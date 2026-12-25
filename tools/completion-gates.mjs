@@ -710,7 +710,7 @@ section('the film of any course');
     const from = (name) => `export * from './src/components/completion/globe/${name}';`;
     const outfile = join(scratch, 'globe.mjs');
     await esbuild.build({
-        stdin: { contents: ['build', 'data', 'camera', 'film', 'words', 'tale', 'poster', 'ring'].map(from).join('\n'), resolveDir: repoRoot, loader: 'ts' },
+        stdin: { contents: ['build', 'data', 'plan', 'route', 'fill', 'camera', 'film', 'words', 'tale', 'poster', 'ring'].map(from).join('\n'), resolveDir: repoRoot, loader: 'ts' },
         bundle: true, format: 'esm', platform: 'node', outfile, logLevel: 'silent', packages: 'external',
         plugins: [{ name: 'stub-runtime', setup(b) { b.onResolve({ filter: /(^|\/)(api|i18n)$/ }, () => ({ path: stub })); } }],
     });
@@ -757,18 +757,91 @@ section('the film of any course');
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
     const near = (a, b, by) => Math.abs(a - b) <= by;
+
+    /** The line and the filling, frame by frame, measured on the land itself. */
+    const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const dotOf = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    /** Land as the eye finds it: the outlines laid flat round the field's middle, crossed an odd number of times. */
+    const landOf = (loops, at) => {
+        const size = (v) => Math.hypot(...v);
+        const flat = (q) => { const e = Math.abs(at[2]) < 0.9 ? [at[1], -at[0], 0] : [0, at[2], -at[1]]; const f = [at[1] * e[2] - at[2] * e[1], at[2] * e[0] - at[0] * e[2], at[0] * e[1] - at[1] * e[0]]; const d = 1 + dotOf(q, at); return [2 * dotOf(q, e) / size(e) / d, 2 * dotOf(q, f) / size(f) / d]; };
+        const rings = loops.map(l => Array.from({ length: l.length / 3 }, (_, i) => flat([l[3 * i], l[3 * i + 1], l[3 * i + 2]])));
+        const has = (q) => {
+            const [x, y] = flat(q);
+            let odd = false;
+            for (const ring of rings) for (let i = 0; i < ring.length; i++) {
+                const [[ax, ay], [bx, by]] = [ring.at(i - 1), ring[i]];
+                if (ay > y !== by > y && x < ax + (bx - ax) * (y - ay) / (by - ay)) odd = !odd;
+            }
+            return odd;
+        };
+        const grains = [];
+        for (const l of loops) for (let i = 0; i < l.length; i += 9) for (const k of [0.15, 0.4, 0.65, 0.9]) {
+            const p = [0, 1, 2].map(j => at[j] + (l[i + j] - at[j]) * k);
+            const q = p.map(v => v / size(p));
+            if (has(q)) grains.push(q);
+        }
+        // Some thirty grains of it are enough to tell how full it is.
+        return { has, grains: grains.filter((_, i) => i % Math.ceil(grains.length / 32) === 0) };
+    };
+    const motionOf = (name, { world, plan }) => {
+        const { start, end, stops, route, arrive } = plan;
+        const wrong = [];
+        const lands = new Map(world.countries.flatMap(c => c.fields.map(f => [f.topic, landOf(c.fields.length < 2 ? c.loops : f.loops, f.at)])));
+        const share = (k, t) => {
+            const { grains } = lands.get(plan.steps[k].id) ?? { grains: [] };
+            const l = plan.lighting.get(plan.steps[k].id);
+            const fill = globe.filling(plan, t);
+            return grains.length ? grains.reduce((n, p) => n + globe.filledAt(l, p, fill), 0) / grains.length : null;
+        };
+        const early = plan.steps.filter((_, k) => share(k, start) > 1e-6).length;
+        const late = plan.steps.filter((_, k) => share(k, end) < 0.999).length;
+        check(`${name}: no land is lit before the line sets out, and all of it is when the line is home`, !early && !late, `${early} early, ${late} not full`);
+        if (stops.length < 2) return;
+
+        const frames = Math.round((end - start) * 60);
+        const head = Array.from({ length: frames + 1 }, (_, i) => globe.pointAt(route, globe.travelled(plan, start + i / 60)));
+        const speed = head.slice(1).map((p, i) => Math.hypot(...minus(p, head[i])));
+        const under = speed.slice(30, -54);
+        const usual = [...under].sort((a, b) => a - b)[under.length >> 1];
+        if (!plan.brief) {
+            const [least, most] = [Math.min(...under) / usual, Math.max(...under) / usual];
+            if (least < 0.3) wrong.push(`the line all but stops: ${least.toFixed(2)} of its usual speed`);
+            if (most > 2.2) wrong.push(`the line leaps: ${most.toFixed(2)} times its usual speed`);
+        }
+        const jolt = Math.max(...speed.slice(1).map((v, i) => Math.abs(v - speed[i]))) / usual;
+        if (jolt > 0.25) wrong.push(`from one frame to the next its speed changes by ${jolt.toFixed(2)} of the usual`);
+
+        if (plan.each) {
+            const shareAt = (k, i) => share(k, start + i / 60);
+            plan.steps.forEach((step, k) => {
+                const land = lands.get(step.id);
+                let i = Math.min(frames, Math.round((arrive[k] - start) * 60));
+                if (!land?.grains.length || !land.has(head[i])) return;
+                let [into, out] = [i, i];
+                while (into > 0 && land.has(head[into - 1])) into--;
+                while (out < frames && land.has(head[out + 1])) out++;
+                if (shareAt(k, Math.min(frames, out + 1)) < 0.98) wrong.push(`topic ${k + 1} is ${shareAt(k, out).toFixed(2)} full when the line leaves it`);
+                // A field crossed in a moment may begin a moment before.
+                const before = Math.min(into, out - 11) - 2;
+                if (before >= 0 && shareAt(k, before) > 0.02) wrong.push(`topic ${k + 1} is ${shareAt(k, before).toFixed(2)} full before the line is there`);
+            });
+            let two = 0;
+            for (let i = 0; i <= frames; i += 3) if (plan.steps.filter((_, k) => { const s = shareAt(k, i); return s > 0.1 && s < 0.9; }).length > 1) two += 3;
+            if (!plan.brief && two > frames * 0.1) wrong.push(`two fields stand part filled in ${two} of ${frames} frames`);
+        }
+        check(`${name}: the line runs evenly, and a topic is full when it leaves it`, !wrong.length, wrong.slice(0, 5).join(' | '));
+    };
     for (const [name, [scene, regions = null, brief = false]] of Object.entries(COURSES)) {
         const walk = globe.walkOf(scene);
         const built = globe.buildGlobe(JSON.parse(JSON.stringify({ ...walk, regions, brief })));
         const { plan } = built;
-        const lit = [...plan.lighting.values()].map(l => l.t);
         check(`${name}: every finished topic has its land, but one the map does not know`,
             built.walk.steps.filter(s => !s.at).length === (/no place/.test(name) && !plan.own ? 1 : 0), String(built.walk.steps.filter(s => !s.at).length));
-        check(`${name}: nothing lights before the line sets out, and all is lit when it is home`,
-            lit.every(t => t >= plan.start - 1e-6 && t <= plan.end + 0.45), `${Math.min(...lit)} to ${Math.max(...lit)} in ${plan.start} to ${plan.end}`);
+        motionOf(name, built);
         const whole = scene.cards ? scene.cards.reduce((n, c) => n + c.n, 0) : scene.topics.filter(t => !t.skipped).length;
         eq(`${name}: the count ends at the whole course`, globe.countAt(plan, plan.secs), whole);
-        check(`${name}: it takes ${brief ? 'seven' : 'twelve'} seconds at most`, plan.secs <= (brief ? 7 : 12), String(plan.secs));
+        check(`${name}: it takes ${brief ? 'seven' : 'fourteen'} seconds at most`, plan.secs <= (brief ? 7 : 14), String(plan.secs));
 
         const wrong = [];
         for (const [stageName, [w, h]] of Object.entries(STAGES)) {

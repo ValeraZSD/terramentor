@@ -5,16 +5,12 @@
  * line through a long course is a second or two of arithmetic.
  */
 import { angle, clamp, dot, mix, slerp, sum, type Vec3 } from './sphere';
+import { crossing, groundOf, lightingOf, type Ground, type Lighting } from './fill';
+import { PACE_RATE, paced, type Pace } from './pace';
 import { calmest, layRoute, pointAt, type Route, type Stop } from './route';
-import type { Field, Scene, Step } from './types';
+import type { Scene, Step } from './types';
 
-/** When and from where one field lights. */
-export interface Lighting {
-    t: number;
-    from: Vec3;
-    /** The line passes by rather than coming in: the whole field fades up together. */
-    soft: boolean;
-}
+export type { Lighting };
 
 export interface Plan {
     /** A short film: another course finished beside it, or finished before. */
@@ -32,9 +28,10 @@ export interface Plan {
     places: Vec3[];
     stops: Stop[];
     route: Route;
-    /** When the line reaches each stop, and its speed there. */
+    /** When the line reaches each stop. */
     arrive: number[];
-    speed: number[];
+    /** The arc length the line has reached, at every 1/120 s from `start`. */
+    pace: number[];
     /** When each step's field counts as lit. */
     beat: number[];
     lighting: Map<number, Lighting>;
@@ -57,55 +54,25 @@ export interface Plan {
 /** From the last stop to the finished picture. */
 const TALE = 2.93;
 const TALE_BRIEF = 2.2;
-/** How long the line is under way, by its number of stops. */
-const JOURNEY = [0, 1.1, 2, 2.7, 3.5, 4.3, 5, 5.6, 6.1, 6.5, 6.9];
-const LONGEST = 7.3;
+const FEW: Pace = { field: 0.5, leg: 0.6, radian: 0.36, calm: 0.26, most: 8.5 };
+const MANY: Pace = { field: 0.24, leg: 0.24, radian: 0.4, calm: 0.24, most: 9.6 };
+/** Seconds, at the least, to fill a field the line runs through, and one it goes by. */
+const LEAST = 0.13;
+const LEAST_BY = 0.34;
 const JOURNEY_BRIEF = 2.6;
+const JOURNEY_ONE = 1.1;
 
-/** How far along the line is after `t` seconds: a monotone cubic, so its speed has no corners. */
-export function travelled(plan: Pick<Plan, 'route' | 'arrive' | 'speed' | 'start' | 'end'>, t: number): number {
-    const { route: { stops }, arrive, speed, start, end } = plan;
-    const n = stops.length;
-    if (n < 2 || t <= start) return 0;
-    if (t >= end) return stops[n - 1];
-    let i = 0;
-    while (i < n - 2 && arrive[i + 1] < t) i++;
-    const h = arrive[i + 1] - arrive[i];
-    const u = (t - arrive[i]) / h;
-    const a = u * u;
-    const b = a * u;
-    return (2 * b - 3 * a + 1) * stops[i] + (b - 2 * a + u) * h * speed[i]
-        + (3 * a - 2 * b) * stops[i + 1] + (b - a) * h * speed[i + 1];
+/** How far along the line is after `t` seconds. */
+export function travelled({ pace, start }: Pick<Plan, 'pace' | 'start'>, t: number): number {
+    const x = clamp((t - start) * PACE_RATE, 0, pace.length - 1);
+    const i = Math.min(Math.floor(x), pace.length - 2);
+    return i < 0 ? 0 : mix(pace[i], pace[i + 1], x - i);
 }
 
-/** Seconds for each leg, by its length; the last one slower. */
-function legTimes(stops: Vec3[], journey: number, few: boolean, brief: boolean): number[] {
-    const n = stops.length;
-    const raw = stops.slice(1).map((p, i) => {
-        const w = angle(stops[i], p);
-        const last = i === n - 2 && n > 2 ? (few ? 1.2 : 1.5) : 1;
-        return (few ? 0.7 + 0.22 * Math.sqrt(w) : 0.045 + 0.42 * w) * last;
-    });
-    const scaleTo = journey / (sum(raw) || 1);
-    const legs = raw.map(v => v * scaleTo);
-    const LAST = 0.6;
-    if (n > 3 && !few && !brief && legs[n - 2] < LAST) {
-        const rest = (journey - LAST) / (journey - legs[n - 2]);
-        return legs.map((v, i) => (i === n - 2 ? LAST : v * rest));
-    }
-    return legs;
+/** How far the filling is: the line's own way, or, where there is only one place to be, the time. */
+export function filling({ stops, start, end, pace }: Pick<Plan, 'stops' | 'pace' | 'start' | 'end'>, t: number): number {
+    return stops.length < 2 ? clamp((t - start) / (end - start), 0, 1) : travelled({ pace, start }, t);
 }
-
-/** How far a topic's place is from the nearest edge of its field. */
-function inner(field: Field | undefined, at: Vec3): number {
-    let least = 0.3;
-    for (const l of field?.loops ?? []) {
-        for (let i = 0; i < l.length; i += 3) least = Math.min(least, Math.hypot(l[i] - at[0], l[i + 1] - at[1], l[i + 2] - at[2]));
-    }
-    return least;
-}
-
-interface Lit { k: number; t: number; from: Vec3; d: number; t0: number; c0: number; c: number }
 
 const meanOf = (s: Stop) => sum(s.of) / s.of.length;
 
@@ -138,89 +105,71 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     const route = layRoute(at, away, !each);
 
     const start = n < 2 ? 1.75 : 0.9;
-    const journey = brief ? JOURNEY_BRIEF : JOURNEY[n] ?? LONGEST;
-    const legs = legTimes(at, journey, few, brief);
-    const arrive = [start];
-    legs.forEach((v, i) => arrive.push(arrive[i] + v));
-    const end = n < 2 ? start + journey : arrive[n - 1];
-    const pace = legs.map((v, i) => (route.stops[i + 1] - route.stops[i]) / v);
-    const speed = arrive.map((_, i) => (i === 0 || i === n - 1 ? 0
-        : (few ? 0.7 : 2) * pace[i - 1] * pace[i] / (pace[i - 1] + pace[i] + 1e-9)));
-    const clock = { route, arrive, speed, start, end };
+    const whole = route.stops[n - 1];
+    const groundFor = new Map(world.countries.flatMap(c => c.fields.map(f => [f.topic, groundOf(c, f)] as const)));
+    const grounds = steps.map((s, k): Ground => groundFor.get(s.id) ?? { loops: [], inside: () => false, reach: 0.1, at: places[k] });
 
-    // Every field lights from the line: from the point where the line comes in, or,
-    // where it passes by, from the point nearest to it. Never before the line is there.
-    const fieldOf = new Map(world.countries.flatMap(c => c.fields.map(f => [f.topic, f] as const)));
-    const room = steps.map((s, k) => inner(fieldOf.get(s.id), places[k]));
-    const when = (s: number) => {
-        let i = 0;
-        while (i < n - 2 && route.stops[i + 1] < s) i++;
-        let a = arrive[i];
-        let b = arrive[i + 1] ?? a;
-        for (let k = 0; k < 18; k++) { const m = (a + b) / 2; if (travelled(clock, m) < s) a = m; else b = m; }
-        return (a + b) / 2;
-    };
+    // Every field fills while the line is in it. One the line only passes fills while it goes by.
     const main = new Map<number, number>();
     stops.forEach((s, i) => main.set(s.of.reduce((a, q) => (dot(places[q], s.p) > dot(places[a], s.p) ? q : a), s.of[0]), i));
-
-    const lit: Lit[] = [];
-    const light = (k: number, t: number, from: Vec3, d: number) => lit.push({ k, t, from, d, t0: t, c0: 0, c: 0 });
-    if (n < 2) places.forEach((p, k) => light(k, start, at[0], angle(p, at[0])));
+    const windows: { from: number; to: number; way: [number, number]; crossed: boolean }[] = [];
+    if (n < 2) places.forEach(() => windows.push({ from: 0, to: 1, way: [0, 0], crossed: false }));
     else {
-        const samples: { t: number; g: Vec3; through: number }[] = [];
-        for (let t = start; t <= end + 1e-6; t += 1 / 30) {
-            const u = Math.min(t, end);
-            let i = 0;
-            while (i < n - 2 && arrive[i + 1] < u) i++;
-            samples.push({
-                t: u,
-                g: pointAt(route, travelled(clock, u)),
-                through: mix(meanOf(stops[i]) / count, meanOf(stops[i + 1]) / count, clamp((u - arrive[i]) / (arrive[i + 1] - arrive[i]), 0, 1)),
-            });
+        const SAMPLES = 900;
+        const samples = Array.from({ length: SAMPLES + 1 }, (_, i) => ({ s: whole * i / SAMPLES, g: pointAt(route, whole * i / SAMPLES), through: 0 }));
+        let i = 0;
+        for (const q of samples) {
+            while (i < n - 2 && route.stops[i + 1] < q.s) i++;
+            q.through = mix(meanOf(stops[i]), meanOf(stops[i + 1]), clamp((q.s - route.stops[i]) / (route.stops[i + 1] - route.stops[i]), 0, 1)) / count;
         }
         places.forEach((p, k) => {
-            const i = main.get(k);
-            if (i !== undefined) {
-                if (!i) { light(k, start, at[0], 0); return; }
-                const s = Math.max(route.stops[i] - Math.min(room[k] * 0.92, (route.stops[i] - route.stops[i - 1]) * 0.5), 0);
-                light(k, when(s), pointAt(route, s), room[k] * 0.5);
-                return;
+            const ground = grounds[k];
+            const stop = main.get(k);
+            let at = stop === undefined ? -1 : route.stops[stop];
+            if (stop === undefined) {
+                // Of the times the line comes by, the one nearest its turn; through the field rather than past it.
+                const best = (of: typeof samples) => of.reduce((a, q) => {
+                    const c = angle(q.g, p) + 0.16 * Math.abs(q.through - k / count);
+                    return c < a.c ? { c, s: q.s } : a;
+                }, { c: 9, s: 0 }).s;
+                const inside = samples.filter(q => ground.inside(q.g));
+                at = best(inside.length ? inside : samples);
             }
-            let best = samples[0];
-            let least = 1e9;
-            for (const q of samples) {
-                const c = angle(q.g, p) + 0.16 * Math.abs(q.through - k / count);
-                if (c < least) { least = c; best = q; }
+            const way = crossing(route, ground, at);
+            if (way && way[1] - way[0] > 0.012) windows.push({ from: way[0], to: way[1], way, crossed: true });
+            else {
+                const half = Math.max(0.05, ground.reach * 0.7);
+                const past: [number, number] = [clamp(at - half, 0, whole - half), clamp(at + half, half, whole)];
+                windows.push({ from: past[0], to: past[1], way: past, crossed: false });
             }
-            light(k, best.t, best.g, angle(best.g, p));
         });
     }
+    const pace = n < 2 ? [0] : paced(route, each ? windows.filter(w => w.crossed).map(w => [w.from, w.to]) : [],
+        { ...(few ? FEW : MANY), ...(brief && { exact: JOURNEY_BRIEF }) });
+    const journey = n < 2 ? JOURNEY_ONE : (pace.length - 1) / PACE_RATE;
+    const end = start + journey;
+    const when = (s: number) => {
+        if (n < 2) return start + s * journey;
+        let a = 0;
+        let b = pace.length - 1;
+        while (b - a > 1) { const m = (a + b) >> 1; if (pace[m] < s) a = m; else b = m; }
+        return start + (a + clamp((s - pace[a]) / (pace[b] - pace[a] || 1), 0, 1)) / PACE_RATE;
+    };
+    // Full as the line goes out, so a field it only clips begins a moment before.
+    if (n > 1) for (const w of windows) {
+        w.from = Math.min(w.from, travelled({ pace, start }, when(w.to) - (w.crossed ? LEAST : LEAST_BY / 2)));
+        if (!w.crossed) w.to = Math.max(w.to, travelled({ pace, start }, when(w.from) + LEAST_BY));
+    }
+    const arrive = route.stops.map((s, i) => (i ? (i === n - 1 ? end : when(s)) : start));
+    const lighting = new Map(steps.map((s, k) => [s.id, lightingOf(route, grounds[k], windows[k])]));
 
     // The count never jumps: when the line passes many fields at once they follow each other.
-    const gap = journey / count / 2.4;
-    const spreading = brief ? 1.4 : 0.62;
-    for (const v of lit) v.c0 = v.c = v.t + v.d / spreading;
-    lit.sort((a, b) => a.c - b.c);
-    let last = -1;
-    for (const v of lit) {
-        const c = each ? v.c : Math.max(v.c, last + gap);
-        v.t += c - v.c;
-        v.c = last = c;
-    }
-    const late = lit[lit.length - 1].c - (end + 0.1);
-    if (late > 0 && !each) {
-        for (const v of lit) {
-            const q = late * ((v.c - start) / (end + 0.1 - start + late)) ** 2;
-            v.t = Math.max(v.t0, v.t - q);
-            v.c = Math.max(Math.min(v.c0, end + 0.1), v.c - q, v.t0);
-        }
-    }
-    const lighting = new Map<number, Lighting>();
-    const beat: number[] = Array(count);
-    for (const v of lit) {
-        const soft = n > 1 && !main.has(v.k) && v.d > room[v.k];
-        lighting.set(steps[v.k].id, { t: soft ? Math.max(start, v.c - 0.16) : v.t, from: v.from, soft });
-        beat[v.k] = few && n > 1 ? v.t + 0.09 + Math.min(0.55, room[v.k] * 0.8) : v.c;
+    const beat = windows.map(w => when(mix(w.from, w.to, 0.75)));
+    if (!each && n > 1) {
+        const gap = journey / count / 2.4;
+        const order = beat.map((_, k) => k).sort((a, b) => beat[a] - beat[b]);
+        order.forEach((k, i) => { if (i) beat[k] = Math.max(beat[k], beat[order[i - 1]] + gap); });
+        [...order].reverse().forEach((k, i) => { beat[k] = Math.min(beat[k], end - i * gap * 0.5); });
     }
 
     const jumpy = each && !few && !world.own && n > 11;
@@ -243,7 +192,7 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     tally.sort((a, b) => a[0] - b[0]);
     return {
         brief, each, few, jumpy, own: world.own, others: world.others,
-        steps, places, stops, route, arrive, speed, beat, lighting,
+        steps, places, stops, route, arrive, pace, beat, lighting,
         skipped: new Set(walk.skipped),
         tally, whole: sum(tally.map(v => v[1])),
         lineWidth: 0.0062 * clamp((60 / n) ** 0.4, 0.5, 1),

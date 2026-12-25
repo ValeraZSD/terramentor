@@ -39,6 +39,7 @@ export function pointAt({ points }: Route, s: number): Vec3 {
 
 /** Great-circle legs with short handles, so the line bends at a stop instead of breaking. */
 export function layRoute(stops: Vec3[], away: (a: Vec3, b: Vec3) => number, grouped: boolean): Route {
+    stops = stops.map(unit);
     const n = stops.length;
     const heading: Vec3[] = [];
     const handle: number[] = [];
@@ -50,7 +51,7 @@ export function layRoute(stops: Vec3[], away: (a: Vec3, b: Vec3) => number, grou
         const both = back && on;
         const bend = both ? clamp(-dot(back, on) / 0.7, 0, 1) : 0;
         const room = both ? clamp((Math.min(before, after) - 0.14) / 0.16, 0, 1) : 0;
-        handle.push(1 + bend * mix(grouped ? -0.1 : -0.45, 0.75, room));
+        handle.push(1 + bend * mix(grouped ? -0.1 : 0.3, 0.75, room));
         let v: Vec3 = back ?? on ?? [1, 0, 0];
         if (both) {
             const pullBack = mix(1 / (0.05 + before), 9, bend);
@@ -68,7 +69,7 @@ export function layRoute(stops: Vec3[], away: (a: Vec3, b: Vec3) => number, grou
         const from = stops[i];
         const to = stops[i + 1];
         const w = angle(from, to);
-        const reach = grouped ? Math.min(w * 0.36, 0.105) : Math.min(w * 0.27, 0.085);
+        const reach = grouped ? Math.min(w * 0.36, 0.105) : Math.min(w * 0.36, 0.14);
         const h1 = reach * handle[i];
         const h2 = reach * handle[i + 1];
         const c1 = add(scale(from, Math.cos(h1)), heading[i], Math.sin(h1));
@@ -82,7 +83,7 @@ export function layRoute(stops: Vec3[], away: (a: Vec3, b: Vec3) => number, grou
             const a = slerp(from, c1, u);
             const b = slerp(c1, c2, u);
             const c = slerp(c2, to, u);
-            const g = slerp(slerp(a, b, u), slerp(b, c, u), u);
+            const g = unit(slerp(slerp(a, b, u), slerp(b, c, u), u));
             if (points.length) s += angle(points[points.length - 1].g, g);
             points.push({ g, s, quiet, jump: 0 });
         }

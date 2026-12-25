@@ -2,7 +2,7 @@
  * Vectors on a unit sphere, and the easing curves, for the walk drawn when a
  * course is finished. Plain arithmetic: runs in the page, in a worker and in Node.
  */
-import { angleBetween, cross3, dot3, unit3, type Vec3 } from '../../atlas/globeProjection';
+import { cross3, dot3, unit3, type Vec3 } from '../../atlas/globeProjection';
 import { clamp } from '../../../utils/clamp';
 
 export type { Vec3 };
@@ -10,13 +10,17 @@ export { clamp };
 export const dot = dot3;
 export const cross = cross3;
 export const unit = unit3;
-export const angle = angleBetween;
 
 export const DEG = Math.PI / 180;
 export const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 export const add = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 export const scale = (a: Vec3, k: number): Vec3 => [a[0] * k, a[1] * k, a[2] * k];
 export const length = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+/**
+ * The angle between two places. Not an arc cosine: that one makes a hundredth of a
+ * radian out of a rounding error, and the line would take a step for a stride.
+ */
+export const angle = (a: Vec3, b: Vec3) => Math.atan2(length(cross(a, b)), dot(a, b));
 
 /** 0 before `from`, 1 after `to`, with no corner at either end. */
 export function ease(from: number, to: number, x: number): number {

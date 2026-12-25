@@ -9,6 +9,7 @@ import {
     FAN_V, FIELD_F, FLAT_F, GLOBE_F, LAMP_F, LAMP_V, LINE_F, LINE_V, QUAD_V, ROUTE_F, ROUTE_V, SLOPE_F, STOP_F, STOP_V,
 } from './shaders';
 import { add, DEG, dot, unit, type Vec3 } from './sphere';
+import { FILL_POINTS } from './fill';
 import type { Country, Field, Line, World } from './types';
 
 /** One moment of the walk. */
@@ -24,6 +25,8 @@ export interface Look extends Frame {
     /** Arc length the line has reached, where that is, its light on the land there, and the bead itself. */
     head: number;
     headAt: Vec3;
+    /** The same for the fields, which fill with it. */
+    fill: number;
     glow: number;
     lamp: number;
     lampSize: number;
@@ -48,6 +51,8 @@ const WIDE = 8 * DEG;
 const GLOW = 5.5 * DEG;
 /** A field's number is below this, another country's from here on. */
 const COUNTRIES_FROM = 32768;
+/** What is kept of every field: how it fills, how it looks, the ground of a country, the line through it. */
+const ROWS = 3 + FILL_POINTS;
 
 /** The six faces of the cube: right, down and forward, seen from the globe's middle. */
 const FACES: [Vec3, Vec3, Vec3][] = [
@@ -117,8 +122,8 @@ function shapes(world: World, plan: Plan) {
     const mostMs = Math.max(1, ...plan.steps.map(s => s.ms ?? 0));
     const spent = new Map(plan.steps.map(s => [s.id, s.ms]));
     const fills = [...lands];
-    /** Two texels per field, as `GLOBE_F` reads them. */
-    const table: { centre: number[]; look: number[] }[] = [];
+    /** The texels of each field, as `GLOBE_F` reads them. */
+    const table: { own: number[]; look: number[]; path: number[] }[] = [];
     world.countries.forEach((c, i) => {
         const edges = new Set<string>();
         const point = (l: Line, i: number) => `${l[i]},${l[i + 1]},${l[i + 2]}`;
@@ -136,12 +141,10 @@ function shapes(world: World, plan: Plan) {
                 for (let i = 0; i + 5 < l.length; i += 3) if (edges.has(point(l, i)) || edges.has(point(l, i + 3))) segments(l.slice(i, i + 6), field);
             }
             const light = plan.lighting.get(f.topic);
-            const from = light?.from ?? f.at;
-            let far = 0.05;
-            for (const l of loops) for (let i = 0; i < l.length; i += 3) far = Math.max(far, Math.hypot(l[i] - from[0], l[i + 1] - from[1], l[i + 2] - from[2]));
             table.push({
-                centre: [...from, light?.t ?? 0],
-                look: [far * 1.04 + 0.03, Math.sqrt((spent.get(f.topic) ?? mostMs * 0.3) / mostMs), light ? 0 : 1, !light || light.soft ? 1 : 0],
+                own: light ? [light.from, light.to, light.first, light.spread] : [0, 1, 0, 1],
+                look: [light?.trail ?? 0, Math.sqrt((spent.get(f.topic) ?? mostMs * 0.3) / mostMs), light ? 0 : 1, light?.blur ?? 1],
+                path: (light?.path ?? Array(FILL_POINTS).fill(f.at)).flatMap(p => [...p, 0]),
             });
         }
     });
@@ -344,11 +347,15 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
     for (const t of [distances, slopes]) { g.bindTexture(g.TEXTURE_CUBE_MAP, t); g.generateMipmap(g.TEXTURE_CUBE_MAP); }
 
     // ---- one column per field and per country
-    const rows = new Float32Array(columns * 12);
-    table.forEach(({ centre, look }, i) => { rows.set(centre, i * 4); rows.set(look, (columns + i) * 4); });
+    const rows = new Float32Array(columns * 4 * ROWS);
+    table.forEach(({ own, look, path }, i) => {
+        rows.set(own, i * 4);
+        rows.set(look, (columns + i) * 4);
+        for (let k = 0; k < FILL_POINTS; k++) rows.set(path.slice(k * 4, k * 4 + 4), (columns * (3 + k) + i) * 4);
+    });
     world.countries.forEach((c, i) => rows.set([...colours.ground(c.ground?.[colours.dark ? 'dark' : 'light']), 1], (columns * 2 + i) * 4));
     const data = plainTexture();
-    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA32F, columns, 3, 0, g.RGBA, g.FLOAT, rows);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA32F, columns, ROWS, 0, g.RGBA, g.FLOAT, rows);
 
     // ---- the line and its stops
     const { route: { points, stops: lengths }, stops, arrive, end, each, own, lineWidth } = plan;
@@ -390,7 +397,7 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
                 ...shared, A: 0, N: 1, I: 2, D: 3, O: 4,
                 hi: colours.hi, sea: colours.sea, shallow: colours.shallow, plain: colours.plain,
                 sky: colours.sky, bg: colours.page, key: colours.key, fil: colours.fill,
-                H: look.headAt, cover: look.cover, headOn: look.glow, sink: colours.dark ? 0 : 0.4,
+                H: look.headAt, fill: look.fill, cover: look.cover, headOn: look.glow, sink: colours.dark ? 0 : 0.4,
             });
             quad();
             g.enable(g.BLEND);

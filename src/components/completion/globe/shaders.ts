@@ -6,6 +6,8 @@
  * The picture then reads the distance at every pixel, so a coast is sharp at any
  * height of the camera and there is no geometry to redraw each frame.
  */
+import { FILL_POINTS, FRONT } from './fill';
+
 const HEAD = '#version 300 es\nprecision highp float;\n';
 const FRAG = `${HEAD}precision highp samplerCube;\nout vec4 o;\n`;
 /** The camera: its place, its axes, its focal length, the frame and where its middle falls. */
@@ -66,17 +68,19 @@ void main(){
 /**
  * The planet, one ray per pixel. Textures: A distances (coast near and far, field,
  * country), N slope and height, I who owns the land, O closeness to the course's
- * own coast, D one column per field (centre and time, reach, study time, skipped,
- * soft) and per country (ground).
+ * own coast, D one column per field (how it fills, study time, skipped, the line
+ * through it) and per country (ground).
  */
 export const GLOBE_F = `${FRAG}${CAMERA}
 #define OWN_LIGHT 1.35
 #define OWN_TINT .7
 #define OTHER_LAND vec3(.57,.58,.59)
+#define POINTS ${FILL_POINTS}
+#define FRONT ${FRONT.toFixed(3)}
 in vec2 u;
 uniform samplerCube A,N,I,O;uniform highp sampler2D D;
 uniform vec3 land,hi,sea,shallow,plain,air,sky,bg,key,fil,L,H,E;
-uniform float px,now,done,cover,all,dark,rest,wave,wf,headOn,sink;
+uniform float px,fill,done,cover,all,dark,rest,wave,wf,headOn,sink;
 const float RA=.8,RW=8.;
 void main(){
   vec2 p=(u*vec2(.5,-.5)+.5)*res;
@@ -137,11 +141,17 @@ void main(){
   }
   if(ci>0){
     vec4 c=texelFetch(D,ivec2(ci-1,0),0),c2=texelFetch(D,ivec2(ci-1,1),0);
-    float x=distance(n,c.xyz)+(g.a-.45)*.03*(1.-done),age=now-c.w;
-    float r=mix(c2.x*(1.-pow(1.-clamp(age/(.3+c2.x*1.25),0.,1.),1.6)),c2.x,done);
-    on=(age>0.||done>0.)&&c2.z<.5?mix(smoothstep(r,r-.012,x)*smoothstep(0.,.02,r),max(done,smoothstep(0.,.34,age)),c2.w):0.;
-    front=on*smoothstep(r-.035,r,x)*(1.-smoothstep(0.,.65,age))*(1.-done)*(1.-c2.w);
-    fresh=on*exp(-max(age,0.)*2.6)*(1.-done);
+    // \`filledAt\` in fill.ts: where this place lies along the line, and whether the line has come so far.
+    float all8=0.,way=0.,near=9.;
+    for(int i=0;i<POINTS;i++){
+      vec3 e=n-texelFetch(D,ivec2(ci-1,3+i),0).xyz;float d2=dot(e,e),w=c2.w/(d2+c2.w);w*=w*w;
+      all8+=w;way+=w*float(i);near=min(near,d2);
+    }
+    float late=clamp((way/all8/float(POINTS-1)+sqrt(near)*c2.x-c.z)/c.w,0.,1.);
+    float u=clamp((clamp((fill-c.x)/(c.y-c.x),0.,1.)*(1.+FRONT)-late)/FRONT,0.,1.);
+    on=c2.z<.5?max(u*u*(3.-2.*u),done):0.;
+    front=on*(1.-on)*4.*(1.-done);
+    fresh=on*exp(-max(fill-c.y,0.)*3.5)*(1.-done);
     vec3 tint=mix(land*(dark>.5?.6:.8),mix(land,hi,dark>.5?.55:.4),c2.y);
     base=mix(base,tint*(.88+.3*g.a)*mix(dark>.5?.8:.94,dark>.5?1.08:1.,past),on);
     // A skipped topic keeps its place and stays dim.
