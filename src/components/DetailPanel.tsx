@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../store';
 import { useIsMobile } from '../hooks/useMediaQuery';
+import { usePhoneNav } from '../hooks/usePhoneNav';
 import { useIconOnlyClose } from '../hooks/useIconOnlyClose';
 import { usePointerVerb } from '../utils/platform';
 import { findNode, todayStr, parseDate, isLeafNode, structuralChildren, leafStatus, isReadyToProve } from '../utils/tree';
@@ -16,7 +17,7 @@ import TopicEvidence from './evidence/TopicEvidence';
 import TopicLesson from './TopicLesson';
 import StatusBadge from './StatusBadge';
 import ExternalSearchButton from './ExternalSearchButton';
-import { FileText, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
+import { ArrowLeft, FileText, MessageSquare, ListChecks, BookOpen, Layers, X, Calendar, AlertTriangle, Play, PenLine, ShieldCheck, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
 import { Select } from './ui/Select';
@@ -24,6 +25,9 @@ import { k } from '../i18n';
 import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
+import TalkButton, { useTalkOffered } from './talk/TalkButton';
+import { useTyping } from './PhoneNavBar';
+import TalkWay, { useTalkAway } from './talk/TalkWay';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
 
@@ -53,12 +57,20 @@ export default function DetailPanel() {
     // Only used to disambiguate a thin topic title in the video search.
     const projectName = useStore(s => s.projects.find(p => p.id === s.currentProjectId)?.name ?? null);
     const isMobile = useIsMobile();
+    // A phone held upright: a page like the others one level down, with the back arrow first.
+    const phoneNav = usePhoneNav();
     const pointerVerb = usePointerVerb();
     const largerUi = useStore(s => s.a11y.largerUi);
     const headerRow = useRef<HTMLDivElement>(null);
     // A phone's header with larger buttons: Close as just the X when that is
     // what lets the row fit one line (hooks/useIconOnlyClose.ts).
-    const iconOnlyClose = useIconOnlyClose(headerRow, isMobile && largerUi, i18n.language);
+    const closeFitsAsX = useIconOnlyClose(headerRow, isMobile && !phoneNav && largerUi, i18n.language);
+    // The talk button's room on a phone comes from Close's word, not the title.
+    const talkOffered = useTalkOffered();
+    // On a phone the bar under the topic has the assistant's place, and the talk's, until the keyboard
+    // takes it. A phone on its side has no such bar: the topic's own assistant button shows the talk.
+    const typing = useTyping();
+    const talkHere = useTalkAway() && isMobile && (!phoneNav || typing);
 
     const openAssistant = useStore(s => s.openAssistant);
 
@@ -263,7 +275,7 @@ export default function DetailPanel() {
                 phone hasn't the width for it) then the title itself, editable in
                 place. Both platforms get the same header so renaming works on
                 either, and the title is never rendered twice. */}
-            <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
+            <div className={`${phoneNav ? 'px-2 py-1.5' : 'px-3 py-2'} border-b border-slate-200 dark:border-slate-700 flex-shrink-0`}>
                 {/* The trail on its own line, and gone entirely while renaming.
                     Sharing the title's row left the field about forty pixels
                     wide on a 380px panel — you could not read what you were
@@ -272,6 +284,9 @@ export default function DetailPanel() {
                     during it. */}
                 {!isMobile && !editingTitle && <Breadcrumbs />}
                 <div ref={headerRow} className="flex flex-wrap items-center gap-1">
+                {phoneNav && (
+                    <IconButton data-close="back" size="sm" onClick={() => selectNode(null)} label={t("Go back")} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} />
+                )}
                 {editingTitle ? (
                     <input
                         value={title}
@@ -299,9 +314,11 @@ export default function DetailPanel() {
                            that is what keeps the row one line. 8rem
                            is a width the larger-UI floor keeps (index.css).
                            With the setting off the row stays one line. */
-                        className="group flex-1 min-w-0 [html[data-larger-ui]_&]:min-w-[8rem] flex items-center gap-1.5 text-start px-2 py-1 rounded text-sm font-medium text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                        className="group flex-1 min-w-0 [html[data-larger-ui]_&]:min-w-[8rem] flex items-center gap-1.5 text-start px-2 py-1 rounded text-sm font-medium max-sm:px-1 max-sm:text-base max-sm:font-semibold max-sm:leading-tight text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-slate-700 transition"
                     >
-                        <span className="min-w-0 truncate"><OwnLine>{node.title}</OwnLine></span>
+                        {phoneNav
+                            ? <span dir="auto" className="own-text min-w-0 line-clamp-2 break-words">{node.title}</span>
+                            : <span className="min-w-0 truncate"><OwnLine>{node.title}</OwnLine></span>}
                         {/* Renaming was discoverable only by clicking text that
                             does not look clickable. Shown outright on touch,
                             which has no hover to reveal it with. */}
@@ -326,10 +343,8 @@ export default function DetailPanel() {
                     >
                         {/* The word is never collapsed to the glyph. On a
                             phone this is the only way into a topic's lesson,
-                            and a bare triangle between a magnifier and an X
-                            is not an instruction. It costs 38px, which the
-                            row has — Close beside it carries its own word at
-                            the same width. */}
+                            and a bare triangle among the row's icons is not
+                            an instruction. It costs 38px, which the row has. */}
                         {t("Study")}
                     </Button>
                 )}
@@ -337,18 +352,21 @@ export default function DetailPanel() {
                     page by itself — the same mark as the top bar's Assistant.
                     In the header, not the tab strip: on a phone the strip
                     scrolls and its last item sat past the edge. */}
-                {!editingTitle && (
+                {talkHere ? <TalkWay /> : !editingTitle && !phoneNav && (
                     <IconButton
                         size="sm"
+                        data-assistant=""
                         onClick={() => openAssistant()}
                         label={t("Ask the assistant")}
                         icon={<MessageSquare className={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                     />
                 )}
+                {/* The same topic, spoken (Labs): a new conversation about it. */}
+                {!editingTitle && !node.is_note && !talkHere && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}
-                {isMobile && iconOnlyClose ? (
+                {phoneNav ? null : isMobile && (closeFitsAsX || (talkOffered && !editingTitle && !node.is_note)) ? (
                     <IconButton data-close="icon" size="sm" onClick={() => selectNode(null)} label={t("Close detail panel")} icon={<X className="w-5 h-5" />} />
                 ) : isMobile ? (
                     <Button

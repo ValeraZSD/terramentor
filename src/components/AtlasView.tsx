@@ -35,6 +35,8 @@ import { useRootFontSize } from '../hooks/useRootFontSize';
 import { motionReduced } from '../utils/accessibility';
 import { failureText } from '../utils/failureText';
 import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
+import { TalkLineOverPage } from './talk/TalkLine';
+import TalkWay from './talk/TalkWay';
 
 /**
  * The atlas: the whole library as one space instead of one tree per course.
@@ -1112,9 +1114,12 @@ export default function AtlasView() {
             // Full screen on a phone it pads clear of the status bar and the
             // home indicator, on the map's own colour. A docked assistant keeps
             // its strip of the screen (`--assistant-w`, 0px with none docked).
-            className={fullscreen ? 'fixed inset-0 z-30 safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex-1 min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
+            className={fullscreen ? 'fixed inset-0 z-30 flex flex-col safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex flex-1 flex-col min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
             style={fullscreen ? { paddingBottom: 'var(--safe-bottom)', insetInlineEnd: 'var(--assistant-w, 0px)' } : undefined}
         >
+            {/* Full screen covers the header and its line. */}
+            {fullscreen && <TalkLineOverPage />}
+            <div className="relative min-h-0 flex-1">
             {/* One renderer for both surfaces: the Map is the same planet
                 unrolled (`flat`). Keyed on the surface, so a switch opens the
                 other one on its own home view, as two components did. */}
@@ -1141,9 +1146,12 @@ export default function AtlasView() {
                 clearDock={fullscreen || !narrow}
                 controls={!sheetCovers(narrow)}
                 player={player(narrow)}
+                // Full screen covers the assistant's button too: a talk going on is shown here.
+                above={fullscreen ? <TalkWay size="lg" className="pointer-events-auto !bg-popover border border-popover shadow-lg" /> : null}
             >
                 {surfaceSwitch}
             </GlobeMap>
+            </div>
         </section>
     );
 
