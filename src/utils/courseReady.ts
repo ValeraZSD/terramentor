@@ -53,8 +53,8 @@ export function calmFor(tasks: AITaskSummary[], written: WrittenCourses): Writte
     return tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t))) ? written : NO_COURSES;
 }
 
-/** Work of this very course that is still to end. */
-export const worksOn = (tasks: AITaskSummary[], id: number | null) => id != null && tasks.some(t => isActive(t) && t.projectId === id);
+/** Its outline is still being written. */
+export const isBeingWritten = (tasks: AITaskSummary[], id: number | null) => id != null && tasks.some(t => writesCourse(t) && isActive(t) && t.projectId === id);
 
 /** The lesson writer, where it is on one of these courses. */
 const lessonsOf = (tasks: AITaskSummary[], written: WrittenCourses) =>

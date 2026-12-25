@@ -13,7 +13,7 @@ import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav, useTopicOverPage } from '../hooks/usePhoneNav';
 import { useCourseHere, usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { useCourseReady } from '../hooks/useCourseReady';
-import { worksOn, type CourseReady } from '../utils/courseReady';
+import { isBeingWritten, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { failureMessage, progressLine, progressWord, storedError } from '../utils/serverText';
@@ -178,7 +178,7 @@ function RowExit({ leaving, children }: { leaving: boolean; children: React.Reac
             .filter(r => !r.closest('[aria-hidden="true"]'));
         const next = rows.find(r => el.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)
             ?? rows[rows.length - 1]
-            ?? bar?.querySelector<HTMLElement>('[data-task-summary]');
+            ?? Array.from(bar?.querySelectorAll<HTMLElement>('[data-task-summary]') ?? []).find(r => !r.closest('[aria-hidden="true"]'));
         if (next) next.focus();
         else active.blur();
     }, [leaving]);
@@ -245,7 +245,7 @@ function useReadyWords(ready: CourseReady | null, { only = false, here = false }
     if (say !== 'study') return { title: doing, state: projectName ?? tr(KIND_LABEL.feed), ownState: !!projectName, about: '', own: false };
     const title = tr("You can study now");
     // On its own pages the course is all there is to say: work for others is in the list.
-    if (here && projectName) return { title, state: projectName, ownState: true, about: '', own: false };
+    if (here) return { title, state: projectName ?? '', ownState: !!projectName, about: '', own: false };
     if (lessons) return { title, state: doing, about: projectName ?? '', own: true };
     // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
     // Not on a row with its own Stop: that says what it stops.
@@ -449,7 +449,7 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                 )}
                 {/* In a box of the rows' own button, so it stands in their column. */}
                 <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
-                    <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />
+                    {count > 1 && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
                 </span>
             </button>
         </div>
@@ -476,8 +476,8 @@ export default function TaskDock() {
     const { ready, calm } = useCourseReady(aiTasks);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
-    // On the pages of a course just written the bar speaks of that course alone,
-    // small and in the corner, and it still opens every task. It keeps to that
+    // Where the bar does speak on the pages of a course just written (below), it
+    // speaks of that course alone, small and in the corner. It keeps to that
     // corner until the reader leaves the course or the tasks are gone: a card
     // that moves when a job ends or fails moves from under the pointer. The
     // phone's row is in the page's flow and covers nothing.
@@ -497,27 +497,38 @@ export default function TaskDock() {
 
     const covered = !!reading || !!asking;
 
-    // Once nothing works on that course any more, the bar has nothing to say on
-    // its pages, and goes by itself. Other work goes on, and is spoken of on
-    // every other page. Not from under a pointer, a key or an open list.
-    const calmHere = courseHere != null && calm.includes(courseHere);
-    const busyHere = worksOn(aiTasks, courseHere);
-    const idleHere = calmHere && !busyHere;
-    const [quiet, setQuiet] = useState<number | null>(null);
+    // On the pages of a course just written there is no bar while all is well:
+    // the page itself says what can be studied, and a card would lie over it.
+    // Every other page goes on speaking of the work. There is one for as long
+    // as the course or its first lesson is being written, and whenever a task
+    // asks for the learner. One that stood here when all became well does not
+    // vanish from under a pointer, a key or an open list; the end of the
+    // writing is news, and stays as long as any finished task.
+    const beingWritten = isBeingWritten(aiTasks, courseHere) || (speaksHere && ready?.say === 'first');
+    const allWell = courseHere != null && calm.includes(courseHere) && !beingWritten;
+    const heldOpen = expanded || covered;
+    const [stood, setStood] = useState<{ on: number; news: boolean } | null>(null);
     const [parting, setParting] = useState(false);
-    const silent = calmHere && (!speaksHere || (idleHere && quiet === courseHere)) && !expanded && !covered;
+    const stoodHere = stood?.on === courseHere ? stood : null;
+    const silent = allWell && !heldOpen && !stoodHere;
+    const news = stoodHere?.news === true;
+    useLayoutEffect(() => {
+        if (courseHere == null) setStood(null);
+        else if (!allWell || heldOpen) setStood({ on: courseHere, news: beingWritten });
+    }, [courseHere, allWell, heldOpen, beingWritten]);
     useEffect(() => {
-        if (busyHere) setQuiet(null);
-        if (!idleHere || !speaksHere || silent) return;
+        if (!allWell || heldOpen || silent) return;
         let since = Date.now(), end = 0;
-        const timer = window.setInterval(() => {
-            if (pointerRef.current || summaryRef.current || expanded || covered) { since = Date.now(); return; }
-            if (end || Date.now() - since < autoDismissMs('done')) return;
+        const look = () => {
+            if (pointerRef.current || summaryRef.current) { since = Date.now(); return; }
+            if (end || (news && Date.now() - since < autoDismissMs('done'))) return;
             setParting(true);
-            end = window.setTimeout(() => setQuiet(courseHere), motionReduced() ? 0 : EXIT_MS);
-        }, 500);
+            end = window.setTimeout(() => setStood(null), motionReduced() ? 0 : EXIT_MS);
+        };
+        const timer = window.setInterval(look, 500);
+        look();
         return () => { window.clearInterval(timer); window.clearTimeout(end); setParting(false); };
-    }, [busyHere, idleHere, speaksHere, silent, courseHere, expanded, covered]);
+    }, [allWell, heldOpen, silent, news]);
 
     // Which rows are on their way out, so they keep their place for the length
     // of the exit. The id leaves the set at the same moment the task leaves the
