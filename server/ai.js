@@ -1,3 +1,4 @@
+import { LONGEST_CATCH_UP } from './daysOffModel.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { shownKey } from './checkFeedback.js';
 import { createHash } from 'node:crypto';
@@ -4442,6 +4443,16 @@ new cards per day: a whole number
 Icons, and only these: ${PROJECT_ICON_NAMES.join(', ')}.
 Colours: ${PROJECT_PALETTE.map(c => c.name).join(', ')}.
 Pick an icon by what the course is ABOUT. A description is the learner's goal, not a lesson: keep their meaning and never invent facts about the course or what it covers. When they leave a choice to you ("pick a colour"), choose; otherwise change exactly what they asked and nothing else. The current name, icon, colour and description of an open course are under WHERE THE LEARNER IS RIGHT NOW; for another course, run project_state first.
+- DAYS OFF, when they say they will be away or want a break (a holiday, exams, a busy week). They hold for every course: no topic is planned on them and reviews wait. The ones already set are \`daysOff\` in the snapshot. Count the dates from \`date\` in the snapshot, both ends included; when they gave no dates, ask for them first. The app shows what the days do to each deadline, so do not guess that yourself. At most 1 per message:
+\`\`\`break
+from: YYYY-MM-DD
+to: YYYY-MM-DD
+\`\`\`
+Introduce it as something to check ("Here are your days off to check"), never as done.
+- CATCHING UP, only when \`catchingUp\` is in the snapshot: reviews piled up while they were away and are shared out, \`leftToday\` of them today; new cards wait until they are caught up. When they want it faster, slower or all at once, give the number of days (1 is all of it today). At most 1 per message:
+\`\`\`catchup
+days: a whole number from 1 to ${LONGEST_CATCH_UP}
+\`\`\`
 - A NEW TITLE FOR A TOPIC, when they ask to rename one (a typo, a clearer name). At most 3 per message:
 \`\`\`topic
 topic: PROJECT_ID:NODE_ID
