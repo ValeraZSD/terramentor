@@ -129,7 +129,11 @@ const types = (node) => childrenOf(node).map((c) => c.type);
         const broken = join(root, 'src', 'components', 'Broken.tsx');
         const brokenText = 'export const Broken = () => <p>Never closed\n';
         writeFileSync(broken, brokenText);
-        run = spawnSync(process.execPath, [join(root, 'tools', 'i18n-extract.mjs'), '--report'], { encoding: 'utf8' });
+        const extract = (...args) => spawnSync(process.execPath, [join(root, 'tools', 'i18n-extract.mjs'), ...args], { encoding: 'utf8' });
+        const before = readFileSync(target, 'utf8');
+        extract('--report');
+        check('with no file named and no --all it changes nothing', readFileSync(target, 'utf8') === before, true);
+        run = extract('--all', '--report');
         check('i18n-extract exits 0', run.status, 0);
         check('it rewrites the component as the TypeScript 5.9 tool did',
             lf(readFileSync(target, 'utf8')) === lf(readFileSync(join(fixtures, 'i18n-extract.expected.tsx.txt'), 'utf8')), true);

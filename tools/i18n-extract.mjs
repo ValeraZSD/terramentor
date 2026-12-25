@@ -2,7 +2,12 @@
 /**
  * Move the interface's English into `t()` calls — a codemod over src/**\/*.tsx.
  *
- *   node tools/i18n-extract.mjs [--dry] [--report] [files…]
+ *   node tools/i18n-extract.mjs [--dry] [--report] <files…>
+ *   node tools/i18n-extract.mjs --all [--dry] [--report]
+ *
+ * With neither a file nor `--all` it is a dry run: over the whole source it takes
+ * brand names and code samples for copy too. To add a new key to `en.json`, use
+ * `tools/i18n-sync-en.mjs --write`, which changes no source file.
  *
  * What it rewrites, and how:
  *   JSX text          <p>Mark done anyway</p>          → <p>{t("Mark done anyway")}</p>
@@ -48,9 +53,10 @@ const srcDir = join(repoRoot, 'src');
 const localeFile = join(srcDir, 'locales', 'en.json');
 
 const argv = process.argv.slice(2);
-const dry = argv.includes('--dry');
 const wantReport = argv.includes('--report');
 const explicit = argv.filter((a) => !a.startsWith('--'));
+const unscoped = !explicit.length && !argv.includes('--all');
+const dry = argv.includes('--dry') || unscoped;
 
 /** Attributes whose string value is read by a person. */
 const TEXT_ATTRS = new Set([
@@ -152,6 +158,7 @@ if (!dry) {
 }
 
 process.stdout.write(`\n${filesChanged} files, ${sitesRewritten} sites, ${allKeys.size} distinct keys${dry ? ' (dry run)' : ''}\n`);
+if (unscoped && !argv.includes('--dry')) process.stdout.write('Nothing was written: name the files to rewrite, or pass --all.\n');
 if (wantReport && report.length) {
     process.stdout.write(`\n${report.length} sites left for hand work:\n`);
     for (const r of report) process.stdout.write(`  ${r.file}:${r.line}  [${r.kind}]  ${r.text.slice(0, 90)}\n`);
