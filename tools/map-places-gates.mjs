@@ -426,6 +426,23 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     check('...and the new ones stay guests', births.every(b => crowded.some(r => r.loose.has(b.id) && r.members.includes(b) && r.off.has(b.id))));
     const last = await growMap(paired([6, 7, 8, 9, 10, 11, 12, 13, 14]), [...births, ...kin3(7420, S[21], 5)], { threshold: 0.6, limit: 10, arrange: flat });
     check('with room for one region more, the larger of two new subjects has it', last.length === 10 && last.find(r => r.id === null).members.map(m => m.id).join() === '7420,7421,7422,7423,7424' && births.every(b => last.some(r => r.loose.has(b.id))), said(last));
+    // The smallest is most like one far away; the next is most like the smallest, and beside it.
+    const least = S[13], beside3 = unit(least.map((x, d) => x + S[14][d] * 0.9)), other3 = unit(least.map((x, d) => x + S[15][d] * 0.5));
+    const four = [region(20, least, 5), region(21, other3, 20), region(22, beside3, 6), region(23, S[16], 12)];
+    four[0].u = corners[0]; four[1].u = corners[0].map(x => -x); four[3].u = corners[2];
+    four[2].u = moveAlong(corners[0], spareTangent(corners[0], 0), 35 / DEG);
+    const ground = four[2].u, three = await growMap(four, [{ id: 9999, vec: Float32Array.from(topicOf(S[16])) }], { threshold: 0.6, limit: 3, arrange: flat });
+    const bigger = three.find(r => r.id === 22);
+    check('of two neighbours the larger keeps its ground and its name', said(three) === '21:20 22:11 23:13' && bigger.key === 'key 22' && angleBetween(bigger.u, ground) < angleBetween(bigger.u, corners[0]) / 2, `${said(three)} ${(angleBetween(bigger.u, ground) * DEG).toFixed(1)}° ${(angleBetween(bigger.u, corners[0]) * DEG).toFixed(1)}°`);
+    // Two unlike guests are all a region holds, and each leaves to found one with two of the new ones. Another is most
+    // like what lay between the two.
+    const exact = (id, at) => { const v = Array(DIM).fill(0); for (const [d, x] of at) v[d] = x; return { id, vec: Float32Array.from(unit(v)) }; };
+    const inn = region(9, S[9], 0), guests = [exact(7500, [[0, 1]]), exact(7501, [[1, 1]])];
+    Object.assign(inn, { members: guests, size: 2, off: new Map(guests.map((g, k) => [g.id, [k / 2, 0]])), loose: new Set([7500, 7501]), u: corners[5].map(x => -x) });
+    const comes = [0, 1].flatMap(d => [5, 6].map(e => exact(7510 + d * 10 + e, [[d, 0.95], [e + d * 2, 0.31]])));
+    const left = await growMap([...paired(Array.from({ length: 9 }, (_, i) => 6 + i), [0, 1]), inn], [...comes, exact(7540, [[0, 0.53], [1, 0.53], [9, 0.66]])], { threshold: 0.8, limit: 10, arrange: flat });
+    check('a region both guests have left is not opened again for another', !left.some(r => r.id === 9)
+        && left.filter(r => r.id === null).map(r => r.members.filter(m => !r.loose.has(m.id)).length).join() === '3,3', said(left));
     const row = (id) => ({ node_id: id, x: 0, y: 0, loose: 0, text_hash: null });
     const binned = paired(Array.from({ length: 11 }, (_, i) => 6 + i), [0]);
     binned[0].away = Array.from({ length: 9 }, (_, k) => row(k)); binned[0].size += 9;
@@ -570,6 +587,19 @@ console.log('\n--- a join, stored ---');
     const stands = db.prepare('SELECT signature FROM map_regions').pluck().all();
     check('a region joined to another is gone from the store, and the name the learner gave it stands', joined.regions.length === 4 && stands.length === 4 && stands.includes(least.signature), stands.length);
     check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 25);
+}
+
+console.log('\n--- a topic made a note, and its region gone ---');
+{
+    wipe();
+    addCourse('Stays', S.slice(0, 3), 6);
+    await buildAtlas();
+    const goes = addCourse('Goes', [S[6]], 4), highest = homeOf(await buildAtlas(), goes.ids[0]).id;
+    db.prepare('UPDATE nodes SET is_note = 1 WHERE id = ?').run(goes.ids[0]);
+    for (const id of goes.ids.slice(1)) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+    const comes = addCourse('Comes', [S[8]], 4), there = homeOf(await buildAtlas(), comes.ids[0]).id;
+    check('a new region does not get the number of one that is gone, nor what was left on it', highest === 3 && there === 4
+        && !db.prepare('SELECT COUNT(*) FROM map_places WHERE node_id = ?').pluck().get(goes.ids[0]), `${highest} ${there}`);
 }
 
 console.log('\n--- the first map of a library that had one before places were stored ---');
