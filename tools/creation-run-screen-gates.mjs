@@ -445,7 +445,7 @@ if (!HEAD) {
     /** How tall the block of words is. */
     Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => globalThis.__block ?? 0 });
     window.Element.prototype.scrollIntoView = () => { };
-    window.Element.prototype.animate = () => ({ finished: Promise.resolve() });
+    window.Element.prototype.animate = () => ({ finished: Promise.resolve(), finish: () => { globalThis.__finished = true; } });
     window.HTMLCanvasElement.prototype.getContext = () => {
         if (!globalThis.__webgl) return null;
         contexts++;
@@ -734,15 +734,27 @@ if (!HEAD) {
     Object.assign(store, { currentProjectId: 7 });
     await elapse(400);
     check('...and the screen does not wait for the picture', !dialog(), state());
+    await show(finished, { landed: 4 });
+    await elapse(600);
+    Object.assign(store, { currentProjectId: null });
+    await click(button('Go to Course'));
+    await elapse(200);
     globalThis.__slow = false;
+    globalThis.__finished = false;
+    await elapse(48);
+    check('a picture that comes while the page is being opened: the water stays under it as it fades in', water() && !!dialog().querySelector('canvas') && state() === 'waiting' && globalThis.__finished === false, `${water()}, ${state()}`);
+    Object.assign(store, { currentProjectId: 7 });
+    await elapse(64);
+    check('...and it stands in full before the sea runs off', state() === 'ebbing' && !water() && globalThis.__finished === true, `${state()}, ${globalThis.__finished}`);
+    await elapse(1400);
     const ofScene = console.warn;
     console.warn = () => { };
     await show(finished, { landed: 4 });
     globalThis.__throws = true;
     await elapse(200);
-    check('a picture that breaks gives way to the list, and its context is given back', !!rows() && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
+    check('a picture that breaks gives way to the list, and its context is given back', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
     await show(finished, { landed: 4 });
-    check('...also one that never drew at all', !!rows() && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
+    check('...also one that never drew at all', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
     globalThis.__throws = false;
     console.warn = ofScene;
 

@@ -185,6 +185,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             /** Everything the run reported is in the picture. */
             let settled = false;
             const from = performance.now();
+            let entrance: Animation | null = null;
             const draw = (now: number) => {
                 frame = requestAnimationFrame(draw);
                 if (lost.current && now - from > STOOD_MS) lost.current = 0;
@@ -192,6 +193,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 if (!m || !scene) return;
                 if (m !== shown) { shown = m; changedAt = now; settled = false; }
                 const left = leaveAt.current;
+                // The sea runs off a picture that stands, not off one still coming in.
+                if (left !== null) entrance?.finish();
                 if (env.still && settled && left === null && now - changedAt > REST_MS) return;
                 const t = Math.max(0, (now - openedAt.current) / 1000);
                 const moment = sceneAt(m, t);
@@ -215,7 +218,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
                 if (misfits.current) { gone(); continue; }
                 old.canvas.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(gone, gone);
             }
-            if (fades) canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out' });
+            if (fades) entrance = canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, easing: 'ease-out' });
         };
         const stop = () => {
             cancelAnimationFrame(frame);

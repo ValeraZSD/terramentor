@@ -208,8 +208,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     // Watching a course being written is not studying it.
     useStudyClock(null, { enabled: held, layer: 'dialog' });
     // Only a picture that stands there can run out; before it, the page fades.
-    const standing = useRef(drawn);
-    standing.current = drawn;
+    const standing = useRef(false);
+    if (!pictured) standing.current = false;
     useEffect(() => {
         if (going === 'fading' || going === 'ebbing') {
             // The tide says when it is out. One that never does (the window has no
@@ -401,7 +401,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
             style={accent}
         >
-            {pictured && (late || frame.covers) && (open || !frame.begun) && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} />}
+            {pictured && (late || frame.covers) && going !== 'ebbing' && <div className="absolute inset-0 animate-fade-in" style={{ background: sea.water }} />}
             {pictured && (
                 <CreationScene
                     memory={memory}
@@ -414,7 +414,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                     resumed={listed.current}
                     leaving={going === 'ebbing'}
                     onPhase={id => { if (open && covered) setDetails(id); }}
-                    onDrawn={() => setDrawnInk(next)}
+                    onDrawn={() => { standing.current = true; setDrawnInk(next); }}
                     onFrame={setFrame}
                     onLeft={closeCreationView}
                     onNone={() => setDrawable(false)}
