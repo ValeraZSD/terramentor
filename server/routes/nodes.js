@@ -24,6 +24,7 @@ import { apiError, errorBody, errorFields, k, keyed } from '../clientError.js';
 import { studyToday } from '../studyDay.js';
 import { refreshTopicDates } from '../topicDates.js';
 import { headStartsForProject } from '../headStart.js';
+import { clearCelebrated } from '../completion.js';
 import { markLearnerEdit } from '../courseUpdate.js';
 import { lazyStatement, statementCache } from '../statements.js';
 
@@ -40,8 +41,9 @@ const NODES_SHAPES = ['titles'];
 // Material and notes stay on the server until the topic is opened
 // (`GET /api/nodes/:id/text`); `has_text` says whether there is any. The text
 // was most of a written course's payload, and the creation screen asked for
-// the whole list again each time its front moved.
-const OUTLINE_COLUMNS = `n.id, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
+// the whole list again each time its front moved. `uuid`: which topic a row is,
+// for an answer the page sends later (src/offline/topicNames.ts).
+const OUTLINE_COLUMNS = `n.id, n.uuid, n.project_id, n.parent_id, n.title, n.status, n.is_note, n.role, n.position,
     n.scheduled_start, n.scheduled_end, n.estimated_weight,
     (IFNULL(LENGTH(n.description), 0) + IFNULL(LENGTH(n.notes), 0) > 0) AS has_text`;
 const TITLE_COLUMNS = 'n.id, n.parent_id, n.title, n.is_note, n.position';
@@ -291,7 +293,7 @@ function completionGateRefusal(nodeId, override) {
                 : keyed('Not proven yet. Take a quiz or mastery check to verify mastery.')),
         mastery_gate: true,
         advisory: gate.mode === 'advisory',
-        // The number the end card prints (`shown_score`).
+        // The number the evidence view prints (`shown_score`).
         mastery_score: eligibility.shown_score,
         threshold: eligibility.threshold,
         evidence_count: eligibility.evidence_count,
@@ -364,6 +366,9 @@ app.post('/api/nodes', (req, res) => {
             if (refusal) throw new GateRefused(refusal);
         }
         if (first_topic !== undefined) insertTopic(project_id, id, first_topic.trim(), 0);
+        // New work in a finished course: its next ending is a new one. Said here as
+        // well as in the list, since this topic can be done before a list is read.
+        if (!note && status !== 'completed' && status !== 'skipped') clearCelebrated(project_id);
         return id;
     });
     let id;
@@ -664,7 +669,11 @@ app.post('/api/nodes/:id/wrap', (req, res) => {
         group.map(s => (s.id === node.id ? { id, position: -1 } : s))
             .forEach((s, idx) => { if (s.position !== idx) nodePositionStmt.run(idx, s.id); });
         let removed = [];
-        if (add !== undefined) insertTopic(node.project_id, id, add.trim(), 1);
+        if (add !== undefined) {
+            insertTopic(node.project_id, id, add.trim(), 1);
+            // In here, so a wrap that fails leaves a finished course finished.
+            clearCelebrated(node.project_id);
+        }
         if (moving) {
             placeNode(moving, id, 1);
             // Renumber the group it left; moving leaves a gap there.

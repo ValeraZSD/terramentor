@@ -3,7 +3,7 @@
 Terramentor runs as a desktop program on Windows, macOS and Linux: download a
 zip, unpack it, double-click (on a Mac, drag the app into Applications first).
 On Windows an installer is the other way in. The app carries its own runtime,
-so your machine needs nothing else, and there is no account.
+so your machine needs nothing else, and you need no account.
 
 This page is for two readers: someone running it, and someone changing how it
 is built. The first half is for the first reader.
@@ -151,8 +151,9 @@ The app updates itself, in two presses:
    can be), and every one is checked against the release before it is kept.
    *Stop download* keeps what has arrived for the next press.
 2. The button turns into **Restart to update**. Press it when nothing important
-   is running. The app closes, the new version is put in place, and it opens
-   again a few seconds later with a note saying what it now is; *What's new*
+   is running. The window shows the update going in while the new version is put
+   in place, and a few seconds later it is that version, with a note saying what
+   it now is; *What's new*
    on that note lists the changes. If an even newer version came out after the
    download, Restart downloads that one instead and says so, and nothing is
    installed until it has arrived.

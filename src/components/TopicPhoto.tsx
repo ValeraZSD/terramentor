@@ -15,7 +15,7 @@ import { cx } from './ui/vocabulary';
  * The file is the library's own copy (`/api/media/<hash>`), so it shows offline.
  * Under it stand only the example's name and what to look at: a press opens the
  * photo full screen, and its credit (the author, the licence linked to its deed,
- * the archive's page for the file) is written there, along the bottom, the way
+ * the archive's page for the file) is written there, under its name, the way
  * an encyclopedia credits its pictures on the page a press opens. The free
  * licences ask for the credit in any reasonable manner for the medium, a link
  * to a page that holds it included. Nothing here comes from a model but `shows`:
@@ -24,11 +24,16 @@ import { cx } from './ui/vocabulary';
 
 const HASH = /^[a-f0-9]{64}$/;
 
-/** "Photo: Ann Lee · CC BY-SA 4.0 · Wikimedia Commons" ("Drawing:" for a drawing), each part a link where it has one. */
+/** What a credit is written from. */
 export type PhotoCreditFields = Pick<TopicPhoto, 'author' | 'licence' | 'licenceUrl' | 'sourceUrl'>;
 
-/** The credit, for the viewer's footer: on its black, whatever the theme. */
-function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
+/**
+ * The credit in the viewer: "Photo: Ann Lee" ("Drawing:" for a drawing), and
+ * under it "CC BY-SA 4.0 · Wikimedia Commons", each a link where it has one.
+ * The dot stays with the licence, so a line too narrow for both (large text, a
+ * long licence) breaks behind it, never before it.
+ */
+export function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const { t } = useTranslation();
     const source = safeHref(photo.sourceUrl);
     const licence = safeHref(photo.licenceUrl);
@@ -39,15 +44,15 @@ function PhotoCredit({ photo }: { photo: PhotoCreditFields }) {
     const link = (href: string | undefined, label: string) => href
         ? <a href={href} target="_blank" rel="noopener noreferrer" data-link className="inline-block rounded-sm text-white underline decoration-white/50 underline-offset-2 outline-none can-hover:hover:decoration-white focus-visible:ring-2 focus-visible:ring-accent">{label}</a>
         : <span>{label}</span>;
-    const parts: ReactNode[] = [];
-    if (photo.author) parts.push(<span key="a">{photo.author}</span>);
-    if (photo.licence) parts.push(<span key="l">{link(licence, photo.licence)}</span>);
-    parts.push(<span key="s">{link(source, 'Wikimedia Commons')}</span>);
     return (
-        <p>
-            {drawing ? t("Drawing:") : t("Photo:")}{' '}
-            {parts.map((p, i) => <span key={i}>{i > 0 && ' · '}{p}</span>)}
-        </p>
+        <>
+            {photo.author && <p className="line-clamp-2">{drawing ? t("Drawing:") : t("Photo:")} {photo.author}</p>}
+            <p>
+                {!photo.author && <>{drawing ? t("Drawing:") : t("Photo:")} </>}
+                {photo.licence && <><span className="whitespace-nowrap">{link(licence, photo.licence)}{' ·'}</span>{' '}</>}
+                {link(source, 'Wikimedia Commons')}
+            </p>
+        </>
     );
 }
 
@@ -70,7 +75,7 @@ export function creditedPicture(photo: { hash: string; uuid?: string; width?: nu
  * reader). Practice and cards open photos through `creditedPicture` alone.
  */
 function lessonPicture(photo: TopicPhoto, text: string): ViewerPicture {
-    return { ...creditedPicture(photo, photo.subject), marks: photo.marks, alt: text };
+    return { ...creditedPicture(photo, photo.subject), photoMarks: photo.marks, alt: text };
 }
 
 /** The photo's text: the example, what to look at, and what is marked on it. */
@@ -99,13 +104,17 @@ function OpenButton({ onOpen, className, children }: { onOpen: () => void; class
     );
 }
 
-/** A photo (`children`, its `<img>`) that opens full screen with its credit. */
-export function PhotoOpener({ picture, className, children }: { picture: ViewerPicture; className: string; children: ReactNode }) {
+/**
+ * A photo (`children`, its `<img>`) that opens full screen with its credit:
+ * alone, or as one of the pictures it belongs with (`album`, `picture` in it).
+ */
+export function PhotoOpener({ picture, album, className, children }: { picture: ViewerPicture; album?: ViewerPicture[]; className: string; children: ReactNode }) {
     const [open, setOpen] = useState(false);
+    const items = album?.some(p => p.key === picture.key) ? album : [picture];
     return (
         <>
             <OpenButton onOpen={() => setOpen(true)} className={className}>{children}</OpenButton>
-            <ImageViewer items={[picture]} index={open ? 0 : null} onClose={() => setOpen(false)} />
+            <ImageViewer items={items} index={open ? items.findIndex(p => p.key === picture.key) : null} onClose={() => setOpen(false)} />
         </>
     );
 }
@@ -134,8 +143,8 @@ export function TopicPhotoFigure({ photo, onOpen }: { photo: TopicPhoto; onOpen?
                 </div>
             ) : (
                 <OpenButton onOpen={onOpen ?? (() => setOpen(true))} className="mx-auto w-fit rounded-lg">
-                    {/* Exactly the photo's box, so the marks (in fractions of it) sit on what they mark. */}
-                    <span className="relative block overflow-hidden rounded-lg">
+                    {/* Exactly the photo's box, so the marks (in fractions of it) sit on what they mark; as one frame, they leave the page with it while the viewer shows it. */}
+                    <span data-marked-frame className="relative block overflow-hidden rounded-lg">
                         <img
                             src={`/api/media/${photo.hash}`}
                             alt={alt}

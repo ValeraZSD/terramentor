@@ -53,6 +53,8 @@ export interface ReviewQueue {
     index: number;
     flipped: boolean;
     reviewedCount: number;
+    /** Whether the card at this place is done with for the session. */
+    isReviewed: (index: number) => boolean;
     total: number;
     isComplete: boolean;
     /** How many cards are on a (re)learning ladder and will come round again. */
@@ -93,14 +95,15 @@ export interface ReviewQueue {
      *  up (and undo) what it is about to step onto BEFORE the queue moves. */
     peekBack: number | null;
     /**
-     * Forget the history. For a step that cannot be taken back — a DELETED card
-     * is gone, so stepping past it would land on a card that no longer exists.
+     * Settle a card that no longer exists: off the ladder, never served again,
+     * and every step that would return to it forgotten. The steps of the other
+     * cards stay, so their ratings can still be taken back. Moves on when it is
+     * the card on screen.
      */
-    clearHistory: () => void;
+    drop: (card: number) => void;
     /**
      * Forget the newest step without taking it back: its rating stands. For an
-     * undo the server refused because the card was rated since (another tab or
-     * device) — the step before it can still be undone.
+     * undo the server refused for good: the step before it can still be undone.
      */
     forgetLast: () => void;
 }
@@ -280,7 +283,19 @@ export function useReviewQueue(total: number): ReviewQueue {
         return last.index;
     }, [history]);
 
-    const clearHistory = useCallback(() => setHistory([]), []);
+    const drop = useCallback((card: number) => {
+        const nextReviewed = new Set(reviewed).add(card);
+        const nextPending = new Map(pending);
+        nextPending.delete(card);
+        setReviewed(nextReviewed);
+        setPending(nextPending);
+        setHistory(h => h.filter(s => s.index !== card));
+        if (card !== index) return;
+        setFlipped(false);
+        setWaitingOverride(false);
+        const target = findNext(index, nextReviewed, nextPending, Date.now());
+        if (target !== null) setIndex(target);
+    }, [reviewed, pending, index, total]);
     const forgetLast = useCallback(() => setHistory(h => h.slice(0, -1)), []);
 
     /**
@@ -332,6 +347,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         flipped,
         setFlipped,
         reviewedCount: reviewed.size,
+        isReviewed: (i: number) => reviewed.has(i),
         total,
         // A card still on a ladder has not left the session, so a session with
         // one relearning card left is not complete however many have graduated.
@@ -345,7 +361,7 @@ export function useReviewQueue(total: number): ReviewQueue {
         back,
         canGoBack: history.length > 0,
         peekBack: history.length > 0 ? history[history.length - 1].index : null,
-        clearHistory,
+        drop,
         forgetLast,
     };
 }

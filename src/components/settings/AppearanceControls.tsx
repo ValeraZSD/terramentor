@@ -69,23 +69,28 @@ export function ThemeCards() {
     const following = themeChoice === 'system';
     return (
         <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            {/* Side by side while each picture has room for its words; with
+                large text on a phone, one above the other. */}
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.5rem),1fr))] gap-3">
                 {THEME_META.map(({ id, label, icon: Icon }) => {
                     const p = themePreview(id, themeTint);
-                    const selected = theme === id;
+                    // The mode just pressed is ticked at once; the page
+                    // itself changes when its background is ready.
+                    const selected = (following ? theme : themeChoice) === id;
                     return (
                         <button
                             key={id}
                             type="button"
                             onClick={() => setTheme(id)}
                             aria-pressed={selected}
-                            // The selected card is always the CURRENT mode's, so its mark
+                            // The selected card is the CURRENT mode's (but for the moment
+                            // the page takes to follow a press), so its mark
                             // is the accent as solved for this page (`accent-fg`), never
                             // the solid: the solid is only ever darkened, and a near-black
                             // accent drew the Dark card's border and tick black on black.
                             className={`text-start rounded-xl border-2 overflow-hidden transition ${selected
                                 ? 'border-accent-fg ring-2 ring-accent-fg/30'
-                                : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'}`}
+                                : 'border-line can-hover:hover:border-strong'}`}
                         >
                             {/* Sized for a card that spans half the row: at 10px
                                 type a card that wide is mostly empty paper. */}
@@ -106,7 +111,7 @@ export function ThemeCards() {
                                         {tr("• Mitochondria make")}{' '}
                                         <span className="px-1 py-px rounded font-mono" style={{ backgroundColor: p.code, color: p.text }}>{tr("ATP")}</span>
                                     </div>
-                                    <span className="inline-block text-2xs font-medium px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: 'rgb(var(--accent-rgb))' }}>{tr("Mastered")}</span>
+                                    <span className="inline-block text-xs font-medium px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: 'rgb(var(--accent-rgb))' }}>{tr("Mastered")}</span>
                                 </div>
                                 {/* Name row — themed to match its card. */}
                                 <div className="flex items-center justify-between px-0.5">
@@ -121,7 +126,7 @@ export function ThemeCards() {
                 })}
             </div>
             <div className="flex items-center justify-between gap-3">
-                <span aria-hidden="true" className="text-sm text-slate-700 dark:text-slate-200">{tr("Match your system")}</span>
+                <span aria-hidden="true" className="text-body font-medium text-strong">{tr("Match your system")}</span>
                 <Switch
                     checked={following}
                     onChange={on => void setTheme(on ? 'system' : theme)}

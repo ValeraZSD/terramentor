@@ -161,7 +161,7 @@ section('6b. high contrast fills only the chosen segment and the armed rating');
         /\.outline-none:where\(:not\(:focus-visible, button, a,[^)]*\[role="button"\][^)]*\)\) \{\s*outline-style: none;/.test(block)
         && block.indexOf('outline-style: none') > rest && block.indexOf('outline-style: none') < block.indexOf('[aria-current="page"]'));
     check('a segmented row gets one frame (track) or one per chip',
-        /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] > button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
+        /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
         && /data-segmented=\{track && !wrapped \? 'track' : 'chips'\}/.test(read('src/components/ui/SegmentedControl.tsx')));
     // `button` outweighs a hover:bg-* utility (0,2,0, later in the file).
     check('the fill outweighs a hover background', /button\[data-rating\]\[data-armed\] \{[^}]*background: Highlight/.test(block));
@@ -178,7 +178,7 @@ section('7. read aloud and motion follow the reader, not the page around them');
     // On a card's back the question copy is skipped: the learner heard it a
     // moment ago, so the back reads only the answer (Anki, Quizlet).
     check('a flipped card reads only the answer',
-        /<div data-read-skip=\{flipped \|\| undefined\} className="contents">\s*<p[\s\S]*?<CardText content=\{front\}[^>]*\/>[\s\S]*?\{contextRows\}\s*<\/div>/.test(read('src/components/CardFace.tsx')));
+        /<div data-read-skip=\{flipped \|\| undefined\} className="contents">\s*(?:\{\(!inList \|\| photoPrompt \|\| front\.trim\(\)\) && )?<p[\s\S]*?<CardText content=\{front\}[^>]*\/>[\s\S]*?\{contextRows\}\s*<\/div>/.test(read('src/components/CardFace.tsx')));
     // After the voices wait the setting is read again: switched off meanwhile,
     // the button is gone and nothing on screen could stop the voice.
     const afterWait = code(btn).split('await voicesReady()')[1] ?? '';
@@ -412,8 +412,10 @@ section('8. larger text and buttons: one switch, two floors');
         /data-course-sidebar=\{isDrawer \? undefined : ''\}/.test(sidebar) && /html\[data-larger-ui\] \[data-course-sidebar\] \{\s*min-width: min\(17\.5rem, 30%\);/.test(css)
         && /html\[data-larger-ui\] \{\s*--row-tree-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);\s*--row-outline-reserve: calc\([\d.]+rem \+ var\(--target-floor\)\);/.test(css));
     check('the assistant may set it', /'larger_ui'/.test(read('server/assistantSettings.js')) && /larger_ui: k\(/.test(read('src/utils/assistantSettings.ts')));
-    check('the row is in the Reading group, after Text size',
-        /tr\("Text size"\)[\s\S]{0,700}tr\("Larger text and buttons"\)[\s\S]*tr\("Letter spacing"\)/.test(read('src/components/settings/AccessibilitySettings.tsx')));
+    const general = read('src/components/settings/GeneralSettings.tsx') + read('src/components/settings/AppearanceControls.tsx');
+    check('the row and the text size are both on General, and Accessibility leads there',
+        /settingTargetId\('text-size'\)/.test(general) && /settingTargetId\('larger-ui'\)/.test(general)
+        && /tr\("Text size"\)[\s\S]{0,300}navigate\('\/settings#general\/text-size'\)/.test(read('src/components/settings/AccessibilitySettings.tsx')));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

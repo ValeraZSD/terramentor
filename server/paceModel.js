@@ -89,6 +89,40 @@ function dayNumOf(date) {
 }
 const dayStr = (n) => new Date(n * DAY_MS).toISOString().slice(0, 10);
 const weightOf = (weeksAgo) => Math.pow(0.5, weeksAgo / HALF_LIFE_WEEKS);
+/** How many days from day number `from` up to, not including, `to` are inside `daysOff`. */
+const offBetween = (daysOff, from, to) => daysOff.reduce((n, r) =>
+    n + Math.max(0, Math.min(dayNum(r.last) + 1, to) - Math.max(dayNum(r.first), from)), 0);
+/** The day number `n` study-able days after `from`: days off are stepped over. */
+const afterDaysOff = (daysOff, from, n) => {
+    let at = from + n;
+    for (const r of daysOff) {
+        const first = Math.max(dayNum(r.first), from);
+        const last = dayNum(r.last);
+        if (last >= from && first <= at) at += last - first + 1;
+    }
+    return at;
+};
+const meanOf = (blocks) => {
+    const weights = blocks.reduce((a, b) => a + b.weight, 0);
+    return weights > 0 ? blocks.reduce((a, b) => a + b.count * b.weight, 0) / weights : 0;
+};
+/**
+ * A stretch as full weeks of study, `{ count, weight }` each: a week with days
+ * off is what the work on its open days would make of seven, and weighs as much
+ * as it had of them. Less than one week of open days says little about a pace,
+ * so it is scaled down: three topics on the one open day of a month is no 21 a
+ * week. Days off never make a stretch slower than its plain count.
+ */
+function fullWeeks(weeks, weightOf) {
+    const plain = weeks.map((w, i) => ({ count: w.count, weight: weightOf(i) }));
+    if (!weeks.some(w => w.off)) return plain;
+    const open = weeks.map(w => (7 - (w.off ?? 0)) / 7);
+    const sure = Math.min(1, open.reduce((a, b) => a + b, 0));
+    const studied = plain
+        .map((w, i) => ({ count: (w.count - (weeks[i].onDaysOff ?? 0)) / open[i] * sure, weight: w.weight * open[i] }))
+        .filter(w => w.weight > 0);
+    return meanOf(studied) > meanOf(plain) ? studied : plain;
+}
 const round2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
 
 /**
@@ -98,13 +132,18 @@ const round2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
  * held half of today would read every morning as a slow week. Only blocks that
  * start on or after `since` (the day the record begins) are weeks of data.
  *
+ * A day the learner took off is no slow day: a week counts by the days it had
+ * for studying, in the recent pace, the best one and the finish they give, and
+ * one that was all days off counts in none of them (`fullWeeks`).
+ *
  * @param {string[]} days   one `YYYY-MM-DD` per unit of work closed (repeats allowed)
- * @param {{ since: string|null, today: string }} at
- * @returns {{ weeks: Array<{ start: string, end: string, count: number }>, weeksOfData: number,
+ * @param {{ since: string|null, today: string, daysOff?: { first: string, last: string }[] }} at
+ *   `daysOff`: ranges in order that never overlap
+ * @returns {{ weeks: Array<{ start: string, end: string, count: number, off?: number, onDaysOff?: number }>, weeksOfData: number,
  *   recent: number|null, best: number|null, bestStretch: { start: string, end: string }|null,
  *   quietWeeks: number }}  weeks newest first
  */
-export function learnerPace(days, { since, today }) {
+export function learnerPace(days, { since, today, daysOff = [] }) {
     const t = dayNumOf(today);
     if (t == null) throw new TypeError(`learnerPace: today must be YYYY-MM-DD, got ${String(today).slice(0, 20)}`);
     // The facts may come from another party: a date that is not one is left
@@ -123,31 +162,26 @@ export function learnerPace(days, { since, today }) {
             const end = t - 1 - i * 7;
             const start = end - 6;
             if (start < first) break;
-            let count = 0;
-            for (let d = start; d <= end; d++) count += perDay.get(d) || 0;
-            weeks.push({ start: dayStr(start), end: dayStr(end), count });
+            const off = offBetween(daysOff, start, end + 1);
+            let count = 0, onDaysOff = 0;
+            for (let d = start; d <= end; d++) {
+                const done = perDay.get(d) || 0;
+                count += done;
+                if (off && done && offBetween(daysOff, d, d + 1)) onDaysOff += done;
+            }
+            weeks.push({ start: dayStr(start), end: dayStr(end), count, ...(off ? { off, onDaysOff } : {}) });
         }
     }
 
     const n = weeks.length;
-    let recent = null;
-    if (n > 0) {
-        let sum = 0, wsum = 0;
-        for (let i = 0; i < Math.min(n, RECENT_WEEKS); i++) {
-            sum += weeks[i].count * weightOf(i);
-            wsum += weightOf(i);
-        }
-        recent = sum / wsum;
-    }
+    const recent = n > 0 ? meanOf(fullWeeks(weeks.slice(0, RECENT_WEEKS), weightOf)) : null;
 
     // Best run of four (or of every week there is, while there are fewer). Newest
     // first, so of two equal runs the more recent one is named.
     let best = null, bestStretch = null;
     const run = Math.min(n, BEST_RUN_WEEKS);
     for (let i = 0; run > 0 && i + run <= n; i++) {
-        let s = 0;
-        for (let k = i; k < i + run; k++) s += weeks[k].count;
-        const mean = s / run;
+        const mean = meanOf(fullWeeks(weeks.slice(i, i + run), () => 1));
         if (best == null || mean > best + EPS) {
             best = mean;
             bestStretch = { start: weeks[i + run - 1].start, end: weeks[i].end };
@@ -155,7 +189,10 @@ export function learnerPace(days, { since, today }) {
     }
 
     let quietWeeks = 0;
-    while (quietWeeks < n && weeks[quietWeeks].count === 0) quietWeeks++;
+    for (const w of weeks) {
+        if (w.count > 0) break;
+        if ((w.off ?? 0) < 7) quietWeeks++;
+    }
 
     return { weeks, weeksOfData: n, recent, best, bestStretch, quietWeeks };
 }
@@ -208,22 +245,28 @@ function replayRange(blocks, weights, remaining) {
     return { low, high };
 }
 
-function finishRanges(pace, open, t) {
+function finishRanges(pace, open, t, daysOff) {
     const none = { recent: null, best: null };
     if (pace.weeksOfData < RANGE_FROM_WEEKS || !(open > 0)) return none;
-    const asRange = (r, stretch) => (r ? { from: dayStr(t + r.low - 1), to: dayStr(t + Math.max(r.high, r.low + 1) - 1), stretch } : null);
+    const at = (n) => dayStr(afterDaysOff(daysOff, t, n - 1));
+    const asRange = (r, stretch) => (r ? { from: at(r.low), to: at(Math.max(r.high, r.low + 1)), stretch } : null);
 
+    // Days off to come are stepped over (`at`), so a week replayed is a full one.
+    const replay = (weeks, weightOf) => {
+        const full = fullWeeks(weeks, weightOf);
+        return replayRange(full.map(w => w.count), full.map(w => w.weight), open);
+    };
     const k = Math.min(pace.weeksOfData, RECENT_WEEKS);
-    const recentBlocks = pace.weeks.slice(0, k);
+    const recentWeeks = pace.weeks.slice(0, k);
     const recent = asRange(
-        replayRange(recentBlocks.map(w => w.count), recentBlocks.map((_, i) => weightOf(i)), open),
-        { start: recentBlocks[k - 1].start, end: recentBlocks[0].end },
+        replay(recentWeeks, weightOf),
+        { start: recentWeeks[k - 1].start, end: recentWeeks[0].end },
     );
 
     let best = null;
     if (pace.bestStretch) {
         const bestBlocks = pace.weeks.filter(w => w.start >= pace.bestStretch.start && w.end <= pace.bestStretch.end);
-        best = asRange(replayRange(bestBlocks.map(w => w.count), bestBlocks.map(() => 1), open), pace.bestStretch);
+        best = asRange(replay(bestBlocks, () => 1), pace.bestStretch);
     }
     return { recent, best };
 }
@@ -241,9 +284,10 @@ function finishRanges(pace, open, t) {
  * @param {boolean} [course.assigned]       a teacher set the date (implies fixed)
  * @param {boolean} [course.canCheckKnown]  the placement check can run on this course
  * @param {number} [course.otherCourses]    other active courses with a date and open work
+ * @param {{ first: string, last: string }[]} [course.daysOff]  days off, in order, never overlapping
  */
 export function judgeDate(pace, {
-    open, deadline, today, unit = 'topics', fixed = false, assigned = false, canCheckKnown = false, otherCourses = 0,
+    open, deadline, today, unit = 'topics', fixed = false, assigned = false, canCheckKnown = false, otherCourses = 0, daysOff = [],
 }) {
     const t = dayNumOf(today);
     if (t == null) throw new TypeError(`judgeDate: today must be YYYY-MM-DD, got ${String(today).slice(0, 20)}`);
@@ -252,7 +296,7 @@ export function judgeDate(pace, {
     const daysLeft = due == null ? null : due - t;
     // The deadline day is still a day to study on (as `deadlineInfo` in
     // server/today.js counts it): a date is passed only once it has gone by.
-    const weeksLeft = daysLeft != null && daysLeft >= 0 ? Math.max(daysLeft / 7, MIN_HORIZON_WEEKS) : null;
+    const weeksLeft = daysLeft != null && daysLeft >= 0 ? Math.max((daysLeft - offBetween(daysOff, t, due)) / 7, MIN_HORIZON_WEEKS) : null;
     const needed = weeksLeft ? open / weeksLeft : null;
     const recent = pace.recent;
     const best = pace.best;
@@ -298,7 +342,7 @@ export function judgeDate(pace, {
         fits,
         weeksOfData: pace.weeksOfData,
         quietWeeks: pace.quietWeeks,
-        ranges: showsRange ? finishRanges(pace, open, t) : { recent: null, best: null },
+        ranges: showsRange ? finishRanges(pace, open, t, daysOff) : { recent: null, best: null },
         owner: assigned ? 'teacher' : 'learner',
         fixed: locked,
         offers,
@@ -312,17 +356,23 @@ export const STRIP_BANDS = ['on_pace', 'under_pace', 'tight', 'out_of_reach', 'l
  * The weekly amount the "this week" line counts against: open work plus what closed this week,
  * over the weeks left from Monday, rounded up. Closing work leaves it unchanged, so the goal does
  * not move as the learner meets it. Skipping, adding or reopening a topic, an import's cards and
- * a new date do move it. Null under one a week, and with no date ahead.
+ * a new date do move it. Days off have no part of it, in the weeks left or in this one. Null under
+ * one a week, and with no date ahead.
  *
- * @param {{ open: number, doneThisWeek: number, deadline: string|null, weekStart: string }} week
+ * @param {{ open: number, doneThisWeek: number, deadline: string|null, weekStart: string,
+ *   daysOff?: { first: string, last: string }[] }} week
  * @returns {number|null}
  */
-export function weeklyTarget({ open, doneThisWeek, deadline, weekStart }) {
+export function weeklyTarget({ open, doneThisWeek, deadline, weekStart, daysOff = [] }) {
     const due = dayNumOf(deadline);
     const monday = dayNumOf(weekStart);
     if (due == null || monday == null || due < monday) return null;
-    const weeks = Math.max((due - monday) / 7, MIN_HORIZON_WEEKS);
-    const needed = (Math.max(0, open) + Math.max(0, doneThisWeek)) / weeks;
+    // The part of the days before the date that is in this week. Days off after the date are no part of either.
+    const openTo = (day) => day - monday - offBetween(daysOff, monday, day);
+    const before = openTo(due);
+    // No open day before it: all of it is for the date itself, when that is in this week and open.
+    const part = before > 0 ? openTo(Math.min(monday + 7, due)) / before : openTo(Math.min(monday + 7, due + 1)) > 0 ? 1 : 0;
+    const needed = (Math.max(0, open) + Math.max(0, doneThisWeek)) * part;
     return needed < 1 - EPS ? null : Math.ceil(needed - EPS);
 }
 

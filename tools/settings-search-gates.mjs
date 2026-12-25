@@ -11,13 +11,17 @@
 // the table to the app:
 //
 //   1. the table's own shape: unique ids, known pages, `within` naming an entry
-//      of the same page, every name and word list a key in en.json;
+//      of the same page, a page inside a section named as the row that opens it,
+//      every name and word list a key in en.json;
 //   2. every row of server/settingsSchema.js is read by an entry, or excluded
 //      with a reason, or internal, or a credential; no entry reads a credential;
+//      and every entry has its guide (server/settingsGuide.js): what it does, what
+//      it changes, and at which level the assistant may change it, or why never;
 //   3. the pages: each entry's `settingTargetId('<id>')` is drawn by a file its
 //      page renders (followed through the imports from the page's component), and
 //      each literal target a page draws is an entry of THAT page, so a row moved
-//      to another page without its entry, or the other way round, fails here; a
+//      to another page without its entry, or the other way round, fails here, and
+//      the same for the pages inside a section (`<SubPage id>`, `<MainPage>`); a
 //      target built from a variable is refused (it could name anything); every
 //      `<SettingRow>` a page draws carries an id or is listed as not indexed;
 //   4. search: the words people type find the setting ("dark" the theme, "font"
@@ -27,12 +31,14 @@
 //      in every place a credential lives (the settings rows `isSecretSettingKey`
 //      knows, server/secrets.js, a saved connection's key, account and address,
 //      a search address with a password in it): every entry, every page and
-//      "all" are read and searched, and no seeded text may come out. The tools
-//      are exactly the two readers: no tool that writes;
+//      "all" are read, searched and opened, and no seeded text may come out. A
+//      turn starts with readers only: find_setting, read_settings and
+//      open_setting, which brings the tools that change one once it has said
+//      what that means (server/settingActions.js; tools/setting-changes-gates.mjs);
 //   6. `[[go:settings:<id>]]` in an answer becomes a button to that row, and an
 //      unknown id becomes nothing.
 
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -55,9 +61,13 @@ const { default: db } = await import(B + 'database.js');
 const { SETTINGS } = await import(B + 'settingsSchema.js');
 const { isSecretSettingKey } = await import(B + 'auth.js');
 const { setSecrets, MOVED_SETTING_KEYS } = await import(B + 'secrets.js');
-const { SETTINGS_INDEX, SETTINGS_PAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, STATE_ROW_FILES, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
+const { SETTINGS_INDEX, SETTINGS_PAGES, SETTINGS_SUBPAGES, NOT_INDEXED_KEYS, NOT_INDEXED_ROWS, NOT_INDEXED_GROUPS, STATE_ROW_FILES, settingEntry, settingHref } = await import(B + 'settingsIndex.js');
 const { searchSettings, baseLanguage } = await import(B + 'settingsSearch.js');
+const { settingActionTools } = await import(B + 'settingActions.js');
 const { findSetting, readSettings, settingsTools, modelName, KIND_NAMES, READABLE_KEYS, UNSET } = await import(B + 'settingsTools.js');
+const { SETTINGS_GUIDE } = await import(B + 'settingsGuide.js');
+const { SETTABLE_KEYS } = await import(B + 'assistantSettings.js');
+const { VISUAL_KIND_IDS } = await import(B + 'ai.js');
 const { CONNECTION_KINDS } = await import(B + 'aiConnections.js');
 
 let pass = 0, fail = 0;
@@ -104,8 +114,13 @@ console.log('\n1. the table');
     const pagesTs = read('src/components/settings/sections.ts');
     const pageIds = [...pagesTs.matchAll(/\{\s*id:\s*'([a-z]+)'/g)].map(m => m[1]);
     check('the pages are the sections Settings draws', JSON.stringify(pageIds) === JSON.stringify(Object.keys(SETTINGS_PAGES)), pageIds.join(','));
-    const badHref = SETTINGS_INDEX.filter(e => settingHref(e) !== `/settings#${e.page}/${e.id}`);
-    check('an entry opens at /settings#page/id', badHref.length === 0);
+    const badHref = SETTINGS_INDEX.filter(e => settingHref(e) !== `/settings#${e.sub ?? e.page}/${e.id}`);
+    check('an entry opens at /settings#page/id, the page being the one that draws it', badHref.length === 0, badHref.map(e => e.id).join(', '));
+    const badSub = SETTINGS_INDEX.filter(e => e.sub && (SETTINGS_SUBPAGES[e.sub]?.page !== e.page || SETTINGS_SUBPAGES[e.sub].label !== e.group));
+    check('an entry on a page inside a section names that page and its section', badSub.length === 0, badSub.map(e => e.id).join(', '));
+    // A row that is not always drawn (`needs`) falls back to one that is, elsewhere.
+    const farWithin = SETTINGS_INDEX.filter(e => e.within && !e.needs && (settingEntry(e.within)?.sub ?? '') !== (e.sub ?? ''));
+    check('`within` names a row on the same screen', farWithin.length === 0, farWithin.map(e => e.id).join(', '));
 }
 
 // ── 2. Every stored row decided on ─────────────────────────────────────────
@@ -123,6 +138,74 @@ console.log('\n2. every settings row is found, excluded or private');
     check('no entry reads a credential row', secret.length === 0, secret.map(e => e.id).join(', '));
     const secretWithKeys = SETTINGS_INDEX.filter(e => e.secret && (e.keys?.length || e.reader));
     check('a private entry names nothing to read', secretWithKeys.length === 0, secretWithKeys.map(e => e.id).join(', '));
+}
+
+// ── 2b. What the assistant may do about each ───────────────────────────────
+console.log('\n2b. the guide: what each setting does, and who may change it');
+{
+    const ids = SETTINGS_INDEX.map(e => e.id);
+    const guided = Object.keys(SETTINGS_GUIDE);
+    check('every setting has its guide, and no guide is for a setting that is gone',
+        ids.every(id => guided.includes(id)) && guided.every(id => ids.includes(id)),
+        `no guide: ${ids.filter(id => !guided.includes(id)).join(', ')} | stale: ${guided.filter(id => !ids.includes(id)).join(', ')}`);
+    const each = Object.entries(SETTINGS_GUIDE).map(([id, g]) => ({ id, g, keys: settingEntry(id)?.keys ?? [], entry: settingEntry(id) }));
+    const mute = each.filter(({ g }) => !(g.does?.length > 10) || !(g.changes?.length > 6));
+    check('each says what it does and what changing it changes', mute.length === 0, mute.map(x => x.id).join(', '));
+    const levels = ['marker', 'apply', 'ask', 'links', 'break'];
+    const undecided = each.filter(({ g }) => (g.act === undefined) === (g.readOnly === undefined)
+        || (g.act !== undefined && !levels.includes(g.act)) || (g.readOnly !== undefined && g.readOnly.length < 20));
+    check('each is either changeable at a named level, or says why the assistant never changes it', undecided.length === 0, undecided.map(x => x.id).join(', '));
+    const tooled = each.filter(({ g }) => g.act === 'apply' || g.act === 'ask');
+    const loose = tooled.flatMap(({ id, g, keys }) => keys.filter(key => (key in (g.rows ?? {})) === (key in (g.leave ?? {}))).map(key => `${id}/${key}`));
+    check('every row of a changeable setting is taken, or left out with a reason', loose.length === 0, loose.join(', '));
+    const foreign = each.flatMap(({ id, g, keys }) => [...Object.keys(g.rows ?? {}), ...Object.keys(g.leave ?? {})].filter(key => !keys.includes(key)).map(key => `${id}/${key}`));
+    check('no guide names a row its setting does not hold', foreign.length === 0, foreign.join(', '));
+    // The line that matters most: whatever the levels say, these rows are nobody's
+    // to change through a chat.
+    const barred = (key) => isSecretSettingKey(key) || MOVED_SETTING_KEYS.includes(key) || SETTINGS[key]?.writable !== 'client'
+        || ['network', 'desktop', 'internal'].includes(SETTINGS[key]?.sensitivity);
+    const taken = each.flatMap(({ g }) => Object.keys(g.rows ?? {}));
+    check('no credential, address, desktop or app-written row can be changed', taken.length > 20 && !taken.some(barred), taken.filter(barred).join(', '));
+    // 'break' writes no row: its block is only shown, and the learner's press goes to /api/breaks.
+    const open = each.filter(({ g, entry, keys }) => g.act && (entry?.secret || (g.act === 'break' ? g.rows : keys.some(barred))));
+    check('a private setting, or one holding such a row, is never at a changeable level', open.length === 0, open.map(x => x.id).join(', '));
+    const billed = taken.filter(key => /model/.test(key) || SETTINGS[key]?.validate?.allows.kind === 'data');
+    check('no row that names a model can be changed', billed.length === 0, billed.join(', '));
+    const now = tooled.filter(({ g }) => g.act === 'apply').flatMap(({ g }) => Object.keys(g.rows)).filter(key => SETTINGS[key].sensitivity !== 'ui');
+    check('only a row about how the app looks is changed at once', now.length === 0, now.join(', '));
+    const markers = each.filter(({ g }) => g.act === 'marker').flatMap(x => x.keys);
+    check('the marker level is exactly the rows the page applies from a marker',
+        JSON.stringify([...markers].sort()) === JSON.stringify([...SETTABLE_KEYS].sort()), `${markers.filter(key => !SETTABLE_KEYS.includes(key))} | ${SETTABLE_KEYS.filter(key => !markers.includes(key))}`);
+    // The names of the values, against what the row's own validator takes.
+    const accepts = (key, v) => { try { SETTINGS[key].validate(v); return true; } catch { return false; } };
+    const wrong = [];
+    for (const { g } of tooled) for (const [key, row] of Object.entries(g.rows ?? {})) {
+        const { kind, values = [] } = SETTINGS[key].validate.allows;
+        const named = Object.keys(row.values ?? {});
+        if (kind === 'choice' && (named.length !== values.length || !values.every(v => named.includes(v)))) wrong.push(`${key}: names ${named} for ${values}`);
+        if (kind === 'switch' && !values.every(v => named.includes(v))) wrong.push(`${key}: no name for one side`);
+        if (kind === 'list' && (!row.lists || !named.every(v => accepts(key, v)) || [...named].sort().join() !== [...VISUAL_KIND_IDS].sort().join())) wrong.push(`${key}: not the kinds there are`);
+        if (kind === 'fraction' && !row.percent) wrong.push(`${key}: a fraction the page shows as a percent`);
+        if (row.levels && (kind !== 'number' || row.levels[0] !== String(SETTINGS[key].validate.allows.min) || row.levels.at(-1) !== String(SETTINGS[key].validate.allows.max)
+            || !row.levels.every(v => accepts(key, v)))) wrong.push(`${key}: levels off the row's range`);
+        if (row.words && JSON.stringify(Object.keys(row.words)) !== JSON.stringify(named)) wrong.push(`${key}: words for other values`);
+        if ((row.offer ?? []).some(v => !accepts(key, v) || !named.includes(v))) wrong.push(`${key}: offers what the row refuses`);
+        if (!['choice', 'switch', 'list', 'fraction', 'number', 'colour'].includes(kind)) wrong.push(`${key}: no way to say a ${kind}`);
+    }
+    check('each row names the values its validator takes, and offers no other', wrong.length === 0, wrong.join(' | '));
+    const words = tooled.flatMap(({ g }) => Object.values(g.rows ?? {}).flatMap(r => [r.label, ...Object.values(r.values ?? {})]));
+    const missing = [...new Set(words.filter(w => !(w in en)))];
+    check('every name in the guide is a key in en.json', missing.length === 0, missing.join(' | '));
+    const pages = readdirSync(join(ROOT, 'src'), { recursive: true }).filter(f => /\.tsx?$/.test(f) && /settingsGuide/.test(read(join('src', f))));
+    // The slider's levels are the page's, computed there.
+    const pattern = await (await import('./lib/bundleTs.mjs')).bundleTs('src/utils/pagePattern.ts', scratch, { what: 'the pattern levels', platform: 'node', needs: ['storedPatternStrength', 'storedPatternSize', 'storedPatternSpacing'] });
+    if (pattern) {
+        const rows = SETTINGS_GUIDE.background.rows;
+        const off = [['page_pattern_strength', pattern.storedPatternStrength], ['page_pattern_size', pattern.storedPatternSize], ['page_pattern_spacing', pattern.storedPatternSpacing]]
+            .filter(([key, stored]) => rows[key].levels.length !== 10 || rows[key].levels.some((v, i) => v !== stored(i + 1)));
+        check('a pattern level is stored as the page stores it', off.length === 0, off.map(x => x[0]).join(', '));
+    }
+    check('no page bundles the guide', pages.length === 0, pages.join(', '));
 }
 
 // ── 3. The pages draw the table ────────────────────────────────────────────
@@ -213,6 +296,54 @@ console.log('\n3. the pages');
     check('every row listed as not indexed names a real label', staleRows.length === 0, staleRows.map(r => r.label).join(', '));
     check('every file of state rows is drawn, with a reason', STATE_ROW_FILES.every(s => s.why && allFiles.has(s.file)));
     check('no group is excluded without a reason', NOT_INDEXED_GROUPS.every(g => g.why));
+    // The pages inside a section. What each <SubPage id> and <MainPage> holds: the
+    // targets written in it, and those of every component it renders.
+    const screens = new Map(); // sub id, or 'main:<file>' -> { file, ids }
+    for (const file of allFiles) {
+        if (!file.endsWith('.tsx') || file.endsWith('/SubPage.tsx')) continue;
+        const local = new Map();
+        const ast = parseTsx(read(file), file);
+        forEachChild(ast, function collect(node) {
+            if (node.type === 'FunctionDeclaration' && node.id) local.set(node.id.name, node);
+            forEachChild(node, collect);
+        });
+        const idsUnder = (start) => {
+            const ids = new Set();
+            const done = new Set();
+            const visit = (node) => {
+                if (isCall(node) && node.callee?.name === 'settingTargetId' && isStringish(node.arguments[0])) ids.add(stringText(node.arguments[0]));
+                if (node.type === 'JSXOpeningElement' && /^[A-Z]/.test(node.name?.name ?? '') && !done.has(node.name.name)) {
+                    done.add(node.name.name);
+                    if (local.has(node.name.name)) visit(local.get(node.name.name));
+                    else {
+                        const from = importOf(file, node.name.name);
+                        if (from) for (const f of reach(from)) for (const [id, files] of targets) if (files.has(f)) ids.add(id);
+                    }
+                }
+                forEachChild(node, visit);
+            };
+            visit(start);
+            return ids;
+        };
+        forEachChild(ast, function find(node) {
+            if (node.type === 'JSXElement' && ['SubPage', 'MainPage'].includes(node.openingElement.name?.name)) {
+                const id = node.openingElement.attributes.find(a => a.name?.name === 'id')?.value?.value;
+                screens.set(id ?? `main:${file}`, { file, ids: idsUnder(node) });
+            }
+            forEachChild(node, find);
+        });
+    }
+    const subsMissing = Object.entries(SETTINGS_SUBPAGES).filter(([id, s]) => !screens.has(id) || !pagesOf(screens.get(id).file).includes(s.page));
+    check('every page inside a section is drawn by its section', subsMissing.length === 0, subsMissing.map(([id]) => id).join(', '));
+    // A section with no pages inside it (Devices & security) has no <MainPage> either.
+    const mainsOf = (page) => [...screens].filter(([k, s]) => k.startsWith('main:') && pagesOf(s.file).includes(page)).map(([, s]) => s);
+    const onScreen = (e, sub) => sub
+        ? !!screens.get(sub)?.ids.has(e.id)
+        : mainsOf(e.page).length === 0 || mainsOf(e.page).some(s => s.ids.has(e.id));
+    const wrongScreen = SETTINGS_INDEX.filter(e => !onScreen(e, e.sub));
+    check('every entry\'s row is drawn on the screen the entry names', wrongScreen.length === 0, wrongScreen.map(e => `${e.id} (${e.sub ?? 'main'})`).join(', '));
+    const swapped = SETTINGS_INDEX.filter(e => e.sub && onScreen(e, e.sub === 'records' ? 'deleted' : 'records'));
+    check('…and a row moved to another screen is caught', swapped.length === 0, swapped.map(e => e.id).join(', '));
     // The move the table is built for: a row on another page than its entry says.
     const moved = SETTINGS_INDEX.map(e => ({ ...e, page: e.page === 'general' ? 'library' : 'general' }));
     const caught = moved.filter(e => ![...(targets.get(e.id) ?? [])].some(f => pagesOf(f).includes(e.page)));
@@ -324,10 +455,10 @@ console.log('\n5. the assistant\'s readers');
 {
     // A library that never touched a setting: the answer is what the app does,
     // not that nothing is stored. The expected words are written out here.
-    const fresh = readSettings('ai-enabled, run-code, spelling, resource-hunting, photos, activity-log, updates, labs-screen-teacher, time-limits, background').context;
+    const fresh = readSettings('ai-enabled, run-code, spelling, resource-hunting, photos, activity-log, updates, labs-screen-teacher, time-limits, background, remember-offers').context;
     const expected = ['ai_enabled = on', 'code_runner = on', 'forgive_spelling = off', 'creation_find_resources = on', 'lesson_reads_links = on',
         'creation_find_photos = on', 'activity_log_enabled = on', 'update_check = off', 'update_channel = stable', 'labs_screen_teacher = off',
-        'drill_time_scale = 1', 'page_pattern = none'];
+        'drill_time_scale = 1', 'page_pattern = none', 'remember_offers = on'];
     const wrong = expected.filter(e => !fresh.includes(e));
     check('a setting never touched is read as what the app does', wrong.length === 0, `${wrong.join(', ')} in ${fresh}`);
     // The desktop rows are offered only there, so they are read as the desktop app reads them.
@@ -376,7 +507,9 @@ console.log('\n5. the assistant\'s readers');
         { run(findSetting, arg); run(readSettings, arg); }
     // The handlers are async: their answers, not the promises.
     const handlerOut = [];
-    for (const tool of settingsTools()) for (const arg of ['all', 'password', 'ai', 'devices', 'theme']) handlerOut.push(JSON.stringify(await tool.run(arg)));
+    for (const tool of [...settingsTools(), ...settingActionTools({ typed: () => [] })]) {
+        for (const arg of ['all', 'password', 'ai', 'devices', 'theme', ...SETTINGS_INDEX.map(e => e.id)]) handlerOut.push(JSON.stringify(await tool.run(arg)));
+    }
     check('the registered handlers answer with text', handlerOut.every(o => o.length > 40 && o !== '{}'), handlerOut.find(o => o.length <= 40));
     outputs.push(...handlerOut);
     const leaked = outputs.filter(o => o.includes(SEED) || /example\.com/.test(o) || o.includes('user:'));
@@ -397,14 +530,14 @@ console.log('\n5. the assistant\'s readers');
     const envModel = say(readSettings, 'ai-connections');
     delete process.env.AI_MODEL;
     check('the model in use is the one the server calls (AI_MODEL wins over the row)',
-        /model in use: llama3\.1:8b/.test(envModel) && !/model in use: gpt-test-model/.test(envModel), envModel);
+        /main model in use: llama3\.1:8b/.test(envModel) && !/model in use: gpt-test-model/.test(envModel), envModel);
     // The row the other provider left behind is not the model in use.
     put.run('ai_provider', 'openai');
     put.run('ai_openai_model', 'vendor/served-model');
     const inUse = say(readSettings, 'ai-model');
     db.prepare("DELETE FROM settings WHERE key IN ('ai_provider', 'ai_openai_model')").run();
     check('the model setting names the one that answers, not the other provider\'s old row',
-        /model in use: vendor\/served-model/.test(inUse) && !/gpt-test-model/.test(inUse), inUse);
+        /main model in use: vendor\/served-model/.test(inUse) && !/gpt-test-model/.test(inUse), inUse);
     // The path is the words on the screen, whatever language that is in.
     put.run('ui_language', 'ru');
     const localised = [say(findSetting, 'тёмная тема'), say(readSettings, 'theme')];
@@ -481,8 +614,8 @@ console.log('\n5. the assistant\'s readers');
     check('read_settings names an id it does not know', /Not a setting or page here: nosuchsetting/.test(unknownIds), unknownIds);
     const found = say(findSetting, 'dark mode');
     check('find_setting says where it lives, what it holds, and how to open it', /Settings/.test(found) && /dark/i.test(found) && found.includes('[[go:settings:theme]]'), found);
-    const names = settingsTools().map(t => t.name).sort();
-    check('the assistant has exactly the two readers, no writer', JSON.stringify(names) === JSON.stringify(['find_setting', 'read_settings']), names.join(', '));
+    const names = [...settingsTools(), ...settingActionTools({ typed: () => [] })].map(t => t.name).sort();
+    check('a turn starts with exactly three settings tools, and all of them read', JSON.stringify(names) === JSON.stringify(['find_setting', 'open_setting', 'read_settings']), names.join(', '));
     const src = read('server/settingsTools.js');
     check('the readers never run a write statement', !/\b(INSERT|UPDATE|DELETE|REPLACE)\b/.test(src) && !/setSetting|\.run\(/.test(src));
     check('the readers never import the credentials store or the connection helpers, nor name a key or account column', !/secrets\.js|listConnections|getSecret|api_key|account/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')));
@@ -493,7 +626,8 @@ console.log('\n5b. what the screens draw');
 {
     const { bundleTs } = await import('./lib/bundleTs.mjs');
     const actions = read('src/components/AiActions.tsx');
-    const bare = settingsTools().map(t => t.name).filter(name => !actions.includes(`${name}: SlidersHorizontal`)
+    const opener = settingActionTools({ typed: () => [] })[0];
+    const bare = [...settingsTools().map(t => t.name), opener.name, ...opener.brings].filter(name => !actions.includes(`${name}: SlidersHorizontal`)
         || !actions.includes(`a.tool === '${name}' ? tr(`) || !actions.includes(`case '${name}':`));
     check('each lookup has its icon, its words on the row and its words in the header', bare.length === 0, bare.join(', '));
     const cap = await bundleTs('src/utils/searchCap.ts', scratch, { what: 'the result cut', platform: 'node', needs: ['capResults'] });

@@ -1,6 +1,8 @@
+import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
+import type { ModelIdentity } from './utils/modelNames';
 import type { AnswerTiming } from './utils/answerClock';
 import { newAttemptId } from './utils/attemptId';
 import type { ItemReport, ItemReportTarget, ReportReason, ReportSurface, ScreenItem, WrittenBy } from './utils/itemReports';
@@ -8,6 +10,9 @@ import { todayStr } from './utils/tree';
 import type { FailureFacts } from './utils/failureCause';
 import { serverText } from './utils/serverText';
 import { readSse } from './utils/sse';
+import type { WaitingAnswer } from './offline/answerStore';
+import { readServerClock } from './offline/serverClock';
+import { noteTopic } from './offline/topicNames';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
@@ -15,7 +20,7 @@ import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
 import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
-import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, AttachmentRefusal, AiAction, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, FeedStats, FeedConsumeResult, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncKeptItem, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
+import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
 import type { LiveEvent, LiveHelpLevel, LiveHistory, LiveRecord, LiveState, LiveStatus, LiveWindow } from './components/live/liveTypes';
 import type { ExplainKind } from './utils/lessonSelection';
@@ -84,7 +89,7 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     // reports its timeouts itself, and a caller's abort says nothing.
     return fetch(url, { ...init, headers }).then(
         (res) => {
-            if (answeredByServer(res)) noteAnswered();
+            if (answeredByServer(res)) { noteAnswered(); readServerClock(res, init.method); }
             else noteNoAnswer(undefined, background);
             return res;
         },
@@ -98,13 +103,16 @@ function apiFetch(url: string, init: RequestInit = {}, background = false): Prom
     );
 }
 
+/** `seen`: called with the head of the server's reply, whatever its status and before its body. */
+type RequestOptions = RequestInit & { timeout?: number; seen?: (res: Response) => void };
+
 /** Every JSON call, its reads counted while open (`utils/screenSwap.ts`: a new
  *  screen is shown once the reads it started have come back). */
-function request<T>(url: string, options?: RequestInit & { timeout?: number }): Promise<T> {
+function request<T>(url: string, options?: RequestOptions): Promise<T> {
     return trackRead(sendRequest<T>(url, options), options?.method, `${BASE}${url}`);
 }
 
-async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: number }, reauthAsked = false): Promise<T> {
+async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked = false): Promise<T> {
     const timeout = options?.timeout ?? 30000;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -135,6 +143,7 @@ async function sendRequest<T>(url: string, options?: RequestInit & { timeout?: n
         // A proxy in front of the server answering for it (`answeredByServer`):
         // the same as no answer to every caller.
         if (!answeredByServer(res)) throw unreachedError(`API error: ${res.status}`);
+        options?.seen?.(res);
 
         if (!res.ok) {
             let errorMessage = `API error: ${res.status}`;
@@ -642,7 +651,7 @@ export interface DashboardQuizAttempt {
 interface ChatStreamHandlers {
     signal?: AbortSignal;
     /** `content` and `actions` are the STORED turn — a pair, measured in the same text. */
-    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null }) => void;
+    onDone?: (meta: { assistantMessageId: number | null; cancelled?: boolean; content?: string | null; actions?: AiAction[] | null; answeredBy?: ModelIdentity | null; settingsBefore?: ChatMessage['settings_before']; photos?: ChatPhoto[] | null }) => void;
     onThinking?: (chars: number) => void;
     onThinkingChunk?: (text: string) => void;
     onTask?: (taskId: string) => void;
@@ -812,6 +821,10 @@ async function* streamChatSse(
                 cancelled: !!json.cancelled,
                 content: typeof json.content === 'string' ? json.content : null,
                 actions: Array.isArray(json.actions) ? json.actions as AiAction[] : null,
+                answeredBy: json.answeredBy ?? null,
+                settingsBefore: json.settingsBefore ?? null,
+                // The photos the stored answer placed, drawn at its `[[photo:<id>]]` lines.
+                photos: Array.isArray(json.photos) ? json.photos as ChatPhoto[] : null,
             });
             return;
         }
@@ -897,6 +910,11 @@ async function* streamCreationSse(path: string, payload: unknown, signal?: Abort
 // One presentation of an answer's id (`utils/attemptId.ts`), named here for every caller.
 export { newAttemptId };
 
+function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
+    for (const c of cards) noteTopic(c.node_id, c.node_uuid);
+    return cards;
+}
+
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
@@ -976,7 +994,8 @@ export const api = {
     purgeDeleted: (table: DeletedItem['table'], id: number) => request<{ removed: boolean }>(`/deleted/${table}/${id}`, { method: 'DELETE' }),
 
     // Nodes
-    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`),
+    getNodes: (projectId: number) => request<Node[]>(`/projects/${projectId}/nodes`)
+        .then((nodes) => { for (const n of nodes) noteTopic(n.id, n.uuid); return nodes; }),
     /** The rows by name only, for the creation screen's tree. */
     getNodeTitles: (projectId: number) => request<NodeTitle[]>(`/projects/${projectId}/nodes?shape=titles`),
     /** A topic's Overview (a note's Material) and notes, which the outline leaves out. */
@@ -1019,7 +1038,9 @@ export const api = {
     // Desktop copies only (server/appUpdate.js): fetch the release the last
     // check found, then hand over to the launcher to install it.
     downloadUpdate: () => request<UpdateStatus>('/updates/download', { method: 'POST' }),
-    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST' }),
+    // `stays`: this page waits for the new version and loads it, so the window
+    // it is in need not be closed and opened again.
+    restartToUpdate: () => request<{ restarting: boolean; version: string; before?: string | null }>('/updates/restart', { method: 'POST', body: JSON.stringify({ stays: true }) }),
     dismissUpdateResult: () => request<UpdateStatus>('/updates/result/dismiss', { method: 'POST' }),
     cancelUpdateDownload: () => request<UpdateStatus>('/updates/cancel', { method: 'POST' }),
 
@@ -1083,6 +1104,10 @@ export const api = {
     getSettings: () => request<Record<string, string>>('/settings'),
     /** `keepalive`: a write sent as the page goes away outlives the page. */
     setSetting: (key: ClientSettingKey, value: string, keepalive = false) => request<{ success: boolean }>(`/settings/${key}`, { method: 'PUT', body: JSON.stringify({ value }), keepalive }),
+
+    /** The background section is open: the server gets this photo's looks ready
+     *  to be redrawn in any colour (server/pagePhotoWorker.js). */
+    warmPagePhoto: (id: string, dark: boolean) => apiFetch(`${BASE}/page-photo/${id}/warm?dark=${dark ? 1 : 0}`, { method: 'POST' }),
 
     /** Your photo behind the page (Settings → Appearance → Background), sent
      *  already redrawn (`prepareImage`). Resolves with the id the setting
@@ -1174,8 +1199,13 @@ export const api = {
     syncNow: () => request<{ ok?: boolean; refused?: string }>('/sync-client/now', { method: 'POST' }),
     syncFocus: () => request<{ ok: boolean }>('/sync-client/focus', { method: 'POST' }),
     syncDisconnect: () => request<SyncState>('/sync-client/disconnect', { method: 'POST', timeout: 20000 }),
+    /** The computers that sync with the same account; the computer asks the server for each read. */
+    getSyncComputers: () => request<SyncComputers>('/sync-client/computers', { timeout: 15000 }),
     getSyncKept: () => request<{ kept: SyncKeptItem[] }>('/sync-client/kept'),
-    forgetSyncKept: (id: number) => request<{ ok: boolean }>(`/sync-client/kept/${id}`, { method: 'DELETE' }),
+    /** An entry is named by its number and its time: the computer uses a freed number again. */
+    forgetSyncKept: (item: SyncKeptItem) => request<{ ok: boolean }>(`/sync-client/kept/${item.id}?at=${encodeURIComponent(item.keptAt)}`, { method: 'DELETE' }),
+    restoreSyncKept: (item: SyncKeptItem) =>
+        request<SyncRestoreResult>(`/sync-client/kept/${item.id}/restore`, { method: 'POST', body: JSON.stringify({ keptAt: item.keptAt }) }),
     /** A server of the person's own (`/connect`): may a computer connect to this library. */
     getSyncConnectInfo: () => request<{ available: boolean; owner?: boolean; name: string }>('/sync/connect/info'),
     /** The owner pressed Connect: a one-time code for that computer, and where the browser takes it. */
@@ -1197,7 +1227,23 @@ export const api = {
     // server only assembles the prompt text and, later, merges the reply the
     // learner brings back.
     /** The study week and pace a new course with a deadline is sized with. */
-    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null }>('/pace/new-course'),
+    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null; daysOff: { first: string; last: string }[] }>('/pace/new-course'),
+
+    // Days off, and the reviews shared out after days away (server/routes/breaks.js).
+    // Every write answers with the whole view.
+    getBreaks: () => request<BreaksData>('/breaks'),
+    previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
+    /** `without`: ids taken out in the same write. With no dates, only that. */
+    addDaysOff: (first?: string, last?: string, without?: number[]) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last, without }) }),
+    /** `whole`: Undo. Otherwise the days of it that passed stay days off. */
+    removeDaysOff: (id: number, whole = false) => request<BreaksData>(`/breaks/${id}${whole ? '?whole=1' : ''}`, { method: 'DELETE' }),
+    endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),
+    studyOnDayOff: (id: number) => request<BreaksData>(`/breaks/${id}/study`, { method: 'POST' }),
+    previewSpread: (days: number) => request<CatchUpChoice | null>(`/breaks/spread?days=${days}`),
+    spreadReviews: (days: number) => request<BreaksData>('/breaks/spread', { method: 'POST', body: JSON.stringify({ days }) }),
+    /** Back to the plan stored before (`to`), while `from` is still the one in force. */
+    undoSpread: (from: string, to: string) => request<BreaksData>('/breaks/spread/undo', { method: 'POST', body: JSON.stringify({ from, to }) }),
+    reviewMoreToday: () => request<BreaksData>('/breaks/more', { method: 'POST' }),
     outlineBrief: (fields: OutlineBriefFields) =>
         request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
     authoringPhases: (projectId: number) =>
@@ -1251,8 +1297,9 @@ export const api = {
         const res = await apiFetch(`${BASE}/import/bundle`, { method: 'POST', body: form });
         if (!res.ok) {
             let msg = `Import failed: ${res.status}`;
-            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
-            throw new Error(msg);
+            let data: unknown;
+            try { data = await res.json(); msg = serverText(data) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { data });
         }
         return res.json();
     },
@@ -1326,7 +1373,7 @@ export const api = {
         request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards`),
 
     getDueFlashcards: (projectId: number) =>
-        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`),
+        request<ProjectFlashcard[]>(`/projects/${projectId}/flashcards/due`).then(noteCardTopics),
 
     // ---- deck projects ------------------------------------------------------
     //
@@ -1833,6 +1880,15 @@ export const api = {
     applyAssistantOutline: (body: { projectId: number; ops: OutlineOp[]; stamp: string; source?: string | null }) =>
         request<{ id: number; steps: OutlineStep[]; created: number[] }>('/assistant/outline', { method: 'POST', body: JSON.stringify(body) }),
 
+    /** Make a change to a setting or a search link the assistant prepared; one that no
+     *  longer fits what is there is a 409 with the change as it stands in `data.change`. */
+    applyAssistantSetting: (change: AssistantChange) =>
+        request<{ change: AssistantChange }>('/assistant/settings', { method: 'POST', body: JSON.stringify(change) }),
+
+    /** Apply was pressed on a setting an answer named and the server held back: what it replaced, kept with the message until it is `undone`. */
+    noteSettingPressed: (body: { messageId: number; key: string; was: string | number; undone?: boolean }) =>
+        request<{ noted: boolean }>('/assistant/settings/pressed', { method: 'POST', body: JSON.stringify(body) }),
+
     /** The change applied from one block of a stored message, for a preview drawn again. */
     getAssistantEdit: (source: string) =>
         request<{ edit: AssistantEditRecord | null }>(`/assistant/edits?source=${encodeURIComponent(source)}`),
@@ -1877,25 +1933,6 @@ export const api = {
     findNodeResources: (nodeId: number) =>
         request<{ added: number; resources: Resource[] }>(`/ai/nodes/${nodeId}/find-resources`, {
             method: 'POST',
-        }),
-
-    // Record a completed practice-drill round as mastery evidence for the node.
-    // Tagged `drill` server-side: feeds the BKT retention estimate + decay timer
-    // but never the completion gate's raw-assessment clause (practice ≠ proof).
-    // `items` names each answer (`drillItemKey`), so a reported item can be
-    // taken out of this round again.
-    // `attemptId`: one per round, the same on a resend (a round kept on the
-    // device while the computer was gone), so the round is written once.
-    // `answers`: beside `items`, what each was answered and its answer clock (the answer record).
-    recordDrillResult: (nodeId: number, score: number, total: number, drillKey?: string, items?: { k: string; c: boolean }[], attemptId?: string,
-        answers?: { responses?: string[]; timings?: (AnswerTiming | null)[] }) =>
-        request<{ mastery_score: number }>(`/nodes/${nodeId}/mastery/drill`, {
-            method: 'POST',
-            body: JSON.stringify({
-                score, total, ...(drillKey ? { drillKey } : {}), ...(items?.length ? { items } : {}), ...(attemptId ? { attemptId } : {}),
-                ...(items?.length && answers?.responses ? { responses: answers.responses } : {}),
-                ...(items?.length && answers?.timings ? { timings: answers.timings } : {}),
-            }),
         }),
 
     // The last full round of each drill on a topic, keyed by `drillKeyOf`.
@@ -2191,10 +2228,9 @@ export const api = {
 
     getFlashcards: (nodeId: number) => request<Flashcard[]>(`/ai/flashcards/${nodeId}`),
 
-    // `rating`, `undo_review` and `undo_of` are not card columns: they tell the
-    // endpoint to append to, or take back from, the review log (see
-    // src/utils/srs.ts). A stale undo is refused with `data.conflict`.
-    updateFlashcard: (id: number, data: Partial<Flashcard> & { rating?: number; undo_review?: boolean; undo_of?: string }) =>
+    // What is on the card. A rating and its undo go to the same address as
+    // answers (`offline/ratings.ts`).
+    updateFlashcard: (id: number, data: Partial<Flashcard>) =>
         request<Flashcard>(`/ai/flashcards/${id}`, {
             method: 'PUT',
             body: JSON.stringify(data)
@@ -2384,6 +2420,19 @@ export const api = {
     getEmbeddingModels: () =>
         request<{ provider: string; available: boolean; models: string[] }>('/embeddings/models'),
 
+    // Answers that may come late (src/offline/answerSender.ts, server/answerTime.js).
+    /** One answer under its own name. `said` gets the server's word on it, or null, even when the body does not arrive. */
+    sendAnswer: (answer: Pick<WaitingAnswer, 'method' | 'path' | 'body' | 'zone'>, name: string, said: (word: string | null) => void, keepalive = false) =>
+        request<unknown>(answer.path, {
+            method: answer.method,
+            headers: { 'Content-Type': 'application/json', 'X-Answer': name, ...(answer.zone ? { 'X-Time-Zone': answer.zone } : {}) },
+            body: JSON.stringify(answer.body),
+            seen: (res) => said(res.headers.get('X-Answer-Outcome')),
+            keepalive,
+        }),
+    /** The build on the server's disk, and which late answers it can date. */
+    getBuild: () => request<{ buildId: string | null; answerTimes?: number }>('/build'),
+
     // The study clock (src/hooks/useStudyClock.ts, server/studyTime.js).
     /** One flush of counted time. `keepalive` lets it outlive the page that sent it. */
     sendStudyTime: (body: { flushId: string; entries: import('./utils/studyTime').StudyEntry[] }, keepalive = false) =>
@@ -2532,7 +2581,10 @@ export const api = {
             params.set('practice', String(practice.nodeId));
             params.set('rounds', String(practice.rounds));
         }
-        return request<FeedResponse>(`/feed?${params.toString()}`);
+        return request<FeedResponse>(`/feed?${params.toString()}`).then((page) => {
+            for (const [id, uuid] of Object.entries(page.topics ?? {})) noteTopic(Number(id), uuid);
+            return page;
+        });
     },
 
     // The day's header without its stream: a plan changed from Today redraws its deadline.
@@ -2580,10 +2632,6 @@ export const api = {
     retryLessonWrite: (nodeId: number) =>
         request<{ lessonWrite: LessonWrite | null }>(`/feed/nodes/${nodeId}/lesson/retry`, { method: 'POST' }),
 
-    // A topic's questions asked before its first part: recorded once, never evidence.
-    recordPreQuestions: (nodeId: number, body: { outcome: 'answered' | 'skipped'; items: { ref: string; correct: boolean | null }[] }) =>
-        request<{ ok: true; duplicate?: true }>(`/feed/nodes/${nodeId}/pre-questions`, { method: 'POST', body: JSON.stringify(body) }),
-
     // The learner's own account of a lesson part, marked against the part; with
     // `reply`, an answer to the question a marking asked back (`dontKnow`:
     // the learner said they do not know, and `text` is empty).
@@ -2604,7 +2652,7 @@ export const api = {
     // A checkpoint card's numbers as they are now (CheckpointCard re-asks as
     // the learner answers the topic above it).
     getCheckpointFacts: (nodeId: number) =>
-        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
+        request<Pick<FeedCheckpointCard, 'feedCorrect' | 'feedTotal' | 'masteryScore' | 'gateScore' | 'shownScore' | 'practiceCeiling' | 'practiceRight' | 'practiceTotal' | 'eligible' | 'borrowedEstimate' | 'borrowedFrom' | 'practiceLifted' | 'evidenceCount' | 'checkFailed' | 'nodeStatus' | 'gateMode'>>(`/feed/nodes/${nodeId}/checkpoint`),
 
     // Persist an in-session visual repair into the cached card it was read in,
     // so the next load renders the fixed spec instead of repairing again (see
@@ -2617,23 +2665,6 @@ export const api = {
             method: 'PUT',
             body: JSON.stringify({ original, repaired }),
         }),
-
-    consumeFeedCard: (payload: {
-        key: string;
-        kind: 'lesson' | 'question' | 'recall' | 'reask';
-        feedItemId?: number | null;
-        nodeId?: number;
-        result?: FeedConsumeResult;
-        /** One per presentation of the card; the same again on a retry (`newAttemptId`). */
-        attemptId?: string;
-        /** A bank question's uuid: its key's position moves when the bank does. */
-        uuid?: string;
-        /** The answer clock, read when the answer was given. */
-        timing?: AnswerTiming;
-    }) => request<{ ok: boolean; duplicate?: boolean; stats: FeedStats }>('/feed/consume', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-    }),
 
     // PAPER PRACTICE (work by hand, photograph, get marked — server/paper.js)
 
@@ -2676,7 +2707,7 @@ export const api = {
             { method: 'POST', body: JSON.stringify({ metCount, ...(timing ? { timing } : {}) }) },
         ),
 
-    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due'),
+    getAllDueFlashcards: () => request<GlobalDueFlashcard[]>('/flashcards/due').then(noteCardTopics),
 
     /** The ledger behind the feed header's chips — see server/today.js. */
     getTodayActivity: (date?: string) =>

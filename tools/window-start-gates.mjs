@@ -419,7 +419,8 @@ if (bootReport) {
 }
 
 console.log('\n--- the desktop window watch -------------------------------------------');
-const { createDesktop } = await import('../server/desktop.js');
+const desktopModule = await import('../server/desktop.js');
+const { createDesktop } = desktopModule;
 {
     const profileDir = mkdtempSync(join(tmpdir(), 'tm-window-watch-'));
     const marker = join(profileDir, 'window-build.txt');
@@ -456,7 +457,11 @@ const { createDesktop } = await import('../server/desktop.js');
             // page starts, so one that never does (closed blank, the app quit
             // within the minute) leaves nothing for the next launcher to trust.
             writeFileSync(marker, 'b2b2b2b2b2b2b2b2\n');
+            const beforeLaunch = desktopModule.ownWindowSeen?.();
             d.windowOpened?.();
+            // Its page has said nothing yet, and it must not be closed as the
+            // window an update left behind.
+            check('the launcher hears of a window as it comes in, before its page speaks', [beforeLaunch, desktopModule.ownWindowSeen?.()], [false, true]);
             check('a window opening removes the marker until its page starts', markerNames(), null);
             clock += 5_000;
             await ping({ clientId: 'w1', build: 'a1a1a1a1a1a1a1a1' });
@@ -502,6 +507,32 @@ const { createDesktop } = await import('../server/desktop.js');
             await ping({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
             ok('...its own page is', lines.length === 1 && /^\[window\]/.test(lines[0]), lines.join(' | '));
             check('...and the marker names the build again', markerNames(), 'b2b2b2b2b2b2b2b2');
+
+            // After an update the window it was asked in stays, and this run
+            // opened none. Without its marker the next start would clear the
+            // pages the update has just stored.
+            build = 'c3c3c3c3c3c3c3c3'; lines.length = 0;
+            const kept = createDesktop({
+                dataDir: null, dbPath: null, version: '9.9.10', port: () => 0,
+                getSetting: (k, f) => f, setSetting: () => { }, onShutdown: () => { },
+                now: () => clock, buildId: () => build, profileDir, fromWindow: (req) => req.get('x-gate-window') === '1',
+            });
+            const next = express().use(express.json(), kept.publicRouter);
+            const again = await new Promise((r) => { const s = next.listen(0, '127.0.0.1', () => r(s)); });
+            try {
+                const beat = (body, { window = true } = {}) => fetch(`http://127.0.0.1:${again.address().port}/api/desktop/ping`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json', ...(window ? { 'X-Gate-Window': '1' } : {}) }, body: JSON.stringify(body),
+                });
+                // The launcher opens another window unless this one speaks; a
+                // phone speaking is not it.
+                await beat({ clientId: 'phone', build }, { window: false });
+                const afterPhone = desktopModule.ownWindowSeen?.();
+                await beat({ clientId: 'w5', build: 'b2b2b2b2b2b2b2b2' });
+                check('the launcher hears of the window that stayed from its own ping, not a phone\'s', [afterPhone, desktopModule.ownWindowSeen?.()], [false, true]);
+                const before = markerNames();
+                await beat({ clientId: 'w6', build });
+                check('a window that stayed open through an update marks the new build once its page runs it', [before, markerNames(), lines.length], ['b2b2b2b2b2b2b2b2', 'c3c3c3c3c3c3c3c3', 1]);
+            } finally { kept.stop?.('gate done'); again.close(); }
         } finally {
             server.close();
         }
@@ -518,6 +549,10 @@ const { createDesktop } = await import('../server/desktop.js');
         /app\.use\('\/api\/auth\/launch'[\s\S]{0,200}if \(res\.locals\.ownerWindow\) windowOpened/.test(appSource)
         && !/\b(?:windowOpened|desktop\.windowOpened)\?\.\(\);?\s*next\(\)/.test(appSource));
     ok('...and hands it the build and the profile', /buildId:\s*\(\)\s*=>/.test(appSource) && /profileDir:\s*process\.env\.TERRAMENTOR_BROWSER_PROFILE/.test(appSource));
+    // The same cookie decides whose press may leave the window open through an
+    // update: a phone's says nothing about the window on the computer.
+    ok('an update leaves the window open only for a press made in it',
+        /windowStays:\s*req\.body\?\.stays === true && ownerWindowCookie\(req\)/.test(readFileSync(join(repoRoot, 'server', 'routes', 'system.js'), 'utf8')));
     ok('...and counts only the window\'s own pings (the owner cookie, read without spending a proof)',
         /fromWindow:\s*\(req\)\s*=>\s*ownerWindowCookie\(req\)/.test(appSource));
     const api = readFileSync(join(repoRoot, 'src', 'desktopApi.ts'), 'utf8');
@@ -527,6 +562,11 @@ const { createDesktop } = await import('../server/desktop.js');
 console.log('\n--- the launcher clears what the last build left in the profile ---------');
 const lib = await import('../desktop/lib.js');
 ok('desktop/lib.js has clearStaleWindowContent', typeof lib.clearStaleWindowContent === 'function');
+// The window an update left open holds the profile when the new version starts,
+// so nothing is cleared then; one opened in its place must not start from what
+// kept the first one silent.
+ok('a window opened in place of one that stayed silent starts from cleared pages too',
+    /closeWindows\(\);\s*await profileFree\(profileDir\);\s*clearSavedPages\(\);\s*openWindow\(/.test(readFileSync(join(repoRoot, 'desktop', 'launcher.js'), 'utf8')));
 ok('...and profileInUse', typeof lib.profileInUse === 'function');
 if (typeof lib.clearStaleWindowContent === 'function') {
     const STALE = ['Service Worker', 'Cache', 'Code Cache', 'GPUCache'];
@@ -596,6 +636,14 @@ if (typeof lib.profileInUse === 'function') {
     check('...EPERM too', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: err('EPERM') } }), true);
     check('...no lockfile: free', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: err('ENOENT') } }), false);
     check('...one removed: free', lib.profileInUse('/p', { platform: 'win32', fs: { rmSync: () => { } } }), false);
+    // A browser told to close is there for a moment longer.
+    const leaving = async (looks) => {
+        let clock = Date.UTC(2026, 0, 5, 9), n = 0;
+        const free = await lib.profileFree('/p', { ms: 5_000, inUse: () => ++n <= looks, now: () => clock, pause: async () => { clock += 100; } });
+        return [free, n];
+    };
+    check('a browser on its way out is waited for', await leaving(7), [true, 8]);
+    check('...and one that stays is not waited for without end', await leaving(Infinity), [false, 51]);
     const posix = (link, alive) => lib.profileInUse('/p', { platform: 'linux', hostname: 'box', fs: { readlinkSync: link }, alive });
     check('POSIX: a SingletonLock naming a live process here means in use', posix(() => 'box-4242', () => true), true);
     check('...a dead one: free', posix(() => 'box-4242', () => false), false);
@@ -614,13 +662,17 @@ if (typeof lib.profileInUse === 'function') {
     // Once the server listens, a second launch finds it (settleStart asks
     // find() before the start lock) and opens its own window on the profile:
     // the clearing must be done by then.
+    const clears = at('clearSavedPages();');
+    const opensThere = at('openWindow(address, running.status');
+    // The last of each: the first is the window opened in place of a silent one.
+    const opensOwn = src.lastIndexOf('openWindow(await windowAddress(ready.url');
     const serverImport = at("import(pathToFileURL(join(appRoot, 'server', 'index.js'))");
     ok('...and clears the profile in the run that will serve the app, before its server listens',
-        serverImport > 0 && at('clearStaleWindowContent(') > at('settleStart(') && at('clearStaleWindowContent(') < serverImport);
+        serverImport > 0 && clears > at('await settleStart(') && clears < serverImport);
     ok('...never from a launch that only opens a window on a running app',
-        at('clearStaleWindowContent(') > at('openWindow(running.url'));
+        opensThere > 0 && clears > opensThere);
     ok('...and deletes what it set aside only after it opened its own window',
-        at('removeAsides(staleAsides)') > at('openWindow(ready.url'));
+        opensOwn > 0 && src.lastIndexOf('sweepAsidesSoon();') > opensOwn);
     // `--check` starts a server too, and leaves the profile alone: the
     // clearing sits inside the block that `checkOnly` skips.
     const block = at('if (!checkOnly) {');
@@ -629,7 +681,7 @@ if (typeof lib.profileInUse === 'function') {
         if (src[i] === '{') depth++;
         else if (src[i] === '}' && --depth === 0) { end = i; break; }
     }
-    ok('...and never from a --check run', block > 0 && at('clearStaleWindowContent(') > block && at('clearStaleWindowContent(') < end, `block ${block}-${end}`);
+    ok('...and never from a --check run', block > 0 && clears > block && clears < end, `block ${block}-${end}`);
     // Under the desktop's owner proof /api/build answers only the window,
     // which holds the cookie; the launcher holds none. Read the file instead.
     ok('...naming the build from dist/index.html, as the server does, not over HTTP',

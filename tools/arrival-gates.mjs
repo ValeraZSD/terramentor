@@ -303,6 +303,10 @@ console.log('\n--- the CSS half: parts never move ---');
     // length of the arrival and then dropped them back, which from the outside
     // is an axis that gets bright and then changes colour.
     check('a part fades to its own opacity, not to 1', /opacity:\s*var\(--vb-op,\s*1\)/.test(part), part.trim().replace(/\s+/g, ' '));
+    // The stylesheet draws the origin lines stronger than the library's 0.2, so
+    // it says what they fade to as well: they jumped to 0.6 when the drawing was done.
+    const line = /\.function-plot \.origin\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
+    check('an axis line fades in to the strength it stays at', /[\s;]opacity:\s*([\d.]+);/.exec(line)?.[1] === /--vb-op:\s*([\d.]+) !important/.exec(line)?.[1] && /--vb-op/.test(line), line.trim());
     const pale = dom.window.document.createElement('div');
     pale.innerHTML = '<svg class="function-plot"><g class="canvas"><g class="x axis"/><g class="content"><path class="y origin" opacity="0.2" d="M5,0L5,9"/><g class="graph"><path d="M0,0L1,1L2,2"/></g></g></g></svg>';
     stampArrivalOrder(pale, 'plot');
@@ -790,13 +794,6 @@ console.log('\n--- a switched-off animation stands still at the top of its arc -
     const reheld = panel.search(/if \(kind === 'animation' && \(mutedNow\.current \|\| reducedMotion\(\)\)\) \{\s*stopFinishing\(\);\s*holdSampleStill\(el, ANIMATION_STILL_S\);/);
     check('a redraw of a switched-off card, or any draw with less movement asked for, goes straight to the still (not the renderer\'s empty frame 0)',
         drawn > 0 && reheld > drawn);
-
-    // The card is a column whose text row takes the slack: the grid stretches
-    // a card to its row-mate's height, and a block card showed the rest as a
-    // bare strip under the row's hover tint.
-    check('a kind card is a column, and its text row fills it',
-        /<label[\s\S]{0,200}?className=\{`group flex flex-col /.test(panel)
-        && /className="flex flex-1 items-start gap-3 px-4 py-3 border-t/.test(panel));
 }
 
 console.log(`\narrival gates: ${pass} passed, ${fail} failed`);

@@ -28,6 +28,9 @@
  *     catches the plain cases; a model sorts the rest, and a model that gives
  *     no readable verdict means no offer.
  *
+ * The learner can switch the offers off (rememberOffers.js): then none is
+ * prepared, checked or added; Undo still works on one added before.
+ *
  * A refusal names the rule (`why`), never the sentence: the drawer draws
  * nothing for it.
  */
@@ -35,10 +38,11 @@ import crypto from 'node:crypto';
 import db from './database.js';
 import { generateResponse } from './ai.js';
 import { parseObjectResponse } from './agentic.js';
-import { getSetting, setSettingValue } from './settingsStore.js';
+import { getSetting } from './settingsStore.js';
 import { extension } from './extension.js';
+import { offersRemembering } from './rememberOffers.js';
 import { statusError } from './clientError.js';
-import { SettingValueError, settingSpec } from './settingsSchema.js';
+import { writeSettingChecked } from './settingsWriter.js';
 
 /** A sentence longer than this is a paragraph, not a line of About you. */
 export const REMEMBER_MAX = 200;
@@ -223,22 +227,8 @@ export function rememberSentence(raw) {
 
 let conversationStmt = null;
 
-/**
- * Write About you through the same rules as the settings writer
- * (routes/settings.js): an extension's `settingRefusal`, then the row's own
- * validator. A refusal is the writer's own answer (403, 400); nothing is written.
- */
-function writeProfile(value) {
-    const spec = settingSpec('user_profile');
-    const refusal = extension().settingRefusal?.(spec, 'user_profile');
-    if (refusal) throw statusError(403, String(refusal));
-    let checked;
-    try { checked = spec.validate(value); } catch (e) {
-        if (e instanceof SettingValueError) throw Object.assign(e, { status: 400 });
-        throw e;
-    }
-    setSettingValue('user_profile', checked);
-}
+/** Write About you through the settings' one writer: a refusal is its own answer (403, 400), and nothing is written. */
+const writeProfile = (value) => { writeSettingChecked('user_profile', value); };
 
 const profileLines = (text) => String(text ?? '').split('\n').map(l => l.trim());
 const sameLine = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -248,6 +238,7 @@ const sameLine = (a, b) => a.toLowerCase() === b.toLowerCase();
  * or `{ verdict: 'refused', why }`.
  */
 export async function checkRememberLine({ conversationId, sentence, signal } = {}) {
+    if (!offersRemembering()) return { verdict: 'refused', why: 'off' };
     const line = rememberSentence(sentence);
     if (!line) return { verdict: 'refused', why: 'shape' };
     const conv = Number(conversationId);
@@ -327,6 +318,25 @@ export function undoRememberLine({ edit } = {}) {
     db.transaction(() => {
         writeProfile(lines.join('\n').replace(/\s+$/, ''));
         undoneStmt.run(new Date().toISOString(), added.id);
+        forgetRemovedLines();
     })();
     return { removed: true };
+}
+
+/**
+ * Deleting a line in About you deletes it: once the profile no longer holds a
+ * line Add wrote, the copy Add kept for Undo and the kept verdict on it go too.
+ * Called after every write of the profile.
+ */
+export function forgetRemovedLines() {
+    const held = profileLines(getSetting('user_profile', ''));
+    const forget = db.prepare("UPDATE assistant_edits SET after = '\"\"', undone_at = COALESCE(undone_at, ?) WHERE id = ?");
+    const forgetCheck = db.prepare("DELETE FROM assistant_checks WHERE key = ? AND kind = 'remember'");
+    for (const row of db.prepare("SELECT id, after FROM assistant_edits WHERE kind = 'about_you' AND after <> '\"\"'").all()) {
+        let line = '';
+        try { line = String(JSON.parse(row.after) ?? ''); } catch { /* unreadable: nothing keeps it */ }
+        if (line && held.some(l => sameLine(l, line))) continue;
+        forget.run(new Date().toISOString(), row.id);
+        if (line) forgetCheck.run(rememberCheckKey(line));
+    }
 }

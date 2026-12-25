@@ -16,19 +16,22 @@ import { useStore } from '../store';
 import { useReviewQueue } from '../hooks/useReviewQueue';
 import { useFlashcardKeys } from '../hooks/useFlashcardKeys';
 import { useStudyClock } from '../hooks/useStudyClock';
-import { computeNextInterval, requeueAt, isStaleUndo, retryOrNew, ReviewRating, UnsentRating } from '../utils/srs';
+import { computeNextInterval, isCardGone, ReviewRating } from '../utils/srs';
+import { cardsAsRated, rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
+import { whyRatingStays } from './flashcards/ratingStays';
 import {
     ArrowLeft, RotateCcw, Brain,
     BookOpen, ChevronRight, CheckCircle2, Check,
     Loader2, SkipForward, Pencil, Undo2, CircleStop, MoreVertical
 } from 'lucide-react';
 import { Button, IconButton } from './ui/Button';
+import { FOCUS_RING, cx } from './ui/vocabulary';
 import { MenuPopover, MenuItem, menuTriggerKeys } from './ui/Popover';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import ProgressBar from './ui/ProgressBar';
 import { RatingButton } from './flashcards/RatingButton';
 import ReportItem, { reportedLine } from './ui/ReportItem';
-import { cardRef, photoRef } from '../utils/itemReports';
+import { cardRef, flashcardRef, type ItemReport } from '../utils/itemReports';
 import { explainRegion } from '../utils/lessonSelection';
 import { useTapGuard } from '../hooks/useTapGuard';
 import { useItemReports, useReportOn } from '../utils/itemReportStore';
@@ -36,13 +39,13 @@ import { useProjectRetention } from '../utils/projectRetention';
 import { useTranslation } from 'react-i18next';
 import { k } from '../i18n';
 import { RATING_ORDER, RATING_STYLES as DIFFICULTY_CONFIG } from './flashcards/ratingStyles';
+import AnsweredCardsDialog from './flashcards/AnsweredCardsDialog';
+import { answeredCards, cardsRated, type SessionAnswer } from './flashcards/answeredCards';
 import { ContentLang } from '../utils/contentLang';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
-import { useServerDown } from '../hooks/useServerDown';
-import { lostWithServer, serverDown } from '../utils/serverReach';
-import { ConnectionLine, RateLaterNote } from './ConnectionLine';
+import { ConnectionLine, KeptNote } from './ConnectionLine';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -74,19 +77,15 @@ interface Props {
 /**
  * What a step back has to put back.
  *
- * A rating is written to the server the moment it is pressed, so undo is not a
- * UI state change — it is a restore. The snapshot is taken from the card the
- * client already holds, before the update is sent, which is why this needs no
- * schema change and no server-side history: every field the scheduler touches
- * is on the row we are looking at. `review_count` is in it because the endpoint
- * bumps that whenever `last_reviewed` is stamped, and putting a card back has to
- * put the tally back too.
+ * A rating is given the moment it is pressed, so undo is not a UI state change:
+ * it takes that rating back by its name (`offline/ratings.ts`), wherever the
+ * rating has got to by then.
  *
- * A skip wrote nothing, so its record carries no snapshot.
+ * A skip gave nothing, so its record carries no rating.
  *
  * **These are a STACK, not a map keyed by card.** A map is sound only while a
  * card can be rated at most once per session, and (re)learning steps make a
- * second rating of the same card the normal case: the second snapshot
+ * second rating of the same card the normal case: the second entry
  * overwrites the first, so undoing twice restores the state before the second
  * rating and, on the way back past the first, finds nothing to restore and
  * silently moves the cursor over a rating that still stands. One entry per
@@ -94,7 +93,7 @@ interface Props {
  * shape that matches `history`.
  */
 type UndoStep =
-    | { kind: 'rate'; index: number; rating: ReviewRating; snapshot: Partial<Flashcard> }
+    | { kind: 'rate'; index: number; given: GivenRating<EnrichedFlashcard>; refused?: boolean }
     | { kind: 'skip'; index: number }
     /** Moved on from a reported card: nothing was written, so nothing is restored. */
     | { kind: 'pass'; index: number };
@@ -173,8 +172,7 @@ function SessionSurface({ className = '', label, onBack, children }: { className
                     style={accent}
                 >
                     {/* The session covers the header and its line: it says
-                        itself that the computer cannot be reached, which is
-                        why the ratings are greyed out. */}
+                        itself that the computer cannot be reached. */}
                     <ConnectionLine />
                     {children}
                 </div>
@@ -234,6 +232,12 @@ function readyIn(at: number, now: number): string {
 const difficultyTone = (d: number): ChipTone => (d >= 3 ? 'hard' : d >= 2 ? 'medium' : 'easy');
 const difficultyLabel = (d: number): string => (d >= 3 ? k("Hard") : d >= 2 ? k("Medium") : k("Easy"));
 
+/** Four counts where four do not fit (15.5rem) stand two and two, not three and one. */
+const FOUR_OR_TWO = 'basis-[clamp(3.5rem,calc((15.5rem-100%)*99),calc(50%-0.25rem))]';
+
+/** A report keeps its card out of the session until the learner's edit settles it. */
+const holds = (report: ItemReport | null | undefined) => !!report && report.rewrite?.state !== 'edited';
+
 export default function GlobalFlashcardReview({ projectId, fetchCards, title, onClose, onComplete }: Props) {
     const { t } = useTranslation();
     const addToast = useStore(s => s.addToast);
@@ -252,30 +256,41 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // review keys would stay off with nothing on screen to close.
     useEffect(() => { if (!compact) setMoreOpen(false); }, [compact]);
     const sessionLabel = title ?? t("Flashcard Review");
-    // A rating needs the computer: greyed out while it cannot be reached (the
-    // line at the top says why), flipping and reading still work. Not kept for
-    // later: a rating carries the card's next state, and sent later it could
-    // write over a review done on the computer meanwhile.
-    const down = useServerDown();
+    /** Every rating given in this round, by name, and those before it that wait: one that waits to be sent is said to. */
+    const [given, setGiven] = useState<string[]>([]);
+    const waits = useRatingsWait(given);
 
     const [cards, setCards] = useState<EnrichedFlashcard[]>([]);
     const [loading, setLoading] = useState(true);
     /** The due cards could not be fetched: said as such, never as an empty deck. */
     const [loadError, setLoadError] = useState<unknown>(null);
     const [skipped, setSkipped] = useState(0);
-    const [removed, setRemoved] = useState(0);
+    /** The cards deleted on the way, by their place in the queue. */
+    const [removed, setRemoved] = useState<number[]>([]);
     /** Reported cards moved past: out of the session, but not reviewed. */
-    const [passed, setPassed] = useState(0);
+    const [passed, setPassed] = useState<number[]>([]);
+    /** Cards the server refused a rating of, once it was reached: not reviewed, unless another answer of theirs counts. */
+    const [refused, setRefused] = useState<number[]>([]);
+    /** Cards reported while they were on screen: not counted while the report holds. */
+    const [flagged, setFlagged] = useState<number[]>([]);
+    const reports = useItemReports(s => s.byRef);
     const [editing, setEditing] = useState(false);
     const [endedEarly, setEndedEarly] = useState(false);
-    const [results, setResults] = useState<Record<ReviewRating, number>>({
-        again: 0, hard: 0, good: 0, easy: 0,
-    });
+    /**
+     * Every rating given that counts, in order, by the name it was given under:
+     * an undo takes its own out, and so does the server that will not have one.
+     * Kept apart from the undo steps, which hold skipped cards too. The finish
+     * screen's counts and its list of cards are both read from it.
+     */
+    const [answers, setAnswers] = useState<SessionAnswer[]>([]);
+    const uncount = useCallback((name: string) => setAnswers(prev => prev.filter(a => a.id !== name)), []);
+    /** The answer whose cards are listed over the finish screen. */
+    const [listed, setListed] = useState<ReviewRating | null>(null);
 
     const queue = useReviewQueue(cards.length);
     // One entry per step taken, newest last — the same shape as the queue's own
     // history, so the two cannot drift. The index it carries stays meaningful
-    // because `cards` is never spliced (see `handleDeleted`).
+    // because `cards` is never spliced (see `dropCard`).
     const undoSteps = useRef<UndoStep[]>([]);
     const [undoing, setUndoing] = useState(false);
     /**
@@ -284,8 +299,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      * its own rating of the same card.
      */
     const writing = useRef(false);
-    /** The rating write that failed, resent as-is if the same card gets the same rating (`retryOrNew`). */
-    const unsent = useRef<UnsentRating | null>(null);
     const [saving, setSaving] = useState(false);
 
     useEffect(() => {
@@ -300,12 +313,13 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setLoading(true);
         setLoadError(null);
         try {
-            const dueCards = fetchCards
-                ? await fetchCards()
+            const load = (): Promise<EnrichedFlashcard[]> => fetchCards
+                ? fetchCards()
                 : projectId != null
-                    ? await api.getDueFlashcards(projectId)
-                    : await api.getAllDueFlashcards();
-            setCards(dueCards);
+                    ? api.getDueFlashcards(projectId)
+                    : api.getAllDueFlashcards();
+            // Without the cards rated here whose rating is still on its way.
+            setCards(await cardsAsRated(load, { due: true }));
         } catch (e: any) {
             // On screen, with a way to try again. A toast alone left `cards`
             // empty, and an empty session reads as "No cards due".
@@ -338,7 +352,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
      */
     const cardOnScreen = !!currentCard && !loading && loadError === null && !sessionComplete && !waiting;
     /** Finished, not paused: the last rating can still be taken back. */
-    const undoFromComplete = sessionComplete && queue.isComplete && !endedEarly && queue.canGoBack;
+    const undoFromComplete = sessionComplete && queue.isComplete && queue.canGoBack;
     // Each card on its own course's target: a mixed session holds several.
     const retention = useProjectRetention(currentCard?.project_id ?? projectId);
     const cardMedia = parseCardMedia(currentCard?.media);
@@ -348,11 +362,19 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     // gone, the learner's own is set aside until they edit it. It is not rated
     // (a rating would schedule it again); the footer offers Next instead. Once
     // their own card is edited the report is settled and it is rated as usual.
-    // A card made from a topic's photo is reported as that photo: "wrong" is
-    // about the picture, which leaves practice with the card (server/itemReports.js).
-    const currentRef = (currentCard?.photo_uuid && photoRef(currentCard.photo_uuid)) || cardRef(currentCard?.id);
+    const currentRef = flashcardRef(currentCard);
     const currentReport = useReportOn(currentRef);
-    const reportHolds = !!currentReport && currentReport.rewrite?.state !== 'edited';
+    const reportHolds = holds(currentReport);
+    // Undo can step back from a reported card, and the session end there: it was
+    // never moved past, and is no more a reviewed card for that.
+    useEffect(() => {
+        if (reportHolds && cardOnScreen) setFlagged(prev => (prev.includes(queue.index) ? prev : [...prev, queue.index]));
+    }, [reportHolds, cardOnScreen, queue.index]);
+    // Once that report is undone or settled the card is like any other: reported
+    // again from the finish screen's list, it keeps its row there, with its Undo.
+    useEffect(() => {
+        setFlagged(prev => (prev.every(i => holds(reports[flashcardRef(cards[i]) ?? ''])) ? prev : prev.filter(i => holds(reports[flashcardRef(cards[i]) ?? '']))));
+    }, [reports, cards]);
 
     // Focus follows the session for a keyboard: the flip takes away the Reveal
     // button that held it, so it moves to the ratings; a rating brings the next
@@ -389,53 +411,75 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    // A deleted card is treated as reviewed rather than spliced out of `cards`:
+    // the queue tracks its position by INDEX, so removing an element mid-session
+    // would silently renumber every card it has already seen.
+    // Its own undo steps go with it: a step back to it would offer to restore a
+    // row that isn't there. The other cards' steps stay. Once per card: one
+    // rated twice while the computer was away is refused twice.
+    const dropped = useRef(new Set<number>());
+    const dropCard = useCallback((index: number) => {
+        const id = cards[index]?.id;
+        if (id === undefined || dropped.current.has(id)) return;
+        dropped.current.add(id);
+        setRemoved(prev => [...prev, index]);
+        undoSteps.current = undoSteps.current.filter(s => s.index !== index);
+        queue.drop(index);
+    }, [queue, cards]);
+    useRefusedMeanwhile(loading || loadError !== null || saving || undoing || editing || moreOpen || listed !== null, ({ cardId, name, gone }) => {
+        // That answer counts nowhere.
+        uncount(name);
+        const index = cards.findIndex(c => c.id === cardId);
+        setRefused(prev => [...prev.filter(i => i !== index), index]);
+        // A reported card is gone with its report, and leaves by its own button.
+        if (gone && !holds(useItemReports.getState().byRef[flashcardRef(cards[index]) ?? ''])) dropCard(index);
+    });
+    const handleDeleted = useCallback(() => dropCard(queue.index), [queue, dropCard]);
+
     const handleRate = useCallback(async (rating: ReviewRating) => {
-        if (!cardOnScreen || !currentCard || writing.current || reportHolds || serverDown()) return;
+        if (!cardOnScreen || !currentCard || writing.current || reportHolds) return;
         writing.current = true;
         setSaving(true);
         try {
-            // Built inside the try: a card whose stored state the scheduler
-            // cannot read throws here, and outside it the lock stayed on for
-            // the rest of the session.
-            const { update, snapshot } = retryOrNew(unsent, currentCard, rating, retention);
-            const saved = await api.updateFlashcard(currentCard.id, update);
-            unsent.current = null;
-            // Keep the local row in step with the server, or a second rating of
+            const rated = await rateCard(currentCard, rating, retention);
+            // Keep the card here as the rating left it, or a second rating of
             // the same card in one session would be computed from stale state.
             // This is load-bearing: a card on a (re)learning ladder IS rated
             // more than once per session.
-            setCards(prev => prev.map(c => (c.id === currentCard.id ? { ...c, ...saved } : c)));
-            undoSteps.current.push({ kind: 'rate', index: queue.index, rating, snapshot });
-            setResults(prev => ({ ...prev, [rating]: prev[rating] + 1 }));
+            setCards(prev => prev.map(c => (c.id === currentCard.id ? { ...c, ...rated.card } : c)));
+            setGiven(prev => [...prev, rated.given.name]);
+            undoSteps.current.push({ kind: 'rate', index: queue.index, given: rated.given });
+            setAnswers(prev => [...prev, { id: rated.given.name, index: queue.index, rating }]);
             // A rating that leaves the card on a (re)learning step schedules it
             // minutes out, not days: it stays in the session and comes round
-            // again. `requeueAt` reads FSRS's state rather than thresholding the
-            // interval, because a relearning card can be scheduled a day out and
-            // still belong on the ladder.
-            queue.advance(requeueAt(update));
+            // again. `backAt` goes by FSRS's state rather than by the interval,
+            // because a relearning card can be scheduled a day out and still
+            // belong on the ladder.
+            queue.advance(rated.backAt);
         } catch (e: any) {
-            // The computer is gone: the line at the top says so and the
-            // ratings grey out until it answers. No toast per press.
-            if (!(await lostWithServer(e))) addToast('error', t("Failed to update card"), e.message);
+            // Deleted in another window or on another device since the session
+            // opened: rating it again can never work, so the session goes on.
+            if (isCardGone(e)) {
+                handleDeleted();
+                addToast('info', t("Flashcard deleted"));
+                return;
+            }
+            addToast('error', t("Failed to update card"), e.message);
         } finally {
             writing.current = false;
             setSaving(false);
         }
-    }, [cardOnScreen, currentCard, queue, addToast, reportHolds, retention]);
+    }, [cardOnScreen, currentCard, queue, addToast, reportHolds, retention, handleDeleted]);
 
     /**
      * Take back the last rating — the one control that makes a mis-tap
-     * reversible. The rating is already on the server, so this
-     * writes the pre-review snapshot back before stepping the queue: undo that
-     * only moved the cursor would leave the card scheduled by a rating the
-     * learner has just been told was undone.
-     *
-     * The write goes first for the same reason: if it fails, nothing moves and
-     * the screen still describes the truth.
+     * reversible. The rating may be on the server already, so its undo is sent,
+     * or kept to be sent, before the queue steps: undo that only moved the
+     * cursor would leave the card scheduled by a rating the learner has just
+     * been told was undone.
      */
     const handleUndo = useCallback(async () => {
-        // Undo writes too: greyed while the computer is gone, like the ratings.
-        if (writing.current || !queue.canGoBack || serverDown()) return;
+        if (writing.current || !queue.canGoBack) return;
         const step = undoSteps.current[undoSteps.current.length - 1];
         if (!step) return;
         const card = cards[step.index];
@@ -443,34 +487,46 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         setUndoing(true);
         try {
             if (step.kind === 'rate' && card) {
-                const restored = await api.updateFlashcard(card.id, step.snapshot);
+                const restored = await unrateCard(step.given);
                 setCards(prev => prev.map(c => (c.id === card.id ? { ...c, ...restored } : c)));
-                setResults(prev => ({ ...prev, [step.rating]: Math.max(0, prev[step.rating] - 1) }));
+                uncount(step.given.name);
             } else if (step.kind === 'skip') {
                 setSkipped(n => Math.max(0, n - 1));
             } else if (step.kind === 'pass') {
-                setPassed(n => Math.max(0, n - 1));
+                setPassed(prev => prev.slice(0, -1));
             }
-            // Popped only once the restore has landed: a failed write leaves the
-            // step on the stack and the screen still describing the truth.
             undoSteps.current.pop();
             queue.back();
+            // End session on a reported last card finishes the queue: undone there, it
+            // goes on. Pressed while an undo from a card is saving, it stays ended.
+            if (undoFromComplete) setEndedEarly(false);
         } catch (e: any) {
-            if (isStaleUndo(e)) {
-                // Rated again since, in another tab or on another device: that
-                // rating stands and this one can no longer be taken back, so
-                // the step leaves the undo stack — the one before it still undoes.
-                undoSteps.current.pop();
-                queue.forgetLast();
-                addToast('error', t("Couldn't undo that"), t("This card was reviewed again since, so that rating stays."));
-            } else {
-                addToast('error', t("Couldn't undo that"), e.message);
+            const stays = whyRatingStays(e);
+            if (isCardGone(e)) {
+                // Deleted since it was rated, in another tab or on another
+                // device: nothing to give back, so the card leaves the run.
+                dropCard(step.index);
+                addToast('info', t("Flashcard deleted"), stays ? t(stays) : undefined);
+                return;
             }
+            // Reported since: once the report is undone it can be taken back, so
+            // the step stays. Refused twice, it makes way for the one under it.
+            if (e?.data?.conflict === 'reported' && step.kind === 'rate' && !step.refused) {
+                step.refused = true;
+                addToast('error', t("Couldn't undo that"), e.message);
+                return;
+            }
+            // The server will not take this one back, so the step leaves the
+            // undo stack: the one before it still undoes. The advice to undo
+            // the report goes with it.
+            undoSteps.current.pop();
+            queue.forgetLast();
+            addToast('error', t("Couldn't undo that"), stays ? t(stays) : e?.data?.conflict === 'reported' ? undefined : e.message);
         } finally {
             writing.current = false;
             setUndoing(false);
         }
-    }, [queue, cards, addToast]);
+    }, [queue, cards, addToast, dropCard, uncount, undoFromComplete]);
 
     // Not while a rating or an undo is on its way: the card under the menu or
     // the editor would change as it lands, or the screen would end with the
@@ -481,6 +537,8 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const handleSkip = () => {
         // A skip during a save would land its step BEFORE the rating's.
         if (writing.current) return;
+        // A reported card is left for good, whichever button leaves it.
+        if (reportHolds) return handlePass();
         // With nowhere to go (the last card left) nothing was skipped: an undo
         // step for it would take back the rating before it instead.
         const from = queue.index;
@@ -493,23 +551,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const handlePass = () => {
         if (writing.current) return;
         undoSteps.current.push({ kind: 'pass', index: queue.index });
-        setPassed(n => n + 1);
+        setPassed(prev => [...prev, queue.index]);
         queue.advance();
     };
 
-    // A deleted card is treated as reviewed rather than spliced out of `cards`:
-    // the queue tracks its position by INDEX, so removing an element mid-session
-    // would silently renumber every card it has already seen.
-    const handleDeleted = useCallback(() => {
-        setRemoved(n => n + 1);
-        queue.advance();
-        // Nothing before this point can be stepped back to any more: the card
-        // just removed is still in `cards` (indices must stay stable) but no
-        // longer on the server, so walking back over it would offer to restore
-        // a row that isn't there.
-        queue.clearHistory();
-        undoSteps.current = [];
-    }, [queue]);
+    const handleEnd = () => {
+        if (reportHolds) handlePass();
+        setEndedEarly(true);
+    };
 
     const handleSaved = useCallback((saved: Flashcard) => {
         setCards(prev => prev.map(c => (c.id === saved.id ? { ...c, ...saved } : c)));
@@ -604,7 +653,11 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     }
 
     if (sessionComplete) {
-        const totalReviewed = results.again + results.hard + results.good + results.easy;
+        const totalReviewed = answers.length;
+        const reportedAt = (i: number) => holds(reports[flashcardRef(cards[i]) ?? '']);
+        const reported = flagged.filter(reportedAt);
+        const answered = answeredCards(answers, [...removed, ...passed, ...reported]);
+        const tiles = RATING_ORDER.map(rating => ({ rating, count: cardsRated(answered, rating).length })).filter(tile => tile.count > 0);
         // Three states reached this screen and only two messages existed, so
         // ending a session early with nothing reviewed announced "No cards due
         // - all flashcards are up to date", which is the one thing that is
@@ -612,15 +665,18 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
         // also offered no way back in, because the resume button was gated on
         // having reviewed something - so a mis-tapped End session read as an
         // empty deck and stranded you on Done.
-        const remaining = cards.length - queue.reviewedCount;
+        // A reported card is not due, wherever it was reported.
+        const remaining = cards.filter((_, i) => !queue.isReviewed(i) && !reportedAt(i)).length;
         const stoppedShort = cards.length > 0 && endedEarly && !queue.isComplete && remaining > 0;
         // Cards finished, not buttons pressed. With a (re)learning ladder one
         // card can take three or four answers, and "you reviewed 92 flashcards"
         // out of a deck of 88 is a number that cannot be true. A card deleted
-        // or reported on the way was not reviewed. One whole sentence and no
-        // more: fragments glued after it ("(9 answers), skipped 1") fit no
-        // other language, and the answers are counted in the tiles below.
-        const finished = Math.max(0, queue.reviewedCount - removed - passed);
+        // or reported on the way was not reviewed, nor one whose rating the
+        // server refused. One whole sentence and no more: fragments glued after
+        // it ("(9 answers), skipped 1") fit no other language, and the answers
+        // are counted in the tiles below.
+        const unrated = refused.filter(i => queue.isReviewed(i) && !answers.some(a => a.index === i) && !removed.includes(i) && !passed.includes(i));
+        const finished = Math.max(0, queue.reviewedCount - removed.length - passed.length - unrated.length);
         const reviewedLine = finished > 0 ? t("You reviewed {{count}} flashcards", { count: finished }) : null;
         // Nothing came, or everything that came was deleted or reported unanswered.
         const nothingDue = cards.length === 0 || (!stoppedShort && finished === 0 && totalReviewed === 0);
@@ -652,23 +708,24 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {stoppedShort && (
                             <p className="text-muted mt-1">{t("{{count}} cards still due", { count: remaining })}</p>
                         )}
+                        {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
                     </div>
 
-                    {totalReviewed > 0 && (
+                    {answered.length > 0 && (
                         <div>
-                            {/* Named: a card asked twice is two answers, so these can add up to
-                                more than the cards in the sentence above. */}
-                            <p className="mb-2 text-sm text-muted">{t("Your answers")}</p>
-                            <div className="flex flex-wrap justify-center gap-2 sm:gap-3">
-                                {RATING_ORDER.map(rating => {
+                            {/* Named: a card asked again can have two answers and is counted under
+                                both, so these can add up to more than the cards above. */}
+                            <p id="session-answers" className="mb-2 text-sm text-muted">{t("Your answers")}</p>
+                            <div role="group" aria-labelledby="session-answers" className="flex flex-wrap justify-center gap-2 sm:gap-3">
+                                {tiles.map(({ rating, count }) => {
                                     const config = DIFFICULTY_CONFIG[rating];
-                                    const count = results[rating];
-                                    if (count === 0) return null;
                                     return (
-                                        <div key={rating} className={`flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border ${config.border} ${config.bg}`}>
-                                            <p className={`text-2xl font-bold ${config.color}`}>{count}</p>
-                                            <p className={`text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</p>
-                                        </div>
+                                        // Not while an undo is on its way: it leaves this screen for the card.
+                                        <button key={rating} type="button" data-lists={rating} aria-haspopup="dialog" onClick={() => { if (!writing.current) setListed(rating); }}
+                                            className={cx('flex-1 min-w-14 max-w-24 px-1 py-3 rounded-xl border can-hover:hover:brightness-95 active:brightness-90 [touch-action:manipulation]', tiles.length === 4 && FOUR_OR_TWO, config.border, config.tint, FOCUS_RING)}>
+                                            <span className={`block text-2xl font-bold ${config.color}`}>{count}</span>{' '}
+                                            <span className={`block text-xs font-medium ${config.color} mt-1`}>{t(config.label)}</span>
+                                        </button>
                                     );
                                 })}
                             </div>
@@ -685,7 +742,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 wrap
                                 onClick={() => void handleUndo()}
                                 busy={undoing}
-                                disabled={down}
                                 icon={<Undo2 className="w-4 h-4 shrink-0" aria-hidden="true" />}
                             >
                                 {undoSteps.current[undoSteps.current.length - 1]?.kind === 'rate' ? t("Change the last answer") : t("Undo")}
@@ -714,12 +770,16 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                 disabled={undoing}
                                 onClick={() => {
                                     undoSteps.current = [];
+                                    dropped.current.clear();
+                                    setGiven(stillWaiting);
                                     queue.reset();
                                     setSkipped(0);
-                                    setRemoved(0);
-                                    setPassed(0);
+                                    setRemoved([]);
+                                    setPassed([]);
+                                    setRefused([]);
+                                    setFlagged([]);
                                     setEndedEarly(false);
-                                    setResults({ again: 0, hard: 0, good: 0, easy: 0 });
+                                    setAnswers([]);
                                     loadDueCards();
                                 }}
                             >
@@ -728,6 +788,14 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         )}
                     </div>
                 </div>
+                {listed && (
+                    <AnsweredCardsDialog
+                        rating={listed}
+                        rows={cardsRated(answered, listed).map(r => ({ card: cards[r.index], ratings: r.ratings }))}
+                        projectId={projectId}
+                        onClose={() => setListed(null)}
+                    />
+                )}
             </SessionSurface>
         );
     }
@@ -755,7 +823,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         <span className="hidden sm:inline">
                             {t("{{min}} of {{length}} cards", { count: cards.length, min: Math.min(queue.reviewedCount + 1, cards.length), length: cards.length })}
                             {skipped > 0 && <>{' '}{t("• {{skipped}} skipped", { skipped })}</>}
-                            {removed > 0 && <>{' '}{t("• {{removed}} deleted", { removed })}</>}
+                            {removed.length > 0 && <>{' '}{t("• {{removed}} deleted", { removed: removed.length })}</>}
                         </span>
                     </p>
                     {/* Why the count did not move. Rating a card Again puts it on
@@ -793,7 +861,6 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             {...SESSION_TOOL}
                             onClick={() => void handleUndo()}
                             busy={undoing}
-                            disabled={down}
                             aria-label={t("Undo the last rating")}
                             title={t("Go back to the previous card and take back its rating")}
                             icon={<Undo2 className="w-4 h-4" aria-hidden="true" />}
@@ -853,7 +920,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                             </Button>
                             <Button
                                 {...SESSION_TOOL}
-                                onClick={() => setEndedEarly(true)}
+                                onClick={handleEnd}
                                 // No aria-label: it would read "End this review session"
                                 // over a visible "End session" that a voice user says.
                                 title={t("End this review session")}
@@ -1048,9 +1115,10 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         {/* Before the flip the Reveal answer button says what to
                             do (and the header shows its key), so the line stays
                             empty: it only holds its height for the question
-                            the ratings answer. */}
-                        {/* Greyed ratings say why where the question stood. */}
-                        {queue.flipped && down ? <RateLaterNote className="text-xs sm:text-sm" /> : (
+                            the ratings answer. While ratings of this session
+                            wait to be sent it says so, before the flip too:
+                            the footer keeps its height as the card turns. */}
+                        {waits ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
                             <p className="text-center text-xs sm:text-sm text-muted" aria-hidden={!queue.flipped}>
                                 {queue.flipped ? t("How well did you know this?") : ' '}
                             </p>
@@ -1081,7 +1149,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                                     when={gapInWords(days)}
                                     onClick={() => confirmRate.press(rating, () => handleRate(rating))}
                                     armed={confirmRate.confirm ? confirmRate.armed === rating : undefined}
-                                    disabled={!queue.flipped || saving || down}
+                                    disabled={!queue.flipped || saving}
                                     tabIndex={queue.flipped ? 0 : -1}
                                     // The digit is a KEYCAP, not a rank — it
                                     // names the key that presses this button.

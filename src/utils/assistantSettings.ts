@@ -1,7 +1,8 @@
 import { THEME_CHOICES, MIN_UI_SCALE, MAX_UI_SCALE, type ThemeChoice } from '../store';
 import { MIN_SPEECH_RATE, MAX_SPEECH_RATE } from './accessibility';
 import i18n, { LANGUAGES, isSupportedLanguage, k, languageByName } from '../i18n';
-import { NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
+import { num, NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
+import { parseCssColor } from './color';
 
 /**
  * The assistant's second marker: `[[set:key:value]]`.
@@ -25,9 +26,9 @@ import { NUMBER_STYLES, AUTO as NUMBER_AUTO } from './numberFormat';
  *
  * WHY THIS LIST AND NOTHING ELSE. Every setting here is (a) visible the instant
  * it lands (or, for the number format, on the next screen that shows a
- * number, and named in the chip meanwhile), so a
+ * number, and named in the block meanwhile), so a
  * wrong one is self-reporting rather than discovered weeks later,
- * and (b) undone by a single tap, which the chip beside the answer offers. That
+ * and (b) undone by a single tap, which the block under the answer offers. That
  * pair is what makes applying it immediately better than asking first: a
  * confirmation dialog for "make the text bigger" is friction with nothing on
  * the other side of it.
@@ -92,8 +93,6 @@ export interface SettingChange {
     key: SettingKey;
     /** The validated value, in the shape the store setter takes. */
     value: string | number;
-    /** What the chip says: "Theme → Dark". */
-    label: string;
 }
 
 /**
@@ -108,7 +107,7 @@ export interface SettingChange {
  *
  * It had drifted: fourteen entries, with `cyan` and `slate` that the picker has
  * no swatch for, and NO `sky` or `fuchsia`, which it does. A learner asking for
- * a sky accent got silence — `validateSettingChange` returned null, no chip, no
+ * a sky accent got silence — `validateSettingChange` returned null, no block, no
  * change — right after a model that was told to say what it had changed.
  */
 const ACCENT_NAMES: Record<string, string> = {
@@ -123,24 +122,83 @@ const THEME_LABELS: Record<ThemeChoice, string> = {
 };
 
 /**
- * Page tints the model can name in words, "warm" and "black" among them: those
- * two were the app's own vocabulary for two years, and a learner asking for
- * either means something exact, so the words land on the setting that carries
- * them rather than on nothing.
+ * Page tints the model can name in words: the picker's sixteen, at the
+ * picker's own hexes, and "warm" and "black" among the extras. Those two were
+ * the app's own vocabulary for two years, and a learner asking for either
+ * means something exact, so the words land on the setting that carries them
+ * rather than on nothing.
  *
- * Deliberately the tints' own names plus those two, not the whole spectrum: a
- * word this table does not hold returns null and the chip is not drawn, which
- * is the same silence an invented node id gets.
+ * A mirror of `THEME_TINTS` for the same reason as the accents above, pinned
+ * by the same gate: "sky" here and Sky in Settings are one colour, so the
+ * picker ticks the swatch the assistant chose.
+ *
+ * Deliberately not the whole spectrum: a word this table does not hold returns
+ * null and nothing is drawn, the same silence an invented node id gets.
  */
 const TINT_NAMES: Record<string, string> = {
-    warm: '#f0e1d0', cream: '#f0e1d0', sepia: '#f0e1d0',
-    black: '#000000', oled: '#000000', ink: '#000000',
-    none: '#ffffff', paper: '#ffffff', white: '#ffffff', neutral: '#ffffff',
-    sky: '#bae6fd', blue: '#bfdbfe', indigo: '#c7d2fe', violet: '#ddd6fe',
-    purple: '#e9d5ff', fuchsia: '#f5d0fe', pink: '#fbcfe8', rose: '#fecdd3',
-    red: '#fecaca', orange: '#fed7aa', amber: '#fde68a', green: '#bbf7d0',
-    emerald: '#a7f3d0', teal: '#99f6e4',
+    sky: '#cae5f2', blue: '#cad9f2', indigo: '#cacbf2', violet: '#d6caf2',
+    purple: '#dfcaf2', fuchsia: '#eccaf2', pink: '#f2cade', rose: '#f2cad1',
+    red: '#f2caca', orange: '#f2dbca', amber: '#f2e6ca', green: '#caf2d9',
+    emerald: '#caf2e4', teal: '#caf2ee', ink: '#000000', paper: '#ffffff',
 };
+const TINT_WORDS: Record<string, string> = {
+    warm: '#f0e1d0', cream: '#f0e1d0', sepia: '#f0e1d0',
+    black: '#000000', oled: '#000000',
+    none: '#ffffff', white: '#ffffff', neutral: '#ffffff',
+};
+
+/** What each setting is called: the words Settings uses for its row. */
+const SETTING_NAMES = {
+    theme: k("Theme"), theme_tint: k("Background colour"), accent_color: k("Accent"),
+    ui_scale: k("Interface size"), ui_language: k("Language"), number_format: k("Numbers"),
+    speech_rate: k("Reading speed"),
+} as const satisfies Partial<Record<SettingKey, string>>;
+
+/** The swatches' names, for the colours a table above holds. The names are the
+ *  picker's (`PALETTE_NAMES`), and Warm the one tint it does not draw. */
+const COLOUR_WORDS: Record<string, string> = {
+    sky: k("Sky"), blue: k("Blue"), indigo: k("Indigo"), violet: k("Violet"), purple: k("Purple"), fuchsia: k("Fuchsia"),
+    pink: k("Pink"), rose: k("Rose"), red: k("Red"), orange: k("Orange"), amber: k("Amber"), green: k("Green"),
+    emerald: k("Emerald"), teal: k("Teal"), ink: k("Ink"), paper: k("Paper"), warm: k("Warm"),
+};
+
+/** A setting by its name on screen, in the language in use. */
+export function settingName(key: SettingKey): string {
+    if (isChoiceKey(key)) return i18n.t(CHOICE_SETTINGS[key].name);
+    if (isSwitchKey(key)) return i18n.t(SWITCH_SETTINGS[key]);
+    return i18n.t(SETTING_NAMES[key]);
+}
+
+/** Whether a setting's value is a colour, drawn with its swatch. */
+export const isColourSetting = (key: SettingKey) => key === 'theme_tint' || key === 'accent_color';
+
+/**
+ * A value by its name on screen. Read at render, never stored with the change:
+ * the interface language is one of these settings, and a label kept from before
+ * it changed would stay in the old one.
+ */
+export function settingValueName(key: SettingKey, value: string | number): string {
+    const v = String(value);
+    if (key === 'theme') return i18n.t(THEME_LABELS[v as ThemeChoice] ?? v);
+    if (isChoiceKey(key)) return i18n.t(ownEntry<string>(CHOICE_SETTINGS[key].values, v) ?? v);
+    if (isSwitchKey(key)) return v === 'on' ? i18n.t("On") : i18n.t("Off");
+    if (key === 'ui_scale' || key === 'speech_rate') return i18n.t("{{pct}}%", { pct: num(Number(v)) });
+    if (key === 'number_format') return v === NUMBER_AUTO ? i18n.t("Automatic") : v;
+    if (key === 'ui_language') return v === 'auto' ? i18n.t("Automatic") : LANGUAGES.find(l => l.code === v)?.name ?? v;
+    const table = key === 'accent_color' ? ACCENT_NAMES : { ...TINT_NAMES, warm: TINT_WORDS.warm };
+    const word = Object.keys(table).find(name => sameSettingValue(key, table[name], v));
+    if (word) return i18n.t(COLOUR_WORDS[word]);
+    const hex = v.toUpperCase();
+    return hex;
+}
+
+/** One value in both hands: a colour compares as a colour, `120` as `"120"`. */
+export function sameSettingValue(key: SettingKey, a: string | number, b: string | number): boolean {
+    if (String(a) === String(b)) return true;
+    if (!isColourSetting(key)) return false;
+    const x = parseCssColor(String(a));
+    return !!x && x === parseCssColor(String(b));
+}
 
 /**
  * Validate one key/value pair. Returns null for anything not on the list — the
@@ -156,7 +214,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
         const v = value.toLowerCase();
         const t = (v === 'auto' || v === 'automatic' ? 'system' : v) as ThemeChoice;
         if (!THEME_CHOICES.includes(t)) return null;
-        return { key: 'theme', value: t, label: i18n.t("Theme → {{name}}", { name: i18n.t(THEME_LABELS[t]) }) };
+        return { key: 'theme', value: t };
     }
 
     const alias = key === 'reduce_motion' ? 'motion'
@@ -170,46 +228,38 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
             : v;
         const stored = owns(values, word) ? word : ownEntry(CHOICE_ALIASES, word)?.find(c => owns(values, c));
         if (!stored) return null;
-        return {
-            key: alias, value: stored,
-            label: i18n.t("{{setting}} → {{value}}", { setting: i18n.t(CHOICE_SETTINGS[alias].name), value: i18n.t(values[stored]) }),
-        };
+        return { key: alias, value: stored };
     }
     if (isSwitchKey(alias)) {
         const v = value.toLowerCase();
         const on = ON_WORDS.includes(v) ? true : OFF_WORDS.includes(v) ? false : null;
         if (on === null) return null;
-        return {
-            key: alias, value: on ? 'on' : 'off',
-            label: i18n.t("{{setting}} → {{value}}", { setting: i18n.t(SWITCH_SETTINGS[alias]), value: on ? i18n.t("On") : i18n.t("Off") }),
-        };
+        return { key: alias, value: on ? 'on' : 'off' };
     }
     if (alias === 'speech_rate') {
         const n = Math.round(Number(value.replace('%', '')));
         if (!Number.isFinite(n) || n < MIN_SPEECH_RATE || n > MAX_SPEECH_RATE) return null;
-        return { key: 'speech_rate', value: n, label: i18n.t("Reading speed → {{percent}}%", { percent: n }) };
+        return { key: 'speech_rate', value: n };
     }
 
     if (key === 'theme_tint' || key === 'page_colour' || key === 'page_color' || key === 'tint') {
-        const named = ownEntry(TINT_NAMES, value.toLowerCase());
+        const named = ownEntry(TINT_NAMES, value.toLowerCase()) ?? ownEntry(TINT_WORDS, value.toLowerCase());
         const hex = named ?? (/^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null);
         if (!hex) return null;
-        const pretty = named ? value.toLowerCase().replace(/^./, c => c.toUpperCase()) : hex;
-        return { key: 'theme_tint', value: hex, label: i18n.t("Page colour → {{name}}", { name: pretty }) };
+        return { key: 'theme_tint', value: hex };
     }
 
     if (key === 'accent_color' || key === 'accent') {
         const named = ownEntry(ACCENT_NAMES, value.toLowerCase());
         const hex = named ?? (/^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : null);
         if (!hex) return null;
-        const pretty = named ? value.toLowerCase().replace(/^./, c => c.toUpperCase()) : hex;
-        return { key: 'accent_color', value: hex, label: i18n.t("Accent → {{name}}", { name: pretty }) };
+        return { key: 'accent_color', value: hex };
     }
 
     if (key === 'ui_scale' || key === 'scale' || key === 'text_size') {
         const n = Math.round(Number(value.replace('%', '')));
         if (!Number.isFinite(n) || n < MIN_UI_SCALE || n > MAX_UI_SCALE) return null;
-        return { key: 'ui_scale', value: n, label: i18n.t("Interface size → {{percent}}%", { percent: n }) };
+        return { key: 'ui_scale', value: n };
     }
 
     // The interface language. The clearest case there is for any of this: a
@@ -224,8 +274,7 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
         // `auto` is a real value here (follow the browser), not a missing one.
         const code = v === 'auto' ? 'auto' : (byCode ?? byName);
         if (!code) return null;
-        const name = code === 'auto' ? i18n.t("Automatic") : LANGUAGES.find(l => l.code === code)?.name ?? code;
-        return { key: 'ui_language', value: code, label: i18n.t("Language → {{name}}", { name }) };
+        return { key: 'ui_language', value: code };
     }
 
     // How numbers are written. The option IS its own example (`1 234,5`), so
@@ -237,10 +286,36 @@ export function validateSettingChange(rawKey: string, rawValue: string): Setting
         const v = flat(value).toLowerCase();
         const style = v === 'auto' ? NUMBER_AUTO : NUMBER_STYLES.find(s => flat(s.id) === flat(value))?.id ?? null;
         if (!style) return null;
-        return { key: 'number_format', value: style, label: i18n.t("Numbers → {{style}}", { style: style === NUMBER_AUTO ? i18n.t("Automatic") : style }) };
+        return { key: 'number_format', value: style };
     }
 
     return null;
+}
+
+/** A value the server recorded (`settings_before`), in the shape the setter takes; null when it is not one. */
+export function storedSettingValue(key: SettingKey, value: unknown): string | number | null {
+    return typeof value === 'string' || typeof value === 'number' ? validateSettingChange(key, String(value))?.value ?? null : null;
+}
+
+/** Every word a value can be written as: the ones an answer names in passing. */
+const VALUE_WORDS = new Set<string>([
+    ...THEME_CHOICES, ...Object.keys(TINT_NAMES), ...Object.keys(TINT_WORDS), ...Object.keys(ACCENT_NAMES),
+    ...Object.values(CHOICE_SETTINGS).flatMap(c => Object.keys(c.values)), ...Object.keys(CHOICE_ALIASES), 'on', 'off',
+]);
+
+/**
+ * The prose of an answer that changed a setting, with a value it put in code
+ * style (`sky`) written as the plain word it is: a colour in a grey box reads
+ * as something to type. Fenced blocks and every other code span stay.
+ */
+export function plainSettingWords(body: string): string {
+    let fenced = false;
+    return body.split('\n').map(line => {
+        if (/^\s*(```|~~~)/.test(line)) { fenced = !fenced; return line; }
+        if (fenced) return line;
+        return line.replace(/(`+)([^`]+)(`+)/g, (whole, a: string, words: string, b: string) =>
+            a + b === '``' && (VALUE_WORDS.has(words.trim().toLowerCase()) || /^\d{2,3}\s?%?$/.test(words.trim())) ? words.trim() : whole);
+    }).join('\n');
 }
 
 /** `[[set:theme:dark]]` — tolerant of case and inner spacing, like the other markers. */

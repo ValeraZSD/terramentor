@@ -37,6 +37,8 @@ import { HELD_FILE_REASONS, fileRound, fileState } from './syncFiles.js';
 import { freeUnnamed, unnamedFiles } from './syncFreed.js';
 import { deviceId, disableSync, enableSync, syncIsOn } from './syncChanges.js';
 import { ensureKept, keptVersions } from './syncProtocol.js';
+import { cached } from './syncWire.js';
+import { restoreKept as putBack, restoreState, settingText, textNow, topicWaitedFor } from './syncRestore.js';
 import { isMaster } from './syncMaster.js';
 import { backupName, forgetMaster, holdsLibrary, librarySummary, savedLibraryReader, takeBackup, waitingLines } from './syncLibrary.js';
 import { SyncHttpError, httpMaster, masterOrigin } from './syncHttp.js';
@@ -63,6 +65,8 @@ const ACCOUNT_EVERY_MS = 5 * 60_000;
 export const ACCOUNT_AGAIN_MS = 70_000;
 export const HELD_RETRY_MS = 5 * 60_000;
 const FOCUS_GAP_MS = 15_000;
+const COMPUTERS_TIMEOUT_MS = 10_000;
+const COMPUTERS_MAX = 200;
 
 const metaOf = (db, name) => (syncIsOn(db) ? db.prepare('SELECT value FROM sync_meta WHERE name = ?').pluck().get(name) ?? null : null);
 
@@ -89,12 +93,13 @@ function failureOf(err) {
  *   backupDir: string,
  *   computerName?: string,
  *   log?: (line: string) => void,
+ *   restoreHooks?: { mayHold?: Function, writeCard?: Function, written?: Function },
  * }} deps
  */
 export function createSyncDriver(deps) {
     const {
         db, stores, appBase, readSecret, writeSecret, openBrowser = null, fetch: fetchImpl = globalThis.fetch,
-        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {},
+        now = () => Date.now(), timers = globalThis, backupDir, computerName = hostname(), log = () => {}, restoreHooks = {},
     } = deps;
 
     const s = {
@@ -111,6 +116,8 @@ export function createSyncDriver(deps) {
         claimDone: null,
         running: null,
         asking: null,
+        /** @type {{ conn: object, answer: Promise<object> } | null} the list of computers now being asked for */
+        listing: null,
         again: false,
         stopping: false,
         abort: null,
@@ -865,6 +872,7 @@ export function createSyncDriver(deps) {
             error: s.error,
             waiting: { lines, inbox: rs?.inbox ?? 0 },
             kept: rs?.kept ?? 0,
+            keptReplaced: rs?.keptReplaced ?? 0,
             files: s.files ? {
                 // Still to come down: named, not here, and not refused here (those never come).
                 named: s.files.named, here: s.files.here, waiting: Math.max(0, s.files.waiting - s.files.refused.length),
@@ -878,22 +886,85 @@ export function createSyncDriver(deps) {
         };
     }
 
-    function kept({ limit = 200 } = {}) {
-        if (!syncIsOn(db)) return [];
-        return keptVersions(db, { limit }).map(k => ({
-            id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
-            title: titleOf(k.tbl, k.data), fields: fieldsOf(k.data),
-        }));
+    /**
+     * The computers that sync with the same account, for the Sync screen:
+     * `computers` null where there is no list to show (not connected, or a
+     * server older than the route), `failed` when it did not load. It never
+     * changes how sync itself stands: a round or "anything new?" says that.
+     */
+    async function computers() {
+        const conn = s.connection;
+        if (!conn || s.removed || s.stopping) return NO_COMPUTERS;
+        if (s.listing?.conn !== conn) {
+            const listing = { conn, answer: listComputers(conn).finally(() => { if (s.listing === listing) s.listing = null; }) };
+            s.listing = listing;
+        }
+        const list = await s.listing.answer;
+        return s.connection === conn ? list : NO_COMPUTERS;
     }
 
-    function forgetKept(id) {
+    async function listComputers(conn) {
+        try {
+            return computersOf(await httpMaster({ url: conn.url, key: conn.key, fetch: fetchImpl, timeoutMs: COMPUTERS_TIMEOUT_MS }).computers());
+        } catch (err) {
+            const f = failureOf(err);
+            if (f.kind === 'not_connected') {
+                // Removed in the account, or an older server refusing a route it
+                // does not know: "anything new?" is the answer that counts.
+                if (s.connection === conn && !s.asking && !s.running) ask(checkNews);
+                return NO_COMPUTERS;
+            }
+            // 404, or an answer that is no JSON (a page): a server without the list.
+            const without = f.kind === 'failed' && (f.status === 404 || (f.status >= 200 && f.status < 300));
+            return without ? NO_COMPUTERS : { ...NO_COMPUTERS, failed: true };
+        }
+    }
+
+    function kept({ limit = 200 } = {}) {
+        if (!syncIsOn(db)) return [];
+        const list = keptVersions(db, { limit });
+        const listed = new Set(list.map(k => k.id));
+        const out = [];
+        const ask = { ...restoreAsk(), known: new Map() };
+        // The list grows while it is read: an item that says "restore that
+        // first" has that one listed, however old it is.
+        for (const k of list) {
+            const restore = restoreState(db, k, ask);
+            const first = restore === 'topic_first' ? topicWaitedFor(db, k) : null;
+            if (first && !listed.has(first.id)) { listed.add(first.id); list.push(first); }
+            const own = k.tbl === 'settings' ? settingText(k) : null;
+            out.push({
+                id: k.id, table: k.tbl, group: k.grp, reason: k.reason, detail: k.detail, keptAt: k.kept_at,
+                title: titleOf(k.data) ?? titleOf(rowNow(k)), restore,
+                fields: own !== null ? [{ column: 'value', text: own }] : fieldsOf(k.data, restore === 'ready' ? textNow(db, k) : {}),
+                ...(first ? { topic: titleOf(first.data) } : {}),
+                ...(k.tbl === 'settings' ? { setting: k.row_key } : {}),
+            });
+        }
+        return out;
+    }
+
+    const restoreAsk = () => ({ now: now(), clockWrong: s.clockWarning, mayHold: restoreHooks.mayHold });
+    /** The row an entry is about, for the name of one that holds only a part of it. */
+    const rowNow = (k) => (k.tbl === 'settings' ? null : cached(db, `SELECT * FROM "${k.tbl}" WHERE uuid = ? /* with deleted */`).get(k.row_key));
+
+    /** `keptAt` names the entry with its number: a freed number is used again after a restart. */
+    function forgetKept(id, keptAt = null) {
         if (!syncIsOn(db)) return false;
         ensureKept(db);
-        return db.prepare('DELETE FROM sync_kept WHERE id = ?').run(Number(id)).changes > 0;
+        return db.prepare('DELETE FROM sync_kept WHERE id = ? AND kept_at = COALESCE(?, kept_at)').run(Number(id), keptAt).changes > 0;
+    }
+
+    function restoreKept(id, keptAt) {
+        if (!syncIsOn(db)) return { ok: false, why: 'not_listed' };
+        const out = putBack(db, id, keptAt, { ...restoreAsk(), hooks: restoreHooks });
+        // The open screens read the course again, as after a round.
+        if (out.ok) s.changes++;
+        return out;
     }
 
     return {
-        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, kept, forgetKept,
+        start, stop, status, beginConnect, cancelConnect, finishConnect, choose, syncNow, focus, disconnect, computers, kept, forgetKept, restoreKept,
         /** For the gates: run the clock once, and wait for the running round or the "anything new?" question. */
         _tick: tick,
         _idle: async () => {
@@ -912,8 +983,28 @@ const countBy = (list) => list.reduce((m, k) => ({ ...m, [k ?? 'unknown']: (m[k 
 
 const TITLE_COLUMNS = ['name', 'title', 'front', 'question', 'prompt', 'key', 'label'];
 
+const NO_COMPUTERS = { at: null, computers: null, failed: false };
+
+const dateOf = (v) => {
+    const at = typeof v === 'string' ? Date.parse(v) : NaN;
+    return Number.isFinite(at) ? new Date(at).toISOString() : null;
+};
+
+/** The server's list as the screen may draw it: read field by field, with an end. */
+function computersOf(answer) {
+    if (!Array.isArray(answer?.computers)) return NO_COMPUTERS;
+    return {
+        at: dateOf(answer.at),
+        computers: answer.computers.filter(c => Number.isSafeInteger(c?.id)).slice(0, COMPUTERS_MAX).map(c => ({
+            id: c.id, name: cleanName(typeof c.name === 'string' ? c.name : '', ''), current: c.current === true,
+            connectedAt: dateOf(c.connectedAt), lastSeenAt: dateOf(c.lastSeenAt),
+        })),
+        failed: false,
+    };
+}
+
 /** A short line naming a kept row: its name, a card's front, a setting's key. */
-function titleOf(table, data) {
+function titleOf(data) {
     if (!data || typeof data !== 'object') return null;
     for (const c of TITLE_COLUMNS) {
         const v = data[c];
@@ -927,12 +1018,16 @@ function titleOf(table, data) {
  * (status, colour, file type, what made it) is the app's, and means nothing
  * to copy back by hand.
  */
-const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'back', 'description', 'summary', 'notes', 'content', 'url'];
+const WRITTEN_COLUMNS = ['name', 'title', 'part_title', 'front', 'extra_front', 'back', 'extra', 'description', 'notes', 'content', 'url'];
 
-/** The kept values a person may want back: what they wrote, at most 2,000 characters each. */
-function fieldsOf(data) {
+/**
+ * The kept values a person may want back: what they wrote, and in `now` what
+ * the course holds in its place. Never cut: Restore, Copy and Dismiss are about
+ * all of it, so all of it can be read first.
+ */
+function fieldsOf(data, now = {}) {
     if (!data || typeof data !== 'object') return [];
     return WRITTEN_COLUMNS
         .filter(c => typeof data[c] === 'string' && data[c].trim())
-        .map(c => ({ column: c, text: data[c].slice(0, 2000) }));
+        .map(c => (now[c] === undefined ? { column: c, text: data[c] } : { column: c, text: data[c], now: now[c] }));
 }

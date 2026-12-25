@@ -10,18 +10,29 @@
 //                     side, re-encoded, so no byte the learner's file carried
 //                     (camera metadata, a place, anything hidden in it) is kept
 //                     or served. `id` is the sha256 of these bytes.
-//   renders/…webp     each look drawn for a width, a mode and an ink, made on
+//   renders/…         each look drawn for a width, a mode and an ink, made on
 //                     first ask and kept (the most recent RENDER_KEEP of them),
-//                     so a page load is a file read, never a redraw.
+//                     so a page load is a file read, never a redraw. WebP for
+//                     the photo's own looks, JPEG for the ink looks (five times
+//                     quicker to write, and they are redrawn on every colour).
+//
+// Drawing runs in a worker (pagePhotoWorker.js), so a colour pressed in
+// Settings never stops the server answering, and the worker remembers where
+// each look puts its ink: a new colour only repaints it.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Worker } from 'node:worker_threads';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { dataPaths } from './paths.js';
 import { makePrivateDir, PRIVATE_FILE_MODE } from './privateFiles.js';
 import { stillPhotoHeader } from './imageHeader.js';
-import { INK_LOOKS, PHOTO_LOOKS, dotsAlpha, lightness, linesAlpha, paintInk, softPixels, tintAlpha, wavesAlpha } from './pagePhotoLooks.js';
+import { askForRoom } from './storageRoom.js';
+import { INK_LOOKS, PHOTO_LOOKS } from './pagePhotoLooks.js';
+import { drawLook } from './pagePhotoDraw.js';
+
+export { drawLook };
 
 /** The long side of the photo as kept, in pixels: sharp on a 1440p screen at 1.5x. */
 export const PHOTO_EDGE = 2560;
@@ -114,7 +125,10 @@ export async function storePhoto(buf, { keep = [] } = {}) {
         const bytes = await canvas.encode('webp', 90);
         const id = crypto.createHash('sha256').update(bytes).digest('hex');
         makePrivateDir(rootDir());
-        if (!fs.existsSync(photoPath(id))) writeWhole(photoPath(id), bytes);
+        if (!fs.existsSync(photoPath(id))) {
+            askForRoom({ store: 'page-photo', hash: id, size: bytes.length });
+            writeWhole(photoPath(id), bytes);
+        }
         // The same photo again is uploaded now too: no prune takes it before
         // the setting that is about to name it is written.
         else try { const now = new Date(); fs.utimesSync(photoPath(id), now, now); } catch { /* kept by `keep` below */ }
@@ -213,23 +227,25 @@ export function renderRequest({ id, look, w, dark, ink, page }) {
 /**
  * The widest each look is drawn. The photo itself is sharp up to the kept size; the soft look has
  * no detail to show; the ink looks, faint behind their veil, gain little from more pixels and cost
- * a lot, and are worked out on the server's one thread.
+ * a lot.
  */
 export const LOOK_MAX_WIDTH = Object.freeze({ original: 2560, soft: 1280, tinted: 1280, lines: 1280, waves: 1280, dots: 1280 });
 
-const renderName = (r) => `${r.id}-${r.look}-${r.width}${r.inks.length ? `-${r.dark ? 'd' : 'l'}-${r.page.slice(1)}-${r.inks.map(i => i.slice(1)).join('')}` : ''}-v${LOOKS_VERSION}.webp`;
+const renderName = (r) => `${r.id}-${r.look}-${r.width}${r.inks.length ? `-${r.dark ? 'd' : 'l'}-${r.page.slice(1)}-${r.inks.map(i => i.slice(1)).join('')}` : ''}-v${LOOKS_VERSION}.${r.inks.length ? 'jpg' : 'webp'}`;
 
 /**
  * The file of a look drawn for a request (from `renderRequest`), drawn now if
  * it is not on disk yet. Null when the photo is gone, or when `wanted` says the
- * asker has gone by its turn (a page that moved on to another colour): each
- * drawing holds the server's one thread, so none is drawn for nobody.
+ * asker has gone by its turn (a page that moved on to another colour): one is
+ * drawn at a time, so none is drawn for nobody.
  * @param {ReturnType<typeof renderRequest>} r
  * @param {{ wanted?: () => boolean }} [opts]
  */
 export async function renderFile(r, { wanted = () => true } = {}) {
     // A drawing of a photo that is gone is never served, kept or not.
     if (!hasPhoto(r.id)) return null;
+    // The photo itself, as large as it is kept, is the file that is kept.
+    if (r.look === 'original' && r.width === PHOTO_EDGE) return photoPath(r.id);
     const file = path.join(rendersDir(), renderName(r));
     if (fs.existsSync(file)) {
         // Most recently used, for the trim below.
@@ -241,8 +257,7 @@ export async function renderFile(r, { wanted = () => true } = {}) {
         if (!hasPhoto(r.id)) return null;
         if (fs.existsSync(file)) return file;
         if (!wanted()) return null;
-        const img = await loadImage(photoPath(r.id));
-        const bytes = await drawLook(img, r);
+        const bytes = await draw(r);
         makePrivateDir(rendersDir());
         writeWhole(file, bytes);
         trimRenders();
@@ -250,10 +265,96 @@ export async function renderFile(r, { wanted = () => true } = {}) {
     });
 }
 
+/**
+ * A look's bytes for a colour that is still changing (a drag through the
+ * picker): drawn, never kept, so a drag does not push the looks in use out of
+ * the kept ones. Null as in `renderFile`.
+ * @param {ReturnType<typeof renderRequest>} r
+ * @param {{ wanted?: () => boolean }} [opts]
+ */
+export function renderDraft(r, { wanted = () => true } = {}) {
+    return oneAtATime(async () => (hasPhoto(r.id) && wanted() ? draw(r) : null));
+}
+
+/** Work out where every ink look of a photo puts its ink, in both modes, ahead
+ *  of the first colour, the mode on screen first: Settings asks as its
+ *  background section opens. */
+export function warmPhoto(id, dark = true) {
+    if (!hasPhoto(id)) return false;
+    drawingWorker()?.postMessage({ warm: { id, file: photoPath(id), dark } });
+    return true;
+}
+
+// The drawing worker: started on first need, let go after WORKER_IDLE_MS
+// without a drawing (it holds about 10 MB of worked-out ink). Where one cannot
+// start, or it dies, the look is drawn here instead: slower, never missing.
+const WORKER_IDLE_MS = 5 * 60 * 1000;
+let worker = null;
+let workerBroken = false;
+let idleTimer;
+let drawSeq = 0;
+const drawings = new Map();
+
+function letGo(w, err) {
+    if (worker !== w) return;
+    worker = null;
+    clearTimeout(idleTimer);
+    for (const { reject } of drawings.values()) reject(err);
+    drawings.clear();
+}
+
+function drawingWorker() {
+    if (workerBroken) return null;
+    if (!worker) {
+        try {
+            const w = new Worker(new URL('./pagePhotoWorker.js', import.meta.url));
+            w.on('message', ({ n, bytes, error }) => {
+                const waiting = drawings.get(n);
+                drawings.delete(n);
+                if (error) waiting?.reject(new Error(error));
+                else { workerDrew++; waiting?.resolve(Buffer.from(bytes)); }
+            });
+            w.on('error', (err) => { workerBroken = true; letGo(w, err); });
+            w.on('exit', () => letGo(w, new Error('the drawing worker stopped')));
+            // Last: a message listener holds the process open again.
+            w.unref();
+            worker = w;
+        } catch {
+            workerBroken = true;
+            return null;
+        }
+    }
+    clearTimeout(idleTimer);
+    const w = worker;
+    idleTimer = setTimeout(() => { if (drawings.size === 0) { letGo(w, new Error('idle')); void w.terminate(); } }, WORKER_IDLE_MS);
+    idleTimer.unref();
+    return w;
+}
+
+/** Looks the worker has drawn (for the gate: the fallback in `draw` makes the
+ *  same picture, only slower). */
+let workerDrew = 0;
+export const drawnByWorker = () => workerDrew;
+
+/** One look's bytes, from the worker or, without one, from here. */
+async function draw(r) {
+    const w = drawingWorker();
+    if (w) {
+        try {
+            return await new Promise((resolve, reject) => {
+                const n = ++drawSeq;
+                drawings.set(n, { resolve, reject });
+                w.postMessage({ n, file: photoPath(r.id), r });
+            });
+        } catch { /* drawn below */ }
+    }
+    return drawLook(await loadImage(photoPath(r.id)), r);
+}
+
 /** Keep the RENDER_KEEP most recently used renders. */
 function trimRenders() {
     let names = [];
-    try { names = fs.readdirSync(rendersDir()).filter(n => n.endsWith('.webp')); } catch { return; }
+    try { names = fs.readdirSync(rendersDir()).filter(n => /\.(?:webp|jpg)$/.test(n)); } catch { return; }
     if (names.length <= RENDER_KEEP) return;
     const aged = names.map(name => {
         try { return { name, at: fs.statSync(path.join(rendersDir(), name)).mtimeMs }; } catch { return { name, at: 0 }; }
@@ -261,79 +362,4 @@ function trimRenders() {
     for (const { name } of aged.slice(RENDER_KEEP)) {
         try { fs.unlinkSync(path.join(rendersDir(), name)); } catch { /* the next trim */ }
     }
-}
-
-/** The look's long side for a requested width (a photo narrower than that is drawn at its own). */
-const fitTo = (img, width) => {
-    const scale = Math.min(1, width / Math.max(img.width, img.height));
-    return { w: Math.max(1, Math.round(img.width * scale)), h: Math.max(1, Math.round(img.height * scale)) };
-};
-
-/** A canvas holding the photo drawn at w×h. */
-function drawn(img, w, h) {
-    const c = createCanvas(w, h);
-    const ctx = c.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, w, h);
-    return c;
-}
-
-/** Long side of the small copy the soft look is blurred at. */
-const SOFT_EDGE = 96;
-/** The soft look's blur, in pixels of that small copy. */
-const SOFT_SIGMA = 2.5;
-/** The tint's blur, in pixels of a drawing INK_EDGE long. */
-const TINT_SIGMA = 0.8;
-/** How much larger the lines and dots are drawn for a width under INK_EDGE:
- *  a card's drawing is made at the page's size and shrunk, and marks spaced
- *  for the page would shrink under two pixels apart and print a flat grey. */
-const markScale = (width) => (width < INK_EDGE ? INK_EDGE / width : 1);
-/** The long side the ink looks are found at, whatever the width asked. */
-const INK_EDGE = 1280;
-/** The lines' and the waves' spacing, and the dots' grid, in pixels of a
- *  drawing INK_EDGE long (shown about 1.5x on a 1920-wide screen). */
-const LINE_PERIOD = 5;
-const DOT_CELL = 7;
-
-/**
- * One look of a photo as WebP bytes.
- * @param {import('@napi-rs/canvas').Image} img
- * @param {{ look: string, width: number, dark: boolean, inks: string[], page: string }} r
- */
-export async function drawLook(img, { look, width, dark, inks, page }) {
-    if (look === 'original') {
-        const { w, h } = fitTo(img, width);
-        return drawn(img, w, h).encode('webp', 85);
-    }
-    if (look === 'soft') {
-        const { w, h } = fitTo(img, width);
-        const small = fitTo(img, SOFT_EDGE);
-        const sc = drawn(img, small.w, small.h);
-        const sctx = sc.getContext('2d');
-        const px = softPixels(sctx.getImageData(0, 0, small.w, small.h).data, small.w, small.h, SOFT_SIGMA);
-        const data = sctx.createImageData(small.w, small.h);
-        data.data.set(px);
-        sctx.putImageData(data, 0, 0);
-        // Drawn up with smoothing, which is itself the last of the blur.
-        return drawn(sc, w, h).encode('webp', 80);
-    }
-    // Found at the page's size and drawn down for a card, so a card's tone is
-    // read from the same detail as the page's (its marks are drawn larger,
-    // `markScale`). A smaller photo is drawn up to that size first.
-    const up = INK_EDGE / Math.max(img.width, img.height);
-    const work = { w: Math.max(1, Math.round(img.width * up)), h: Math.max(1, Math.round(img.height * up)) };
-    const c = drawn(img, work.w, work.h);
-    const ctx = c.getContext('2d');
-    const lum = lightness(ctx.getImageData(0, 0, work.w, work.h).data);
-    const scale = markScale(width);
-    const alpha = look === 'lines' ? linesAlpha(lum, work.w, work.h, dark, { period: LINE_PERIOD * scale })
-        : look === 'waves' ? wavesAlpha(lum, work.w, work.h, dark, { period: LINE_PERIOD * scale })
-        : look === 'dots' ? dotsAlpha(lum, work.w, work.h, dark, { cell: DOT_CELL * scale })
-        : tintAlpha(lum, work.w, work.h, dark, TINT_SIGMA);
-    const out = ctx.createImageData(work.w, work.h);
-    paintInk(alpha, work.w, work.h, inks, page, out.data);
-    ctx.putImageData(out, 0, 0);
-    const down = Math.min(1, width / INK_EDGE);
-    if (down === 1) return c.encode('webp', 85);
-    return drawn(c, Math.max(1, Math.round(work.w * down)), Math.max(1, Math.round(work.h * down))).encode('webp', 85);
 }

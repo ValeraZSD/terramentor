@@ -1,14 +1,16 @@
-import { useState } from 'react';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { useStore } from '../store';
 import { SearchProvider, providerName, providerDescription, providerHost } from '../utils/searchProviders';
 import { useTranslation } from 'react-i18next';
+import { providerIdFor } from '../../server/providerId.js';
 import { iconFor, PROVIDER_ICON_NAMES } from './ExternalSearchButton';
-import { Button } from './ui/Button';
-import ActionLine from './ui/ActionLine';
+import { Button, IconButton } from './ui/Button';
+import { AddRow, ListRow, ListSection } from './ui/List';
+import { SettingRow } from './ui/SettingRow';
+import Switch from './ui/Switch';
 import { TextInput, TextArea, Field } from './ui/Field';
 import { cx, FOCUS_RING } from './ui/vocabulary';
-import { GROUP_CAPTION } from './ui/SettingRow';
 import { k } from '../i18n';
 
 /**
@@ -20,21 +22,12 @@ import { k } from '../i18n';
  * list of search engines, not an extension marketplace, and the UI should make
  * it feel as small as it is.
  *
- * A stack of near-identical full-width rows, each an unticked box, a sentence
- * and a URL template, would make the reader parse every paragraph to find the
- * word "YouTube". So each provider is a CARD carrying the thing that
- * identifies it: the destination's own icon and its own name (`name`, not the
- * link's `label` — see `server/searchProviders.js`), the sentence, and the host
- * it sends you to. The grid is `auto-fill`, never a breakpoint: Settings is also
- * read in a narrow window, and a `sm:`/`md:` rule there would promise two
- * columns and deliver two squeezed ones.
- *
- * THE CARD IS THE SWITCH. A tickbox in the corner of a card is a second control
- * for the thing the card already is — floating, unattached, the only square on
- * the screen that is not a picture. The state is the card:
- * an accent border, the destination's icon lit rather than grey, and a tick on
- * the icon itself. Under it is a real `role="switch"` button, so the keyboard
- * and a screen reader get a switch and its state, not a mystery card.
+ * Each is a row of the grouped list every settings page is made of: the
+ * destination's own icon and its own name (`name`, not the link's `label` —
+ * see `server/searchProviders.js`), the host it sends you to, and the app's one
+ * Switch at the end. They were cards that were themselves the switch, lit when
+ * on; the only page in Settings where on and off looked like that, and each
+ * card spent a second and third line on the way.
  *
  * No card saying "these are links, not plugins" above the list and no sample
  * topic under it: a list of Google, Wikipedia and YouTube with a tick needs
@@ -79,30 +72,29 @@ export default function SearchProvidersPanel() {
     const [icon, setIcon] = useState('search');
     const [busy, setBusy] = useState(false);
 
+    // The row and the form stand in one place, so the keyboard goes with them:
+    // into the form's first field (of either way to fill it in), and back to
+    // the row when it closes.
+    const addRow = useRef<HTMLButtonElement>(null);
+    const form = useRef<HTMLDivElement>(null);
+    const opened = useRef(false);
+    const formId = useId();
+    useEffect(() => {
+        if (showAdd) form.current?.querySelector<HTMLElement>('input, textarea')?.focus();
+        else if (opened.current) addRow.current?.focus();
+    }, [showAdd, advanced]);
+    const openAdd = () => { opened.current = true; setShowAdd(true); };
+
     const closeAdd = () => {
         setShowAdd(false);
         setAdvanced(false);
         setDraft(''); setName(''); setUrl(''); setIcon('search');
     };
 
-    /**
-     * A provider's id is machine-readable and the form never asks for one: it
-     * is the name, slugged, with a number if that id is taken. An id that
-     * collides with a built-in is refused by the server (a third-party manifest
-     * must not be able to repoint "youtube"), so it is avoided here too.
-     */
-    const idFor = (label: string): string => {
-        const base = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36) || 'provider';
-        const taken = new Set(providers.map(p => p.id));
-        if (!taken.has(base)) return base;
-        for (let n = 2; n < 100; n++) if (!taken.has(`${base}-${n}`)) return `${base}-${n}`;
-        return `${base}-${Date.now()}`;
-    };
-
     const handleAddForm = async () => {
         setBusy(true);
         const ok = await addSearchProvider({
-            id: idFor(name),
+            id: providerIdFor(name, providers.map(p => p.id)),
             kind: 'search_provider',
             // `label` is what the link says, `name` what the place is called.
             // A person typing "PubChem" means both, and inventing an English
@@ -150,267 +142,217 @@ export default function SearchProvidersPanel() {
     const canAddForm = name.trim().length > 0 && urlLooksRight;
 
     return (
-        <>
-            {providers.length === 0 ? (
-                <p className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm text-sm text-slate-500 dark:text-slate-400">
-                    {t("No search providers yet.")}
-                </p>
-            ) : (
-                <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(17rem,1fr))]">
-                    {providers.map(provider => {
-                        const Icon = iconFor(provider.icon);
-                        const on = provider.enabled;
-                        const host = providerHost(provider);
-                        return (
-                            <div
-                                key={provider.id}
-                                className={cx(
-                                    'relative rounded-xl shadow-sm border transition-colors',
-                                    on
-                                        ? 'border-accent bg-accent/5 dark:bg-accent/10'
-                                        : 'border-transparent bg-white dark:bg-slate-800',
-                                )}
-                            >
-                                <button data-tile="search-provider"
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={on}
-                                    aria-label={providerName(provider)}
-                                    aria-describedby={provider.description ? `provider-desc-${provider.id}` : undefined}
-                                    onClick={() => setSearchProviderEnabled(provider.id, !on)}
-                                    className={cx('w-full text-start p-4 flex items-start gap-3 rounded-xl', FOCUS_RING)}
-                                >
-                                    <span className="relative shrink-0">
-                                        <span
-                                            aria-hidden="true"
-                                            className={cx(
-                                                'grid place-items-center w-9 h-9 rounded-lg transition-colors',
-                                                on
-                                                    ? 'bg-accent text-white'
-                                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300',
-                                            )}
-                                        >
-                                            <Icon className="w-5 h-5" />
-                                        </span>
-                                        {/* The tick rides ON the icon, so the state belongs to
-                                            the thing it describes instead of floating in a
-                                            corner of the card. */}
-                                        {on && (
-                                            <span
-                                                aria-hidden="true"
-                                                className="absolute -end-1 -bottom-1 grid place-items-center w-4 h-4 rounded-full bg-accent text-white ring-2 ring-white dark:ring-slate-800"
-                                            >
-                                                <Check className="w-2.5 h-2.5" strokeWidth={4} />
-                                            </span>
+        <ListSection>
+            {providers.length === 0 && <ListRow label={t("No search providers yet.")} />}
+            {providers.map(provider => {
+                const Icon = iconFor(provider.icon);
+                const host = providerHost(provider);
+                const id = `search-link-${provider.id}`;
+                return (
+                    <SettingRow
+                        key={provider.id}
+                        id={`search-provider-${provider.id}`}
+                        htmlFor={id}
+                        label={
+                            <span className="flex items-center gap-3">
+                                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-fill text-secondary" aria-hidden="true">
+                                    <Icon className="h-5 w-5" />
+                                </span>
+                                <span className="min-w-0">
+                                    <span className="block">
+                                        {providerName(provider)}
+                                        {provider.builtin && hasCustom && (
+                                            <span className="ms-2 rounded bg-fill px-1.5 py-0.5 text-xs font-normal text-secondary">{t("built in")}</span>
                                         )}
                                     </span>
-                                    <span className="min-w-0 flex-1">
-                                        <span className="flex items-center gap-2 flex-wrap">
-                                            <span className={cx('font-medium', on ? 'text-slate-900 dark:text-white' : 'text-slate-600 dark:text-slate-300')}>
-                                                {providerName(provider)}
-                                            </span>
-                                            {provider.builtin && hasCustom && (
-                                                <span className="text-xs px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                                                    {t("built in")}
-                                                </span>
-                                            )}
-                                        </span>
-                                        {provider.description && (
-                                            <span id={`provider-desc-${provider.id}`} className="block text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                                                {providerDescription(provider)}
-                                            </span>
-                                        )}
-                                        {/* The host, not the template: "where does this send
-                                            me" is the question, and the query string is noise
-                                            six times over. The template is one hover away. */}
-                                        {host && (
-                                            <span
-                                                className="block text-xs text-slate-600 dark:text-slate-300 mt-1 truncate"
-                                                title={provider.urlTemplate}
-                                            >
-                                                {host}
-                                            </span>
-                                        )}
+                                    {/* What it is good for where that is not
+                                        obvious from the name, else the host: "where
+                                        does this send me" is the question. The
+                                        template is one hover away. */}
+                                    <span id={`${id}-what`} className="block text-help font-normal text-muted" title={provider.urlTemplate}>
+                                        {provider.description ? providerDescription(provider) : host}
                                     </span>
-                                </button>
+                                </span>
+                            </span>
+                        }
+                        control={
+                            <span className="flex items-center gap-2">
                                 {!provider.builtin && (
-                                    <div className="flex justify-end px-4 pb-3 -mt-1">
-                                        <Button
-                                            size="sm"
-                                            variant="quiet"
-                                            onClick={() => handleRemove(provider)}
-                                            icon={<Trash2 className="w-4 h-4" aria-hidden="true" />}
-                                        >
-                                            {t("Remove")}
-                                        </Button>
-                                    </div>
+                                    <IconButton
+                                        size="sm"
+                                        onClick={() => handleRemove(provider)}
+                                        label={t("Remove {{name}}", { name: providerName(provider) })}
+                                        icon={<Trash2 className="h-4 w-4" aria-hidden="true" />}
+                                    />
                                 )}
-                            </div>
-                        );
-                    })}
-                </div>
-            )}
+                                <Switch id={id} label={providerName(provider)} describedBy={`${id}-what`} checked={provider.enabled} onChange={on => void setSearchProviderEnabled(provider.id, on)} />
+                            </span>
+                        }
+                    />
+                );
+            })}
+            {/* The list's own last row, so what it adds needs no guessing; the
+                form opens in its place. */}
+            {!showAdd ? (
+                <AddRow buttonRef={addRow} label={t("Add a search link")} onAdd={openAdd} />
+            ) : (
+                <div
+                    ref={form}
+                    role="group"
+                    aria-labelledby={`${formId}-title`}
+                    aria-describedby={advanced ? undefined : `${formId}-how`}
+                    className="px-gutter py-row"
+                >
+                    <p id={`${formId}-title`} className="font-medium text-strong mb-1">{t("Add a search link")}</p>
 
-            <div className="mt-4">
-                {!showAdd ? (
-                    <ActionLine>
-                        <Button
-                            variant="primary"
-                            onClick={() => setShowAdd(true)}
-                            icon={<Plus className="w-4 h-4" aria-hidden="true" />}
-                        >
-                            {t("Add one")}
-                        </Button>
-                    </ActionLine>
-                ) : (
-                    <div className="bg-white dark:bg-slate-800 rounded-xl p-4 shadow-sm">
-                        <p className="font-medium text-slate-900 dark:text-white mb-1">{t("Add a place to search")}</p>
-
-                        {advanced ? (
-                            <>
-                                {/* The manifest sentence is ONE key, not four.
-                                    "Must use" + "and contain" + ". See" put the
-                                    verbs in English order and left five locales
-                                    conjugating a fragment ("y contienen" after
-                                    "must use"). The three literals stay literals
-                                    and are re-wrapped wherever the translation
-                                    puts them. */}
-                                <Field
-                                    label={t("The manifest")}
-                                    help={<CodeSentence
-                                        text={t("Must use {{scheme}} and contain {{token}}. See {{doc}}.", {
-                                            scheme: 'https', token: '{query}', doc: 'docs/SEARCH_PROVIDERS.md',
-                                        })}
-                                        code={['https', '{query}', 'docs/SEARCH_PROVIDERS.md']}
-                                    />}
+                    {advanced ? (
+                        <>
+                            {/* The manifest sentence is ONE key, not four.
+                                "Must use" + "and contain" + ". See" put the
+                                verbs in English order and left five locales
+                                conjugating a fragment ("y contienen" after
+                                "must use"). The three literals stay literals
+                                and are re-wrapped wherever the translation
+                                puts them. */}
+                            <Field
+                                label={t("The manifest")}
+                                help={<CodeSentence
+                                    text={t("Must use {{scheme}} and contain {{token}}. See {{doc}}.", {
+                                        scheme: 'https', token: '{query}', doc: 'docs/SEARCH_PROVIDERS.md',
+                                    })}
+                                    code={['https', '{query}', 'docs/SEARCH_PROVIDERS.md']}
+                                />}
+                            >
+                                {id => (
+                                    <TextArea
+                                        id={id}
+                                        value={draft}
+                                        onChange={e => setDraft(e.target.value)}
+                                        rows={8}
+                                        spellCheck={false}
+                                        className="font-mono text-xs"
+                                    />
+                                )}
+                            </Field>
+                            <div className="mt-3">
+                                {/* Reading a placeholder and retyping JSON by hand is not
+                                    a thing anyone should have to do: the example goes IN,
+                                    and then it is something to edit. */}
+                                <Button
+                                    variant="quiet"
+                                    className="-ms-3"
+                                    onClick={() => setDraft(EXAMPLE_MANIFEST)}
                                 >
+                                    {t("Fill in an example")}
+                                </Button>
+                            </div>
+                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
+                                <Button variant="primary" onClick={handleAddJson} busy={busy} disabled={!draft.trim()}>
+                                    {t("Add")}
+                                </Button>
+                            </div>
+                        </>
+                    ) : (
+                        <>
+                            {/* ONE sentence for the pair, then two labels.
+                                Per-field help put the fields on different
+                                baselines — "Search address" needed two lines
+                                of it where "Name" needed one, so the boxes
+                                sat at different heights and the hint moved
+                                them again as you typed. Above the row it
+                                cannot do that, and it is one thing to read
+                                rather than two. The placeholder demonstrates
+                                the shape; the sentence says the one part a
+                                person could not guess. */}
+                            <p id={`${formId}-how`} className="text-sm text-muted mb-3">
+                                <CodeSentence
+                                    text={t("Its name, and that site's own search page with {{token}} where the words go.", { token: '{query}' })}
+                                    code={['{query}']}
+                                />
+                            </p>
+                            {/* A name is short and an address is long, so
+                                the columns are not equal; both wrap to full
+                                width when the panel is narrow. */}
+                            <div className="flex flex-wrap gap-3">
+                                <Field label={t("Name")} className="flex-[1_1_11rem]">
                                     {id => (
-                                        <TextArea
+                                        <TextInput
                                             id={id}
-                                            value={draft}
-                                            onChange={e => setDraft(e.target.value)}
-                                            rows={8}
-                                            spellCheck={false}
-                                            className="font-mono text-xs"
+                                            value={name}
+                                            onChange={e => setName(e.target.value)}
+                                            placeholder={t("PubChem")}
+                                            className="w-full"
                                         />
                                     )}
                                 </Field>
-                                <div className="flex flex-wrap justify-end gap-2 mt-3">
-                                    {/* Reading a placeholder and retyping JSON by hand is not
-                                        a thing anyone should have to do: the example goes IN,
-                                        and then it is something to edit. */}
-                                    <Button
-                                        variant="quiet"
-                                        className="me-auto"
-                                        onClick={() => setDraft(EXAMPLE_MANIFEST)}
-                                    >
-                                        {t("Fill in an example")}
-                                    </Button>
-                                    <Button variant="quiet" onClick={closeAdd}>{t("Cancel")}</Button>
-                                    <Button variant="primary" onClick={handleAddJson} busy={busy} disabled={!draft.trim()}>
-                                        {t("Add")}
-                                    </Button>
-                                </div>
-                            </>
-                        ) : (
-                            <>
-                                {/* ONE sentence for the pair, then two labels.
-                                    Per-field help put the fields on different
-                                    baselines — "Search address" needed two lines
-                                    of it where "Name" needed one, so the boxes
-                                    sat at different heights and the hint moved
-                                    them again as you typed. Above the row it
-                                    cannot do that, and it is one thing to read
-                                    rather than two. The placeholder demonstrates
-                                    the shape; the sentence says the one part a
-                                    person could not guess. */}
-                                <p className="text-sm text-slate-500 dark:text-slate-400 mb-3">
-                                    <CodeSentence
-                                        text={t("Its name, and that site's own search page with {{token}} where the words go.", { token: '{query}' })}
-                                        code={['{query}']}
-                                    />
-                                </p>
-                                {/* A name is short and an address is long, so
-                                    the columns are not equal; both wrap to full
-                                    width when the panel is narrow. */}
-                                <div className="flex flex-wrap gap-3">
-                                    <Field label={t("Name")} className="flex-[1_1_11rem]">
-                                        {id => (
-                                            <TextInput
-                                                id={id}
-                                                value={name}
-                                                onChange={e => setName(e.target.value)}
-                                                placeholder={t("PubChem")}
-                                                className="w-full"
-                                            />
-                                        )}
-                                    </Field>
-                                    <Field
-                                        label={t("Search address")}
-                                        className="flex-[2_1_20rem]"
-                                        hint={url && !urlLooksRight
-                                            ? <span className="text-amber-600 dark:text-amber-400">{t("Put {query} where the search words belong.")}</span>
-                                            : undefined}
-                                    >
-                                        {id => (
-                                            <TextInput
-                                                id={id}
-                                                value={url}
-                                                onChange={e => setUrl(e.target.value)}
-                                                placeholder="https://pubchem.ncbi.nlm.nih.gov/#query={query}"
-                                                spellCheck={false}
-                                                className="font-mono"
-                                            />
-                                        )}
-                                    </Field>
-                                </div>
+                                <Field
+                                    label={t("Search address")}
+                                    className="flex-[2_1_20rem]"
+                                    hint={url && !urlLooksRight
+                                        ? <span className="text-warning">{t("Put {query} where the search words belong.")}</span>
+                                        : undefined}
+                                >
+                                    {id => (
+                                        <TextInput
+                                            id={id}
+                                            value={url}
+                                            onChange={e => setUrl(e.target.value)}
+                                            placeholder="https://pubchem.ncbi.nlm.nih.gov/#query={query}"
+                                            spellCheck={false}
+                                            className="font-mono"
+                                        />
+                                    )}
+                                </Field>
+                            </div>
 
-                                <p className="text-sm font-medium text-slate-900 dark:text-white mt-4 mb-2">{t("Icon")}</p>
-                                <div role="radiogroup" aria-label={t("Icon")} className="flex flex-wrap gap-1.5">
-                                    {PROVIDER_ICON_NAMES.map(nameOfIcon => {
-                                        const Icon = iconFor(nameOfIcon);
-                                        const chosen = icon === nameOfIcon;
-                                        return (
-                                            <button
-                                                key={nameOfIcon}
-                                                type="button"
-                                                role="radio"
-                                                aria-checked={chosen}
-                                                aria-label={nameOfIcon}
-                                                onClick={() => setIcon(nameOfIcon)}
-                                                className={cx(
-                                                    'grid place-items-center w-9 h-9 rounded-lg transition-colors',
-                                                    chosen
-                                                        ? 'bg-accent text-white'
-                                                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300 can-hover:hover:bg-slate-200 dark:can-hover:hover:bg-slate-600',
-                                                    FOCUS_RING,
-                                                )}
-                                            >
-                                                <Icon className="w-5 h-5" aria-hidden="true" />
-                                            </button>
-                                        );
-                                    })}
-                                </div>
+                            <p className="text-sm font-medium text-strong mt-4 mb-2">{t("Icon")}</p>
+                            <div role="radiogroup" aria-label={t("Icon")} className="flex flex-wrap gap-1.5">
+                                {PROVIDER_ICON_NAMES.map(nameOfIcon => {
+                                    const Icon = iconFor(nameOfIcon);
+                                    const chosen = icon === nameOfIcon;
+                                    return (
+                                        <button
+                                            key={nameOfIcon}
+                                            type="button"
+                                            role="radio"
+                                            aria-checked={chosen}
+                                            aria-label={nameOfIcon}
+                                            onClick={() => setIcon(nameOfIcon)}
+                                            className={cx(
+                                                'grid place-items-center w-9 h-9 rounded-lg transition-colors',
+                                                chosen
+                                                    ? 'bg-accent text-on-accent'
+                                                    : 'bg-fill text-secondary can-hover:hover:bg-fill-strong',
+                                                FOCUS_RING,
+                                            )}
+                                        >
+                                            <Icon className="w-5 h-5" aria-hidden="true" />
+                                        </button>
+                                    );
+                                })}
+                            </div>
 
-                                <div className="flex flex-wrap justify-end gap-2 mt-4">
-                                    <Button
-                                        variant="quiet"
-                                        className="me-auto"
-                                        onClick={() => { setAdvanced(true); if (!draft) setDraft(EXAMPLE_MANIFEST); }}
-                                    >
-                                        {t("Paste a manifest instead")}
-                                    </Button>
-                                    <Button variant="quiet" onClick={closeAdd}>{t("Cancel")}</Button>
-                                    <Button variant="primary" onClick={handleAddForm} busy={busy} disabled={!canAddForm}>
-                                        {t("Add")}
-                                    </Button>
-                                </div>
-                            </>
-                        )}
-                    </div>
-                )}
-            </div>
-        </>
+                            <div className="mt-3">
+                                <Button
+                                    variant="quiet"
+                                    className="-ms-3"
+                                    onClick={() => { setAdvanced(true); if (!draft) setDraft(EXAMPLE_MANIFEST); }}
+                                >
+                                    {t("Paste a manifest instead")}
+                                </Button>
+                            </div>
+                            <div className="mt-2 flex flex-wrap justify-end gap-2">
+                                <Button variant="quiet" onClick={closeAdd} disabled={busy}>{t("Cancel")}</Button>
+                                <Button variant="primary" onClick={handleAddForm} busy={busy} disabled={!canAddForm}>
+                                    {t("Add")}
+                                </Button>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
+        </ListSection>
     );
 }
 

@@ -34,7 +34,9 @@ import { randomUUID } from 'node:crypto';
 import db, { DB_PATH } from './database.js';
 import { savedLibraryFiles } from './syncLibrary.js';
 import { readCollectionIsolated } from './ankiCollection.js';
+import { ankiDates, MAX_DAYS } from './ankiDates.js';
 import { extractMedia, MAX_MEDIA_TOTAL_BYTES } from './ankiMedia.js';
+import { importsInTurn, keepWhole } from './storageRoom.js';
 import { assertZipSafe, readZipEntry } from './extract.js';
 import {
     SKIP_REASONS, linksOfCard, linkResourceType, MAX_LINKS_PER_NODE, MAX_LINKS_TOTAL,
@@ -42,6 +44,7 @@ import {
 import { planStages } from './deckStructure.js';
 import { roleForStage, ROLE_TOPIC } from './nodeRole.js';
 import { mediaStorage } from './vaultStorage.js';
+import { freeMediaFiles } from './vaultBlobs.js';
 
 // Re-exported from ankiNotes.js for callers that import them from here.
 export {
@@ -120,6 +123,7 @@ async function loadCollectionDb(zip, workDir, limits) {
  */
 export async function parseApkg(buffer, { importMedia = true, onProgress, limits } = {}) {
     const workDir = mkdtempSync(join(tmpdir(), 'anki-import-'));
+    let stagingId = null;
     try {
         let zip;
         try {
@@ -137,19 +141,24 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         // (`notesToCards`, ankiNotes.js): nothing of the deck's text is parsed on
         // this thread.
         const {
-            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, noteCount, revlog,
+            cards: out, skipped, withImages, withSounds, deckCounts, typeCounts, wantedMedia, noteCount, revlog, created,
         } = loaded.collection;
 
         // ---- media ----------------------------------------------------------
         //
         // Extracted HERE, at inspect, straight into the content-addressed store,
         // so a large deck is previewed without being held in memory; only hashes
-        // are staged. A cancelled import leaves unreferenced blobs for
-        // `sweepOrphanMedia` (safe: a re-import resolves to the same hash).
+        // are staged, each from the moment its file is written: nothing that
+        // frees media may take a file of a preview still being made.
         let mediaFiles = new Map(), mediaSkipped = [], mediaFormat = 'none', mediaBytes = 0;
         if (importMedia && wantedMedia.length) {
+            stagingId = openStaging();
+            const { byHash } = staging.get(stagingId);
             ({ files: mediaFiles, skipped: mediaSkipped, format: mediaFormat, bytes: mediaBytes } =
-                await extractMedia(zip, wantedMedia, { onProgress }));
+                await importsInTurn(() => keepWhole(() => extractMedia(zip, wantedMedia, {
+                    onProgress, onFile: (file) => byHash.set(file.hash, file),
+                }))));
+            startStagingClock(stagingId);
         }
 
         // Resolve every reference to a stored blob; drop (and count) the rest.
@@ -221,8 +230,11 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
         const cardsWithHistory = new Set(revlog.map(r => r.cid)).size;
 
         return {
+            stagingId,
             cards: out,
             revlog,
+            // The day the deck's day numbers count from (ankiDates.js).
+            created,
             skipped,
             schemaFile: loaded.schemaFile,
             media: [...seenHashes.values()],
@@ -258,6 +270,9 @@ export async function parseApkg(buffer, { importMedia = true, onProgress, limits
             },
             warnings,
         };
+    } catch (err) {
+        if (stagingId) releaseStaged(stagingId);
+        throw err;
     } finally {
         try { rmSync(workDir, { recursive: true, force: true }); } catch { }
     }
@@ -323,25 +338,63 @@ export function suggestProjectName(parsed) {
 // Staging: only the extracted text is held, never the uploaded zip.
 
 const STAGING_TTL_MS = 30 * 60 * 1000;
+/** id -> `{ parsed, byHash, until, timer }`. `byHash`: hash -> descriptor, every
+ *  file the preview wrote or found in the store. `parsed` is null while the
+ *  preview is being made, and `until` is then never. */
 const staging = new Map();
 
-export function stageImport(parsed) {
+function openStaging() {
     const id = randomUUID();
-    // Hash -> descriptor, so the preview's media can be served (findStagedMedia).
-    const byHash = new Map();
-    for (const m of parsed.media ?? []) byHash.set(m.hash, m);
-    staging.set(id, { parsed, byHash, at: Date.now() });
-    for (const [key, val] of staging) {
-        if (Date.now() - val.at > STAGING_TTL_MS) staging.delete(key);
-    }
+    staging.set(id, { parsed: null, byHash: new Map(), until: Infinity, timer: null });
     return id;
 }
 
+/** A preview left open and never decided on is let go: its pictures would take
+ *  room the learner sees nothing of and cannot free. The timer holds the id
+ *  alone, so a deck that was committed or cancelled is not kept in memory. */
+function startStagingClock(id) {
+    const row = staging.get(id);
+    row.until = Date.now() + STAGING_TTL_MS;
+    row.timer = setTimeout(() => releaseStaged(id), STAGING_TTL_MS + 1000);
+    row.timer.unref();
+}
+
+export function stageImport(parsed) {
+    let id = parsed.stagingId;
+    if (!staging.has(id)) {
+        id = openStaging();
+        startStagingClock(id);
+    }
+    const row = staging.get(id);
+    row.parsed = parsed;
+    for (const m of parsed.media ?? []) row.byHash.set(m.hash, m);
+    return id;
+}
+
+const previewed = (hash) => [...staging.values()].some(row => row.byHash.has(hash));
+
+/** Let a preview nobody will commit go, with its files that no card, no other
+ *  preview and no library saved before a sync names. In turn, so no import
+ *  under way loses one it found. */
+export function releaseStaged(id) {
+    importsInTurn(async () => {
+        const row = staging.get(id);
+        if (!row) return;
+        dropStaged(id);
+        const going = [...row.byHash.keys()].filter(hash => !previewed(hash));
+        if (!going.length) return;
+        const saved = savedLibraryFiles(dirname(DB_PATH));
+        // A saved library that cannot be read may name any of them: they wait for a sweep.
+        if (!saved.unreadable) freeMediaFiles(going.filter(hash => !saved.media.has(hash)));
+    }).catch(err => console.warn('[Anki] a preview was not let go:', err.message));
+}
+
+// An expired row is only hidden here: its timer frees the files with it.
+const live = (row) => !!row && Date.now() <= row.until;
+
 export function getStaged(id) {
     const row = staging.get(id);
-    if (!row) return null;
-    if (Date.now() - row.at > STAGING_TTL_MS) { staging.delete(id); return null; }
-    return row.parsed;
+    return live(row) ? row.parsed : null;
 }
 
 /**
@@ -353,15 +406,17 @@ export function getStaged(id) {
  * server extracted the bytes and sniffed their mime), bounded by the TTL.
  */
 export function findStagedMedia(hash) {
-    for (const [key, row] of staging) {
-        if (Date.now() - row.at > STAGING_TTL_MS) { staging.delete(key); continue; }
-        const hit = row.byHash?.get(hash);
+    for (const row of staging.values()) {
+        const hit = live(row) && row.byHash.get(hash);
         if (hit) return hit;
     }
     return null;
 }
 
-export function dropStaged(id) { staging.delete(id); }
+export function dropStaged(id) {
+    clearTimeout(staging.get(id)?.timer);
+    staging.delete(id);
+}
 
 /**
  * Write a staged import into a NEW project.
@@ -501,6 +556,8 @@ export function commitImport(parsed, {
         }
 
         let written = 0;
+        // The day Anki had planned and the real last review, not the day of the import.
+        const datesOf = ankiDates(parsed.created);
         // Anki card id -> the flashcard it became, for the review history below.
         const idOfAnkiCard = new Map();
         for (const card of parsed.cards) {
@@ -519,10 +576,8 @@ export function commitImport(parsed, {
             // from. `stability` stays NULL: that flag makes FSRS seed on first
             // review, reusing that one mapping.
             const s = keepSchedule ? card.sched : null;
-            const interval = s?.interval && s.interval > 0 ? s.interval : null;
-            const nextReview = interval
-                ? new Date(Date.now() + interval * 86_400_000).toISOString()
-                : null;
+            const interval = s?.interval && s.interval > 0 ? Math.min(s.interval, MAX_DAYS) : null;
+            const { nextReview, lastReviewed } = datesOf(s);
             // **A swap moves the question-side lines off the question**: reversed,
             // a sentence containing the word is the answer key. They join the
             // supporting lines instead.
@@ -537,7 +592,7 @@ export function commitImport(parsed, {
                 s?.reps ?? 0,
                 s?.lapses ?? 0,
                 nextReview,
-                s?.reps ? new Date().toISOString() : null,
+                lastReviewed,
                 media,
                 // A deck our own export tagged `ai-written::<model>` keeps that
                 // as the file's claim, as a course file's card does (courseFiles.js).
@@ -571,7 +626,8 @@ export function commitImport(parsed, {
 }
 
 /**
- * Delete media blobs no row in the database still points at.
+ * Delete media blobs no row in the database still points at and no import
+ * preview still shows.
  *
  * Orphans come from an import inspected then cancelled or expired (blobs are
  * written at inspect), and from a deleted project (`media_files` rows cascade, the
@@ -587,6 +643,8 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
         const referenced = new Set(
             db.prepare('SELECT DISTINCT hash FROM media_files').all().map(r => r.hash)
         );
+        // A topic's photo; its media_files row can go first (storedFiles.js).
+        for (const h of db.prepare('SELECT DISTINCT hash FROM node_photos WHERE hash IS NOT NULL').pluck().iterate()) referenced.add(h);
         // A database referencing NOTHING beside a populated store is more likely
         // the WRONG database (a scratch DB_PATH over the default VAULT_ROOT, an
         // old backup) than an emptied library; unattended, that has deleted a real
@@ -608,7 +666,7 @@ export function sweepOrphanMedia({ allowEmpty = false } = {}) {
         }
         for (const hash of saved.media) referenced.add(hash);
         for (const hash of onDisk) {
-            if (referenced.has(hash)) continue;
+            if (referenced.has(hash) || previewed(hash)) continue;
             try { bytes += statSync(mediaStorage.pathFor(hash)).size; } catch { }
             if (mediaStorage.remove(hash)) removed++;
         }

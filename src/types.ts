@@ -1,4 +1,5 @@
 import type { CardMediaRef } from './components/CardMedia';
+import type { ModelIdentity } from './utils/modelNames';
 import type { PhotoMark } from './utils/photoMarks';
 
 /** Anki's four card states, which is the vocabulary a deck's owner already
@@ -157,6 +158,8 @@ export type ProjectUpdate = Omit<Partial<Project>, 'deadline_fixed'> & { deadlin
  *  when the topic is opened (`src/utils/nodeText.ts`). */
 export interface Node {
     id: number;
+    /** The same topic in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     project_id: number;
     parent_id: number | null;
     title: string;
@@ -296,7 +299,7 @@ export type ImportResult = Project & {
     library?: boolean;
     imported?: { id: number; name: string; questionCount?: number; cardCount?: number; mediaCount?: number; warnings?: string[] }[];
     /** Projects of a library that could not be imported, and why. */
-    failed?: { name: string; error: string }[];
+    failed?: { name: string; error: string; messageKey?: string; params?: Record<string, unknown>; reason?: string }[];
 };
 
 /** One item in a course-update preview. */
@@ -563,6 +566,10 @@ interface AssistantEditRecordBase {
     /** A saved file whose Undo kept it (renamed or moved since), and where it is now. */
     kept?: string[];
     current?: { projectId: number; nodeId: number | null };
+    /** A setting or link whose Undo found nothing left to put back. */
+    gone?: boolean;
+    /** What a setting was before, which is what Undo brings back. */
+    from?: SaidValue;
 }
 
 /** A change of fields: what each field was and what it became. */
@@ -629,7 +636,7 @@ export interface OutlinePlan { projectId: number; course: string; steps: Outline
 export interface AiAction {
     /** Registry name: `search_web`, `find_in_library`, `project_state`,
      *  `list_documents`, `read_document`, `read_topic`, `find_in_chats`,
-     *  `open_attachment`, `past_mistakes`, `calculate_exact`. Unknown ones still render. */
+     *  `open_attachment`, `past_mistakes`, `calculate_exact`, `find_photos`, `mark_photo`. Unknown ones still render. */
     tool: string;
     /** What was looked for — the model's own words, never the learner's verbatim. */
     arg: string;
@@ -653,6 +660,43 @@ export interface AiAction {
     at?: { reasoning: number; content: number };
     /** Which part of a document was read: pages 1–5 of 11, or a character span. */
     part?: { unit: 'page' | 'char'; from: number; to: number; of: number };
+    /** The setting or search link this call changed, or prepared for a press. */
+    change?: AssistantChange;
+}
+
+/** A setting's value in words, as data the page translates (server/settingChanges.js). */
+export interface SaidValue {
+    k?: string;
+    n?: number;
+    unit?: 'percent';
+    times?: boolean;
+    colour?: string;
+    list?: string[];
+    text?: string;
+}
+
+/**
+ * One change to a setting or a search link the assistant made or prepared
+ * (server/settingChanges.js, which judges it again on the press).
+ */
+export interface AssistantChange {
+    /** Names the change on record: what a reload finds its Undo by. */
+    ref: string;
+    what: 'setting' | 'link_add' | 'link_switch' | 'link_remove';
+    state: 'applied' | 'waiting';
+    /** The record Undo takes back; present once applied. */
+    edit?: number;
+    entry: string;
+    key?: string;
+    label?: string;
+    /** The stored row it replaces; null when it was never written. */
+    before?: string | null;
+    after?: string;
+    from?: SaidValue;
+    to?: SaidValue;
+    link?: { id?: string; name: string; url: string };
+    /** link_switch: what the link becomes. */
+    enabled?: boolean;
 }
 
 export interface ChatMessage {
@@ -667,7 +711,38 @@ export interface ChatMessage {
     actions?: AiAction[] | null;
     /** Files sent with a question (user turns only), in the order attached. */
     attachments?: ChatAttachment[];
+    /** The model that wrote an answer. Null on a question, and on an answer stored before it was kept. */
+    answered_by?: ModelIdentity | null;
+    /** What each setting an answer changes held before it, `held` when it waits for a press (server/assistantSettings.js). */
+    settings_before?: Record<string, unknown> | null;
+    /** The model a question was sent to: a backup may have answered it. Null on an answer, and on a question stored before it was kept. */
+    asked_with?: ModelIdentity | null;
+    /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
+    photos?: ChatPhoto[];
     created_at: string;
+}
+
+/**
+ * A photo the assistant placed in an answer, as the server describes it
+ * (server/chatPhotos.js `photoView`): the app's own address and the credit.
+ */
+export interface ChatPhoto {
+    uuid: string;
+    /** Always `/api/ai/photos/<uuid>`. */
+    src: string;
+    /** The photo's name in the answer's words; else its archive file's, or the example a course keeps it for. */
+    title: string;
+    alt: string;
+    width: number | null;
+    height: number | null;
+    author: string | null;
+    licence: string | null;
+    licenceUrl: string | null;
+    sourceUrl: string | null;
+    /** The parts the answer pointed at: each a box in fractions of the photo, and the words beside it. */
+    marks?: { box: [number, number, number, number]; label: string | null }[];
+    /** The parts the learner asked to have marked, each checked by a second look (server/photoMarks.js); drawn as a lesson's marks are. */
+    photoMarks?: PhotoMark[];
 }
 
 /**
@@ -1126,6 +1201,8 @@ export interface TopicPhotos {
     photos: TopicPhoto[];
     /** The course's run is still deciding which topics are learned by sight. */
     planning?: boolean;
+    /** With `none`: a photo was found and did not fit (utils/serverText.ts). */
+    refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> };
     /** The course's run is marking photos, some of this topic's among them. */
     marking?: boolean;
 }
@@ -1140,7 +1217,7 @@ export interface PhotoPracticeState {
     /** A run is looking for the course's photos now. */
     finding?: boolean;
     /** How the course's last whole-course run ended, since the server started. */
-    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number } | null;
+    lastRun?: { outcome: 'done' | 'busy' | 'failed' | 'cancelled'; topics: number; found: number; refusal?: { error: string; messageKey?: string; params?: Record<string, unknown> } } | null;
     /** A whole-course run went through the course: it is not offered again. */
     looked?: boolean;
 }
@@ -1238,11 +1315,11 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /**
      * Part of `masteryScore` was seeded — from a proven topic in another
      * project, or from a placement answer — and hasn't been earned here yet, so
-     * the BKT clause of the gate is suspended. Without this the card would show
-     * a high percentage next to a refusal to complete and look broken.
+     * the BKT clause of the gate is suspended: the card says the head start
+     * does not count until the check confirms it.
      */
     borrowedEstimate?: boolean;
-    /** Which seed set the borrowed part, so the card names the right one. */
+    /** Which seed set the borrowed part, transfer or placement. */
     borrowedFrom?: 'transfer' | 'placement' | null;
     /**
      * `masteryScore` is over the threshold only because of card reviews and
@@ -1251,12 +1328,13 @@ export interface FeedCheckpointCard extends FeedCardCommon {
      */
     practiceLifted?: boolean;
     /**
-     * The estimate the gate counts (practice taken out); what the card shows,
-     * so its number agrees with the gate's refusal. Absent on an old payload.
+     * The estimate the gate counts (practice taken out). Absent on an old payload.
      */
     gateScore?: number;
     /**
-     * What the card prints: `gateScore`, raised by right card and drill answers
+     * The end card shows no score: this, `practiceCeiling`, `practiceRight` and
+     * `practiceTotal` stay for older clients.
+     * What the evidence view and a refusal print: `gateScore`, raised by right card and drill answers
      * up to `practiceCeiling` (under the line). Absent on an old payload.
      */
     shownScore?: number;
@@ -1264,6 +1342,10 @@ export interface FeedCheckpointCard extends FeedCardCommon {
     /** Card ratings and drill answers on this topic: right, of total. */
     practiceRight?: number;
     practiceTotal?: number;
+    /** Rows the evidence view lists for this topic; none = nothing to open. */
+    evidenceCount?: number;
+    /** A mastery check was taken on this topic and none has passed. */
+    checkFailed?: boolean;
     /** The topic's stored status: its own page serves it after it closed, too. */
     nodeStatus?: Node['status'];
     gateMode: 'off' | 'advisory' | 'enforced';
@@ -1720,6 +1802,8 @@ export interface FeedHeaderData {
     stats: FeedStats;
     catchUp: FeedCatchUp;
     deadline: FeedDeadline | null;
+    /** Today has a card about a day off or a catch-up, which `/api/breaks` draws. */
+    away?: boolean;
 }
 
 // ---- Atlas (GET /api/atlas — server/atlas.js) --------------------------------
@@ -1993,6 +2077,8 @@ export interface FeedResponse {
     nodeId?: number | null;
     /** Set when the stream was scoped to one course. */
     projectId?: number | null;
+    /** The uuid of every topic in `items`, keyed by node id (`src/offline/topicNames.ts`). */
+    topics?: Record<number, string>;
     /** Head starts for the topics in `items`, keyed by node id. */
     transfers?: Record<number, TransferInfo>;
     /** Placement head starts for the topics in `items`, keyed by node id. */
@@ -2159,6 +2245,8 @@ export interface AskedQuestion {
 
 export interface Flashcard {
     id: number;
+    /** The same card in every copy of the library; `id` is this database's own. */
+    uuid?: string;
     node_id: number;
     front: string;
     back: string;
@@ -2380,6 +2468,8 @@ export interface UploadedDocument {
     error?: string;
     messageKey?: string;
     params?: Record<string, unknown>;
+    /** `no_room`: refused before it was written (server/storageRoom.js). */
+    reason?: string;
 }
 
 /**
@@ -2418,7 +2508,7 @@ export type StagedDocument =
          *  behind a link), or a transcript pasted for a video. Null for a file. */
         source?: { kind: 'page' | 'video' | 'pdf' | 'file'; url: string | null; host: string | null; minutes: number | null; pasted: boolean } | null;
     }
-    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' };
+    | { ok: false; title: string; error: string; reason: 'no_text' | 'unreadable' | 'no_room' | 'not_kept' };
 
 export type AIProvider = 'ollama' | 'openai';
 
@@ -2442,6 +2532,10 @@ export interface AIStatus {
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
+    /** Who answers the assistant: the `conversation` job's first model, which can differ from `model`. */
+    chatModel?: ModelIdentity | null;
+    /** How requests are written: `chatgpt` is a plan signed in to, at OpenAI's address. */
+    apiFormat?: string;
     model: string;
     enabled: boolean;
     available: boolean;
@@ -2591,6 +2685,8 @@ export interface DashboardData {
 
 export interface ProjectFlashcard extends Flashcard {
     node_title?: string;
+    /** On the due lists (`src/offline/topicNames.ts`). */
+    node_uuid?: string;
     parent_id?: number | null;
     categoryTitle?: string;
     categoryId?: number | null;
@@ -3130,11 +3226,34 @@ export interface SyncState {
     error?: { kind: string; status: number | null } | null;
     waiting?: { lines: number; inbox: number };
     kept?: number;
+    /** How many of `kept` are texts a Restore replaced that had synced. */
+    keptReplaced?: number;
     files?: { named: number; here: number; waiting: number; local: number; localReasons: Record<string, number> } | null;
     clockWarning?: boolean;
     storage?: { used: number; limit: number } | null;
     notices?: string[];
     backup?: { file: string; at: number } | null;
+}
+
+/** A computer that syncs with the same account. `name` is '' where it has none; a time is null where the server gave none. */
+export interface SyncComputer {
+    id: number;
+    name: string;
+    /** The computer this app runs on. */
+    current: boolean;
+    connectedAt: string | null;
+    /** When it last reached the account: about once a minute while its app runs. */
+    lastSeenAt: string | null;
+}
+
+/**
+ * `GET /api/sync-client/computers`. `computers` null: no list to show (a server
+ * older than the list), which is no failure. `at`: the server's clock when it answered.
+ */
+export interface SyncComputers {
+    at: string | null;
+    computers: SyncComputer[] | null;
+    failed: boolean;
 }
 
 /** A version of a row the server did not take, kept on this computer (`sync_kept`). */
@@ -3146,8 +3265,22 @@ export interface SyncKeptItem {
     detail: string | null;
     keptAt: string;
     title: string | null;
-    fields: { column: string; text: string }[];
+    /** For a setting: the key of its row, by which its name is found (server/settingsIndex.js). */
+    setting?: string;
+    /** `now`: what the course holds in its place, which a Restore would replace. */
+    fields: { column: string; text: string; now?: string }[];
+    /** What Restore can do with it now (server/syncRestore.js). */
+    restore?: SyncRestoreState;
+    /** For `topic_first`: the name of the topic to restore before it. */
+    topic?: string | null;
 }
+
+export type SyncRestoreState = 'ready' | 'same' | 'deleted' | 'topic_first' | 'no_place' | 'clock' | 'by_hand' | 'no_text';
+
+/** `made`: the row was gone and is made again; `replaced`: the text it took the place of is on the list now. */
+export type SyncRestoreResult =
+    | { ok: true; table: string; made: boolean; replaced: boolean }
+    | { ok: false; why: Exclude<SyncRestoreState, 'ready'> | 'not_listed' };
 
 /**
  * A QR code's address, or why there is none: `url` null and `tailscale` true

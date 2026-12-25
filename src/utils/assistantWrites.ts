@@ -45,6 +45,7 @@ import {
     newPerDay, projectColour, projectDescription, projectIconName, projectName, projectStatus, topicTitle,
 } from '../../server/projectFields.js';
 import { SHORT_TOPICS } from '../../server/courseSize.js';
+import { LONGEST_CATCH_UP } from '../../server/daysOffModel.js';
 
 export interface CheckTarget {
     projectId: number;
@@ -95,9 +96,9 @@ export function splitChecks(content: string, streaming = false): { body: string;
  *  `capture` is read only to be undone: older answers offered a note for an
  *  Inbox, which no longer exists, so its words go back into the answer as a
  *  paragraph and it proposes nothing. */
-const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
+const BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*\n([\s\S]*?)\n?[ \t]*```[ \t]*(?=\n|$)/gi;
 /** An opener with no closer after it: still arriving, or never closed. */
-const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember)[ \t]*(?:\n([\s\S]*))?$/i;
+const OPEN_BLOCK_RE = /(^|\n)[ \t]*```[ \t]*(card|capture|report|project|topic|outline|link|course|short|save|wrong|remember|break|catchup)[ \t]*(?:\n([\s\S]*))?$/i;
 /** A fence opener still being typed at the very end of a stream (`` ``ca ``). */
 const PARTIAL_OPENER_RE = /(^|\n)[ \t]*`{1,3}[a-z]*$/i;
 
@@ -143,6 +144,9 @@ const REPORT_KIND_ALIASES: Record<string, ReportKind> = {
     idea: 'idea', request: 'idea', feature: 'idea', 'feature-request': 'idea',
 };
 
+/** Own keys only: a line `constructor: x` would read Object.prototype's. */
+const ownOf = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
 /** `What happened`, `what_happened` and `what-happened` are one key. */
 const reportKey = (raw: string) => raw.trim().toLowerCase().replace(/[\s_]+/g, '-');
 const REPORT_LINE_RE = /^[ \t]*([A-Za-z][A-Za-z _-]{0,40}?)[ \t]*:[ \t]?(.*)$/;
@@ -165,7 +169,7 @@ function parseReport(text: string): ReportProposal | null {
         if (m && reportKey(m[1]) === 'kind') {
             // `ai content`, `feature request`, and `bug (something is broken)`.
             const firstWord = m[2].toLowerCase().split(/[^a-z]+/).filter(Boolean)[0] ?? '';
-            kind = REPORT_KIND_ALIASES[reportKey(m[2])] ?? REPORT_KIND_ALIASES[firstWord] ?? null;
+            kind = ownOf(REPORT_KIND_ALIASES, reportKey(m[2])) ?? ownOf(REPORT_KIND_ALIASES, firstWord) ?? null;
             break;
         }
     }
@@ -379,7 +383,7 @@ function fieldsOf(text: string, aliases: Record<string, string>): Record<string,
     let current: string | null = null;
     for (const line of text.split('\n')) {
         const m = line.match(REPORT_LINE_RE);
-        const key = m ? aliases[reportKey(m[1])] : undefined;
+        const key = m ? ownOf(aliases, reportKey(m[1])) : undefined;
         if (m && key && !(key in seen)) {
             current = key;
             seen[key] = [m[2]];
@@ -698,10 +702,14 @@ export interface WriteBlocks {
     outlines: OutlineProposal[];
     /** A sentence offered for About you, at most one. */
     remembers: string[];
+    /** Days off to add, at most one. */
+    breaks: { first: string; last: string }[];
+    /** A number of days to catch up in, at most one. */
+    catchUps: number[];
 }
 
 export function splitWriteBlocks(content: string, streaming = false): WriteBlocks {
-    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [] };
+    const none = { cards: [], reports: [], projects: [], topics: [], links: [], courses: [], shorts: [], saves: [], wrongs: [], outlines: [], remembers: [], breaks: [], catchUps: [] };
     if (!content.includes('`')) return { body: content, ...none };
     const cards: CardProposal[] = [];
     const reports: ReportProposal[] = [];
@@ -714,6 +722,8 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     const wrongs: WrongProposal[] = [];
     const outlines: OutlineProposal[] = [];
     const remembers: string[] = [];
+    const breaks: WriteBlocks['breaks'] = [];
+    const catchUps: number[] = [];
     // What the block leaves in the answer: nothing, except an old note's words.
     const take = (kind: string, inner: string): string => {
         const k = kind.toLowerCase();
@@ -724,6 +734,12 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
         if (k === 'remember') {
             const r = parseRemember(inner);
             if (r && remembers.length < MAX_REMEMBERS) remembers.push(r);
+        } else if (k === 'break') {
+            const m = /from:\s*(\d{4}-\d\d-\d\d)\s+to:\s*(\d{4}-\d\d-\d\d)/i.exec(inner);
+            if (m && !breaks.length) breaks.push({ first: m[1], last: m[2] });
+        } else if (k === 'catchup') {
+            const days = Number(/^\s*days:\s*(\d{1,3})\s*$/im.exec(inner)?.[1]);
+            if (days >= 1 && days <= LONGEST_CATCH_UP && !catchUps.length) catchUps.push(days);
         } else if (k === 'wrong') {
             const w = parseWrong(inner);
             if (w && wrongs.length < MAX_WRONGS) wrongs.push(w);
@@ -765,7 +781,7 @@ export function splitWriteBlocks(content: string, streaming = false): WriteBlock
     if (streaming) body = body.replace(PARTIAL_OPENER_RE, '$1');
     // Tidied only where something came out: a blank line inside someone's
     // code block is theirs.
-    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers };
+    return { body: body === content ? content : tidy(body), cards, reports, projects, topics, links, courses, shorts, saves, wrongs, outlines, remembers, breaks, catchUps };
 }
 
 const words = (s: string) => new Set((s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || []));

@@ -5,12 +5,12 @@ Last reviewed: 14 December 2026. This page describes the 1.9.0 release.
 ## In short
 
 - **Seeing.** In the app, Settings → General → Text & interface size makes everything up to
-  160% of its usual size. Settings → Accessibility → Larger text and buttons brings small text up
-  to normal size and makes every button bigger, and Contrast → Higher gives darker text and
-  stronger lines. Zoom beyond that has not been tested.
+  160% of its usual size, and Larger text and buttons beside it brings small text up to normal
+  size and makes every button bigger. Settings → Accessibility → Contrast → Higher gives darker
+  text and stronger lines. Zoom beyond that has not been tested.
 - **Reading.** Settings → Accessibility has wider letter, word and line spacing and a reading
   line (a band under the line you point at, like a ruler). Read aloud speaks cards, questions,
-  lessons, notes and assistant answers with your computer's own voices, at 50 to 200% speed.
+  lessons, notes and assistant answers with your device's own voices, at 50 to 200% speed.
   No screen has been checked for cut-off text at the widest spacing.
 - **Keyboard only.** Studying, card review and answering questions work from the keyboard, and lists and
   cards move without a drag. Resizing the sidebar and the detail panel still needs a mouse. In
@@ -49,29 +49,29 @@ The [conformance report](#conformance-report-wcag-22) at the end goes through ev
 
 ## What helps
 
-**Settings → Accessibility** has four groups:
+**Settings → Accessibility** has:
 
 - Seeing: Contrast (Standard, Higher, or System) and Motion (Full, Reduced, or System).
   Higher gives darker text and stronger borders and lines. Reduced stops movement in the app;
   only the ring that fades out round a dropped item stays.
-- Reading: Larger text and buttons brings the app's small print up to normal size and makes
-  every button at least 44 px. Letter, word and line spacing, each in three steps. The widest step uses at least
-  the spacing that WCAG 1.4.12 names. Reading line puts a band under the line you point at in
-  lessons and notes.
-- Listening: Read aloud adds a speaker button to cards, questions, lessons, notes and
-  assistant answers, using the voices installed on the computer; nothing is sent anywhere.
+- Text spacing: letter, word and line spacing, each in three steps. The widest step uses at
+  least the spacing that WCAG 1.4.12 names.
+- Reading line puts a band under the line you point at in lessons and notes.
+- Sound and voice: Read aloud adds a speaker button to cards, questions, lessons, notes and
+  assistant answers, using the voices installed on the device; nothing is sent anywhere.
   Reading speed goes from 50 to 200%. Play card recordings by themselves can be switched off.
 - Time and answers: Time limits gives timed drills and mock exams normal time, twice or three
   times as long, or no clock. Confirm before grading makes the first press on an answer or a rating select
   it and the second grade it.
 
-On a device with a keyboard, the same section lists every keyboard shortcut and has a
+On a device with a keyboard, its Keyboard shortcuts page lists every one and has a
 Single-key shortcuts switch that turns off every shortcut that is a single letter or digit.
 
 Elsewhere in the app:
 
 - Settings → General: the theme can follow the system's light or dark mode, and Text &
-  interface size goes from 80 to 160%.
+  interface size goes from 80 to 160%. Larger text and buttons brings the app's small print up
+  to normal size and makes every button at least 44 px.
 - Settings → Learning → Forgive spelling slips (off by default) marks a typed answer right
   when a word of five letters or more has one letter dropped, doubled or added, or two
   neighbouring letters swapped (two such slips from nine letters), and shows the right
@@ -79,7 +79,7 @@ Elsewhere in the app:
   scripts written without spaces (Chinese, Japanese, Thai) are never forgiven. Nor is a
   slip in a task about the form itself (a verb form, an ending, an article, spelling): the
   line under its answer box says spelling counts there.
-- Settings → AI & Models → Describe card pictures lists every card picture beside its
+- Settings → AI & Models → Model jobs → Describe card pictures lists every card picture beside its
   description, so a description a model wrote can be checked and corrected. A description
   a model writes is refused, and the picture keeps waiting for one, when it is a refusal,
   when it only names the kind of picture ("A bar chart.") in words the check lists for some
@@ -217,7 +217,7 @@ a page that did not do the thing fails it.
 **axe in a real browser.** `tools/axe-gates.mjs` builds the app, opens it in headless Edge or
 Chrome on an invented course, and runs [axe-core](https://github.com/dequelabs/axe-core) with
 the WCAG 2.0, 2.1 and 2.2 A and AA rules plus Deque's best practices. It covers 19 screens:
-Today, Projects, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
+Today, Courses, a new course (its first choice and its form), a course's dashboard, its outline, a topic, its questions and
 cards tab, a lesson, the course's files, the atlas, the front and back of a flashcard in review, the assistant, and the
 General, Accessibility, Learning, AI & Models and Web & research sections of Settings. Each is
 scanned in light and dark, at desktop width (1,280 px) and phone width (390 px): 76 scans. The
@@ -287,9 +287,9 @@ Latest result, 14 December 2026 on the 1.9.0 release, NVDA 2026.3 with Microsoft
 - `tolerant-grading-gates.mjs`: spelling slips are forgiven only when the setting is on, and
   the same way on the device and the server.
 - `theme-ramp-gates.mjs` and `color-gates.mjs`: every colour theme keeps body and muted text
-  above their contrast floors in light and dark, and a project colour is darkened until white
+  above their contrast floors in light and dark, and a course colour is darkened until white
   text on it meets AA.
-- `page-pattern-gates.mjs`: a background pattern (Settings → General → Appearance → Background)
+- `page-pattern-gates.mjs`: a background pattern (Settings → General → Background pattern or photo)
   keeps muted text in the reading column, and across the whole page on a narrow screen, at AA
   over its strongest line, in every shipped colour
   theme, light and dark (a theme whose muted text is under AA on the plain page loses at most 3%

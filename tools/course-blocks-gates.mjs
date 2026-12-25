@@ -170,6 +170,15 @@ await block('1. one page of Today', async () => {
     const order = blocksOf(page.items);
     check('no course comes back lower on the page', new Set(order).size === order.length, named(order));
     check('the most overdue course comes first', order[0] === physics, named(order));
+    // A page keeps an answer given without a connection under the topic's
+    // number AND its uuid: a restored backup may have handed the number on.
+    const topicOf = (i) => (i.kind === 'flashcard' ? i.card.node_id : i.nodeId);
+    const onPage = [...new Set(page.items.map(topicOf).filter(Boolean))];
+    const uuidOf = db.prepare('SELECT uuid FROM nodes WHERE id = ?').pluck();
+    const unnamed = onPage.filter(id => !uuidOf.get(id) || page.topics?.[id] !== uuidOf.get(id));
+    check('every topic on the page comes with its uuid, a flashcard’s and a recall’s too',
+        unnamed.length === 0 && page.items.some(i => i.kind === 'flashcard') && page.items.some(i => i.kind === 'recall'),
+        `${unnamed.length} of ${onPage.length} without`);
     check('each block opens with its own course’s round', roundsLead(page.items) === null, String(NAMES[roundsLead(page.items)]));
     const physicsRound = page.items.filter(i => i.kind === 'recall' && i.projectId === physics).map(i => i.nodeId);
     check('Physics’ round is Physics’ fading topics, oldest first, and nothing of another course',
@@ -385,7 +394,7 @@ await block('5. on screen: the header, the name once, the headings', async () =>
     const stubs = {
         'react-i18next': `export const useTranslation = () => ({ t: (k, o) => k.replace(/\\{\\{(\\w+)\\}\\}/g, (_, n) => String(o?.[n] ?? '')), i18n: { language: 'en' } });`,
         'i18n': `export default { t: (k) => k, language: 'en' }; export const k = (s) => s; export const currentLocale = () => 'en';`,
-        'store': `const state = { addToast() { }, theme: 'light', themeTint: null, searchProviders: [], projects: [], a11y: {} };
+        'store': `const state = { addToast() { }, theme: 'light', themeTint: null, pageTint: null, searchProviders: [], projects: [], a11y: {} };
             export const useStore = (sel) => sel(state); useStore.getState = () => state; useStore.setState = () => { }; useStore.subscribe = () => () => { };
             export const isDarkTheme = () => false; export const themeKeyOf = () => 'light';`,
         'api': `export const api = new Proxy({}, { get: () => () => new Promise(() => { }) }); export const newAttemptId = () => 'a';`,

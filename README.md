@@ -15,14 +15,14 @@
 <p align="center">
   <a href="https://github.com/ValeraZSD/terramentor/releases"><img alt="release" src="https://img.shields.io/github/v/release/ValeraZSD/terramentor?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0" src="https://img.shields.io/github/license/ValeraZSD/terramentor?style=flat-square"></a>
-  <a href="SECURITY.md"><img alt="no account · no telemetry" src="https://img.shields.io/badge/no_account-no_telemetry-blueviolet?style=flat-square"></a>
+  <a href="SECURITY.md"><img alt="no account needed · no telemetry" src="https://img.shields.io/badge/no_account_needed-no_telemetry-blueviolet?style=flat-square"></a>
   <img alt="Windows, macOS and Linux" src="https://img.shields.io/badge/platform-Windows_%7C_macOS_%7C_Linux-informational?style=flat-square">
 </p>
 
 Tell Terramentor what you want to learn and by when. The model you connect drafts the course
 and writes every lesson, diagram and question. Terramentor plans the course against your
 deadline, asks you to prove each topic rather than tick it off, and makes sure you remember what
-you learn. The app is free and has no account. The model is paid per use under your
+you learn. The app is free and needs no account. The model is paid per use under your
 own key, covered by a ChatGPT Plus or Pro plan you already have, or run on your own computer.
 Terramentor runs on Windows, macOS and Linux, opens on your phone in its browser once you
 [pair the phone](docs/INSTALL.md#from-your-phone), and its interface comes in twenty languages.
@@ -54,7 +54,7 @@ flashcards, but their own pages describe no reviews timed so you remember what y
 check you must pass before a topic counts. Anki times the reviews, once you have written the
 cards or found a deck. Terramentor runs the whole loop. Each step below says what it does and,
 where there is research behind it, what that research found. The pictures come from one physics
-course; the Atlas shows the whole library it sits in.
+course; the Atlas shows a library of nine.
 
 ### Discover
 
@@ -135,14 +135,21 @@ and a card not yet scheduled a day or more ahead goes as new.
 ### The atlas
 
 Every topic in your library on a map, or on a planet you can turn, placed by what it is about
-rather than which course it belongs to; zoom in and each region splits into cities, one per
-topic. Pick a course and it replays the order you finished its topics in,
+rather than which course it belongs to. Each region is a country, stronger in colour the more
+of it you have proven, in one colour or a colour per course. Zoom in and it opens into cities, one
+per topic, each with a circle: empty before you start, half full while you study, full once you
+have proven it. Pick a course and it replays the order you finished its topics in,
 and can save the replay as a video or a GIF. The list beside it opens with up to three topics to study next,
 each close in meaning to one you have finished. Drawing it takes an embedding model, a second,
 small model that groups topics by meaning ([where to get one](#the-model-is-the-teacher));
 everything else works without it.
 
-![The course's topics as named territories on a planet, darker where more is proven, beside a list of regions that opens with three topics to study next.](docs/screenshots/atlas.webp)
+The clip shows nine example courses taking their own colours, then Physics replaying its 14 finished topics in order:
+
+<picture>
+  <source type="image/avif" srcset="docs/screenshots/atlas-replay.avif">
+  <img src="docs/screenshots/atlas.webp" alt="A library of nine courses as named territories on a planet, stronger in colour where more is proven, beside a list of regions that opens with three topics to study next.">
+</picture>
 
 ### Built like a course, not a chatbot
 
@@ -198,19 +205,20 @@ flashcards, lessons and visuals, and the assistant, take a connected model.
 ## Your data
 
 Your library is one SQLite file on your own disk, with a folder beside it for documents and card
-media. Nothing reports back to this project. What leaves the machine is what a lesson or an
-answer needs, sent to the model provider you chose, and web pages: searches for reading on a
+media. Without sync, nothing reports back to this project. If you turn sync on, the server you
+connect to keeps a copy of your library and can read it: `learn.terramentor.com`, which this
+project runs, or another one you choose. Apart from that, what leaves the machine is what a lesson or an answer needs, sent to the model provider you chose, and web pages: searches for reading on a
 course's topics while it is drafted, photos from Wikimedia Commons for the topics learned by
 looking, and a topic's links read when its lessons are written (all three on by default, three
 switches in Settings → AI & Models), and the search terms the assistant writes when an answer
-needs something looked up (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
+needs something looked up or a photo shown (on in a new library, one switch in Settings → Web & research). [SECURITY.md](SECURITY.md) lists every outbound connection.
 
 ## Accessibility
 
 You can study, review cards and answer questions with only a keyboard, and NVDA reads a card
 review, a quiz and maths. Any list or card you can drag also moves from the keyboard. Settings
-→ General → Text & interface size makes everything up to 160% of its usual size, and Settings →
-Accessibility holds contrast, motion, text spacing, larger text and buttons, a reading line,
+→ General → Text & interface size makes everything up to 160% of its usual size, with larger text
+and buttons beside it, and Settings → Accessibility holds contrast, motion, text spacing, a reading line,
 reading aloud, time limits, confirming before an answer is graded and the single-key shortcuts. The target is WCAG 2.2 AA; [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
 says how that is tested, gives the status of each criterion, and how to report a barrier.
 

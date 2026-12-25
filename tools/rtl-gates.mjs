@@ -71,6 +71,7 @@ const CSS_ALLOWED = {
     'pre': 'program code reads left to right',
     'html[data-larger-ui] [data-checkbox] > input': 'centred on its box, the same offset either way',
     'body > div[id^="dvisual-mermaid-"]': 'parked off screen while a diagram is measured',
+    '.vb-plot-reset': 'a corner of a graph, whose scales stay at the left and below in every language',
 };
 /** Sideways-looking icons that must NOT turn round, each with its reason. */
 const STAYS = {
@@ -333,7 +334,7 @@ for (const [file, why, pattern, times] of [
     // a 200px column. `anywhere` lets it break, and only when it cannot fit.
     const card = code(readFileSync(path.join(ROOT, 'src/components/CardFace.tsx'), 'utf8'));
     ok('a flashcard\'s question, answer and context lines break a word wider than the card',
-        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/max-w-lg \$\{wrap\}/g) ?? []).length === 3);
+        /const wrap = '\[overflow-wrap:anywhere\]'/.test(card) && (card.match(/(?:max-w-lg|\$\{width\}) \$\{wrap\}/g) ?? []).length === 3);
 }
 
 // The direction of a piece of course text is the script most of its words

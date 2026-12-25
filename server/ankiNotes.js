@@ -275,18 +275,22 @@ function pickFrontBack(values, names = []) {
 const refsOf = (v) => [...(v?.images ?? []), ...(v?.sounds ?? [])];
 const hasContent = (v) => !!(v?.text || refsOf(v).length);
 
+/** A `due` that is the second a learning step ends, not a day number (Anki's own test). */
+export const isStepEnd = (due) => Number(due) > 1_000_000_000;
+
 /**
  * Every note of a collection (`readCollection`) as flashcards, with each
  * refusal counted under its reason and the media filenames the cards reference.
  */
-export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRows }) {
+export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRows, lastReviews }) {
     const cardsByNote = new Map();
     for (const row of cardRows) {
         // A card pulled into a filtered deck (custom study) is only on loan: its
         // `did` is the filtered deck and its `due` the position there, while
-        // `odid` and `odue` keep the deck and the order the author gave it.
+        // `odid` and `odue` keep the deck and the order the author gave it. A card
+        // failed there has a running step: that timestamp is its real `due`.
         const c = Number(row.odid) > 0
-            ? { ...row, did: row.odid, due: row.odue ?? row.due }
+            ? { ...row, did: row.odid, due: (Number(row.type) === 1 || Number(row.type) === 3) && isStepEnd(row.due) ? row.due : (row.odue ?? row.due) }
             : row;
         if (!cardsByNote.has(c.nid)) cardsByNote.set(c.nid, []);
         cardsByNote.get(c.nid).push(c);
@@ -345,6 +349,10 @@ export function notesToCards({ decks, noteTypes, cardTemplates, cardRows, noteRo
                 ease: c.factor ? Number(c.factor) / 1000 : null,
                 reps: Math.max(0, Number(c.reps) || 0),
                 lapses: Math.max(0, Number(c.lapses) || 0),
+                // Read as days of the learner's at commit (ankiDates.js).
+                type: Number(c.type) || 0,
+                due: Number(c.due),
+                lastReview: lastReviews?.get(Number(c.id)) ?? null,
             };
         };
 

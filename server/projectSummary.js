@@ -10,6 +10,7 @@ import { TOPIC_NODE, projectTeaches } from './nodeRole.js';
 import { getRetention, reviewDue } from './decks.js';
 import { getScheduleSummary } from './scheduling.js';
 import { projectProgressById } from './progress.js';
+import { celebratedProjects, clearCelebrated } from './completion.js';
 import * as tasks from './tasks.js';
 import { isWrittenInPhases } from './creationState.js';
 
@@ -39,7 +40,9 @@ export function creationState(project) {
 //
 // The subqueries are pre-aggregated per project: nodes × flashcards fans out, and
 // COUNT(DISTINCT) over that product hides the cost.
-export const PROJECT_SUMMARY_SQL = `
+// Built per read, never at load: the cards asked for change with the day
+// (server/catchUp.js).
+const projectSummarySql = () => `
     SELECT
         p.*,
         COALESCE(nc.node_count, 0) as node_count,
@@ -110,14 +113,19 @@ export const PROJECT_SUMMARY_SQL = `
 
 /** Load every project with its summary counts + schedule, dashboard-ready. */
 export function loadProjectSummaries() {
-    const projects = db.prepare(PROJECT_SUMMARY_SQL).all();
+    const projects = db.prepare(projectSummarySql()).all();
     // One pass for the whole grid (server/progress.js), not a query per card.
     const progress = projectProgressById(projects.map(p => p.id));
+    const shown = celebratedProjects();
     for (const project of projects) {
         // How much is DONE, counting a card-shaped topic by the cards met on it.
         // `completed_topic_count` stays a count of topics actually closed; only
         // this one is shown as a percentage.
         project.progress_fraction = progress.get(project.id)?.fraction ?? 0;
+        // Its ending was shown and there is work to do again: the next ending
+        // is a new one. Noticed here because nothing reads the summary of a
+        // course that is not finished.
+        if (shown.has(project.id) && project.progress_fraction < 1 - 1e-9) clearCelebrated(project.id);
         project.schedule = (project.start_date && project.deadline)
             ? getScheduleSummary(project.id)
             : { hasSchedule: false };

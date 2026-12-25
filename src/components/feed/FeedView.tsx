@@ -17,6 +17,9 @@ import OnboardingCard from './OnboardingCard';
 import { stepTargets } from './onboardingSteps';
 import LibraryNoticeCard from './LibraryNoticeCard';
 import AiSetupCard from './AiSetupCard';
+import AboutYouCard from './AboutYouCard';
+import BreakCard from '../breaks/BreakCards';
+import type { useBreaks } from '../breaks/useBreaks';
 import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
@@ -63,10 +66,12 @@ import { LoadFailedPage } from '../LoadFailed';
  * header naming what is being studied and the way back, drops the first-run
  * cards, and ends by saying what was finished instead of "come back later".
  */
-export default function FeedView({ studyNodeId = null, studyProjectId = null }: {
+export default function FeedView({ studyNodeId = null, studyProjectId = null, breaks }: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
-} = {}) {
+    /** The learner's days off and the plan for coming back, for Today. */
+    breaks: ReturnType<typeof useBreaks>;
+}) {
     const { t: tr } = useTranslation();
     const studying = studyNodeId != null;
     const courseStudying = !studying && studyProjectId != null;
@@ -117,6 +122,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // are answered or skipped: the cards after it ask those same questions
     // again, after the part, and shown under the round they would be asked
     // twice on one screen. Paging waits too (no sentinel below).
+    // While an end card draws a filled button of its own, the way onward under it is outlined.
+    const endCardOpen = useStore(s => s.feedCards.some(c => c.kind === 'checkpoint' && s.endCardFilled[c.key]));
     const roundAt = feedCards.findIndex(c => c.kind === 'lesson' && !!c.preQuestions?.length && !feedDone[c.key]);
     const roundOpen = roundAt >= 0;
     const feedTransfers = useStore(s => s.feedTransfers);
@@ -167,6 +174,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
     // rather than guessing an offset that fits one breakpoint only.
     const headerWrapRef = useRef<HTMLDivElement | null>(null);
     const [headerHeight, setHeaderHeight] = useState(0);
+    const resting = !scoped && !!breaks.data?.current;
     useEffect(() => {
         const el = headerWrapRef.current;
         if (!el) return;
@@ -249,7 +257,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         // extendFeed no-ops while one is in flight, and IntersectionObserver only
         // fires on a CHANGE in intersection — without this, a background pull
         // landing while the sentinel is already on screen would stall paging.
-    }, [extendFeed, feedExhausted, feedCards.length, feedLoading, roundOpen]);
+    }, [extendFeed, feedExhausted, feedCards.length, feedLoading, roundOpen, resting]);
 
     // Which card is the reader actually on? The assistant is reachable from
     // here, and on this page there is no selected node to tell it what "this"
@@ -568,7 +576,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
 
     // No cards at all with a healthy header = nothing to study and no projects
     // (composeFeed emits an all-clear notice whenever projects exist).
-    if (feedCards.length === 0 && feedHeader) {
+    // A day off is the page below, with cards or without: its card is how the
+    // learner ends it.
+    if (feedCards.length === 0 && feedHeader && !resting) {
         return (
             // The first run is THIS screen. A new library is empty (no seeded
             // tutorial project, which could only ever be English whatever
@@ -710,7 +720,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
         <StreamCourse.Provider value={scoped ? studyProject?.name ?? null : null}>
         <div
             ref={scrollerRef}
-            className="h-full overflow-y-auto page-canvas"
+            className={`h-full overflow-y-auto page-canvas ${resting ? 'flex flex-col' : ''}`}
             // On Today a course header is pinned at the top: a control that
             // takes focus scrolls into view below it, not under it.
             style={{ '--feed-top': `${headerHeight}px`, scrollPaddingTop: scoped ? undefined : `calc(${courseHeading}px + 0.5rem)` } as CSSProperties}
@@ -721,7 +731,7 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                     today's date and another project's deadline chip, with
                     nothing on screen saying which course was being taught or
                     how to get back. */}
-                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} loading={feedLoading} />)}
+                {scoped ? studyHeader : (feedHeader && <FeedHeader header={feedHeader} resting={resting} />)}
             </div>
             {/* A fixed bottom padding would only guess at how tall the task dock
                 is, and the dock floats over the last card whenever it is taller
@@ -729,8 +739,9 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 `TaskDock` publishes its MEASURED height (0px when nothing is
                 running), so reserve that. */}
             <div
-                className="max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5"
-                style={{ paddingBottom: 'calc(3rem + var(--task-dock-h, 0px))' }}
+                // On a day off its card is the only thing here, in the middle of the page.
+                className={resting ? 'flex flex-1 flex-col justify-center px-4 py-4' : 'max-w-2xl mx-auto px-3 sm:px-4 py-4 space-y-5'}
+                style={{ paddingBottom: resting ? 'calc(1rem + var(--task-dock-h, 0px))' : 'calc(3rem + var(--task-dock-h, 0px))' }}
             >
                 {/* First-run guidance. Renders nothing once the loop has been run
                     once, or once dismissed — so it costs returning learners a
@@ -738,12 +749,14 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                 {/* The designed "no model reachable" state: says what still works,
                     what a model adds, and which size to run. Nothing once AI answers
                     or once the learner chooses to go without. */}
-                {!scoped && <AiSetupCard />}
+                {!scoped && !resting && <AiSetupCard />}
+                {!scoped && <BreakCard breaks={breaks} />}
                 {/* A first course still being written, with nothing on Today but
                     notices: say where its first lesson will appear, in place of
                     the checklist. The lesson's own card replaces it. */}
-                {!scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
-                {scoped ? groups.map(renderGroup) : blocks.map(block => {
+                {resting ? null : !scoped && firstCourseWriting ? <StartHereCard writing={writingCourse} /> : !scoped && onboardingTargets && <OnboardingCard targets={onboardingTargets} onShow={showCard} />}
+                {!scoped && !resting && <AboutYouCard />}
+                {resting ? null : scoped ? groups.map(renderGroup) : blocks.map(block => {
                     const lead = groupLead(block.groups[0]);
                     if (block.course == null || lead.kind === 'notice') {
                         return <div key={`block-${lead.key}`} className="space-y-5">{block.groups.map(renderGroup)}</div>;
@@ -763,15 +776,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                         </CourseBlock>
                     );
                 })}
-                {roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
-                {roundAt < 0 && feedLoading && feedCards.length > 0 && (
+                {!resting && roundAt < 0 && <div ref={sentinelRef} aria-hidden="true" />}
+                {!resting && roundAt < 0 && feedLoading && feedCards.length > 0 && (
                     <div className="flex justify-center py-4">
                         <Loader2 className="w-5 h-5 text-slate-400 animate-spin" />
                     </div>
                 )}
                 {/* A lesson slot on the page already says what comes next:
                     no "Writing more lessons" or "That's everything" under it. */}
-                {roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
+                {!resting && roundAt < 0 && feedExhausted && feedCards.length > 0 && wait.slots.size === 0 && (
                     // A finished topic's new version is said on its own card,
                     // where its parts land; nothing more is appended below.
                     generating && !revisitWriting ? (
@@ -799,21 +812,15 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null }: 
                                 only repeats it. The ways onward stay. */}
                             {!feedCards.every(c => c.kind === 'notice') && (
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
-                                    {/* The checkpoint sentence is only true when
-                                        a checkpoint was actually served — a topic
-                                        with four cards and no gate ended on
-                                        "its checkpoint above is where you prove
-                                        it" pointing at nothing. */}
+                                    {/* How it is finished is the end card's to say. */}
                                     {studying
-                                        ? (feedCards.some(c => c.kind === 'checkpoint')
-                                            ? tr("That's all of this topic. The mastery check above is where you prove it.")
-                                            : tr("That's all of this topic."))
+                                        ? tr("That's all of this topic.")
                                         : tr("That's everything this course has ready right now.")}
                                 </p>
                             )}
                             <div className="flex flex-wrap justify-center gap-2">
                                 {studying && currentProjectId != null && (
-                                    <Button variant="primary" onClick={() => studyProjectFeed(currentProjectId)}>
+                                    <Button variant={endCardOpen ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
                                         {tr("Keep studying this course")}
                                     </Button>
                                 )}

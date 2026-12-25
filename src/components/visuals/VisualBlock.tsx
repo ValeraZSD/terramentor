@@ -19,6 +19,7 @@ import { TextArea } from '../ui/Field';
 import { FOCUS_RING } from '../ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from '../ui/Popover';
 import { useElementWidth } from '../../hooks/useElementWidth';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
 import { motionReduced } from '../../utils/accessibility';
 import { scrolledFromStart } from '../../utils/direction';
 import PlayOverlay, { PlayLeaving } from '../ui/PlayOverlay';
@@ -288,7 +289,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     // `mode:tint`. The mode alone stopped being enough when a theme became a
     // colour: two lavenders and a cream are all `light`, and a cache keyed on
     // that keeps the palette it was first drawn with.
-    const themeKey = useStore(s => themeKeyOf(s.theme, s.themeTint));
+    const themeKey = useStore(s => themeKeyOf(s.theme, s.pageTint));
     // The ACCENT is part of the palette too, and it is a separate setting from
     // the theme. `palette.accent` reaches real ink — a mermaid node border, and
     // now a mindmap's root node — so leaving it out of the dependency meant
@@ -313,6 +314,9 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
     const [renderWidth, setRenderWidth] = useState(0);
     // The same for width: a widget lays itself out, so a resize never redraws it.
     const widthDep = WIDTH_FREE_KINDS.has(kind) ? null : renderWidth;
+    // A graph lays its axis numbers out in px for the interface's text size.
+    const rootPx = useRootFontSize();
+    const textDep = kind === 'plot' ? rootPx : null;
     const repairTriedRef = useRef(false);
     // Read live in the render effect's catch without making it an effect dep —
     // so a rendered visual doesn't re-run (flicker) when live flips false at
@@ -1169,7 +1173,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
             abort.abort();
             if (cleanup) cleanup();
         };
-    }, [kind, activeCode, themeDep, widthDep, renderNonce]);
+    }, [kind, activeCode, themeDep, widthDep, textDep, renderNonce]);
 
     // Resume a render the connection cut off (see isConnectionFailure) as soon
     // as the page is visible and online again. Big chat clients all do this —

@@ -63,13 +63,18 @@ globalThis.ResizeObserver = window.ResizeObserver = RO;
 // what a case widens; `resize()` then fires the observers as a browser would.
 let CONTROL_W = 300;
 let rowW = 340;
+let panelW = 0; // the Visuals panel's width; 0 = not measured
 const resize = (w) => { rowW = w; for (const o of [...observers]) o.cb([]); };
 const isRow = (el) => el.hasAttribute('data-setting-line');
 const isControl = (el) => /\bshrink-0\b/.test(el.className) && el.parentElement && isRow(el.parentElement);
 // A control under the name fills its line: a box as wide as the row, unless it
 // is being read at `max-content`.
 const isFilledControl = (el) => el.hasAttribute('data-under-name') && isRow(el.parentElement);
-Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return isRow(this) ? rowW : 0; } });
+Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { configurable: true, get() {
+    if (isRow(this)) return rowW;
+    if (!panelW) return 0;
+    return this.querySelector('label[for="visual-kind-p5"]') ? panelW : 0;
+} });
 Object.defineProperty(window.HTMLElement.prototype, 'offsetWidth', {
     configurable: true,
     get() {
@@ -86,7 +91,7 @@ const scratch = mkdtempSync(join(root, 'node_modules', '.cache', 'settings-behav
 const out = join(scratch, 'bundle.cjs');
 const baseDir = join(scratch, 'base');
 const FILES = ['ui/SettingRow', 'ui/Switch', 'OtherDevices', 'settings/FeedSettingsPanel', 'settings/LearningSettings',
-    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel'];
+    'settings/ModelJobsSection', 'SecuritySettings', 'settings/WebAnswersSection', 'welcome/ConnectModel', 'ui/ColorField'];
 if (BASE) {
     for (const f of FILES) {
         mkdirSync(dirname(join(baseDir, `${f}.tsx`)), { recursive: true });
@@ -142,7 +147,8 @@ await esbuild.build({
             export { default as ModelJobsSection } from '${from('settings/ModelJobsSection')}';
             export { default as SecuritySettings } from '${from('SecuritySettings')}';
             export { default as WebAnswersSection } from '${from('settings/WebAnswersSection')}';
-            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';`,
+            export { default as ConnectModel } from '${from('welcome/ConnectModel')}';
+            export { default as ColorField } from '${from('ui/ColorField')}';`,
         resolveDir: root,
         loader: 'tsx',
     },
@@ -156,7 +162,7 @@ await esbuild.build({
 const React = require('react');
 const { createRoot } = require('react-dom/client');
 const { SettingRow, Switch, OtherDevices, FeedSettingsPanel, LearningSettings,
-    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel } = require(out);
+    ModelJobsSection, SecuritySettings, WebAnswersSection, ConnectModel, ColorField } = require(out);
 rmSync(scratch, { recursive: true, force: true });
 const h = React.createElement;
 const act = (fn) => React.act(fn);
@@ -210,6 +216,13 @@ await mounted('SettingRow fill', () => h(SettingRow, { label: 'Contrast', fill: 
     await act(async () => resize(340));
     check('fill: narrowed again, it goes back under', row()?.classList.contains('flex-col'), row()?.className);
 });
+for (const [icon, under] of [[undefined, false], [h('svg'), true]]) {
+    // 530px: 214px for the name beside a 300px control, 164px of it once a tile stands there.
+    rowW = 530;
+    await mounted('SettingRow, icon', () => h(SettingRow, { label: 'Photosynthesis', icon, control: h('button', null, 'Restore') }), async (el) => {
+        check(`a tile before the name ${under ? 'takes its room from it' : 'takes no room where there is none'}`, !!el.querySelector('[data-under-name]') === under, el.innerHTML.slice(0, 200));
+    });
+}
 rowW = 900;
 await mounted('SettingRow, turned mid-edit', () => h(SettingRow, { label: 'Cards a day', control: h('input', { defaultValue: '20' }) }), async (el) => {
     const field = el.querySelector('input');
@@ -235,18 +248,18 @@ await mounted('SettingRow, another language', () => h(SettingRow, { label: 'Numb
 
 // ---------------------------------------------------------------------------
 section('a switch can point at the line that explains it');
-await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Offer simulations and widgets to any model', describedBy: 'visual-any-model-why' }), async (el) => {
+await mounted('Switch', () => h(Switch, { checked: true, onChange() { }, label: 'Leave out these three for small models', describedBy: 'visual-skip-small-why' }), async (el) => {
     const sw = el.querySelector('[role="switch"]');
-    check('the switch carries aria-describedby', sw?.getAttribute('aria-describedby') === 'visual-any-model-why', sw?.outerHTML.slice(0, 160));
+    check('the switch carries aria-describedby', sw?.getAttribute('aria-describedby') === 'visual-skip-small-why', sw?.outerHTML.slice(0, 160));
 });
 await mounted('Switch without a description', () => h(Switch, { checked: false, onChange() { }, label: 'x' }), async (el) => {
     check('…and none when it is given none', !el.querySelector('[role="switch"]').hasAttribute('aria-describedby'));
 });
 {
-    // The panel is too heavy to mount (it draws every visual kind's sample).
+    // Read here as text; the panel itself is mounted further down.
     const panel = read('src/components/settings/VisualKindsPanel.tsx');
-    check('"Offer simulations and widgets to any model" is described by its explanation',
-        /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-any-model-why"/.test(panel) && /id="visual-any-model-why"/.test(panel));
+    check('"Leave out these three for small models" is described by its explanation',
+        /<Switch\b(?:(?!\/>)[\s\S])*describedBy="visual-skip-small-why"/.test(panel) && /id="visual-skip-small-why"/.test(panel));
 }
 
 // ---------------------------------------------------------------------------
@@ -458,7 +471,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         'store': `import { useSyncExternalStore } from 'react';
             const g = globalThis;
             export const themeKeyOf = () => 'light';
-            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
+            export const useStore = (sel) => sel({ theme: 'light', themeTint: '', pageTint: '', accentColor: '#2563eb', addToast: (...a) => g.__toasts.push(a) });`,
         'registry': `export const getVisualKind = (k) => k; export const loadRenderer = () => new Promise(() => { });`,
         'palette': `export const readVisualPalette = () => ({ accent: '#2563eb', accentFg: '#1d4ed8', dark: false, bg: '#fff', fg: '#000', muted: '#888', border: '#ddd' });`,
         'drill': `import { createElement } from 'react'; export const DrillLauncher = () => createElement('button', { type: 'button' }, 'drill');`,
@@ -501,6 +514,8 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
     const deferred = () => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); return { p, ok, no }; };
     const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     const kindSwitch = (el, id) => el.querySelector(`#visual-kind-${id}`);
+    const isOn = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'true';
+    const isOff = (el, id) => kindSwitch(el, id)?.getAttribute('aria-checked') === 'false';
     const realRaf = globalThis.requestAnimationFrame;
     let rafCalls = 0;
     globalThis.requestAnimationFrame = (f) => { rafCalls++; return realRaf(f); };
@@ -510,10 +525,10 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         // The saved list cannot be read: nothing may be written over it.
         let sets = [];
         globalThis.__api = { getSettings: async () => { throw new Error('offline'); }, setSetting: async (...a) => { sets.push(a); } };
-        await mounted('VisualKindsPanel (settings unreadable)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (settings unreadable)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             const switches = [...el.querySelectorAll('[role="switch"]')];
-            check('control: the nine cards and the any-model switch are drawn', switches.length === 10, String(switches.length));
+            check('control: the nine cards and the small-models switch are drawn', switches.length === 10, String(switches.length));
             check('while the saved list is unread no switch is live', switches.every((s) => s.disabled), switches.filter((s) => !s.disabled).map((s) => s.id).join(', '));
             check('…and the failed read says so, instead of greyed cards with no reason', __toasts.length === 1 && __toasts[0][0] === 'error', JSON.stringify(__toasts));
             await act(async () => { kindSwitch(el, 'p5')?.click(); });
@@ -526,16 +541,16 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
         const saved = () => ({ visual_kinds_off: 'p5,widget', visual_tier: 'full' });
         globalThis.__api = { getSettings: async () => saved(), setSetting: async (...a) => { sets.push(a); throw new Error('server down'); } };
         globalThis.__toasts = [];
-        await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (saves refused)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             check('control: the saved list is shown (Simulations and Widgets off, Diagrams on)',
-                kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false && kindSwitch(el, 'mermaid')?.checked === true);
+                isOff(el, 'p5') && isOff(el, 'widget') && isOn(el, 'mermaid'));
             check('control: once it is read the switches are live', !kindSwitch(el, 'mermaid')?.disabled);
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
             await settle();
             check('control: the save was tried and refused', sets.length === 1 && __toasts.length === 1, `${sets.length} write(s), ${__toasts.length} toast(s)`);
-            check('a refused save puts the card back on (what is stored)', kindSwitch(el, 'mermaid')?.checked === true);
-            check('…and leaves the saved ones as they were', kindSwitch(el, 'p5')?.checked === false && kindSwitch(el, 'widget')?.checked === false);
+            check('a refused save puts the card back on (what is stored)', isOn(el, 'mermaid'));
+            check('…and leaves the saved ones as they were', isOff(el, 'p5') && isOff(el, 'widget'));
         });
 
         // Two quick presses: the writes go one after the other, the last press last.
@@ -545,7 +560,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             getSettings: async () => saved(),
             setSetting: (...a) => { sets.push(a); return sets.length === 1 ? first.p : Promise.resolve(); },
         };
-        await mounted('VisualKindsPanel (two presses)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (two presses)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
             await act(async () => { kindSwitch(el, 'plot')?.click(); });
@@ -556,7 +571,7 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
                 sets.length === 2 && sets[1][1] === 'p5,widget,mermaid,plot', JSON.stringify(sets.map((s) => s[1])));
         });
 
-        // The any-model switch pressed while a kind's save is still out: the
+        // The small-models switch pressed while a kind's save is still out: the
         // kind's write, which migrates a retired tier, must not land after it.
         sets = [];
         const held = deferred();
@@ -564,36 +579,106 @@ section('Settings → Visuals: no live switch before the saved list is read, a r
             getSettings: async () => ({ visual_kinds_off: '', visual_tier: 'auto' }),
             setSetting: (...a) => { sets.push(a); return sets.length === 1 ? held.p : Promise.resolve(); },
         };
-        await mounted('VisualKindsPanel (any-model behind a kind)', () => h(VisualKindsPanel, { active: true }), async (el) => {
+        await mounted('VisualKindsPanel (small-models switch behind a kind)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
             await settle();
             await act(async () => { kindSwitch(el, 'mermaid')?.click(); });
-            await act(async () => { el.querySelector('#visual-any-model')?.click(); });
+            await act(async () => { el.querySelector('#visual-skip-small')?.click(); });
             held.ok();
             await settle();
             await settle();
             const tiers = sets.filter((s) => s[0] === 'visual_tier').map((s) => s[1]);
-            check('the learner\'s last press on the any-model switch is the last write to the tier (ON = full)',
+            check('the learner\'s last press on the small-models switch is the last write to the tier (OFF = full)',
                 tiers.length > 0 && tiers[tiers.length - 1] === 'full', JSON.stringify(sets));
         });
+
+        // What the page says about the model in use has to be what the server's
+        // size gate (`p5Allowed`) does with it, and the three hard cards may not
+        // read ON while that gate leaves the model out. A name without a size is
+        // left out while the switch is on, and is never called small.
+        const HARD = ['p5', 'scene3d', 'widget'];
+        const told = async (model, tier, off = '') => {
+            let out;
+            const writes = [];
+            globalThis.__api = { getSettings: async () => ({ visual_kinds_off: off, visual_tier: tier }), setSetting: async (...a) => { writes.push(a); } };
+            await mounted(`VisualKindsPanel (${model}, ${tier})`, () => h(VisualKindsPanel, { active: true, model }), async (el) => {
+                await settle();
+                const sw = el.querySelector('#visual-skip-small');
+                const cards = () => HARD.map((k) => (isOn(el, k) ? 'on' : 'off') + (kindSwitch(el, k).disabled ? '-locked' : '')).join(' ');
+                out = { text: el.querySelector('#visual-skip-small-why').textContent, on: sw.getAttribute('aria-checked') === 'true', disabled: sw.disabled, cards: cards(), easy: isOn(el, 'mermaid') && !kindSwitch(el, 'mermaid').disabled, writes };
+                await act(async () => { kindSwitch(el, 'scene3d').closest('label').click(); });
+                await settle();
+                out.pressWrote = writes.length;
+                if (!sw.disabled) { await act(async () => { sw.click(); }); await settle(); out.after = cards(); }
+            });
+            return out;
+        };
+        const LOCKED = 'off-locked off-locked off-locked';
+        const small = await told('qwen3:8b', 'full');
+        check('size check off: a small model is called small and the three hard cards are on', /is small .*may get them wrong/.test(small.text) && !small.on && small.cards === 'on on on', JSON.stringify(small));
+        const skipped = await told('qwen3:8b', 'auto');
+        check('size check on, small model: the three show off and locked, the line says why, the easy ones stay on',
+            skipped.cards === LOCKED && /qwen3:8b.* is small .*so these three are left out/.test(skipped.text) && skipped.easy, JSON.stringify(skipped));
+        check('…a press on a locked card writes nothing, and turning the check off gives the three back',
+            skipped.pressWrote === 0 && skipped.after === 'on on on' && skipped.writes.every((w) => w[0] === 'visual_tier'), JSON.stringify(skipped));
+        const big = await told('qwen3:32b', 'auto');
+        check('a large model is called large enough and keeps the three with the size check on', /is large enough/.test(big.text) && big.on && big.cards === 'on on on', JSON.stringify(big));
+        const hosted = await told('z-ai/glm-5.3-flash', 'auto');
+        check('a name without a size is left out too, and the reason is the missing size', hosted.cards === LOCKED && /size of .* is unknown, so these three are left out/.test(hosted.text), JSON.stringify(hosted));
+        const cloud = await told('minimax-m2.5:cloud', 'auto');
+        check('a ":cloud" model counts as large', /is large enough/.test(cloud.text) && cloud.cards === 'on on on', JSON.stringify(cloud));
+        const stuck = await told('qwen3:8b', 'auto', 'p5,scene3d,widget');
+        check('small model, check on, all three off by hand: the switch stays live, or nothing could be turned on again', !stuck.disabled && stuck.after === 'off off off', JSON.stringify(stuck));
+        // The retired tier reads as three kinds off with nothing in the kinds list.
+        const left = [];
+        globalThis.__api = { getSettings: async () => ({ visual_kinds_off: '', visual_tier: 'basic' }), setSetting: async (...a) => { left.push(a.join('=')); } };
+        await mounted('VisualKindsPanel (retired tier)', () => h(VisualKindsPanel, { active: true, model: 'qwen3:32b' }), async (el) => {
+            await settle();
+            await act(async () => { el.querySelector('#visual-skip-small').click(); });
+            await settle();
+            check('leaving the retired "basic" tier stores the three as off first, so cards that show off are off',
+                HARD.every((k) => isOff(el, k)) && left.join(' ') === 'visual_kinds_off=p5,scene3d,widget visual_tier=full', left.join(' '));
+        });
+        const none = await told('qwen3:32b', 'auto', 'p5,scene3d,widget');
+        check('with the three switched off by hand they stay pressable and the size check does not take the blame', none.cards === 'off off off' && !/left out/.test(none.text), JSON.stringify(none));
+        const [under, at] = [await told('phi4:13b', 'auto'), await told('phi4:14b', 'auto')];
+        check('the line is drawn at 14B: 13B is left out, 14B is not', under.cards === LOCKED && at.cards === 'on on on', `${under.cards} / ${at.cards}`);
+        const num = (file, name) => Number(read(file).match(new RegExp(`${name}\\s*=\\s*(\\d+)`))?.[1]);
+        check('the page and the server draw the line at the same size', num('src/utils/modelTiers.ts', 'HARD_VISUALS_MIN_B') === 14 && num('server/ai.js', 'P5_MIN_PARAMS_B') === 14);
 
         // Less movement: the widget sample's pointer loop does not run.
         sets = [];
         globalThis.__api = { getSettings: async () => ({}), setSetting: async () => { } };
         globalThis.__reduced = false;
         rafCalls = 0;
-        await mounted('VisualKindsPanel (normal motion)', () => h(VisualKindsPanel, { active: true }), async () => {
+        await mounted('VisualKindsPanel (normal motion)', () => h(VisualKindsPanel, { active: true, model: '' }), async () => {
             await settle();
             check('control: with normal motion the widget sample\'s loop runs', rafCalls > 0, `${rafCalls} frame request(s)`);
         });
         globalThis.__reduced = true;
         rafCalls = 0;
-        await mounted('VisualKindsPanel (reduced motion)', () => h(VisualKindsPanel, { active: true }), async () => {
+        await mounted('VisualKindsPanel (reduced motion)', () => h(VisualKindsPanel, { active: true, model: '' }), async () => {
             await settle();
             check('a reader who asked for less movement gets no running widget demo', rafCalls === 0, `${rafCalls} frame request(s)`);
+        });
+
+        // The kinds are rows in a narrow pane and cards in a wide one. The switch must be
+        // the same element in both, or a keyboard user loses their place when it changes.
+        panelW = 358;
+        await mounted('VisualKindsPanel (rows to cards)', () => h(VisualKindsPanel, { active: true, model: '' }), async (el) => {
+            await settle();
+            const sw = kindSwitch(el, 'p5');
+            const shape = () => sw.closest('label').className;
+            const row = shape();
+            sw.focus();
+            panelW = 624;
+            await act(async () => { window.dispatchEvent(new window.Event('resize')); });
+            check('control: the kinds change shape with the width', shape() !== row);
+            check('a focused switch keeps the focus when rows become cards', document.activeElement === sw && kindSwitch(el, 'p5') === sw);
         });
     } finally {
         globalThis.requestAnimationFrame = realRaf;
         globalThis.__reduced = false;
+        panelW = 0;
         globalThis.__api = undefined;
     }
 }
@@ -635,7 +720,7 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         await act(async () => { input.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
         await flush();
     };
-    await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el) => {
+    await mounted('LearningSettings', () => h(LearningSettings, { active: true, snapshot: { ok: true, values: {} } }), async (el, rerender) => {
         await flush();
         const byLabel = (re) => [...el.querySelectorAll('label')].find((l) => re.test(l.textContent))?.control;
         const threshold = byLabel(/Mastery estimate to pass/);
@@ -678,6 +763,26 @@ section('a mastery number that was clamped or left empty goes back into its fiel
         await type(threshold, '150');
         check('a failed save does not put a clamped number in the field', threshold.value === '150', threshold.value);
         offline = false;
+
+        // The assistant changes a setting while a number is being typed: the page reads
+        // its settings again, and the field in hand keeps what is in it.
+        const again = (values) => rerender(() => h(LearningSettings, { active: true, snapshot: { ok: true, values } }));
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true })); });
+        await again({ mastery_threshold: '0.7', decay_days: '30' });
+        check('settings read again: a field only stood in takes the new number', threshold.value === '70' && decay.value === '30', `${threshold.value} ${decay.value}`);
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        await act(async () => {
+            threshold.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }));
+            Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(threshold, '9');
+            threshold.dispatchEvent(new window.Event('input', { bubbles: true }));
+        });
+        await again({ mastery_threshold: '0.6', decay_days: '45' });
+        check('…one being typed in keeps what was typed, and the others are read', threshold.value === '9' && decay.value === '45', `${threshold.value} ${decay.value}`);
+        await act(async () => { threshold.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true })); });
+        await flush();
+        await again({ mastery_threshold: '0.65' });
+        check('…and is read again once it was left', threshold.value === '65', threshold.value);
     });
 }
 
@@ -976,6 +1081,22 @@ section('welcome: an OpenRouter address saved with no key says the key is missin
     });
     globalThis.__api = undefined;
 }
+
+// ---------------------------------------------------------------------------
+section('the colour that adds nothing is named, and typing over it replaces it');
+await mounted('ColorField', () => h(ColorField, { value: '#ffffff', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }), async (el, rerender) => {
+    const field = () => el.querySelector('input[type="text"], input:not([type])');
+    const shown = () => field()?.value || field()?.placeholder;
+    check('at rest it reads "No tint", not a code', shown() === 'No tint', shown());
+    await act(async () => { field().focus(); });
+    await flush(); await flush();
+    check('focused, it holds the code', field().value === '#ffffff', field().value);
+    check('…all of it selected, so a typed colour replaces it', field().selectionStart === 0 && field().selectionEnd === 7, `${field().selectionStart}-${field().selectionEnd}`);
+    await act(async () => { field().blur(); });
+    check('left again, it reads "No tint"', shown() === 'No tint', shown());
+    await rerender(() => h(ColorField, { value: '#cae5f2', onChange() { }, colors: ['#cae5f2', '#ffffff'], names: ['Sky', 'Paper'], label: 'Background', none: '#ffffff' }));
+    check('a colour that does tint shows its code', field().value === '#cae5f2', field().value);
+});
 
 // ---------------------------------------------------------------------------
 section('welcome: an address is OpenRouter by its host name, not by text inside it');

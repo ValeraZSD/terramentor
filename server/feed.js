@@ -22,7 +22,8 @@ import { GUESS_BY_FORMAT, normalizeQuestionFormat } from './answerFormats.js';
 import { getAISettings } from './ai.js';
 import { getTransferInfoMap } from './masteryTransfer.js';
 import { getPlacementInfoMap, reviewPlanned } from './headStart.js';
-import { getNewPerDay } from './decks.js';
+import { getNewPerDay, reviewDue } from './decks.js';
+import { newCardsWait, reviewGate } from './catchUp.js';
 import { projectTeaches } from './nodeRole.js';
 import { IN_DAY, studyDay, studyToday } from './studyDay.js';
 import { refreshTopicDates } from './topicDates.js';
@@ -506,6 +507,8 @@ export function checkpointFacts(nodeId, gate) {
     let practiceCeiling = 0;
     let practiceRight = 0;
     let practiceTotal = 0;
+    let evidenceCount = 0;
+    let checkFailed = false;
     try {
         const detail = getNodeMasteryDetail(nodeId);
         masteryScore = detail?.mastery_score || 0;
@@ -522,12 +525,16 @@ export function checkpointFacts(nodeId, gate) {
         // The number shown is the one the gate counts, so '99%' never sits
         // beside 'not finished'.
         gateScore = el.gate_score ?? masteryScore;
-        // What the card prints: the gate's number, raised by right practice
-        // answers up to a ceiling under the line (its refusal quotes it too).
+        // What a learner is shown (the refusal quotes it): the gate's number, raised by right practice
+        // answers up to a ceiling under the line.
         shownScore = el.shown_score ?? gateScore;
         practiceCeiling = el.practice_ceiling ?? 0;
         practiceRight = el.practice_right ?? 0;
         practiceTotal = el.practice_total ?? 0;
+        // How many rows the evidence view would list: the card opens it only
+        // when there is something in it.
+        evidenceCount = el.evidence_count ?? 0;
+        checkFailed = !!el.check_failed;
         if (borrowedEstimate) {
             borrowedFrom = (detail?.placement_prior ?? 0) > (detail?.transferred_prior ?? 0) ? 'placement' : 'transfer';
         }
@@ -538,7 +545,7 @@ export function checkpointFacts(nodeId, gate) {
     const nodeStatus = db.prepare('SELECT status FROM live_nodes nodes WHERE id = ?').get(nodeId)?.status || 'not_started';
     // The mode as it is NOW: a card composed before the setting changed would
     // otherwise keep offering the old mode's ways out.
-    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, nodeStatus, gateMode: gate.mode };
+    return { feedCorrect, feedTotal, masteryScore, gateScore, shownScore, practiceCeiling, practiceRight, practiceTotal, eligible, borrowedEstimate, borrowedFrom, practiceLifted, evidenceCount, checkFailed, nodeStatus, gateMode: gate.mode };
 }
 
 function cardBase(f) {
@@ -1132,7 +1139,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                p.name AS project_name, p.color AS project_color
         FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
         ${ACTIVE_PROJECT_JOIN}
-        WHERE f.next_review IS NOT NULL AND f.next_review <= ${NOW_ISO} AND ${NOT_PHOTO_CARD}
+        WHERE ${reviewDue('f')} AND ${NOT_PHOTO_CARD}
         ${dueWhere}
         ORDER BY f.next_review ASC, f.difficulty DESC
         LIMIT ?
@@ -1156,9 +1163,11 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     // home feed and the project screen ration alike: the project's own setting,
     // else a default by origin (Anki's 20 for an import, the
     // `feed_new_per_project` dial for cards written here).
+    // None on a day off or while catching up (server/catchUp.js).
+    const newWait = newCardsWait({ now });
     const newBudgetFor = new Map();
     const newBudget = (pid) => {
-        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, getNewPerDay(pid));
+        if (!newBudgetFor.has(pid)) newBudgetFor.set(pid, newWait ? 0 : getNewPerDay(pid));
         return newBudgetFor.get(pid);
     };
     const candidates = focusIds.length ? db.prepare(`
@@ -1569,7 +1578,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
             // Cards still owed that today's limits held back: a deck past its
             // new cards for the day is not a finished deck.
             if (!excluded('notice-today')) {
-                items.push({ key: 'notice-today', kind: 'notice', message: "That's today's cards done — more come back tomorrow." });
+                items.push({ key: 'notice-today', kind: 'notice', message: reviewGate({ now }).off ? 'Nothing is planned and your reviews wait.' : "That's today's cards done — more come back tomorrow." });
             }
         } else if (open > 0) {
             // Open topics nobody will write lessons for (the course does not
@@ -1635,7 +1644,14 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
         }
     }
 
-    return { items, exhausted, transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+    return { items, exhausted, topics: topicUuids(items), transfers, placements, lessonWrite: write, lessonWrites: streamWrites, courseNext, capacity: capacity ?? null };
+}
+
+/** The uuid of every topic on the page, by number: an answer kept by a page with no connection names its topic by both (server/answerTime.js). */
+function topicUuids(items) {
+    const uuidOf = db.prepare('SELECT uuid FROM live_nodes nodes WHERE id = ?').pluck();
+    const ids = new Set(items.map(i => i.nodeId ?? i.card?.node_id).filter(Boolean));
+    return Object.fromEntries([...ids].map(id => [id, uuidOf.get(id)]));
 }
 
 /** Slim header for the feed shell: today's activity, catch-up state, deadline chip. */
@@ -1749,7 +1765,8 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
-    return { date: today, stats, catchUp, deadline };
+    // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
+    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
 }
 
 /**

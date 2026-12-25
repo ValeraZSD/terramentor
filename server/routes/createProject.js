@@ -21,6 +21,7 @@ import { readSizeChoice, sizeForPhaseCount, sizeFromChoice, SIZE_CHOICES } from 
 import { courseTime, windowOf } from '../courseTime.js';
 import { decideCourseShape, shapeByChoice, shapeByDate } from '../courseShape.js';
 import { hasPhaseSql, isWrittenInPhases } from '../creationState.js';
+import { askFirstLessons } from '../feedGen.js';
 import { asSourceRows, sourceWords, writeShortCourseNow } from '../shortCourses.js';
 import { readAverageMs, recordAverageMs } from '../durationAverages.js';
 import { getLanguage, getProjectLanguage, getUiLanguage, isSupportedLanguage, withLearning } from '../language.js';
@@ -804,6 +805,9 @@ app.post('/api/ai/create-project', (req, res) => {
                 markCreationFinished.run(made.projectId);
                 send({ phase: 'topics_written', projectId: made.projectId, projectName: made.name, topics: made.topics });
                 if (findPhotos) startPhotos(made.projectId);
+                // Its first lessons are written next, as a course in phases asks
+                // for its own (creationStages.js): the creation screen waits for one.
+                askFirstLessons(made.projectId);
                 return run.finish({
                     phase: 'complete',
                     projectId: made.projectId,
@@ -1233,8 +1237,8 @@ app.post('/api/ai/continue-creation', async (req, res) => {
             // Counted from its first day, as the first run counted it: what is
             // still to write is part of the same course.
             time: courseTime({
-                from: project.start_date, deadline: project.deadline,
-                studyDays: readStudyDays(project.study_days), perWeek: newCoursePace().perWeek,
+                ...newCoursePace({ from: project.start_date }), from: project.start_date, deadline: project.deadline,
+                studyDays: readStudyDays(project.study_days),
             }),
             recordSources: sourceRecorder(src, documentIdOf),
             // The links of topics whose phases already exist; a stage that

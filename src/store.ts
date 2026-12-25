@@ -9,6 +9,8 @@ import type { ClientSettingKey } from './settingKeys';
 import { configureSrs } from './utils/srs';
 import { buildTree, getNodePath, todayStr } from './utils/tree';
 import { createdToast } from './utils/outlineWords';
+import { runsSettled } from './utils/settingRuns';
+import { refreshOffers } from './utils/aboutYou';
 import { outlineReread, rememberNodeText } from './utils/nodeText';
 import { ruleExpansion, applyChoices, withChoices, choicesFromLegacy, choicesFromStorage, ExpansionChoices } from './utils/defaultExpansion';
 import { createNodeWriter, nodesAfterMove, nodesAfterReorder } from './utils/dragOrder';
@@ -27,8 +29,11 @@ import i18n from './i18n';
 import { openCreationRunForTask } from './components/creation/creationRuns';
 import { setUiLanguage as applyUiLanguage, resolveLanguagePreference } from './i18n';
 import { noteServerReconnected, canReloadNow } from './utils/freshness';
-import { confirmUnreachable, gotNoAnswer, isUnreached, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
-import { feedCardUuid, forgetAnswer, keepAnswer, keptAnswers, keptFeedAnswer, MAX_TRIES, type KeptAnswer } from './utils/keptAnswers';
+import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer, serverDown } from './utils/serverReach';
+import { asAnsweredHere } from './utils/keptAnswers';
+import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
+import { giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, sendNow } from './offline/answerSender';
+import { topicName } from './offline/topicNames';
 import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
@@ -38,6 +43,7 @@ import {
     MIN_PATTERN_STRENGTH, MAX_PATTERN_STRENGTH, MIN_PATTERN_SIZE, MAX_PATTERN_SIZE, MIN_PATTERN_SPACING, MAX_PATTERN_SPACING, PATTERN_GLIDE_SETTLE,
     type PagePhoto, clampPagePhoto, storedPagePhoto, pagePhotoUrl, photoHide, photoVeils, photoWidthFor,
 } from './utils/pagePattern';
+import { dropRepaint, repaint } from './utils/pagePainter';
 import { taskPlace, placeRoute } from './utils/taskPlace';
 import { mergeTaskList } from './utils/taskList';
 import { setSingleKeyShortcuts } from './utils/escapeKey';
@@ -48,19 +54,38 @@ import {
     AtlasSettings, ATLAS_SETTINGS_KEY, DEFAULT_ATLAS_SETTINGS, normalizeAtlasSettings,
 } from './components/atlas/atlasSettings';
 
-/** Refusals no resend can change (a bad request, a card or topic gone): a
- *  kept answer the server answers with one of these is let go. */
-const REFUSED_FOR_GOOD = new Set([400, 404, 409, 413, 422]);
-/** The send of kept answers under way, so two triggers share one run. */
-let sendingKept: Promise<void> | null = null;
-/** Asked to send while a run was under way: it makes one more pass. */
-let sendAgain = false;
-/** Kept answers let go (refused, or failed too often): a feed load's snapshot
- *  taken before one was let go must not mark its card done again. */
-const letGoIds = new Set<string>();
+/** Answers the server refused: a feed load begun before that must not mark their cards done again. */
+const refusedIds = new Set<string>();
+/** The ratings given in the stream, by name, and on which of its cards: one flashcard can stand in it twice. */
+const ratedInFeed = new Map<string, { key: string; isNew: boolean; day?: string }>();
+/** The name of the last rating given here on this card of the stream, which can serve it again. */
+export const ratingOfFeedCard = (key: string): string | undefined => [...ratedInFeed].filter(([, rated]) => rated.key === key).pop()?.[0];
+const withRating = (s: FeedStats, by: 1 | -1, isNew: boolean): FeedStats => ({
+    ...s,
+    itemsDoneToday: Math.max(0, s.itemsDoneToday + by),
+    cardsReviewedToday: Math.max(0, s.cardsReviewedToday + by),
+    newCardsIntroducedToday: Math.max(0, s.newCardsIntroducedToday + (isNew ? by : 0)),
+});
+/** The server counts a rating once it has it: its next word on the day replaces this. */
+function countFeedRating(by: 1 | -1, { isNew, day }: { isNew: boolean; day?: string }) {
+    const { feedHeader, updateFeedStats } = useStore.getState();
+    if (feedHeader && feedHeader.date === day) updateFeedStats(withRating(feedHeader.stats, by, isNew));
+}
+/** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
+const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
+    const rated = ratedInFeed.get(id);
+    return rated && rated.day === day ? withRating(s, 1, rated.isNew) : s;
+}, stats);
+/** The answers held as a page of the stream is asked for: one of them may arrive while the page is on its way. */
+const heldNow = () => answersKnown().then(allAnswers);
+/** A page of the stream as this device has answered it (`utils/keptAnswers.ts`), `before` being `heldNow` of its request. */
+function answeredHere(cards: FeedCard[], before: readonly WaitingAnswer[]) {
+    const held = new Map([...before, ...allAnswers()].map(a => [a.id, a]));
+    return asAnsweredHere(cards, [...held.values()].filter(a => a.refused === undefined && !refusedIds.has(a.id)));
+}
 
 /**
- * A feed card's answer was saved (when given, or later from the kept list):
+ * A feed card's answer was saved (when given, or later):
  * its topic's numbers are read again, and when it was the topic's LAST
  * teaching card in the stream and no checkpoint stands after it (a topic whose
  * parts were not all written when the page was composed), the checkpoint is
@@ -297,19 +322,27 @@ const pagePhotoWidth = () => (typeof window === 'undefined'
     ? 1280
     : photoWidthFor(Math.max(window.screen?.width || 0, window.screen?.height || 0), window.devicePixelRatio));
 
-// Your photo in a tinted or lined look is drawn by the server, up to a fifth
-// of a second a colour and one drawing at a time. The colour field reports
-// every step of a drag through its picker, and each step asked for three new
-// drawings (the page's and two cards') that queued behind the last. So a
-// colour changed again within PHOTO_INK_REST_MS of the last change holds the
-// photo in the colour it is drawn in, until the colour rests that long; a
-// change after a rest (a swatch pressed) is drawn at once.
-const PHOTO_INK_REST_MS = 400;
-let photoInkHeld: PatternColour | null = null;
-let photoInkTimer: ReturnType<typeof setTimeout> | undefined;
+// Your photo in an ink look is drawn by the server, a picture per colour. A
+// colour or tint changed again within DRAG_REST_MS of the last change is a drag
+// through the picker: the page follows it with drafts the server does not keep,
+// and once it rests that long the page and the cards take the picture kept.
+const DRAG_REST_MS = 300;
 let lastColourChangeAt = 0;
-/** The colour Your photo is drawn in now. */
-const photoInk = () => photoInkHeld ?? pagePatternPref.colour;
+let dragRestTimer: ReturnType<typeof setTimeout> | undefined;
+/** The colour Your photo is drawn in on the page, and whether as a draft. */
+let photoInk: { colour: PatternColour; draft: boolean } = { colour: pagePatternPref.colour, draft: false };
+
+/** What the page is painted in, for what is drawn from it (the background
+ *  cards in Settings), so the two change together (`paintPage`). */
+export interface Painted { theme: Theme; tint: string; colour: PatternColour; photo: PagePhoto }
+
+/** The pictures the background cards on view would show for a page, while
+ *  Settings shows them (PageBackground.tsx). */
+let cardPictures: ((page: Painted) => string[]) | null = null;
+export const watchCardPictures = (of: (page: Painted) => string[]) => {
+    cardPictures = of;
+    return () => { if (cardPictures === of) cardPictures = null; };
+};
 
 // ---- The page gliding to a new strength, size or spacing ----------------------
 //
@@ -397,7 +430,7 @@ const paintPatternFrame = () => {
     const root = document.documentElement;
     if (id === 'photo') {
         // Only Strength glides a photo: the page colour over it, and the veils.
-        const veils = photoVeils(lastPaint.theme, lastPaint.tint, shown.strength.value, photo, photoInk());
+        const veils = photoVeils(lastPaint.theme, lastPaint.tint, shown.strength.value, photo, photoInk.colour);
         root.style.setProperty('--page-photo-hide', String(photoHide(shown.strength.value)));
         root.style.setProperty('--page-veil-narrow', String(veils.narrow));
         root.style.setProperty('--page-veil-lane', String(veils.lane));
@@ -412,6 +445,18 @@ const paintPatternFrame = () => {
     if (id !== 'custom') root.style.setProperty('--page-pattern-size', patternTileCss(f.tileRem, rootPx, window.devicePixelRatio));
     root.style.setProperty('--page-veil-narrow', String(f.narrow));
     root.style.setProperty('--page-veil-lane', String(f.lane));
+};
+
+/** The picture behind the page in a mode and tint, as CSS, or null for none.
+ *  Your photo is one the server draws, named by its address, in `ink`. Higher
+ *  contrast draws none. */
+const pagePicture = (mode: Theme, tint: string, ink: PatternColour, draft = false): string | null => {
+    if (contrastMore) return null;
+    const { id, strength, size, spacing, colour, custom, photo } = pagePatternPref;
+    const rootPx = Number.parseFloat(document.documentElement.style.fontSize) || BASE_ROOT_PX;
+    if (id !== 'photo') return pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx, custom);
+    const url = pagePhotoUrl(photo, mode, tint, ink, pagePhotoWidth(), draft);
+    return url ? `url("${url}")` : null;
 };
 
 /**
@@ -440,20 +485,13 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     // Higher contrast draws no pattern, and caches none, so the boot script
     // (which runs before the contrast is known) never paints one either.
     // Your photo is a picture the server draws, named by its address.
-    const photoWidth = pagePhotoWidth();
-    const imageFor = (mode: Theme) => {
-        if (contrastMore) return null;
-        if (id !== 'photo') return pagePatternImage(id, mode, tint, strength, spacing, size, colour, rootPx, custom);
-        const url = pagePhotoUrl(photo, mode, tint, photoInk(), photoWidth);
-        return url ? `url("${url}")` : null;
-    };
-    const image = imageFor(theme);
+    const image = pagePicture(theme, tint, photoInk.colour, photoInk.draft);
     // Your design's veils read past each of its marks' colours.
     const drawn = id === 'custom' ? custom : undefined;
     // A canvas with no room beside its column (a phone) shows the drawing
     // behind the text under this veil (`.page-canvas` in index.css).
     const veilsFor = (mode: Theme) => (id === 'photo'
-        ? photoVeils(mode, tint, strength, photo, photoInk())
+        ? photoVeils(mode, tint, strength, photo, photoInk.colour)
         : { narrow: narrowVeil(mode, tint, strength, colour, drawn), lane: laneVeil(mode, tint, strength, colour, drawn) });
     const { narrow: veil, lane } = veilsFor(theme);
     const tileRem = patternTileRem(spacing, size);
@@ -486,8 +524,9 @@ const applyPagePatternToDom = (theme: Theme, tint: string, choice: ThemeChoice) 
     const other: Theme = theme === 'dark' ? 'light' : 'dark';
     const otherVeils = choice === 'system' ? veilsFor(other) : undefined;
     patchThemeCache({
-        pagePattern: image,
-        otherPagePattern: choice === 'system' ? imageFor(other) : undefined,
+        // Never a draft: the next start asks for a picture that is kept.
+        pagePattern: photoInk.draft ? pagePicture(theme, tint, colour) : image,
+        otherPagePattern: choice === 'system' ? pagePicture(other, tint, colour) : undefined,
         pageVeilNarrow: veil,
         otherPageVeilNarrow: otherVeils?.narrow,
         pageVeilLane: lane,
@@ -562,14 +601,73 @@ const applyThemeToDom = (theme: Theme, tint: string, choice: ThemeChoice = theme
  * change (dark mode at sunset, high contrast switched on), for every choice
  * that follows the system.
  */
-const repaintA11y = (get: () => AppState) => {
+const repaintA11y = (get: () => AppState, atOnce = false) => {
     const { a11y, themeChoice, themeTint, accentColor } = get();
     applyA11yToDom(a11y);
     contrastMore = resolveContrast(a11y.contrast) === 'more';
+    if (!atOnce) { paintPage(get); return; }
+    dropRepaint();
     const mode = resolveTheme(themeChoice);
-    if (mode !== get().theme) useStore.setState({ theme: mode });
+    photoInk = { colour: pagePatternPref.colour, draft: false };
     applyThemeToDom(mode, themeTint, themeChoice);
     applyAccentVars(accentColor, mode, themeTint);
+    useStore.setState({ theme: mode, pageTint: themeTint, painted: { theme: mode, tint: themeTint, colour: pagePatternPref.colour, photo: pagePatternPref.photo } });
+};
+
+/**
+ * The page as the settings now say it: mode, tint, accent text and background,
+ * changed in one step once its picture is ready (`utils/pagePainter.ts`). The
+ * settings themselves (`themeChoice`, `themeTint`, `pagePattern`...) are set by
+ * the caller before, so the control pressed answers at once; `theme` and
+ * `pageTint`, what the page is IN, and `painted` change with the page.
+ */
+const paintPage = (get: () => AppState, dragging = false) => {
+    const { themeChoice, themeTint: tint } = get();
+    const mode = resolveTheme(themeChoice);
+    const pref = pagePatternPref;
+    const next: Painted = { theme: mode, tint, colour: pref.colour, photo: pref.photo };
+    const showCards = () => useStore.setState({ painted: next });
+    repaint({
+        page: pagePicture(mode, tint, pref.colour, dragging),
+        cards: dragging ? [] : cardPictures?.(next) ?? [],
+        quick: dragging,
+        paint: (cards) => {
+            // A step of a drag, painted after the background itself changed.
+            if (dragging && (pagePatternPref.id !== pref.id || pagePatternPref.photo !== pref.photo)) return;
+            photoInk = { colour: pref.colour, draft: dragging };
+            const recoloured = !lastPaint || lastPaint.theme !== mode || lastPaint.tint !== tint;
+            // Controls fade their own colours over 150 ms; inside the page's
+            // one step that is a second one, so they change with it.
+            if (recoloured) holdTransitions();
+            applyThemeToDom(mode, tint, themeChoice);
+            // What clears AA as accent TEXT depends on the page under it.
+            applyAccentVars(get().accentColor, mode, tint);
+            useStore.setState({ theme: mode, pageTint: tint, ...(cards && !dragging && { painted: next }) });
+        },
+        paintCards: showCards,
+    });
+};
+
+/** A colour or tint changed: a step of a drag, or a choice of its own. */
+const paintColour = (get: () => AppState) => {
+    const now = Date.now();
+    const dragging = now - lastColourChangeAt < DRAG_REST_MS;
+    lastColourChangeAt = now;
+    clearTimeout(dragRestTimer);
+    if (dragging) dragRestTimer = setTimeout(() => paintPage(get), DRAG_REST_MS);
+    paintPage(get, dragging);
+};
+
+let heldTransitions = 0;
+const holdTransitions = () => {
+    if (typeof requestAnimationFrame !== 'function') return;
+    const root = document.documentElement;
+    root.setAttribute('data-recolouring', '');
+    cancelAnimationFrame(heldTransitions);
+    // Two frames: the new colours are computed in the first.
+    heldTransitions = requestAnimationFrame(() => {
+        heldTransitions = requestAnimationFrame(() => root.removeAttribute('data-recolouring'));
+    });
 };
 let stopSystemWatch: (() => void) | null = null;
 
@@ -709,8 +807,10 @@ let paceSeq = 0;
  *  header stays, and a feed page asked for before one keeps the deadline and
  *  catch-up on screen. */
 let feedHeaderSeq = 0;
-const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) =>
-    shown && asked !== feedHeaderSeq ? { ...page, deadline: shown.deadline, catchUp: shown.catchUp } : page;
+const headerAfter = (asked: number, shown: FeedHeaderData | null, page: FeedHeaderData) => ({
+    ...page, stats: withWaiting(page.stats, page.date),
+    ...(shown && asked !== feedHeaderSeq ? { deadline: shown.deadline, catchUp: shown.catchUp } : {}),
+});
 /** Today's deadline chip after its plan changed. The stream and the reader's
  *  place in it are left alone; a feed loaded meanwhile brought its own header.
  *  An answer given meanwhile has newer counts than this header: they are
@@ -723,8 +823,21 @@ async function refreshFeedHeader() {
     const header = await api.getFeedHeader().catch(() => null);
     if (!header || seq !== feedSeq || mine !== feedHeaderSeq) return;
     useStore.setState(({ feedHeader: shown }) => ({
-        feedHeader: shown && shown.stats !== before.stats && shown.date === header.date ? { ...header, stats: shown.stats } : header,
+        feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
+}
+/**
+ * The open course after its plan changed: its outline, its pace (none without
+ * dates) and its dashboard. The learner can open another course while one of
+ * them is on its way; what is left of it is not this one's to load any more.
+ */
+async function rereadCourse(projectId: number, { dated = true } = {}) {
+    const open = () => useStore.getState().currentProjectId === projectId;
+    await useStore.getState().refreshNodes();
+    if (!open()) return;
+    if (dated) await useStore.getState().loadPaceData(projectId);
+    else useStore.setState({ paceData: null, paceLoading: false });
+    if (open()) await useStore.getState().loadDashboard(projectId);
 }
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
@@ -945,6 +1058,9 @@ interface AppState {
     /** The colour every surface is tinted toward. `#ffffff` is no tint at all —
      *  see `src/utils/themeRamp.ts`. */
     themeTint: string;
+    /** The tint the page is painted in now. What reads its colours back from
+     *  the page (visuals, the atlas) follows this and `theme`, never the setting. */
+    pageTint: string;
     accentColor: string;
     /** Which cut of the mark, on what colour, how round. See `utils/appIcon.ts`. */
     appIcon: AppIcon;
@@ -958,9 +1074,9 @@ interface AppState {
     patternCustom: CustomDesign;
     /** Your photo (pattern `photo`) and its look: kept while another pattern is chosen. */
     patternPhoto: PagePhoto;
-    /** While a colour is dragged, the colour Your photo stays drawn in; null at
-     *  rest, when it is drawn in `patternColour`. See PHOTO_INK_REST_MS. */
-    photoInkHeld: PatternColour | null;
+    /** What the page is painted in now. The settings above change at once; this
+     *  follows with the page itself, when its picture is ready. */
+    painted: Painted;
     /** Whole-interface zoom, as a percentage. See `applyUiScale`. */
     uiScale: number;
     /** Interface language preference: 'auto' (follow the browser) or a locale code. */
@@ -980,6 +1096,8 @@ interface AppState {
      * the open Assistant names at once, not a minute later.
      */
     aiConfigRev: number;
+    /** Counts the settings written by something other than their own control: an open Settings page reads them again. */
+    settingsRev: number;
     /**
      * Has this library been through the welcome screen? `unknown` until the
      * settings arrive, and App shows nothing rather than guess: guessing "done"
@@ -1138,6 +1256,9 @@ interface AppState {
     feedReplacedKeys: string[];
     /** Card keys consumed this session (cards collapse in place, never unmount). */
     feedDone: Record<string, boolean>;
+    /** Whether each end-of-topic card last drew a filled button, by card key. */
+    endCardFilled: Record<string, boolean>;
+    setEndCardFilled: (key: string, filled: boolean) => void;
     /** Per topic: how many feed answers have been SAVED this session. A
      *  checkpoint standing at the topic's end re-reads its numbers on each. */
     feedSavedByNode: Record<number, number>;
@@ -1162,6 +1283,8 @@ interface AppState {
     setFeedFocusItem: (feedItemId: number | null) => void;
     /** Initial load — replaces the stream. */
     loadFeed: (scope?: FeedScope) => Promise<void>;
+    /** Days off or the catch-up changed: every course's dates and counts are read again, and Today when what it asks for changed. */
+    planMoved: (askedToday: boolean) => Promise<void>;
     /** Open the feed scoped to one topic or section: `/project/:id/study/:nodeId`. */
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
@@ -1194,12 +1317,11 @@ interface AppState {
     /** The opening round of a lesson card was answered or skipped: drop it, so a remount does not ask it again. */
     settlePreQuestions: (key: string) => void;
     /**
-     * Mark a card done locally + report to the server (lesson/question/recall).
-     * Resolves false when the save failed — the card is then NOT done, and the
-     * caller retries with the same `attemptId`. A save the computer never
-     * answered (it is gone) resolves true: the answer is kept on this device
-     * (`utils/keptAnswers.ts`) with `shown`, what the card shows for it, and
-     * `sendKeptAnswers` sends it once the computer answers again.
+     * Mark a card done locally and give its answer to the server
+     * (lesson/question/recall; `src/offline/answerSender.ts`). `shown`: what
+     * the card shows for it, for a card drawn again while the answer waits.
+     * Resolves false only when the server refused it: the card is then NOT
+     * done, and the caller retries with the same `attemptId`.
      */
     consumeFeedCard: (key: string, payload: {
         kind: 'lesson' | 'question' | 'recall' | 'reask';
@@ -1210,8 +1332,6 @@ interface AppState {
         uuid?: string;
         timing?: AnswerTiming;
     }, shown?: unknown) => Promise<boolean>;
-    /** Send the answers kept on this device while the computer was gone, oldest first. */
-    sendKeptAnswers: () => Promise<void>;
     /** Local-only done marker for cards that persist themselves (flashcard/checkpoint/notice). */
     markFeedCardDone: (key: string) => void;
     /** Takes a done mark back: a card its own report set aside, once that report no longer holds. */
@@ -1223,6 +1343,10 @@ interface AppState {
     requeueFeedCard: (key: string, card: GlobalDueFlashcard, dueAt: number) => void;
     /** Takes back the copies a rating of `key` put further down the stream (`requeueFeedCard`): its Undo. */
     dropRequeuedFeedCards: (key: string) => void;
+    /** The card `key` was rated, under that name: the header counts it before the server does. */
+    feedCardRated: (key: string, name: string) => void;
+    /** That rating does not stand, taken back or refused: its card is open again, its copy is gone and the header counts one less. */
+    feedRatingGone: (name: string) => void;
     updateFeedStats: (stats: FeedStats) => void;
     /** Deep-link into another project's tree at a specific node. */
     openProjectNode: (projectId: number, nodeId: number) => void;
@@ -1325,8 +1449,10 @@ interface AppState {
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
     /** A project that finished at a bad moment (mid review session, mid stream).
-     *  Layout retries until the moment is right rather than interrupting. */
+     *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
+    /** Projects that finished while another already waited, in order. */
+    completionWaiting: number[];
     /** Ask the server whether a project is finished, and open the summary if it
      *  is and has not been seen. Safe to call often — it answers `complete:
      *  false` for everything else and opens nothing. */
@@ -1399,10 +1525,13 @@ interface AppState {
     setSearchProviderEnabled: (id: string, enabled: boolean) => Promise<void>;
     addSearchProvider: (manifest: unknown) => Promise<boolean>;
     removeSearchProvider: (id: string) => Promise<void>;
+    /** Settings the assistant wrote on the server: the screens read them again. */
+    adoptAssistantChanges: (changes: { what: string; key?: string }[]) => Promise<void>;
     /** Whether the settings were read; what is shown stays when they were not. */
     loadSettings: () => Promise<boolean>;
-    /** Leave the welcome screen for good on this library, finished or skipped. */
-    finishWelcome: () => Promise<void>;
+    /** Leave the welcome screen for good on this library, finished or skipped.
+     *  `aboutYou`: About you was answered there, so Today does not ask. */
+    finishWelcome: (aboutYou?: boolean) => Promise<void>;
     openProject: (id: number) => Promise<void>;
     closeProject: () => void;
     selectNode: (id: number | null) => Promise<void>;
@@ -1493,9 +1622,10 @@ const TOAST_RESUME_FLOOR = 1500;
 const toastTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** `since` is null while the toast is held (pointer over it, or focus inside it). */
 const toastClock = new Map<string, { left: number; since: number | null }>();
-const toastDuration = (type: Toast['type']) => (type === 'error' ? TOAST_ERROR_DURATION : TOAST_DURATION);
-/** True while a held no-answer toast is shown after its probe found the computer there. */
-let toastProbed = false;
+/** True while a held no-answer toast is shown after its probe found the computer there, or one about kept answers (`sayOfAnswers`). */
+let toastAsIs = false;
+/** What is said of kept answers takes as long to read as an error, whichever it is. */
+const toastDuration = (type: Toast['type']) => (type === 'error' || toastAsIs ? TOAST_ERROR_DURATION : TOAST_DURATION);
 function armToast(id: string, ms: number, expire: () => void, held = false) {
     const prev = toastTimers.get(id);
     if (prev) clearTimeout(prev);
@@ -1579,12 +1709,23 @@ function offerUndoMove(moving: Node, removed: EmptiedRow, from: number | null) {
     });
 }
 
+/** How many times each project was asked about, so an older answer cannot end a newer question. */
+const completionAsked = new Map<number, number>();
+
+/** The line of waiting endings without this project; the next one moves up. */
+function lineWithout(projectId: number, { completionPending, completionWaiting }: AppState) {
+    const [first = null, ...rest] = [completionPending, ...completionWaiting]
+        .filter(id => id != null && id !== projectId) as number[];
+    return { completionPending: first, completionWaiting: rest };
+}
+
 export const useStore = create<AppState>((set, get) => ({
     view: 'today',
     theme: initialTheme(),
     themeChoice: initialThemeChoice(),
     a11y: cachedA11yPrefs(),
     themeTint: initialThemeTint(),
+    pageTint: initialThemeTint(),
     accentColor: DEFAULT_ACCENT_COLOR,
     appIcon: DEFAULT_APP_ICON,
     pagePattern: pagePatternPref.id,
@@ -1594,11 +1735,12 @@ export const useStore = create<AppState>((set, get) => ({
     patternColour: pagePatternPref.colour,
     patternCustom: pagePatternPref.custom,
     patternPhoto: pagePatternPref.photo,
-    photoInkHeld: null,
+    painted: { theme: initialTheme(), tint: initialThemeTint(), colour: pagePatternPref.colour, photo: pagePatternPref.photo },
     uiScale: initialUiScale(),
     aiProvider: null,
     aiModel: null,
     aiConfigRev: 0,
+    settingsRev: 0,
     welcome: readWelcomeCache() ? 'done' : 'unknown',
     aiWebSearch: false,
     authEnabled: false,
@@ -1675,6 +1817,9 @@ export const useStore = create<AppState>((set, get) => ({
     feedLoadError: null,
     feedExhausted: false,
     feedDone: {},
+    endCardFilled: {},
+    setEndCardFilled: (key, filled) => set(state => state.endCardFilled[key] === filled ? state
+        : { endCardFilled: { ...state.endCardFilled, [key]: filled } }),
     feedSavedByNode: {},
     noteAnswerSaved: (nodeId) => set(state => ({ feedSavedByNode: { ...state.feedSavedByNode, [nodeId]: (state.feedSavedByNode[nodeId] ?? 0) + 1 } })),
     feedFocusItemId: null,
@@ -1792,6 +1937,7 @@ export const useStore = create<AppState>((set, get) => ({
 
     completion: null,
     completionPending: null,
+    completionWaiting: [],
 
     checkProjectCompletion: async (projectId) => {
         // Never over the top of something. A project can be finished by the last
@@ -1801,24 +1947,57 @@ export const useStore = create<AppState>((set, get) => ({
         // is a bad moment to interrupt" (a session, a stream, a half-typed
         // field), so it decides here too — the next call finds the project just
         // as finished as it was.
-        if (get().completion) return;
-        if (!canReloadNow()) { set({ completionPending: projectId }); return; }
-        // Cleared before the answer, not after: whatever the server says, this
-        // project has had its turn and the retry timer must stop.
-        set({ completionPending: null });
+        // One that waits already keeps its place; the others line up behind it.
+        const waitItsTurn = () => {
+            const { completionPending: first, completionWaiting: rest } = get();
+            if (first == null) set({ completionPending: projectId });
+            else if (first !== projectId && !rest.includes(projectId)) set({ completionWaiting: [...rest, projectId] });
+        };
+        const shown = get().completion;
+        if (shown?.project.id === projectId) return;
+        const asked = (completionAsked.get(projectId) ?? 0) + 1;
+        completionAsked.set(projectId, asked);
+        // One that already stands behind another opens after it, not before.
+        const behind = get().completionWaiting.includes(projectId);
+        if (shown || behind || !canReloadNow()) { waitItsTurn(); return; }
+        // It keeps its place while the question is out, and leaves the line
+        // once the answer is used; then the next one moves up.
+        const leaveTheLine = () => set(s => lineWithout(projectId, s));
+        // Asked about again since: the newer question decides (it is out, in
+        // the line, or was shown and closed), so this answer changes nothing.
+        const outdated = () => completionAsked.get(projectId) !== asked;
         try {
             const data = await api.getProjectCompletion(projectId);
-            if (!data.complete || data.celebrated) return;
+            if (outdated()) return;
+            // `?.`: an answer without the summary in it has nothing to show.
+            if (!data?.complete || data.celebrated) { leaveTheLine(); return; }
             // Only an ACTIVE project interrupts: one already filed as completed
             // or archived has had its ending, whatever the setting row says.
-            if (data.project.status !== 'active') return;
+            if (data.project?.status !== 'active') { leaveTheLine(); return; }
+            // The answer takes a moment: a session can have begun or another
+            // ending can have opened since the question. Then it waits its turn.
+            const open = get().completion;
+            if (open?.project.id === projectId) { leaveTheLine(); return; }
+            if (open || !canReloadNow()) { waitItsTurn(); return; }
+            leaveTheLine();
             set({ completion: data });
-        } catch { /* a summary that cannot be fetched is not an error worth a toast */ }
+        } catch (e) {
+            if (outdated()) return;
+            // Not worth a toast. An error with a status is the server's answer,
+            // and so is one that came whole but cannot be read; with neither it
+            // was away, so the ending waits in the line.
+            if ((e as { status?: number })?.status === undefined && !(e instanceof SyntaxError)) waitItsTurn();
+            else leaveTheLine();
+        }
     },
 
     openCompletion: async (projectId) => {
         try {
-            set({ completion: await api.getProjectCompletion(projectId) });
+            const data = await api.getProjectCompletion(projectId);
+            // On the screen now, so a check that is still out changes nothing
+            // and its place in the line is used up.
+            completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
+            set(s => ({ completion: data, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
@@ -1844,11 +2023,8 @@ export const useStore = create<AppState>((set, get) => ({
     setTheme: async (choice) => {
         const before = get().themeChoice;
         const paint = (value: ThemeChoice) => {
-            const mode = resolveTheme(value);
-            set({ theme: mode, themeChoice: value });
-            applyThemeToDom(mode, get().themeTint, value);
-            // Accent text brightness depends on the light/dark axis, so re-apply it.
-            applyAccentVars(get().accentColor, mode, get().themeTint);
+            set({ themeChoice: value });
+            paintPage(get);
         };
         paint(choice);
         await saveSetting(get, 'theme', choice, before, choice, paint);
@@ -1870,11 +2046,7 @@ export const useStore = create<AppState>((set, get) => ({
         const before = get().themeTint;
         const paint = (value: string) => {
             set({ themeTint: value });
-            applyThemeToDom(get().theme, value, get().themeChoice);
-            // The page the accent's TEXT is read on just changed, so what clears AA
-            // on it did too. Without this the link colour stayed whatever the last
-            // tint asked for until a reload.
-            applyAccentVars(get().accentColor, get().theme, value);
+            paintColour(get);
         };
         paint(hex);
         await saveSetting(get, 'theme_tint', hex, before, hex, paint);
@@ -1967,8 +2139,9 @@ export const useStore = create<AppState>((set, get) => ({
     setAccentColor: async (hex) => {
         const before = get().accentColor;
         const paint = (value: string) => {
+            // The page first: a widget reads its colours when the store changes.
+            applyAccentVars(value, get().theme, get().pageTint);
             set({ accentColor: value });
-            applyAccentVars(value, get().theme, get().themeTint);
         };
         paint(hex);
         await saveSetting(get, 'accent_color', hex, before, hex, paint);
@@ -1999,7 +2172,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (value: number) => {
             set({ uiScale: value });
             applyUiScale(value);
-            if (pagePatternPref.colour.mode === 'gradient') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            if (pagePatternPref.colour.mode === 'gradient') paintPage(get);
         };
         paint(pct);
         await saveSetting(get, 'ui_scale', String(pct), before, pct, paint);
@@ -2011,7 +2184,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PagePatternId) => {
             set({ pagePattern: next });
             pagePatternPref = { ...pagePatternPref, id: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            paintPage(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern', value, before, value, paint);
@@ -2025,7 +2198,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: number, to: number = next) => {
             set({ patternStrength: next });
             pagePatternPref = { ...pagePatternPref, strength: next };
-            glidePattern('strength', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('strength', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(strength) ? strength : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2041,7 +2214,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PatternSize, to: number = next) => {
             set({ patternSize: next });
             pagePatternPref = { ...pagePatternPref, size: next };
-            glidePattern('size', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('size', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(size) ? size : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2058,7 +2231,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PatternSpacing, to: number = next) => {
             set({ patternSpacing: next });
             pagePatternPref = { ...pagePatternPref, spacing: next };
-            glidePattern('spacing', to, get().theme, get().themeTint, get().themeChoice);
+            glidePattern('spacing', to, get().theme, get().pageTint, get().themeChoice);
         };
         paint(value, Number.isFinite(spacing) ? spacing : value);
         // A drag sends every pixel; only a new stop is a new setting to save.
@@ -2070,23 +2243,9 @@ export const useStore = create<AppState>((set, get) => ({
         const value = clampPatternColour(colour);
         const before = get().patternColour;
         const paint = (next: PatternColour) => {
-            // A change within PHOTO_INK_REST_MS of the last holds Your photo
-            // in the colour it is drawn in, until the colour rests.
-            const now = Date.now();
-            const drawn = photoInk();
-            clearTimeout(photoInkTimer);
-            photoInkHeld = now - lastColourChangeAt < PHOTO_INK_REST_MS ? drawn : null;
-            lastColourChangeAt = now;
-            if (photoInkHeld) {
-                photoInkTimer = setTimeout(() => {
-                    photoInkHeld = null;
-                    set({ photoInkHeld: null });
-                    applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
-                }, PHOTO_INK_REST_MS);
-            }
-            set({ patternColour: next, photoInkHeld });
+            set({ patternColour: next });
             pagePatternPref = { ...pagePatternPref, colour: next };
-            applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            paintColour(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern_colour', JSON.stringify(value), before, value, paint);
@@ -2098,7 +2257,7 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: CustomDesign) => {
             set({ patternCustom: next });
             pagePatternPref = { ...pagePatternPref, custom: next };
-            if (pagePatternPref.id === 'custom') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
+            if (pagePatternPref.id === 'custom') applyPagePatternToDom(get().theme, get().pageTint, get().themeChoice);
             else patchThemeCache({ pagePatternCustom: storedCustomDesign(next) });
         };
         paint(value);
@@ -2113,8 +2272,9 @@ export const useStore = create<AppState>((set, get) => ({
         const paint = (next: PagePhoto) => {
             set({ patternPhoto: next });
             pagePatternPref = { ...pagePatternPref, photo: next };
-            if (pagePatternPref.id === 'photo') applyPagePatternToDom(get().theme, get().themeTint, get().themeChoice);
-            else patchThemeCache({ pagePhoto: storedPagePhoto(next) });
+            if (pagePatternPref.id !== 'photo') patchThemeCache({ pagePhoto: storedPagePhoto(next) });
+            // Not behind the page, the photo still shows on its card.
+            paintPage(get);
         };
         paint(value);
         await saveSetting(get, 'page_pattern_photo', storedPagePhoto(value), before, value, paint);
@@ -2251,7 +2411,6 @@ export const useStore = create<AppState>((set, get) => ({
             const themeChoice: ThemeChoice = legacy?.theme
                 ?? (settings.theme == null || settings.theme === '' ? 'system'
                     : THEME_CHOICES.includes(settings.theme as ThemeChoice) ? settings.theme as ThemeChoice : 'light');
-            const theme: Theme = resolveTheme(themeChoice);
             const a11y = readA11yPrefs(settings);
             // An explicit tint wins over the legacy one: a learner who has
             // chosen a colour since the migration is not sent back to cream.
@@ -2322,7 +2481,11 @@ export const useStore = create<AppState>((set, get) => ({
             setSingleKeyShortcuts(keyShortcuts);
             const phoneNavIconsOnly = settings.phone_nav_icons_only === 'true';
             patchThemeCache({ phoneNavIconsOnly });
-            set({ theme, themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
+            // `theme` and `pageTint` follow with the page itself (repaintA11y
+            // below). The accent is on the page before the store names it: a
+            // widget reads its colours when the store changes.
+            applyAccentVars(accentColor, get().theme, get().pageTint);
+            set({ themeChoice, a11y, themeTint, sidebarWidth, detailPanelWidth, accentColor, appIcon, pagePattern, patternStrength, patternSize, patternSpacing, patternColour, patternCustom, patternPhoto, uiScale, keyShortcuts, atlasColorMode, atlasSurface, phoneNavIconsOnly, atlasSettings, drillTimeScale, numberFormat, uiLanguage, aiProvider, aiModel, aiWebSearch, codeRunner, forgiveSpelling, welcome });
             // As in setCodeRunner: a library loaded with the runner off keeps
             // no Python frame ready from before (an unlock, another library).
             if (!codeRunner) void loadedRunner()?.then((m) => m.closeSpareRunner()).catch(() => { /* it did not load */ });
@@ -2336,7 +2499,7 @@ export const useStore = create<AppState>((set, get) => ({
             // The interface size first: a gradient pattern is drawn in pixels
             // from the root font size, so it has to see the loaded one.
             applyUiScale(uiScale);
-            repaintA11y(get);
+            repaintA11y(get, true);
             if (!stopSystemWatch) stopSystemWatch = watchSystemPreferences(() => repaintA11y(get));
             applyIcon(appIcon);
             // The server's choice wins over this device's cache — a language picked
@@ -2351,10 +2514,24 @@ export const useStore = create<AppState>((set, get) => ({
         }
     },
 
-    finishWelcome: async () => {
+    adoptAssistantChanges: async (changes) => {
+        const keys = changes.filter(c => c.what === 'setting').map(c => c.key ?? '');
+        await Promise.all([
+            keys.length < changes.length ? get().loadSearchProviders() : null,
+            keys.length ? runsSettled().then(() => get().loadSettings()) : null,
+            keys.includes('remember_offers') ? refreshOffers() : null,
+        ]);
+        if (keys.length) set(s => ({ settingsRev: s.settingsRev + 1, ...(keys.some(key => key.startsWith('ai_')) ? { aiConfigRev: s.aiConfigRev + 1 } : {}) }));
+    },
+
+    finishWelcome: async (aboutYou = false) => {
         set({ welcome: 'done' });
         writeWelcomeCache(true);
-        try { await api.setSetting('welcome_done', 'true'); } catch { /* shown again next start; harmless */ }
+        await Promise.all([
+            api.setSetting('welcome_done', 'true').catch(() => { /* shown again next start; harmless */ }),
+            // Skipped, Today asks for it once a first lesson is read (feed/AboutYouCard).
+            api.setSetting('about_you_ask', String(!aboutYou)).catch(() => { /* never asked; Settings has it */ }),
+        ]);
     },
 
     loadVersion: async () => {
@@ -2600,19 +2777,15 @@ export const useStore = create<AppState>((set, get) => ({
             ? { feedLoading: true, feedLoadError: null, feedScope: scope }
             : { feedLoading: true, feedLoadError: null, feedScope: scope, feedLessonWrite: null, feedLessonWrites: {}, feedCourseNext: {}, feedReplacedKeys: [] });
         feedPractice = null;
-        // Read before the load: a kept answer sent while it runs (the start's
-        // send, a reconnect) may have left the list by the time the stream
-        // the server composed before it lands.
-        const keptAtStart = keptAnswers();
+        const before = heldNow();
         try {
             const res = await api.getFeed(undefined, 15, scope);
+            const here = answeredHere(res.items, await before);
             // A slower load — for another scope, or an older load of this one —
             // must not land on the stream that replaced it.
             if (seq !== feedSeq) return;
-            // One let go while the load ran was never saved: its card is open.
-            const keptBefore = keptAtStart.filter(a => !letGoIds.has(a.id));
             set({
-                feedCards: res.items,
+                feedCards: here.cards,
                 feedHeader: headerAfter(headerSeq, get().feedHeader, res.header),
                 feedTransfers: res.transfers || {},
                 feedPlacements: res.placements || {},
@@ -2625,13 +2798,10 @@ export const useStore = create<AppState>((set, get) => ({
                 feedExhausted: res.exhausted,
                 // A card answered while the computer was gone is done on this
                 // device: the server does not know it yet, so it served it again.
-                feedDone: Object.fromEntries(res.items
-                    .filter(c => keptFeedAnswer(c.key, feedCardUuid(c)) || keptFeedAnswer(c.key, feedCardUuid(c), keptBefore))
-                    .map(c => [c.key, true])),
+                feedDone: here.done,
                 feedFocusItemId: null,
                 feedLoading: false,
             });
-            if (keptAnswers().length) void get().sendKeptAnswers();
         } catch (e: any) {
             if (seq !== feedSeq) return;
             set({ feedLoading: false, feedLoadError: e?.data?.authRequired ? null : e ?? new Error('') });
@@ -2656,7 +2826,9 @@ export const useStore = create<AppState>((set, get) => ({
         const retrySeq = lessonRetrySeq;
         try {
             const exclude = heldKeys(get().feedCards, get().feedReplacedKeys);
+            const before = heldNow();
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice);
+            const here = answeredHere(res.items, await before);
             // A page for the stream the learner has left is not a page of this
             // one; the load that replaced it owns the spinner now.
             if (seq !== feedSeq) return;
@@ -2667,11 +2839,12 @@ export const useStore = create<AppState>((set, get) => ({
             // checkpoint only once the Overview is held, so it comes a page
             // later, and appended it would reopen its course at the bottom.
             const seen = new Set(exclude);
-            const fresh = res.items.filter(c => !seen.has(c.key));
+            const fresh = here.cards.filter(c => !seen.has(c.key));
             set(state => {
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 return {
                     ...mergeFeedPage(state, fresh, writes),
+                    feedDone: { ...state.feedDone, ...here.done },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     // Merged, not replaced: a later page carries head starts only
                     // for the topics IT holds, and dropping the earlier ones would
@@ -2718,10 +2891,12 @@ export const useStore = create<AppState>((set, get) => ({
             // cards, so a minute of the writer's signals loaded the day's cards
             // nobody had scrolled to, and the next lesson went under them all.
             // Cards still come as the reader scrolls (`extendFeed`).
+            const before = heldNow();
             const res = await api.getFeed(exclude, 15, get().feedScope, heldCourses(get().feedCards), feedPractice, { updates: true });
+            const here = answeredHere(res.items, await before);
             if (seq !== feedSeq) return;
             const seen = new Set(exclude);
-            const fresh = res.items.filter(c => !seen.has(c.key));
+            const fresh = here.cards.filter(c => !seen.has(c.key));
             set(state => {
                 // Cards already on screen never move under the reader, same
                 // contract as extendFeed. Two exceptions keep a chapter's end
@@ -2735,6 +2910,7 @@ export const useStore = create<AppState>((set, get) => ({
                 const writes = pulledLessonWrites(res.lessonWrites, state.feedLessonWrites, retrySeq !== lessonRetrySeq);
                 return {
                     ...mergeFeedPage(state, fresh, writes),
+                    feedDone: { ...state.feedDone, ...here.done },
                     feedHeader: headerAfter(headerSeq, state.feedHeader, res.header),
                     feedTransfers: { ...state.feedTransfers, ...(res.transfers || {}) },
                     feedPlacements: { ...state.feedPlacements, ...(res.placements || {}) },
@@ -2858,100 +3034,21 @@ export const useStore = create<AppState>((set, get) => ({
         // Optimistic: collapse the card immediately; the server call settles stats.
         set(state => ({ feedDone: { ...state.feedDone, [key]: true } }));
         const attemptId = payload.attemptId ?? newAttemptId();
+        // Refused before, and given once more under the same name.
+        refusedIds.delete(attemptId);
         try {
-            const res = await api.consumeFeedCard({ key, ...payload, attemptId });
-            if (res?.stats) get().updateFeedStats(res.stats);
-            feedAnswerSaved(key);
+            await giveAnswer({
+                kind: 'feed', method: 'POST', path: '/feed/consume', id: attemptId, subject: `feed:${key}`,
+                body: { key, ...payload, attemptId }, node: topicName(payload.nodeId) ?? undefined, shown,
+            });
             return true;
         } catch (e: unknown) {
-            // No answer from the computer, and the probe agrees it is gone: the
-            // answer is kept on this device and the card stays done, saying it
-            // is not saved yet; `sendKeptAnswers` sends it, with this attempt
-            // id, once the computer answers. The line under the header says
-            // why, once, rather than a toast for every card answered meanwhile.
-            // A device that cannot store it falls through to the toast.
-            if (await lostWithServer(e)
-                && keepAnswer({ kind: 'feed', id: attemptId, key, payload: { key, ...payload, attemptId }, ...(shown !== undefined ? { shown } : {}) })) {
-                return true;
-            }
-            // A save that did not land is not done: the card opens again so the
-            // same press sends it again (same attemptId, so a save that did land
-            // and only lost its answer is not counted twice). A request lost
-            // while the server is there keeps its toast.
-            set(state => {
-                const feedDone = { ...state.feedDone };
-                delete feedDone[key];
-                return { feedDone };
-            });
+            // The server refused it: the card opens again, so the learner can
+            // answer again or send the same once more.
+            get().unmarkFeedCardDone(key);
             get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
             return false;
         }
-    },
-
-    sendKeptAnswers: () => {
-        // Asked again while a pass runs (the computer came back once more, a
-        // feed load landed): another pass follows this one, so an answer kept
-        // after this pass read the list is not left for the next start.
-        if (sendingKept) { sendAgain = true; return sendingKept; }
-        const letGo = (kept: KeptAnswer, e: unknown) => {
-            letGoIds.add(kept.id);
-            forgetAnswer(kept.id);
-            if (kept.kind === 'feed') {
-                set(state => {
-                    const feedDone = { ...state.feedDone };
-                    delete feedDone[kept.key];
-                    return { feedDone };
-                });
-            }
-            get().addToast('error', i18n.t('Failed to save your progress'), messageOf(e));
-        };
-        const pass = async () => {
-            for (const kept of keptAnswers()) {
-                if (serverDown()) return;
-                let res: Awaited<ReturnType<typeof api.consumeFeedCard>> | undefined;
-                try {
-                    if (kept.kind === 'feed') res = await api.consumeFeedCard(kept.payload);
-                    else await api.recordDrillResult(kept.nodeId, kept.score, kept.total, kept.drillKey, kept.items, kept.id, { responses: kept.responses, timings: kept.timings });
-                } catch (e: unknown) {
-                    // Gone again, or no reply: kept, and this pass stops; the
-                    // next one starts when the computer answers.
-                    if (isUnreached(e) || (e as { timedOut?: unknown } | null)?.timedOut === true) return;
-                    const status = (e as { status?: number } | null)?.status ?? 0;
-                    // Locked (the app asks for its password first, a device's
-                    // sign-in lapsed) or asked to slow down: nothing is wrong
-                    // with the answer, so it costs no try; the pass stops, and
-                    // the feed load after the unlock starts the next one.
-                    if (status === 401 || status === 403 || status === 429) return;
-                    // Refused for good (the card or topic is gone): let go, and
-                    // said, since the card promised it would be saved.
-                    if (REFUSED_FOR_GOOD.has(status)) { letGo(kept, e); continue; }
-                    // Failed on the server (busy, or a topic deleted meanwhile):
-                    // tried again later, never holding up the answers behind it,
-                    // and let go after MAX_TRIES so it cannot fail forever.
-                    const tries = (kept.tries ?? 0) + 1;
-                    if (tries >= MAX_TRIES) letGo(kept, e);
-                    else keepAnswer({ ...kept, tries });
-                    continue;
-                }
-                // Saved: outside the catch, so a slip in what follows can
-                // never keep (and later toast) an answer the server has.
-                forgetAnswer(kept.id);
-                if (kept.kind === 'feed') {
-                    if (res?.stats) get().updateFeedStats(res.stats);
-                    feedAnswerSaved(kept.key, kept.payload.nodeId);
-                } else {
-                    get().noteAnswerSaved(kept.nodeId);
-                }
-            }
-        };
-        const run = async () => {
-            do {
-                sendAgain = false;
-                await pass();
-            } while (sendAgain && !serverDown());
-        };
-        sendingKept = run().finally(() => { sendingKept = null; });
-        return sendingKept;
     },
 
     setFeedFocusItem: (feedItemId) => {
@@ -3026,13 +3123,31 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     dropRequeuedFeedCards: (key) => {
-        // Only copies of THIS rating: a copy's own requeue key starts with it
-        // too, and is dropped with it. A copy already rated cannot be here:
-        // that rating changed the card, so the server refused the undo first.
+        // Only the copy THIS rating put there, and only while it is unrated: a
+        // rating given on a copy stands, and so does what that one put further
+        // down (`…-again1-again2`).
         const prefix = `${key}-again`;
-        set(state => state.feedCards.some(c => c.key.startsWith(prefix))
-            ? { feedCards: state.feedCards.filter(c => !c.key.startsWith(prefix)) }
-            : {});
+        set((state) => {
+            const left = state.feedCards.filter(c => !(c.key.startsWith(prefix) && /^\d+$/.test(c.key.slice(prefix.length)) && !state.feedDone[c.key]));
+            return left.length < state.feedCards.length ? { feedCards: left } : {};
+        });
+    },
+
+    feedCardRated: (key, name) => {
+        const card = get().feedCards.find(c => c.key === key);
+        const isNew = card?.kind === 'flashcard' && card.isNew;
+        const rated = { key, isNew, day: get().feedHeader?.date };
+        ratedInFeed.set(name, rated);
+        countFeedRating(1, rated);
+    },
+
+    feedRatingGone: (name) => {
+        const rated = ratedInFeed.get(name);
+        if (!rated) return;
+        ratedInFeed.delete(name);
+        get().dropRequeuedFeedCards(rated.key);
+        countFeedRating(-1, rated);
+        get().unmarkFeedCardDone(rated.key);
     },
 
     updateFeedStats: (stats) => {
@@ -3552,15 +3667,15 @@ export const useStore = create<AppState>((set, get) => ({
         // toast waits for the probe: the computer gone drops it, an answer
         // shows it. Only an error from a request that got no answer is held
         // (`seemsNoAnswer`); any other is shown at once.
-        if (type === 'error' && !action && !toastProbed && seemsNoAnswer(details, message)) {
+        if (type === 'error' && !action && !toastAsIs && seemsNoAnswer(details, message)) {
             if (serverDown()) return;
             void confirmUnreachable().then(gone => {
                 if (gone) return;
                 // The computer answered: a blip, shown, but never with the
                 // browser's "Failed to fetch" in its details.
                 const shown = details?.trim() && !seemsNoAnswer(details) ? details : undefined;
-                toastProbed = true;
-                try { get().addToast(type, message, shown); } finally { toastProbed = false; }
+                toastAsIs = true;
+                try { get().addToast(type, message, shown); } finally { toastAsIs = false; }
             });
             return;
         }
@@ -3688,6 +3803,16 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    planMoved: async (askedToday) => {
+        if (get().currentProjectId) paceSeq++;
+        await get().loadProjects();
+        void refreshFeedHeader();
+        const projectId = get().currentProjectId;
+        if (projectId) await rereadCourse(projectId);
+        // Today's stream is drawn again only when what it asks for changed.
+        if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3701,7 +3826,7 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId);
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
@@ -3716,7 +3841,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId, { dated: false });
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {
@@ -3952,10 +4077,57 @@ export const useStore = create<AppState>((set, get) => ({
     },
 }));
 
-// Answers kept on this device while the computer was gone go when it answers
-// again, and at start (a page reloaded, or the app opened the next day).
-onServerReachChange(() => { if (!serverDown()) void useStore.getState().sendKeptAnswers(); });
-if (typeof window !== 'undefined' && keptAnswers().length) setTimeout(() => void useStore.getState().sendKeptAnswers(), 0);
+/** The feed card a refused rating was given on is open again. Another copy of it may have a rating that stands. */
+function feedRatingRefused(answer: WaitingAnswer) {
+    const { feedCards, feedRatingGone, unmarkFeedCardDone, dropRequeuedFeedCards } = useStore.getState();
+    const rated = ratedInFeed.get(answer.id);
+    if (rated) {
+        feedRatingGone(answer.id);
+        // A copy the refused rating of the card above had put there.
+        const above = /^(.*)-again\d+$/.exec(rated.key)?.[1];
+        if (above && !useStore.getState().feedDone[above]) dropRequeuedFeedCards(above);
+        return;
+    }
+    // Given before this page was loaded: the stream came with it done (`asAnsweredHere`).
+    const id = Number(/^\/ai\/flashcards\/(\d+)$/.exec(answer.path)?.[1]);
+    const here = new Set([...ratedInFeed.values()].map(r => r.key));
+    for (const c of feedCards) if (c.kind === 'flashcard' && c.card.id === id && !here.has(c.key)) unmarkFeedCardDone(c.key);
+}
+
+// What the server says of an answer, when it was given or a day later.
+onAnswerSettled(({ answer, outcome, watched, reply, error }) => {
+    const { key, nodeId } = answer.body as { key?: string; nodeId?: number };
+    if (outcome === 'recorded') {
+        if (answer.kind === 'feed' && key) {
+            const { feedHeader, updateFeedStats } = useStore.getState();
+            const stats = (reply as { stats?: FeedStats } | undefined)?.stats;
+            if (stats) updateFeedStats(withWaiting(stats, feedHeader?.date));
+            // Sent by another tab: the count is asked for, once the last of them is there.
+            else if (!waitingAnswers().some(a => a.kind === 'feed')) void refreshFeedHeader();
+            feedAnswerSaved(key, nodeId);
+        } else if (answer.kind === 'drill') {
+            useStore.getState().noteAnswerSaved(Number(/^\/nodes\/(\d+)\//.exec(answer.path)?.[1]));
+        }
+        return;
+    }
+    refusedIds.add(answer.id);
+    // The screen that waits for it says so itself.
+    if (watched || QUIET.has(answer.kind)) return;
+    if (answer.kind === 'feed' && key) useStore.getState().unmarkFeedCardDone(key);
+    if (answer.kind === 'rating') feedRatingRefused(answer);
+    useStore.getState().addToast('error', i18n.t('Failed to save your progress'), messageOf(error));
+});
+// Unlocked: what met the lock goes now, whatever pause it is in.
+const isLocked = (s: { authEnabled: boolean; authenticated: boolean }) => s.authEnabled && !s.authenticated;
+useStore.subscribe((now, before) => { if (isLocked(before) && !isLocked(now)) sendNow(); });
+/** Said at once: neither is about a request that got no answer, which `addToast` would hold back or drop. */
+function sayOfAnswers(type: Toast['type'], message: string): void {
+    toastAsIs = true;
+    try { useStore.getState().addToast(type, message); } finally { toastAsIs = false; }
+}
+onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
+// Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
+onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They are kept on this device and sent once it can save them and this page is open.")));
 
 // The course list a load lost while the computer was gone is asked for again
 // the moment it answers, whatever screen is open: otherwise the empty list from

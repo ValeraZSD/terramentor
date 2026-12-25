@@ -61,10 +61,11 @@ interface FooterProps {
  * The dialog's foot: its action row, outside the scroll. Buttons sit at the
  * right; a control that belongs at the left (Delete, Finish now) takes
  * `me-auto`, or a group takes `ms-auto`.
+ * A button on its own fills the row on a phone, where one at the right left a hole.
  */
 export function DialogFooter({ children, inset = 'px-5', className = '' }: FooterProps) {
     return (
-        <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line py-3 ${inset} ${className}`}>
+        <div className={`flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-line py-3 max-sm:[&>button:only-child]:w-full ${inset} ${className}`}>
             {children}
         </div>
     );

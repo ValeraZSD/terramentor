@@ -13,9 +13,14 @@
 //   2. a conversation that fails to open does not stay the one a send goes to;
 //   3. a resize drag ends on pointercancel as well as pointerup;
 //   4. a file dropped during a turn is attached, as the "+" menu and a paste attach it.
-//   5. a question handed to a panel already open waits in the box, unsent, under what the
+//   5. the settings block: each change stands on its own row, read from the setting as it is
+//      now, with one button to take it back and do it again;
+//   6. the models a chat used are named where it changed, and the header names the one in use;
+//   7. the settings and search links the server changed or prepared: each says where it stands,
+//      a press is judged by the server, and nothing is written by drawing one.
+//   8. a question handed to a panel already open waits in the box, unsent, under what the
 //      learner was writing;
-//   6. one the learner asked in search is sent once, by itself, and never late, twice, or
+//   9. one the learner asked in search is sent once, by itself, and never late, twice, or
 //      together with something they were still writing.
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -51,7 +56,7 @@ const baseFiles = {
 const bundle = (await esbuild.build({
     stdin: {
         contents: `
-            import { useStore } from './src/store';
+            import { useStore } from './src/store'; import { useAboutYou } from './src/utils/aboutYou';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import * as overlays from './src/components/overlays';
             import { MemoryRouter } from 'react-router-dom';
@@ -68,7 +73,7 @@ const bundle = (await esbuild.build({
                 draw(props);
                 return { draw, close: () => act(() => root.unmount()) };
             };
-            window.__gate = { useStore, mount, mountOverlay, act, drawer };`,
+            window.__gate = { useStore, useAboutYou, mount, mountOverlay, act, drawer };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -100,7 +105,7 @@ function page({ tasks = [] } = {}) {
     const requests = [];
     w.fetch = (url, init = {}) => new Promise((ok, no) => { requests.push({ url: String(url), method: init.method || 'GET', body: init.body, ok, no, answered: false }); });
     w.eval(bundle);
-    const { useStore, mount, mountOverlay, act } = w.__gate;
+    const { useStore, useAboutYou, mount, mountOverlay, act } = w.__gate;
     useStore.setState({ aiTasks: tasks, themeChoice: 'light', theme: 'light', _navigate: () => { } });
     const el = w.document.getElementById('root');
     const resizes = [];
@@ -153,7 +158,7 @@ function page({ tasks = [] } = {}) {
     };
     const button = (pattern) => [...w.document.querySelectorAll('button')].find(b => pattern.test(b.textContent || '') || pattern.test(b.getAttribute('aria-label') || ''));
     return {
-        w, useStore, act, requests, answer, refuse, stream, type, fire, button, resizes,
+        w, useStore, useAboutYou, act, requests, answer, refuse, stream, type, fire, button, resizes,
         mount: async () => {
             await act(async () => {
                 r = mount(el, { open: true, onClose: () => { }, docked: true, width: 420, onResize: (n) => resizes.push(n) });
@@ -170,6 +175,19 @@ function page({ tasks = [] } = {}) {
 }
 
 const MARKED = 'Switching to dark now. [[set:theme:dark]]';
+/** That answer as the server stores it: with what the setting held before (null when it held the change back). */
+const marked = (id) => ({ ...msg(id, 'assistant', MARKED), settings_before: { theme: 'light' } });
+
+/** One finished turn in chat 7: `question` asked here, `content` its stored answer. */
+async function turn(p, question, content, extra = {}) {
+    await p.type(question);
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: `t-${extra.assistantMessageId ?? 42}` });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: content });
+    await s.frame({ done: true, content, assistantMessageId: 42, ...extra });
+}
 
 section('a setting change in an answer the panel watched arrive is applied once');
 {
@@ -187,7 +205,7 @@ section('a setting change in an answer the panel watched arrive is applied once'
     await s.frame({ chunk: 'Switching to dark' });
     p.useStore.setState({ aiTasks: [{ id: 't1', kind: 'today_chat', status: 'done', meta: { conversationId: 7 } }] });
     await s.close();
-    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), msg(42, 'assistant', MARKED)]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), marked(42)]));
     check('dropped socket, turn finished: the stored answer applies its change', p.useStore.getState().themeChoice === 'dark',
         `theme is ${p.useStore.getState().themeChoice}`);
     check('…and offers Undo', !!p.button(/^Undo/));
@@ -210,7 +228,7 @@ async function droppedTurn(p, question, taskId) {
     const p = page();
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
-    const before = [msg(31, 'user', 'make it dark'), msg(32, 'assistant', MARKED)];
+    const before = [msg(31, 'user', 'make it dark'), marked(32)];
     await p.answer(/\/ai\/conversations\/7\/messages$/, json(before));
     await droppedTurn(p, 'and the accent?', 't3');
     await p.answer(/\/ai\/conversations\/7\/messages$/, json(before));
@@ -227,7 +245,7 @@ async function droppedTurn(p, question, taskId) {
     await p.answer(/\/ai\/conversations\/7\/messages$/, json([]));
     await droppedTurn(p, 'make it dark', 't4');
     await p.act(async () => { p.useStore.setState({ chatChange: { n: 1, at: { 7: 1 } } }); });
-    const rows = [msg(41, 'user', 'make it dark'), msg(42, 'assistant', MARKED)];
+    const rows = [msg(41, 'user', 'make it dark'), marked(42)];
     await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows), { last: true });
     await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows));
     check('dropped socket, a newer reload answers first: the change is still applied',
@@ -244,8 +262,8 @@ async function droppedTurn(p, question, taskId) {
     const s = p.stream();
     await p.answer(/\/tasks\/t2\/stream$/, s.response);
     await s.frame({ chunk: MARKED });
-    await s.frame({ done: true, content: MARKED, assistantMessageId: 43 });
-    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), msg(43, 'assistant', MARKED)]))) { /* every reload */ }
+    await s.frame({ done: true, content: MARKED, assistantMessageId: 43, settingsBefore: { theme: 'light' } });
+    while (await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), marked(43)]))) { /* every reload */ }
     check('followed turn: its change is applied', p.useStore.getState().themeChoice === 'dark', `theme is ${p.useStore.getState().themeChoice}`);
     check('…once, though the history reload swapped the row for the stored one', p.themeWrites() === 1, `${p.themeWrites()} writes`);
     check('…and offers Undo', !!p.button(/^Undo/));
@@ -348,9 +366,408 @@ function threeConversations(id) {
     const p = page();
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(7, 'Colours')]));
-    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), msg(42, 'assistant', MARKED)]));
+    await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'user', 'make it dark'), marked(42)]));
     check('an answer re-read from history changes nothing', p.useStore.getState().themeChoice === 'light' && p.themeWrites() === 0);
     p.close();
+}
+
+section('the settings block: one row per change, one button back and forth');
+{
+    const BOTH = 'Done. [[set:theme:dark]][[set:ui_scale:120]]';
+    const open = async (rows = []) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Looks')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows));
+        return p;
+    };
+    const blocks = (p) => [...p.w.document.querySelectorAll('[data-setting-changes]')];
+    /** A row by its setting's name: its words, and the one button it may have. */
+    const row = (p, name) => {
+        const li = [...p.w.document.querySelectorAll('[data-setting-changes] li')].find(x => x.textContent.startsWith(name));
+        const said = { says: li?.querySelector('[role="status"]')?.textContent, label: li?.querySelector('button')?.textContent.split(' · ')[0], text: li?.textContent, buttons: li?.querySelectorAll('button').length };
+        // Not among what a failure prints: an element is a circle to JSON.
+        return Object.defineProperty(said, 'button', { value: li?.querySelector('button') ?? null });
+    };
+    const puts = (p, key) => p.requests.filter(q => q.method === 'PUT' && q.url.endsWith(`/settings/${key}`));
+
+    const p = await open();
+    await turn(p, 'darker and bigger', BOTH, { settingsBefore: { theme: 'light', ui_scale: '100' } });
+    check('two changes are two rows of one block', blocks(p).length === 1 && blocks(p)[0].querySelectorAll('li').length === 2, String(blocks(p).length));
+    await p.answer(/\/settings\/theme$/, json({ error: 'database is locked' }, 500));
+    await p.answer(/\/settings\/ui_scale$/, json({ ok: true }));
+    check('the one whose save failed says so and can be tried again', row(p, 'Theme').says === 'Not changed' && row(p, 'Theme').label === 'Try again', JSON.stringify(row(p, 'Theme')));
+    check('…and the other stands applied, with Undo', row(p, 'Interface size').says === 'Applied' && row(p, 'Interface size').label === 'Undo', JSON.stringify(row(p, 'Interface size')));
+    check('…each with what it was and what it is', /Light.*Dark/.test(row(p, 'Theme').text) && /100%.*120%/.test(row(p, 'Interface size').text), row(p, 'Theme').text);
+    check('…and one button each', row(p, 'Theme').buttons === 1 && row(p, 'Interface size').buttons === 1);
+
+    await p.fire(row(p, 'Theme').button, 'click');
+    await p.answer(/\/settings\/theme$/, json({ ok: true }));
+    check('Try again applies it', p.useStore.getState().themeChoice === 'dark' && row(p, 'Theme').says === 'Applied', JSON.stringify(row(p, 'Theme')));
+
+    // Two presses before either answers are one write; the button stays where it is.
+    const toggle = row(p, 'Theme').button;
+    const written = puts(p, 'theme').length;
+    toggle.focus();
+    await p.act(async () => { toggle.click(); toggle.click(); await settle(); });
+    check('Undo pressed twice at once is one write', puts(p, 'theme').length === written + 1, `${puts(p, 'theme').length - written} writes`);
+    await p.answer(/\/settings\/theme$/, json({ ok: true }));
+    const back = p.useStore.getState().themeChoice;
+    check('…which puts back what it was', back === 'light' && row(p, 'Theme').says === 'Undone' && row(p, 'Theme').label === 'Apply again', `${back} ${JSON.stringify(row(p, 'Theme'))}`);
+    check('…on the same button, still focused', row(p, 'Theme').button === toggle && p.w.document.activeElement === toggle);
+    await p.fire(toggle, 'click');
+    await p.answer(/\/settings\/theme$/, json({ ok: true }));
+    check('Apply again applies it, and Undo is back on that button', p.useStore.getState().themeChoice === 'dark' && row(p, 'Theme').says === 'Applied' && row(p, 'Theme').label === 'Undo' && row(p, 'Theme').button === toggle, JSON.stringify(row(p, 'Theme')));
+
+    // Changed in Settings since: the row says what is true now.
+    await p.act(async () => { p.useStore.setState({ uiScale: 90 }); await settle(); });
+    check('changed since in Settings: the row says what it is now and offers to apply it', row(p, 'Interface size').says.replace(/[\u2068\u2069]/g, '') === 'Now: 90%' && row(p, 'Interface size').label === 'Apply', JSON.stringify(row(p, 'Interface size')));
+    await p.fire(row(p, 'Interface size').button, 'click');
+    await p.answer(/\/settings\/ui_scale$/, json({ ok: true }));
+    await p.fire(row(p, 'Interface size').button, 'click');
+    await p.answer(/\/settings\/ui_scale$/, json({ ok: true }));
+    check('…and Undo after that returns to that value, not the first one', p.useStore.getState().uiScale === 90, String(p.useStore.getState().uiScale));
+    p.close();
+
+    // An Undo whose save fails leaves the change standing.
+    const u = await open();
+    await turn(u, 'make it dark', MARKED, { settingsBefore: { theme: 'light' } });
+    await u.answer(/\/settings\/theme$/, json({ ok: true }));
+    await u.fire(row(u, 'Theme').button, 'click');
+    await u.answer(/\/settings\/theme$/, json({ error: 'database is locked' }, 500));
+    check('an Undo that did not save says it is still applied', u.useStore.getState().themeChoice === 'dark' && row(u, 'Theme').says === 'Applied' && row(u, 'Theme').label === 'Undo', JSON.stringify(row(u, 'Theme')));
+    u.close();
+
+    // A chat opened again: nothing runs, each row says where its setting stands.
+    const old = await open([msg(41, 'user', 'darker and bigger'), { ...msg(42, 'assistant', BOTH), settings_before: { theme: 'dark', ui_scale: '100' } }]);
+    await old.act(async () => { old.useStore.setState({ themeChoice: 'dark', uiScale: 120 }); await settle(); });
+    check('an old answer writes nothing', puts(old, 'theme').length === 0 && puts(old, 'ui_scale').length === 0);
+    check('…a change that changed nothing has no button', row(old, 'Theme').says === 'Already like this' && !row(old, 'Theme').button, JSON.stringify(row(old, 'Theme')));
+    check('…one still in force can be undone to what the server stored', row(old, 'Interface size').says === 'Applied' && row(old, 'Interface size').label === 'Undo', JSON.stringify(row(old, 'Interface size')));
+    await old.fire(row(old, 'Interface size').button, 'click');
+    await old.answer(/\/settings\/ui_scale$/, json({ ok: true }));
+    check('…and is', old.useStore.getState().uiScale === 100 && row(old, 'Interface size').label === 'Apply again', JSON.stringify(row(old, 'Interface size')));
+    old.close();
+
+    // Stored before the app kept what a change replaced: no Undo to a value nobody knows.
+    const older = await open([msg(41, 'user', 'make it dark'), msg(42, 'assistant', MARKED)]);
+    check('an answer with no record of before offers the change, not an Undo', row(older, 'Theme').label === 'Apply' && !/becomes/.test(row(older, 'Theme').text), JSON.stringify(row(older, 'Theme')));
+    await older.act(async () => { older.useStore.setState({ themeChoice: 'dark' }); await settle(); });
+    check('…and once it is in force, says so with no button', row(older, 'Theme').says === 'Applied' && !row(older, 'Theme').button, JSON.stringify(row(older, 'Theme')));
+    older.close();
+
+    // A second device follows the turn after the first one applied it.
+    const second = await open();
+    await second.act(async () => { second.useStore.setState({ themeChoice: 'dark' }); await settle(); });
+    await turn(second, 'make it dark', MARKED, { settingsBefore: { theme: 'light' } });
+    check('a change already in force is not written again, and Undo returns to what the server stored', puts(second, 'theme').length === 0 && row(second, 'Theme').label === 'Undo' && /Light.*Dark/.test(row(second, 'Theme').text), JSON.stringify(row(second, 'Theme')));
+    second.close();
+}
+
+section('settings and search links the server changed or prepared');
+{
+    const id = (n) => `set:00000000-0000-4000-8000-00000000000${n}`;
+    const reviews = { ref: id(1), what: 'setting', state: 'waiting', entry: 'feed-reviews', key: 'feed_due_per_day', label: 'Flashcard reviews per day', before: null, after: '40', from: { n: 60 }, to: { n: 40 } };
+    const google = { ref: id(2), what: 'link_switch', state: 'applied', edit: 7, entry: 'search-links', link: { id: 'google', name: 'Google', url: 'https://www.google.com/search?q={query}' }, enabled: false };
+    const pubchem = { ref: id(3), what: 'link_remove', state: 'waiting', entry: 'search-links', link: { id: 'pubchem', name: 'PubChem', url: 'https://pubchem.ncbi.nlm.nih.gov/#query={query}' } };
+    const call = (tool, change, more = {}) => ({ tool, arg: 'x', label: 'x', count: 1, state: 'done', change, ...more });
+    const open = async (rows = []) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Settings')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows));
+        await p.answer(/\/api\/settings$/, json({}));   // the drawer's own read on opening
+        return p;
+    };
+    const boxes = (p) => [...p.w.document.querySelectorAll('[data-assistant-changes]')].map(b => b.dataset.assistantChanges).join();
+    const row = (p, name) => {
+        const li = [...p.w.document.querySelectorAll('[data-assistant-changes] li')].find(x => x.textContent.startsWith(name));
+        const said = { says: li?.querySelector('[role="status"]')?.textContent, label: li?.querySelector('button')?.textContent.split(' · ')[0], text: li?.textContent.replace(/[\u2068\u2069]/g, '') };
+        return Object.defineProperty(said, 'button', { value: li?.querySelector('button') ?? null });
+    };
+    const asked = (p, pattern, method = 'GET') => p.requests.filter(q => q.method === method && pattern.test(q.url)).length;
+    const press = (p, name) => p.fire(row(p, name).button, 'click');
+    const APPLY = /\/assistant\/settings$/;
+
+    // A turn that changed something and said nothing is an answer: its boxes.
+    const p = await open();
+    await turn(p, 'google off, fewer reviews, drop PubChem', '', { content: null, actions: [call('switch_search_link', google), call('change_setting', reviews), call('remove_search_link', pubchem)] });
+    check('a turn with no words but changes is shown, one box for settings and one for links', boxes(p) === 'settings,links' && !/gave no answer/.test(p.text()), `${boxes(p)} | ${p.text().slice(-200)}`);
+    check('one that was made says so, with Undo', row(p, 'Google').says === 'Applied' && row(p, 'Google').label === 'Undo' && /On.*Off/.test(row(p, 'Google').text), JSON.stringify(row(p, 'Google')));
+    check('one that waits says so, with what it is and what it would be', row(p, 'Flashcard reviews').says === 'Not changed yet' && row(p, 'Flashcard reviews').label === 'Apply' && /60.*40/.test(row(p, 'Flashcard reviews').text), JSON.stringify(row(p, 'Flashcard reviews')));
+    check('a removal waits and shows the whole address', row(p, 'PubChem').says === 'Not removed yet' && row(p, 'PubChem').label === 'Remove' && row(p, 'PubChem').text.includes('https://pubchem.ncbi.nlm.nih.gov/#query={query}'), JSON.stringify(row(p, 'PubChem')));
+    check('the row above says it waits, and claims no tick', /Removing the search link “x”: prepared/.test(p.text()) && /Search link “x”: saved/.test(p.text()), p.text().slice(0, 400));
+    check('drawing them writes nothing', asked(p, APPLY, 'POST') === 0);
+    check('the links are read again for the one that was made, the settings are not', asked(p, /\/search-providers$/) === 1 && asked(p, /\/api\/settings$/) === 1, `${asked(p, /\/search-providers$/)}, ${asked(p, /\/api\/settings$/)}`);
+
+    const button = row(p, 'Flashcard reviews').button;
+    await p.act(async () => { button.click(); button.click(); await settle(); });
+    check('two presses at once are one request, with the change as it was drawn', asked(p, APPLY, 'POST') === 1 && p.requests.find(q => APPLY.test(q.url)).body === JSON.stringify(reviews), p.requests.find(q => APPLY.test(q.url))?.body);
+    await p.answer(APPLY, json({ change: { ...reviews, state: 'applied', edit: 8 } }));
+    check('pressed and saved: applied, with Undo on the same button', row(p, 'Flashcard reviews').says === 'Applied' && row(p, 'Flashcard reviews').label === 'Undo' && row(p, 'Flashcard reviews').button === button, JSON.stringify(row(p, 'Flashcard reviews')));
+    const rev = p.useStore.getState().settingsRev;
+    await p.answer(/\/api\/settings$/, json({ feed_due_per_day: '40' }));
+    check('…and an open Settings page is told to read again', p.useStore.getState().settingsRev === rev + 1 && p.useStore.getState().aiConfigRev === 0, `${rev} then ${p.useStore.getState().settingsRev}`);
+    await press(p, 'Flashcard reviews');
+    await p.answer(/\/assistant\/edits\/8\/undo$/, json({ restored: ['value'], kept: [] }));
+    check('Undo takes it back and offers it again', row(p, 'Flashcard reviews').says === 'Undone' && row(p, 'Flashcard reviews').label === 'Apply again', JSON.stringify(row(p, 'Flashcard reviews')));
+
+    // The switch for suggested lines: the cards on screen go by it at once.
+    {
+        const lines = { ...reviews, ref: id(6), entry: 'remember-offers', key: 'remember_offers', label: 'Let the assistant suggest lines', before: 'true', after: 'false', from: { text: 'On' }, to: { text: 'Off' } };
+        const q = await open([msg(71, 'user', 'no more suggestions'), { ...msg(72, 'assistant', 'Prepared.'), actions: [call('change_setting', lines)] }]);
+        const was = q.useAboutYou.getState().offers;
+        await press(q, 'Let the assistant');
+        await q.answer(APPLY, json({ change: { ...lines, state: 'applied', edit: 11 } }));
+        while (q.requests.some(x => /\/api\/settings$/.test(x.url) && !x.answered)) { const n = q.requests.length; await q.answer(/\/api\/settings$/, json({ remember_offers: 'false' })); if (q.requests.length === n) break; }
+        check('suggested lines turned off from the chat: the cards know at once', was === null && q.useAboutYou.getState().offers === false, `${was} then ${q.useAboutYou.getState().offers}`);
+        q.close();
+    }
+
+    // Changed in Settings since the box was drawn.
+    await press(p, 'Flashcard reviews');
+    await p.answer(APPLY, json({ error: 'This was changed after the assistant prepared it. Nothing was written.', change: { ...reviews, before: '80', from: { n: 80 } }, gone: false }, 409));
+    check('one that no longer fits writes nothing, says why and shows what is there now', /Nothing was written/.test(row(p, 'Flashcard reviews').says) && /80.*40/.test(row(p, 'Flashcard reviews').text) && row(p, 'Flashcard reviews').label === 'Apply', JSON.stringify(row(p, 'Flashcard reviews')));
+    await press(p, 'Flashcard reviews');
+    check('…and the next press sends that', JSON.parse(p.requests.filter(q => APPLY.test(q.url)).at(-1).body).before === '80');
+    await p.answer(APPLY, json({ error: 'changed', change: { ...reviews, before: '40', from: { n: 40 } }, gone: false }, 409));
+    check('already as asked: said, with nothing to press', row(p, 'Flashcard reviews').says === 'Already like this' && !row(p, 'Flashcard reviews').button, JSON.stringify(row(p, 'Flashcard reviews')));
+
+    await press(p, 'PubChem');
+    await p.answer(APPLY, json({ error: 'database is locked' }, 500));
+    check('a press that failed says nothing changed and can be tried again', row(p, 'PubChem').says === 'Not changed' && row(p, 'PubChem').label === 'Try again', JSON.stringify(row(p, 'PubChem')));
+    await press(p, 'PubChem');
+    await p.refuse(APPLY);
+    await p.answer(/\/assistant\/edits\?source=/, json({ edit: null }));
+    check('a press that never arrived says nothing changed', row(p, 'PubChem').says === 'Not changed', JSON.stringify(row(p, 'PubChem')));
+    await press(p, 'PubChem');
+    await p.refuse(APPLY);
+    await p.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 31, kind: 'search_link', undone: false } }));
+    check('one that arrived, its answer lost on the way: applied, with Undo', row(p, 'PubChem').says === 'Removed' && row(p, 'PubChem').label === 'Undo', JSON.stringify(row(p, 'PubChem')));
+    await press(p, 'PubChem');
+    await p.answer(/\/assistant\/edits\/31\/undo$/, json({ restored: ['value'], kept: [] }));
+    await press(p, 'PubChem');
+    await p.answer(APPLY, json({ error: 'changed', change: null, gone: true }, 409));
+    await p.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 31, kind: 'search_link', undone: true } }));
+    check('a link gone meanwhile says so, with nothing to press', /No longer one of your search links/.test(row(p, 'PubChem').says) && !row(p, 'PubChem').button, JSON.stringify(row(p, 'PubChem')));
+    await press(p, 'Google');
+    await p.answer(/\/assistant\/edits\/7\/undo$/, json({ restored: [], kept: ['value'] }));
+    check('an Undo that kept a later change does not say it was undone', /changed again since/.test(row(p, 'Google').says) && !row(p, 'Google').button, JSON.stringify(row(p, 'Google')));
+    p.close();
+
+    // The chat opened again: what was pressed since is on record, and nothing is written.
+    const old = await open([msg(41, 'user', 'fewer reviews'), { ...msg(42, 'assistant', 'Ready.'), actions: [call('change_setting', { ...reviews, ref: id(4) }), call('switch_search_link', { ...google, ref: id(5) }), call('remove_search_link', { ...pubchem, ref: id(6) })] }]);
+    await old.answer(new RegExp(encodeURIComponent(id(4))), json({ edit: { id: 12, kind: 'setting', undone: false } }));
+    await old.answer(new RegExp(encodeURIComponent(id(5))), json({ edit: { id: 7, kind: 'search_link', undone: true } }));
+    await old.answer(new RegExp(encodeURIComponent(id(6))), json({ edit: null }));
+    check('opened again: one pressed since stands applied', row(old, 'Flashcard reviews').says === 'Applied' && row(old, 'Flashcard reviews').label === 'Undo', JSON.stringify(row(old, 'Flashcard reviews')));
+    check('…one taken back since stands undone', row(old, 'Google').says === 'Undone' && row(old, 'Google').label === 'Apply again', JSON.stringify(row(old, 'Google')));
+    check('…one never pressed still waits', row(old, 'PubChem').says === 'Not removed yet', JSON.stringify(row(old, 'PubChem')));
+    check('…and nothing is read again for changes made long ago', asked(old, APPLY, 'POST') === 0 && asked(old, /\/search-providers$/) === 0);
+    old.close();
+
+    // The line down for the press and for the question after it: the row claims neither outcome.
+    const cut = await open([msg(41, 'user', 'drop PubChem'), { ...msg(42, 'assistant', 'Ready.'), actions: [call('remove_search_link', { ...pubchem, ref: id(11) }), call('change_setting', { ...reviews, ref: id(12) })] }]);
+    await cut.answer(new RegExp(encodeURIComponent(id(11))), json({ edit: null }));
+    await cut.answer(new RegExp(encodeURIComponent(id(12))), json({ edit: { id: 52, kind: 'setting', undone: false, from: { n: 80 } } }));
+    check('opened again: a change shows the value its Undo brings back', /80.*40/.test(row(cut, 'Flashcard reviews').text) && row(cut, 'Flashcard reviews').says === 'Applied', JSON.stringify(row(cut, 'Flashcard reviews')));
+    await press(cut, 'PubChem');
+    await cut.refuse(APPLY);
+    await cut.refuse(/\/assistant\/edits\?source=/);
+    check('a press nobody can tell about does not say it was not changed', row(cut, 'PubChem').says === 'No answer yet. Try again.' && row(cut, 'PubChem').label === 'Remove', JSON.stringify(row(cut, 'PubChem')));
+    await press(cut, 'PubChem');
+    await cut.answer(APPLY, json({ error: 'changed', change: null, gone: true }, 409));
+    await cut.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 51, kind: 'search_link', undone: false } }));
+    check('…and when it was made after all, the next press finds it, with Undo', row(cut, 'PubChem').says === 'Removed' && row(cut, 'PubChem').label === 'Undo', JSON.stringify(row(cut, 'PubChem')));
+    await press(cut, 'PubChem');
+    await cut.refuse(/\/assistant\/edits\/51\/undo$/);
+    await cut.refuse(/\/assistant\/edits\?source=/);
+    check('an Undo nobody can tell about is not said to have failed', row(cut, 'PubChem').says === 'No answer yet. Try again.' && row(cut, 'PubChem').label === 'Undo' && !/Could not undo/.test(cut.text()), JSON.stringify(row(cut, 'PubChem')));
+    await press(cut, 'PubChem');
+    await cut.refuse(/\/assistant\/edits\/51\/undo$/);
+    await cut.answer(/\/assistant\/edits\?source=/, json({ edit: { id: 51, kind: 'search_link', undone: true } }));
+    check('an Undo whose answer was lost says it was undone', row(cut, 'PubChem').says === 'Undone', JSON.stringify(row(cut, 'PubChem')));
+    cut.close();
+
+    // How an Undo ended is on record too, and a link refused for its name is not called the same.
+    const ended = await open([msg(41, 'user', 'links'), { ...msg(42, 'assistant', 'Ready.'), actions: [
+        call('switch_search_link', { ...google, ref: id(8) }),
+        call('remove_search_link', { ...pubchem, ref: id(9), state: 'applied', edit: 21 }),
+        call('add_search_link', { ref: 'set:00000000-0000-4000-8000-000000000010', what: 'link_add', state: 'waiting', entry: 'search-links', link: { name: 'Mine', url: 'https://other.example/?q={query}' } }),
+    ] }]);
+    await ended.answer(new RegExp(encodeURIComponent(id(8))), json({ edit: { id: 7, kind: 'search_link', undone: true, kept: ['value'] } }));
+    await ended.answer(new RegExp(encodeURIComponent(id(9))), json({ edit: { id: 21, kind: 'search_link', undone: true, gone: true } }));
+    check('opened again: an Undo that kept a later change still says it was kept', /changed again since/.test(row(ended, 'Google').says) && !row(ended, 'Google').button, JSON.stringify(row(ended, 'Google')));
+    check('…and one that found nothing left says that', /No longer one of your search links/.test(row(ended, 'PubChem').says), JSON.stringify(row(ended, 'PubChem')));
+    const clash = JSON.parse(JSON.stringify({ ref: 'set:00000000-0000-4000-8000-000000000010', what: 'link_add', state: 'waiting', entry: 'search-links', link: { name: 'Mine', url: 'https://other.example/?q={query}' } }));
+    await press(ended, 'Mine');
+    await ended.answer(APPLY, json({ error: 'There is already a search link with this name or address.', change: clash, gone: false, same: false }, 409));
+    check('a link whose name another address has: not added, and it says why', /already a search link with this name/.test(row(ended, 'Mine').says) && row(ended, 'Mine').label === 'Add', JSON.stringify(row(ended, 'Mine')));
+    await press(ended, 'Mine');
+    await ended.answer(APPLY, json({ error: 'There is already a search link with this name or address.', change: clash, gone: false, same: true }, 409));
+    check('…and one already there with that very address is', row(ended, 'Mine').says === 'Already one of your search links' && !row(ended, 'Mine').button, JSON.stringify(row(ended, 'Mine')));
+    ended.close();
+
+    // Saved before the answer broke off: the screens hear of it as it lands.
+    const broke = await open();
+    await broke.type('google off');
+    const half = broke.stream();
+    await broke.answer(/\/ai\/assistant\/stream$/, half.response);
+    await half.frame({ taskId: 't-broke' });
+    await half.frame({ actions: [call('switch_search_link', { ...google, ref: 'set:00000000-0000-4000-8000-000000000011' })] });
+    check('a saved change reaches the screens while the answer is still being written', asked(broke, /\/search-providers$/) === 1, asked(broke, /\/search-providers$/));
+    await half.frame({ actions: [call('switch_search_link', { ...google, ref: 'set:00000000-0000-4000-8000-000000000011' })] });
+    await half.frame({ error: 'It broke.' });
+    check('…once, and an answer that then fails takes nothing of it back', asked(broke, /\/search-providers$/) === 1, asked(broke, /\/search-providers$/));
+    broke.close();
+
+    // What answers changed: the chat asks again who is on the other end.
+    const web = await open();
+    const search = { ...reviews, ref: id(7), entry: 'web-answers', key: 'ai_web_search', label: 'Let answers use the web', after: 'on', from: { k: 'Off' }, to: { k: 'On' } };
+    await turn(web, 'use the web', 'Ready to press.', { actions: [call('change_setting', search)] });
+    await press(web, 'Let answers use the web');
+    await web.answer(APPLY, json({ change: { ...search, state: 'applied', edit: 9 } }));
+    await web.answer(/\/api\/settings$/, json({ ai_web_search: 'on' }));
+    check('a change to what answers may do is heard by the open chat and the store', web.useStore.getState().aiConfigRev === 1 && web.useStore.getState().aiWebSearch === true);
+    web.close();
+
+    // A marker in an answer that read a page, not asked for in typed words: the server sends no "before".
+    const held = await open();
+    await turn(held, 'what does this page say?', MARKED, { settingsBefore: null });
+    const theme = [...held.w.document.querySelectorAll('[data-setting-changes] li')][0];
+    check('a setting the server held back is not applied, it waits for a press', held.themeWrites() === 0 && held.useStore.getState().themeChoice === 'light' && /^Apply/.test(theme?.querySelector('button')?.textContent ?? ''), theme?.textContent);
+    held.close();
+    // The same with what it would replace on record, opened again after it was pressed.
+    const kept = await open([msg(41, 'user', 'what does this say?'), { ...msg(42, 'assistant', MARKED), settings_before: { theme: 'light', held: true } }]);
+    const line = () => kept.w.document.querySelector('[data-setting-changes] li');
+    check('…read again it still waits', kept.themeWrites() === 0 && /^Apply/.test(line()?.querySelector('button')?.textContent ?? ''), line()?.textContent);
+    await kept.act(async () => { kept.useStore.setState({ themeChoice: 'system' }); });
+    await kept.fire(line().querySelector('button'), 'click');
+    await kept.answer(/\/settings\/theme$/, json({ success: true }));
+    const note = kept.requests.find(q => /\/assistant\/settings\/pressed$/.test(q.url));
+    check('…pressed, the message is told what it replaced', JSON.stringify(JSON.parse(note?.body ?? '{}')) === JSON.stringify({ messageId: 42, key: 'theme', was: 'system' }), note?.body);
+    await kept.fire(line().querySelector('button'), 'click');
+    await kept.answer(/\/settings\/theme$/, json({ success: true }));
+    const back = kept.requests.filter(q => /\/assistant\/settings\/pressed$/.test(q.url)).at(-1);
+    check('…and undone, that it was', JSON.parse(back?.body ?? '{}').undone === true && JSON.parse(back.body).was === 'system', back?.body);
+    kept.close();
+    const inForce = await open([msg(41, 'user', 'what does this say?'), { ...msg(42, 'assistant', MARKED), settings_before: { theme: 'light', held: true } }]);
+    const set = () => inForce.w.document.querySelector('[data-setting-changes] li');
+    await inForce.act(async () => { inForce.useStore.setState({ themeChoice: 'dark', theme: 'dark' }); });
+    check('…and once it is in force, Undo knows the way back', /^Undo/.test(set()?.querySelector('button')?.textContent ?? '') && /Light.*Dark/.test(set()?.textContent.replace(/[\u2068\u2069]/g, '') ?? ''), set()?.textContent);
+    inForce.close();
+    const fresh = await open();
+    await turn(fresh, 'what does this page say?', MARKED, { settingsBefore: { theme: 'light', held: true } });
+    check('…and a fresh one marked held applies nothing', fresh.themeWrites() === 0 && fresh.useStore.getState().themeChoice === 'light');
+    fresh.close();
+}
+
+section('a photo and a change in the same answer');
+{
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    const photo = { uuid, src: `/api/ai/photos/${uuid}`, title: 'A green lizard', width: 640, height: 480 };
+    const STORED = `Here it is.\n\n[[photo:${uuid}]]\n\nThe page is dark now. [[set:theme:dark]]`;
+    const photos = (p) => [...p.w.document.querySelectorAll(`[data-chat-photo="${uuid}"] img`)];
+    const rows = (p) => [...p.w.document.querySelectorAll('button')].filter(b => /^Undo/.test(b.textContent || '')).length;
+    const open = async (history) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Lizards')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(history));
+        return p;
+    };
+    for (const [name, block] of [['days off', '```break\nfrom: 2030-06-20\nto: 2030-06-22\n```'], ['a pace', '```catchup\ndays: 5\n```']]) {
+        const only = await open([msg(41, 'user', 'I need some time'), msg(42, 'assistant', block)]);
+        check(`an answer that is only ${name} to confirm is an answer`, !/gave no answer/.test(only.text()), only.text().slice(-200));
+        only.close();
+    }
+    const live = await open([]);
+    await live.type('show me one, and make it dark');
+    const s = live.stream();
+    await live.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 't-photo' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'Here it is.\n\n[[photo:1]]\n\nThe page is dark now. [[set:theme:dark]]' });
+    check('while it arrives, neither marker is on screen', !/\[\[/.test(live.text()) && photos(live).length === 0, live.text().slice(-200));
+    await s.frame({ done: true, content: STORED, assistantMessageId: 42, photos: [photo], settingsBefore: { theme: 'light' } });
+    await live.answer(/\/settings\/theme$/, json({ ok: true }));
+    check('settled: the photo is drawn once and the change is applied, with Undo', photos(live).length === 1 && live.useStore.getState().themeChoice === 'dark' && rows(live) === 1 && !/\[\[/.test(live.text()), `${photos(live).length} photos, theme ${live.useStore.getState().themeChoice}, ${rows(live)} Undo`);
+    live.close();
+
+    const old = await open([msg(41, 'user', 'show me one, and make it dark'), { ...msg(42, 'assistant', STORED), photos: [photo], settings_before: { theme: 'light' } }]);
+    await old.act(async () => { old.useStore.setState({ themeChoice: 'dark' }); await settle(); });
+    check('read back from history: both are there and nothing is written', photos(old).length === 1 && rows(old) === 1 && old.themeWrites() === 0 && !/\[\[/.test(old.text()), `${photos(old).length} photos, ${rows(old)} Undo, ${old.themeWrites()} writes`);
+    old.close();
+}
+
+section('the models a chat used are named where it changed');
+{
+    const A = { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' };
+    const B = { provider: 'openai', model: 'model-b', host: 'openrouter.ai' };
+    const status = (chatModel, more = {}) => ({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel, ...more });
+    const by = (id, who) => ({ ...msg(id, 'assistant', `answer ${id}`), answered_by: who });
+    /** Each mark: the turn it stands above, and its words. */
+    const marks = (p) => [...p.w.document.querySelectorAll('[data-model-mark]')].map(m => `${m.parentElement.dataset.messageId}|${m.textContent.replace(/[\u2068\u2069]/g, '')}`).join(' ; ');
+    const header = (p) => p.w.document.querySelector('header').textContent;
+    const open = async (rows, st) => {
+        const p = page();
+        await p.mount();
+        await p.answer(/\/ai\/status/, json(st));
+        await p.answer(/\/ai\/conversations$/, json([conv(7, 'Models')]));
+        await p.answer(/\/ai\/conversations\/7\/messages$/, json(rows));
+        return p;
+    };
+    const p = await open([msg(41, 'user', 'one'), by(42, A)], status(A));
+    check('one model: no mark', marks(p) === '', marks(p));
+    check('the header names the provider and the model', /Anthropic · model-a/.test(header(p)), header(p));
+    // Another model is chosen in Settings; the panel asks again.
+    await p.act(async () => { p.useStore.setState({ aiConfigRev: 1 }); await settle(); });
+    await p.answer(/\/ai\/status/, json(status(B, { model: 'model-b', baseUrl: 'https://openrouter.ai/api/v1' })), { last: true });
+    check('choosing another model marks nothing until a message is sent', marks(p) === '' && /OpenRouter · model-b/.test(header(p)), `${marks(p)} | ${header(p)}`);
+    await p.type('two');
+    check('the next message carries the switch at once, and the first model is named where it began',
+        /^41\|Anthropic · model-a ; -\d+\|Switched to OpenRouter · model-b$/.test(marks(p)), marks(p));
+    const s = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, s.response);
+    await s.frame({ taskId: 'tm' });
+    await s.frame({ conversationId: 7 });
+    await s.frame({ chunk: 'answer 44' });
+    check('…and keeps it while the answer arrives', /Switched to OpenRouter · model-b$/.test(marks(p)), marks(p));
+    await s.frame({ done: true, content: 'answer 44', assistantMessageId: 44, answeredBy: B });
+    check('…and after', /Switched to OpenRouter · model-b$/.test(marks(p)), marks(p));
+    p.close();
+
+    const old = await open([msg(41, 'user', 'one'), by(42, A), msg(43, 'user', 'two'), by(44, B)], status(A));
+    check('the chat opened again shows the same marks', marks(old) === '41|Anthropic · model-a ; 43|Switched to OpenRouter · model-b', marks(old));
+    old.close();
+
+    // The turn that failed on the new model keeps its mark beside its card.
+    const f = await open([msg(41, 'user', 'one'), by(42, A)], status(B));
+    await f.type('two');
+    const sf = f.stream();
+    await f.answer(/\/ai\/assistant\/stream$/, sf.response);
+    await sf.frame({ taskId: 'tf' });
+    await sf.frame({ conversationId: 7 });
+    await sf.frame({ error: 'The endpoint rejected the API key.' });
+    check('a turn that failed keeps the mark of the model it was sent to', /Switched to OpenRouter · model-b$/.test(marks(f)) && !!f.button(/^Try again$/), marks(f));
+    f.close();
+
+    // The assistant has a model of its own: that is what the header names, and
+    // the dot, which is the main model's health, stays out of it.
+    const own = await open([], status(B));
+    check('the header names the assistant\'s own model, with no health dot of another', /OpenRouter · model-b/.test(header(own)) && !own.w.document.querySelector('header [aria-label^="AI status"]'), header(own));
+    own.close();
+
+    // Never cut: a name the title's row cannot hold gets a strip of its own.
+    const LONG = { provider: 'openai', model: 'nvidia/nemotron-3-super-120b-a12b-instruct:free', host: 'openrouter.ai' };
+    const long = page();
+    Object.defineProperty(long.w.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.classList.contains('w-max') ? 7 * this.textContent.length : 200; } });
+    await long.mount();
+    await long.answer(/\/ai\/status/, json(status(LONG)));
+    await long.act(async () => { long.w.dispatchEvent(new long.w.Event('resize')); await settle(); });
+    const strip = long.w.document.querySelector('[data-model-strip]');
+    check('a long name moves under the header whole, and wraps', strip?.textContent === `OpenRouter · ${LONG.model}` && /overflow-wrap:anywhere/.test(strip.innerHTML) && !/truncate/.test(strip.innerHTML), strip?.outerHTML);
+    long.close();
 }
 
 section('a conversation that fails to open is not where the next message goes');
@@ -457,6 +874,38 @@ section('a stopped question too long for its record is still offered again');
         check(`${label} asked since is not offered as the stopped one`, !later.button(/^Try again$/));
         later.close();
     }
+}
+
+section('a status check that keeps failing does not move the title');
+{
+    const p = page();
+    await p.mount();
+    const line = () => p.w.document.querySelector('header h2').parentElement.querySelectorAll(':scope > .text-caption[aria-hidden]').length;
+    check('the first check keeps the line under the title', line() === 1, `${line()}`);
+    check('…and it fails', await p.refuse(/\/ai\/status/));
+    check('…the line goes', line() === 0, `${line()}`);
+    await p.act(async () => { p.w.document.dispatchEvent(new p.w.Event('visibilitychange')); await settle(); });
+    check('the next check does not bring it back', line() === 0, `${line()}`);
+    check('…while it waits', await p.refuse(/\/ai\/status/));
+    p.close();
+
+    // A model was named, then the server stops answering: the name stays, its dot no longer vouches.
+    const q = page();
+    await q.mount();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    const shown = () => q.w.document.querySelector('header').textContent;
+    const breathes = () => !!q.w.document.querySelector('header [role="img"].animate-pulse');
+    const again = async () => { await q.act(async () => { q.w.document.dispatchEvent(new q.w.Event('visibilitychange')); await settle(); }); };
+    const named = shown();
+    check('the model is named, its dot steady', /model-a/.test(named) && !breathes(), named);
+    await again();
+    check('a later check fails', await q.refuse(/\/ai\/status/));
+    check('…the name stays', shown() === named, shown());
+    check('…and its dot breathes', breathes());
+    await again();
+    await q.answer(/\/ai\/status/, json({ provider: 'openai', baseUrl: 'https://api.anthropic.com/v1', model: 'model-a', enabled: true, available: true, connected: true, chatReady: true, hasApiKey: true, chatModel: { provider: 'openai', model: 'model-a', host: 'api.anthropic.com' } }));
+    check('the next good check steadies it', shown() === named && !breathes());
+    q.close();
 }
 
 section('a stopped question answered elsewhere loses its card');
@@ -834,6 +1283,27 @@ section('a question the learner asked in search goes out by itself, once, when i
         await s.hand();
         await s.p.refuse(/\/ai\/status/);
         check('a failed check sends nothing', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        // The name a failed check leaves in the header is not a model that answers.
+        const s = await start();
+        const again = () => s.p.act(async () => { s.p.w.document.dispatchEvent(new s.p.w.Event('visibilitychange')); await settle(); });
+        await s.p.mount(); await s.status(); await s.list();
+        await again();
+        await s.hand();
+        check('a check still running holds it, though a model was named before', s.sends() === 0 && s.box().value === Q);
+        await s.p.refuse(/\/ai\/status/);
+        check('…and when that check fails it stays in the box', s.sends() === 0 && s.box().value === Q);
+        s.p.close();
+    }
+    {
+        const s = await start();
+        await s.p.mount(); await s.status(); await s.list();
+        await s.p.act(async () => { s.p.w.document.dispatchEvent(new s.p.w.Event('visibilitychange')); await settle(); });
+        await s.p.refuse(/\/ai\/status/);
+        await s.hand();
+        check('one asked after a failed check stays in the box too', s.sends() === 0 && s.box().value === Q);
         s.p.close();
     }
     {

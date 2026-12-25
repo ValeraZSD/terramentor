@@ -174,7 +174,7 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     // question asked again under its stored row adds no bubble, but still
     // outdates the loads in flight before anything else.
     check('a send outdates the loads in flight and reads the conversation again after',
-        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:if \(!asksAgain\) )?setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
+        /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:\/\/[^\n]*\s+)?const askedWith = chatModelRef\.current;\s+if \(asksAgain\) setMessages\(prev => prev\.map\([^\n]*\n\s+else setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
         && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
         && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,300}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
     // A reload for a change that failed must not mark the change read.
@@ -222,7 +222,7 @@ globalThis.__widget = { calls: [], lookup: { html: '', cached: false }, key: 'wi
 
 const stubs = {
     store: `import * as React from 'react';
-            let state = { theme: 'light', themeTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
+            let state = { theme: 'light', themeTint: '#ffffff', pageTint: '#ffffff', accentColor: '#0e7490', aiTasks: [] };
             const subs = new Set();
             export const useStore = (sel) => React.useSyncExternalStore(
                 (cb) => { subs.add(cb); return () => subs.delete(cb); },

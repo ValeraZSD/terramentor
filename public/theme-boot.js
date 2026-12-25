@@ -16,21 +16,38 @@
     try {
         var root = document.documentElement;
         var mq = function (q) { return !!(window.matchMedia && window.matchMedia(q).matches); };
+        var still = mq('(prefers-reduced-motion: reduce)');
         // Settings → Accessibility: motion and text spacing, as attributes
         // the stylesheet reads (`src/utils/accessibility.ts` writes this
         // cache and owns the attributes). Motion that follows the system is
         // resolved here, so an animation never starts on the first frame of
         // a load that should have none.
+        // The system's answer lands first: it holds when the cache cannot be read.
+        root.setAttribute('data-motion', still ? 'reduce' : 'full');
         try {
             var a = JSON.parse(localStorage.getItem('terramentor-a11y') || '{}');
             var motion = a.motion === 'reduce' || a.motion === 'full' ? a.motion
-                : (mq('(prefers-reduced-motion: reduce)') ? 'reduce' : 'full');
+                : (still ? 'reduce' : 'full');
+            still = motion === 'reduce';
             root.setAttribute('data-motion', motion);
             if (a.letterSpacing && a.letterSpacing !== 'normal') root.setAttribute('data-letter-spacing', a.letterSpacing);
             if (a.wordSpacing && a.wordSpacing !== 'normal') root.setAttribute('data-word-spacing', a.wordSpacing);
             if (a.lineSpacing && a.lineSpacing !== 'normal') root.setAttribute('data-line-spacing', a.lineSpacing);
             if (a.largerUi === true) root.setAttribute('data-larger-ui', '');
         } catch (e) { /* no cache: the stylesheet's defaults */ }
+        // The app's first open in a browser tab starts from an empty page,
+        // white or near-black, and eases from that to the page's own colour
+        // (index.html's styles). A later load in the same tab (a reload, a
+        // return from a sign-in) and an installed app, whose splash is the
+        // page's colour, start on it: easing those would be a flash. The tab
+        // keeps the mark; the referrer cannot say it, the server sends none.
+        // A tab from before the mark existed still says "reload".
+        try {
+            var nav = performance.getEntriesByType('navigation')[0];
+            var fresh = nav.type === 'navigate' && !sessionStorage.getItem('terramentor:opened');
+            sessionStorage.setItem('terramentor:opened', '1');
+            if (fresh && !still && mq('(display-mode: browser)')) root.setAttribute('data-opening', '');
+        } catch (e) { /* the tab cannot remember: no easing */ }
         var t = null;
         try { t = JSON.parse(localStorage.getItem('terramentor-theme')); } catch (e) { /* no storage, or a damaged cache */ }
         t = t || {};
@@ -132,4 +149,13 @@
         var ic = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
         if (t.iconHref && ic) ic.setAttribute('href', t.iconHref);
     } catch (e) { /* private mode / corrupt cache — fall back to defaults */ }
+})();
+// An update is under way in this tab (src/utils/updateMoment.ts): its film
+// goes on over this page, from before the first paint until the updated app is
+// drawn behind it. Written, not appended: only a script the parser meets holds
+// the first paint in every browser.
+(function () {
+    try {
+        if (sessionStorage.getItem('terramentor:update-moment')) document.write('<script src="/update-moment.js"><\/script>');
+    } catch (e) { /* no storage: no film, and the page starts as always */ }
 })();

@@ -8,7 +8,7 @@ import Switch from '../ui/Switch';
 import ActionLine from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { SettingRow } from '../ui/SettingRow';
-import { SectionHeader } from './SettingsParts';
+import { ListSection } from '../ui/List';
 import PastSessions, { usePastSessions } from '../live/PastSessions';
 import { switchSaver } from '../../utils/switchSaver';
 import { settingTargetId } from '../../utils/settingTarget';
@@ -103,10 +103,15 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
         await write(true);
     };
 
+    // A switch the server refuses is not offered. A teacher already on can still be used, so its
+    // record switch stays while the server takes it; sessions from before stay to open or delete.
+    const recordShown = on && !past.recordRefused;
+    if (past.switchRefused && !recordShown && !past.sessions.length) return null;
+
     return (
-        <section className={active ? 'mb-section' : 'hidden'}>
-            <SectionHeader title={t("Labs")} />
-            <div className="divide-y divide-hairline rounded-xl bg-surface shadow-sm">
+        <section className={active ? '' : 'hidden'}>
+            <ListSection heading={t("Labs")}>
+                {!past.switchRefused && (<>
                 <SettingRow
                     id={settingTargetId('labs-screen-teacher')}
                     label={t("Screen teacher")}
@@ -114,7 +119,7 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     control={<Switch checked={on} disabled={!snapshot?.ok} onChange={(next) => { if (next) setAsking(true); else void write(false); }} label={t("Screen teacher")} describedBy={hintId} />}
                     more={on || failed ? (
                         <div className="space-y-3">
-                            {failed && <p role="alert" className="text-sm text-danger">{t("That was not saved. Try again.")}</p>}
+                            {failed && <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p>}
                             {on && (
                                 <ActionLine>
                                     <Button size="sm" variant="neutral" icon={<ScreenShare className="w-4 h-4" aria-hidden="true" />} onClick={() => navigate('/teacher')}>{t("Open the screen teacher")}</Button>
@@ -123,21 +128,22 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                         </div>
                     ) : null}
                 />
-                {on && (
+                </>)}
+                {recordShown && (
                     <SettingRow
                         id={settingTargetId('labs-screen-teacher-record')}
                         label={t("Keep a record of each session")}
                         hint={<span id={recordHintId}>{t("Keeps what was said, the marks, and the window as the teacher saw it at each reply, on this computer only. Open or delete each record under Past sessions.")}</span>}
                         control={<Switch checked={recordOn} disabled={!snapshot?.ok} onChange={(next) => void writeRecord(next)} label={t("Keep a record of each session")} describedBy={recordHintId} />}
-                        more={recordFailed ? <p role="alert" className="text-sm text-danger">{t("That was not saved. Try again.")}</p> : null}
+                        more={recordFailed ? <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p> : null}
                     />
                 )}
                 {past.sessions.length > 0 && (
-                    <div className="px-4 py-3">
+                    <div className="px-gutter py-row">
                         <PastSessions sessions={past.sessions} onRecordGone={past.recordGone} />
                     </div>
                 )}
-            </div>
+            </ListSection>
 
             <Modal
                 isOpen={asking}
@@ -151,13 +157,13 @@ export default function LabsPanel({ active, snapshot }: { active: boolean; snaps
                     </>
                 )}
             >
-                <div className="space-y-3 text-slate-700 dark:text-slate-300">
+                <div className="space-y-3 text-normal">
                     <p>{recordStored
                         ? t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor keeps a record of the session on this computer; turn that off in Settings, under Labs.")
                         : t("While the teacher is on, it sees the one window or browser tab you share and hears your microphone. Both go live to Google through your Gemini key, and Google may keep them for a short time under its terms. Terramentor stores none of it.")}</p>
                     <p>{t("It does not know which fields are private: keep passwords and private things out of that window while it watches. Pause, End or the browser's Stop sharing stops it at once.")}</p>
                     <p>{t("Google charges your Gemini key while the teacher is live: about USD {{low}} to {{high}} an hour at Google's prices ({{month}}).", { low: fmt(LIVE_HOUR_USD.low), high: fmt(LIVE_HOUR_USD.high), month: monthOf(LIVE_HOUR_USD.pricedAt) })}</p>
-                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 dark:bg-slate-900/40">
+                    <label htmlFor={paidId} className="flex items-start gap-3 rounded-lg bg-inset p-3">
                         <Checkbox id={paidId} checked={paid} onChange={setPaid} className="mt-0.5" />
                         <span>{t("My Gemini key is on a paid plan. On the free plan, Google may use what it sees and hears to improve its products.")}</span>
                     </label>

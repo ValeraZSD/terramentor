@@ -7,10 +7,12 @@ import { useStore } from '../../store';
 import Switch from '../ui/Switch';
 import Stepper from '../ui/Stepper';
 import { Button } from '../ui/Button';
-import { SettingNote, SettingHelp, SettingRow, GROUP_CAPTION } from '../ui/SettingRow';
+import { SettingRow } from '../ui/SettingRow';
+import { ListSection } from '../ui/List';
 
 /**
- * Settings → Learning → "Your feed": the dials behind the home stream.
+ * Settings → Learning → "Your feed": the dials
+ * behind the home stream, and what is made for it in advance.
  *
  * Each of these is a setting (`getFeedSettings` on the server clamps them),
  * shown with the sentence that says what it changes, because "focus total: 6"
@@ -39,11 +41,12 @@ const NUMBER_BOUNDS: Record<NumberKey, [number, number]> = {
     feed_max_parts: [1, 5],
 };
 
+const DEFAULT_NUMS = Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>;
+
 export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const { t: tr } = useTranslation();
     const addToast = useStore(s => s.addToast);
-    const [nums, setNums] = useState<Record<NumberKey, string>>(() =>
-        Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>);
+    const [nums, setNums] = useState<Record<NumberKey, string>>(DEFAULT_NUMS);
     const [bools, setBools] = useState<Record<BoolKey, boolean>>(
         { feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true, feed_draw_ahead: true });
     const [loaded, setLoaded] = useState(false);
@@ -51,8 +54,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const load = useCallback(async () => {
         try {
             const s = await api.getSettings();
-            setNums(prev => {
-                const next = { ...prev };
+            setNums(() => {
+                const next = { ...DEFAULT_NUMS };
                 for (const k of Object.keys(NUMBER_DEFAULTS) as NumberKey[]) {
                     // 0 is a real stored value where the lower bound is 0 (it turns that
                     // part of the feed off), so only a number that failed to parse falls
@@ -76,6 +79,9 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             setLoaded(true);
         } catch { /* keep the defaults on screen */ }
     }, []);
+    // Again when something other than this page wrote a setting.
+    const rev = useStore(s => s.settingsRev);
+    useEffect(() => { setLoaded(false); }, [rev]);
     useEffect(() => { if (active && !loaded) void load(); }, [active, loaded, load]);
 
     const setNumber = async (key: NumberKey, value: number) => {
@@ -104,17 +110,16 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
             addToast('error', tr("Failed to save"), e.message);
         }
     };
-    const resetAll = async () => {
-        setNums(Object.fromEntries(Object.entries(NUMBER_DEFAULTS).map(([k, v]) => [k, String(v)])) as Record<NumberKey, string>);
-        setBools({ feed_practice: true, feed_widgets: true, feed_prepare_check: true, feed_prepare_cards: true, feed_draw_ahead: true });
+    /** Puts back everything this page shows. */
+    const resetPage = async () => {
+        const numbers = Object.keys(NUMBER_DEFAULTS) as NumberKey[];
+        const switches = Object.keys(bools) as BoolKey[];
+        setNums(DEFAULT_NUMS);
+        setBools(Object.fromEntries(switches.map(key => [key, true])) as Record<BoolKey, boolean>);
         try {
             await Promise.all([
-                ...(Object.entries(NUMBER_DEFAULTS) as [NumberKey, number][]).map(([k, v]) => api.setSetting(k, String(v))),
-                api.setSetting('feed_practice', 'true'),
-                api.setSetting('feed_widgets', 'true'),
-                api.setSetting('feed_prepare_check', 'true'),
-                api.setSetting('feed_prepare_cards', 'true'),
-                api.setSetting('feed_draw_ahead', 'true'),
+                ...numbers.map(key => api.setSetting(key, String(NUMBER_DEFAULTS[key]))),
+                ...switches.map(key => api.setSetting(key, 'true')),
             ]);
             addToast('success', tr("Saved"), tr("Feed settings reset to their defaults."));
         } catch (e: any) {
@@ -137,18 +142,20 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
         return (
             <SettingRow
                 id={target}
-                htmlFor={id}
-                label={<span className="block text-sm">{label}</span>}
+                label={label}
                 hint={help}
-                control={<Stepper
-                    id={id}
-                    label={label}
-                    value={numberValue(key)}
-                    min={lo}
-                    max={hi}
-                    step={step}
-                    onChange={n => void setNumber(key, n)}
-                />}
+                htmlFor={id}
+                control={
+                    <Stepper
+                        id={id}
+                        label={label}
+                        value={numberValue(key)}
+                        min={lo}
+                        max={hi}
+                        step={step}
+                        onChange={n => void setNumber(key, n)}
+                    />
+                }
             />
         );
     };
@@ -161,33 +168,33 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
     const boolRow = (key: BoolKey, label: string, help: string, target?: string) => {
         const id = `feed-${key}`;
         return (
-            <div id={target} className="flex items-center justify-between gap-4 px-4 py-3">
-                <div className="min-w-0">
-                    <label htmlFor={id} className="block cursor-pointer text-sm font-medium text-slate-900 dark:text-white">{label}</label>
-                    <SettingHelp text={help} />
-                </div>
-                <Switch id={id} label={label} checked={bools[key]} onChange={v => void saveBool(key, v)} />
-            </div>
+            <SettingRow
+                id={target}
+                label={label}
+                hint={help}
+                htmlFor={id}
+                control={<Switch id={id} label={label} checked={bools[key]} onChange={v => void saveBool(key, v)} />}
+            />
         );
     };
 
+    const reset = (
+        <Button variant="quiet" onClick={() => void resetPage()}>
+            {tr("Reset to defaults")}
+        </Button>
+    );
+
     return (
         <>
-            <h2 className={GROUP_CAPTION}>{tr("Your feed")}</h2>
-            <div className="mb-2 px-1">
-                <SettingNote>
-                    {tr("Changes apply to the next batch of cards; lessons already written are kept.")}
-                </SettingNote>
-            </div>
-            <div className="bg-white dark:bg-slate-800 rounded-xl shadow-sm divide-y divide-slate-100 dark:divide-slate-700/70">
-                <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("How much at once")}</p>
-                {numberRow('feed_focus_total', tr("Topics taught at once"), tr("The feed rotates through this many open topics before returning to the first."), settingTargetId('feed-topics'))}
+            <ListSection heading={tr("How much at once")}>
+                {numberRow('feed_focus_total', tr("Topics taught at once"), tr("The open topics your feed goes round."), settingTargetId('feed-topics'))}
                 {numberRow('feed_focus_per_project', tr("…of which from one course"), tr("Keeps one busy course from filling every slot."))}
-                {numberRow('feed_due_per_day', tr("Flashcard reviews per day"), tr("Due cards served in a day. The rest wait; a backlog is spread out."), settingTargetId('feed-reviews'))}
-                {numberRow('feed_new_per_project', tr("New flashcards per course per day"), tr("Cards you have never seen. A deck sets its own number on its screen."), settingTargetId('feed-new-cards'))}
-                {numberRow('feed_recall_per_batch', tr("Recall questions per batch"), tr("Quick questions from topics you mastered a while ago. 0 turns them off."), settingTargetId('feed-recall'))}
-                <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("What is generated for a topic")}</p>
-                {numberRow('feed_max_parts', tr("Lesson parts per topic, at most"), tr("Each part has its own question. A small topic gets fewer."), settingTargetId('feed-parts'))}
+                {numberRow('feed_due_per_day', tr("Flashcard reviews per day"), tr("Due cards over this number wait for the next day."), settingTargetId('feed-reviews'))}
+                {numberRow('feed_new_per_project', tr("New flashcards per course per day"), tr("Cards you have never seen. A deck can set its own."), settingTargetId('feed-new-cards'))}
+                {numberRow('feed_recall_per_batch', tr("Recall questions per batch"), tr("From topics you mastered a while ago. 0 is off."), settingTargetId('feed-recall'))}
+            </ListSection>
+            <ListSection heading={tr("What is generated for a topic")} footer={tr("Changes apply to the next batch of cards; lessons already written are kept.")}>
+                {numberRow('feed_max_parts', tr("Lesson parts per topic, at most"), tr("A small topic gets fewer."), settingTargetId('feed-parts'))}
                 {/* THIS AND THE WIDGET ROW BELOW ARE PERMISSION, NOT A PROMISE. On is the AI
                     being allowed to add one; whether a given topic gets one is
                     its own decision — some subjects cannot be worked by hand at
@@ -195,8 +202,10 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                     row that said "after a topic's lessons, one exercise" read as
                     a guarantee, and every topic that arrived without one then
                     looked like a fault. */}
-                {boolRow('feed_practice', tr("Paper exercises"), tr("One exercise to work by hand and photograph for marking. Many topics get none."), settingTargetId('feed-paper'))}
-                <p className="px-4 pt-4 pb-1 text-sm font-semibold text-slate-600 dark:text-slate-300">{tr("Ready before you get there")}</p>
+                {boolRow('feed_practice', tr("Paper exercises"), tr("Work one by hand and photograph it for marking. Many topics get none."), settingTargetId('feed-paper'))}
+            </ListSection>
+            {/* What is made while you do something else, before you reach it. */}
+            <ListSection heading={tr("Ready before you get there")}>
                 {/* A lesson's animation drawn when the reader scrolls to it
                     meant watching a model draw it there and then. Drawn
                     ahead, the next lessons' first, before more are written. */}
@@ -213,13 +222,8 @@ export default function FeedSettingsPanel({ active }: { active: boolean }) {
                     at — and only for the topics the feed is already teaching. */}
                 {boolRow('feed_prepare_check', tr("Write the mastery check ahead of time"), tr("So the check opens at once instead of while you wait."), settingTargetId('feed-prepare-check'))}
                 {boolRow('feed_prepare_cards', tr("Write flashcards ahead of time"), tr("A few cards per taught topic. They start appearing in your feed."), settingTargetId('feed-prepare-cards'))}
-                <div className="px-4 py-3">
-                    {/* A quiet button's word is on the card's edge, not its unseen box. */}
-                    <Button variant="quiet" size="sm" className="-ms-2.5" onClick={() => void resetAll()}>
-                        {tr("Reset to defaults")}
-                    </Button>
-                </div>
-            </div>
+            </ListSection>
+            {reset}
         </>
     );
 }

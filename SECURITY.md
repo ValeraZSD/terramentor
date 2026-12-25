@@ -4,13 +4,21 @@
 
 A study app that runs as a single-user Express server on your own machine, stores everything in
 one SQLite file in a folder you can open from Settings, and talks to a language model at an
-endpoint **you** configure, usually a hosted one under your own key. There is no Terramentor
-server and no account, so this project never receives your data. The model provider you choose
+endpoint **you** configure, usually a hosted one under your own key. It needs no account, and
+unless you turn on sync, or use the browser version at learn.terramentor.com, this project
+never receives your data. The model provider you choose
 receives what each request needs, under its own terms (see "What is NOT protected").
 
-That shapes the whole threat model. The security claim here is **architectural, not
-cryptographic**: it is not "we encrypt your data so we can't read it", it is "we never receive
-your data at all." Those are different claims and we only make the second one.
+That shapes the whole threat model. With the app on your own machine and
+sync off, the security claim here is **architectural, not cryptographic**: it is not "we
+encrypt your data so we can't read it", it is "we never receive your data at all." Those are
+different claims and we only make the second one.
+
+**Sync is off until you connect it, and it changes that claim.** The server you connect to keeps
+a copy of your library and runs the app on it, so that you can open it in any browser. It has to
+read that copy to do so: sync is not end-to-end encrypted, and whoever runs the server can read
+what you sync. That is this project for `learn.terramentor.com`, and you for a Terramentor server
+of your own. What is sent is listed under (h) in "What is protected".
 
 ## How the protections fit together
 
@@ -64,9 +72,10 @@ described in full further down, with the file that does it.
   does not start.
 
 These layers keep your library from the network and from sites you visit. On a computer with
-other accounts, the desktop app also keeps it from their programs, fully once a password is
-set. A program that runs under your own account, and an administrator of the computer, are
-different cases, covered with the other limits under "What is NOT protected".
+other accounts, the desktop app also keeps it from their programs, more so once a password is
+set; the two ways round it are under "What is NOT protected". A program that runs under your
+own account, and an administrator of the computer, are different cases, covered there with the
+other limits.
 
 ## What is protected
 
@@ -79,10 +88,10 @@ different cases, covered with the other limits under "What is NOT protected".
     it, the test calls of a connection you add or test (including OpenRouter's `/key` route,
     and its public model list for the thinking levels a model offers), and with *Continue with
     ChatGPT* the sign-in, token refresh and revocation at `auth.openai.com` (all below).
-  - **(b) Resource curation while the AI creates a project**, which is **on by default**
-    (Settings → AI & Models → "Find resources"), and the same curation for one topic when you
+  - **(b) Resource curation while the AI creates a course**, which is **on by default**
+    (Settings → AI & Models → Model jobs → "Resource hunting"), and the same curation for one topic when you
     press **Find resources** on it, whether that switch is on or not. It sends search queries
-    the model writes from each topic's *title* (and, while a project is being created, the
+    the model writes from each topic's *title* (and, while a course is being created, the
     one-line description the AI has just written for it), never your notes or documents, to
     DuckDuckGo, Wikipedia and GitHub, plus your own SearXNG if you configured one, plus any
     hosted search engine whose API key you saved in Settings (Tavily, Brave, Jina: see "Web
@@ -132,7 +141,7 @@ different cases, covered with the other limits under "What is NOT protected".
   - **(f) Photos for a topic learned by sight**, from Wikimedia Commons, while a course is
     created with the "Photos" job on (**on by default**), when you press **Find photos** on a
     course that has none, and when you press **Look again** on such a topic, described under
-    "Photos for topics learned by sight".
+    "Photos for topics learned by sight"; and, only while (e) is on, when the assistant's photo lookup (`find_photos`) looks for photos for an answer, described under "Photos in the assistant's answers".
   - **(g) The screen teacher**, a Labs feature that is **off by default** (Settings → AI &
     Models → Labs), described under "The screen teacher". While a session runs, and only then,
     the server holds one connection to Google's Gemini Live and sends it your voice and pictures
@@ -152,16 +161,19 @@ different cases, covered with the other limits under "What is NOT protected".
     of its own. On Linux and macOS it must also come from a program of the account the app runs
     under, since other accounts on the computer can read a browser's command line; inside WSL a
     browser on Windows arrives through a relay that runs as root, which is accepted too.
-    While connected, the server receives the library's
-    changes (courses, cards, notes, progress and the library's own settings) and the stored files
-    they use, and sends back the changes and files made on your other devices, plus the
-    account label and storage used shown on the Sync screen. The key and the address live in
+    While connected, the server receives the library's changes (courses, cards, notes, answers,
+    progress and the library's own settings, your About you text among them) and the stored files
+    they use, what is still in Recently deleted included, and it can read all of it. Chats with
+    the assistant are not sent, nor are your "This is wrong" reports, though what they
+    changed in your questions, cards and lessons is. The server sends back the changes and files
+    made on your other devices, plus the account label, storage used and the names and last
+    activity of the computers on the account, shown on the Sync screen. The key and the address live in
     the credentials file (`server/secrets.js`), never in the library, and go only to that
     address as a `Bearer` header. Every request goes through `localEndpointFetch`
     (`server/netSafety.js`): cloud metadata addresses are refused and redirects are not
     followed. **Turn off** stops all of it at once and asks the server to drop this computer's
-    key; when the server cannot be reached then, the key stays listed there until it is
-    removed on the server. Before a library is replaced by the other one, it is saved whole beside
+    key. The copy already on the server stays until it is deleted there. If the server cannot be
+    reached at that moment, the key stays listed until it is removed on the server. Before a library is replaced by the other one, it is saved whole beside
     the library file (`before-sync-<time>.db`, without the credentials; the newest three are kept).
 
   Nothing else. There is **no telemetry, no analytics and no crash reporting**;
@@ -251,7 +263,9 @@ different cases, covered with the other limits under "What is NOT protected".
   the browser only when you press it (below), and a link you open goes to its site in a new
   tab. `script-src 'self'` means the page runs only the app's own script files: no inline
   script, and no code built from a string (`eval`, `new Function`). Nothing in the page needs
-  either. Charts are evaluated by an interpreter, the function plotter's formulas by an
+  either. Charts are evaluated by an interpreter, and a chart cannot choose another way to be
+  drawn (`src/components/visuals/sanitizeVega.ts`, pinned by `tools/visual-sanitizer-gates.mjs`);
+  the function plotter's formulas by an
   interpreter of their parse tree (`src/components/visuals/mathCodegen.cjs`), chart rows written
   as CSV or TSV are read without compiling a row builder (`src/components/visuals/vegaDsv.ts`),
   and a sketch is syntax-checked by the frame it runs in. Pinned by `tools/script-src-gates.mjs`,
@@ -437,7 +451,10 @@ different cases, covered with the other limits under "What is NOT protected".
     only reached an app opened with `AUTH_ALLOW_OPEN_REMOTE` gets no code). The computer gets a
     32-byte key, of which the library stores only the SHA-256. The key opens the sync routes
     (`/api/sync/*`) and nothing else of the app, and only for the computer it was made for; there
-    it reads and writes the whole library and may replace it, after a backup is saved here. It is listed
+    it reads and writes the whole library and may replace it, after a backup is saved here. It also
+    reads the names of the computers that sync here and when each was last active, and it can end
+    only itself: removing another computer takes this library's own Settings, so a key from a stolen
+    laptop cannot cut your other computers off. It is listed
     with a Remove that ends it on its next request, and a changed password or **Sign out
     everywhere** ends it too. It does not run out when unused: a laptop back after half a year
     still holds its edits, so remove a computer you no longer have.
@@ -781,16 +798,21 @@ These are the edges of what the app can promise, and what to do at each one.
   protections (its updates, its malware scanner, full-disk encryption) on.
 - **On a computer shared with other accounts, set a password.** Without one, the desktop app
   answers only the account that owns the library (see "In the desktop app, 'this computer'
-  means the account that owns the library"), with one exception: a page another account serves
-  on another port of `127.0.0.1`, if you open it in the app's window. A browser sends a site's
-  cookies to every port of that site, so the page receives the window's owner cookie, and the
-  server accepts a copy of it for up to 30 days.
+  means the account that owns the library"), with two exceptions, both through the app's window.
+  One is a page another account serves on another port of `127.0.0.1`, if you open it in that
+  window: a browser sends a site's cookies to every port of that site. The other is a program of
+  another account that takes the app's own port while the app is away and its window is still
+  open, as it is while an update restarts the app: the window goes on asking there. Either
+  receives the window's owner cookie. The server accepts a copy of it for 30 days, and for longer
+  when the copy is used, since a cookie in use is renewed.
 
-  With a password set, that does not count either: every request needs the password, the API key or a
-  connected device, whichever account sends it. One thing a password does not change is who
-  can read the files. A library in a folder other accounts can read (on Windows, a portable
-  copy's `data` folder or one on another drive takes that folder's permissions) is readable to
-  them directly, so keep it in a folder only you can open.
+  With a password set, a copy of that cookie opens nothing: every request needs the password, the
+  API key or a connected device, whichever account sends it. A signed-in window's session cookie
+  is sent the same two ways, though, and a copy of it works until that session ends. One more
+  thing a password does not change is who can read the files. A library in a folder other
+  accounts can read (on Windows, a portable copy's `data` folder or one on another drive takes
+  that folder's permissions) is readable to them directly, so keep it in a folder only you can
+  open.
 - **The database is not encrypted at rest.** `terramentor.db` is a plain SQLite file, kept in
   `%LOCALAPPDATA%\Terramentor`, `~/Library/Application Support/Terramentor` or
   `~/.local/share/Terramentor` by the desktop app, in `/data` in Docker and in `server/` when run
@@ -811,7 +833,8 @@ These are the edges of what the app can promise, and what to do at each one.
   never by forwarding a port to the internet.
 - **Your prompts go to whatever endpoint you configure.** If you point the app at a hosted API,
   your lesson content, questions, notes-in-context, photographed paper and your learner profile
-  (the lines you wrote about yourself, which ride along with every request) go to that provider
+  (the lines you wrote about yourself, which go with the requests that write for you or answer
+  you, never with the ones that grade you) go to that provider
   under *their* terms. So do passages from your own documents: the assistant's excerpts from your
   vault, and, when a course keeps documents with text, up to four passages of that course's
   documents (about 3,200 characters) with each feed lesson written for it, so the lesson can
@@ -932,7 +955,7 @@ would reach the network without you asking for something, so it is built to be c
   The same answer carries the release notes shown under "What's new", so reading them asks
   nothing more of the network. That includes the notes in your interface language: they are
   written once, while the release is built, and stored in the release itself, so your app
-  never contacts a translation service and your language is never sent anywhere. Building them
+  never contacts a translation service and the update check never sends your language. Building them
   sends the release's change titles (the same lines its release page shows) to Anthropic's API
   from the project's release workflow; nothing from any install is part of it.
 - **Turning it off stops it immediately**: the timer is cancelled, not merely ignored.
@@ -1122,8 +1145,9 @@ you set it up and under every message box while it is on.
   earlier version keeps what it had, which is off unless you turned it on, so an update
   switches nothing on (`server/database.js` writes `off` for such a library the first time it
   opens it, and `tools/ai-tools-gates.mjs` boots both kinds). The welcome screen says it under
-  the model step, and the Settings switch says what is sent. Off, no code path here opens a
-  socket.
+  the model step, and the Settings switch says what is sent, including that photos for answers
+  are looked up on Wikimedia Commons under it ("Photos in the assistant's answers"). Off, no
+  code path here opens a socket.
 - **Who decides, once it is on.** The model does, for each question: it is asked whether
   answering needs anything looked up, and most of the time the answer is no. The switch is
   the permission; the model chooses the occasion. Each chat says under its message box
@@ -1180,7 +1204,7 @@ you set it up and under every message box while it is on.
   it, and nothing checks a query against that text, so a query can carry words from it. The
   model is told never to put your notes or library text into a search, and every query is shown
   to you as it runs.
-- **The assistant can also search your OWN library** (project names, topic titles, resources
+- **The assistant can also search your OWN library** (course names, topic titles, resources
   and vault documents) and read one course in depth to answer questions about what you already
   have. That is a query against your own SQLite file: it opens no socket and is not part of
   anything above.
@@ -1193,10 +1217,51 @@ you set it up and under every message box while it is on.
   search engine's address is read only as set or not set, and sync only as on, off, or
   not possible because other computers sync with this library. Free text such as your learner
   profile is read as one line of at most 400 characters. Both only read; the
-  answer may carry a button that opens the setting, and changing it stays yours
+  answer may carry a button that opens the setting
   (`tools/settings-search-gates.mjs` seeds fake credentials in every place they live and fails
   if any comes out).
-- **Nothing the model says writes to your library.** What the assistant proposes is a button
+- **The assistant can change a setting you ask it to change, from a written list, and no other**
+  (`server/settingsGuide.js`, one line per setting with what it does and who may change it).
+  Three levels:
+  - **At once, with Undo:** how the app looks, reads and is operated (theme, text, spacing,
+    motion, language, read aloud, single-key shortcuts, icon, background), adding a search link
+    and turning one on or off.
+  - **Prepared, for you to press Apply:** removing a search link you added, and every change to
+    how you are scheduled, measured or taught, to the AI switch, to whether answers may use the
+    web, or to the activity log.
+  - **Never:** passwords, keys, pairing, devices, network settings, sync with your account, AI
+    connections and which model is used, the screen teacher and its session records, updates,
+    import, export and restore. It says where they are and gives you the button.
+
+  Every value is judged by the server under the rules your own edits pass, and compared with
+  what is stored at that moment: a press on a change that no longer fits writes nothing and shows
+  what is there now. (An appearance setting named in an answer is set by the page itself, as its
+  own control in Settings sets it; what it replaced is kept with the answer.) Every other change is recorded with what it replaced
+  (`server/settingChanges.js`, `tools/setting-changes-gates.mjs`).
+- **"At once" needs your own typed words.** An answer reads web pages, documents, attachments
+  and old conversations, and any of them can hold a sentence that asks for a change. So before a
+  change is made without a press, one separate model call is shown only what you typed (this
+  message and up to two before it, without anything pasted, dropped in or tapped) and the change,
+  and says whether you asked for exactly that (`server/askedFor.js`). An earlier message whose
+  change was already made does not ask for another. No typed words, no clear
+  yes, an error or a timeout: it waits for your press. An appearance setting named in an answer
+  is held to the same check, and an answer that names one in a way the server does not read, or
+  one setting twice with two values, changes none of them without a press. The one case without it: you tapped an answer the assistant offered,
+  in a conversation with no such text on record. The call is a model's verdict and not a
+  proof, which is why everything it opens can be undone and why no deletion and nothing that
+  schedules, measures or grades you is behind it. Two things are never on that record: an answer
+  you got earlier in the same conversation may have been written from library excerpts, and the
+  names of your courses and topics are always in front of the model. After a tap they could name
+  an appearance setting, which is applied with its Undo beside it; everywhere else your typed
+  words are asked for.
+- **A search link sends what you look up to its site, so its address is held to more.** It must
+  be https, may hold nothing that a browser reads as another site than the one shown (a
+  backslash, a line break, an escaped host), and is shown whole in the box under the answer. It
+  is added at once only when you typed that whole address yourself, with nothing added or left out, or named a site whose
+  search address the app knows and the address is exactly that one (the list is
+  `server/knownSearchSites.js`, about thirty sites). A trusted site is not enough: a form or a
+  redirect can stand on any of them. Every other address waits for your press.
+- **Nothing else the model says writes to your library.** What the assistant proposes is a button
   under its answer, and only your press adds it: a mastery check, a flashcard, a problem report,
   and also changes to what you already have: a course's name, icon,
   colour, description, status (including archiving it) or daily new cards, a topic's title, a
@@ -1204,10 +1269,8 @@ you set it up and under every message box while it is on.
   topic, and a new course, which only fills in the New course dialog for you to create. A change
   shows its before and after, Apply writes only if the fields still hold what the preview
   showed, and Undo puts back what was there (`server/assistantEdits.js`). Each value passes the
-  same rules as your own edits, never the model's word. The one thing it changes by itself is a short list of
-  appearance and locale settings (theme, tint, accent, interface size, week start, interface
-  language, number format), each shown at once with an Undo; it can never change the AI,
-  sign-in or learning settings.
+  same rules as your own edits, never the model's word. What it may change without a press is the
+  list above, each shown with an Undo.
 
 ## Photos for topics learned by sight
 
@@ -1272,6 +1335,47 @@ its drawing, found in Wikimedia Commons (`server/topicPhotos.js`).
   (words only, no image), and answers which part shows each.
   These calls go to your configured endpoints, like the rest of course creation.
 - **The activity log** records each run as numbers only (topics, photos found, requests).
+
+## Photos in the assistant's answers
+
+The assistant can show a real photo in an answer when the look of something is the point
+(`server/chatPhotos.js`); a press opens it with its credit, as in a lesson.
+
+- **Under the web search switch.** Its lookup, `find_photos`, first searches the photos your
+  courses already keep, which opens no connection. Only while "Let answers use the web" is on
+  does it also search Wikimedia Commons. With the switch off, no connection is made to find
+  photos in a chat; a topic that keeps photos can still have them shown, from the library.
+- **Where it connects, and how.** The same hosts, licence filter, request pacing and size limits
+  as "Photos for topics learned by sight": the same code (`searchCommons` and `downloadPhoto` in
+  `server/topicPhotos.js`), through `server/netSafety.js`. At most 2 lookups an answer, each one
+  search and at most 4 photo downloads; a request the archive answers with "wait" is sent once
+  more after the wait, never a third time, and once it has said "wait" twice, the answer's other
+  lookup asks it nothing.
+- **What it sends.** The few search words the chat model wrote for that lookup (it is told to
+  name the thing, not to pass on your question), with any address and any of the archive's
+  search operators taken out first, at most 120 characters, all shown in the answer's lookup
+  row; the same User-Agent; and your IP, as a browser would.
+- **What is kept.** Only the photos the answer shows: each is copied into the library's file
+  store with its author, licence and source page (`chat_photos`) and served by the app itself
+  (`/api/ai/photos/<id>`, under the same sandbox as a chat attachment), so the answer shows it
+  offline and after the course it came from is gone. Photos found and not shown are dropped
+  with the turn. Deleting the conversation deletes its photos and, unless something else holds
+  the same file, the file. A conversation outlives the course or topic it was opened on, and
+  its photos stay with it until the conversation itself is deleted. A shown photo stays in the browser's cache for at most a
+  day, as an attachment does. The app never fetches or shows an address a model wrote: a photo is
+  placed by its number in the lookup's list.
+- **Models.** A chat model that sees images is sent the photos a lookup found, the way a chat
+  attachment is, to choose among them; a model that does not is told their names and
+  descriptions only. Both go to your configured endpoint, like the rest of the conversation.
+- **Marking a part you ask for.** When you ask where a part is on a photo, the `mark_photo`
+  lookup sends that photo (the open topic's, one shown earlier in the conversation, one
+  `find_photos` has just found, or one you attached) to the model that does the app's picture work,
+  on the endpoint you configured for it, with the photo's subject and the names of the parts. It is
+  sent twice: once to find the parts, and once with the marks drawn on it to check them. When you
+  set more than one model for pictures, the next one is sent it if the first fails. An attachment's
+  file name is not sent with it. At most 3 such lookups an answer; the chat model is told to use
+  it only when you ask for a part to be shown. The marks belong to
+  the answer; the marks a lesson's own photo carries are never changed by a conversation.
 
 ## The screen teacher
 
@@ -1426,7 +1530,7 @@ while nobody runs it nothing here changes.
   check as every page. `tools/mcp-gates.mjs` fails if anything under `mcp/` imports the server.
   It connects to `TERRAMENTOR_URL` and nowhere else.
 - **What an agent can read:**
-  - your projects and their outlines;
+  - your courses and their outlines;
   - a search of the library;
   - what is due today;
   - a topic's Overview and Material;
@@ -1561,22 +1665,26 @@ Do not trust this file. Trust a packet capture. The claim is designed to be fals
 about ten minutes:
 
 1. Stop the app. Turn **off** AI features in Settings (or point them at a local endpoint).
-   Leave "Check automatically" off; it is off unless you turned it on.
+   Leave "Check automatically" and sync off; both are off unless you turned them on.
 2. Start a capture: `tcpdump`/Wireshark, or your OS firewall's outbound logging.
-3. Start the app, use it hard: browse the feed, open projects, add notes, run a review. Upload a
+3. Start the app, use it hard: browse the feed, open courses, add notes, run a review. Upload a
    PDF whose equations came out as empty brackets and let recovery run in "OCR only"; that is
    the path that would download a language model, if any did.
 4. You should see **zero** outbound connections beyond loopback.
 5. Now turn AI features on and repeat. You should see connections to your configured endpoint
    (and to the connections you gave a job or chose as backups, if you did)
-   and to nothing else, except for the following, each started by a setting you can turn off or a button you press: creating a project with
+   and to nothing else, except for the following, each started by a setting you can turn off or a button you press: creating a course with
    "Find resources" on adds DuckDuckGo, Wikipedia, GitHub (and your SearXNG, and any hosted
    search engine you saved a key for) for the duration of that creation, and nothing after it.
    Pressing **Find resources** on one topic reaches the same hosts, for that topic only.
+   With "Let lessons read their topic’s links" on (it is, unless you turned it off), writing a
+   lesson opens that topic's first two web links, whatever sites those are.
    With the "Photos" model job on, a creation also reaches `commons.wikimedia.org`, `thumb.wikimedia.org`
    and `upload.wikimedia.org` while it finds photos for topics learned by sight. Pressing **Find photos**
    on a course that has none reaches them for that course, and **Look again** on one topic for that
    topic only, with the job on or off, like **Find resources**.
+   With "Let answers use the web" on, an assistant answer that looks for photos reaches the same three
+   hosts, for that answer only.
    With "Let answers use the web" on (it is, in a new library), an assistant answer that looks
    something up reaches the same search hosts, and the page or two it opens from their results,
    for that answer only; every query it sent is listed in the answer. Pressing **Save link** on
@@ -1610,7 +1718,7 @@ Node version, platform and build time, the configured AI provider and model, you
 user-agent string and window size; it shows you the text and opens a pre-filled GitHub issue
 form. It sends
 nothing itself; GitHub receives it when you press Submit there. The block deliberately
-contains no project names, topics, notes or file paths, because a public issue tracker is not
+contains no course names, topics, notes or file paths, because a public issue tracker is not
 the place for them. Read it before you submit; it is on screen for exactly that reason.
 
 What you type into its fields, and a report the assistant drafts from a conversation, travel
@@ -1620,13 +1728,13 @@ Submit on GitHub.
 
 ## The activity log
 
-Settings → Library & about → **Activity log** keeps a local record of what the app did: model calls (which
+Settings → Library & about → Records & diagnostics → **Activity log** keeps a local record of what the app did: model calls (which
 provider, which model id, which operation, how long, how much came back, the tokens in and out
 when the endpoint reports them, and the cost in US dollars when the endpoint is OpenRouter, which
 sends it with every answer; the app keeps no price list of its own), background jobs and
 their failures (why one failed, as a word from a fixed list or an HTTP status: `http 402`,
 `timeout`, `unusableReply` for an answer the app could not use, `vetoed` for one a check
-refused; never the error's text), projects created, imported and deleted, each server
+refused; never the error's text), courses created, imported and deleted, each server
 start (the app version, how it is installed, the update channel, the commit when known, the
 Node.js version and the operating system), and each press of
 "Share it on Tailscale" with whether it took and, if not, which kind of refusal (a word from a
@@ -1727,8 +1835,10 @@ config sets that option, so it was not reachable). For 1.10.0: `parse5` 7.3 → 
 `rehype-raw` (two broken characters inside HTML stop the text from rendering; lessons, imported
 courses and replies go through it, so this one was reachable), `es-toolkit` 1.49 → 1.53.1
 through `mermaid` (code injection through `template`, which mermaid does not call), `semver`
-7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing), `postcss-selector-parser` 6.1.5
-→ 6.1.6 (slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
+7.8.5 → 7.8.6 through `vega-embed` (slow version-range parsing; `vega-embed` also
+carries a copy of its own that read a chart's `$schema`, so this one was reachable, and the app
+now puts its own `$schema` in place of the chart's), `postcss-selector-parser` 6.1.5 → 6.1.6
+(slow selector parsing, build-time only) and `hono` 4.13.16 → 4.13.26 through
 `@modelcontextprotocol/node` (a path mix-up in its AWS Lambda adapters, which are not used here).
 
 Closed by an `overrides` entry, because a transitive pin held them back:

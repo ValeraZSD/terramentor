@@ -43,7 +43,7 @@ printed in Settings. There is no code to review and no permission to grant.
 | `id` | required. 1–40 chars, `[a-z0-9-]`, not starting or ending with `-`. Must not collide with a built-in. |
 | `kind` | required. Currently only `search_provider`. |
 | `label` | required, ≤40 chars. What the LINK says where the learner is studying ("Watch on YouTube"). |
-| `name` | optional, ≤24 chars. What the DESTINATION is called ("YouTube"), used where providers are listed rather than offered, i.e. the cards in Settings. Falls back to `label`. |
+| `name` | optional, ≤24 chars. What the DESTINATION is called ("YouTube"), used where providers are listed rather than offered, i.e. the rows in Settings. Falls back to `label`. |
 | `icon` | one of: `youtube` `search` `globe` `book` `file-text` `graduation-cap` `library` `microscope` `sigma` `code` `message-circle` `video` `link`. |
 | `description` | optional, ≤300 chars. Shown in Settings. |
 | `urlTemplate` | required, ≤500 chars. See below. |
@@ -55,8 +55,8 @@ printed in Settings. There is no code to review and no permission to grant.
   the course's own search words in front of it unless the title already says them ("Rust Move
   Semantics"), then URL-encoded. A course without search words yet puts the name of the
   language it teaches in front instead, and a title too generic to search alone gets the
-  project name appended.
-- `{lang}`: optional. The project's declared study language code (`nl`, `uk`, …), or `en`.
+  course name appended.
+- `{lang}`: optional. The course's declared study language code (`nl`, `uk`, …), or `en`.
   Useful for `https://{lang}.wikipedia.org/...`.
 
 No other placeholder exists, and an unknown one is rejected rather than ignored; a template must
