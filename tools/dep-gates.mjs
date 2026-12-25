@@ -282,6 +282,22 @@ for (const name of ['@napi-rs/canvas', 'pdfjs-dist']) {
     ok(copies.length === 1, `${name} is installed once, not ${copies.length} times (${copies.join(', ')})`);
 }
 
+// --- install scripts -------------------------------------------------------
+// `.npmrc` turns them off, so a dependency that needs one would install and then
+// fail at run time. Each package that has one is listed with why it runs without.
+const RUNS_WITHOUT_ITS_SCRIPT = {
+    esbuild: 'its binary comes as an optional package per platform; the script only shortens the start',
+    fsevents: 'ships its compiled macOS module in the package',
+    'tesseract.js': 'the script prints a funding notice',
+};
+const nameOf = (path) => path.split('node_modules/').pop();
+const scripted = [...new Set(Object.entries(lock.packages || {}).filter(([k, p]) => k && p.hasInstallScript).map(([k]) => nameOf(k)))];
+const unreviewed = scripted.filter((n) => !(n in RUNS_WITHOUT_ITS_SCRIPT));
+ok(scripted.length > 0 && unreviewed.length === 0,
+    `every package with an install script is known to run without it (new: ${unreviewed.join(', ')})`);
+ok(/^ignore-scripts=true$/m.test(readFileSync(join(root, '.npmrc'), 'utf8').replace(/\r\n/g, '\n')),
+    '.npmrc turns install scripts off, so `npm ci` compiles nothing');
+
 // --- 2. declared but not used ----------------------------------------------
 
 const unused = [];

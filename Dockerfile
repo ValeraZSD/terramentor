@@ -21,13 +21,8 @@
 # ---- deps: production node_modules ------------------------------------------
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS deps
 WORKDIR /app
-# Toolchain for a dependency that compiles with node-gyp on install. None of the
-# current ones does (better-sqlite3 ships its binaries from 13 on). Present in
-# this stage only; it never reaches runtime.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 make g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
+# .npmrc turns install scripts off, so nothing compiles and no toolchain is needed.
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
 
 # ---- build: the SPA ----------------------------------------------------------
@@ -35,10 +30,7 @@ RUN npm ci --omit=dev
 # up in the runtime image.
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 make g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY . .
 RUN npm run build
