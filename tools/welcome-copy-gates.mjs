@@ -631,7 +631,7 @@ for (const [why, rows, status] of [
     c.close();
 }
 
-check('Today mounts the card, and a single course\'s own feed does not', /\{!scoped && <AboutYouCard \/>\}/.test(readFileSync(resolve(root, 'src/components/feed/FeedView.tsx'), 'utf8')));
+check('Today mounts the card, and a single course\'s own feed does not', /\{!scoped &&[^{}<]*<AboutYouCard \/>\}/.test(readFileSync(resolve(root, 'src/components/feed/FeedView.tsx'), 'utf8')));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
