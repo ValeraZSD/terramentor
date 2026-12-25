@@ -346,8 +346,8 @@ every page load.
 
 ## 9. Privacy and trust boundaries
 
-The product's central claim is that data stays on the machine, and the
-architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.md)):
+The product's central claim is that data stays on the machine unless you turn
+on sync, and the architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.md)):
 
 - The server binds `127.0.0.1` by default; remote access is expected to go
   through a private overlay network rather than a forwarded port.
@@ -358,7 +358,8 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   and manifest; the empty `/sandbox.html` and `/runner.html` frames are open too
   (the second runs code answers in the browser, `src/runner/`). Without a
   password, another device gets in only as a device connected by a one-time QR
-  code or, once its switch is turned on (it starts off), as the computer's own
+  code, as a computer that syncs with this library (the sync routes only) or,
+  once its switch is turned on (it starts off), as the computer's own
   Tailscale account (`server/devices.js`); a
   connected device also works beside a password, Tailscale alone does not.
 - Outbound traffic is the configured model endpoint (and the OpenRouter key
@@ -370,7 +371,9 @@ architecture has to make that claim *checkable* (see [SECURITY.md](../SECURITY.m
   created, setting `creation_find_photos`, and when you press Look again; and for
   an assistant answer's photo lookup while the web lookups switch is on), the update
   check when you ask for one or turn the automatic check on, and on
-  the desktop app the update download when you press the update button. All
+  the desktop app the update download when you press the update button. With sync
+  on, the library's changes and files also go to the server you connected, which
+  can read them. All
   of it is visible in a packet capture; SECURITY.md enumerates it.
 - **The server never installs anything.** A desktop update is staged by the
   server (`server/appUpdate.js`, into `.update/` inside the app folder, every
