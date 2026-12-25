@@ -36,7 +36,7 @@ export interface IslandsEnv {
     /** How far the corner buttons reach in from the left and from the right. */
     edge: [number, number];
     /** The pressed button the sea comes out of. */
-    origin: Box & { r: number };
+    origin: Box & { r: number; fill: [number, number, number] | null };
     /** Gives this course's sea its own light, land and roofs; the same for every scene of one run. */
     seed: string;
     words: IslandWords;

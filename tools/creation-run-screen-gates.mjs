@@ -525,6 +525,15 @@ if (!HEAD) {
     const rows = () => dialog().querySelector('ol[aria-label="Phases"]');
     await act(async () => createRoot(doc.getElementById('root')).render(React.createElement(screen.View)));
 
+    section('the water rises out of the button that was pressed');
+    const pressed = doc.getElementById('opener');
+    pressed.getBoundingClientRect = () => ({ left: 100, top: 200, width: 80, height: 40 });
+    const waterFrom = async (color) => { pressed.style.backgroundColor = color; await show({}); return screen.takeOpening('k').at; };
+    const from = await waterFrom('rgb(51, 102, 255)');
+    check('it starts in the middle of it, in its colour', from.x === 140 && from.y === 220 && from.fill?.join() === '0.2,0.4,1', JSON.stringify(from));
+    check('a button one can see through lends no colour', (await waterFrom('rgba(51, 102, 255, 0.5)')).fill === null);
+    delete pressed.getBoundingClientRect;
+
     section('every state of the run screen has its way on, and always one to close it');
     const noModel = { status: 'error', projectId: null, tree: [], error: 'No model', failure: { noModel: true } };
     const feet = [
@@ -559,6 +568,10 @@ if (!HEAD) {
     await elapse(3000);
     check('...and is once it is down', has('Course fully created!') && !!button('Go to Course'), dialog().textContent);
     check('...and says so to a screen reader', announced() === 'Course fully created!', announced());
+    await show({ tree: course(3) }, { lesson: true, landed: 3 });
+    await patchRun({ status: 'complete', tree: course(4) });
+    await elapse(40);
+    check('Start Studying stays while the last topic is still in the air', !!button('Start Studying') && !button('Go to Course'), names().join());
 
     globalThis.__slow = true;
     await show({ status: 'complete', tree: course(4) });

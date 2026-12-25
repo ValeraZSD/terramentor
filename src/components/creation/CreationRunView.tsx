@@ -313,7 +313,7 @@ function RunScreen({ run }: { run: CreationRun }) {
             field: !beside ? { x: 0, y: fieldTop, w, h: room }
                 : { x: rtl ? at.right : 0, y: fieldTop, w: rtl ? w - at.right : at.left, h: room },
             edge: [left.width ? left.right : 0, right.width ? w - right.left : 0],
-            origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10 },
+            origin: from?.at ?? { x: w / 2, y: h - 60, w: 120, h: 40, r: 10, fill: null },
             seed: run.seed,
             words: phrases(),
         };
@@ -488,7 +488,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? null : foot === 'live-study' ? (
+                                {landing ? foot === 'finished-study' && study : foot === 'live-study' ? (
                                     // The first lesson is written: studying is the way
                                     // on, and leaving for it stops nothing.
                                     study

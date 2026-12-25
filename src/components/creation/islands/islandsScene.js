@@ -609,7 +609,8 @@ export function createIslands(canvas, env) {
     gl.uniform1i(gl.getUniformLocation(cur, 'turns'), 99);
     prog('in');
     {
-        const a = env.accent.map((v) => v ** 2.2);
+        // the first water has the colour of the button it comes out of
+        const a = (env.origin.fill ?? env.accent).map((v) => v ** 2.2);
         u('acc', ...a);
     }
     // ---- the objects, each drawn once
@@ -2528,7 +2529,8 @@ export function createIslands(canvas, env) {
             rest = a,
             vis = 1;
         for (const l of L)
-            if (still || l.cut) {
+            if ((still || l.cut) && hyp(l.b[0] - l.a[0], l.b[1] - l.a[1]) > 0.05) {
+                // its lantern goes out only for a way it does not sail, never where it stays
                 const s = (t - l.t) / (still ? 0.4 : l.d);
                 if (s > 0 && s < 1) vis = Math.min(vis, Math.abs(s * 2 - 1));
             }
