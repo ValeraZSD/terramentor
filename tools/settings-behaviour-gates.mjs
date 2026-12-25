@@ -1124,7 +1124,7 @@ section('welcome: an address is OpenRouter by its host name, not by text inside 
 {
     let isOpenRouter = null;
     try {
-        const js = esbuild.transformSync(read('src/components/welcome/modelWay.ts'), { loader: 'ts', format: 'cjs' }).code;
+        const js = esbuild.buildSync({ stdin: { contents: read('src/components/welcome/modelWay.ts'), resolveDir: join(root, 'src/components/welcome'), loader: 'ts' }, bundle: true, write: false, format: 'cjs' }).outputFiles[0].text;
         const m = { exports: {} };
         new Function('module', 'exports', js)(m, m.exports);
         isOpenRouter = m.exports.isOpenRouter;

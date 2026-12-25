@@ -153,7 +153,8 @@ const settle = async (act) => { await act(async () => { for (let i = 0; i < 30; 
 /**
  * Mount the page on `path` over `lib`; returns what a case reads and presses.
  * `phone` is a window under 640px, and says whether the three views fit one
- * line beside a plus and beside "New" (jsdom lays nothing out).
+ * line beside a plus and beside "New" (jsdom lays nothing out). `failed`: the
+ * page opens on a list that did not come.
  */
 async function page(path, lib = LIB, overview = [], phone = null) {
     const dom = new JSDOM('<!doctype html><html><head></head><body><div id="root"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -182,7 +183,7 @@ async function page(path, lib = LIB, overview = [], phone = null) {
     };
     w.eval(bundle);
     const { useStore, mount, act } = w.__gate;
-    useStore.setState({ projects: lib, _navigate: () => { } });
+    useStore.setState({ projects: lib, _navigate: () => { }, ...(phone?.failed ? { projectsLoaded: false, projectsLoadError: new Error('no answer') } : {}) });
     const el = w.document.getElementById('root');
     let r;
     await act(async () => { r = mount(el, path); });
@@ -639,6 +640,12 @@ section('New course: after Reorder wherever there is one, else in the row of vie
     const tight = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false });
     check('phone, no room for "New" beside the views: the plus', size(tight) === 'plus', say(tight));
     tight.close();
+    // The row is measured when it is drawn, not when the page opens.
+    const late = await page('/projects', [active[0], record], [], { viewsFit: true, newFits: false, failed: true });
+    const none = late.radios().length === 0;
+    await late.setLoaded(true);
+    check('phone, a list that came after the page: the plus too', none && size(late) === 'plus', `${none} ${size(late)}: ${say(late)}`);
+    late.close();
 
     for (const [why, lib, fit] of [
         ['the views do not fit beside a plus', few, false],

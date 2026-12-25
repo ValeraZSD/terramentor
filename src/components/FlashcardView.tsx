@@ -21,7 +21,7 @@ import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
-import { KeptNote } from './ConnectionLine';
+import { KeptNote } from './AnswerNotes';
 
 interface Props {
     flashcards: Flashcard[];

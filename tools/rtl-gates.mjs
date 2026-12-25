@@ -76,7 +76,7 @@ const CSS_ALLOWED = {
 /** Sideways-looking icons that must NOT turn round, each with its reason. */
 const STAYS = {
     ArrowDown: 'vertical', ArrowUp: 'vertical', ArrowDownUp: 'vertical', ArrowUpDown: 'vertical',
-    ArrowDownCircle: 'vertical', ArrowUpCircle: 'vertical', ChevronDown: 'vertical', ChevronUp: 'vertical',
+    ArrowDownCircle: 'vertical', ArrowUpCircle: 'vertical', CircleArrowDown: 'vertical', ChevronDown: 'vertical', ChevronUp: 'vertical',
     ChevronsUpDown: 'vertical', ChevronsDownUp: 'vertical', ArrowLeftRight: 'symmetric',
     // Playback glyphs keep the direction of the tape in every language, as
     // Play does (the convention of Material and Apple's guidelines).

@@ -46,7 +46,8 @@ import { ContentLang } from '../utils/contentLang';
 import { isPhotoPromptCard } from '../utils/photoCard';
 import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
-import { ConnectionLine, KeptNote } from './ConnectionLine';
+import { ConnectionLine } from './ConnectionLine';
+import { KeptNote } from './AnswerNotes';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;

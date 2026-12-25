@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { isThisComputer } from './thisComputer';
 
 /**
  * A model by name, and where a chat changed from one to another.
@@ -34,7 +35,7 @@ const PROVIDER_DOMAINS: ReadonlyArray<readonly [domain: string, name: string]> =
 /** What a host is called: the provider it belongs to, "Local" for this computer, else itself. */
 export function hostName(host: string): string {
     const h = host.trim().toLowerCase();
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]') return i18n.t('Local');
+    if (isThisComputer(h)) return i18n.t('Local');
     return PROVIDER_DOMAINS.find(([domain]) => h === domain || h.endsWith(`.${domain}`))?.[1] ?? h;
 }
 

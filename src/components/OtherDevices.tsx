@@ -6,6 +6,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import type { ConnectedDevice, PairingOffer, ServeProblem } from '../types';
 import { uiLocale } from '../utils/locale';
+import { REMOTE_ACCESS_GUIDE } from '../utils/thisComputer';
 import { Button, ButtonLink } from './ui/Button';
 import ActionLine from './ui/ActionLine';
 import Switch from './ui/Switch';
@@ -14,7 +15,6 @@ import { GROUP_CAPTION, SettingRow } from './ui/SettingRow';
 import QrCode from './QrCode';
 import { Explain } from './ui/Disclosure';
 
-const REMOTE_ACCESS_GUIDE = 'https://github.com/ValeraZSD/terramentor/blob/main/docs/REMOTE_ACCESS.md';
 /** How often the open code asks whether a phone has used it yet. */
 const WATCH_MS = 2000;
 /** Fired on `window` by whatever removed devices behind this list's back. */

@@ -23,8 +23,11 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { cx, FOCUS_RING } from './ui/vocabulary';
 import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
+import { AwayCard } from './projects/AwayCard';
 import { CompactCard } from './projects/CompactCard';
+import { useCourseDownload } from './projects/download';
 import { useDropFlash } from '../hooks/useDropFlash';
+import { useServerDown } from '../hooks/useServerDown';
 import { useTranslation } from 'react-i18next';
 import { countsInCards } from '../utils/projectShape';
 import { sourceOf } from './projects/madeFrom';
@@ -32,7 +35,8 @@ import { changedOf } from '../utils/changedOf';
 import { api } from '../api';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 
-export default function ProjectCard({ project }: { project: Project }) {
+/** `away`: it is not on this device, and the computer cannot be reached. A dialog open on it stays, with what was typed. */
+export default function ProjectCard({ project, away = false }: { project: Project; away?: boolean }) {
     const { t } = useTranslation();
     const openProject = useStore(s => s.openProject);
     const studyProject = useStore(s => s.studyProject);
@@ -59,7 +63,9 @@ export default function ProjectCard({ project }: { project: Project }) {
     const [retrying, setRetrying] = useState(false);
     const hasWindow = !!(project.start_date && project.deadline);
 
+    const down = useServerDown();
     const [showMenu, setShowMenu] = useState(false);
+    if (away && showMenu) setShowMenu(false);
     const [showEdit, setShowEdit] = useState(false);
     const [showExport, setShowExport] = useState(false);
     const [showMaterial, setShowMaterial] = useState(false);
@@ -191,6 +197,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     // The options menu is a `MenuPopover`, portalled to the body for the same
     // reason the dialogs are (see `Modal`).
     const menuBtnRef = useRef<HTMLButtonElement>(null);
+    const download = useCourseDownload(project, { menuRef: menuBtnRef, close: () => setShowMenu(false) });
 
     const menu = (
         <>
@@ -210,15 +217,16 @@ export default function ProjectCard({ project }: { project: Project }) {
                         {t("Open the source")}
                     </MenuItem>
                 )}
-                <MenuItem onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
+                <MenuItem disabled={down} onSelect={handleEdit} icon={<Edit2 className="w-4 h-4" />}>
                     {t("Edit")}
                 </MenuItem>
-                <MenuItem onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
+                <MenuItem disabled={down} onSelect={handleExport} icon={<Upload className="w-4 h-4" />}>
                     {t("Export")}
                 </MenuItem>
+                {!unwritten && download.item}
                 {/* Nothing to plan before its topics are written. */}
                 {!unwritten && (
-                    <MenuItem onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
+                    <MenuItem disabled={down} onSelect={handlePlan} icon={<CalendarDays className="w-4 h-4" />}>
                         {hasWindow ? t("Open plan") : t("Set dates")}
                     </MenuItem>
                 )}
@@ -226,14 +234,14 @@ export default function ProjectCard({ project }: { project: Project }) {
                     its material is its cards. Nor has a course whose topics
                     are not written. */}
                 {!isDeck && !unwritten && (
-                    <MenuItem onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
+                    <MenuItem disabled={down} onSelect={handleAddMaterial} icon={<BookPlus className="w-4 h-4" />}>
                         {t("Add material")}
                     </MenuItem>
                 )}
                 {/* The finished-project screen shows itself once, the moment
                     the last item is done. This is how it is reached afterwards. */}
                 {(progress >= 100 || status === 'completed') && (
-                    <MenuItem onSelect={handleSummary} icon={<Trophy className="w-4 h-4 text-amber-500" />}>
+                    <MenuItem disabled={down} onSelect={handleSummary} icon={<Trophy className="w-4 h-4 text-amber-500" />}>
                         {t("Summary")}
                     </MenuItem>
                 )}
@@ -243,19 +251,19 @@ export default function ProjectCard({ project }: { project: Project }) {
                 {/* Nothing to complete before its topics are written: a build
                     landing later would fill a finished course. */}
                 {status !== 'completed' && !unwritten && (
-                    <MenuItem onSelect={e => changeStatus(e, 'completed')} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}>
+                    <MenuItem disabled={down} onSelect={e => changeStatus(e, 'completed')} icon={<CheckCircle2 className="w-4 h-4 text-emerald-500" />}>
                         {t("Mark completed")}
                     </MenuItem>
                 )}
                 {status !== 'archived' && (
-                    <MenuItem onSelect={e => changeStatus(e, 'archived')} icon={<Archive className="w-4 h-4" />}>
+                    <MenuItem disabled={down} onSelect={e => changeStatus(e, 'archived')} icon={<Archive className="w-4 h-4" />}>
                         {t("Archive")}
                     </MenuItem>
                 )}
 
                 <div className="my-1 h-px bg-slate-100 dark:bg-slate-600" />
 
-                <MenuItem tone="danger" onSelect={handleDelete} icon={<Trash2 className="w-4 h-4" />}>
+                <MenuItem disabled={down} tone="danger" onSelect={handleDelete} icon={<Trash2 className="w-4 h-4" />}>
                     {t("Delete")}
                 </MenuItem>
             </MenuPopover>
@@ -263,7 +271,7 @@ export default function ProjectCard({ project }: { project: Project }) {
     );
 
     // Over the bar: what the course holds and how much of it is done, or,
-    // while its topics are written, that.
+    // while its topics are written or it is downloaded, that.
     const meta = building ? (
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-accent-fg">
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}
@@ -272,7 +280,7 @@ export default function ProjectCard({ project }: { project: Project }) {
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-amber-700 dark:text-amber-300">
             <CircleAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" /> {t("Its topics could not be written.")}
         </span>
-    ) : isGenerating ? (
+    ) : download.row ? download.row : isGenerating ? (
         // A run writing more of it in phases: said where "Writing the
         // topics…" is said, and it opens that run. In the footer it was a third
         // control beside the bar and Study, squeezing the bar to a stub.
@@ -295,6 +303,7 @@ export default function ProjectCard({ project }: { project: Project }) {
             <span className="flex flex-wrap -ms-4">
                 <span className="whitespace-nowrap ps-4">{isDeck ? cardsMet : t("{{done}} / {{total}} topics", { count: topics, done: num(project.completed_topic_count || 0), total: num(topics) })}</span>
                 {alsoHasCards && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{cardsMet}</span>}
+                {download.mark && <span className="relative whitespace-nowrap ps-4 before:absolute before:start-1.5 before:content-['·']" data-sep="">{download.mark}</span>}
             </span>
         </span>
     );
@@ -323,6 +332,7 @@ export default function ProjectCard({ project }: { project: Project }) {
             <Button
                 variant="neutral"
                 busy={retrying}
+                disabled={down}
                 title={t("Try again: {{name}}", { name: project.name })}
                 onClick={e => { void retry(e); }}
                 icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}
@@ -337,6 +347,9 @@ export default function ProjectCard({ project }: { project: Project }) {
         // they sat under it, a line higher than beside a two-line name.
         <div>
             <div className="mb-2 flex text-sm text-slate-500 dark:text-slate-400">{meta}</div>
+            {/* The bar and its number are the course's own while it is
+                downloaded too: with the download's on them, one that was half
+                done read as lost. */}
             <div className="flex items-center gap-3">
                 <ProgressBar decorative value={progress} max={100} size="sm" tone={progress >= 100 ? 'success' : 'accent'} className="flex-1 min-w-8" />
                 {/* A floor of four digits' width, end-aligned: "7%" beside "40%"
@@ -353,7 +366,7 @@ export default function ProjectCard({ project }: { project: Project }) {
 
     return (
         <>
-            <CompactCard
+            {away ? <AwayCard course={project} row={download.row} /> : <CompactCard
                 data="active"
                 color={project.color}
                 icon={project.icon}
@@ -364,7 +377,7 @@ export default function ProjectCard({ project }: { project: Project }) {
                 onOpen={() => openProject(project.id)}
                 style={flash?.style}
                 className={flash?.className}
-            />
+            />}
 
             <Modal isOpen={showEdit} onClose={() => setShowEdit(false)} title={t("Edit Course")} maxWidth="max-w-md" footer={<>
                 <Button variant="quiet" onClick={() => setShowEdit(false)}>{t("Cancel")}</Button>

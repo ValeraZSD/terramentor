@@ -1,4 +1,5 @@
 import type { AIStatus } from '../../types';
+import { urlIsThisComputer } from '../../utils/thisComputer';
 
 /** The welcome screen's three ways to a model (ConnectModel.tsx). */
 export type Way = 'openrouter' | 'key' | 'local';
@@ -16,9 +17,6 @@ export const isOpenRouter = (url: string | undefined) => {
         return false;
     }
 };
-export const isLoopback = (url: string | undefined) => {
-    try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(String(url)).hostname); } catch { return false; }
-};
 
 /** Which card a library already configured belongs under. A fresh library is
  *  Ollama with no model, which is not a choice anyone made — so it is offered
@@ -27,7 +25,7 @@ export function wayOf(s: AIStatus | null): Way {
     if (!s) return 'openrouter';
     if (s.provider === 'ollama') return s.model ? 'local' : 'openrouter';
     if (isOpenRouter(s.baseUrl)) return 'openrouter';
-    return isLoopback(s.baseUrl) ? 'local' : 'key';
+    return urlIsThisComputer(s.baseUrl) ? 'local' : 'key';
 }
 
 /** A model the app can use right now, through the way that is on screen.
@@ -36,9 +34,9 @@ export function wayOf(s: AIStatus | null): Way {
  *  wants a different provider and needs the fields. */
 export function isReady(s: AIStatus | null, way: Way): boolean {
     if (!s || !s.enabled || !s.available) return false;
-    if (way === 'local') return s.provider === 'ollama' || isLoopback(s.baseUrl);
+    if (way === 'local') return s.provider === 'ollama' || urlIsThisComputer(s.baseUrl);
     if (s.provider !== 'openai' || !s.hasApiKey) return false;
-    return way === 'openrouter' ? isOpenRouter(s.baseUrl) : !isLoopback(s.baseUrl) && !isOpenRouter(s.baseUrl);
+    return way === 'openrouter' ? isOpenRouter(s.baseUrl) : !urlIsThisComputer(s.baseUrl) && !isOpenRouter(s.baseUrl);
 }
 
 const sameAddress = (a: string | undefined, b: string | undefined) =>

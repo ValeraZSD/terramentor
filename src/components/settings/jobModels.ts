@@ -1,4 +1,5 @@
 import type { AIJobEntry, AIFallbackNote } from '../../api';
+import { urlIsThisComputer } from '../../utils/thisComputer';
 import { DEFAULT_OLLAMA_URL } from './aiDefaults';
 
 /**
@@ -48,13 +49,7 @@ export interface PlaceLike { kind: string; baseUrl: string }
 /** Text sent here stays on this machine: its address is this machine's, for
  *  Ollama too (one on another computer on the network is not this one). An
  *  Ollama connection saved without an address uses the default one. */
-export function onThisComputer(c: PlaceLike): boolean {
-    const url = c.baseUrl || (c.kind === 'ollama' ? DEFAULT_OLLAMA_URL : '');
-    try {
-        const host = new URL(url).hostname;
-        return host === 'localhost' || host === '[::1]' || /^127\.\d+\.\d+\.\d+$/.test(host);
-    } catch { return false; }
-}
+export const onThisComputer = (c: PlaceLike): boolean => urlIsThisComputer(c.baseUrl || (c.kind === 'ollama' ? DEFAULT_OLLAMA_URL : ''));
 
 /**
  * The first place a failure sends the job's text off this computer: one that

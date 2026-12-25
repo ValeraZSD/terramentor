@@ -23,7 +23,7 @@ import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DIALOG_SHELL, DialogFooter } from './ui/Dialog';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
-import { KeptNote, UncheckedNote } from './ConnectionLine';
+import { KeptNote, UncheckedNote } from './AnswerNotes';
 import { useReloadOnReturn } from './LoadFailed';
 import { useServerDown } from '../hooks/useServerDown';
 import { begunCheck, begunDay, begunWaits, dropBegun, keepBegun, type BegunCheck } from '../offline/begunChecks';

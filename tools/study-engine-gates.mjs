@@ -113,8 +113,8 @@ function course(name, word, titles) {
         const node = insert('nodes', { project_id: id, parent_id: part, title: `${title}${word}`, description: `What ${title}${word} is.`, position: i, estimated_weight: 1 + i, chat_draft: `half a question ${PRIVATE}` });
         insert('nodes', { project_id: id, parent_id: node, title: `Reading${word}`, description: `## Reading\n\nThe article of ${title}${word} is "de".`, is_note: 1, position: 0 });
         insert('resources', { node_id: node, title: `Page about ${title}${word}`, url: 'https://example.org/de', type: 'link', position: 0 });
-        const parts = [1, 2].map(n => insert('feed_items', { node_id: node, kind: 'lesson', seq: n * 10, content: `Part ${n} of ${title}${word}: the article is "de".`, meta: { partIndex: n, partCount: 2, partTitle: `Part ${n}${word}` } }));
-        const asks = [1, 2, 3].map(n => insert('feed_items', { node_id: node, kind: 'question', seq: n * 10 + 2, content: mcQ(`${title}${word} question ${n}`, word), meta: { questionType: 'multiple_choice', partIndex: Math.min(n, 2) } }));
+        const parts = [1, 2].map(n => insert('feed_items', { node_id: node, kind: 'lesson', seq: n * 2 - 1, content: `Part ${n} of ${title}${word}: the article is "de".`, meta: { partIndex: n, partCount: 2, partTitle: `Part ${n}${word}` } }));
+        const asks = [1, 2, 3].map(n => insert('feed_items', { node_id: node, kind: 'question', seq: n * 2, content: mcQ(`${title}${word} question ${n}`, word), meta: { questionType: 'multiple_choice', partIndex: Math.min(n, 2) } }));
         const paper = insert('feed_items', {
             node_id: node, kind: 'practice', seq: 40, meta: {},
             content: { mode: 'document', brief: `Write about ${title}${word} by hand.`, rubric: ['r1', 'r2', 'r3', 'r4'].map((r, k) => ({ id: r, point: `step ${k + 1} is shown`, weight: 1 })), reference_solution: `It is "de"${word}.` },
@@ -314,6 +314,59 @@ const copies = new Map();
     check('...though the other course holds that word, and the library its keys', copies.get(other.id).text.includes(PRIVATE) && !!db.prepare("SELECT 1 FROM settings WHERE value LIKE '%' || ? || '%'").get(PRIVATE));
     check('it names the courses being studied and all there are, so the phone knows whether it has them all', JSON.stringify(mine.body.courses) === JSON.stringify([sampleId, studied.id, other.id].sort((a, b) => a - b))
         && JSON.stringify(mine.body.library) === JSON.stringify([sampleId, studied.id, other.id, shelved.id].sort((a, b) => a - b)), JSON.stringify([mine.body.courses, mine.body.library]));
+    check('its length is said, unpacked, for a page to show how much has come', Number(mine.headers.get('x-body-length')) === Buffer.byteLength(mine.text), `${mine.headers.get('x-body-length')} of ${Buffer.byteLength(mine.text)}`);
+    // Counted by hand: every topic of the fixture was given a lesson of two parts, and one of them a photo. The sample comes with neither.
+    const topicsOf = (id) => db.prepare('SELECT COUNT(*) FROM live_nodes a WHERE project_id = ? AND is_note = 0 AND NOT EXISTS (SELECT 1 FROM live_nodes b WHERE b.parent_id = a.id AND b.is_note = 0)').pluck().get(id);
+    const [ours, sampled] = [topicsOf(studied.id), topicsOf(sampleId)];
+    const holds = async (id) => JSON.stringify((await download(id)).body.holds);
+    const says = (topics, lessons, files = false) => JSON.stringify({ topics, lessons, files });
+    check('no model here: no lesson is still to come, whether the topics have one or not', ours > 0 && sampled > 0 && await holds(studied.id) === says(ours, ours, true) && await holds(sampleId) === says(sampled, sampled), JSON.stringify([await holds(studied.id), await holds(sampleId), ours, sampled]));
+    setSetting('ai_model', 'one-that-writes');
+    setSetting('ai_enabled', 'true');
+    check('with one: it says how many of its topics have their lesson, and that a photo in it is a file', await holds(studied.id) === says(ours, ours, true), JSON.stringify([await holds(studied.id), ours]));
+    check('...or that none has', await holds(sampleId) === says(sampled, 0), JSON.stringify([await holds(sampleId), sampled]));
+    {
+        const { id } = studied.topics[0];
+        const set = (column, value, part = 0) => db.prepare(`UPDATE lessons SET ${column} = ? WHERE node_id = ? AND part_index > ?`).run(value, id, part);
+        set('part_count', 3);
+        check('...a part still to be written: that topic has not', await holds(studied.id) === says(ours, ours - 1, true), await holds(studied.id));
+        set('part_count', 2);
+        set('reported', 1, 1);
+        check('...nor with a part the learner has reported', await holds(studied.id) === says(ours, ours - 1, true), await holds(studied.id));
+        set('reported', 0, 1);
+    }
+    setSetting('ai_enabled', 'false');
+    db.prepare("DELETE FROM settings WHERE key = 'ai_model'").run();
+    {
+        const [front, back, none] = studied.topics[0].cards;
+        const file = [{ hash: 'b'.repeat(64), kind: 'sound', name: 'a.mp3' }];
+        const give = (id, media) => db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(media, id);
+        const photo = (status) => db.prepare("UPDATE node_photos SET status = ? WHERE hash = ?").run(status, 'a'.repeat(64)).changes;
+        const one = photo('none');
+        give(none, JSON.stringify({ front: [], back: [] }));
+        const without = await holds(studied.id);
+        check('...one that was looked for and not found is none', one === 1 && without === says(ours, ours), `${one} ${without}`);
+        for (const [id, media] of [[front, { front: file, back: [] }], [back, { front: [], back: file }]]) {
+            give(id, JSON.stringify(media));
+            check(`...a sound on the ${id === front ? 'front' : 'back'} of a card is one`, await holds(studied.id) === says(ours, ours, true), `${without} then ${await holds(studied.id)}`);
+            give(id, null);
+        }
+        give(none, null);
+        const { quiz } = studied.topics[0];
+        const { questions } = db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(quiz);
+        const ask = (media) => db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(JSON.parse(questions).map((q, i) => (i === 5 ? { ...q, media } : q))), quiz);
+        ask([]);
+        const asked = await holds(studied.id);
+        ask(file);
+        check('...and what a question shows or plays', asked === without && await holds(studied.id) === says(ours, ours, true), `${asked} then ${await holds(studied.id)}`);
+        db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(questions, quiz);
+        photo('found');
+    }
+    const deck = await onServer('POST', '/api/projects', { name: 'A deck' });
+    db.prepare("UPDATE projects SET kind = 'deck' WHERE id = ?").run(deck.body.id);
+    insert('nodes', { project_id: deck.body.id, title: 'Words' });
+    check('a deck teaches no topic, so none is said to lack a lesson', await holds(deck.body.id) === says(0, 0));
+    db.prepare('DELETE FROM projects WHERE id = ?').run(deck.body.id);
     const tag = mine.headers.get('etag');
     const again = () => download(studied.id, { 'if-none-match': tag });
     const same = await again();
@@ -665,7 +718,7 @@ section('8. some of the courses');
         const topic = (title, position, row = {}) => insert('nodes', { project_id: id, parent_id: part, title, position, ...row });
         for (let i = 0; i < done * 5; i++) topic(`${name} done ${i}`, i, { status: 'completed', completed_at: isoAgo((2 + 7 * Math.floor(i / done)) * DAY) });
         const topics = Array.from({ length: open }, (_, i) => topic(`${name} ${i}`, 100 + i));
-        for (const node_id of topics) insert('feed_items', { node_id, kind: 'lesson', seq: 10, content: 'Text.', meta: { partIndex: 1, partCount: 1 } });
+        for (const node_id of topics) insert('feed_items', { node_id, kind: 'lesson', seq: 1, content: 'Text.', meta: { partIndex: 1, partCount: 1 } });
         return { id, name, topics };
     };
     const holding = async (...those) => phoneWith(await Promise.all(those.map(async c => (await download(c.id)).text)));

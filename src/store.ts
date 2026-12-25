@@ -34,12 +34,13 @@ import { confirmUnreachable, lostWithServer, onServerReachChange, seemsNoAnswer,
 import { asAnsweredHere } from './utils/keptAnswers';
 import { allAnswers, answersKnown, QUIET, waitingAnswers, type WaitingAnswer } from './offline/answerStore';
 import { answersToSend, giveAnswer, onAnswerSettled, onAnswersStuck, onAnswerUnkept, onWaitingSent, sendNow, sendWaiting } from './offline/answerSender';
+import { onAnswersSent } from './offline/answersSent';
 import { checkOnScreen, onCheckJudged } from './offline/checks';
 import { computerSaid, withTheComputersWord } from './offline/topicEnds';
-import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown } from './offline/courses';
+import { closeCourses, coursesOpen, forgetCourses, fromCopy, listKnown, noteLibrary } from './offline/courses';
 import { fromDevice } from './offline/fromDevice';
 import { topicName } from './offline/topicNames';
-import { AUTO as NUMBER_AUTO, isNumberStyle, setNumberPreference } from './utils/numberFormat';
+import { AUTO as NUMBER_AUTO, isNumberStyle, num, setNumberPreference } from './utils/numberFormat';
 import { AppIcon, DEFAULT_APP_ICON, ICON_KEYS, applyAppIcon, normalizeIcon } from './utils/appIcon';
 import {
     type PagePatternId, type PatternSize, type PatternSpacing, type PatternColour, type CustomDesign, DEFAULT_PAGE_PATTERN,
@@ -2751,6 +2752,7 @@ export const useStore = create<AppState>((set, get) => ({
             }
             // This device knows only the courses it keeps. The others this page has been told of are still there.
             const here = fromDevice(projects) ? new Map(projects.map(p => [p.id, p])) : null;
+            if (!here) noteLibrary(projects);
             set(state => ({
                 projects: here ? [...state.projects.map(p => here.get(p.id) ?? p), ...projects.filter(p => !state.projects.some(q => q.id === p.id))] : projects,
                 projectsLoaded: true, projectsLoadError: null, loading: false,
@@ -4020,6 +4022,7 @@ export const useStore = create<AppState>((set, get) => ({
                     // imply destruction. Destructive callers pass 'danger'
                     // explicitly (they all already do).
                     variant: options.variant || 'info',
+                    advise: options.advise,
                     resolvePromise: resolve,
                 }
             });
@@ -4291,6 +4294,7 @@ function sayOfAnswers(type: Toast['type'], message: string, details?: string): v
 onAnswerUnkept(() => sayOfAnswers('error', i18n.t("This device couldn't store your answer. Keep this page open until your computer is on and saves it.")));
 // Nothing is lost and nothing is asked of the learner: not in red, and where the answers are comes first.
 onAnswersStuck(() => sayOfAnswers('info', i18n.t("Your computer can't save your answers right now. They're saved on this device and sent when the app is open and your computer can save them.")));
+onAnswersSent(count => useStore.getState().addToast('success', i18n.t("{{value}} answers sent to your computer.", { count, value: num(count) })));
 
 // Asked again when the computer is back: a library with a password read as open until a reload.
 onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getState().recheckAuth(); });

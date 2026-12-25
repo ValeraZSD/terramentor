@@ -76,6 +76,12 @@ const ITEM_CORNERS = '[li:first-child>&]:rounded-t-xl [li:last-child>&]:rounded-
  *  drops to 3.4:1 under a tint in dark, so there they step up a tier. */
 const ROW_NOTE = 'text-help text-muted can-hover:group-hover/row:text-secondary group-active/row:text-secondary';
 
+/** A hint and a value share the row's line while each has half of 16rem. In
+ *  less, a paragraph beside a value is a column of single words (a phone at the
+ *  largest text size), so there the value goes under it. */
+const NOTES_SHARE = 'flex items-center gap-3.5 [@container_(max-width:16rem)]:block';
+const VALUE_SHARES = 'max-w-[50%] text-end [@container_(max-width:16rem)]:block [@container_(max-width:16rem)]:max-w-none [@container_(max-width:16rem)]:text-start';
+
 /** Every row's box: at least a thumb tall, name first. */
 const ROW_SHAPE = 'flex w-full min-h-11 items-center px-gutter py-row text-start';
 
@@ -145,7 +151,8 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
      *  one or none does. */
     icon?: React.ReactNode;
     /** What the thing is now, on the right (a version number, a count). It
-     *  wraps in under half the row, so a long one never squeezes the name. */
+     *  wraps in under half the row, so a long one never squeezes the name, and
+     *  goes under a hint that has no room beside it. */
     value?: React.ReactNode;
     /** The row opens a page or a section: the whole row is a button and ends
      *  in a chevron. */
@@ -153,6 +160,13 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
     id?: string;
 } & DataAttributes) {
     const inList = useContext(InList);
+    const words = (
+        <span className="block min-w-0 flex-1">
+            <span className="block text-body font-medium text-strong">{label}</span>
+            {hint && <span className={cx('block', ROW_NOTE)}>{hint}</span>}
+        </span>
+    );
+    const valued = value !== undefined && value !== null;
     const body = (
         <>
             {icon && (
@@ -160,12 +174,18 @@ export function ListRow({ label, hint, icon, value, onOpen, id, ...data }: {
                     {icon}
                 </span>
             )}
-            <span className="min-w-0 flex-1">
-                <span className="block text-body font-medium text-strong">{label}</span>
-                {hint && <span className={cx('block', ROW_NOTE)}>{hint}</span>}
-            </span>
-            {value !== undefined && value !== null && (
-                <span className={cx('max-w-[45%] text-end', ROW_NOTE)}>{value}</span>
+            {valued && hint ? (
+                <span className="min-w-0 flex-1 [container-type:inline-size]">
+                    <span className={NOTES_SHARE}>
+                        {words}
+                        <span className={cx(VALUE_SHARES, ROW_NOTE)}>{value}</span>
+                    </span>
+                </span>
+            ) : (
+                <>
+                    {words}
+                    {valued && <span className={cx('max-w-[45%] text-end', ROW_NOTE)}>{value}</span>}
+                </>
             )}
             {/* Mirrored in right to left by index.css, with every chevron. */}
             {onOpen && <ChevronRight className="h-5 w-5 shrink-0 text-faint" aria-hidden="true" />}

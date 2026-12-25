@@ -126,7 +126,8 @@ await require('esbuild').build({
                 // newAttemptId too: the study clock (mounted by the session) names
                 // its flushes with it, and a stub missing a named export fails the build.
                 contents: `export const api = new Proxy({}, { get: (_, key) => globalThis.__api[key] || (async () => ({})) });
-export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');`,
+export const newAttemptId = () => Math.random().toString(16).slice(2).padEnd(16, '0');
+export const setSignedOutHandler = () => {};`,
                 loader: 'js',
             }));
         },

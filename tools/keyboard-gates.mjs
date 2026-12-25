@@ -325,9 +325,9 @@ await esbuild.build({
                 return { focuses: () => focuses, unmount: () => React.act(() => r.unmount()) };
             };
             globalThis.__act = (fn) => React.act(fn);
-            globalThis.__mountMenu = (el) => {
+            globalThis.__mountMenu = (el, greyed = false) => {
                 const r = createRoot(el);
-                let closes = 0;
+                let closes = 0, chosen = 0;
                 function Host({ open }) {
                     const btn = React.useRef(null);
                     return React.createElement(React.Fragment, null,
@@ -335,10 +335,11 @@ await esbuild.build({
                         React.createElement(MenuPopover, { open, onClose: () => { closes++; }, anchorRef: btn, label: 'Look this up elsewhere' },
                             React.createElement(MenuItem, { href: 'https://a.example/' }, 'Search Google'),
                             React.createElement(MenuItem, { href: 'https://b.example/' }, 'Watch on YouTube'),
-                            React.createElement(MenuItem, { onSelect: () => { } }, 'Third')));
+                            greyed && React.createElement(MenuItem, { disabled: true, onSelect: () => { chosen++; } }, 'Greyed'),
+                            React.createElement(MenuItem, { disabled: greyed, onSelect: () => { chosen++; } }, 'Third')));
                 }
                 const render = (open) => React.act(() => r.render(React.createElement(Host, { open })));
-                return { render, closes: () => closes, unmount: () => React.act(() => r.unmount()) };
+                return { render, closes: () => closes, chosen: () => chosen, unmount: () => React.act(() => r.unmount()) };
             };`,
         resolveDir: root,
         loader: 'tsx',
@@ -1100,6 +1101,17 @@ check('the icon form (end of a header row) lines up with the END edge', p.left =
 section('the menu’s keyboard: first row on open, arrows, Escape hands focus back');
 
 const host = doc.getElementById('root');
+{
+    const g = globalThis.__mountMenu(host, true);
+    g.render(true);
+    await globalThis.__act(async () => { await new Promise(r => setTimeout(r, 0)); });
+    const rows = [...doc.querySelectorAll('[role="menuitem"]')];
+    for (const k of ['End', 'ArrowUp']) globalThis.__act(() => { doc.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })); });
+    check('a row that cannot be chosen now is reached by the arrows, so a screen reader can say it', rows.length === 4 && doc.activeElement === rows[2] && rows[2].getAttribute('aria-disabled') === 'true', doc.activeElement?.textContent);
+    for (const row of rows.slice(2)) globalThis.__act(() => { row.click(); });
+    check('…and does nothing when it is pressed', g.chosen() === 0 && g.closes() === 0, `${g.chosen()} chosen, ${g.closes()} close(s)`);
+    g.unmount();
+}
 const m = globalThis.__mountMenu(host);
 m.render(true);
 await globalThis.__act(async () => { await new Promise(r => setTimeout(r, 0)); });
