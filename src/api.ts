@@ -2528,12 +2528,14 @@ export const api = {
         const qs = params.toString();
         return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
     },
+    /** Lays the whole map out again: every place may move. Answers with the new map. */
+    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST' }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
     // Name a region by hand, or hand it back to the map. Addressed by the
-    // region's member-set signature, because a region has no id that survives a
-    // rebuild. Both invalidate the atlas server-side, so the next load draws it.
+    // region's signature, which it keeps while it grows. Both invalidate the
+    // atlas server-side, so the next load draws it.
     renameAtlasRegion: (signature: string, label: string, size?: number) =>
         request<{ label: string; labelSource: 'user' }>(`/atlas/regions/${signature}/name`, {
             method: 'PUT',
