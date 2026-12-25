@@ -582,6 +582,8 @@ export function openCreationRun(key: string, from?: Element | null, covered?: ()
         const r = el?.getBoundingClientRect();
         const look = el && getComputedStyle(el);
         let told = false;
+        // Another screen that was still coming: its form has waited long enough.
+        opening?.covered?.();
         opening = {
             key,
             at: look && r && r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, r: parseFloat(look.borderRadius) || 0, fill: solid(look.backgroundColor) } : null,

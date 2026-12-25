@@ -69,6 +69,12 @@ export interface SceneMemory {
     /** `create`: grows out of the button that started it; `return`: met later. */
     open: Opening;
     tree: ScenePhase[];
+    /** One island without a name of its own, or phases; null until the course has its size. */
+    short: boolean | null;
+    /** From when that is known. */
+    sizedAt: number;
+    /** Begun as a short course and carried on with phases: from when to when it was one. */
+    wasShort: { from: number; to: number } | null;
     /** The topic in work, or the one a stopped run stopped in. */
     active: SceneTopic | null;
     /** Topics written: the ones the islands show as written. */
@@ -122,6 +128,8 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     // The outline in the scene's own three levels. A short course has only its
     // topics; they stand on one island.
     const plain = run.shape === 'short' || run.tree.some(n => n.depth === 1);
+    const short = run.shape === null ? prev?.short ?? null : run.shape === 'short';
+    const wasShort = prev?.short && short === false ? { from: prev.sizedAt, to: t } : prev?.wasShort ?? null;
     const outline: { title: string; sections: { si: number; title: string; topics: LiveNode[] }[] }[] = !run.tree.length ? []
         : plain ? [{ title: run.name, sections: [{ si: 0, title: run.name, topics: run.tree }] }]
             : run.tree.map(p => ({
@@ -180,7 +188,7 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
             : Math.max(endedAt, last) + (together > 3 || (plain && together > 0) ? LAND_MANY_S : LAND_ONE_S);
 
     return {
-        open, tree, done: done.length, total, end, endedAt, readyAt,
+        open, tree, short, sizedAt: prev && prev.short === short ? prev.sizedAt : t, wasShort, done: done.length, total, end, endedAt, readyAt,
         active: topics.find(x => x.doneAt === null) ?? null,
     };
 }

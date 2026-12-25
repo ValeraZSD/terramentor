@@ -258,6 +258,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             if (!canvas || !scene) return;
             canvas.removeEventListener('webglcontextlost', onLost);
             canvas.style.zIndex = '1';
+            canvas.style.pointerEvents = 'none';
             standing.current.push({ canvas, scene });
         };
     }, [envKey, sized, memory, openedAt]);
