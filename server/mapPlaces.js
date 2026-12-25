@@ -451,7 +451,7 @@ function readMap(topics) {
     const places = new Map();
     // One made a note since has no ground on the map, though its row may still be there.
     for (const p of db.prepare(`
-        SELECT p.node_id, p.region_id, p.x, p.y, p.loose, p.text_hash FROM map_places p JOIN nodes n ON n.id = p.node_id
+        SELECT p.node_id, p.region_id, p.x, p.y, p.loose, p.text_hash FROM map_places p JOIN nodes n /* with deleted */ ON n.id = p.node_id
         WHERE n.is_note = 0 AND ${TOPIC_NODE} ORDER BY p.node_id`).all()) {
         const region = regions.get(p.region_id);
         if (!region) continue;
@@ -496,7 +496,7 @@ export function regionKeys(regions) {
 
 /** Saves what is not already stored: `places` are the rows the map was read from, null for a whole new map. */
 const writeMap = db.transaction((regions, state, places) => {
-    const exists = db.prepare('SELECT 1 FROM nodes WHERE id = ?').pluck();
+    const exists = db.prepare('SELECT 1 FROM nodes WHERE id = ? /* with deleted */').pluck();
     if (!places) db.prepare('DELETE FROM map_regions').run();
     // Those that are gone go first: a region may have taken over the key of one it was joined with.
     const kept = new Set(regions.map(r => r.id));
