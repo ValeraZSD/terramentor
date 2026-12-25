@@ -157,7 +157,7 @@ export const REVIEW_AREAS = Object.freeze([
     ['Updater, desktop and install', [/^desktop\//, /^server\/(version|updates?[A-Za-z]*)\.js$/, /^installer\//]],
     ['The library: schema, migrations, files on disk', [/^server\/(database|db[A-Za-z]*|paths|vault[A-Za-z]*|backup[A-Za-z]*)\.js$/, /^server\/migrations\//]],
     ['Release pipeline and CI', [/^\.github\//, /^tools\/(release|build-|sign|npm-audit)/, /^tools\/lib\/release/, /^Dockerfile$/, /^docker-compose/]],
-    ['Dependencies', [/^package(-lock)?\.json$/]],
+    ['Dependencies', [/^package(-lock)?\.json$/, /^\.npmrc$/]],
     ['Server, other', [/^server\//, /^mcp\//]],
     ['Screens', [/^src\/(?!locales\/)/, /^public\//, /^index\.html$/]],
     ['Tests, docs, translations and the rest', [/./]],
