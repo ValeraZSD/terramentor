@@ -319,9 +319,9 @@ if (H && P) {
     check('...and does not stay broken', H.lastHome('flat')?.yaw === 1, String(localStorage.getItem('terramentor-map-home')));
 
     // A course that was not on the map the last time.
-    const seen = [[], [3, 5], [3, 5], [3, 5, 8, 7], [3, 5, 8, 7], [3, 5], [3, 5, 8, 9]].map(ids => H.newOnTheMap(ids));
+    const seen = [[], [3, 5], [3, 5], [3, 5, 8, 7], [3, 5, 8, 7], [3, 5], [3, 5, 8], [3, 5, 8, 9]].map(ids => H.newOnTheMap(ids));
     check('the first map has nothing new on it, and a course that joins is new once, the newest of two', seen.slice(0, 5).join() === ',,,8,', seen.join());
-    check('...one that was away and is back is not new', seen[6] === 9, String(seen[6]));
+    check('...one that was away and is back is not new', seen[6] === null && seen[7] === 9, seen.slice(6).join());
     localStorage.setItem('terramentor-map-seen', '{"a":');
     check('...and with a broken memory none is, until the next joins', H.newOnTheMap([1, 2]) === null && H.newOnTheMap([1, 2, 4]) === 4);
     globalThis.localStorage = { getItem: () => null, setItem: () => { throw new Error('full'); } };

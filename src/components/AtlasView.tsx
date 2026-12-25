@@ -388,6 +388,18 @@ export default function AtlasView() {
     const rootRef = useRef<HTMLDivElement | null>(null);
     const escapeState = useRef({ selectedId, traceId, fullscreen, sheetOpen, stop });
     escapeState.current = { selectedId, traceId, fullscreen, sheetOpen, stop };
+    const framing = useRef({ traceId, playing, data });
+    framing.current = { traceId, playing, data };
+    /** Go to the traced course two frames on, when the map has the size it is about to get, unless
+     *  the reader has let the course go or started its replay by then. */
+    const frameSoon = useCallback((id: number) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            const { traceId: traced, playing: replayed, data: now } = framing.current;
+            if (traced !== id || replayed || !now?.available) return;
+            const next = traceCourse(now.regions, id);
+            if (next) stageRef.current?.frameOnCourse(next);
+        }));
+    }, []);
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (!pageMayTakeEscape(e, rootRef.current)) return;
@@ -429,7 +441,7 @@ export default function AtlasView() {
     useEffect(() => {
         if (playing) stageRef.current?.followJourney();
         // Not replayed, the course is still what this map is about: the other surface opens on it too.
-        else if (trace) requestAnimationFrame(() => requestAnimationFrame(() => stageRef.current?.frameOnCourse(trace)));
+        else if (traceId != null) frameSoon(traceId);
         // `playing` is deliberately not a dependency: this is about the SURFACE
         // changing under a running replay, and starting one already follows.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -498,14 +510,8 @@ export default function AtlasView() {
         if (id == null) return;
         setArrivedId(id);
         setTraceId(id);
-        const regionsNow = data.regions;
-        // Two frames on: the player has its place by then, and the map its size.
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            if (touched.current) return;
-            const next = traceCourse(regionsNow, id);
-            if (next) stageRef.current?.frameOnCourse(next);
-        }));
-    }, [data]);
+        frameSoon(id);
+    }, [data, frameSoon]);
 
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);
@@ -543,13 +549,8 @@ export default function AtlasView() {
         if (id == null || sheetOpen || !data?.available) return;
         pendingTrace.current = null;
         closeRef.current?.focus();
-        const regionsNow = data.regions;
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            if (escapeState.current.traceId !== id) return;
-            const next = traceCourse(regionsNow, id);
-            if (next) stageRef.current?.frameOnCourse(next);
-        }));
-    }, [sheetOpen, traceId, data]);
+        frameSoon(id);
+    }, [sheetOpen, traceId, data, frameSoon]);
 
     // The folded height is read when the sheet RESIZES while folded and at
     // rest, not on every render: a replay re-renders this page many times a
@@ -789,7 +790,7 @@ export default function AtlasView() {
             trace={trace}
             step={journeyStep}
             playing={playing}
-            onPlay={startReplay}
+            onPlay={() => { setArrivedId(null); startReplay(); }}
             onPause={pause}
             onRestart={restartReplay}
             onOpenSettings={() => setSettingsOpen(true)}
