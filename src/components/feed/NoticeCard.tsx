@@ -25,6 +25,7 @@ export const NOTICE_MESSAGES = [
     k("This course has no topics yet — add some from its Outline tab."),
     k("None of your courses has any topics yet — open one and add some from its Outline tab."),
     k("That's today's cards done — more come back tomorrow."),
+    k("Nothing is planned and your reviews wait."),
     k("That's everything this course has ready right now."),
     k("That's everything for now — come back later or open a course to go deeper."),
 ];

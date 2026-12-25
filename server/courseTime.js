@@ -29,15 +29,16 @@ const PER_DAY_BOUNDS = [0.5, 3];
  * The time a new course has, or null without a usable date. `fit` is how many
  * topics there is room for, both end days counted.
  *
- * @param {{ from: string, deadline?: string|null, studyDays?: number[], perWeek?: number|null }} input
+ * @param {{ from: string, deadline?: string|null, studyDays?: number[], perWeek?: number|null, daysOff?: { first: string, last: string }[] }} input
  *   `from`: the first day of study. `perWeek`: topics a week from the
- *   learner's record, null while there is too little of one.
+ *   learner's record, null while there is too little of one. `daysOff`: the
+ *   learner's days off, which hold no topic.
  * @returns {CourseTime | null}
  */
-export function courseTime({ from, deadline, studyDays = DEFAULT_STUDY_DAYS, perWeek = null }) {
+export function courseTime({ from, deadline, studyDays = DEFAULT_STUDY_DAYS, perWeek = null, daysOff = [] }) {
     if (!isScheduleDate(from) || !isScheduleDate(deadline) || deadline < from) return null;
     // At least one day, also when no day before the date is one of the week's.
-    const days = Math.max(1, countStudyDays(from, deadline, studyDays));
+    const days = Math.max(1, countStudyDays(from, deadline, studyDays, daysOff));
     const [low, high] = PER_DAY_BOUNDS;
     const perDay = perWeek > 0 ? Math.min(high, Math.max(low, perWeek / studyDays.length)) : TOPICS_PER_STUDY_DAY;
     return { from, deadline, studyDays, days, fit: Math.max(1, Math.floor(days * perDay)) };

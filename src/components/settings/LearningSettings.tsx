@@ -9,6 +9,7 @@ import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import Switch from '../ui/Switch';
 import { Explain } from '../ui/Disclosure';
 import { ListSection } from '../ui/List';
+import { DaysOffSettings } from '../breaks/DaysOffSection';
 import { MainPage, SubPage, SubPageRow, useSubPage } from './SubPage';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import FeedSettingsPanel from './FeedSettingsPanel';
@@ -236,6 +237,9 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
                 <ListSection>
                     <SubPageRow to="feed" hint={tr("Topics at once, reviews a day, lesson length")} />
                     <SubPageRow to="tuning" hint={tr("Optional: the defaults already work.")} />
+                </ListSection>
+                <ListSection id={settingTargetId('days-off')} heading={tr("Days off")} intro={tr("For all your courses. Nothing is planned, and reviews wait.")}>
+                <DaysOffSettings active={active} />
                 </ListSection>
                 <ListSection
                     id={settingTargetId('learner-profile')}

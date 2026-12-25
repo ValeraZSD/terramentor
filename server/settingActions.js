@@ -129,6 +129,9 @@ function howLines(/** @type {SettingsIndexEntry} */ entry, guide) {
         const markers = (entry.keys ?? []).filter(key => SETTABLE_KEYS.includes(key)).map(key => `[[set:${key}:VALUE]]`);
         return [`How to change it: write ${markers.join(' or ')} on a line of its own in your answer. The values it takes are in your instructions, under CHANGING A SETTING. The app applies it at once and shows Undo.`];
     }
+    if (guide.act === 'break') {
+        return ['How to add days: write one ```break block, as your instructions say under DAYS OFF. The app shows what the days do, and they press Add days off. Taking days out is done by them, on this page.'];
+    }
     if (guide.act === 'links') {
         const links = listProviders({ kind: 'search_provider' });
         return [
