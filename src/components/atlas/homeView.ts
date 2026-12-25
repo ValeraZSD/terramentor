@@ -38,6 +38,25 @@ export function keepHome(surface: Surface, { yaw, pitch }: HomeView) {
     } catch { /* private mode: it opens by the land alone */ }
 }
 
+const SEEN_STORE = 'terramentor-map-seen';
+
+/**
+ * A course this device's map has not shown before, the newest of them; null when it has shown
+ * all of `courses`, and on the very first map, where every course is new. All of them count as
+ * shown from now on, one that is archived and comes back as well.
+ */
+export function newOnTheMap(courses: number[]): number | null {
+    if (!courses.length) return null;
+    try {
+        let seen: unknown = null;
+        try { seen = JSON.parse(localStorage.getItem(SEEN_STORE) ?? 'null'); } catch { /* unreadable: as on the first map */ }
+        const known = new Set<number>(Array.isArray(seen) ? seen : courses);
+        const added = courses.filter(id => !known.has(id));
+        if (added.length || !Array.isArray(seen)) localStorage.setItem(SEEN_STORE, JSON.stringify([...known, ...added]));
+        return added.length ? Math.max(...added) : null;
+    } catch { return null; /* private mode: no course is told from another */ }
+}
+
 /** Candidate directions the globe could open facing. */
 const VIEW_CANDIDATES = 600;
 /** How sharply a view prefers land at its middle over land near its rim. At 1
