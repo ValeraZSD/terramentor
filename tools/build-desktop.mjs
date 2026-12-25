@@ -217,7 +217,11 @@ const keep = declared.filter((d) => serverDeps.has(d) || DATA_DEPS[d]);
 const undeclared = [...serverDeps].filter((d) => !declared.includes(d));
 if (undeclared.length) throw new Error(`the server or mcp/ imports packages package.json does not declare: ${undeclared.join(', ')}`);
 log(`▸ the server and mcp/ need ${keep.length} of ${declared.length} declared packages; pruning the rest`);
-const stagedPkg = { ...pkg, dependencies: Object.fromEntries(keep.map((d) => [d, pkg.dependencies[d]])), devDependencies: {} };
+// An override written `$name` takes the version declared for `name`: npm 10 stops at one
+// whose package is no longer declared.
+const overrides = Object.fromEntries(Object.entries(pkg.overrides || {})
+    .filter(([, v]) => typeof v !== 'string' || !v.startsWith('$') || keep.includes(v.slice(1))));
+const stagedPkg = { ...pkg, dependencies: Object.fromEntries(keep.map((d) => [d, pkg.dependencies[d]])), devDependencies: {}, overrides };
 delete stagedPkg.scripts;
 writeFileSync(join(appDir, 'package.json'), JSON.stringify(stagedPkg, null, 2));
 run('npm', ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
