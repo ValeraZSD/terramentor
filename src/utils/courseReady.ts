@@ -70,7 +70,7 @@ export function courseToAsk(tasks: AITaskSummary[], written: WrittenCourses): nu
 export function courseReady(tasks: AITaskSummary[], written: WrittenCourses, opens: boolean | null, opened: boolean, about: { id: number | null; name: string | null }): CourseReady | null {
     if (!written.length || !tasks.every(t => t.status !== 'error' && (isWritten(t) || isOwn(t)))) return null;
     const lessons = lessonsOf(tasks, written);
-    const work = lessons ?? tasks.find(isActive);
+    const work = lessons ?? tasks.find(t => t.status === 'running') ?? tasks.find(isActive);
     if (!work || (!opens && !lessons)) return null;
     const say = opens ? 'study' : opens === false && !opened ? 'first' : 'more';
     return { say, lessons: !!lessons, projectId: lessons?.projectId ?? about.id, projectName: lessons?.projectName ?? about.name, work };

@@ -238,9 +238,11 @@ function useRowWords(task: AITaskSummary) {
 function useReadyWords(ready: CourseReady | null, only = false) {
     const { t: tr } = useTranslation();
     if (!ready) return null;
-    const { say, lessons, projectName, work } = ready;
-    /** What goes on, in one line. */
-    const doing = say === 'first' ? tr("Writing your first lesson") : lessons ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
+    const { say, lessons, projectId, projectName, work } = ready;
+    // What goes on, in one line, with the course it is for where that is another one.
+    const elsewhere = work.projectId != null && work.projectId !== projectId ? work.projectName : null;
+    const going = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
+    const doing = elsewhere ? `${going} · ${elsewhere}` : going;
     if (say !== 'study') return { title: doing, doing, state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
     const title = tr("You can study now");
     if (lessons) return { title, doing, state: doing, about: projectName ?? '', own: true };
@@ -784,7 +786,7 @@ export default function TaskDock() {
                     ? <>{foot}{list}{list && <div data-task-scrim="" onClick={() => setExpanded(false)} className="absolute inset-x-0 bottom-full -z-20 h-screen bg-scrim" aria-hidden="true" />}</>
                     // Opaque: this floats over lesson prose. Clipped, so the
                     // rows and their progress lines take the card's corners.
-                    : <div className="flex flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
+                    : <div className="flex max-w-[22rem] flex-col-reverse overflow-hidden rounded-xl border border-popover bg-surface shadow-lg">{foot}{list}</div>}
             </div>
             {dialogs}
         </>

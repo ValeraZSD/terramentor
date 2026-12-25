@@ -463,6 +463,8 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([write('c1', MUSIC, landed), lessons, map]);
     await show([map, words]);
     check('...with only small jobs left it names the one that runs', [wide(), corner(), said()], [false, true, map.label]);
+    await show([{ ...map, status: 'queued', queuePosition: 1 }, { ...lessons, projectId: 5, projectName: 'Human anatomy' }]);
+    check('...and work for another course with that course', said(), 'Preparing more lessons and practice · Human anatomy');
     await show([lessons]);
     check('...with one task left it is the same line, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
     await click(summary());
