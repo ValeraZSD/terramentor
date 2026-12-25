@@ -245,12 +245,10 @@ function useReadyWords(ready: CourseReady | null) {
             state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false,
         };
     }
-    return {
-        title: tr("You can study now"),
-        state: lessons ? tr("Preparing more lessons and practice") : taskTitle(work, tr),
-        about: projectName ?? '',
-        own: true,
-    };
+    const title = tr("You can study now");
+    if (lessons) return { title, state: tr("Preparing more lessons and practice"), about: projectName ?? '', own: true };
+    // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
+    return projectName ? { title, state: projectName, about: '', own: false } : { title, state: taskTitle(work, tr), about: '', own: true };
 }
 
 /** Its shape: a book to open, or work the learner is waiting on. */

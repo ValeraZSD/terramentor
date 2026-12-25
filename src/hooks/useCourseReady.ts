@@ -30,5 +30,6 @@ export function useCourseReady(tasks: AITaskSummary[]): CourseReady | null {
         if (asked != null && opens) setOpened(was => (was.has(asked) ? was : new Set(was).add(asked)));
     }, [asked, opens]);
     const before = asked != null && opened.has(asked);
-    return useMemo(() => courseReady(tasks, written, opens, before), [tasks, written, opens, before]);
+    const name = projects.find(p => p.id === asked)?.name ?? null;
+    return useMemo(() => courseReady(tasks, written, opens, before, name), [tasks, written, opens, before, name]);
 }

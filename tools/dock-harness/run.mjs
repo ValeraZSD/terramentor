@@ -434,7 +434,12 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
         ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
     check('...and what a screen reader calls it is what it shows', button().getAttribute('aria-label'), null);
     await show([map, words]);
-    check('without the lesson writer it names the work that is on', said(), `You can study now${map.label}`);
+    check('with only small jobs left it still says so', said(), `You can study now${map.label}`);
+    act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
+    await settle();
+    check('...and names the course that is ready, once the list has it', said(), 'You can study nowMusic theory');
+    await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
+    check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
 
     check('the course page it stands over leaves its last tools room to scroll clear of it',
         /<div className="[^"]*sm:pb-\[calc\([^"]*var\(--task-dock-h/.test(readFileSync(join(here, '../../src/components/StudyDashboard.tsx'), 'utf8')), true);
@@ -470,18 +475,19 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await show([]);
 
     // A course that is deleted while the work on it still runs.
-    firstLessons.add(7);
+    const POETRY = { projectId: 10, projectName: 'Poetry' };
+    firstLessons.add(10);
     const list = (...ids) => act(() => globalThis.__store.setState({ projects: ids.map(id => ({ id, name: `Course ${id}` })) }));
     list(8);
-    await show([write('c5', MUSIC, landed), lessons, map]);
+    await show([write('c5', POETRY, landed), { ...lessons, ...POETRY }, map]);
     check('a new course the list has not loaded yet is spoken of', said().includes('You can study now'), true);
-    list(7, 8);
+    list(8, 10);
     await settle();
     check('...and still is once the list has it', said().includes('You can study now'), true);
     list(8);
     await settle();
     check('...and is not, from the moment it is deleted', [said().includes('study now'), said().includes('3 AI tasks')], [false, true]);
-    await show([lessons, map]);
+    await show([{ ...lessons, ...POETRY }, map]);
     check('...nor while its last work runs on', said().includes('2 AI tasks'), true);
     list();
     await show([]);
