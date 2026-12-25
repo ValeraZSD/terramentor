@@ -812,24 +812,32 @@ section('deleting the whole picture');
     const coveredAgain = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...drawnNow, shapes: [...drawnNow.shapes, drawnThen.shapes.find(s => s.name === 'Here!')] });
     same('a part restored, or covered again, is on the picture the others have now', [restored.status, asRestored, coveredAgain.status, coveredAgain.body?.cards?.some(c => c.id === apart.cards[0].id), pictures()],
         [200, [[true, 999], [true, 999]], 200, true, [[true, 999], [true, 999]]]);
-    // Only the opened part is still on the first file: a save leaves each card its picture, with that one's size.
+    // Only the opened part is still on the first file: the page shows all of them on that one, so a save puts them there, also one of words alone.
     db.prepare("UPDATE flashcards SET media = (SELECT media FROM flashcards WHERE id = ?), covers = json_set(covers, '$.w', 838) WHERE id = ?").run(before838, apart.cards[2].id);
     const onOld = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
     const savedOld = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...onOld, heading: 'Name it' });
-    same('…and a save never gives a picture the size of another', [savedOld.status, pictures()], [200, [[true, 999], [false, 838]]]);
+    const oneDrawing = () => new Set(all('SELECT covers FROM live_flashcards WHERE cover_set = ?', apart.set).map(r => JSON.stringify(parseCovers(r.covers).shapes))).size;
+    same('…and a save puts every card on the picture that was open, with its size and one drawing', [savedOld.status, pictures(), oneDrawing()], [200, [[false, 838], [false, 838]], 1]);
+    const splitAgain = () => db.prepare("UPDATE flashcards SET media = ?, covers = json_set(covers, '$.w', 999) WHERE id = ?").run(another, apart.cards[0].id);
+    splitAgain();
     const here = savedOld.body.cards.find(c => c.id === apart.cards[0].id).n;
     const page838 = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
     const movedThere = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...page838, shapes: page838.shapes.map(s => (s.n === here ? { ...s, at: [0.6, 0.6, 0.7, 0.7] } : s)) });
     same('…but a part drawn again is on the picture it was drawn on', [movedThere.status, pictures()], [200, [[false, 838], [false, 838]]]);
     // Drawn on the first file while the other card is on another: that card holds the new place too, so it goes along.
-    db.prepare("UPDATE flashcards SET media = ?, covers = json_set(covers, '$.w', 999) WHERE id = ?").run(another, apart.cards[0].id);
+    splitAgain();
     db.prepare("INSERT OR REPLACE INTO course_base (project_id, kind, uuid, field, base_hash, edited) SELECT ?, 'card', uuid, 'covers', 'x', 0 FROM flashcards WHERE id = ?").run(project, apart.cards[0].id);
     const pageOpen = (await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body;
     const ownPart = pageOpen.cards.find(c => c.id === apart.cards[2].id).n;
     const drawnOver = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...pageOpen, shapes: pageOpen.shapes.map(s => (s.n === ownPart ? { ...s, at: [0.2, 0.7, 0.3, 0.8] } : s)) });
-    const drawnAll = all('SELECT covers FROM live_flashcards WHERE cover_set = ?', apart.set).map(r => JSON.stringify(parseCovers(r.covers).shapes));
-    same('…and so is every card that shows it, which a course update then asks about', [drawnOver.status, pictures(), new Set(drawnAll).size,
+    same('…and so is every card that shows it, which a course update then asks about', [drawnOver.status, pictures(), oneDrawing(),
         one("SELECT edited FROM course_base WHERE field = 'covers' AND uuid = (SELECT uuid FROM flashcards WHERE id = ?)", apart.cards[0].id)?.edited], [200, [[false, 838], [false, 838]], 1, 1]);
+    // The other file has the same size, and only words change: nothing but the picture tells of the edit.
+    db.prepare('UPDATE flashcards SET media = ? WHERE id = ?').run(another, apart.cards[0].id);
+    db.prepare("UPDATE course_base SET edited = 0 WHERE field = 'covers' AND uuid = (SELECT uuid FROM flashcards WHERE id = ?)").run(apart.cards[0].id);
+    const wordsOnly = await call('PUT', `/api/covered-pictures/${apart.cards[2].id}`, { ...(await call('GET', `/api/covered-pictures/${apart.cards[2].id}`)).body, heading: 'Name this' });
+    same('…also where only its picture changed', [wordsOnly.status, pictures(), one("SELECT edited FROM course_base WHERE field = 'covers' AND uuid = (SELECT uuid FROM flashcards WHERE id = ?)", apart.cards[0].id)?.edited],
+        [200, [[false, 838], [false, 838]], 1]);
 
     // A topic whose part the picture has no room for: nothing of it comes back.
     trash.softDelete('nodes', elsewhere);
