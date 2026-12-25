@@ -69,6 +69,14 @@ export function fileKindOk(store, head) {
     return false;
 }
 
+/**
+ * How long looking at the files here holds the thread before other work gets a
+ * turn. A first round reads every file whole: over a library of 15,000 files,
+ * in one go, the app answered nothing for minutes.
+ */
+const SLICE_MS = 20;
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
 /** SHA-256 of `size` bytes read through `read(offset, length)`, a part at a time. */
 function digestOf(read, size) {
     const h = createHash('sha256');
@@ -289,7 +297,12 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
     }
 
     const up = [], down = [];
+    let sliceStart = performance.now();
     for (const [k, f] of named) {
+        if (performance.now() - sliceStart >= SLICE_MS) {
+            await nextTurn();
+            sliceStart = performance.now();
+        }
         const m = marks.get(k);
         if (m?.state === 'both') {
             if (!recheck) continue;

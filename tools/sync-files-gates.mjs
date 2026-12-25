@@ -22,6 +22,7 @@
 //   * a file of a kind no store holds, too large, or damaged on its own disk
 //     stays "on this computer only" with its reason; a master with no room
 //     (`over_plan`) is asked again next round;
+//   * a first look at many files leaves other work its turns;
 //   * hostile requests are refused with a reason;
 //   * the routes: card media and a written answer's photo are served under
 //     the type their bytes show, an original under its row's kind only when
@@ -182,6 +183,33 @@ function course(c, { picture = jpeg(), original = pdf(), photo = png() } = {}) {
 const holds = (c, f) => c.stores[f.store].exists(f.hash) && c.stores[f.store].readBuffer(f.hash).equals(f.bytes);
 const marks = (c) => c.all('SELECT state, reason FROM sync_files ORDER BY state, reason').map(m => `${m.state}${m.reason ? `:${m.reason}` : ''}`);
 const req = (d, extra) => ({ protocol: WIRE_PROTOCOL, device: d.device, ...extra });
+
+// ============================================================================
+console.log('--- a first look at many files leaves the app its turns ---');
+{
+    const w = world({ desktops: 1 });
+    const [d] = w.ds;
+    course(d);
+    await w.rows(d);
+    // Each file takes longer to read than a slice lasts, so a turn is due
+    // between any two of them, however fast or slow this machine is.
+    let reading = 0, turnsBetween = 0, asked = false;
+    const slow = (store) => new Proxy(store, { get: (t, k) => k !== 'readRange' ? (typeof t[k] === 'function' ? t[k].bind(t) : t[k]) : (...a) => {
+        if (!asked && a[1] === 0) reading++;
+        const until = performance.now() + 25;
+        while (performance.now() < until) { /* a slow disk */ }
+        return t.readRange(...a);
+    } });
+    const stores = { vault: slow(d.stores.vault), media: slow(d.stores.media) };
+    let done = false;
+    const other = () => { if (done || asked) return; if (reading > 0) turnsBetween++; setImmediate(other); };
+    setImmediate(other);
+    const r = await F.fileRound(d.db, stores, { ...w.net, files: (q) => { asked = true; return w.net.files(q); } }, { now: w.sim.now });
+    done = true;
+    check('other work runs between two files, before the master is asked anything', turnsBetween >= 2, true);
+    check('...and every file still goes up', [r.sent, r.waiting, r.local], [3, 0, 0]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- the round ---');
