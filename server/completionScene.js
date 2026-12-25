@@ -20,6 +20,11 @@ let stmts = null;
 function statements() {
     if (stmts) return stmts;
     const stamp = (col) => `strftime('%Y-%m-%dT%H:%M:%f', ${col})`;
+    // When a card was met here: its first review of all, if it was new to it. One
+    // that came with a history was met somewhere else (the rule of `CARD_MET` in pace.js).
+    const metHere = `CASE WHEN MIN(${stamp('rl.reviewed_at')})
+        = MIN(CASE WHEN rl.source = 'app' AND COALESCE(rl.state_before, 0) = 0 THEN ${stamp('rl.reviewed_at')} END)
+        THEN MIN(${stamp('rl.reviewed_at')}) END`;
     stmts = {
         nodes: db.prepare(`
             SELECT id, parent_id, title, position FROM live_nodes
@@ -34,9 +39,9 @@ function statements() {
             SELECT n.id AS id, n.status AS status,
                    CASE WHEN n.completed_at IS NOT NULL OR n.status IN ('completed', 'skipped') THEN ${stamp('n.completed_at')} ELSE (
                        SELECT MAX(met.at) FROM (
-                           SELECT MIN(${stamp('rl.reviewed_at')}) AS at
+                           SELECT ${metHere} AS at
                            FROM review_log rl JOIN live_flashcards f ON f.id = rl.card_id
-                           WHERE f.node_id = n.id AND rl.source = 'app'
+                           WHERE f.node_id = n.id
                            GROUP BY rl.card_id
                        ) met
                    ) END AS at
@@ -49,9 +54,9 @@ function statements() {
             WHERE n.project_id = ?
             GROUP BY st.node_id
         `),
-        // The first review in this app; null for a card met somewhere else.
+        // Null for a card met somewhere else.
         cards: db.prepare(`
-            SELECT f.id AS id, MIN(CASE WHEN rl.source = 'app' THEN ${stamp('rl.reviewed_at')} END) AS at
+            SELECT f.id AS id, ${metHere} AS at
             FROM live_flashcards f
             JOIN live_nodes n ON n.id = f.node_id
             LEFT JOIN review_log rl ON rl.card_id = f.id

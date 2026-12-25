@@ -43,7 +43,7 @@ const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const S = new URL('../server/', import.meta.url).href;
 const db = (await import(S + 'database.js')).default;
 const {
-    projectCompletion, markCelebrated, celebratedProjects,
+    projectCompletion, markCelebrated, clearCelebrated, celebratedProjects,
     bucketActivity, bucketSizeFor, activitySpan, MAX_BUCKETS, MIN_BUCKETS,
 } = await import(S + 'completion.js');
 
@@ -286,12 +286,16 @@ section('seen once, and offered again if it is finished again');
     check('a note is no new work', celebratedProjects().has(again));
     eq('a topic is added', await add({ title: 'the last one' }), 200);
     check('a new topic is', !celebratedProjects().has(again));
-    markCelebrated(again);
+    const finishAndSee = () => {
+        db.prepare("UPDATE nodes SET status = 'completed', completed_at = '2026-08-02T09:00:00Z' WHERE project_id = ? AND status <> 'completed'").run(again);
+        markCelebrated(again);
+    };
+    finishAndSee();
     eq('a topic is put in a phase', await post(`/${a}/wrap`, { title: 'a phase' }), 200);
     check('which is no new work', celebratedProjects().has(again));
     eq('a topic is added under a studied one', await post(`/${a}/wrap`, { title: 'a section', add: 'deeper' }), 200);
     check('which is', !celebratedProjects().has(again));
-    markCelebrated(again);
+    finishAndSee();
     db.exec("CREATE TEMP TRIGGER refuse_deeper BEFORE INSERT ON nodes WHEN NEW.title = 'refused' BEGIN SELECT RAISE(ABORT, 'refused'); END");
     const quiet = console.error; console.error = () => {};
     eq('adding one that cannot be saved fails', await post(`/${a}/wrap`, { title: 'a section', add: 'refused' }), 500);
@@ -438,7 +442,17 @@ clockSince('2019-01-01');
     const passed = mkNode(course, 'passed over', { position: 3, status: 'skipped' });
     mkReview(mkCard(passed, true), '2026-07-21T10:00:00Z');
     eq('…nor one that was skipped', completionScene(course).topics.find(t => t.id === passed).day, null);
+    const learnt = mkNode(course, 'learnt elsewhere', { position: 4 });
+    const met = mkReview(mkCard(learnt, true), '2026-07-22T10:00:00Z').lastInsertRowid;
+    eq('a topic is finished by its last new card', completionScene(course).topics.find(t => t.id === learnt).day, '2026-07-22');
+    db.prepare('UPDATE review_log SET state_before = 2 WHERE id = ?').run(met);
+    eq('…not by the first review here of a card that came already learnt', completionScene(course).topics.find(t => t.id === learnt).day, null);
+    markCelebrated(course);
+    check('a finished course can be marked as seen', celebratedProjects().has(course));
     mkNode(course, 'added since', { position: 3 });
+    clearCelebrated(course);
+    markCelebrated(course);
+    check('…an open one cannot, or its first ending would be a repeat', !celebratedProjects().has(course));
     eq('a course with something open again has no walk', completionScene(course).topics.length, 0);
 }
 {

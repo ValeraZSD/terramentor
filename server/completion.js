@@ -56,7 +56,9 @@ function readIds(key) {
 /** Ids whose summary has been seen. One settings row, not one per project. */
 export const celebratedProjects = () => readIds(CELEBRATED_SETTING);
 
+/** Only an ending can have been seen: a mark on an open course would make its first ending a repeat. */
 export function markCelebrated(projectId) {
+    if (!projectCompletion(projectId)?.complete) return;
     const ids = celebratedProjects();
     ids.add(Number(projectId));
     writeIds([[CELEBRATED_SETTING, ids]]);
