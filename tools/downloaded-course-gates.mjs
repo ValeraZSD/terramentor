@@ -1271,7 +1271,8 @@ scenario('the engine opens the database it has filled before', async (c) => {
     let tab = await c.open(g);
     const mine = course(), other = course();
     for (const { id } of [mine, other]) await tab.run(inPage.keep, id);
-    const open = async (how) => { g.rule = GONE; tab = await c.open(g, how); await c.off(g, tab); return tab; };
+    // Closed and started again: a window from before may have filled one of its own by then.
+    const open = async (how) => { g.rule = GONE; await tab.close(); tab = await c.open(g, how); await c.off(g, tab); return tab; };
     const nodes = async (d) => (await tab.run(inPage.read, 'getNodes', d.id)).got?.map((n) => n.title);
     const outline = [[`Topic ${mine.name.slice(7)}`], [`Topic ${other.name.slice(7)}`]];
     const both = async () => [await nodes(mine), await nodes(other)];
