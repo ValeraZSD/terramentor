@@ -215,7 +215,7 @@ void main(){
   gl_Position=vec4(c.x*z,-c.y*z,(z-.02)/60.*z*2.-z,z);
 }`;
 export const ROUTE_F = `${FRAG}${CAMERA}
-#define JUMP_FADE .5
+#define JUMP_FADE .2
 in vec2 v;in vec3 W;in float quiet,jump;
 uniform float head,flatv,all,dark,wave,wf,rest,old;uniform vec3 line,casing,E;
 void main(){
@@ -232,7 +232,7 @@ void main(){
   vec3 c=line*(.66+.34*sqrt(max(1.-x*x,0.)))*mix(mix(dark>.5?.8:1.,1.,past),1.1,exp(-max(head-v.y,0.)*3.));
   c=mix(c,casing,smoothstep(.62,.8,x)*(1.-.75*quiet));
   c+=(dark>.5?1.:0.)*line*wf*exp(-we*we*60.)*.5;
-  float al=mix(1.,dark>.5?.5:.55,quiet)*smoothstep(.02,mix(.26,.13,rest),dot(normalize(W),-d));
+  float al=mix(1.,mix(dark>.5?.5:.55,.75,rest),quiet)*smoothstep(.02,mix(.26,.13,rest),dot(normalize(W),-d));
   o=vec4(pow(c,vec3(1./2.2)),1.)*all*al*dim;
 }`;
 

@@ -165,8 +165,9 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     const arrive = route.stops.map((s, i) => (i ? (i === n - 1 ? end : when(s)) : start));
     const lighting = new Map(steps.map((s, k) => [s.id, lightingOf(route, grounds[k], windows[k])]));
 
+    // A topic is counted, and named, as the line comes to its stop, or once most of it is full.
     // The count never jumps: when the line passes many fields at once they follow each other.
-    const beat = windows.map(w => when(mix(w.from, w.to, 0.75)));
+    const beat = windows.map((w, k) => Math.min(when(mix(w.from, w.to, 0.75)), each && !still ? arrive[k] : end));
     if (!each && n > 1) {
         const gap = journey / count / 2.4;
         const order = beat.map((_, k) => k).sort((a, b) => beat[a] - beat[b]);
