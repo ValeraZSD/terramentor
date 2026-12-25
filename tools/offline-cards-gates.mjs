@@ -769,7 +769,7 @@ for (const [view, again] of [['due', false], ['due', true], ['deck', false]]) {
     ]) {
         const p = page();
         p.g.useStore.setState({ feedCards: cards, feedLoading: false, feedExhausted: true, feedHeader: { date: '2026-12-02', stats, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null }, feedScope: null, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], projectsLoaded: true });
-        const f = p.mount(p.h(p.g.M.FeedView));
+        const f = p.mount(p.h(p.g.M.FeedView, { breaks: { data: null } }));
         await p.wait();
         const lines = f.host.textContent.match(/That's everything for now[^.]*\.(?: Your other courses are on your computer\.)?/g) ?? [];
         check(`the home feed's end, ${what}: said once, and of what is here`, lines.length === 1 && lines[0] === says, JSON.stringify(lines));

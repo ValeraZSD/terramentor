@@ -9,9 +9,12 @@ const AWAY = 'Without your computer, the feed shows lessons already written, you
 const spoken = (item) => (item.key === 'notice-ai' ? { ...item, message: AWAY, away: true }
     : item.kind === 'revisit' ? { ...item, needsComputer: true } : item);
 
+/** The card about days off is the computer's, and Today would wait for it (`FeedScreen`). */
+const without = header => ({ ...header, away: false });
 /** On every phone: study time is counted on topics since deleted too, and those stay on the computer. By route, the reply without it. */
 export const NEVER_HERE = {
-    '/api/feed': reply => ({ ...reply, items: reply.items.map(spoken) }),
+    '/api/feed': reply => ({ ...reply, header: without(reply.header), items: reply.items.map(spoken) }),
+    '/api/feed/header': without,
     '/api/study-time': ({ todayMs: _, ...reply }) => reply,
     '/api/today/activity': reply => ({ ...reply, time: null }),
 };

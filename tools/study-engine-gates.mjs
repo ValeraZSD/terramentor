@@ -564,7 +564,7 @@ section('7. what only the computer can do');
         courses: [studied.id], least: 100,
         expected: (body, url) => {
             const path = url.split('?')[0];
-            const header = (h) => ({ date: h.date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null });
+            const header = (h) => ({ date: h.date, stats: null, catchUp: { active: false, overdueLeaves: 0, projects: [] }, deadline: null, away: false });
             if (/^\/api\/feed\?limit=/.test(url)) return SKIP; // read below
             // A head start from a topic that is not here is not told of.
             const known = (all) => Object.fromEntries(Object.entries(all).filter(([, t]) => t.sources.some(s => s.project_id === studied.id)));
@@ -655,6 +655,33 @@ section('8. some of the courses');
             check(`the computer's offer of a ${offered.replace('_', ' ')} is not made on the phone, which says that nothing is left`, there.some(i => i.offer?.kind === offered) && here.length === 1 && here[0].key === 'notice-clear', JSON.stringify([there, here]).slice(0, 600));
             await p.close();
         }
+    }
+    db.prepare('DELETE FROM projects').run();
+
+    // Days off are the learner's in every course; days away are told from what was studied in all of them.
+    {
+        const still = begun('Still', { open: 1 }), busy = begun('Busy', { open: 1 });
+        const reviewed = (c, i, ago) => {
+            const card = insert('flashcards', { node_id: c.topics[0], front: `${c.name} ${i}`, back: 'back', state: 2, stability: 3, difficulty: 5, review_count: 2, last_reviewed: isoAgo(ago), next_review: isoAgo(ago / 2) });
+            insert('review_log', { card_id: card, rating: 3, state_before: 2, reviewed_at: isoAgo(ago), source: 'app' });
+        };
+        for (let i = 0; i < 40; i++) reviewed(still, i, (9 + i % 20) * DAY);
+        reviewed(busy, 0, DAY);
+        /** What is asked for today: the cards of the one course, and whether Today waits for a card about days off. */
+        const asked = async (ask) => [(await ask('GET', `/api/projects/${still.id}/flashcards/due`)).body.length, (await ask('GET', '/api/feed/header')).body.away, (await ask('GET', '/api/feed?limit=50')).body.header.away].join();
+        const on = async (...those) => { const p = await holding(...those); const got = await asked(p.ask); await p.close(); return got; };
+        const all = [await asked(onServer), await on(still), await on(still, busy)];
+        check('a course left alone while another was studied is not days away', all.every(a => a === '40,false,false'), all.join(' | '));
+
+        await onServer('POST', '/api/breaks', { first: day(0), last: day(1) });
+        const off = [await asked(onServer), await on(still), await on(still, busy)];
+        check('on a day off nothing is asked for on the phone either, and Today waits for no card', off.join(' | ') === '0,true,true | 0,false,false | 0,false,false', off.join(' | '));
+        await onServer('DELETE', `/api/breaks/${(await onServer('GET', '/api/breaks')).body.breaks[0].id}?whole=1`);
+
+        setSetting('catch_up', JSON.stringify({ gap: day(-9), from: day(0), perDay: 12 }));
+        const back = [await asked(onServer), await on(still), await on(still, busy)];
+        check('while the computer shares out what waited, the phone asks for the same share', back.join(' | ') === '12,true,true | 12,false,false | 12,false,false', back.join(' | '));
+        setSetting('catch_up', '');
     }
     db.prepare('DELETE FROM projects').run();
 
