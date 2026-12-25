@@ -55,7 +55,7 @@ if (process.argv[1] && resolve(process.argv[1]) === SELF && process.argv[2] === 
 const { enableSync } = await import(B + 'syncChanges.js');
 const { enableMaster, masterHello, masterPull, masterPush, TAKES } = await import(B + 'syncMaster.js');
 const { syncRound } = await import(B + 'syncDevice.js');
-const { fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
+const { FILE_HOLDERS, fileRound, masterFileGet, masterFilePut, masterFiles, namedFiles } = await import(B + 'syncFiles.js');
 const { freeUnnamed, unnamedFiles } = await import(B + 'syncFreed.js');
 const { WIRE_TABLES, encodeTable, wireContext } = await import(B + 'syncWire.js');
 const { PROJECT_SETTING_PREFIXES } = await import(B + 'settingsSchema.js');
@@ -639,8 +639,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             log('master backed up');
         } else if (roll < 0.25 && snapshot && sim.step > snapshot.step + 5) {
             log(`master restored from step ${snapshot.step}`);
-            // Named by a row until now: a copy must hold it, and a file none holds was lost, not deleted.
-            const live = new Set(copies.flatMap(c => [...namedFiles(c.db).values()].map(keyOfFile)));
+            // Named until now by a row nobody deleted for good: a copy must hold it, and a file none
+            // holds was lost. A copy that has not heard of the delete yet still shows the row.
+            noteGone();
+            const live = new Set(copies.flatMap(c => FILE_HOLDERS.flatMap(({ table, column, store }) =>
+                c.db.prepare(`SELECT uuid, ${column} AS hash FROM ${table} WHERE ${column} IS NOT NULL`).all()
+                    .filter(row => !sim.goneEver.has(row.uuid)).map(row => keyOfFile({ store, hash: row.hash })))));
             // The site restored last night's backup: everything after it is gone from the master.
             master.db.close();
             master.db = new Database(snapshot.buf);
