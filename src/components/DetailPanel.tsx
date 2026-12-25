@@ -25,6 +25,7 @@ import { uiLocale } from '../utils/locale';
 import { CREATION_NOTICE_TITLE, ContinueCreationNote } from './creation/ContinueCreationOffer';
 import OwnLine from './ui/OwnLine';
 import TalkButton, { useTalkOffered } from './talk/TalkButton';
+import TalkWay, { useTalkAway } from './talk/TalkWay';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { useNodeText } from '../utils/nodeText';
 
@@ -62,6 +63,8 @@ export default function DetailPanel() {
     const closeFitsAsX = useIconOnlyClose(headerRow, isMobile && largerUi, i18n.language);
     // The talk button's room on a phone comes from Close's word, not the title.
     const talkOffered = useTalkOffered();
+    // A phone's topic covers the bar with the assistant's place: its own assistant button shows the talk.
+    const talkHere = useTalkAway() && isMobile;
 
     const openAssistant = useStore(s => s.openAssistant);
 
@@ -340,7 +343,7 @@ export default function DetailPanel() {
                     page by itself — the same mark as the top bar's Assistant.
                     In the header, not the tab strip: on a phone the strip
                     scrolls and its last item sat past the edge. */}
-                {!editingTitle && (
+                {talkHere ? <TalkWay /> : !editingTitle && (
                     <IconButton
                         size="sm"
                         onClick={() => openAssistant()}
@@ -349,7 +352,7 @@ export default function DetailPanel() {
                     />
                 )}
                 {/* The same topic, spoken (Labs): a new conversation about it. */}
-                {!editingTitle && !node.is_note && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
+                {!editingTitle && !node.is_note && !talkHere && <TalkButton about={{ nodeId: node.id }} iconClass={isMobile ? 'w-5 h-5' : 'w-4 h-4'} />}
                 {/* Video explanations of this exact topic, one tap away — the
                     search people were doing by hand. */}
                 {!editingTitle && <ExternalSearchButton title={node.title} context={projectName} variant="icon" />}

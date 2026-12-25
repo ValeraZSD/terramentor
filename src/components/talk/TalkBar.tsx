@@ -1,81 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Loader2, Mic, MicOff, Pause, Send, Square, Volume2 } from 'lucide-react';
+import { Send, Square } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
-import { motionReduced } from '../../utils/accessibility';
-import { endTalk, hushTalk, micLevel, pauseTalk, resumeTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
-import { useTalkWords, type TalkMode } from './useTalkWords';
+import { endTalk, hushTalk, pauseTalk, resumeTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
+import TalkOrb from './TalkOrb';
+import { useTalkWords } from './useTalkWords';
 
 /** The longest typed turn the server takes (server/routes/talk.js, SAY_MAX). */
 const SAY_MAX = 2000;
 
-/** The mark before the state's words: whose turn it is, without reading. */
-function StateIcon({ mode }: { mode: TalkMode }) {
-    if (mode === 'speaking') return <Volume2 className="w-4 h-4 shrink-0 text-accent-fg" aria-hidden="true" />;
-    if (mode === 'starting' || mode === 'thinking' || mode === 'looking' || mode === 'reconnecting') {
-        return <Loader2 className="w-4 h-4 shrink-0 motion-on:animate-spin" aria-hidden="true" />;
-    }
-    return null;
-}
-
 /**
- * The microphone's button: filled while it is on and the tutor can hear, with a ring that follows the
- * learner's voice, so "it hears me" is seen and not only written. The ring is
- * drawn on every frame from `micLevel()`, outside React.
+ * The microphone's switch, drawn as the talk itself: the same orb that stands
+ * on the assistant's button while the assistant is closed, so the two are known
+ * for one thing. Filled while the talk is live, and it moves with the voices.
  */
 function MicButton() {
     const { t } = useTranslation();
     const phase = useTalk(s => s.phase);
     const mic = useTalk(s => s.mic);
-    const ring = useRef<HTMLSpanElement>(null);
-    const linkUp = useTalk(s => s.linkUp);
-    const on = phase === 'live' && mic;
-    /** Filled only while what is said gets there. */
-    const heard = on && linkUp;
-
-    useEffect(() => {
-        if (!heard) return;
-        let frame = 0;
-        let shown = 0;
-        const still = motionReduced();
-        const draw = () => {
-            // Up at once, down slowly: a voice, not a flicker.
-            shown = Math.max(micLevel(), shown * 0.88);
-            const el = ring.current;
-            if (el) {
-                el.style.opacity = String(Math.min(0.45, shown * 0.6));
-                el.style.transform = still ? 'none' : `scale(${1 + shown * 0.45})`;
-            }
-            frame = requestAnimationFrame(draw);
-        };
-        frame = requestAnimationFrame(draw);
-        return () => cancelAnimationFrame(frame);
-    }, [heard]);
-
+    const orb = <TalkOrb size={2.75} place="bar" beside micMark />;
     // While paused or starting there is no microphone to switch: a mark, not a control.
-    if (phase !== 'live') {
-        return (
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-fill text-secondary" aria-hidden="true">
-                {/* Not the crossed microphone of a talk that goes on without it, which still costs. */}
-                {phase === 'paused' ? <Pause className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
-            </span>
-        );
-    }
-    const label = on ? t("Switch the microphone off") : t("Switch the microphone on");
+    if (phase !== 'live') return orb;
     return (
         <IconButton
             size="lg"
-            variant={heard ? 'primary' : 'neutral'}
-            label={label}
-            onClick={() => switchMic(!on)}
             round
-            className="relative"
-            icon={on ? <>
-                {heard && <span ref={ring} className="pointer-events-none absolute inset-0 rounded-full bg-accent opacity-0" aria-hidden="true" />}
-                <Mic className="relative h-5 w-5" aria-hidden="true" />
-            </> : <MicOff className="h-5 w-5" aria-hidden="true" />}
+            label={mic ? t("Switch the microphone off") : t("Switch the microphone on")}
+            onClick={() => switchMic(!mic)}
+            icon={orb}
         />
     );
 }
@@ -144,10 +98,7 @@ export default function TalkBar() {
                 <MicButton />
                 {/* Two lines of room in every state, so the buttons under it stay put. */}
                 <div className="min-h-11 min-w-0 flex-1" role="status" aria-live="polite">
-                    <p className="flex items-center gap-1.5 text-body font-semibold leading-6 text-strong">
-                        <StateIcon mode={mode} />
-                        <span className="min-w-0 break-words">{head}</span>
-                    </p>
+                    <p className="break-words text-body font-semibold leading-6 text-strong">{head}</p>
                     <p className="text-help text-secondary break-words" dir="auto">{line}</p>
                 </div>
                 {phase !== 'starting' && (

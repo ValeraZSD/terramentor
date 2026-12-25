@@ -118,11 +118,12 @@ const bundle = (await esbuild.build({
         contents: `
             import { useStore } from './src/store';
             import PhoneNavBar from './src/components/PhoneNavBar';
+            import { useTalk } from './src/components/talk/talk';
             ${BASE ? 'const PhoneSearch = () => null;' : "import PhoneSearch from './src/components/PhoneSearch';"}
             import { touchBottomKeep } from './src/components/ui/Popover';
             import { createElement, act } from 'react'; import { createRoot } from 'react-dom/client'; import { MemoryRouter } from 'react-router-dom';
             const mount = (el, search) => { const r = createRoot(el); act(() => r.render(search ? createElement(MemoryRouter, null, createElement(PhoneSearch)) : createElement(PhoneNavBar))); return r; };
-            window.__gate = { useStore, mount, act, touchBottomKeep };`,
+            window.__gate = { useStore, useTalk, mount, act, touchBottomKeep };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -156,6 +157,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
         vv.height = keyboard ? w.innerHeight - 300 : w.innerHeight;
         w.visualViewport = vv;
     }
+    w.HTMLCanvasElement.prototype.getContext = () => null;
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
     w.fetch = () => new Promise(() => { });
@@ -173,7 +175,7 @@ function page({ view = 'today', hover = false, updateStatus = null, keyboard = n
     const assistant = () => nav()?.querySelector('button[data-place="assistant"]');
     const navH = () => w.document.documentElement.style.getPropertyValue('--phone-nav-h');
     const setKeyboard = (up) => { vv.height = up ? w.innerHeight - 300 : w.innerHeight; vv.dispatchEvent(new w.Event('resize')); };
-    return { w, act, useStore, went, nav, places, assistant, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
+    return { w, act, useStore, useTalk: w.__gate.useTalk, went, nav, places, assistant, navH, setKeyboard, touchBottomKeep: w.__gate.touchBottomKeep };
 }
 
 section('The places');
@@ -262,6 +264,38 @@ section('The assistant');
     await p.act(async () => { p.w.document.getElementById('composer').focus(); await settle(); });
     check('typing in it keeps the button that opened it mounted', opener.isConnected && a() === opener);
     check('AssistantDrawer.tsx marks its overlay for that', /ref=\{overlayRef\} data-assistant-overlay=""/.test(read('src/components/AssistantDrawer.tsx')));
+}
+
+section('A talk going on with the assistant closed');
+{
+    const p = page();
+    const a = () => p.assistant();
+    const orb = () => p.nav().querySelector('[data-talk-orb="way"]');
+    const word = () => a().querySelector('[data-talk-word] > span')?.textContent;
+    const set = (s) => p.act(async () => { p.useTalk.setState(s); await settle(); });
+    const classes = p.places().map(b => b.className).join('|');
+    check('no talk: the assistant\'s own icon, and nothing over the bar', !orb() && !p.nav().querySelector('[data-talk-edge]'));
+    const states = [
+        [{ phase: 'starting' }, 'One moment', /Starting\. Open/], [{ phase: 'live' }, 'Listening', /Listening/], [{ speaking: true }, 'Speaking', /The tutor is speaking/],
+        [{ speaking: false, thinking: true }, 'Thinking', /Thinking\. Open/], [{ looking: 'leaf' }, 'Searching', /Looking in your files\. Open/],
+        [{ thinking: false, looking: null, mic: false }, 'Mic off', /Your microphone is off/], [{ linkUp: false }, 'One moment', /Reconnecting\. Open/],
+        [{ linkUp: true, mic: true, phase: 'paused' }, 'Paused', /Paused/],
+    ];
+    const wrong = [];
+    for (const [s, says, name] of states) {
+        await set(s);
+        if (!orb() || word() !== says || !name.test(a().getAttribute('aria-label') ?? '') || !/^Assistant, .*Open the talk$/.test(a().getAttribute('aria-label'))) wrong.push(`${word()} / ${a().getAttribute('aria-label')}`);
+    }
+    check('each state has its word under the orb, and its sentence in the button\'s name', wrong.length === 0, wrong.join(' | '));
+    check('...and no cell of the bar changes for it', p.places().map(b => b.className).join('|') === classes && a().querySelector('[data-place-mark] + span > .invisible')?.textContent === 'Assistant');
+    await p.act(async () => { a().click(); await settle(); });
+    check('a press leads back to the talk and never ends it', p.useStore.getState().assistantOpen === true && p.useTalk.getState().phase === 'paused');
+    check('...where the bar shows no second picture of it', !orb());
+}
+{
+    const p = page({ iconsOnly: true });
+    await p.act(async () => { p.useTalk.setState({ phase: 'live' }); await settle(); });
+    check('icons only: the orb alone, its state in the button\'s name', !!p.nav().querySelector('[data-talk-orb="way"]') && !p.nav().querySelector('[data-talk-word]') && /Listening/.test(p.assistant().getAttribute('aria-label')));
 }
 
 section('Names or icons alone (Settings → General)');

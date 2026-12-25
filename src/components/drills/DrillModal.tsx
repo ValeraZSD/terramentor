@@ -5,6 +5,7 @@ import { ConnectionLine } from '../ConnectionLine';
 import { giveAnswer } from '../../offline/answerSender';
 import { topicName } from '../../offline/topicNames';
 import { TalkLineOverPage } from '../talk/TalkLine';
+import { TalkWayHere } from '../talk/TalkWay';
 import DrillPlayer from './DrillPlayer';
 import type { DrillRoundResult, DrillSpec } from '../../types';
 import { X } from 'lucide-react';
@@ -98,6 +99,7 @@ export default function DrillModal({ spec, onClose, onRound }: Props) {
                     <p className="min-w-0 truncate text-xs font-medium text-slate-500 dark:text-slate-400">
                         {spec.title ? <MathText content={spec.title} /> : t("Practice drill")}
                     </p>
+                    <TalkWayHere className="ms-auto" />
                     <IconButton size="sm" onClick={onClose} label={t("Close drill")} tooltip={false} icon={<X className="h-5 w-5" />} className="-me-1.5" />
                 </div>
                 <div className="overflow-y-auto px-5 sm:px-6 pb-6 sm:pb-7 pt-1">

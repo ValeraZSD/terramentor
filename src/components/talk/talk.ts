@@ -1,7 +1,7 @@
 // The running talk, page side: the microphone, the tutor's voice, and what the
 // screens show of it. A store of its own rather than a hook, because the talk
 // outlives the panel it was started in: with the assistant closed it goes on,
-// and the line under the header (TalkLine) says so.
+// and the assistant's own button shows it (TalkOrb).
 //
 // The engine, the key, the clock and the cost are the server's
 // (server/routes/talk.js). The page captures, plays and shows.
@@ -105,6 +105,8 @@ interface Run {
     micGen: number;
     voices: Set<AudioBufferSourceNode>;
     playhead: number;
+    /** How loud each piece of the tutor's voice is, step by step from the moment it is heard. */
+    loud: { from: number; steps: number[] }[];
     quiet: ReturnType<typeof setTimeout> | null;
     queue: { pcm: ArrayBuffer; epoch: number }[];
     sending: boolean;
@@ -133,6 +135,29 @@ let turnKey = 0;
 /** How loud the learner is right now, 0 to 1: read on every frame by the microphone button, so not state. */
 export const micLevel = () => level;
 
+/** One step of `loud`, in seconds. */
+const LOUD_STEP = 0.03;
+/** How loud the tutor is right now, 0 to 1: measured when the sound arrives, read when it is heard. */
+export function tutorLevel(): number {
+    if (!run) return 0;
+    const { ctx, loud } = run;
+    const now = ctx.currentTime - (ctx.outputLatency || 0);
+    while (loud.length && loud[0].from + loud[0].steps.length * LOUD_STEP <= now) loud.shift();
+    return loud.length && now >= loud[0].from ? loud[0].steps[Math.floor((now - loud[0].from) / LOUD_STEP)] ?? 0 : 0;
+}
+
+/** What the talk is doing, for the words (useTalkWords) and the picture (talkMotion) alike. */
+export type TalkMode = 'starting' | 'listening' | 'speaking' | 'thinking' | 'looking' | 'mic-off' | 'paused' | 'reconnecting';
+export function talkMode(s: Pick<Talk, 'phase' | 'linkUp' | 'speaking' | 'looking' | 'thinking' | 'mic'>): TalkMode {
+    if (s.phase === 'starting') return 'starting';
+    if (s.phase === 'paused') return 'paused';
+    if (!s.linkUp) return 'reconnecting';
+    if (s.speaking) return 'speaking';
+    if (s.looking !== null) return 'looking';
+    if (s.thinking) return 'thinking';
+    return s.mic ? 'listening' : 'mic-off';
+}
+
 let statusAsked = 0;
 let statusShown = 0;
 /** Whether talking is offered: asked once, and again after its switch was changed. */
@@ -158,6 +183,7 @@ export function askTalkOnce(): void {
 function silence(r: Run): void {
     for (const v of r.voices) { try { v.stop(); } catch { /* already ended */ } }
     r.voices.clear();
+    r.loud = [];
     r.playhead = 0;
     if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
     set({ speaking: false });
@@ -174,6 +200,15 @@ function play(r: Run, data: string): void {
     const at = Math.max(r.ctx.currentTime + 0.05, r.playhead);
     src.start(at);
     r.playhead = at + buffer.duration;
+    const size = Math.round(LOUD_STEP * VOICE_RATE);
+    const steps: number[] = [];
+    for (let i = 0; i < samples.length; i += size) {
+        const end = Math.min(samples.length, i + size);
+        let sum = 0;
+        for (let j = i; j < end; j++) sum += samples[j] * samples[j];
+        steps.push(Math.min(1, Math.sqrt(sum / (end - i)) * 6));
+    }
+    r.loud.push({ from: at, steps });
     r.voices.add(src);
     if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
     src.onended = () => {
@@ -475,7 +510,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
-        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: new Set(), playhead: 0, quiet: null, queue: [], sending: false,
+        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: new Set(), playhead: 0, loud: [], quiet: null, queue: [], sending: false,
         events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
         beat: setInterval(() => beat(r), 200), letGo: [],
     };

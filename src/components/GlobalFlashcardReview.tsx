@@ -47,6 +47,7 @@ import ReadAloudButton from './ui/ReadAloudButton';
 import { useConfirmPress } from '../hooks/useConfirmPress';
 import { ConnectionLine, KeptNote } from './ConnectionLine';
 import { TalkLineOverPage } from './talk/TalkLine';
+import { TalkWayHere } from './talk/TalkWay';
 
 interface EnrichedFlashcard extends Flashcard {
     node_title?: string;
@@ -141,7 +142,7 @@ const SESSION_TOOL = { size: 'sm', variant: 'quiet', className: 'shrink-0' } as 
  * containing block, and a surface that claims the screen must not depend on
  * which screen opened it.
  */
-function SessionSurface({ className = '', label, onBack, children }: { className?: string; label: string; onBack: () => void; children: ReactNode }) {
+function SessionSurface({ className = '', label, onBack, ownTalk = false, children }: { className?: string; label: string; onBack: () => void; /** Its own row shows a talk going on. */ ownTalk?: boolean; children: ReactNode }) {
     const { anchor, accent } = usePortalAccent(true);
     // It covers the whole page, so it keeps the keyboard the way a dialog does:
     // focus in, Tab kept inside (it walked out onto the hidden page behind),
@@ -176,6 +177,7 @@ function SessionSurface({ className = '', label, onBack, children }: { className
                         itself that the computer cannot be reached. */}
                     <ConnectionLine />
                     <TalkLineOverPage canOpen={false} />
+                    {!ownTalk && <div className="absolute end-3 top-[calc(0.75rem+var(--safe-top))] z-10"><TalkWayHere /></div>}
                     {children}
                 </div>
             ), document.body)}
@@ -807,7 +809,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
     const progressPercent = cards.length > 0 ? Math.round((queue.reviewedCount / cards.length) * 100) : 0;
 
     return (
-        <SessionSurface label={sessionLabel} onBack={onClose}>
+        <SessionSurface label={sessionLabel} onBack={onClose} ownTalk>
             {/* Header. ONE row, not a title over a subtitle: the second line
                 cost 16px of a screen whose scarcest resource is vertical space,
                 to repeat a word ("Flashcard Review") that the four rating
@@ -854,6 +856,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                         <span className="mx-1">•</span>
                         <kbd className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 rounded text-3xs">Z</kbd> {t("undo")}
                     </div>
+                    <TalkWayHere />
                     {/* Undo. Rendered only when there IS a step back — a control
                         that is permanently there and permanently disabled is
                         furniture. It sits before Edit because it is the one

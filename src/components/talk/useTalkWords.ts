@@ -1,49 +1,63 @@
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useUsd } from '../live/PastSessions';
-import { useTalk } from './talk';
-
-/** What the talk is doing, as the learner should read it. */
-export type TalkMode = 'starting' | 'listening' | 'speaking' | 'thinking' | 'looking' | 'mic-off' | 'paused' | 'reconnecting';
+import { talkMode, useTalk, type TalkMode } from './talk';
 
 /**
- * The talk's state in words, for the bar in the assistant and the line under
- * the page's header: one place, so the two never say different things.
+ * The talk's state in words, for the bar in the assistant and the assistant's
+ * button on every other screen: one place, so the two never say different things.
  * `line` says what the learner can do now, or what became of the microphone.
  */
 export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
     const { t } = useTranslation();
     const usd = useUsd();
-    const phase = useTalk(s => s.phase);
+    const mode = useTalk(talkMode);
     const askingMic = useTalk(s => s.askingMic);
     const why = useTalk(s => s.why);
     const limitUsd = useTalk(s => s.limitUsd);
-    const linkUp = useTalk(s => s.linkUp);
     const mic = useTalk(s => s.mic);
-    const speaking = useTalk(s => s.speaking);
-    const thinking = useTalk(s => s.thinking);
     const half = useTalk(s => s.half);
     const looking = useTalk(s => s.looking);
 
-    if (phase === 'starting') {
-        return askingMic
-            ? { mode: 'starting', head: t("Allow the microphone"), line: t("Your browser is asking. The tutor hears you only while a talk runs.") }
-            : { mode: 'starting', head: t("Starting…"), line: t("The tutor is reading your topic.") };
+    switch (mode) {
+        case 'starting': return askingMic
+            ? { mode, head: t("Allow the microphone"), line: t("Your browser is asking. The tutor hears you only while a talk runs.") }
+            : { mode, head: t("Starting…"), line: t("The tutor is reading your topic.") };
+        case 'paused': return {
+            mode,
+            head: why === 'limit' ? t("Paused at your {{limit}} limit", { limit: usd(limitUsd) }) : why === 'quiet' ? t("Paused: nobody spoke for 3 minutes") : t("Paused"),
+            line: t("Your microphone is off. Nothing is charged while it is paused."),
+        };
+        case 'reconnecting': return { mode, head: t("Reconnecting…"), line: t("Wait a moment before you speak.") };
+        case 'speaking': return { mode, head: t("The tutor is speaking"), line: mic ? t("Talk over it to interrupt.") : t("Your microphone is off.") };
+        case 'looking': return { mode, head: t("Looking in your files…"), line: t("For “{{query}}”", { query: looking }) };
+        case 'thinking': return { mode, head: t("Thinking…"), line: t("Say more if you were not finished.") };
+        case 'mic-off': return { mode, head: t("Your microphone is off"), line: t("You can type. The talk still costs.") };
+        case 'listening': return { mode, head: t("Listening"), line: half ? t("Take your time.") : t("Answer out loud, or type.") };
     }
-    if (phase === 'paused') {
-        const line = t("Your microphone is off. Nothing is charged while it is paused.");
-        if (why === 'limit') return { mode: 'paused', head: t("Paused at your {{limit}} limit", { limit: usd(limitUsd) }), line };
-        if (why === 'quiet') return { mode: 'paused', head: t("Paused: nobody spoke for 3 minutes"), line };
-        return { mode: 'paused', head: t("Paused"), line };
-    }
-    if (!linkUp) return { mode: 'reconnecting', head: t("Reconnecting…"), line: t("Wait a moment before you speak.") };
-    if (speaking) {
-        return { mode: 'speaking', head: t("The tutor is speaking"), line: mic ? t("Talk over it to interrupt.") : t("Your microphone is off.") };
-    }
-    if (looking !== null) return { mode: 'looking', head: t("Looking in your files…"), line: t("For “{{query}}”", { query: looking }) };
-    if (thinking) return { mode: 'thinking', head: t("Thinking…"), line: t("Say more if you were not finished.") };
-    if (!mic) return { mode: 'mic-off', head: t("Your microphone is off"), line: t("You can type. The talk still costs.") };
-    return { mode: 'listening', head: t("Listening"), line: half ? t("Take your time.") : t("Answer out loud, or type.") };
+}
+
+/** One word for each state, for the place where the assistant's name stands: the one now, and all of them, to measure. */
+export function useTalkWord(): { word: string; all: string[] } {
+    const { t } = useTranslation();
+    const mode = useTalk(talkMode);
+    const words: Record<TalkMode, string> = {
+        starting: t("One moment"), reconnecting: t("One moment"), listening: t("Listening"), speaking: t("Speaking"),
+        thinking: t("Thinking"), looking: t("Searching"), 'mic-off': t("Mic off"), paused: t("Paused"),
+    };
+    return { word: words[mode], all: [...new Set(Object.values(words))] };
+}
+
+/** Why a talk ended that the learner did not end, or nothing. */
+export function useTalkEnd(): string {
+    const { t } = useTranslation();
+    const why = useTalk(s => s.over?.why);
+    return why === 'page-gone' ? t("The talk ended because this page lost its connection to it.")
+        : why === 'engine' || why === 'engine-error' ? t("Google's voice service ended the talk.")
+            : why === 'elsewhere' ? t("The talk was ended from another window or device.")
+                : why === 'labs-off' ? t("The talk ended because it was switched off in Settings.")
+                    : why === 'shutdown' ? t("The talk ended because Terramentor was closed.")
+                        : '';
 }
 
 /** "8 min", or "under a minute". */

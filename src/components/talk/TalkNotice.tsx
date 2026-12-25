@@ -6,7 +6,7 @@ import { Button, IconButton } from '../ui/Button';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useUsd } from '../live/PastSessions';
 import { clearTalkNotice, retryTalk, switchMic, takeOverTalk, useTalk } from './talk';
-import { useTalkLength } from './useTalkWords';
+import { useTalkEnd, useTalkLength } from './useTalkWords';
 
 /** Reasons only Settings can put right. */
 const IN_SETTINGS = new Set(['labs-off', 'no-key', 'key']);
@@ -20,6 +20,7 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     const { t } = useTranslation();
     const usd = useUsd();
     const length = useTalkLength();
+    const why = useTalkEnd();
     const navigate = useAppNavigate();
     const problem = useTalk(s => s.problem);
     const over = useTalk(s => s.over);
@@ -65,12 +66,6 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     }
 
     if (!over || phase !== 'idle') return null;
-    const why = over.why === 'page-gone' ? t("The talk ended because this page lost its connection to it.")
-        : over.why === 'engine' || over.why === 'engine-error' ? t("Google's voice service ended the talk.")
-            : over.why === 'elsewhere' ? t("The talk was ended from another window or device.")
-                : over.why === 'labs-off' ? t("The talk ended because it was switched off in Settings.")
-                    : over.why === 'shutdown' ? t("The talk ended because Terramentor was closed.")
-                        : '';
     if (!why && !sum) return null;
     return (
         <div role="status" data-talk-notice="over" className="flex items-center gap-2 rounded-lg bg-inset px-3 py-2">

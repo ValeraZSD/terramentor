@@ -8,6 +8,9 @@ import { FOCUS_RING } from './ui/vocabulary';
 import { useCanHover } from '../utils/platform';
 import { updateView } from './update/updateView';
 import { useWordsFit } from '../hooks/useWordsFit';
+import TalkOrb, { TalkEdge } from './talk/TalkOrb';
+import { useTalkAway, useTalkWayName } from './talk/TalkWay';
+import { useTalkWord } from './talk/useTalkWords';
 
 type Place = 'today' | 'projects' | 'atlas' | 'settings';
 
@@ -96,6 +99,10 @@ export function useTyping(): boolean {
  * opens a dialog, never the current place. Phone only (`usePhoneNav`); a wider
  * window keeps them all in the top bar.
  *
+ * While a talk goes on with the assistant closed, the assistant's place shows
+ * it: the orb where its icon was, the state in one word where its name was,
+ * and the bar's edge carrying the voice. A press leads back to the talk.
+ *
  * In normal flow under the page, never `fixed`: the page's last row ends above
  * it and nothing scrolls under it. It publishes its height as `--phone-nav-h`
  * so the few things that float at the bottom edge (a sheet menu) stand on it;
@@ -157,6 +164,14 @@ export default function PhoneNavBar() {
     const words = (fitsEqual || fitsPacked) && !iconsOnly;
     const packed = words && !fitsEqual;
 
+    // The state's words are never what the bar is measured by: a talk that starts changes no other cell. Where
+    // one of them would not fit the cell, the assistant keeps its name.
+    const talking = useTalkAway();
+    const talkName = useTalkWayName();
+    const { word, all } = useTalkWord();
+    const talkRef = useRef<HTMLSpanElement | null>(null);
+    const talkFits = useWordsFit(talkRef, `${all.join('|')}|${talking}|${words}|${packed}|${typing}`);
+
     if (typing) return null;
     return (
         <nav
@@ -180,8 +195,10 @@ export default function PhoneNavBar() {
                     {cells.map(p => <span key={p.key} className={`${PACKED_CELL} text-center text-xs font-semibold leading-tight`}><span className="px-1">{p.label}</span></span>)}
                 </div>
             </div>
+            {talking && <TalkEdge side="top" />}
             {cells.map(({ key, label, icon: Icon }) => {
                 const on = here === key;
+                const talk = key === 'assistant' && talking;
                 const mark = key === 'settings' && updateWaits;
                 return (
                     <button
@@ -192,21 +209,29 @@ export default function PhoneNavBar() {
                         aria-haspopup={key === 'assistant' ? 'dialog' : undefined}
                         aria-expanded={key === 'assistant' ? assistantOpen : undefined}
                         // In a course, Courses is the place it belongs to, not this page.
+                        data-talk-way={talk ? '' : undefined}
+                        aria-label={talk ? talkName.label : undefined}
                         aria-current={on ? (view === key ? 'page' : 'true') : undefined}
                         onClick={() => (key === 'assistant' ? openAssistant() : setView(key))}
-                        className={`group flex ${packed ? PACKED_CELL : 'min-w-0 flex-1 basis-0'} flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}
+                        className={`group relative flex ${packed ? PACKED_CELL : 'min-w-0 flex-1 basis-0'} flex-col items-center justify-center gap-1 ${words ? 'pt-2 pb-1.5 min-h-16' : 'min-h-14'} rounded-lg ${FOCUS_RING}`}
                     >
                         <span data-place-mark="" className={`relative flex shrink-0 items-center justify-center ${packed ? 'h-8 w-full max-w-14' : words ? 'h-8 w-14 max-w-full' : 'aspect-square w-full max-w-11'} rounded-full transition-colors ${on
                             ? 'bg-accent/15 text-accent-fg'
                             : 'text-slate-600 dark:text-slate-300 group-active:bg-slate-100 dark:group-active:bg-slate-700 can-hover:group-hover:bg-slate-100 dark:can-hover:group-hover:bg-slate-700'}`}>
-                            <Icon className="w-6 h-6" strokeWidth={on ? 2.25 : 1.75} aria-hidden="true" />
+                            {talk ? <span className={words ? '-translate-y-0.5' : undefined}><TalkOrb size={2.25} place="way" over={words} /></span> : <Icon className="w-6 h-6" strokeWidth={on ? 2.25 : 1.75} aria-hidden="true" />}
                             {mark && <span data-update-dot className={`absolute ${words ? 'top-0.5 end-3' : 'top-1.5 end-1.5'} w-2.5 h-2.5 rounded-full bg-accent-fg ring-2 ring-white dark:ring-slate-800`} aria-hidden="true" />}
                         </span>
                         {/* Its name either way: under the icon, or for a screen reader. */}
                         <span className={words
                             ? `max-w-full ${packed ? 'px-1' : 'px-0.5'} text-center text-xs leading-tight whitespace-nowrap ${on ? 'font-semibold text-accent-fg' : 'font-medium text-slate-600 dark:text-slate-300'}`
                             : 'sr-only'}>
-                            {label}
+                            {talk && words ? <>
+                                <span className="invisible">{label}</span>
+                                <span ref={talkRef} data-talk-word="" className="absolute inset-x-0 bottom-1.5 overflow-hidden">
+                                    <span className="block text-center">{talkFits ? word : label}</span>
+                                    {all.map(w => <span key={w} data-word="" aria-hidden="true" className="invisible block h-0 px-0.5">{w}</span>)}
+                                </span>
+                            </> : label}
                         </span>
                         {mark && <span className="sr-only">, {t("Update available")}</span>}
                     </button>

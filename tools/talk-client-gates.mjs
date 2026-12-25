@@ -46,7 +46,8 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
     permissions: { query: async () => ({ state: 'granted' }) },
     mediaDevices: { getUserMedia: async () => { micsOpen++; const track = { stop() { micsOpen--; }, addEventListener() { } }; return { getTracks: () => [track], getAudioTracks: () => [track] }; } },
 } });
-globalThis.AudioContext = class { currentTime = 0; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
+let sounds = null;
+globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => ({ connect() { }, start() { }, stop() { } }); sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
 globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
@@ -138,6 +139,20 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     ok('...never more than the server takes at once', sent.at(-1).pcm.byteLength === 64_000 && sent.at(-1).pcm.byteLength <= 64 * 1024, sent.at(-1).pcm.byteLength);
     sent.at(-1).res(); await settle();
     sound = async () => ({ status: 204 });
+    await finish();
+}
+{
+    // The picture of the tutor's voice moves with what is heard, not with what has arrived.
+    const t = await begin();
+    const piece = (v) => Buffer.from(new Int16Array(2400).fill(Math.round(v * 32767)).buffer).toString('base64');
+    for (const v of [0.02, 0.15]) await t.push({ type: 'audio', data: piece(v) });
+    const at = (seconds) => { sounds.currentTime = seconds; return Math.round(talk.tutorLevel() * 100) / 100; };
+    const seen = [at(0.01), at(0.08), at(0.17), at(0.3)];
+    ok('the tutor is seen as loud as it is heard: nothing before the sound, each piece in its turn, nothing after', seen.join() === '0,0.12,0.9,0', seen);
+    sounds.currentTime = 0;
+    await t.push({ type: 'audio', data: piece(0.15) });
+    await t.push({ type: 'interrupted' });
+    ok('...and an answer cut off is still at once', at(0.08) === 0, at(0.08));
     await finish();
 }
 {
@@ -326,6 +341,35 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     waiting('start')[0].rej(Object.assign(new Error('busy'), { status: 409, data: { reason: 'busy', talk: 12 } })); await started;
     void talk.takeOverTalk(); await settle();
     ok('ending the talk of another page names the one it was told of', waiting('endRunning')[0]?.args[0] === 12, waiting('endRunning')[0]?.args);
+}
+
+{
+    // The picture: who speaks moves it, and in silence nothing does.
+    const built = await esbuild.build({
+        stdin: { contents: "export { stepFrame, newFrame } from './src/components/talk/talkMotion';", resolveDir: ROOT, loader: 'ts' },
+        bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent',
+        plugins: [{ name: 'talk', setup(b) {
+            b.onResolve({ filter: /\/talk$/ }, () => ({ path: 'talk', namespace: 'stub' }));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: 'export const micLevel = () => 0, tutorLevel = () => 0, talkMode = () => "paused", useTalk = { subscribe() {}, getState() {} };' }));
+        } }],
+    });
+    const { stepFrame, newFrame } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+    const run = (f, seconds, ...rest) => { for (let i = 0; i < seconds * 60; i++) stepFrame(f, 1 / 60, ...rest); return f; };
+    const f = newFrame('listening');
+    run(f, 1, 'listening', 0.05, 0, false);
+    ok('an open microphone in a quiet room draws nothing that moves', f.settled && f.learner === 0, f);
+    run(f, 0.2, 'listening', 0.6, 0, false);
+    ok('the learner\'s voice moves it within a fifth of a second', !f.settled && f.learner > 0.8, f.learner);
+    run(f, 1.5, 'listening', 0, 0, false);
+    ok('...and it comes to rest again after', f.settled, f);
+    const out = f.out;
+    run(f, 0.3, 'speaking', 0, 0.8, false);
+    ok('the tutor\'s voice takes over the picture, and its waves run outward', f.mix.speak > 0.95 && f.tutor > 0.7 && f.out > out, f);
+    run(f, 1.5, 'paused', 0, 0, false);
+    ok('paused, all of it stops', f.settled && f.mix.rest === 1, f);
+    const still = newFrame('speaking');
+    run(still, 1, 'speaking', 0, 0.8, true);
+    ok('with motion switched off nothing travels, and the colour still follows the voice', still.out === 0 && still.round === 0 && still.tutor > 0.7, still);
 }
 
 console.log(`\ntalk-client-gates: ${pass} passed, ${fail} failed`);
