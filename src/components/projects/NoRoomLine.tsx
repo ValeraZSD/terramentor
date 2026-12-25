@@ -17,14 +17,19 @@ export function NoRoomLine({ courses, className }: { courses: Project[]; classNa
     const navigate = useAppNavigate();
     const full = useAutomatic() === 'room';
     const held = useHeld();
-    if (!full || courses.every(c => !isStudied(c) || held.some(h => h.id === c.id))) return null;
+    const short = full && courses.some(c => isStudied(c) && !held.some(h => h.id === c.id));
     return (
-        <div data-no-room="" className={cx('flex flex-wrap items-center gap-x-4 gap-y-2', className)}>
-            <p className="flex items-start gap-1.5 min-w-0 text-sm text-strong">
-                <CircleAlert className="w-4 h-4 mt-[0.15em] shrink-0 text-warning" aria-hidden="true" />
-                <span className="min-w-0">{t("Not enough space on this device to download every course.")}</span>
+        // The live region stays mounted, so the sentence is read out when it appears.
+        <div data-no-room={short} className={short ? cx('flex flex-wrap items-center gap-x-4 gap-y-2', className) : undefined}>
+            <p role="status" className="flex items-start gap-1.5 min-w-0 text-sm text-strong">
+                {short && (
+                    <>
+                        <CircleAlert className="w-4 h-4 mt-[0.15em] shrink-0 text-warning" aria-hidden="true" />
+                        <span className="min-w-0">{t("Not enough space on this device to download every course.")}</span>
+                    </>
+                )}
             </p>
-            <Button size="sm" onClick={() => navigate('/settings#downloads')}>{t("Downloads")}</Button>
+            {short && <Button size="sm" onClick={() => navigate('/settings#downloads')}>{t("Downloads")}</Button>}
         </div>
     );
 }
