@@ -42,14 +42,16 @@ globalThis.__keyboard = () => keyboard;
 const waiting = (name) => calls.filter(c => c.name === name);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 
-let micsOpen = 0, micNode = null;
-const node = () => ({ connect: (to) => to, disconnect() { }, port: {}, gain: {} });
+let micsOpen = 0, micNode = null, micDelay = null, permission = 'granted';
+/** What was played, as the speaker would have it: each piece's start, and where in it, and when it was stopped; and the loudness set along the way. */
+const played = [], ramps = [];
+const node = () => ({ connect: (to) => to, disconnect() { }, port: {}, gain: { value: 1, cancelScheduledValues() { }, setValueAtTime(v, at) { ramps.push([v, at]); }, linearRampToValueAtTime(v, at) { ramps.push([v, at]); } } });
 Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
-    permissions: { query: async () => ({ state: 'granted' }) },
-    mediaDevices: { getUserMedia: async () => { micsOpen++; const track = { stop() { micsOpen--; }, addEventListener() { } }; return { getTracks: () => [track], getAudioTracks: () => [track] }; } },
+    permissions: { query: async () => ({ state: permission }) },
+    mediaDevices: { getUserMedia: async () => { if (micDelay) await micDelay; micsOpen++; const track = { stop() { micsOpen--; }, addEventListener() { } }; return { getTracks: () => [track], getAudioTracks: () => [track] }; } },
 } });
 let sounds = null;
-globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => ({ connect() { }, start() { }, stop() { } }); sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
+globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
 globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
@@ -157,6 +159,127 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     ok('...and an answer cut off is still at once', at(0.08) === 0, at(0.08));
     await finish();
 }
+/** 100 ms of voice at a loudness, as the server sends it; `n` counts the pieces of the talk. */
+const tenth = (n, loud = 0.15) => ({ type: 'audio', at: n * 100, data: Buffer.from(new Int16Array(2400).fill(Math.round(loud * 32767)).buffer).toString('base64') });
+const WORDS = ['Leaves are green', ' because they reflect', ' the green light.'];
+/** An answer of three seconds, sent a second and a half ahead of the voice as the engine does. */
+async function answers(t, pieces = 30, quiet = -1) {
+    sounds.currentTime = 0; played.length = 0; ramps.length = 0;
+    for (let n = 0; n < pieces; n++) {
+        if (n % 10 === 0 && WORDS[n / 10]) await t.push({ type: 'said', text: WORDS[n / 10], at: n * 100 });
+        await t.push(tenth(n, n === quiet ? 0 : 0.15));
+    }
+}
+/** The clock of the speaker and the page's own, at `seconds`. */
+const at = async (seconds) => { sounds.currentTime = seconds; mock.timers.tick(100); await settle(); };
+{
+    const t = await begin();
+    await answers(t);
+    const early = now().said;
+    await at(0.95); const first = now().said;
+    await at(1.3); const second = now().said;
+    await at(3.1); const all = now().said;
+    ok('the tutor\'s words are drawn as they are heard, not as they arrive', early === 'Leaves' && first === 'Leaves are green' && second === 'Leaves are green because' && all === 'Leaves are green because they reflect the green light.', [early, first, second, all]);
+    await finish(); talk.clearLostWords();
+
+    const s = await begin();
+    sounds.state = 'suspended';
+    await answers(s, 11);
+    ok('...and all at once when the browser lets nothing be heard', now().said === 'Leaves are green because they reflect', now().said);
+    const heardThen = []; sound = async (...args) => { heardThen.push(args[4]); return { status: 204 }; };
+    micNode.port.onmessage({ data: { samples: new Float32Array(1600).fill(0.1) } }); await settle();
+    ok('...and the server is not told that nothing was heard', heardThen[0] === null, heardThen);
+    sound = async () => ({ status: 204 });
+    await finish(); talk.clearLostWords();
+}
+{
+    // Somebody is heard over the tutor.
+    const t = await begin();
+    await answers(t, 30, 9);
+    await at(1.25);
+    const told = []; sound = async (...args) => { told.push(args[4]); return { status: 204 }; };
+    const mic = async () => { micNode.port.onmessage({ data: { samples: new Float32Array(1600).fill(0.1) } }); await settle(); };
+    await mic();
+    ok('the server hears from the page how far the voice was heard', told[0] === 1200, told);
+    await t.push({ type: 'hold' });
+    const stops = played.map(p => p.stopped).filter(x => x !== null);
+    ok('the voice falls silent over an eighth of a second, not dead', JSON.stringify(ramps.slice(-2)) === '[[1,1.25],[0,1.37]]' && stops.length > 0 && stops.every(x => x === 1.37), [ramps, stops]);
+    ok('...at once for whoever looks', now().speaking === false && talk.tutorLevel() === 0 && talk.talkMode(now()) === 'listening', now().speaking);
+    const words = now().said;
+    await at(3); await mic();
+    ok('while it waits no word more is drawn, and it says it stands still', now().said === words && words === 'Leaves are green because' && told[1] === 1200, [words, now().said, told]);
+    played.length = 0;
+    await t.push({ type: 'go-on' });
+    const [one, two] = played;
+    ok('it goes on from the gap before the word it was held in, softly', now().speaking && Math.abs(one.from - 3.05) < 1e-6 && Math.abs(one.skip - 0.09) < 0.011 && Math.abs(two.from - one.from - 0.01) < 0.011 && ramps.at(-1)[0] === 1, [one, two, ramps.slice(-2)]);
+    ok('...with nothing left out and nothing played twice', played.length === 21, played.length);
+    await t.push(tenth(30));
+    ok('...and what comes next comes behind it', Math.abs(played.at(-1).from - (one.from + 0.01 + 2.0)) < 0.02, played.at(-1));
+    await at(5.4);
+    ok('...with its words', now().said === 'Leaves are green because they reflect the green light.', now().said);
+
+    await t.push({ type: 'hold' });
+    played.length = 0;
+    await t.push({ type: 'interrupted' });
+    await t.push({ type: 'go-on' });
+    ok('a turn of the learner\'s ends it for good', played.length === 0 && !now().speaking, played);
+    await t.push({ type: 'open', heard: '' });
+    await t.push({ type: 'said', text: 'Right. So the', at: 3100 });
+    await t.push({ type: 'unsaid', length: 6 });
+    await at(9);
+    ok('words the tutor was cut off before it said are not drawn', now().said === 'Right.', now().said);
+    await t.push({ type: 'hold' });
+    await t.push({ type: 'words', unsaved: [], heard: '', said: 'Right.', next: '', held: false });
+    await t.push(tenth(31));
+    ok('a page that missed the end of a wait is not left silent', played.length === 1 && now().speaking, [played, now().speaking]);
+    sound = async () => ({ status: 204 });
+    await finish(); talk.clearLostWords();
+}
+{
+    // Stop and typing: cut off here, before the server knows.
+    const t = await begin();
+    await answers(t, 20);
+    await at(0.85);
+    talk.hushTalk(); await settle();
+    ok('Stop says how far the voice was heard', waiting('stop')[0]?.args[1] === 800, waiting('stop')[0]?.args);
+    played.length = 0;
+    await t.push(tenth(20));
+    ok('...and what was on its way is not played', played.length === 0 && !now().speaking, played);
+    await t.push({ type: 'interrupted' });
+    await t.push(tenth(21));
+    ok('...while the next answer is', played.length === 1, played);
+    waiting('stop')[0].res(); await settle();
+    void talk.sayInTalk('Why?'); await settle();
+    ok('so does a typed question', typeof waiting('say')[0]?.args[2] === 'number', waiting('say')[0]?.args);
+    waiting('say')[0].res({ ok: true }); await settle();
+    await finish(); talk.clearLostWords();
+}
+{
+    // Pressing Talk: the microphone and the engine are waited for together, where the browser need not ask.
+    const press = async (state_, denied = false) => {
+        calls.length = 0; permission = state_;
+        let open; micDelay = new Promise((res, rej) => { open = denied ? () => rej(Object.assign(new Error('no'), { name: 'NotAllowedError' })) : res; });
+        micDelay.catch(() => { });
+        const going = talk.startTalk({ nodeId: 5 }); await settle();
+        const before = waiting('start').length;
+        open(); await settle(); micDelay = null;
+        return { before, going };
+    };
+    events = async function* (_id, signal) { await new Promise(r => signal.addEventListener('abort', r)); };
+    let p = await press('granted');
+    ok('the engine is asked for while the microphone still opens', p.before === 1 && waiting('start').length === 1, p.before);
+    waiting('start')[0].res(state()); await p.going; await finish();
+    p = await press('prompt');
+    ok('...but not while the browser still asks the learner', p.before === 0 && waiting('start').length === 1, p.before);
+    waiting('start')[0].res(state()); await p.going; await finish();
+    p = await press('granted', true);
+    ok('a microphone that does not open calls the start off', waiting('start')[0].args[2].aborted && now().phase === 'idle' && now().problem?.kind === 'mic-blocked', [now().phase, now().problem]);
+    waiting('start')[0].res(state()); await p.going; await settle();
+    ok('...and ends a talk that had begun', waiting('end').length === 1, calls.map(c => c.name));
+    waiting('end')[0].res(state({ state: 'ended' })); await settle();
+    permission = 'granted';
+    talk.clearTalkNotice();
+}
 {
     // What was found has arrived and the answer is being made: the tutor has not gone back to listening.
     const t = await begin();
@@ -219,7 +342,7 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     talk.clearLostWords();
     t = await begin();
     await t.push({ type: 'heard', text: 'It needs ATP.' });
-    await t.push({ type: 'said', text: 'Exactly.' });
+    await t.push({ type: 'said', text: 'Exactly.', at: 0 });
     await t.push({ type: 'heard', text: 'And NADPH?', next: true });
     const lost = await last([1, 'user', 'It needs ATP.'], [2, 'assistant', 'Exactly.'], [3, 'user', 'And NADPH?']);
     ok('words the End could not save stay on the screen', JSON.stringify(lost) === JSON.stringify([[null, 'It needs ATP.'], [null, 'Exactly.'], [null, 'And NADPH?']]), lost);
@@ -254,7 +377,7 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     // The typed question was saved by the End, the answer to it was not: one of each.
     let t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'user', text: 'Why?', cut: false, unsaved: true });
-    await t.push({ type: 'said', text: 'Because.' });
+    await t.push({ type: 'said', text: 'Because.', at: 0 });
     let over = talk.endTalk(); await settle();
     waiting('end')[0].res(ended([[2, 'assistant', 'Because.']], { conversationId: 9 })); await over; await settle();
     ok('the lost words are the ones the server names, not as many as it counts', words() === 'Because.' && now().lost[0].sure, now().lost);
@@ -263,7 +386,7 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
 
     t = await begin();
     await t.push({ type: 'heard', text: 'It needs ATP.' });
-    await t.push({ type: 'said', text: 'Exact' });
+    await t.push({ type: 'said', text: 'Exact', at: 0 });
     over = talk.endTalk(); await settle();
     waiting('end')[0].rej(new Error('offline')); await over; await settle();
     ok('an End that got no answer keeps the words being spoken', words() === 'It needs ATP. Exact', now().lost);
@@ -346,6 +469,34 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     if (arrives) waiting('say')[0].res({ ok: true }); else waiting('say')[0].rej(new Error('ended'));
     await sent;
     ok(`a question still on its way at the End is handed back, and says later that it ${how}`, back.text === 'Why green?' && back.said !== null && await back.said === arrives, back);
+    talk.clearLostWords();
+}
+{
+    // The answer comes between the End and the message box asking for what is left.
+    await begin();
+    talk.typeInTalk('Why green? ');
+    const sent = talk.sayInTalk('Why green?'); await settle();
+    await finish();
+    waiting('say')[0].res({ ok: true }); await sent;
+    const back = talk.takeTalkDraft();
+    ok('a question the tutor got after the End is not handed back', back.text === '' && back.said === null && now().problem === null, back);
+    await begin();
+    talk.typeInTalk('Why green?');
+    const changed = talk.sayInTalk('Why green?'); await settle();
+    talk.typeInTalk('Why green? And why not blue?');
+    await finish();
+    waiting('say')[0].res({ ok: true }); await changed;
+    ok('...unless it was changed since', talk.takeTalkDraft().text === 'Why green? And why not blue?');
+    await begin();
+    talk.typeInTalk('Why green?');
+    const old = talk.sayInTalk('Why green?'); await settle();
+    const slow = waiting('say')[0];
+    await finish(); talk.takeTalkDraft();
+    await begin();
+    talk.typeInTalk('Why green?');
+    slow.res({ ok: true }); await old;
+    ok('...and an answer to the talk before empties no field of the next', now().draft === 'Why green?', now().draft);
+    await finish(); talk.takeTalkDraft();
     talk.clearLostWords();
 }
 {

@@ -46,7 +46,7 @@ const KEY = 'AIzaFAKE-talk-gate-key-0042';
 
 /** An engine that says what the test tells it to and remembers what it was given. */
 function fakeEngine() {
-    const f = { started: null, audio: [], answers: [], instructs: [], prompts: [], paused: 0, resumed: 0, closed: 0, emit: null };
+    const f = { started: null, audio: [], answers: [], instructs: [], prompts: [], notes: [], paused: 0, resumed: 0, closed: 0, emit: null };
     f.factory = (onEvent) => {
         f.emit = onEvent;
         return {
@@ -55,6 +55,7 @@ function fakeEngine() {
             answer: (id, name, response, scheduling) => f.answers.push({ id, name, response, scheduling }),
             instruct: (t) => f.instructs.push(t),
             prompt: (t) => f.prompts.push(t),
+            note: (t) => f.notes.push(t),
             pause: () => { f.paused++; onEvent({ type: 'link', up: false }); },
             resume: () => { f.resumed++; onEvent({ type: 'link', up: true }); },
             close: () => { f.closed++; onEvent({ type: 'link', up: false }); onEvent({ type: 'closed' }); },
@@ -64,6 +65,12 @@ function fakeEngine() {
 }
 const heard = (f, text) => f.emit({ type: 'heard', text });
 const speaks = (f, text) => { f.emit({ type: 'audio', data: 'AAAA' }); f.emit({ type: 'said', text }); };
+
+/** The engine at work: each piece of text comes with a second of voice behind it. */
+const second = Buffer.alloc(48_000).toString('base64');
+const tells = (f, ...texts) => { for (const text of texts) { f.emit({ type: 'said', text }); f.emit({ type: 'audio', data: second }); } };
+const breaks = (f) => { f.emit({ type: 'voice', on: true }); f.emit({ type: 'interrupted' }); f.emit({ type: 'turn' }); };
+const quiet = (f) => f.emit({ type: 'voice', on: false });
 
 const { geminiSetup } = await import('../server/live/gemini.js');
 const { createTalkSession, TALK_VOICE } = await import('../server/talk/session.js');
@@ -714,6 +721,156 @@ try {
         turn(3, 12000);
         ok('what it forgets is told again as text, once', t.f.instructs.length === 1 && t.f.instructs[0].includes('answer 0') && (turn(4, 14000), t.f.instructs.length === 1), String(t.f.instructs.length));
         t.s.end('learner');
+    }
+
+    section('2b. broken into');
+    {
+        const { isListening } = await import('../server/talk/listening.js');
+        const { wordsHeard, joinSpoken } = await import('../src/utils/spokenWords.ts');
+        const follows = ['Mm-hmm.', 'mhm', 'Uh-huh.', 'Hmm.', 'Yes.', 'Okay, okay.', 'Yeah, right.', 'I see.', 'Got it.', 'أها', '아하', '음.', 'Ага.', 'Мм-хм.', '嗯哼', 'うん、うん。', 'हम्म', 'อืม', 'أوكيه', 'Ja, ja.', 'Да.', 'Угу', '嗯。', 'はい。', '네', 'हाँ', 'Sí, claro.', 'Vâng.', 'ครับ', 'Oui.', 'Tak.', 'Evet.'];
+        const turns = ['Wait.', 'Why?', 'No.', 'Stop.', 'Yes?', 'Okay?', 'Yes, but why green', 'Wait, sorry. What is a gradient?', 'Nee.', 'Подожди.', 'Нет.', 'Ем', '等等。', '不是', '아니요', 'いいえ', 'لا', 'नहीं', 'हम', 'ไม่', 'Okay so what about water', 'Hello', '', '...'];
+        ok('what only says "I follow" is told from a turn, in any of the languages', follows.every(isListening) && !turns.some(isListening), [follows.filter(x => !isListening(x)), turns.filter(isListening)]);
+
+        const pieces = [{ at: 0, text: 'Leaves are green' }, { at: 1000, text: ' because they reflect' }, { at: 2000, text: ' it.' }];
+        const all = pieces.map(p => p.text).join('');
+        const upTo = (ms) => all.slice(0, wordsHeard(pieces, ms));
+        ok('the words are placed in the voice, whole ones only', upTo(-1) === '' && upTo(0) === 'Leaves' && upTo(1200) === 'Leaves are green because' && upTo(9000) === all, [upTo(0), upTo(1200), upTo(9000)]);
+        let grows = true; for (let ms = 0, last = 0; ms < 4000; ms += 10) { const n = wordsHeard(pieces, ms); if (n < last || /\w/.test(all[n] ?? '') && /\w/.test(all[n - 1] ?? '')) grows = false; last = n; }
+        ok('...and never fewer as it goes on, nor half a word', grows);
+        const zh = '光反应发生在类囊体薄膜上。';
+        ok('...a character at a time where no spaces are written', wordsHeard([{ at: 0, text: zh }], 550) > 3 && wordsHeard([{ at: 0, text: zh }], 550) < zh.length - 3, wordsHeard([{ at: 0, text: zh }], 550));
+        ok('two halves of an answer are joined as they were said', [joinSpoken('chlorophyll, which', 'absorbs red'), joinSpoken('It is green.', 'Now water'), joinSpoken('of the', 'Right, so'), joinSpoken('光反', '应'), joinSpoken('and', ' then')].join('|') === 'chlorophyll, which absorbs red|It is green. Now water|of the… Right, so|光反应|and then');
+
+        // A real turn: at once, and the words end where the voice did.
+        let t = await makeTalk();
+        heard(t.f, 'Why green?');
+        tells(t.f, 'Leaves are green', ' because they reflect', ' the green light', ' of the sun');
+        t.s.heardTo(1300);
+        breaks(t.f);
+        /** The learner's words that wait for their turn to end, as the page draws them. */
+        const waiting = () => t.events.filter(e => e.type === 'open').at(-1)?.heard;
+        const types = () => t.events.map(e => e.type).filter(x => ['hold', 'go-on', 'interrupted'].includes(x)).join();
+        ok('the voice is held the moment the engine hears somebody', types() === 'hold', types());
+        t.clock += 1000;
+        heard(t.f, 'Wait, what is light?');
+        ok('real words end the answer at once', types() === 'hold,interrupted' && waiting() === 'Wait, what is light?', [types(), waiting()]);
+        ok('...and what is kept ends where the voice ended', words(t) === 'L:Why green? | T:Leaves are green because~', words(t));
+        ok('...and the engine is told the same, without being asked to speak', t.f.notes.length === 1 && t.f.notes[0].includes('Leaves are green because"') && t.f.prompts.length === 1, [t.f.notes, t.f.prompts]);
+        quiet(t.f);
+        tells(t.f, 'Light is energy.'); t.clock += 2000; t.f.emit({ type: 'turn' });
+        ok('...and their words open the next turn', words(t).endsWith(' | L:Wait, what is light? | T:Light is energy.'), words(t));
+        t.s.pause(); t.s.resume();
+        ok('...and the recap tells no word the learner did not hear', t.f.instructs.at(-1).includes('because') && !t.f.instructs.at(-1).includes('of the sun'));
+        t.s.end('learner');
+
+        // "Mm-hm": the engine takes its sentence up by itself.
+        t = await makeTalk();
+        heard(t.f, 'Why green?');
+        tells(t.f, 'Leaves hold chlorophyll,', ' which absorbs');
+        t.f.emit({ type: 'said', text: ' red and blue' });
+        t.s.heardTo(900);
+        breaks(t.f);
+        heard(t.f, 'Mm-hmm.');
+        ok('"mm-hm" does not end the answer, and is waited out in case more follows', types() === 'hold', types());
+        quiet(t.f);
+        t.f.emit({ type: 'said', text: 'which absorbs the red' });
+        ok('...it goes on when the tutor does', types() === 'hold,go-on', types());
+        t.f.emit({ type: 'audio', data: second }); tells(t.f, ' and the blue.');
+        t.clock += 9000; t.f.emit({ type: 'turn' });
+        ok('...as one answer, without the words that were written down and never said, and without the "mm-hm"', words(t) === 'L:Why green? | T:Leaves hold chlorophyll, which absorbs which absorbs the red and the blue.', words(t));
+        ok('...and nothing is asked of the engine for it', t.f.prompts.length === 1 && t.f.notes.length === 0, t.f.prompts);
+        ok('...and what the page draws is what is kept', (() => { let s = ''; for (const e of t.events) { if (e.type === 'said') s += e.text; if (e.type === 'unsaid') s = s.slice(0, e.length); if (e.type === 'open') break; } return s === t.kept.at(-1).text; })());
+        t.s.end('learner');
+
+        // A noise with no words at all, and an engine that stays silent after it.
+        t = await makeTalk({ wordsMs: 40, goOnMs: 40 });
+        heard(t.f, 'Why green?');
+        tells(t.f, 'Leaves hold chlorophyll,', ' which absorbs');
+        t.s.heardTo(900);
+        breaks(t.f);
+        await wait(90);
+        ok('a voice that still goes on is waited for', types() === 'hold', types());
+        quiet(t.f);
+        await wait(600);
+        ok('a sound without words lets the answer go on', types().startsWith('hold,go-on'), types());
+        ok('...and an engine that stays silent is asked, once, to take its sentence up', t.f.prompts.length === 2 && /which absorbs/.test(t.f.prompts[1]), t.f.prompts);
+        ok('...and if it still does not, what was said is kept', words(t) === 'L:Why green? | T:Leaves hold chlorophyll, which absorbs~', words(t));
+        t.s.end('learner');
+
+        // "Yes" to a question is an answer.
+        t = await makeTalk();
+        tells(t.f, 'Is it green?', ' Think about');
+        t.s.heardTo(1050);
+        breaks(t.f); heard(t.f, 'Yes.');
+        ok('"yes" to a question of the tutor\'s is an answer', types() === 'hold,interrupted' && waiting() === 'Yes.', [types(), words(t)]);
+        t.s.end('learner');
+
+        // "Okay" and then more.
+        t = await makeTalk();
+        tells(t.f, 'Leaves are green', ' because they reflect'); t.s.heardTo(1500);
+        breaks(t.f); heard(t.f, 'Okay,'); heard(t.f, ' but why?');
+        ok('"okay" that turns into a question is a turn, all of it', types() === 'hold,interrupted' && waiting() === 'Okay, but why?', [types(), waiting()]);
+        t.s.end('learner');
+
+        // The page plays on after the engine is done.
+        t = await makeTalk();
+        heard(t.f, 'Why green?');
+        tells(t.f, 'Leaves are green', ' because they reflect', ' the green light.'); t.f.emit({ type: 'turn' });
+        const open = words(t);
+        t.s.heardTo(1300);
+        t.f.emit({ type: 'voice', on: true });
+        heard(t.f, 'Wait.');
+        ok('an answer is over when it has been heard, not when it was sent', open === '' && words(t) === 'L:Why green? | T:Leaves are green because~', [open, words(t)]);
+        t.s.end('learner');
+        t = await makeTalk();
+        heard(t.f, 'Why green?');
+        tells(t.f, 'They reflect it.'); t.f.emit({ type: 'turn' });
+        tells(t.f, 'And one thing more.');
+        t.clock += 1200; await wait(1150);
+        ok('...then it is kept whole', words(t).startsWith('L:Why green? | T:They reflect it.') && !t.kept[1].cut, words(t));
+        t.s.end('learner');
+
+        // Stop, a typed turn, Pause and End, each in the middle of the voice.
+        for (const [how, press] of [['Stop', s => s.hush()], ['a typed turn', s => s.say('And water?')], ['Pause', s => s.pause()], ['End', s => s.end('learner')]]) {
+            for (const holding of [false, true]) {
+                t = await makeTalk();
+                tells(t.f, 'Leaves are green', ' because they reflect', ' the green light');
+                t.s.heardTo(1300); if (holding) breaks(t.f);
+                press(t.s);
+                ok(`${how}${holding ? ' while it waits' : ''} keeps the words up to there`, t.kept[0].text === 'Leaves are green because' && t.kept[0].cut, words(t));
+                if (how === 'a typed turn') {
+                    ok('...and the engine knows before it is asked', t.f.notes.length === 1, t.f.notes);
+                    if (!holding) t.f.emit({ type: 'interrupted' });
+                    tells(t.f, 'It splits.');
+                    ok('...and the answer to it is heard', t.events.at(-1).type === 'audio', t.events.at(-1));
+                }
+                t.s.end('learner');
+            }
+        }
+        // The link goes while the page waits.
+        t = await makeTalk();
+        tells(t.f, 'Leaves are green', ' because they reflect'); t.s.heardTo(500);
+        breaks(t.f); t.f.emit({ type: 'link', up: false }); t.f.emit({ type: 'link', up: true });
+        ok('a link lost while it waits ends the wait', types() === 'hold,interrupted' && words(t) === 'T:Leaves are~' && /line dropped/.test(t.f.prompts.at(-1)), [types(), words(t), t.f.prompts]);
+        t.s.end('learner');
+        // A page that says nothing of how far it is: reckoned by the clock.
+        t = await makeTalk();
+        tells(t.f, 'Leaves are green', ' because they reflect', ' the green light');
+        t.clock += 1380; breaks(t.f); t.clock += 1500; heard(t.f, 'Stop.');
+        ok('without word from the page the clock tells how far it was heard', words(t) === 'T:Leaves are green because~', words(t));
+        const seen = []; t.s.attach(e => seen.push(e)); ok('a page that comes back hears that nothing is held', seen.at(-1).held === false, seen.at(-1));
+        t.s.end('learner');
+
+        const { geminiEngine } = await import('../server/live/gemini.js');
+        const on = {}, sent = [], got = [];
+        const e = geminiEngine({ key: 'k', onEvent: x => got.push(x), open: async () => ({ readyState: 1, addEventListener: (n, f) => { on[n] = f; }, send: m => sent.push(JSON.parse(m)), close() { } }) });
+        const says = (m) => on.message({ data: JSON.stringify(m) });
+        const up = e.start({ instructions: 'x', tools: [], proactiveVideo: false, voiceOnly: TALK_VOICE }); await settle(); says({ setupComplete: {} }); await up;
+        says({ voiceActivity: { type: 'ACTIVITY_START', audioOffset: '1s' } }); says({ voiceActivity: { type: 'ACTIVITY_END' } });
+        ok('the engine\'s ear is passed on', JSON.stringify(got.filter(x => x.type === 'voice')) === '[{"type":"voice","on":true},{"type":"voice","on":false}]', got);
+        e.note('You were cut off.');
+        ok('a note asks for no answer', sent.at(-1).clientContent?.turnComplete === false && sent.at(-1).clientContent.turns[0].role === 'user', sent.at(-1));
+        e.close();
     }
 
     section('3. nothing runs unattended');
