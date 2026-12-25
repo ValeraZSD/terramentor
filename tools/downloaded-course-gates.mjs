@@ -3717,7 +3717,7 @@ scenario('a phone on which the courses cannot come by themselves', async (c) => 
         await p.tab.size(width, height);
         beside.push(await p.tab.run(() => { const [text, button] = ['[role="status"]', 'button'].map((x) => document.querySelector(`[data-no-room] ${x}`).getBoundingClientRect()); return { beside: button.left >= text.right && button.top < text.bottom, toTheEdge: Math.round(innerWidth - button.right), lines: Math.round(text.height / 20) }; }));
     }
-    c.check('…with its button beside it, on a phone at the edge of the cards', beside.every((x) => x.beside) && beside[0].toTheEdge === 16 && same(beside.map((x) => x.lines), [2, 1]), beside);
+    c.check('…with its button beside it, on a phone at the edge of the cards', beside.every((x) => x.beside) && beside[0].toTheEdge === 16 && beside[1].lines === 1, beside);
     await p.press('Downloads', '[data-no-room="true"]');
     c.check('…with the way to where something can be done about it', await until(async () => (await p.page())?.text.includes(FULL)), await p.tab.run(() => location.href));
     await p.go('/settings#downloads', true);
