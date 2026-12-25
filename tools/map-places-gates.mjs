@@ -513,6 +513,7 @@ console.log('\n--- a large library ---');
     const t0 = performance.now();
     await growMap([old], batch, { threshold: 0.7, limit: 240, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 700 - 0.5, 0]])) });
     ticking = false;
+    most = Math.max(most, performance.now() - last);
     const took = performance.now() - t0;
     check('1,200 topics at once do not hold the server up', most < took / 8, `${Math.round(most)} of ${Math.round(took)} ms`);
 }
