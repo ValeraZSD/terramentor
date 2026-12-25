@@ -35,6 +35,7 @@
 import { createHash } from 'node:crypto';
 import { deviceId, syncIsOn } from './syncChanges.js';
 import { checkRequest } from './syncMaster.js';
+import { SyncHttpError } from './syncHttp.js';
 import { WIRE_PROTOCOL, cached } from './syncWire.js';
 import { originalKind, sniffMediaType } from './fileKinds.js';
 import { FILE_HOLDERS, HASH, keyOf, namedFiles } from './storedFiles.js';
@@ -75,7 +76,18 @@ export function fileKindOk(store, head) {
  * in one go, the app answered nothing for minutes.
  */
 const SLICE_MS = 20;
-const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+/** Turns for other work in a long loop: `if (turns.due()) await turns.give()`. Stopped meanwhile, the loop ends there. */
+function turnsFor(stopped) {
+    let since = performance.now();
+    return {
+        due: () => performance.now() - since >= SLICE_MS,
+        give: async () => {
+            await new Promise(resolve => setImmediate(resolve));
+            if (stopped()) throw new SyncHttpError('stopped', 'sync was stopped');
+            since = performance.now();
+        },
+    };
+}
 
 /** SHA-256 of `size` bytes read through `read(offset, length)`, a part at a time. */
 function digestOf(read, size) {
@@ -281,8 +293,10 @@ const mark = (db, f, state, reason, at) => cached(db, `INSERT INTO sync_files (s
  * older backup than its rows), one lost here is fetched (a start of the app
  * may ask it; a round after an edit need not). `fault(point)` is for the simulator ('part'): it
  * may throw to cut the round after a part; every whole part stays.
+ * `stopped` is asked at every pause in the first look, which can last minutes:
+ * true ends the round there, as it ends one between two requests.
  */
-export async function fileRound(db, stores, master, { now = Date.now(), fault = null, recheck = false } = {}) {
+export async function fileRound(db, stores, master, { now = Date.now(), fault = null, recheck = false, stopped = () => false } = {}) {
     if (!syncIsOn(db)) throw new Error('sync is off for this library');
     ensureFileTables(db);
     const at = new Date(now).toISOString();
@@ -292,17 +306,16 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
     for (const s of STORES) stores?.[s]?.dropStaleParts?.(STALE_PART_MS, now);
     const named = namedFiles(db);
     const marks = new Map(cached(db, 'SELECT store, hash, state, reason FROM sync_files').all().map(m => [keyOf(m.store, m.hash), m]));
-    for (const [k, m] of marks) {
-        if (!named.has(k)) cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(m.store, m.hash);
-    }
+    db.transaction(() => {
+        for (const [k, m] of marks) {
+            if (!named.has(k)) cached(db, 'DELETE FROM sync_files WHERE store = ? AND hash = ?').run(m.store, m.hash);
+        }
+    })();
 
     const up = [], down = [];
-    let sliceStart = performance.now();
+    const turns = turnsFor(stopped);
     for (const [k, f] of named) {
-        if (performance.now() - sliceStart >= SLICE_MS) {
-            await nextTurn();
-            sliceStart = performance.now();
-        }
+        if (turns.due()) await turns.give();
         const m = marks.get(k);
         if (m?.state === 'both') {
             if (!recheck) continue;
@@ -336,6 +349,8 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         for (const [j, f] of batch.entries()) {
             const a = res.answers[j] ?? {};
             if (a.have) mark(db, f, 'both', null, at);
+            // Deleted here since the look above: nothing to send, and its row goes up next round.
+            else if (a.lack && !stores[f.store].exists(f.hash)) tally.waiting++;
             else if (a.lack) {
                 // Whatever an older mark said, the master lacks it: unmarked
                 // before the upload, so one cut here resumes next round.
@@ -353,7 +368,11 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             }
         }
     }
-    for (const f of down) await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
+    for (const f of down) {
+        // Its last row was deleted here meanwhile: nothing would ever free it again.
+        if (!namedHere(db, f.store, f.hash)) continue;
+        await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
+    }
     return tally;
 }
 
@@ -438,15 +457,19 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
  * What a Sync screen counts: files the rows name, how many are here, how many
  * wait (named, not here: their rows show a placeholder), the files kept on
  * this computer with why, and the files whose bytes from the master this
- * computer refused (`refused`, among the waiting).
+ * computer refused (`refused`, among the waiting). `stopped` as in `fileRound`.
  */
-export function fileState(db, stores) {
+export async function fileState(db, stores, { stopped = () => false } = {}) {
     const named = namedFiles(db);
     const marked = (state) => (hasFileTable(db)
         ? cached(db, 'SELECT store, hash, reason, at FROM sync_files WHERE state = ? ORDER BY at DESC').all(state)
             .filter(m => named.has(keyOf(m.store, m.hash)))
         : []);
     let here = 0;
-    for (const f of named.values()) if (stores[f.store]?.exists(f.hash)) here++;
+    const turns = turnsFor(stopped);
+    for (const f of named.values()) {
+        if (turns.due()) await turns.give();
+        if (stores[f.store]?.exists(f.hash)) here++;
+    }
     return { named: named.size, here, waiting: named.size - here, local: marked('local'), refused: marked('refused') };
 }
