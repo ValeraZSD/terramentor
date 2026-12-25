@@ -24,10 +24,11 @@
  * ready behind the sea, and the tide then runs out over it. Every other way out
  * is a short fade.
  */
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, lazy, type ReactNode, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, Circle, CircleDashed, ListTree, Loader2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Circle, CircleDashed, Globe2, ListTree, Loader2, Palmtree, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { api } from '../../api';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useAccentVars } from '../../hooks/useAccentVars';
 import { useDialogFocus } from '../../hooks/useDialogFocus';
@@ -43,10 +44,12 @@ import { storedError } from '../../utils/serverText';
 import { Button, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
+import { SegmentedControl } from '../ui/SegmentedControl';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
 import { useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
+import { globeInk } from './globe/globeInk';
 import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
 import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } from './sceneState';
 import { useFirstLessonWritten } from './useFirstLesson';
@@ -54,6 +57,9 @@ import {
     type CreationRun, canRetry, cancelCreationRun, closeCreationView, continueCreationRun,
     footOffersStudy, isRunLive, reopenFormFrom, retryCreationRun, runFoot, takeOpening, useCreationRuns,
 } from './creationRuns';
+
+/** Only for who picks it: the library's globe is a good deal of code. */
+const CreationGlobe = lazy(() => import('./CreationGlobe'));
 
 /** `pressed`: the words have begun to go and the page under it is still the old
  *  one. From `waiting` on it is no dialog any more: the next page is opened. */
@@ -116,6 +122,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const openProject = useStore(s => s.openProject);
     const studyProject = useStore(s => s.studyProject);
     const showConfirm = useStore(s => s.showConfirm);
+    const addToast = useStore(s => s.addToast);
     const dark = isDarkTheme(useStore(s => s.theme));
     // A run met on another device, or after a reload, came without its colour.
     const ofCourse = useStore(s => s.projects.find(p => p.id === run.projectId)?.color);
@@ -142,6 +149,23 @@ function RunScreen({ run }: { run: CreationRun }) {
     }
     const m = memory.current!;
 
+    // ---- which picture: the islands, or the learner's own globe
+    const picked = useStore(s => s.creationView);
+    const pick = useStore(s => s.setCreationView);
+    const pageTint = useStore(s => s.pageTint);
+    /** This computer gives topics their places by meaning; null while that is being asked. */
+    const [mapped, setMapped] = useState<boolean | null>(null);
+    useEffect(() => {
+        let gone = false;
+        api.getEmbeddingStatus({ probe: false }).then(
+            s => { if (!gone) setMapped(was => was ?? (s.config.enabled && s.config.vecAvailable)); },
+            () => { if (!gone) setMapped(was => was ?? false); });
+        return () => { gone = true; };
+    }, []);
+    const globe = picked === 'globe' && mapped !== false;
+    /** Pressed on this screen: a picture that then cannot come is not left without a word. */
+    const pressed = useRef(false);
+
     const [drawable, setDrawable] = useState(true);
     const root = useRef<HTMLDivElement>(null);
     const width = useElementWidth(root);
@@ -155,10 +179,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envKey = [shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envKey = [globe, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
-    const pictured = drawable && !narrow && noRoom !== envKey;
+    const pictured = (globe || drawable) && !narrow && noRoom !== envKey;
     /** The plain water of a late picture has come in: before, the page shows through it. */
     const [flooded, setFlooded] = useState(false);
     const listed = useRef(false);
@@ -180,7 +204,8 @@ function RunScreen({ run }: { run: CreationRun }) {
     // ---- opening: the words come once the sea is there, and the form this
     // screen grew out of goes when it is covered
     const opening = useRef(takeOpening(run.key));
-    const [late, setLate] = useState(false);
+    // The globe does not come out of the button: it rises over a plain page.
+    const [late, setLate] = useState(globe);
     const covered = !pictured || (late ? flooded : frame.covers);
     useEffect(() => {
         if (late || covered || frame.begun) return;
@@ -287,10 +312,20 @@ function RunScreen({ run }: { run: CreationRun }) {
         const v = (own || getComputedStyle(document.documentElement).getPropertyValue('--accent-rgb')).trim().split(/[\s,]+/).map(Number);
         return [v[0] / 255, v[1] / 255, v[2] / 255] as [number, number, number];
     }, [accent]);
-    const next = useMemo(() => seaInk(accentRgb, dark), [accentRgb, dark]);
+    // The page's tint is in the globe's colours, which are read off the document.
+    const next = useMemo(() => globe ? globeInk(dark) : seaInk(accentRgb, dark), [globe, accentRgb, dark, pageTint]); // eslint-disable-line react-hooks/exhaustive-deps
     // The words change colour with the picture they stand on, not before it.
     const [drawnInk, setDrawnInk] = useState(next);
     const sea = pictured ? drawnInk : next;
+
+    /** The other picture takes up where the run is, over the plain colour of this one. */
+    const show = (view: typeof picked) => {
+        listed.current = true;
+        standing.current = false;
+        pressed.current = true;
+        setFlooded(true);
+        void pick(view);
+    };
 
     const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> | null => {
         const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
@@ -413,8 +448,33 @@ function RunScreen({ run }: { run: CreationRun }) {
             )}
             style={accent}
         >
-            {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
-            {pictured && (
+            {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1 transition-colors duration-300', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
+            {pictured && globe && (
+                <Suspense fallback={null}>
+                    <CreationGlobe
+                        memory={memory}
+                        openedAt={openedAt}
+                        projectId={run.projectId ?? null}
+                        look={look}
+                        envKey={envKey}
+                        width={width}
+                        height={height}
+                        resumed={listed.current}
+                        leaving={going === 'ebbing'}
+                        onDrawn={() => { standing.current = true; setDrawnInk(next); }}
+                        onFrame={setFrame}
+                        onLeft={closeCreationView}
+                        onNone={() => {
+                            listed.current = true;
+                            standing.current = false;
+                            setMapped(false);
+                            if (pressed.current) addToast('info', t("The globe cannot be drawn right now, so the islands are back."));
+                        }}
+                        onNoRoom={() => setNoRoom(envKey)}
+                    />
+                </Suspense>
+            )}
+            {pictured && !globe && (
                 <CreationScene
                     memory={memory}
                     openedAt={openedAt}
@@ -445,10 +505,24 @@ function RunScreen({ run }: { run: CreationRun }) {
                 {/* What a stop or a failure says for itself further down. */}
                 <p role="status" className="sr-only">{run.status === 'complete' && !landing ? now : null}</p>
                 <div className="flex shrink-0 items-start justify-between gap-2">
-                    <div ref={starts} className={cx('flex', press)}>
+                    <div ref={starts} className={cx('flex gap-2', press)}>
                         {narrow
                             ? <IconButton {...chip} label={t("Outline")} icon={<ListTree className="h-5 w-5" />} onClick={() => setDetails(true)} />
                             : <Button {...chip} icon={<ListTree className="h-5 w-5" aria-hidden="true" />} onClick={() => setDetails(true)}>{t("Outline")}</Button>}
+                        {mapped && !narrow && (pictured || !drawable) && (
+                            <div className="flex rounded-lg" style={{ background: sea.chip, color: sea.ink }}>
+                                <SegmentedControl
+                                    track={false}
+                                    label={t("How the course is shown")}
+                                    value={globe ? 'globe' : 'islands'}
+                                    onChange={show}
+                                    options={[
+                                        { value: 'islands', label: <PictureName icon={<Palmtree className="h-5 w-5" aria-hidden="true" />} name={t("Islands")} short={phone} />, title: t("Islands") },
+                                        { value: 'globe', label: <PictureName icon={<Globe2 className="h-5 w-5" aria-hidden="true" />} name={t("Globe")} short={phone} />, title: t("Globe") },
+                                    ]}
+                                />
+                            </div>
+                        )}
                     </div>
                     <div ref={ends} className={cx('flex gap-2', press)}>
                         {live && !landing && (
@@ -538,6 +612,11 @@ function RunScreen({ run }: { run: CreationRun }) {
             {details && <RunDetails run={run} at={typeof details === 'string' ? Number(details.slice(1)) : null} onClose={() => setDetails(false)} />}
         </div>
     ), document.body);
+}
+
+/** One of the two pictures: its sign, and its name where there is room. */
+function PictureName({ icon, name, short }: { icon: ReactNode; name: string; short: boolean }) {
+    return <span className="flex items-center gap-1.5">{icon}<span className={short ? 'sr-only' : undefined}>{name}</span></span>;
 }
 
 /** Buttons on the water share one line; where they need two, each fills its own. */

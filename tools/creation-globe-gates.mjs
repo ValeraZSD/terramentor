@@ -1,0 +1,201 @@
+// tools/creation-globe-gates.mjs — a course being written, on the learner's globe.
+//
+// Run:  node tools/creation-globe-gates.mjs
+//
+// Three claims. The server gives a course's saved topics their places while the course is
+// still being written, without a model call and without moving what was there
+// (server/atlasArrivals.js). The names it gives them are the names the screen knows them by.
+// And the lights drawn over the globe come on for a topic that is written AND has a place,
+// once, and are all on at the end (src/components/creation/globe/globeLights.ts).
+//
+// The embedding model is a stub on this machine: a text's vector is its subject's direction
+// with a little noise, so what belongs together is known before the server is asked.
+
+import { createRequire } from 'node:module';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
+const scratch = mkdtempSync(join(tmpdir(), 'creation-globe-gates-'));
+process.env.DB_PATH = join(scratch, 'gate.db');
+process.env.VAULT_ROOT = join(scratch, 'vault');
+process.env.DATA_DIR = scratch;
+
+const DIM = 48;
+let seed = 7;
+const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const unit = (v) => { const n = Math.hypot(...v); return v.map(x => x / n); };
+const some = () => unit(Array.from({ length: DIM }, () => rnd() - 0.5));
+const SUBJECTS = Object.fromEntries(['Rivers', 'Chords', 'Knots', 'Birds', 'Coins'].map(s => [s, some()]));
+const vectorOf = (text) => {
+    // The last subject named: a topic's text begins with its parent's title.
+    const s = Object.keys(SUBJECTS).map(k => [text.lastIndexOf(k), k]).sort((a, b) => b[0] - a[0])[0];
+    const own = some();
+    return unit((s[0] < 0 ? some() : SUBJECTS[s[1]]).map((x, d) => x + own[d] * 0.2));
+};
+let named = 0, embedded = 0, down = false;
+const stub = createServer((req, res) => {
+    let body = '';
+    req.on('data', c => { body += c; });
+    req.on('end', () => {
+        const say = (code, json) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json)); };
+        if (!req.url.endsWith('/embeddings')) { named++; return say(200, { choices: [{ message: { content: '{"name":"A land"}' } }] }); }
+        if (down) return say(503, { error: { message: 'stub: down' } });
+        const input = [].concat(JSON.parse(body).input);
+        embedded += input.length;
+        say(200, { data: input.map((text, index) => ({ index, embedding: vectorOf(text) })) });
+    });
+});
+await new Promise(r => stub.listen(0, '127.0.0.1', r));
+process.env.AI_PROVIDER = 'openai';
+process.env.AI_BASE_URL = `http://127.0.0.1:${stub.address().port}/v1`;
+process.env.AI_MODEL = 'stub-model';
+
+const B = new URL('../server/', import.meta.url).href;
+const { default: db, vecAvailable } = await import(B + 'database.js');
+const { buildAtlas } = await import(B + 'atlas.js');
+const { creationPaths, mapArrivals } = await import(B + 'atlasArrivals.js');
+const { routes } = await import(B + 'routes/atlas.js');
+
+let pass = 0, fail = 0;
+const check = (label, cond, extra = '') => {
+    if (cond) { pass++; console.log(`  ok    ${label}`); }
+    else { fail++; console.log(`  FAIL  ${label}${extra !== '' ? ` — ${extra}` : ''}`); }
+};
+if (!db.name.startsWith(scratch)) { console.log(`  FAIL  the gate is not on its scratch library — ${db.name}`); process.exit(1); }
+
+const setSetting = db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+setSetting.run('embedding_provider', 'openai');
+setSetting.run('embedding_model', 'stub-space');
+setSetting.run('ai_enabled', 'true');
+
+const addProject = (name) => Number(db.prepare('INSERT INTO projects (name) VALUES (?)').run(name).lastInsertRowid);
+const addNode = (project, parent, title, position, note = 0) => Number(db.prepare(
+    'INSERT INTO nodes (project_id, parent_id, title, position, is_note) VALUES (?, ?, ?, ?, ?)').run(project, parent, title, position, note).lastInsertRowid);
+
+// ---- names ------------------------------------------------------------------
+console.log('\n--- a node is known by its place in the course ---');
+const course = addProject('Being written');
+{
+    // Saved out of order, as two parts of a course can be.
+    const later = addNode(course, null, 'Chords two', 1);
+    const early = addNode(course, null, 'Chords one', 0);
+    const section = addNode(course, early, 'Chords section', 0);
+    const b = addNode(course, section, 'Chords b', 1), a = addNode(course, section, 'Chords a', 0);
+    const note = addNode(course, section, 'My own note', 2, 1);
+    const gone = addNode(course, section, 'Chords gone', 3);
+    db.prepare("UPDATE nodes SET deleted_at = '2026-01-01T00:00:00.000Z' WHERE id = ?").run(gone);
+    const paths = new Map(creationPaths(course).map(n => [n.id, n.path]));
+    check('phases, sections and topics are named by position, not by when they were saved',
+        paths.get(early) === 'p0' && paths.get(later) === 'p1' && paths.get(section) === 'p0s0' && paths.get(a) === 'p0s0t0' && paths.get(b) === 'p0s0t1',
+        JSON.stringify([...paths]));
+    check('a note and a deleted topic have no name', !paths.has(note) && !paths.has(gone) && paths.size === 5);
+    check('another course has none of them', creationPaths(course + 1).length === 0);
+}
+
+// ---- the map ----------------------------------------------------------------
+if (!vecAvailable) console.log('SKIPPED: sqlite-vec is not available on this build, so there is no map.');
+else {
+    console.log('\n--- its topics take their places while it is written ---');
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const placesOf = (map) => new Map(map.regions.flatMap(r => {
+        const u = unit(r.u), e1 = unit(cross(Math.abs(u[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1], u)), e2 = unit(cross(u, e1));
+        return r.topics.map(t => [t.id, unit(u.map((v, k) => v + e1[k] * (t.x - r.x) / r.radius * r.cap + e2[k] * (t.y - r.y) / r.radius * r.cap))]);
+    }));
+    const degrees = (a, b) => Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180 / Math.PI;
+
+    db.prepare('DELETE FROM nodes').run();
+    const old = addProject('Old');
+    const oldIds = ['Rivers', 'Knots', 'Birds'].flatMap(s => Array.from({ length: 12 }, (_, i) => addNode(old, null, `${s} ${i}`, i)));
+    await mapArrivals(old);
+    const before = placesOf(await buildAtlas({ names: false }));
+    check('the library is on the map', oldIds.every(id => before.has(id)));
+
+    const phase = addNode(course, null, 'Chords', 0), section = addNode(course, phase, 'Chords by ear', 0);
+    const topics = Array.from({ length: 8 }, (_, i) => addNode(course, section, `Chords ${i}`, i));
+    named = 0; embedded = 0;
+    const first = await mapArrivals(course);
+    const now = placesOf(first.atlas);
+    check('every new topic has a place at once', first.ready === true && topics.every(id => now.has(id)));
+    check('...and the phase itself, which the planet turns to', now.has(phase));
+    check('...under the name the screen knows it by', first.nodes.find(n => n.id === topics[3])?.path === 'p0s0t3');
+    check('only what is new is asked of the embedding model', embedded === 10, embedded);
+    const moved = oldIds.map(id => degrees(before.get(id), now.get(id))).sort((a, b) => a - b);
+    check('nothing that lay there is laid out again', moved[Math.floor(moved.length / 2)] < 3, moved.at(-1).toFixed(1));
+    const homes = new Set(first.atlas.regions.filter(r => r.topics.some(t => topics.includes(t.id))).map(r => r.id));
+    check('topics of one subject lie together', homes.size === 1, homes.size);
+    check('no region is named meanwhile: the chat model is the course writer\'s', named === 0, named);
+
+    const more = Array.from({ length: 4 }, (_, i) => addNode(course, phase, `Coins ${i}`, i + 1));
+    const second = await mapArrivals(course);
+    const later = placesOf(second.atlas);
+    check('the next part joins, and the first one is still there', more.every(id => later.has(id)) && topics.every(id => later.has(id)));
+
+    addNode(course, phase, 'Coins of a model that is away', 9);
+    down = true;
+    const without = await mapArrivals(course);
+    check('a model that does not answer is said, with the map there is', without.ready === false && without.atlas.regions.length > 0);
+    down = false;
+}
+
+// ---- the request ------------------------------------------------------------
+console.log('\n--- the request ---');
+{
+    const call = async (body) => {
+        const out = { code: 200, json: null };
+        const route = routes.calls.find(c => c.method === 'post' && c.args[0] === '/api/atlas/arrivals');
+        const res = { status(c) { out.code = c; return res; }, json(j) { out.json = j; return res; } };
+        await route.args.at(-1)({ body }, res, () => { });
+        return out;
+    };
+    for (const projectId of [undefined, 0, -1, 1.5, 'x']) check(`"${projectId}" is not a course`, (await call({ projectId })).code === 400);
+    const ok = await call({ projectId: course });
+    check('a course gets the map and its nodes', ok.code === 200 && Array.isArray(ok.json?.nodes) && !!ok.json?.atlas);
+}
+
+// ---- the lights -------------------------------------------------------------
+console.log('\n--- the lights ---');
+{
+    const esbuild = createRequire(import.meta.url)('esbuild');
+    mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
+    const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
+    await esbuild.build({
+        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
+        bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'lights.mjs'), logLevel: 'silent',
+    });
+    const L = await import(pathToFileURL(join(dir, 'lights.mjs')).href);
+    rmSync(dir, { recursive: true, force: true });
+
+    const leaf = (title, status) => ({ key: title, title, status, children: [] });
+    const run = (statuses, over = {}) => ({
+        name: 'Course', status: 'running', shape: 'full', attempt: 1, startedAt: Date.now(), track: null,
+        tree: [{ key: 'p', title: 'Phase', status: 'generating', children: [{ key: 's', title: 'Section', status: 'generating', children: statuses.map((s, i) => leaf(`T${i}`, s)) }] }],
+        ...over,
+    });
+    let m = L.foldScene(null, run(['pending', 'pending', 'pending']), 0, 'create');
+    m = L.foldScene(m, run(['created', 'generating', 'pending']), 10);
+    const [a, b] = m.tree[0].sections[0].topics;
+    check('the scene names its topics as the server does', a.id === 'p0s0t0' && m.tree[0].id === 'p0', a.id);
+    const at = (s) => ({ u: [0, 0, 1], from: [0, 0, 1], movedAt: -1, at: s });
+    check('a topic that is not written stays dark', L.litFrom(b, at(2)) === Infinity);
+    check('one that is written is lit when it is written', L.litFrom(a, at(2)) === a.doneAt);
+    check('...or as soon as it has a place, when that comes later', L.litFrom(a, at(20)) > 20 && L.litFrom(a, at(20)) < 21);
+    check('it is counted when its spark lands, not before',
+        L.landedAt(L.sceneAt(m, a.doneAt + L.LANDED_S - 0.05)) === 0 && L.landedAt(L.sceneAt(m, a.doneAt + L.LANDED_S + 0.05)) === 1);
+    check('a spark is counted before it is out of the air', L.LANDED_S <= L.FLIGHT_S);
+    m = L.foldScene(m, run(['created', 'created', 'created'], { status: 'complete' }), 20);
+    check('at the end all of them are counted', L.landedAt(L.sceneAt(m, 40)) === 3, L.landedAt(L.sceneAt(m, 40)));
+
+    const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
+    const mid = L.placeAt(glide, 5.35);
+    check('a light on land that moved glides with it', L.placeAt(glide, 5)[1] > 0.999 && L.placeAt(glide, 9)[0] === 1 && Math.abs(Math.hypot(...mid) - 1) < 1e-6 && mid[0] > 0.3 && mid[1] > 0.3);
+}
+
+await new Promise(r => stub.close(r));
+try { db.close(); } catch { }
+try { rmSync(scratch, { recursive: true, force: true }); } catch { }
+console.log(`\ncreation globe gates: ${pass} passed, ${fail} failed`);
+process.exitCode = fail ? 1 : 0;
