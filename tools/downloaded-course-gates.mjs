@@ -734,7 +734,7 @@ scenario('a course taken off the phone while the computer is asked for one', asy
     g.log.length = 0;
     g.rule = (r) => (isCopy(r) && g.log.filter(isCopy).length ? { hold: wait.held } : 'pass');
     const ending = tab.run(inPage.keep, last.id);
-    await until(() => g.log.filter(isCopy).length === 2);
+    await until(async () => g.log.filter(isCopy).length === 2 && same(await other.run(inPage.held), [last.id])); // that tab hears of it a moment later
     c.check('taken off in another tab at the very end of its download', await remove(other, last) === 'gone' && same(await kept(), [[], []]), await kept());
     wait.open();
     const end = await ending;
