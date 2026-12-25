@@ -349,8 +349,6 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
         for (const [j, f] of batch.entries()) {
             const a = res.answers[j] ?? {};
             if (a.have) mark(db, f, 'both', null, at);
-            // Deleted here since the look above: nothing to send, and its row goes up next round.
-            else if (a.lack && !stores[f.store].exists(f.hash)) tally.waiting++;
             else if (a.lack) {
                 // Whatever an older mark said, the master lacks it: unmarked
                 // before the upload, so one cut here resumes next round.
@@ -368,11 +366,7 @@ export async function fileRound(db, stores, master, { now = Date.now(), fault = 
             }
         }
     }
-    for (const f of down) {
-        // Its last row was deleted here meanwhile: nothing would ever free it again.
-        if (!namedHere(db, f.store, f.hash)) continue;
-        await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
-    }
+    for (const f of down) await fetchFile(db, stores[f.store], f, master, base, tally, at, fault);
     return tally;
 }
 
@@ -381,6 +375,9 @@ async function sendFile(db, store, f, from, master, base, tally, at, fault) {
     // Each part moves the file on, or the master names where it stands: a
     // master that answers neither ends the file's turn.
     for (let tries = 2 * Math.ceil(f.size / FILE_PART_BYTES) + 2; tries > 0; tries--) {
+        // Deleted here since the look, or between two parts: nothing to send,
+        // and its row goes up next round.
+        if (!store.exists(f.hash)) break;
         const data = store.readRange(f.hash, offset, Math.min(FILE_PART_BYTES, f.size - offset));
         const res = await master.put({ ...base, store: f.store, hash: f.hash, size: f.size, offset }, data);
         tally.requests++;
@@ -409,6 +406,8 @@ async function fetchFile(db, store, f, master, base, tally, at, fault) {
         const offset = store.partSize(f.hash);
         const res = await master.get({ ...base, store: f.store, hash: f.hash, offset });
         tally.requests++;
+        // Its last row was deleted here meanwhile: kept, nothing would ever free it again.
+        if (!namedHere(db, f.store, f.hash)) { store.dropPart(f.hash); return; }
         const size = res?.size;
         // A part here longer than the file (the master refuses the offset) can
         // only be wrong: the next round starts the file again.

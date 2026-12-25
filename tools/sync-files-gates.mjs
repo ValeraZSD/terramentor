@@ -245,6 +245,25 @@ console.log('--- a first look at many files leaves the app its turns ---');
     check('a file whose last row was deleted here is not fetched again', [r2.fetched, d2.stores.vault.exists(gone)], [2, false]);
     w.close();
 }
+{
+    // The same between two parts of a file larger than one.
+    const w = world({ desktops: 2 });
+    const [d, d2] = w.ds;
+    const c = course(d, { original: pdf(5 * MB) });
+    const gone = c.files.original.hash;
+    const remove = (x) => { x.run('DELETE FROM documents WHERE file_hash = ?', gone); x.stores.vault.remove(gone); };
+    await w.rows(d);
+    await w.rows(d2);
+    let parts = 0;
+    const r = await F.fileRound(d.db, d.stores, { ...w.net, put: (q, bytes) => { const out = w.net.put(q, bytes); if (q.hash === gone && ++parts === 1) remove(d); return out; } }, { now: w.sim.now });
+    check('a file deleted here between two parts ends its upload, and the others go up', [parts, r.sent], [1, 2]);
+
+    w.master.stores.vault.put(c.files.original.bytes);
+    parts = 0;
+    const r2 = await F.fileRound(d2.db, d2.stores, { ...w.net, get: (q) => { const out = w.net.get(q); if (q.hash === gone && ++parts === 2) remove(d2); return out; } }, { now: w.sim.now });
+    check('...and one deleted during its download leaves nothing behind', [parts, r2.fetched, d2.stores.vault.exists(gone), d2.stores.vault.partSize(gone)], [2, 2, false, 0]);
+    w.close();
+}
 
 // ============================================================================
 console.log('--- the round ---');
