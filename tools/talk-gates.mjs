@@ -737,6 +737,24 @@ try {
         const whole = await cut({ limitUsd: 5 });
         whole.f.emit({ type: 'turn' }); whole.f.emit(costing(0.1));
         whole.s.pause();
+        const waits = await cut({ limitUsd: 5, holdMs: 40 });
+        waits.f.emit({ type: 'turn' }); waits.f.emit(costing(0));
+        heard(waits.f, 'It is green because');
+        waits.f.emit({ type: 'audio', data: second });
+        const before = waits.s.state().usd;
+        waits.f.emit(costing(0.1));
+        await wait(90);
+        waits.s.pause();
+        ok('...nor one that was counted while it waited to be heard', Math.abs(waits.s.state().usd - before - 0.1) < 1e-5, [before, waits.s.state().usd]);
+        const unheard = await cut({ limitUsd: 5, holdMs: 5000 });
+        unheard.f.emit({ type: 'turn' }); unheard.f.emit(costing(0.1));
+        heard(unheard.f, 'It is green because');
+        unheard.f.emit({ type: 'audio', data: second });
+        unheard.s.pause();
+        ok('one cut off before it was let out is counted too', Math.abs(unheard.s.state().usd - 0.5 - 25 * 12 / 1e6) < 1e-5, unheard.s.state().usd);
+        const lost = await cut({ limitUsd: 5 });
+        lost.f.emit({ type: 'link', up: false }); lost.f.emit({ type: 'link', up: true });
+        ok('...and one the link was lost in', Math.abs(lost.s.state().usd - 0.603) < 1e-5, lost.s.state().usd);
         ok('an answer the engine counted is not counted twice', Math.abs(whole.s.state().usd - 0.4) < 1e-5, whole.s.state().usd);
     }
     {

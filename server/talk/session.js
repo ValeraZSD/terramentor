@@ -178,7 +178,7 @@ export function createTalkSession({
     const unkept = [];
     let keptTurns = 0;
     let promptTokens = 0;
-    /** What the engine last counted, and the voice that came since: an answer cut off by a pause or the end is billed, and its count never comes. */
+    /** What the engine last counted, and the voice that came since: an answer cut off by a pause, the end or a lost link is billed, and its count never comes. */
     let lastCount = /** @type {any} */ ({});
     let uncountedBytes = 0;
     let recapDue = false;
@@ -438,6 +438,14 @@ export function createTalkSession({
         });
     }
 
+    /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */
+    function arrives(e) {
+        if (e.type === 'audio') uncountedBytes += Buffer.byteLength(String(e.data ?? ''), 'base64');
+        // The count for an answer the link was lost in never comes.
+        if (e.type === 'link' && !e.up) countCut();
+        onEvent(e);
+    }
+
     /** @param {any} e */
     function onEvent(e) {
         if (state === 'ended') return;
@@ -489,7 +497,6 @@ export function createTalkSession({
                 if (state === 'live') sayState();
                 return;
             case 'audio':
-                uncountedBytes += Buffer.byteLength(String(e.data ?? ''), 'base64');
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
                 if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
@@ -625,7 +632,7 @@ export function createTalkSession({
     return {
         id,
         async start() {
-            engine = startEngine(onEvent);
+            engine = startEngine(arrives);
             await engine.start({ instructions: instructions(), tools: TALK_TOOLS, proactiveVideo: false, voiceOnly: TALK_VOICE });
             if (state !== 'connecting') return;
             state = 'live';
