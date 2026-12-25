@@ -24,6 +24,7 @@
  * `tools/course-update-gates.mjs` can assert the rules on bare objects.
  */
 import { createHash } from 'node:crypto';
+import { onOtherPicture } from './pictureCovers.js';
 
 /** The author-owned fields of each kind of item. `parent` is the owning node's
  *  uuid (a topic's parent, a question's, card's or link's topic). */
@@ -186,9 +187,17 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     }
 
     // A covered card asks with its picture. A plain JSON file brings none, so a card
-    // that has no picture here yet waits, base and all, for a file that brings it.
+    // that has no picture here yet, or another than the file's drawing was made on,
+    // waits, base and all, for a file that brings it.
     const noPicture = (u, l) => u.kind === 'card' && !!u.fields.covers && u.fields.media === undefined
-        && !l?.fields.covers && !l?.fields.media?.front?.some(m => m.kind === 'image');
+        && (!l?.fields.covers && !l?.fields.media?.front?.some(m => m.kind === 'image')
+            || !!l.held && !!u.source?.covers && onOtherPicture(u.source.covers, l.held));
+    /** The parts of a picture whose cards the learner deleted, by set: the file's drawing holds them still. */
+    const partsLeftOut = new Map();
+    const leaveOut = (u) => {
+        const { set, ask } = u.source?.covers ?? {};
+        if (set) partsLeftOut.set(set, [...(partsLeftOut.get(set) ?? []), ask]);
+    };
 
     const ops = [];
     const conflicts = [];
@@ -244,6 +253,12 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             }
             baseFields[f] = { hash: fieldHash(upFields[f]), edited };
         }
+        // A drawing is only true of the picture it was made on: while the learner keeps theirs, that picture stays,
+        // and is asked about again at the next update.
+        if (l.fields.covers && baseFields.covers?.edited && 'media' in take) {
+            delete take.media;
+            if (b?.fields?.media) baseFields.media = b.fields.media; else delete baseFields.media;
+        }
         if (ORDERED.has(u.kind) && !placed) {
             if (b?.fields?.position) baseFields.position = b.fields.position;
         } else if (ORDERED.has(u.kind)) {
@@ -282,6 +297,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (ORDERED.has(u.kind)) baseFields.position = { hash: fieldHash(u.position ?? null), edited: 0 };
         // Under a topic the learner deleted and still has deleted: it stays out with it.
         if (u.parentRef != null && withheld.has(u.parentRef)) {
+            if (b) leaveOut(u);
             if (b) newBase.push(baseEntry(u.kind, upKey(u), baseFields, upFields.parent));
             continue;
         }
@@ -293,6 +309,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             // The learner deleted it. Unchanged in the file: it stays deleted.
             const changed = deletedChanged(u, b);
             const ck = deletedKey(u);
+            if (!changed || !chosen(ck)) leaveOut(u);
             if (!changed) { newBase.push(baseEntry(u.kind, upKey(u), baseFields, upFields.parent)); continue; }
             if (!chosen(ck)) {
                 conflicts.push({ key: ck, kind: u.kind, uuid: upKey(u), field: 'deleted', label: u.label, where: u.where, mine: null, file: u.fields, unknownBase: false });
@@ -466,6 +483,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         reorder: summary.nothing ? [] : reorder,
         conflicts,
         newBase,
+        partsLeftOut,
         exportedAt: upstream.exportedAt ?? base?.exportedAt ?? null,
         summary,
         items,

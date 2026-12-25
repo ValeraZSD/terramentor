@@ -38,12 +38,14 @@ export function ownShapes(card, covers) {
  * Put one drawing on every card of the set, without the parts whose cards were
  * deleted. The order and what is no card's own
  * (the mode, a cover that never had a card) are the lowest number's among the
- * cards not in `last`. Worked out from the cards' contents alone, so two devices
+ * cards not in `last`, which also take the picture of today: it can be another
+ * file than when they were deleted. Worked out from the cards' contents alone, so two devices
  * with the same cards write the same drawing and have nothing more to tell each
  * other. Returns how many cards changed, or null when the parts are together more
  * than a picture can have: each card then keeps the drawing it has, whole.
+ * `gone`: numbers of cards the learner deleted for good, which no row tells of.
  */
-export function settleCoverSet(set, projectId, { last = [] } = {}) {
+export function settleCoverSet(set, projectId, { last = [], gone = [] } = {}) {
     const cards = [];
     for (const card of cardsOfSet(set, projectId)) {
         const covers = parseCovers(card.covers);
@@ -53,7 +55,7 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
     if (!cards.length || cards[0].late) return 0;
     const own = new Map();
     for (const { card, covers } of cards) if (!own.has(covers.ask)) own.set(covers.ask, ownShapes(card, covers));
-    const known = new Set(numbersOf(set, projectId));
+    const known = new Set([...numbersOf(set, projectId), ...gone]);
     const shapes = [], placed = new Set();
     const place = (n) => { if (!placed.has(n)) { placed.add(n); shapes.push(...own.get(n)); } };
     for (const s of cards[0].covers.shapes) {
@@ -66,8 +68,11 @@ export function settleCoverSet(set, projectId, { last = [] } = {}) {
     if (kept.length > MAX_COVERS) return null;
     let changed = 0;
     db.transaction(() => {
-        for (const { card, covers } of cards) {
-            const column = coversColumn({ ...covers, hide: cards[0].covers.hide, shapes: kept });
+        const { covers: { hide, w, h }, card: { media } } = cards[0];
+        for (const { card, covers, late } of cards) {
+            const moved = late && card.media !== media;
+            if (moved) stmt('UPDATE flashcards SET media = ? WHERE id = ?').run(media, card.id);
+            const column = coversColumn({ ...covers, ...(moved ? { w, h } : {}), hide, shapes: kept });
             changed += stmt('UPDATE flashcards SET covers = ? WHERE id = ? AND covers IS NOT ?').run(column, card.id, column).changes;
         }
     })();

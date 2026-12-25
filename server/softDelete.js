@@ -134,12 +134,13 @@ const isLive = ([t, id]) => !!prep(`SELECT 1 FROM ${t} WHERE id = ? AND deleted_
 /**
  * Bring back a deleted row and exactly the rows it took with it.
  * `{ restored, ids }` on success, `ids` being the rows the learner had deleted; `{ refused: 'not_deleted' | 'parent_deleted' }` when
- * there is nothing to restore here. `app: true` also restores a row the app
+ * there is nothing to restore here, `{ refused: 'picture_full' }` when a topic brings a picture more parts than it can have. `app: true` also restores a row the app
  * withdrew (a report's undo); the learner's Restore never sees those.
  */
 export function restore(table, id, { app = false } = {}) {
     if (!isContentTable(table)) throw new Error(`No soft delete for ${table}`);
-    return db.transaction(() => {
+    const full = new Error('picture_full');
+    const bringBack = db.transaction(() => {
         const row = rowOf(table, id);
         if (!row || !row.deleted_at) return { refused: 'not_deleted' };
         if (row.deleted_by != null && !(app && row.deleted_by === BY_APP)) return { refused: 'not_deleted' };
@@ -158,9 +159,16 @@ export function restore(table, id, { app = false } = {}) {
         // the library has no stamp yet: stamped now, before it can be edited.
         if (table === 'projects' || table === 'nodes') stampUnstampedLessons(db);
         // The parts a topic brings back are on the other cards' drawing again, as its delete took them off.
-        for (const set of new Set(covered.map(c => c.cover_set))) settleCoverSet(set, row.project_id, { last: covered.map(c => c.id) });
+        for (const set of new Set(covered.map(c => c.cover_set))) {
+            if (settleCoverSet(set, row.project_id, { last: covered.map(c => c.id) }) === null) throw full;
+        }
         return { restored, row, ids };
-    })();
+    });
+    // Thrown, so that nothing of it stays written.
+    try { return bringBack(); } catch (err) {
+        if (err === full) return { refused: 'picture_full' };
+        throw err;
+    }
 }
 
 /**
