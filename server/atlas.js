@@ -92,6 +92,7 @@ const nextTick = () => new Promise(resolve => setImmediate(resolve));
  * Every mapped topic with the metadata the atlas paints onto it. Ordered by id
  * so a whole layout is deterministic: region assignment is a single pass and
  * would otherwise depend on SQLite's row order.
+ * `unreadable` counts those left out for good: their vector is there, and is not all numbers.
  */
 async function loadTopics() {
     const rows = db.prepare(`
@@ -156,6 +157,7 @@ async function loadTopics() {
     // 4-byte alignment, so viewing it throws RangeError on some rows.
     const vecStmt = db.prepare('SELECT embedding FROM vec_nodes WHERE rowid = ?');
     const out = [];
+    let unreadable = 0;
     for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
         const raw = vecStmt.get(r.id)?.embedding;
@@ -163,12 +165,12 @@ async function loadTopics() {
         const copy = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
         const vec = new Float32Array(copy);
         // One number that is none makes every comparison with it false.
-        if (!Number.isFinite(vec.reduce((s, v) => s + v, 0))) continue;
+        if (!Number.isFinite(vec.reduce((s, v) => s + v, 0))) { unreadable++; continue; }
         out.push({ ...r, vec });
         // Yield: this loop is the longest uninterrupted stretch of the build.
         if (i % YIELD_EVERY === YIELD_EVERY - 1) await nextTick();
     }
-    return out;
+    return { read: out, unreadable };
 }
 
 /**
@@ -1235,7 +1237,7 @@ async function buildAtlasNow({
     if (redraw) invalidateAtlas();
     let began = edition;
 
-    const everything = await loadTopics();
+    const { read: everything, unreadable } = await loadTopics();
     const active = everything.filter(t => !t.archived);
     const topics = includeArchived ? everything : active;
     const totalTopics = db.prepare(
@@ -1252,7 +1254,7 @@ async function buildAtlasNow({
     const { regions, threshold, seedCapped } = regionSimilarity == null
         ? await placeTopics(everything, {
             archived: includeArchived, redraw, limit: MAX_REGIONS,
-            waiting: () => countTopics() - everything.length,
+            waiting: () => countTopics() - everything.length - unreadable,
             layout: async (some) => layoutAfresh(some, await deriveThreshold(sample(some, SAMPLE_SIZE))),
             arrange: arrangeRegion,
             labelOf: (r) => pickLabel(r).topicId,
