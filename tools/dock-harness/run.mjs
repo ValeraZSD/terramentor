@@ -448,7 +448,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     };
     const card = () => $$('[data-task-bar]')[0];
     const wide = () => card().className.includes('w-[22rem]');
-    const corner = () => !card().className.includes('left-1/2') && card().style.transform === '';
+    const corner = () => !card().className.includes('left-1/2') && card().style.transform === '' && card().style.insetInlineEnd !== '';
     await show([lessons, map]);
     await at('/project/7/dashboard');
     check("on the course's own page it is one line in the corner that says what goes on",
@@ -465,6 +465,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...with only small jobs left it names the one that runs', [wide(), corner(), said()], [false, true, map.label]);
     await show([{ ...map, status: 'queued', queuePosition: 1 }, { ...lessons, projectId: 5, projectName: 'Human anatomy' }]);
     check('...and work for another course names that course on a line of its own', said(), 'Preparing more lessons and practiceHuman anatomy');
+    check('...in the direction of that name, not of the interface', $$('[data-task-bar] [data-own-line]').map(x => x.textContent), ['Human anatomy']);
     await show([lessons]);
     check('...with one task left it is the same line, and its press opens a record', [wide(), summary()?.getAttribute('aria-haspopup')], [false, 'dialog']);
     await click(summary());

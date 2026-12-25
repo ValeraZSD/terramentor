@@ -242,12 +242,12 @@ function useReadyWords(ready: CourseReady | null, only = false) {
     // What goes on, and the course it is for where that is another one.
     const elsewhere = work.projectId != null && work.projectId !== projectId ? work.projectName : null;
     const doing = say === 'first' ? tr("Writing your first lesson") : work.kind === 'feed' ? tr("Preparing more lessons and practice") : taskTitle(work, tr);
-    if (say !== 'study') return { title: doing, doing, elsewhere, state: projectName ?? tr(KIND_LABEL.feed), about: '', own: false };
+    if (say !== 'study') return { title: doing, doing, elsewhere, state: projectName ?? tr(KIND_LABEL.feed), ownState: !!projectName, about: '', own: false };
     const title = tr("You can study now");
     if (lessons) return { title, doing, elsewhere, state: doing, about: projectName ?? '', own: true };
     // The writer has gone on to another course, or only small jobs are left: which one is ready says more than their names.
     // Not on a row with its own Stop: that says what it stops.
-    return projectName && !only ? { title, doing, elsewhere, state: projectName, about: '', own: false } : { title, doing, elsewhere, state: doing, about: elsewhere ?? '', own: true };
+    return projectName && !only ? { title, doing, elsewhere, state: projectName, ownState: true, about: '', own: false } : { title, doing, elsewhere, state: doing, about: elsewhere ?? '', own: true };
 }
 
 /** Its shape: a book to open, or work that goes on. */
@@ -257,8 +257,8 @@ function ReadyIcon({ ready, working = false }: { ready: CourseReady; working?: b
 }
 
 /** The two lines, in both kinds of row. */
-function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
-    phone: boolean; title: string; ownTitle: boolean; state: string; about: string; own: boolean;
+function RowText({ phone, title, ownTitle, state, ownState = false, about, own, wraps = false }: {
+    phone: boolean; title: string; ownTitle: boolean; state: string; ownState?: boolean; about: string; own: boolean;
     /** The second line is why it failed: what to do about it is at its end, so
      *  it is read whole (up to three lines), never cut. */
     wraps?: boolean;
@@ -272,7 +272,7 @@ function RowText({ phone, title, ownTitle, state, about, own, wraps = false }: {
                 <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
             ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
-                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{state}</span>
+                <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{ownState ? <OwnLine>{state}</OwnLine> : state}</span>
                 {about && <>
                     <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
@@ -435,7 +435,7 @@ function SummaryRow({ lead, running, ready, folded, count, phone, expanded, onTo
                     // Open, the list right above says the rest.
                     ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
                     : folded && readyWords ? (readyWords.elsewhere
-                        ? <RowText phone={phone} ownTitle={false} title={readyWords.doing} state={readyWords.elsewhere} about="" own={false} />
+                        ? <RowText phone={phone} ownTitle={false} title={readyWords.doing} state={readyWords.elsewhere} ownState about="" own={false} />
                         : <span className="min-w-0 truncate text-help text-secondary">{readyWords.doing}</span>)
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
                     : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
