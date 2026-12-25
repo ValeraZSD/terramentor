@@ -59,6 +59,8 @@ const MANY: Pace = { field: 0.24, leg: 0.24, radian: 0.4, calm: 0.24, most: 9.6 
 /** Seconds, at the least, to fill a field the line runs through, and one it goes by. */
 const LEAST = 0.13;
 const LEAST_BY = 0.34;
+/** The shortest a number of the count is up, in seconds. */
+const COUNT_LEAST = 0.14;
 const JOURNEY_BRIEF = 2.6;
 const JOURNEY_ONE = 1.1;
 
@@ -173,6 +175,10 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
         const order = beat.map((_, k) => k).sort((a, b) => beat[a] - beat[b]);
         order.forEach((k, i) => { if (i) beat[k] = Math.max(beat[k], beat[order[i - 1]] + gap); });
         [...order].reverse().forEach((k, i) => { beat[k] = Math.min(beat[k], end - i * gap * 0.5); });
+    } else if (!still) {
+        // Every number is up long enough to be read: of two stops close together the first is counted a moment early.
+        const gap = Math.min(COUNT_LEAST, journey / count / 1.6);
+        for (let k = n - 2; k > 0; k--) beat[k] = Math.min(beat[k], beat[k + 1] - gap);
     }
 
     const jumpy = each && !few && !world.own && n > 11;

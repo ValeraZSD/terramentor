@@ -892,6 +892,10 @@ section('the film of any course');
                 if (plan.few && k && step.title && !(name?.from <= plan.arrive[k] && name.to > plan.arrive[k])) behind.push(`topic ${k + 1} is not named when the line is at it`);
             });
             check(`${name}: a topic is counted, and named, by the time the line is at its stop`, !behind.length, behind.slice(0, 5).join(' | '));
+            // Two stops close together were counted as one: 18, then 20.
+            const brief = plan.beat.slice(1).map((b, k) => b - plan.beat[k]).map((gap, k) => [k + 2, gap])
+                .filter(([, gap]) => gap < Math.min(0.14, (plan.end - plan.start) / plan.stops.length / 1.6) - 1e-6);
+            check(`${name}: every number of the count is up long enough to be read`, !brief.length, brief.slice(0, 5).map(([k, gap]) => `topic ${k} follows in ${gap.toFixed(3)} s`).join(' | '));
         }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
