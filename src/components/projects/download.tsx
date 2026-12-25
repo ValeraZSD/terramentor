@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { useStore } from '../../store';
 import { heldCourses, removeCourse, type HeldCourse } from '../../offline/courses';
-import { canDownload, downloadOf, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
+import { canDownload, downloadOf, isQuiet, isWatched, startDownload, stopDownload, useDownload, useHeld, type Download as Going } from '../../offline/downloads';
 import { automatic, leaveOut, letIn } from '../../offline/keepAll';
 import { countAnswers, waitingAnswers } from '../../offline/answerStore';
 import { useFocusGoesTo } from '../../hooks/useFocusGoesTo';
@@ -54,10 +54,7 @@ function limitsOf(course: HeldCourse): string[] {
 
 export async function download(course: Course): Promise<void> {
     const { addToast } = useStore.getState();
-    const going = downloadOf(course.id);
     letIn(course.id);
-    // On its way by itself, where nobody sees it: from here on it is one that was asked for.
-    if (going && going.is !== 'failed' && going.quiet) stopDownload(course.id);
     const end = await startDownload(course.id);
     if (!end) return;
     if ('why' in end) {
@@ -86,7 +83,7 @@ const comeAlone = () => ![null, 'off'].includes(automatic());
 
 /** By hand: it does not start again by itself. Undo leaves it as it was: one that came by itself has its place among those again, and nothing says how it went. */
 export function stop(course: Course): void {
-    const going = downloadOf(course.id), asked = !!going && !(going.is !== 'failed' && going.quiet);
+    const asked = !!downloadOf(course.id) && !isQuiet(course.id);
     leaveOut(course.id);
     stopDownload(course.id);
     if (comeAlone()) useStore.getState().addToast('info', i18n.t("Download stopped. “{{name}}” won't be downloaded automatically.", { name: isolate(course.name) }),

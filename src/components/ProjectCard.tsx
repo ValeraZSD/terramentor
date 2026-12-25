@@ -271,7 +271,8 @@ export default function ProjectCard({ project, away = false }: { project: Projec
     );
 
     // Over the bar: what the course holds and how much of it is done, or,
-    // while its topics are written or somebody has it downloaded, that.
+    // while its topics are written or a download somebody asked for has
+    // something to say, that.
     const meta = building ? (
         <span data-row="state" role="status" className="inline-flex items-center gap-1.5 min-w-0 text-accent-fg">
             <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" /> {t("Writing the topics…")}

@@ -11,7 +11,7 @@ import type { Project } from '../types';
 import { isHomeScreenApp } from '../utils/homeScreen';
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { heldCourses, listKnown, onCoursesChange, signedIn, type NotKept } from './courses';
-import { canDownload, downloadOf, startDownload, stopDownload } from './downloads';
+import { canDownload, downloadOf, isQuiet, startDownload, stopDownload } from './downloads';
 
 const RECORD = 'terramentor.keepAll';
 interface Said {
@@ -104,7 +104,7 @@ export function coursesListed(all: readonly Listed[]): void {
 
 /** Courses (uuid) that were asked for on this page, and until when that will do. */
 const missed = new Map<string, number>();
-/** The course this page is bringing by itself. */
+/** The course this page is bringing by itself, unless somebody has asked for it meanwhile (`isQuiet`). */
 let bringing: Listed | null = null;
 
 /** One to have on every device: being studied, and made. */
@@ -112,7 +112,7 @@ export const isStudied = ({ status, creation_state }: { status?: string; creatio
 /** Those that come by themselves as things are, in their turn. */
 function toCome(): Listed[] {
     if (automatic() !== 'on' || !signedIn() || serverDown()) return [];
-    // Each card asks for this list, and there may be a hundred.
+    // Read at every change, and there may be a hundred of them.
     const { not = [] } = said(), here = new Set(heldCourses().map(c => c.uuid));
     return listed.filter(c => c.uuid && isStudied(c) && !c.ai_generating && !here.has(c.uuid) && !not.includes(c.uuid!) && !downloadOf(c.id) && !((missed.get(c.uuid!) ?? 0) > Date.now()));
 }
@@ -156,7 +156,7 @@ function look(): void {
 
 /** Something was said, here or in another window, that may be about the course on its way. */
 function changed(): void {
-    if (bringing && (automatic() !== 'on' || said().not?.includes(bringing.uuid!))) {
+    if (bringing && isQuiet(bringing.id) && (automatic() !== 'on' || said().not?.includes(bringing.uuid!))) {
         missed.delete(bringing.uuid!);
         stopDownload(bringing.id);
     }
