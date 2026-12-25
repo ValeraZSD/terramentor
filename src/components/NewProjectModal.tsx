@@ -209,12 +209,12 @@ function NewProjectForm({ draft, courseLink, toForm, onClose, onCancel, mayLeave
     const [deadline, setDeadline] = useState(draft?.deadline ?? '');
     const [byDate, setByDate] = useState(false);
     const today = useToday();
-    const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null }>({});
+    const [pace, setPace] = useState<{ studyDays?: number[]; perWeek?: number | null; daysOff?: { first: string; last: string }[] }>({});
     const dated = !!deadline;
     useEffect(() => {
         if (!dated) return;
         let gone = false;
-        api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek }); }, () => {});
+        api.newCoursePace().then(p => { if (!gone) setPace({ studyDays: p.studyDays, perWeek: p.perWeek, daysOff: p.daysOff }); }, () => {});
         return () => { gone = true; };
     }, [dated]);
     const badDate = deadlineProblem(deadline, today, byDate);
