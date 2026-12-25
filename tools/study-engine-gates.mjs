@@ -438,6 +438,14 @@ section('3. the file');
     const tried = (d, call) => { try { return JSON.stringify(call(d)); } catch (e) { return e.code ?? e.name; } finally { d.close(); } };
     const unlike = Object.entries(CALLS).map(([what, call]) => [what, tried(new Server(':memory:'), call), tried(new Phone(), call)]).filter(([, a, b]) => a !== b);
     check(`its database answers ${Object.keys(CALLS).length} calls as the server's does`, unlike.length === 0, unlike.map(([what, a, b]) => `${what}: ${a}, the phone ${b}`).join('\n        '));
+
+    // Three cannot share 2 ** 53 numbers evenly: the last of them is drawn first, then a 4.
+    const { randomInt } = await import('../src/offline/engine/node/crypto.js');
+    const draws = [[2 ** 32 - 1, 2 ** 32 - 1], [0, 4 * 2 ** 11]];
+    Object.defineProperty(globalThis.crypto, 'getRandomValues', { configurable: true, value: (into) => { into.set(draws.shift()); return into; } });
+    const drawn = words(() => randomInt(10, 13));
+    delete globalThis.crypto.getRandomValues;
+    check('a number it draws is no likelier than another', drawn === 11 && draws.length === 0, `${drawn}, ${draws.length} draws left`);
 }
 
 // ============================================================================
@@ -533,7 +541,8 @@ section('5. the same answers, then every read again');
         check(label, diff.length === 0, `\n            ${a.status} ${a.text.slice(0, 200)}\n            ${diff.slice(0, 8).join('\n            ')}`);
         return a;
     };
-    const as = (ago) => { const id = randomUUID(); return { id, headers: late(ago, id) }; };
+    let given = 0; // a second after the one before: two in one moment have no order the day's list could keep
+    const as = (ago) => { const id = randomUUID(); return { id, headers: late(ago - 1000 * given++, id) }; };
     const rating = (card, n, { id, headers }) => ['PUT', `/api/ai/flashcards/${card}`, { rating: n, attemptId: id }, headers];
     const one = as(9 * MIN), two = as(8 * MIN), three = as(7 * MIN), undo = as(6 * MIN);
     const first = await both('a new card rated', ...rating(c.cards[0], 3, one));

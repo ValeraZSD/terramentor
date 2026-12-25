@@ -71,10 +71,15 @@ class Hash {
 
 export const createHash = (name) => new Hash(name);
 export const randomBytes = (n) => Buffer.from(web.getRandomValues(new Uint8Array(n)));
-/** From `min`, and below `max`: 53 bits, of which the callers ask for 47. */
+/** From `min`, and below `max`, each as likely as the next: a draw past the last whole share of 2 ** 53 is made again. */
 export const randomInt = (min, max) => {
-    const [a, b] = web.getRandomValues(new Uint32Array(2));
-    return min + (a * 2 ** 21 + (b >>> 11)) % (max - min);
+    const range = max - min;
+    const shares = 2 ** 53 - 2 ** 53 % range;
+    for (;;) {
+        const [a, b] = web.getRandomValues(new Uint32Array(2));
+        const n = a * 2 ** 21 + (b >>> 11);
+        if (n < shares) return min + n % range;
+    }
 };
 export const randomUUID = () => web.randomUUID();
 export default { createHash, randomBytes, randomInt, randomUUID };
