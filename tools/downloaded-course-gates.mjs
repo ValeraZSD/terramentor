@@ -815,7 +815,7 @@ scenario('a course taken off the phone while the computer is asked for one', asy
     g.log.length = 0;
     g.rule = (r) => (isCopy(r) && g.log.filter(isCopy).length ? { hold: wait.held } : 'pass');
     const ending = tab.run(inPage.keep, last.id);
-    await until(() => g.log.filter(isCopy).length === 2);
+    await until(async () => g.log.filter(isCopy).length === 2 && same(await other.run(inPage.held), [last.id])); // that tab hears of it a moment later
     c.check('taken off in another tab at the very end of its download', await remove(other, last) === 'gone' && same(await kept(), [[], []]), await kept());
     wait.open();
     const end = await ending;
@@ -1080,7 +1080,7 @@ scenario('a download, as the cards show it', async (c) => {
     g.rule = (r) => (ofFive(r) && asked() ? { hold: wait } : 'pass');
     await tab.run(() => { ends.length = 0; });
     await press(five);
-    await until(() => asked() === 2, 10_000);
+    await until(async () => asked() === 2 && (await other.run(inPage.held)).includes(five.id), 10_000);
     await other.run((id) => t.removeCourse(t.heldCourses().find((h) => h.id === id).uuid), five.id);
     wait.open();
     await until(async () => (await ends()).length === 1, 10_000);
