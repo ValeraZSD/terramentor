@@ -78,7 +78,7 @@ export const randomInt = (min, max) => {
     const shares = 2 ** 53 - 2 ** 53 % range;
     for (;;) {
         const [a, b] = web.getRandomValues(new Uint32Array(2));
-        const n = a * 2 ** 21 + (b >>> 11);
+        const n = a * 0x200000 + (b >>> 11);
         if (n < shares) return min + n % range;
     }
 };
