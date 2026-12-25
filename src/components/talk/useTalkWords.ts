@@ -37,12 +37,19 @@ export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
     }
 }
 
+/** Every line a running talk can show, to leave room for the longest: no button under it moves when the turn passes. */
+export function useTalkLines(): string[] {
+    const { t } = useTranslation();
+    return [t("Talk over it to interrupt."), t("Your microphone is off."), t("Wait a moment before you speak."), t("Say more if you were not finished."),
+        t("You can type. The talk still costs."), t("Take your time."), t("Answer out loud, or type.")];
+}
+
 /** One word for each state, for the place where the assistant's name stands: the one now, and all of them, to measure. */
 export function useTalkWord(): { word: string; all: string[] } {
     const { t } = useTranslation();
     const mode = useTalk(talkMode);
     const words: Record<TalkMode, string> = {
-        starting: t("One moment"), reconnecting: t("One moment"), listening: t("Listening"), speaking: t("Tutor"),
+        starting: t("Wait"), reconnecting: t("Wait"), listening: t("Listening"), speaking: t("Tutor"),
         thinking: t("Thinking"), looking: t("Searching"), 'mic-off': t("Mic off"), paused: t("Paused"),
     };
     return { word: words[mode], all: [...new Set(Object.values(words))] };

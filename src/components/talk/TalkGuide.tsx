@@ -97,7 +97,7 @@ export default function TalkGuide() {
     }, []);
 
     const paused = phase === 'paused' && (why === 'limit' || why === 'quiet');
-    const runs = phase !== 'idle';
+    const runs = phase !== 'idle', live = phase === 'live';
     useEffect(() => {
         const news = paused ? why : !runs && end ? over : null;
         if (panelOpen || !news) told.current = news;
@@ -105,12 +105,12 @@ export default function TalkGuide() {
         if (news && news !== told.current) {
             setText(paused ? head : end);
             onShown.current = () => { told.current = news; };
-        } else if (runs && phase !== 'paused' && mic && !seen()) {
+        } else if (live && mic && !seen()) {
             setText(t("Still listening. Press here to pause or end the talk."));
             onShown.current = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode: said again next time */ } };
         } else setText('');
         // Said when it happens, not again when its words change.
-    }, [panelOpen, paused, runs, !!end]);
+    }, [panelOpen, paused, runs, live, !!end]);
     useEffect(() => {
         if (!text) return;
         const timer = setTimeout(() => setText(''), HINT_MS);

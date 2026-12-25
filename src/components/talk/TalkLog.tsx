@@ -14,9 +14,10 @@ function Mine({ text, open = false }: { text: string; open?: boolean }) {
     const { t } = useTranslation();
     return (
         <div className="relative flex justify-end">
-            <p dir="auto" className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-sm text-on-accent">
+            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-sm text-on-accent">
                 <span className="sr-only">{t("You said:")} </span>
-                {text}{open && !ENDED.test(text) && '…'}
+                {/* Its own direction: the label before it is in the app's language. */}
+                <span dir="auto" className="block">{text}{open && !ENDED.test(text) && '…'}</span>
             </p>
         </div>
     );

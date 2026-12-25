@@ -6,7 +6,7 @@ import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
 import { endTalk, hushTalk, pauseTalk, resumeTalk, sayInTalk, switchMic, typeInTalk, useTalk } from './talk';
 import TalkOrb from './TalkOrb';
-import { useTalkWords } from './useTalkWords';
+import { useTalkLines, useTalkWords } from './useTalkWords';
 
 /** The longest typed turn the server takes (server/routes/talk.js, SAY_MAX). */
 const SAY_MAX = 2000;
@@ -82,6 +82,7 @@ export default function TalkBar() {
     const moreUsd = useTalk(s => s.moreUsd);
     const typed = useTalk(s => s.draft !== null);
     const { mode, head, line } = useTalkWords();
+    const lines = useTalkLines();
     const [resuming, setResuming] = useState(false);
     const goOn = async () => { setResuming(true); await resumeTalk(); setResuming(false); };
     const ACTION = { size: 'lg', className: 'flex-1 min-w-fit' } as const;
@@ -91,10 +92,13 @@ export default function TalkBar() {
             <div className="flex items-start gap-3">
                 {/* The orb the assistant's button shows while the assistant is closed, so the two are known for one thing. */}
                 <TalkOrb size={2.75} place="bar" beside />
-                {/* Two lines of room in every state, so the buttons under it stay put. */}
+                {/* Two lines of room at least, and while it runs as many as its longest line takes, so the buttons under it stay put. */}
                 <div className="min-h-11 min-w-0 flex-1" role="status" aria-live="polite">
                     <p className="break-words text-body font-semibold leading-6 text-strong">{head}</p>
-                    <p className="text-help text-secondary break-words" dir="auto">{line}</p>
+                    <div className="grid text-help text-secondary">
+                        <p className="col-start-1 row-start-1 break-words" dir="auto">{line}</p>
+                        {phase === 'live' && lines.map(l => <p key={l} aria-hidden="true" className="invisible col-start-1 row-start-1 break-words">{l}</p>)}
+                    </div>
                 </div>
                 {phase !== 'starting' && (
                     <p className="shrink-0 text-end text-help tabular-nums text-secondary" title={t("What this talk has cost on your Gemini key, and the limit where it pauses. Your Google bill is the exact figure.")}>

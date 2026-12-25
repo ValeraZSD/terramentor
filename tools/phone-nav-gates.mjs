@@ -276,9 +276,9 @@ section('A talk going on with the assistant closed');
     const classes = p.places().map(b => b.className).join('|');
     check('no talk: the assistant\'s own icon, and nothing over the bar', !orb() && !p.nav().querySelector('[data-talk-edge]'));
     const states = [
-        [{ phase: 'starting' }, 'One moment', /Starting\. Open/], [{ phase: 'live' }, 'Listening', /Listening/], [{ speaking: true }, 'Tutor', /The tutor is speaking/],
+        [{ phase: 'starting' }, 'Wait', /Starting\. Open/], [{ phase: 'live' }, 'Listening', /Listening/], [{ speaking: true }, 'Tutor', /The tutor is speaking/],
         [{ speaking: false, thinking: true }, 'Thinking', /Thinking\. Open/], [{ looking: 'leaf' }, 'Searching', /Looking in your files\. Open/],
-        [{ thinking: false, looking: null, mic: false }, 'Mic off', /Your microphone is off/], [{ linkUp: false }, 'One moment', /Reconnecting\. Open/],
+        [{ thinking: false, looking: null, mic: false }, 'Mic off', /Your microphone is off/], [{ linkUp: false }, 'Wait', /Reconnecting\. Open/],
         [{ linkUp: true, mic: true, phase: 'paused' }, 'Paused', /Paused/],
     ];
     const wrong = [];

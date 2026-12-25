@@ -164,13 +164,13 @@ export default function PhoneNavBar() {
     const words = (fitsEqual || fitsPacked) && !iconsOnly;
     const packed = words && !fitsEqual;
 
-    // The state's words are never what the bar is measured by: a talk that starts changes no other cell. Where
-    // one of them would not fit the cell, the assistant keeps its name.
+    // The state's words are never what the bar is measured by: a talk that starts changes no other cell. A
+    // word that would not fit the cell leaves the assistant its name.
     const talking = useTalkAway();
     const talkName = useTalkWayName();
-    const { word, all } = useTalkWord();
+    const { word } = useTalkWord();
     const talkRef = useRef<HTMLSpanElement | null>(null);
-    const talkFits = useWordsFit(talkRef, `${all.join('|')}|${talking}|${words}|${packed}|${typing}`);
+    const talkFits = useWordsFit(talkRef, `${word}|${talking}|${words}|${packed}|${typing}`);
 
     if (typing) return null;
     return (
@@ -230,7 +230,7 @@ export default function PhoneNavBar() {
                                 <span className="invisible">{label}</span>
                                 <span ref={talkRef} data-talk-word="" className="absolute inset-x-0 bottom-1.5 overflow-hidden">
                                     <span className="block text-center">{talkFits ? word : label}</span>
-                                    {all.map(w => <span key={w} data-word="" aria-hidden="true" className="invisible block h-0 px-0.5">{w}</span>)}
+                                    <span data-word="" aria-hidden="true" className="invisible block h-0 px-0.5">{word}</span>
                                 </span>
                             </> : label}
                         </span>
