@@ -7,7 +7,7 @@
 import { angle, clamp, dot, mix, slerp, sum, type Vec3 } from './sphere';
 import { crossing, groundOf, lightingOf, type Ground, type Lighting } from './fill';
 import { PACE_RATE, paced, type Pace } from './pace';
-import { calmest, layRoute, pointAt, type Route, type Stop } from './route';
+import { arrowsOn, calmest, layRoute, pointAt, type Arrow, type Route, type Stop } from './route';
 import type { Scene, Step } from './types';
 
 export type { Lighting };
@@ -28,6 +28,8 @@ export interface Plan {
     places: Vec3[];
     stops: Stop[];
     route: Route;
+    /** Which way the long jumps go, shown once the walk is over. */
+    arrows: Arrow[];
     /** When the line reaches each stop. */
     arrive: number[];
     /** The arc length the line has reached, at every 1/120 s from `start`. */
@@ -201,7 +203,7 @@ export function planned({ world, walk }: Scene, brief: boolean): Plan {
     tally.sort((a, b) => a[0] - b[0]);
     return {
         brief, each, few, jumpy, own: world.own, others: world.others,
-        steps, places, stops, route, arrive, pace, beat, lighting,
+        steps, places, stops, route, arrows: jumpy ? arrowsOn(route, at) : [], arrive, pace, beat, lighting,
         skipped: new Set(walk.skipped),
         tally, whole: sum(tally.map(v => v[1])),
         lineWidth: 0.0062 * clamp((60 / n) ** 0.4, 0.5, 1),

@@ -748,6 +748,11 @@ section('the film of any course');
     };
     /** The same map with the course's topics `ids` all in one spot. */
     const heaped = (mine, ids) => map(mine).map(c => ({ ...c, topics: c.topics.map(v => (ids.includes(v.id) ? { ...v, u: c.topics.find(o => o.id === ids[0]).u } : v)) }));
+    /** The same map with every eight topics of the course in a country of their own, far from the last. */
+    const scattered = (mine) => {
+        const mineAt = (r) => (r % 7 ? -1 : r / 7) * 8;
+        return map(0).map((c, r) => ({ ...c, others: true, topics: c.topics.map((v, i) => (mineAt(r) >= 0 && i < 8 && mineAt(r) + i < mine ? { ...v, id: mineAt(r) + i + 1 } : v)) }));
+    };
     const said = { t: (key, vars = {}) => key.replace(/\{\{(\w+)\}\}/g, (_, v) => vars[v]), num: String, date: String, shortDate: String, duration: () => '1 hr' };
     const COURSES = {
         'one topic': [course(1)], 'two topics': [course(2)], 'three topics': [course(3)], 'ten topics': [course(10)],
@@ -755,7 +760,7 @@ section('the film of any course');
         'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
         'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
-        'finished again': [course(30), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
+        'three countries far apart': [course(24), scattered(24)], 'finished again': [course(30), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
     const near = (a, b, by) => Math.abs(a - b) <= by;
@@ -835,6 +840,7 @@ section('the film of any course');
         }
         check(`${name}: the line runs evenly, and a topic is full when it leaves it`, !wrong.length, wrong.slice(0, 5).join(' | '));
     };
+    let arrowed = 0;
     for (const [name, [scene, regions = null, brief = false]] of Object.entries(COURSES)) {
         const walk = globe.walkOf(scene);
         const built = structuredClone(globe.buildGlobe(JSON.parse(JSON.stringify({ ...walk, regions, brief })))); // as the worker hands it over
@@ -897,12 +903,26 @@ section('the film of any course');
                 .filter(([, gap]) => gap < Math.min(0.14, (plan.end - plan.start) / plan.stops.length / 1.6) - 1e-6);
             check(`${name}: every number of the count is up long enough to be read`, !brief.length, brief.slice(0, 5).map(([k, gap]) => `topic ${k} follows in ${gap.toFixed(3)} s`).join(' | '));
         }
+        {
+            const { points, stops: lengths } = plan.route;
+            const hops = lengths.slice(1).map((to, k) => points.filter(p => p.s > lengths[k] && p.s < to && p.jump > 0.9)).filter(on => on.length > 3);
+            const wrong = plan.arrows.length === (plan.jumpy ? hops.length : 0) ? [] : [`${plan.arrows.length} arrowheads on ${hops.length} long hops`];
+            plan.arrows.forEach(({ at, along }, k) => {
+                const i = points.findIndex(p => p.g === at);
+                const next = points[i + 1].g;
+                if (at.reduce((n, v, j) => n + along[j] * (next[j] - v), 0) <= 0) wrong.push(`arrowhead ${k + 1} points back`);
+                if (plan.stops.some(s => Math.hypot(...minus(s.p, at)) < 0.03)) wrong.push(`arrowhead ${k + 1} is on a stop`);
+            });
+            check(`${name}: the long hops of the finished line say which way they go`, !wrong.length, wrong.slice(0, 4).join(' | '));
+            if (plan.arrows.length) arrowed++;
+        }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
         if (/met elsewhere/.test(name)) check(`${name}: the sky has no date for them`, sky.dates.length > 0 && sky.dates[0].from >= plan.end / 2, JSON.stringify(sky.dates.map(d => d.from)));
         check(`${name}: no two headings in one place, none a flicker`, !crowded, JSON.stringify([sky.dates, sky.names].map(l => l.map(v => [v.from.toFixed(2), v.to.toFixed(2)]))));
     }
 
+    check('one of these courses has long hops to mark', arrowed > 0);
     const old = JSON.parse(JSON.stringify(course(3)).replaceAll('"2026-', '"2001-'));
     const tale = globe.taleOf(projectCompletion(mkProject('of an earlier year')), old, globe.buildGlobe({ ...globe.walkOf(old), regions: null, brief: false }), said);
     check('a course of an earlier year has the year at both ends of its ring', /2001/.test(tale.from) && /2001/.test(tale.to), `${tale.from} to ${tale.to}`);

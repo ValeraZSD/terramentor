@@ -261,6 +261,24 @@ void main(){
   o=vec4(pow(c,vec3(1./2.2)),1.)*A*al*all;
 }`;
 
+/** Which way a long jump went: an arrowhead on the line, there once the walk is over. d: along the line. */
+export const ARROW_V = `${HEAD}${CAMERA}
+in vec3 a,d;uniform float sz,rest;out vec2 v;out float r,al;
+vec2 at(vec3 n){vec3 q=n*1.0012-C;return vec2(dot(q,X),-dot(q,Y))*f/-dot(q,Z);}
+void main(){
+  vec3 q=a*1.0012-C;float z=-dot(q,Z),fc=dot(normalize(-q),a);
+  r=clamp(f/z*.0145,2.6,6.)*sz;al=rest*smoothstep(.1,.26,fc);
+  vec2 e=normalize(at(a+d*.01)-at(a)),c=${CORNER};
+  v=c*(r+3.);
+  c=(shift+at(a)+e*v.x+vec2(-e.y,e.x)*v.y)/res*2.-1.;gl_Position=vec4(c.x,-c.y,0.,1.);
+}`;
+export const ARROW_F = `${FRAG}in vec2 v;in float r,al;uniform vec3 line,casing;uniform float all,px;
+void main(){
+  float w=.7*px,y=abs(v.y),x=max(dot(vec2(v.x-r,y),vec2(.43,.903)),-v.x-r*.8+y*.35);
+  float A=1.-smoothstep(1.-w,1.+w,x);
+  o=vec4(pow(mix(line,casing,smoothstep(-w,w,x)),vec3(1./2.2)),1.)*A*al*all;
+}`;
+
 /** The head of the line while it is under way. */
 export const LAMP_V = `${HEAD}${CAMERA}uniform vec3 P;uniform float r;out vec2 v;
 void main(){

@@ -6,7 +6,7 @@ import type { Frame } from './camera';
 import type { ScenePalette } from './palette';
 import type { Plan } from './plan';
 import {
-    FAN_V, FIELD_F, FLAT_F, GLOBE_F, LAMP_F, LAMP_V, LINE_F, LINE_V, QUAD_V, ROUTE_F, ROUTE_V, SLOPE_F, STOP_F, STOP_V,
+    ARROW_F, ARROW_V, FAN_V, FIELD_F, FLAT_F, GLOBE_F, LAMP_F, LAMP_V, LINE_F, LINE_V, QUAD_V, ROUTE_F, ROUTE_V, SLOPE_F, STOP_F, STOP_V,
 } from './shaders';
 import { add, DEG, dot, unit, type Vec3 } from './sphere';
 import { FILL_POINTS } from './fill';
@@ -163,7 +163,7 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
     // can build them side by side.
     const sent = ([
         [LINE_V, LINE_F], [FAN_V, FLAT_F], [QUAD_V, FLAT_F], [QUAD_V, FIELD_F], [QUAD_V, SLOPE_F],
-        [QUAD_V, GLOBE_F], [ROUTE_V, ROUTE_F], [STOP_V, STOP_F], [LAMP_V, LAMP_F],
+        [QUAD_V, GLOBE_F], [ROUTE_V, ROUTE_F], [STOP_V, STOP_F], [LAMP_V, LAMP_F], [ARROW_V, ARROW_F],
     ] as const).map(([vertex, fragment]) => {
         const program = g.createProgram()!;
         for (const [type, source] of [[g.VERTEX_SHADER, vertex], [g.FRAGMENT_SHADER, fragment]] as const) {
@@ -191,7 +191,7 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
         return { program, uniforms };
     });
     if (built.some(p => !p)) return null;
-    const [lineP, fanP, flatP, fieldP, slopeP, globeP, routeP, stopP, lampP] = built as Program[];
+    const [lineP, fanP, flatP, fieldP, slopeP, globeP, routeP, stopP, lampP, arrowP] = built as Program[];
 
     const use = ({ program, uniforms }: Program, values: Record<string, Value>) => {
         g.useProgram(program);
@@ -373,6 +373,9 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
     });
     const marks = vertices(stopP, [...beads.slice(1), beads[0]].flat(), 5, [['a', 4, 0], ['k', 1, 4]], true);
 
+    const { arrows } = plan;
+    const heads = vertices(arrowP, arrows.flatMap(p => [...p.at, ...p.along]), 6, [['a', 3, 0], ['d', 3, 3]], true);
+
     return {
         render(look, w, h, dpr) {
             const [pw, ph] = [Math.round(w * dpr), Math.round(h * dpr)];
@@ -418,8 +421,14 @@ function painterOf(g: WebGL2RenderingContext, canvas: HTMLCanvasElement, world: 
                 g.disable(g.DEPTH_TEST);
             }
             g.blendFunc(g.ONE, g.ONE_MINUS_SRC_ALPHA);
+            const sz = lineWidth / 0.0062 * (look.stops ?? 1);
+            if (arrows.length && look.rest > 0.01) {
+                g.bindVertexArray(heads);
+                use(arrowP, { ...shared, sz });
+                g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, arrows.length);
+            }
             g.bindVertexArray(marks);
-            use(stopP, { ...shared, sz: lineWidth / 0.0062 * (look.stops ?? 1), mid: each });
+            use(stopP, { ...shared, sz, mid: each });
             g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, n);
             const lamp = look.lamp * look.all;
             if (lamp > 0.01) {

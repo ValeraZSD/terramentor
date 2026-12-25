@@ -22,6 +22,33 @@ export interface Route {
     stops: number[];
 }
 
+/** An arrowhead on the finished line: where it is and which way it points, at right angles to `at`. */
+export interface Arrow { at: Vec3; along: Vec3 }
+
+/** One on every long jump, where it stands clearest of the stops and of the other lines. */
+export function arrowsOn({ points, stops: lengths }: Route, stops: Vec3[]): Arrow[] {
+    const found: Arrow[] = [];
+    for (let k = 0; k < lengths.length - 1; k++) {
+        const [from, to] = [lengths[k], lengths[k + 1]];
+        const others = points.filter((p, i) => i % 3 === 0 && (p.s < from || p.s > to));
+        let best = -1;
+        let clearest = -Infinity;
+        for (let i = 1; i < points.length - 1; i += 3) {
+            const { g, s, jump } = points[i];
+            const u = (s - from) / (to - from);
+            if (jump < 0.9 || u < 0.28 || u > 0.72) continue;
+            let near = -1;
+            for (const p of others) near = Math.max(near, dot(p.g, g));
+            for (const p of stops) near = Math.max(near, dot(p, g));
+            for (const p of found) near = Math.max(near, dot(p.at, g));
+            const clear = Math.min(Math.acos(clamp(near, -1, 1)), 0.09) - 0.03 * Math.abs(u - 0.5);
+            if (clear > clearest) { clearest = clear; best = i; }
+        }
+        if (best > 0) found.push({ at: points[best].g, along: toward(points[best].g, points[best + 1].g) });
+    }
+    return found;
+}
+
 /** One stop: where it stands and which topics (by their place in the finishing order) it stands for. */
 export interface Stop { p: Vec3; of: number[]; first: boolean; last: boolean; part: number }
 
