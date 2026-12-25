@@ -34,6 +34,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { judge } from './lib/serverTypes.mjs';
 
 const toolsDir = fileURLToPath(new URL('.', import.meta.url));
 const repoRoot = join(toolsDir, '..');
@@ -198,10 +199,10 @@ for (const p of PLATFORMS) {
         where[name] = on?.length === 1 ? { shard: on[0], at: steps.indexOf(found[0]) } : null;
         check(`${p.job}: "${name}" runs on exactly one shard`, on?.length === 1, found.map((s) => `if: ${s.if}`).join('\n') || 'no such step');
     }
-    // The server modules tsconfig.server.json lists are type-checked beside the frontend.
+    // The server is type-checked beside the frontend.
     const types = steps.find((s) => s.name === 'Types');
-    check(`${p.job}: "Types" checks the frontend and tsconfig.server.json`,
-        Boolean(types) && /\bnpx tsc --noEmit\b/.test(types.text) && /\bnpx tsc -p tsconfig\.server\.json\b/.test(types.text), types?.text || 'no such step');
+    check(`${p.job}: "Types" checks the frontend and the server`,
+        Boolean(types) && /\bnpx tsc --noEmit\b/.test(types.text) && /\bnode tools\/check-server-types\.mjs$/m.test(types.text), types?.text || 'no such step');
     // The perf table is the file perf-budget-gates writes: it is on the runner that ran that suite or nowhere.
     const perfShard = Object.keys(byShard).find((s) => byShard[s].includes('tools/perf-budget-gates.mjs'));
     const perfRunner = matrixShards.find((v) => expand(v).includes(perfShard));
@@ -276,12 +277,26 @@ console.log('\n6. the server type-check runs wherever the frontend one does');
 
 {
     const checkScript = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).scripts?.check || '';
-    check('npm run check runs tsconfig.server.json after tsconfig.json',
-        /^tsc --noEmit && tsc -p tsconfig\.server\.json$/.test(checkScript), checkScript);
+    check('npm run check checks the frontend, then the server',
+        /^tsc --noEmit && node tools\/check-server-types\.mjs$/.test(checkScript), checkScript);
     const release = readYml('release.yml');
     const verify = release.slice(release.indexOf('\n  verify:'), release.indexOf('\n  image-arch:'));
     check('the release verify job type-checks both',
-        /\n {6}- run: npx tsc --noEmit && npx tsc -p tsconfig\.server\.json\n/.test(verify), verify.split('\n').filter((l) => l.includes('tsc')).join('\n') || 'no tsc step');
+        /\n {6}- run: npx tsc --noEmit && node tools\/check-server-types\.mjs\n/.test(verify), verify.split('\n').filter((l) => l.includes('tsc')).join('\n') || 'no tsc step');
+}
+
+{
+    // What the server's type check does with TypeScript's answer: a file on the list is
+    // left out, and anything else, a file nobody listed or an answer it cannot read, fails.
+    const out = ["server/new.js(3,1): error TS2322: Type 'null' is not assignable.", "  Type 'null' is not a string.",
+        "server/old.js(1,1): error TS7006: Parameter 'x' implicitly has an 'any' type.", "src/a.ts(1,1): error TS2322: Not this check's.", ''].join('\n');
+    const list = ['server/old.js', 'server/typed.js'];
+    const r = judge(out, 2, list);
+    check('server types: only the error in the unlisted file counts, with its detail line',
+        r.errors.length === 1 && r.errors[0] === out.split('\n').slice(0, 2).join('\n'), JSON.stringify(r));
+    check('…a listed file with no error left is named', !r.broken && r.clean.join() === 'server/typed.js', JSON.stringify(r));
+    check('…an error in the configuration counts', judge('error TS18003: No inputs were found.', 2, list).errors.length === 1);
+    check('…an exit with no error to read, or no exit code, is not a pass', judge('Cannot find module', 1, list).broken && judge('', null, list).broken);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

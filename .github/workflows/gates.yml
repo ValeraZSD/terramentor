@@ -98,8 +98,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest'
-        # The frontend, then the server modules tsconfig.server.json lists.
-        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
+        # The frontend, then the server.
+        run: npx tsc --noEmit && node tools/check-server-types.mjs
 
       - name: Server parses
         if: matrix.shard == 'rest'
@@ -174,8 +174,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest-1'
-        # The frontend, then the server modules tsconfig.server.json lists.
-        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
+        # The frontend, then the server.
+        run: npx tsc --noEmit && node tools/check-server-types.mjs
 
       - name: Server parses
         if: matrix.shard == 'rest-1'

@@ -1,11 +1,10 @@
 {
-    // Type-checks a growing set of server modules as they are: plain
-    // JavaScript, read with `checkJs` and typed through JSDoc where inference
-    // falls short. `npm run check` runs it after the frontend's tsconfig.json.
+    // Type-checks the server as it is: plain JavaScript, read with `checkJs` and
+    // typed through JSDoc where inference falls short.
     //
-    // A module joins by one line in `files` (CONTRIBUTING.md, "Type-checked
-    // server modules"). Every server module it imports is checked with it, so
-    // the list grows from the leaves inward.
+    // Run it with `node tools/check-server-types.mjs` (part of `npm run check`),
+    // which leaves out the errors of the files that are still to be typed
+    // (tools/unchecked-server-files.txt).
     "compilerOptions": {
         "target": "ES2024",
         "lib": ["ES2024"],
@@ -22,12 +21,7 @@
         "resolveJsonModule": true,
         "types": ["node"]
     },
-    "files": [
-        "server/clientError.js",
-        "server/netSafety.js",
-        "server/paths.js",
-        "server/privateFiles.js",
-        "server/secrets.js",
-        "server/settingsSchema.js"
-    ]
+    "include": ["server/**/*.js"],
+    // What a server started from the checkout keeps beside its code.
+    "exclude": ["server/browser-profile", "server/logs", "server/vault"]
 }
