@@ -185,8 +185,10 @@ log(`▸ shipped from src/: ${[...sharedSources, ...RUNTIME_DATA].join(', ')}`);
 for (const f of ['package.json', 'package-lock.json', 'LICENSE']) copyFileSync(join(repoRoot, f), join(appDir, f));
 
 // --- 3. production node_modules, server-side closure only ------------------------
+// The staging folder has no .npmrc, so scripts are turned off here by name: npm would
+// otherwise compile better-sqlite3, whose binary is already in the package.
 log('▸ npm ci --omit=dev (production dependencies)');
-run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
+run('npm', ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
 
 // Packages the server NEEDS but never imports, so the scanner cannot see them.
 // Each is data a library is pointed at by path, and each would be pruned into a
@@ -218,7 +220,7 @@ log(`▸ the server and mcp/ need ${keep.length} of ${declared.length} declared 
 const stagedPkg = { ...pkg, dependencies: Object.fromEntries(keep.map((d) => [d, pkg.dependencies[d]])), devDependencies: {} };
 delete stagedPkg.scripts;
 writeFileSync(join(appDir, 'package.json'), JSON.stringify(stagedPkg, null, 2));
-run('npm', ['prune', '--omit=dev', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
+run('npm', ['prune', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund', '--loglevel=error'], { cwd: appDir });
 // The lockfile did its job; a copy would only invite `npm install` in the folder.
 rmSync(join(appDir, 'package-lock.json'), { force: true });
 // Restore the real package.json (the app reads its version and engines from it).

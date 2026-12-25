@@ -49,7 +49,7 @@ There are three forms, and the second is the one most worth knowing about:
 - **An idea or request**: read `ROADMAP.md`'s "Not doing" list first; it is short and specific.
 
 Questions ("is it meant to do this?") belong in Discussions rather than the tracker, and a
-security problem goes to the private email address in [docs/SECURITY.md](docs/SECURITY.md), never the tracker.
+security problem goes to the private email address in [the security policy](.github/SECURITY.md), never the tracker.
 
 Once an issue is answered or the change it asked for has shipped, it gets the `waiting-for-reply`
 label while we wait to hear how it works for you. Any comment or other change to the issue takes

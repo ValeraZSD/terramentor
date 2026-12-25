@@ -241,6 +241,8 @@ try {
         eq('a bare repository has no main checkout', setup.mainCheckoutOf(wb), null);
         eq('…a normal worktree finds its own', resolve(setup.mainCheckoutOf(w2)), resolve(main));
 
+        eq('a failed npm ci is reported as a failed install', setup.install(join(scratch, 'none'), { run: () => false }).ok, false);
+
         // npm ci empties node_modules first; through a junction that is another
         // checkout's packages. The link points at a scratch folder with a
         // sentinel, so even a broken guard deletes nothing that matters.

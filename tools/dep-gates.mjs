@@ -297,6 +297,9 @@ ok(scripted.length > 0 && unreviewed.length === 0,
     `every package with an install script is known to run without it (new: ${unreviewed.join(', ')})`);
 ok(/^ignore-scripts=true$/m.test(readFileSync(join(root, '.npmrc'), 'utf8').replace(/\r\n/g, '\n')),
     '.npmrc turns install scripts off, so `npm ci` compiles nothing');
+const staged = [...readFileSync(join(root, 'tools', 'build-desktop.mjs'), 'utf8').matchAll(/run\('npm', \['(?:ci|install|prune)'[^\]]*\]/g)];
+ok(staged.length > 0 && staged.every(([call]) => call.includes("'--ignore-scripts'")),
+    'the desktop build installs outside the checkout, where no .npmrc is read, with --ignore-scripts');
 
 // --- 2. declared but not used ----------------------------------------------
 

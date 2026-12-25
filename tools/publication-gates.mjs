@@ -43,7 +43,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -59,7 +59,7 @@ try {
 
 /** More text to refuse, for this checkout alone: `publication-terms` in the
  *  repository's `.git/info/`, one regular expression per line, `#` for a comment. */
-const termsFile = join(repoRoot, execFileSync('git', ['rev-parse', '--path-format=relative', '--git-path', 'info/publication-terms'],
+const termsFile = resolve(repoRoot, execFileSync('git', ['rev-parse', '--git-path', 'info/publication-terms'],
     { cwd: repoRoot, encoding: 'utf8' }).trim());
 const localTerms = existsSync(termsFile)
     ? readFileSync(termsFile, 'utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))

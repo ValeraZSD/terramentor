@@ -189,14 +189,6 @@ function portsIn(text) {
     return { api: Number(env.PORT) || null, web: Number(env.VITE_PORT) || null, dataDir: env.DATA_DIR || null };
 }
 
-// The lockfile's `os` list, as npm reads it: `!x` excludes, `any` matches all.
-const runsOn = (os, platform) => {
-    if (!Array.isArray(os) || os.length === 0) return true;
-    if (os.includes(`!${platform}`)) return false;
-    const allowed = os.filter((o) => !o.startsWith('!'));
-    return allowed.length === 0 || allowed.includes(platform) || allowed.includes('any');
-};
-
 /** `npm ci` at idle priority, timed. Never over a node_modules that is a link:
  *  npm ci empties node_modules first, and through a junction that is ANOTHER
  *  checkout's packages. `run` is for the gates: it takes a command string and
