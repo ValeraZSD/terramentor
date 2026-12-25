@@ -2,6 +2,9 @@ import type { SceneMoment } from '../sceneState';
 
 interface Box { x: number; y: number; w: number; h: number }
 
+/** The boat as it sails: its place in parts of the canvas, its heading, its speed and the size it sailed in. */
+export interface BoatAt { x: number; y: number; a: number; v: number; w: number; h: number }
+
 /** The phrases under the islands, in the language of the page. `total` 0: not known yet. */
 export interface IslandWords {
     none: string;
@@ -40,6 +43,8 @@ export interface IslandsEnv {
     /** Gives this course's sea its own light, land and roofs; the same for every scene of one run. */
     seed: string;
     words: IslandWords;
+    /** Where the boat was in the picture before this one, if there was one. */
+    boat?: BoatAt | null;
 }
 
 export interface Islands {
@@ -47,6 +52,8 @@ export interface Islands {
     landed(): number;
     /** The phase whose island or name stands at this place of the canvas. */
     at(x: number, y: number): string | null;
+    /** Null while there is none under way, and where motion is reduced. */
+    boat(): BoatAt | null;
     dispose(): void;
 }
 

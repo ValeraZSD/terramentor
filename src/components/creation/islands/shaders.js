@@ -121,7 +121,7 @@ const WATER =
     CAM +
     QUIET +
     `uniform sampler2D K,L,W,N;uniform vec4 Mp;uniform float dk,t,comp,calm,Qy;uniform vec4 oA,oB,oC,Fd;
-uniform vec3 c0,c1,c2,c3,sky,haze,foam,glit,lamp;uniform vec4 wk[9];uniform vec4 Bt,Bv,Wb,Cu;uniform vec2 Cs2;uniform float Fw,Ca;
+uniform vec3 c0,c1,c2,c3,sky,haze,foam,glit,lamp;uniform vec4 wk[12];uniform vec4 Bt,Bv,Wb,Cu;uniform vec2 Cs2;uniform float Fw,Ca;
 void main(){
  vec2 fc=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y),s=fc*px,ku=vec2(fc.x,R.y-fc.y)/R;vec4 k=at(K,ku);
  if(k.a<.10){gl_FragColor=vec4(k.rgb,1.);return;}
@@ -136,15 +136,14 @@ void main(){
  vec2 bv=P.xz-Bt.xy;float br=length(bv);vec3 add=vec3(0.);
  if(br<3.2){float hull=length(vec2(dot(bv,Bv.xy)*.62,dot(bv,vec2(-Bv.y,Bv.x))*1.5));
 
-  float f=fract(t*.19),x=br-.10-f*.62;g+=bv/max(br,.01)*exp(-x*x*420.)*cos(x*60.)*(1.-f)*sin(f*3.14)*.26*Bv.w;
+  float f=fract(t*.19),x=br-.10-f*.62;g+=bv/max(br,.01)*exp(-x*x*420.)*cos(x*60.)*(1.-f)*sin(f*3.14)*.13*Bv.w*(1.-Bv.z);
   k.rgb*=1.-.50*exp(-hull*hull*70.);
   vec2 b2=bv+g*.20;float lp=exp(-dot(b2*vec2(1.,1.3),b2)*22.),st=exp(-b2.x*b2.x*260.)*ss(-.02,.08,b2.y)*exp(-b2.y*5.2);
   add=lamp*Bt.w*(lp*mix(.06,.10,dk)+exp(-dot(b2,b2)*90.)*mix(.08,.26,dk)+st*(.03+1.7*ss(-.02,.16,g.y+g.x*.3))*mix(.30,.62,dk)*(1.-.65*Bv.z));}
- // its wake: the places it has just been. A band of smoothed water that widens a little and dies away, torn foam only close behind the stern; no arms, a slow boat has none
- if(Wb.w>.01&&distance(P.xz,Wb.xy)<Wb.z){float nr=9.,w=1.,am=0.;for(int i=0;i<8;i++){vec4 a=wk[i],b=wk[i+1];vec2 d=b.xy-a.xy,v=P.xz-a.xy;float l=dot(d,d);if(l<1e-6)continue;float h=clamp(dot(v,d)/l,0.,1.),r=length(v-d*h);if(r<nr){nr=r;w=mix(a.z,b.z,h);am=mix(a.w,b.w,h);}}
-  vec2 bn=vec2(texture2D(N,P.xz*.9).r,texture2D(N,P.xz*.9+.4).r)-.5;nr=max(0.,nr+(bn.x+bn.y)*w*.55); // its edge is frayed, never a ruled line
-  float q=nr/w,mid=exp(-q*q*1.7)*am,lc=texture2D(N,P.xz*1.9+oB.xy*.2).a,l2=texture2D(N,P.xz*4.3).a;
-  wake=clamp(mid*(.06+.62*ss(.30,.85,lc)*(.35+.65*l2))*(.35+.65*mid),0.,1.);g*=1.-.62*mid;}
+ // its wake: the places it has just been, a soft trail that widens behind the stern and dies away. Its foam lies on the water, so it stays where the boat has left it
+ if(Wb.w>.01&&distance(P.xz,Wb.xy)<Wb.z){float nr=9.,am=0.;for(int i=0;i<11;i++){vec4 a=wk[i],b=wk[i+1];vec2 d=b.xy-a.xy,v=P.xz-a.xy;float l=dot(d,d);if(l<1e-6)continue;float h=clamp(dot(v,d)/l,0.,1.),r=length(v-d*h),wh=mix(a.z,b.z,h);if(r/wh<nr){nr=r/wh;am=mix(a.w,b.w,h);}}
+  float nw=texture2D(N,P.xz*1.1).r,nx=texture2D(N,P.xz*2.6+.4).r,q=nr+(nw+nx-1.)*.42,mid=exp(-q*q*1.5)*am,rim=exp(-(q-1.1)*(q-1.1)*7.)*am; // the two swells it pushes aside are the brighter edges of the trail
+  wake=clamp((mid*.19+rim*.19)*(.40+1.1*ss(.25,.8,nx*.6+nw*.4))+exp(-q*q*2.6)*am*am*am*.34,0.,1.);g*=1.-.62*mid;}
  // the shallows shift a little under the moving surface
  vec2 off=g*vec2(26.,17.)*ss(.0,.22,sd)*ss(.985,.86,k.a)*Cm.z*.00067/(R*px)*vec2(1.,-1.);vec4 k2=at(K,ku+off);vec3 col=lin(mix(k.rgb,k2.rgb,ss(k.a*.50,k.a*.64,k2.a)));
  float sl=dot(g,vec2(-.22,-.95));vec3 nr=normalize(vec3(-g.x*.6,1.,-g.y*.6));float fz=pow(1.-max(dot(nr,-rd),0.),4.);
@@ -333,52 +332,95 @@ void main(){vec2 u=(gl_FragCoord.xy-cell.xy)/cell.z;vec2 v=vec2((u.x-.5)*1.5,u.y
  if(e>.5)c=mix(lamp*1.25,lamp*1.6,dk);
  gl_FragColor=vec4(tone(c),1.);}`;
 
-// the boat, drawn live: it turns, it rides the water, its lantern lights its own sail
+// the boat, drawn live: it turns, it rides the water, its lantern lights its own sail. A gaff-rigged dinghy: a planked
+// hull with a light rail, a mainsail of six cloths that fills with the wind, a jib, somebody in a straw hat at the stern.
 // Its shape is written out once: the loops end by a uniform (`turns`, above every bound), or a compiler unrolls
-// them into 28 copies of `map`, which took three seconds the first time a browser met them.
+// them into dozens of copies of `map`, which took three seconds the first time a browser met them.
+// What a point belongs to: 1 planks, 2 rail and trim, 3 spars, 4 mainsail, 5 jib, 6 lantern glass, 7 inside, 8 coat, 9 face, 10 hat, 11 pennant, 12 iron.
 const BOAT =
     HEAD +
     CAM +
     MAPF +
-    `uniform vec4 Bo,Bw;uniform vec2 Sl;uniform float occ;uniform int turns;uniform sampler2D K;uniform vec3 S,sail,wood,wall,sun,sky,lamp;uniform float dk,hv;
+    `uniform vec4 Bo,Bw;uniform vec2 Sl;uniform float occ,tt;uniform int turns;uniform sampler2D K;uniform vec3 S,sail,wood,wall,roof,sand,sun,sky,lamp;uniform float dk,hv;
 float cap(vec3 p,vec3 a,vec3 b,float r){vec3 q=p-a,c=b-a;return length(q-c*clamp(dot(q,c)/dot(c,c),0.,1.))-r;}
 vec2 U(vec2 a,vec2 b){return a.x<b.x?a:b;}
+float side(vec2 p,vec2 a,vec2 b){vec2 d=normalize(b-a);return dot(p-a,vec2(d.y,-d.x));} // over nought right of the line from a to b
+float full(){return -Sl.y*inversesqrt(Sl.y*Sl.y+.05);} // the sails fill away from the wind, and empty as the boom goes over
+vec3 boom(vec3 p){vec3 f=vec3(p.x-.07,p.y,p.z);f.xz=vec2(Sl.x*f.x+Sl.y*f.z,Sl.x*f.z-Sl.y*f.x);return f;}
 vec2 map(vec3 p){
- float x=p.x/.44,sheer=.095+.075*x*x+.045*x,w=.140*pow(max(1.-x*x*mix(.62,1.,step(0.,x)),.0),.66)*ss(-.13,.10,p.y);
- float hl=max((abs(p.z)-w)*.72,p.y-sheer);hl=max(hl,abs(p.x)-.435);hl=max(hl,-p.y-.10);float in2=max((abs(p.z)-w+.022)*.72,-(p.y-.030));
- vec2 r=vec2(max(hl,-in2),1.);r=U(r,vec2(max(abs(p.y-sheer)-.010,max(abs(abs(p.z)-w)-.010,abs(p.x)-.43))*.7,2.));
- r=U(r,vec2(max(abs(p.y-.075)-.008,max(abs(p.x+.13)-.028,abs(p.z)-w+.01)),2.));
- r=U(r,vec2(cap(p,vec3(.06,0.,0.),vec3(.06,.93,0.),.012),3.));
- vec3 f=vec3(p.x-.06,p.y,p.z);f.xz=vec2(Sl.x*f.x+Sl.y*f.z,Sl.x*f.z-Sl.y*f.x);float ux=-f.x; // the mainsail swings about the mast; ux runs aft along the boom
- r=U(r,vec2(cap(f,vec3(0.,.235,0.),vec3(-.44,.255,0.),.011),3.));
- float ms=max(max(.012-ux,.25-f.y),(ux/.43+(f.y-.25)/.70-1.)*.366),bl=.075*clamp(ux*5.,0.,1.)*(1.-clamp((f.y-.3)*1.5,0.,1.))*sign(Sl.y+.001)*clamp(abs(Sl.y)*4.,0.,1.);
- r=U(r,vec2(max(ms,abs(f.z-bl)-.005)*.75,4.));
- float ja=-1.15*ss(.80,.93,abs(Sl.y))*sign(Sl.y+.001)*ss(.80,.17,p.y);vec3 p0=p;p.x-=.40;p.xz=vec2(cos(ja)*p.x+sin(ja)*p.z,cos(ja)*p.z-sin(ja)*p.x);p.x+=.40;
- float jx=p.x,jb=.05*sign(Sl.y+.001)*clamp(abs(Sl.y)*4.,0.,1.)*clamp(1.-abs(p.y-.4)*2.2,0.,1.),js=max(max((jx-.42)*.875+(p.y-.17)*.484,.105-jx+(p.y-.24)*-.02),(.23-p.y)*.98+(jx-.10)*-.10);
- r=U(r,vec2(max(js,abs(p.z-jb)-.005)*.62,4.));p=p0;
- // the one who writes, small, under the lantern
- vec3 k=p-vec3(-.25,.13,0.);r=U(r,vec2((length(k/vec3(.8,1.35,.9))-.062)*.8,5.));r=U(r,vec2(length(p-vec3(-.245,.245,0.))-.036,5.));
- r=U(r,vec2(cap(p,vec3(-.405,.10,0.),vec3(-.405,.36,0.),.008),3.));r=U(r,vec2(length((p-vec3(-.405,.385,0.))/vec3(.8,1.,.8))-.030,6.));return r;}
+ float y=p.y,x=p.x,bow=.400+.42*clamp(y+.04,0.,.22),t=max(x>0.?x/bow:-x/.47,1e-4),az=abs(p.z);
+ float sheer=.098+.080*t*t+(x>0.?.050*t*t:0.),
+  beam=.158*(x>0.?1.-pow(min(t,1.),2.3):1.-.34*pow(min(t,1.),2.6)),w=beam*mix(.30,1.,sqrt(clamp((y+.10)/.19,0.,1.)));
+ float skin=(az-w)*.80,hl=max(max(skin,y-sheer),max(max(-.415-x-.12*y,-y-.10),(x-bow)*.75));
+ float hold=max(max((az-w+.026)*.80,x-.235),max(-.385-x,.040-y)); // open from the stern to the foredeck
+ vec2 r=vec2(max(hl,-hold),1.);if(-hold>hl-.004&&y<sheer-.006)r.y=7.;
+ r=U(r,vec2(max(max(abs(y-sheer)-.013,abs(az-beam)-.014),max(x-.47,-.43-x))*.75,2.));
+ r=U(r,vec2(max(max(abs(y-.088)-.008,abs(abs(x+.10)-.12)-.026),az-w+.012)*.9,2.)); // two thwarts
+ r=U(r,vec2(cap(p,vec3(.07,.0,0.),vec3(.055,1.04,0.),.0135-.006*clamp(y,0.,1.)),3.));
+ r=U(r,vec2(cap(p,vec3(.40,.215,0.),vec3(.545,.262,0.),.009),3.)); // bowsprit
+ vec3 f=boom(p);float ux=-f.x,fu=full();
+ r=U(r,vec2(cap(f,vec3(.0,.262,0.),vec3(-.50,.290,0.),.0105),3.));
+ r=U(r,vec2(cap(f,vec3(.0,.733,0.),vec3(-.357,.985,.045*fu),.0095),3.));
+ vec2 m=vec2(ux,y);float v=clamp((y-.28)/.60,0.,1.),
+  cut=max(max(.014-ux,side(m,vec2(0.,.285),vec2(.475,.310))),max(side(m,vec2(.475,.310),vec2(.345,.965))-.020*sin(v*3.1416),side(m,vec2(.345,.965),vec2(0.,.720)))),
+  leech=mix(.475,.35,v),q=clamp(ux/leech,1e-4,1.),hd=clamp((y-.285)/(.435+.71*clamp(ux,0.,.345)),0.,1.),bl=fu*(.115+.004*sin(tt*2.1))*sin(3.1416*pow(q,.72))*(1.-hd*hd*hd)+.045*fu*hd*q;
+ r=U(r,vec2(max(cut,abs(f.z-bl)-.0045)*.66,4.));
+ // the jib: from the bowsprit to the mast, its sheet on the side of the boom
+ float jy=clamp((y-.235)/.60,0.,1.),lx=mix(.520,.085,jy),jl=.335*(1.-jy)+.004,ju=lx-x,jq=clamp(ju/jl,1e-4,1.),jz=fu*(jq*.085*(1.-jy)+.050*sin(3.1416*pow(jq,.8))*(1.-jy));
+ float jc=max(max(-ju*.82,(ju-jl+.016*sin(jy*3.1416))*.92),max(.235+.030*jq-y,y-.835));
+ r=U(r,vec2(max(jc,abs(p.z-jz)-.0045)*.66,5.));
+ // the pennant streams with the wind, not with the boat
+ {vec3 g=boom(p);float gu=-g.x,k=clamp(gu/.15,0.,1.);r=U(r,vec2(max(max(-gu,gu-.15),max(abs(y-1.005+.012*k)-.030*(1.-k)-.003,abs(g.z-.016*k*sin(gu*42.-tt*7.))-.004))*.6,11.));}
+ // the one who writes, at the stern, one arm on the tiller
+ if(x<-.05&&y<.42){vec3 k=p-vec3(-.265,0.,.0);
+  float hy=clamp((k.y-.07)/.14,0.,1.),bd=max(length(k.xz*vec2(1.,.86))-mix(.058,.033,hy*hy),abs(k.y-.140)-.072)*.8;r=U(r,vec2(bd,8.));
+  r=U(r,vec2(cap(p,vec3(-.262,.180,.038),vec3(-.335,.135,.012),.0145),8.));
+  r=U(r,vec2(length(k-vec3(.004,.238,0.))-.0335,9.));
+  vec3 a=k-vec3(.004,.256,0.);a.y-=.10*a.x;r=U(r,vec2(max(length(a.xz)-.060,abs(a.y)-.0065)*.9,10.));r=U(r,vec2((length(a/vec3(1.,.95,1.))-.034)*.9,10.));
+  r=U(r,vec2(cap(p,vec3(-.335,.130,.0),vec3(-.43,.125,0.),.008),3.));
+  // the lantern hangs from an iron hook on the stern
+  r=U(r,vec2(min(cap(p,vec3(-.405,.10,0.),vec3(-.425,.330,0.),.0070),cap(p,vec3(-.425,.330,0.),vec3(-.455,.322,0.),.0065)),12.));
+  vec3 l=p-vec3(-.455,.270,0.);float lr=length(l.xz);r=U(r,vec2(max(lr-.0235,abs(l.y)-.027),6.));
+  r=U(r,vec2(min(max(lr-.031+.55*max(l.y-.027,0.),abs(l.y-.036)-.010),max(lr-.029,abs(l.y+.031)-.006)),12.));}
+ else r.x=min(r.x,max(x+.05,y-.42)+.10); // from out here a ray goes no further than to where they may begin
+ return r;}
 // is there land between this point of the boat and us, low enough that it, or a house on it, stands in the way
 float front(vec2 s,float d){vec3 r=normalize(ray(s)),p=E+r*d;for(int i=1;i<11;i++){vec3 q=p-r*(.045*float(i));float g=hh(q.xz);if(g>.004&&q.y<g+.15)return 1.;}return 0.;}
 vec4 one(vec2 s){vec3 rd=normalize(ray(s)),ro=E-vec3(Bo.x,Bo.y,Bo.z);
  float a=-Bo.w,c=cos(a),sn=sin(a);mat2 m=mat2(c,-sn,sn,c);ro.xz=m*ro.xz;rd.xz=m*rd.xz;
  float ro2=Bw.y,cr=cos(ro2),sr=sin(ro2);mat2 rl=mat2(cr,-sr,sr,cr);ro.yz=rl*ro.yz;rd.yz=rl*rd.yz;float cp=cos(Bw.z),sp=sin(Bw.z);mat2 rp=mat2(cp,-sp,sp,cp);ro.xy=rp*ro.xy;rd.xy=rp*rd.xy;
- ro/=Bw.x;float t0=-dot(ro,rd)-1.05,x=t0,pa=px/Cm.z*length(ro),mn=9.;vec3 q=ro+rd*x;vec2 h=vec2(0.);float hit=0.;
- for(int i=0;i<72;i++){h=map(q);mn=min(mn,h.x);if(h.x<pa*.25){hit=1.;break;}x+=h.x*.85;q=ro+rd*x;if(x>t0+2.1)break;}
- if(hit<.5||q.y<-.030)return vec4(0.);
- if(occ>.01&&texture2D(K,vec2(s.x/(R.x*px),1.-s.y/(R.y*px))).a<.10&&front(s,x*Bw.x)>.5)return vec4(0.); // behind an island: what stands there hides it, never the island behind the boat
- vec3 n=vec3(0.);for(int i=0;i<6;i++){if(i>=turns)break;float k=float(i),g=mod(k,2.)*2.-1.;vec3 d=vec3(k<2.?g:0.,k>1.5&&k<4.?g:0.,k>3.5?g:0.);n+=d*map(q+d*.004).x;}n=normalize(n);
+ ro/=Bw.x;ro.y-=.42;float t0=-dot(ro,rd),miss=length(ro+rd*t0);ro.y+=.42;if(miss>.80)return vec4(0.);
+ float pa=px/Cm.z*length(ro)*.5,x=t0-.80,end=t0+.80,mn=9.;vec3 q=ro+rd*x,qn=q;vec2 h=vec2(0.),hn=h; // pa: half a point of the screen, there
+ for(int i=0;i<80;i++){if(i>=turns)break;h=map(q);if(h.x<mn){mn=h.x;qn=q;hn=h;}if(h.x<pa*.12)break;x+=h.x*.88;q=ro+rd*x;if(x>end)break;}
+ // an edge that only touches this ray counts for the part it covers, so thin spars and the sail's rim have no steps
+ float al0=ss(pa*.95,pa*.12,mn);if(al0<.01||qn.y<-.030)return vec4(0.);q=qn;h=hn;
+ if(occ>.01&&texture2D(K,vec2(s.x/(R.x*px),1.-s.y/(R.y*px))).a<.10&&front(s,length(q-ro)*Bw.x)>.5)return vec4(0.); // behind an island: what stands there hides it, never the island behind the boat
+ vec3 n=vec3(0.);for(int i=0;i<6;i++){if(i>=turns)break;float k=float(i),g=mod(k,2.)*2.-1.;vec3 d=vec3(k<2.?g:0.,k>1.5&&k<4.?g:0.,k>3.5?g:0.);n+=d*map(q+d*.004).x;}n=normalize(n+1e-5);
  vec3 S2=S;S2.xz=m*S2.xz;S2.yz=rl*S2.yz;S2.xy=rp*S2.xy;
- vec3 al=h.y<1.5?wood*mix(.70,1.05,ss(.0,.09,q.y-.4*q.x*q.x)):h.y<2.5?mix(wood,wall,.45):h.y<3.5?wood*.9:h.y<4.5?sail:h.y<5.5?wood*.45:wall;
- vec3 lp=vec3(-.405,.385,.0)-q;float ld=dot(lp,lp),nl=dot(n,S2);
- vec3 co=al*(sun*(h.y>3.5&&h.y<4.5?abs(nl)*.75+.25:max(nl,0.))*1.2+sky*(.6+.4*n.y));
- float gl=Bw.w*(h.y>3.5&&h.y<4.5?.55+.45*abs(dot(n,normalize(lp))):.2+.8*max(dot(n,normalize(lp)),0.));co+=al*lamp*gl*mix(.05,h.y>3.5&&h.y<4.5?.26:.13,dk)/(ld+.045);
- 
- if(h.y>5.5)co=lamp*mix(.35,1.7,Bw.w);
- co*=mix(.55,1.,ss(-.03,.05,q.y));
- return vec4(tone(co),1.)*ss(-.030,-.012,q.y);}
-void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px;vec4 c=vec4(0.);for(int i=0;i<4;i++){if(i>=turns)break;c+=one(s+(i==0?vec2(-.125,-.375):i==1?vec2(.375,-.125):i==2?vec2(.125,.375):vec2(-.375,.125))*px);}if(c.a<.004)discard;gl_FragColor=c*.25*hv;}`; // hv: a boat that does not sail the way fades out here and in there, hull and lantern together
+ // its own shadow: the sail's on the hull, the hull's inside it
+ float sh=1.,e=.03;vec3 o=q+n*.014;for(int i=0;i<16;i++){if(i>=turns)break;float d=map(o+S2*e).x;sh=min(sh,.5+7.*d/e*.5);e+=clamp(d,.016,.09);if(sh<.02||e>.9)break;}sh=ss(0.,1.,sh);
+ float id=h.y;bool cloth=id>3.5&&id<5.5;vec3 al=wood;
+ if(id<1.5){float pl=(q.y+.02-.09*q.x*q.x)*30.;al=mix(wood*1.35,sand*wood*3.2,.35)*(.86+.14*ss(.0,.16,abs(fract(pl)-.5)));al=mix(roof*.55+wood*.35,al,ss(.022,.030,q.y-.02*q.x*q.x));} // planks over a painted foot
+ else if(id<2.5)al=wall*.96;
+ else if(id<3.5)al=mix(wood*1.25,sand,.25);
+ else if(id<4.5){vec3 f=boom(q);float k=(f.y-.285+.30*f.x*.12)*9.2,sm=abs(fract(k)-.5);al=mix(wall,sail,.10);if(k>4.&&k<5.)al=mix(roof,sail,.25);al*=1.-.20*ss(.44,.5,sm);al*=1.-.10*ss(.03,.0,-f.x-.012);}
+ else if(id<5.5)al=mix(wall,sail,.22)*(1.-.14*ss(.42,.5,abs(fract((q.y-.23)*7.5)-.5)));
+ else if(id<7.5)al=mix(wood,sand,.30)*.85;
+ else if(id<8.5)al=mix(sail*.55,vec3(.04,.10,.17),.55);
+ else if(id<9.5)al=sand*vec3(.86,.60,.45);
+ else if(id<10.5)al=sand*vec3(1.,.86,.55);
+ else if(id<11.5)al=roof*1.1;
+ else al=vec3(.035,.035,.04);
+ float nl=dot(n,S2);if(cloth&&dot(n,rd)>0.)n=-n;
+ float lit=max(nl,0.),thru=0.;if(cloth){lit=max(dot(n,S2),0.);thru=max(-dot(n,S2),0.);} // light that falls on the far side of a sail comes through it, warmer and weaker
+ float open=id>6.5&&id<7.5?mix(.35,.9,ss(.03,.13,q.y)):mix(.62,1.,ss(-.02,.10,q.y)); // little sky is seen from inside the hull
+ vec3 co=al*(sun*lit*1.35*mix(sh,1.,cloth?.35:.12)+sun*vec3(1.,.90,.74)*thru*.62+sky*(.58+.42*n.y)*open+sun*sand*.07*open);
+ vec3 lp=vec3(-.455,.270,.0)-q;float ld=dot(lp,lp),gn=max(dot(n,normalize(lp)),0.);
+ co+=al*lamp*Bw.w*(cloth?.40+.60*gn:.12+.88*gn)*mix(.035,cloth?.20:.12,dk)/(ld+.05);
+ if(id>5.5&&id<6.5)co=lamp*mix(1.05,1.9,dk)*mix(.35,1.,Bw.w);
+ co*=mix(.55,1.,ss(-.03,.035,q.y));
+ return vec4(tone(co),1.)*al0*ss(-.030,-.012,q.y);}
+void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px;vec4 c=vec4(0.);for(int i=0;i<4;i++){if(i>=turns)break;c+=one(s+(i==0?vec2(-.125,-.375):i==1?vec2(.375,-.125):i==2?vec2(.125,.375):vec2(-.375,.125))*px);}if(c.a<.004)discard;gl_FragColor=c*.25*hv;}`; // hv: with motion reduced it comes in by a fade
 
 const QV =
     'attribute vec2 a;attribute vec4 b;varying vec2 u;varying vec4 v;uniform vec2 V;void main(){u=b.xy;v=vec4(b.zw,a.y/V.y,0.);gl_Position=vec4(a.x/V.x*2.-1.,1.-a.y/V.y*2.,0.,1.);}';

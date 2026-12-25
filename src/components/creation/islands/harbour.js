@@ -145,13 +145,6 @@ function parts(kind, i, n, turn) {
     }
     return [k * 0.84, 0.36 * Math.sin(k * 2.6 + turn)];
 }
-const turnTo = (a, b, k) => {
-    let d = (b - a) % 6.28318;
-    if (d > 3.14159) d -= 6.28318;
-    if (d < -3.14159) d += 6.28318;
-    return a + d * k;
-};
-
 export {
-    columns, harbour, wayOf, letters, pieces, spiral, parts, turnTo,
+    columns, harbour, wayOf, letters, pieces, spiral, parts,
 };

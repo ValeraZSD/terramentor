@@ -19,8 +19,9 @@ import {
     VS, BAKE, BASE, WATER, JOIN, ATLAS, BOAT, QV, QF, IN,
 } from './shaders.js';
 import {
-    columns, harbour, wayOf, letters, pieces, spiral, parts, turnTo,
+    columns, harbour, wayOf, letters, pieces, spiral, parts,
 } from './harbour.js';
+import { chartRoute, createHelm, smooth } from './helm.js';
 
 /** Seconds until the sea has come in over the page, and those it takes to leave. */
 export const ENTER_S = ENTER;
@@ -1564,6 +1565,7 @@ export function createIslands(canvas, env) {
             let chair = null,
                 sumM = 0;
             const placed = [],
+                grounds = [], // where each section lies, and how much of its land the houses have made
                 t0 = things.length,
                 homes = [],
                 f = ph[pi],
@@ -1604,6 +1606,7 @@ export function createIslands(canvas, env) {
                 const [ux, uz, sl] = secAt(s.i),
                     [X, Z] = spot(ux, uz),
                     r = f.rx * sl,
+                    ground = { x: X, z: Z, of: s.topics.length, sum: 0 },
                     late = wait(s.atDur),
                     sd = s.atDur < 1 && !still ? 0.24 : soft(s.atDur * 1.9),
                     b = Math.max(
@@ -1615,6 +1618,7 @@ export function createIslands(canvas, env) {
                     e = q9(b),
                     firm = still ? 1 : ss(0.35, 0.75, b);
                 f.up = Math.max(f.up, b);
+                grounds.push(ground);
                 // the ground of a section comes up as a low bank of sand; every topic that is written adds its own piece of land to it
                 put('s' + s.id, [X, Z, r].map((v) => v.toFixed(3)).join(), [e * 0.9, e, e > 0 ? 1 : 0], mound(X, Z, r));
                 const at = settle(s.topics, t, (i, n) => [...spiral(i, n, hid(s.id, 3) * 6.283, 0.66), 1 / Math.sqrt(Math.max(n, 2.6))]);
@@ -1653,6 +1657,7 @@ export function createIslands(canvas, env) {
                         lit = age < 0 ? 0 : still ? up : Math.max(sk, ss(0.42, 0.66, age) * firm);
                     const site = still ? 0.5 * work : 0.62 * (1 - Math.exp(-3.6 * far)) * Math.min(1, work * 2),
                         mass = q9(age < 0 ? site : Math.max(site, ss(0, 0.3, age), sk));
+                    ground.sum += mass;
                     sumM += mass; // while its house is being built the land under it already pushes out from the shore
                     const list = garden(f, x, x0, z0, rad, geo, hs),
                         M = list[0],
@@ -1743,7 +1748,19 @@ export function createIslands(canvas, env) {
             const mine = !pi && !one && waited;
             if (mine || (go && !solo && t > go.t)) {
                 const first1 = every.length ? Math.min(...every.map((x) => x.at)) : null,
-                    away = first1 == null ? 0 : ss(0, still ? 0.4 : go.d < 1 ? 0.15 : 1.4, t - first1),
+                    away = first1 == null ? 0 : ss(0, still ? 0.4 : go.d < 1 ? 0.3 : 1.4, t - first1),
+                    // each bank goes only as the houses' own land takes its place, topic by topic, in the section that lies nearest to it: gone before, that end of the island sank and began again
+                    keeps = (j) => {
+                        const [ux, uz] = parts(f.kind, j, 4, f.turn),
+                            [X, Z] = spot(ux, uz);
+                        let q = null,
+                            d = 1e9;
+                        for (const o of grounds) {
+                            const l = hyp(o.x - X, o.z - Z);
+                            if (l < d) [q, d] = [o, l];
+                        }
+                        return q?.of ? 1 - ss(0, 1, q.sum / q.of) : 1;
+                    },
                     tau = go.d < 1 ? 0.12 : 5,
                     steps = clamp(Math.ceil(Math.hypot(f.x - first.x, f.z - first.z) / (0.5 * texel)), 1, 90), // no finer than the ground is drawn: every step makes it anew
                     k = mine ? Math.round(ss(0, still ? 0.01 : clamp(1.7 * p.atDur, 0.6, 2.6), t - p.at) * steps) / steps : 1,
@@ -1753,8 +1770,8 @@ export function createIslands(canvas, env) {
                             mine ? early(j) : 0,
                             t <= go.t ? 0 : still ? ss(0, 0.4, t - go.t) : 1 - Math.exp(-Math.max(0, t - go.t - go.d * (0.3 + 0.9 * j)) / tau),
                         );
-                if (away < 1)
-                    banks(at, p.id, (j) => [g(j) * (j ? 1 - f.up : 1 - away), ss(0.5, 0.66, g(0)) * (1 - away) * (1 - sk)], go.d >= 1 || still || mine);
+                if (away < 1 || !whole)
+                    banks(at, p.id, (j) => [g(j) * keeps(j), ss(0.5, 0.66, g(0)) * (1 - away) * (1 - sk)], go.d >= 1 || still || mine);
             }
             {
                 const base = q9(Math.max(sumM > 0 ? 0.85 * (1 - Math.exp(-sumM / 4)) : 0, whole ? Math.max(sk, ss(0, 0.3, lAge)) : 0));
@@ -2128,20 +2145,25 @@ export function createIslands(canvas, env) {
         }
         return o;
     }
-    // ---- the boat's way: one long line round the coasts and the names, and how far along it the boat has come. The length is a sum of soft moves, so nothing jumps, however fast they follow each other
+    // ---- the boat: how it sails is in helm.js, here is where it is sent
     const ways = new Map(),
-        BS = tall ? 0.335 : 0.46;
-    // before there is a plan it sails a ring round the middle of the sea: the one island of a short course comes up there, and a boat already on its way never stands on it
-    const TURN = tall ? 0.22 : 0.27;
-    const ring = (() => {
-        const r = Math.min(field.w * 0.36, field.h * 0.42);
-        return {
-            x: field.x + field.w / 2,
-            y: field.y + field.h * 0.5,
-            rx: Math.min(tall ? r * 1.3 : r * 1.75, field.w / 2 - 0.5 * BS * U - 12),
-            ry: r * 0.74 + (tall ? 40 : 34),
-            a: (j) => 1.62 + j * TURN + 0.36 * TURN * (hash((j * 13 + seed * 999) | 0) - 0.5), // from in front of the middle, round the side where nothing rises yet
-        };
+        BS = tall ? 0.335 : 0.46,
+        SHIP = 0.87 * BS;
+    // before there is a plan it sails slow rounds on the side of the sea where nothing rises yet: the one island of a short course comes up in the middle, the first of several where reading begins
+    const rounds = (() => {
+        const r = Math.min(field.w * 0.36, field.h * 0.42),
+            wide = Math.min(tall ? r * 1.3 : r * 1.75, field.w / 2 - 0.5 * BS * U - 12),
+            to = flip ? 1 : -1,
+            x = field.x + field.w / 2 + to * wide * 0.64,
+            y = field.y + field.h * 0.5,
+            rx = wide * 0.36,
+            ry = (r * 0.74 + (tall ? 40 : 34)) * 0.72,
+            P = Array.from({ length: 24 }, (_, i) => {
+                const a = Math.PI / 2 - (i / 24) * 6.28318;
+                return ground(x + to * Math.cos(a) * rx, y + Math.sin(a) * ry);
+            });
+        const from = ground(field.x + field.w / 2 - to * w * (tall ? 0.42 : 0.22), y + r * 0.74 + (tall ? 150 : 118));
+        return { way: smooth(P, SHIP * 0.1, true), from, a: Math.atan2(from[1] - P[0][1], P[0][0] - from[0]) };
     })();
     // the sandbank of the wait lies where the one island of a short course will rise; it is made of five banks that come up one after another
     const bank = (() => {
@@ -2171,33 +2193,12 @@ export function createIslands(canvas, env) {
             d: j ? 3.6 : 3.2,
         };
     });
-    const onRing = (a) => [ring.x + (flip ? -1 : 1) * Math.cos(a) * ring.rx, ring.y + Math.sin(a) * ring.ry],
-        spot = (j) => onRing(ring.a(j));
-    const arc = (j) => {
-        const key = 'ring' + j;
-        let o = ways.get(key);
-        if (o) return o;
-        const a = ring.a(j - 1),
-            b = ring.a(j),
-            P = [],
-            S = [0];
-        for (let i = 0; i <= 40; i++) P.push(ground(...onRing(mix(a, b, i / 40))));
-        for (let i = 1; i <= 40; i++) S.push(S[i - 1] + hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
-        o = { P, S, len: S[40] };
-        ways.set(key, o);
-        return o;
-    };
-    const from = (([x, y]) => ground(x + (x > w / 2 ? -1 : 1) * w * (tall ? 0.46 : 0.22), y + (tall ? 118 : 90)))(spot(0));
-    const S_AT = [0.12, 2.1, 4.6, 8.2, 13, 19, 26, 34, 43, 54, 70],
-        S_DUR = [1.25, 1.5, 2.6, 3.4, 4, 4.4, 4.8, 5, 5, 5, 5];
     const HX = 0.5 * BS * U,
         HY = 0.36 * BS * U,
         SAIL = 0.74 * BS * U,
         G = env.phone ? 8 : Math.max(14, Math.round(w / 92)),
         gw = Math.ceil(w / G),
-        gh = Math.ceil((floor + 6) / G),
-        hq = new Float64Array(gw * gh * 8),
-        hc = new Int32Array(gw * gh * 8);
+        gh = Math.ceil((floor + 6) / G);
     let sea = { key: null, C: null };
     function chart(ph) {
         // what a hull may cross: open sea 1, near a coast or over a name dear, over land almost never
@@ -2210,9 +2211,10 @@ export function createIslands(canvas, env) {
                     y = (j + 0.5) * G;
                 C[j * gw + i] =
                     1 +
-                    (x < HX + 6 || x > w - HX - 6 ? 40 : 0) +
+                    (x < HX + 4 || x > w - HX - 4 ? 300 : 0) +
+                    (y < SAIL * 1.1 + 4 ? 120 : 0) + // its mast would stand out of the picture
                     (y < 64 + SAIL ? (y - SAIL < 58 && (x < EDGE[0] + HX || x > w - EDGE[1] - HX) ? 400 : 12) : 0) +
-                    (y > floor - 8 ? 60 : 0);
+                    (y > floor - 8 ? 200 : 0);
             }
         for (const f of ph) {
             const L = coast(f, env.phone ? 8 : 10),
@@ -2253,16 +2255,23 @@ export function createIslands(canvas, env) {
                     for (let i = i0; i <= e; i++) I[(j - j0) * W + i - i0] ^= 1;
                 }
             }
+            // close behind an island its houses would hide the boat: only where there is no other way
+            for (let i = i0; i <= i1; i++)
+                for (let j = j0, up = Math.ceil((0.42 * U) / G); j <= j1; j++) {
+                    if (!I[(j - j0) * W + i - i0]) continue;
+                    for (let k = Math.max(0, j - up); k < j; k++) if (k < j0 || !I[(k - j0) * W + i - i0]) C[k * gw + i] += 14;
+                    break;
+                }
             for (let j = j0; j <= j1; j++)
                 for (let i = i0; i <= i1; i++) {
                     const q = (j - j0) * W + i - i0,
                         d = Math.sqrt(D[q]);
                     C[j * gw + i] += I[q]
                         ? d < 0.7 && ph.length > 6
-                            ? 180 + 120 * d
+                            ? 420 + 180 * d
                             : 600
                         : d < 1
-                          ? 40 + 130 * (1 - d)
+                          ? 70 + 180 * (1 - d)
                           : d < 1.6
                             ? (1.6 - d) * 6
                             : 0;
@@ -2270,134 +2279,13 @@ export function createIslands(canvas, env) {
         }
         for (const B of names.list.flatMap((o) => o.ways)) {
             for (let j = Math.max(0, ((B[1] - 4) / G) | 0); j <= Math.min(gh - 1, ((B[3] + SAIL * 1.12) / G) | 0); j++)
-                for (let i = Math.max(0, ((B[0] - HX) / G) | 0); i <= Math.min(gw - 1, ((B[2] + HX) / G) | 0); i++) C[j * gw + i] += 260;
+                for (let i = Math.max(0, ((B[0] - HX) / G) | 0); i <= Math.min(gw - 1, ((B[2] + HX) / G) | 0); i++) C[j * gw + i] += 45; // the letters lie over the boat, so it may pass there
         }
         return C;
     }
     const cellOf = (x, y) => clamp((x / G) | 0, 0, gw - 1) + clamp((y / G) | 0, 0, gh - 1) * gw,
         scr = (p) => project(p[0], 0, p[1], cam0);
-    function route(a, b, ph) {
-        // the cheapest way by water, then pulled smooth
-        const key =
-            [a, b]
-                .flat()
-                .map((v) => v.toFixed(3))
-                .join() +
-            '|' +
-            ph.length +
-            names.key;
-        let o = ways.get(key);
-        if (o) return o;
-        const A = scr(a),
-            B = scr(b);
-        let P = [
-                [A[0], A[1]],
-                [B[0], B[1]],
-            ],
-            C = null;
-        if (ph.length && names.key) {
-            C = chart(ph);
-            const n = gw * gh,
-                D = f32(n).fill(1e9),
-                from2 = new Int32Array(n).fill(-1),
-                s = cellOf(A[0], A[1]),
-                e = cellOf(B[0], B[1]),
-                shut = new Uint8Array(n);
-            D[s] = 0;
-            const bx = e % gw,
-                by = (e / gw) | 0;
-            let N = 1;
-            hq[0] = 0;
-            hc[0] = s;
-            while (N) {
-                const c = hc[0],
-                    zq = hq[--N],
-                    zc = hc[N];
-                for (let i = 0; ; ) {
-                    let k = i * 2 + 1;
-                    if (k >= N) {
-                        hq[i] = zq;
-                        hc[i] = zc;
-                        break;
-                    }
-                    if (k + 1 < N && hq[k + 1] < hq[k]) k++;
-                    if (hq[k] >= zq) {
-                        hq[i] = zq;
-                        hc[i] = zc;
-                        break;
-                    }
-                    hq[i] = hq[k];
-                    hc[i] = hc[k];
-                    i = k;
-                }
-                if (c === e) break;
-                if (shut[c]) continue;
-                shut[c] = 1;
-                const cx = c % gw,
-                    cy = (c / gw) | 0;
-                for (let dy = -1; dy <= 1; dy++)
-                    for (let dx = -1; dx <= 1; dx++) {
-                        const x = cx + dx,
-                            y = cy + dy;
-                        if ((!dx && !dy) || x < 0 || y < 0 || x >= gw || y >= gh) continue;
-                        const m = y * gw + x;
-                        if (shut[m]) continue;
-                        const d = D[c] + (dx && dy ? 1.41421 : 1) * (C[m] + C[c]) * 0.5;
-                        if (d < D[m] - 1e-6 && N < hq.length) {
-                            D[m] = d;
-                            from2[m] = c;
-                            const ax = x - bx,
-                                ay = y - by,
-                                v = d + Math.sqrt(ax * ax + ay * ay);
-                            let i = N++;
-                            while (i) {
-                                const p = (i - 1) >> 1;
-                                if (hq[p] <= v) break;
-                                hq[i] = hq[p];
-                                hc[i] = hc[p];
-                                i = p;
-                            }
-                            hq[i] = v;
-                            hc[i] = m;
-                        }
-                    }
-            }
-            const W = [];
-            for (let c = from2[e]; c >= 0 && c !== s; c = from2[c]) W.push([((c % gw) + 0.5) * G, (((c / gw) | 0) + 0.5) * G]);
-            P = [P[0], ...W.reverse(), P[1]];
-        }
-        const pace = env.phone ? 8 : 12;
-        P = evenly(P, pace).concat([P.at(-1)]);
-        for (let k = env.phone ? 68 : 32; k--; )
-            for (let i = 1; i < P.length - 1; i++) {
-                const x = (P[i - 1][0] + P[i + 1][0]) / 2,
-                    y = (P[i - 1][1] + P[i + 1][1]) / 2;
-                if (C) {
-                    const c = C[cellOf(x, y)];
-                    if (c > 5 && c > C[cellOf(P[i][0], P[i][1])] + 0.5) continue;
-                }
-                P[i] = [x, y];
-            }
-        P = evenly(P, 7)
-            .concat([P.at(-1)])
-            .map((p) => ground(p[0], p[1]));
-        const S = [0];
-        for (let i = 1; i < P.length; i++) S.push(S[i - 1] + hyp(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
-        o = { P, S, len: S.at(-1) };
-        ways.set(key, o);
-        return o;
-    }
-    const along = (o, d) => {
-        const S = o.S,
-            n = S.length;
-        if (d <= 0) return o.P[0];
-        if (d >= o.len) return o.P[n - 1];
-        let i = Math.min(n - 1, (1 + (d / o.len) * (n - 1)) | 0);
-        while (S[i] < d) i++;
-        while (i > 1 && S[i - 1] > d) i--;
-        const k = (d - S[i - 1]) / (S[i] - S[i - 1] || 1);
-        return [mix(o.P[i - 1][0], o.P[i][0], k), mix(o.P[i - 1][1], o.P[i][1], k)];
-    };
+    const chartWay = chartRoute({ ship: SHIP, deep: 1.48, grid: { w: gw, h: gh, size: G, at: (x, z) => project(x, 0, z, cam0) } });
     function berth(ph, i, si, n, p0) {
         // in the water off the coast, before the ground where the writing is, clear of every name
         const f = ph[i],
@@ -2422,6 +2310,17 @@ export function createIslands(canvas, env) {
                     x > w - HX * 0.5 ||
                     names.list.some((o) => o.ways.some((q) => x + HX > q[0] && x - HX < q[2] && y + 6 > q[1] && y - SAIL < q[3]))),
             away = (x, y) => (Math.max(0, hyp(x - f.sx, y - f.sy) - reach) / HX) * 12 + (shut(x, y) ? 30 : 0); // it lies at its own island, never at a neighbour's
+        // room to come round in when it leaves again: of the eight places a turning circle away, how many are shore
+        const tight = (x, y) => {
+            let k = 0;
+            for (let j = 0; j < 8; j++) {
+                const a = j * 0.7854,
+                    X = x + Math.cos(a) * HX * 2.6,
+                    Y = y + Math.sin(a) * HY * 2.6;
+                if (X < 0 || X > w || Y > floor || C[cellOf(X, Y)] > 69) k++;
+            }
+            return Math.max(0, k - 2);
+        };
         let best = 1e9;
         for (const o of [1, 1.6, 2.3])
             for (const [x, y] of L) {
@@ -2434,6 +2333,7 @@ export function createIslands(canvas, env) {
                 const c =
                     (o - 1) * 0.8 +
                     away(px, py) +
+                    tight(px, py) * 0.5 +
                     Math.min(C[cellOf(px, py)], 900) * 0.1 +
                     (px < HX + 16 || px > w - HX - 16 ? 40 : 0) +
                     (hyp(px - aim[0], py - aim[1]) / U) * 1.2 +
@@ -2454,176 +2354,100 @@ export function createIslands(canvas, env) {
                     b = ground(px, py);
                 }
             } // no free water at this coast: the nearest there is
-        if (shut(...scr(b))) b.out = true; // no room for it here: it stays out of the picture until the next island
         ways.set(key, b);
         return b;
     }
-    function legs(st, ph) {
-        const L = [],
-            planAt = st.tree.length ? st.tree[0].at : null;
-        let p = from;
-        const go = (t, d, q, pi, j, cut) => {
-            if (L.length) t = Math.max(t, L.at(-1).t + 0.02);
-            if (t > st.now) return;
-            L.push({ t, d, a: p, b: q, pi, j, cut, old: t + d < st.now - 2.2 });
-            p = q;
-        }; // what lies further back than its wake is long is only counted as a length
-        if (planAt == null || planAt > -900)
-            for (let j = 0; j < S_AT.length; j++) {
-                if (planAt != null && S_AT[j] > planAt) break;
-                if (S_AT[j] > st.now + 1) break;
-                go(S_AT[j], S_DUR[j], ground(...spot(j)), -1, j);
-            }
-        // it leaves for the next island in the moment the words turn to that phase. Sailing there takes some seconds; in a time lapse, where a whole phase takes one, its lantern goes out here and is lit there. While a phase is being planned it goes round the shoal, from one sounding to the next; while it is written it lies off the ground that is being built on
-        let next = planAt;
-        st.tree.forEach((q, i) => {
-            if (next == null) return;
-            const t0 = next,
-                S = q.sections,
-                slow = i ? next.d >= 1 : q.atDur >= 0.4,
-                d0 = i ? next.d || 2 : q.atDur,
-                at = i ? next.t : planAt;
-            next = null;
-            if (at > st.now) return;
-            const all = S.flatMap((s) => s.topics),
-                full = S.length && S.every((s) => s.topics.length) && all.every((x) => x.doneAt != null);
-            if (full) {
-                const l = all.reduce((a, x) => (x.doneAt > a.doneAt ? x : a));
-                next = { t: l.doneAt + (still ? 0 : SAY), d: l.doneDur };
-            }
-            if (at < -900 && full && (next.t <= st.now || i === st.tree.length - 1)) {
-                p = berth(ph, i, -1, 0, p);
-                return;
-            }
-            const cut = i > 0 && !slow;
-            go(at, cut ? 0.3 : d0 * (ph.length < 2 ? 1.4 : 2.1), berth(ph, i, -1, 0, p), i, 0, cut);
-            if (cut || still || ph.length < 2) return;
-            const arrive = L.at(-1).t + L.at(-1).d,
-                first = all.length ? Math.min(...all.map((x) => x.at)) : 1e9;
-            if (d0 >= 1)
-                for (let k = 0; k < 6; k++) {
-                    const t = arrive + 1.4 + k * 4.6;
-                    if (t > Math.min(st.now, first - 0.5)) break;
-                    go(t, 3.6, berth(ph, i, k % 3, 3), i);
-                }
-            let end = first;
-            S.forEach((s, j) => {
-                const mine = s.topics.length ? s.topics.reduce((a, x) => Math.max(a, x.doneAt ?? 1e9), 0) : 1e9,
-                    dur = s.topics[0]?.atDur || 1,
-                    l = L.at(-1),
-                    leave = Math.max(end, l.t + l.d * 0.9);
-                // written faster than it sails: it has left for the next island by then
-                if (s.topics.length && end <= st.now && dur >= 1 && end > -900 && !(next && leave >= next.t))
-                    go(leave, 4.2, berth(ph, i, j, S.length), i);
-                end = Math.max(end, mine);
-            });
-        });
-        for (const l of L)
-            l.o = l.cut
-                ? { P: [l.b, l.b], S: [0, 1e-4], len: 1e-4 }
-                : l.old
-                  ? { P: [l.a, l.b], S: [0, 1e-4 + hyp(l.b[0] - l.a[0], l.b[1] - l.a[1])], len: 1e-4 + hyp(l.b[0] - l.a[0], l.b[1] - l.a[1]) }
-                  : l.j > 0
-                    ? arc(l.j)
-                    : route(l.a, l.b, l.pi < 0 ? [] : ph);
-        // a way that would take it behind the edge of the screen or under a corner button is not sailed: its lantern goes out here and is lit there
-        for (const l of L)
-            if (!l.cut && !l.old && !still && l.pi >= 0 && !(l.j > 0)) {
-                l.o.edge ??= l.o.P.some((p) => {
-                    const [x, y] = scr(p);
-                    return (
-                        x < HX + 2 ||
-                        x > w - HX - 2 ||
-                        (y - SAIL < 58 && (x < EDGE[0] + HX || x > w - EDGE[1] - HX)) ||
-                        names.list.some((o) =>
-                            o.ways.some((b) => x + HX * 0.8 > b[0] && x - HX * 0.8 < b[2] && y + 4 > b[1] && y - SAIL + 4 < b[3]),
-                        )
-                    );
-                });
-                l.o.px ??= l.o.P.map(scr).reduce((s, p, i, A) => (i ? s + hyp(p[0] - A[i - 1][0], p[1] - A[i - 1][1]) : 0), 0);
-                if (l.a.out || l.b.out || l.o.edge || l.o.px > l.d * 530) {
-                    l.cut = true;
-                    l.d = Math.min(l.d, 0.6);
-                    l.o = { P: [l.b, l.b], S: [0, 1e-4], len: 1e-4 };
-                }
-            }
-        let S = 0;
-        for (const l of L) {
-            l.s0 = S;
-            S += l.o.len;
-        }
-        return L;
-    }
-    const going2 = (l, t) => (l.cut ? (t - l.t > l.d * 0.5 ? 1 : 0) : still ? (t - l.t > 0.2 ? 1 : 0) : ss(0.11, 1, (t - l.t) / l.d)),
-        gone = (L, t) => {
-            let d = 0;
-            for (const l of L) {
-                const k = going2(l, t);
-                d = l.cut && k ? l.s0 + l.o.len : d + l.o.len * k;
-            }
-            return d;
-        };
-    const at2 = (L, d) => {
-        if (!L.length) return from;
-        for (const l of L) if (d <= l.s0 + l.o.len) return l.cut && d <= l.s0 ? l.a : along(l.o, d - l.s0);
-        return L.at(-1).b;
+    let helm = null, // the boat under way
+        goal = null, // the berth it is on its way to, or lies at
+        plotting = 0; // frames since there is somewhere to go
+    const costAt = (C, p) => C[cellOf(...scr(p))];
+    // a boat that is simply there lies with its side to us, its bow to open water
+    const lying = (C, p) => {
+        const ahead = (a) => costAt(C, [p[0] + Math.cos(a) * SHIP * 1.6, p[1] - Math.sin(a) * SHIP * 1.6]);
+        return ahead(-0.25) <= ahead(Math.PI + 0.25) ? -0.25 : Math.PI + 0.25;
     };
-    function boatAt(L, t) {
-        const d = gone(L, t),
-            [x, z] = at2(L, d);
-        let a = flip ? Math.PI + 0.3 : -0.3,
-            rest = a,
-            vis = 1;
-        for (const l of L)
-            if ((still || l.cut) && hyp(l.b[0] - l.a[0], l.b[1] - l.a[1]) > 0.05) {
-                // its lantern goes out only for a way it does not sail, never where it stays
-                const s = (t - l.t) / (still ? 0.4 : l.d);
-                if (s > 0 && s < 1) vis = Math.min(vis, Math.abs(s * 2 - 1));
+    // since when the words are at this phase
+    const turned = (st, i) =>
+        i < 1 ? (st.tree[0]?.at ?? 0) : Math.max(...st.tree[i - 1].sections.flatMap((s) => s.topics.map((x) => x.doneAt ?? 0)), -1000) + (still ? 0 : SAY);
+    /**
+     * Sends the boat where the writing is and brings it to this moment. It leaves for the next island when the
+     * words turn to that phase; while a phase is being planned it goes from one sounding to the next, and while it
+     * is written it lies off the ground that is being built on.
+     */
+    function sail(st, ph, inWork, over) {
+        // the frame the plan arrives in has the islands to lay out: a boat that is under way sails on through it, and gets its chart in the next one and its way in the one after
+        const fresh = !still && helm && !goal && ph.length ? ++plotting : 9;
+        const now = st.now,
+            C = ph.length && fresh > 1 ? chart(ph) : null;
+        if (goal) goal.i = ph.findIndex((p) => p.id === goal.id); // its phase, wherever that stands in the list by now
+        const i = inWork >= 0 ? inWork : goal?.i >= 0 ? goal.i : ph.length - 1;
+        if (still) {
+            // with motion reduced it comes in at the first island and lies there: the lit shore and the sign say where the work is
+            if (!C) return null;
+            if (!goal || goal.i < 0 || (goal.key !== names.key && costAt(C, goal.p) > 175)) {
+                const at = goal?.i >= 0 ? goal.i : i,
+                    p = berth(ph, at, -1, 0);
+                goal = { i: at, id: ph[at].id, p, a: lying(C, p), at: st.tree[0].at < -900 || (!goal && env.boat) ? -9 : now };
             }
-        {
-            const c = L.filter((l) => t >= l.t).at(-1);
-            if (c && (c.a.out || c.b.out))
-                vis = Math.min(vis, mix(c.a.out ? 0 : 1, c.b.out ? 0 : 1, clamp((t - c.t) / Math.min(c.d, 0.6), 0, 1)));
+            goal.key = names.key;
+            return { x: goal.p[0], z: goal.p[1], a: goal.a, boom: 0.62 * Math.sign(Math.cos(goal.a)), lean: 0, dip: 0, mv: 0, vis: ss(0, 0.4, now - goal.at) };
         }
-        for (const l of L) {
-            const s = (t - l.t) / l.d;
-            if (s <= 0) continue;
-            if (l.cut) {
-                if (s > 0.5) a = rest;
-                continue;
+        const met = C && st.tree[0].at < -900;
+        // an outline that was there all along may come a moment after the screen has opened, under the tide
+        if (helm && !goal && met && now < ENTER && st.open === 'return') helm = null;
+        if (!helm) {
+            // in a window of the same size it goes on where it was; in another from the nearest open water, never from under the words
+            const o = env.boat,
+                same = o && o.w === w && o.h === h,
+                was = o && (same ? ground(o.x * w, o.y * h) : ground(clamp(o.x * w, HX + 4, w - HX - 4), clamp(o.y * h, SAIL + 4, Math.max(SAIL + 4, floor - 12))));
+            if (was && (same || !(C && costAt(C, was) > 175))) helm = createHelm({ ship: SHIP, x: was[0], z: was[1], a: env.boat.a, v: env.boat.v, t: now - 1 / 60 });
+            else if (met || (C && st.open !== 'create')) {
+                const p = berth(ph, i, -1, 0);
+                helm = createHelm({ ship: SHIP, x: p[0], z: p[1], a: lying(C, p), t: now });
+                goal = { i, id: ph[i].id, si: -1, p, key: names.key, at: now, looks: 0 };
+            } else if (st.open === 'create') helm = createHelm({ ship: SHIP, x: rounds.from[0], z: rounds.from[1], a: rounds.a, v: 1.9, t: now });
+            else {
+                const [p, q] = rounds.way.P;
+                helm = createHelm({ ship: SHIP, x: p[0], z: p[1], a: Math.atan2(p[1] - q[1], q[0] - p[0]), v: 1.2, t: now });
             }
-            const m = clamp(d - l.s0, 0, l.o.len),
-                p = along(l.o, m - 0.1),
-                q = along(l.o, m + 0.1),
-                far = ss(0.05, 0.3, l.o.len),
-                dx = l.b[0] - l.a[0]; // it turns on the spot, then sails where it points; at its place it lies with its side to us
-            if (Math.abs(dx) > 0.12) rest = dx > 0 ? -0.3 : Math.PI + 0.3;
-            if (!still) a = turnTo(a, Math.atan2(p[1] - q[1], q[0] - p[0]), ss(0.06, 0.3, s) * far);
-            a = turnTo(a, rest, still ? 1 : ss(0.74, 1.05, s));
+            if (!goal) helm.to(rounds.way);
         }
-        const spd = still ? 0 : (d - gone(L, t - 0.04)) / 0.04;
-        let to = flip ? -1 : 1;
-        for (const l of L) {
-            const s = (t - l.t) / l.d,
-                dx = l.b[0] - l.a[0];
-            if (!l.cut && s > 0 && Math.abs(dx) > 0.06) to = mix(to, dx > 0 ? 1 : -1, still ? 1 : ss(0.06, 0.28, s));
+        const b = helm.b,
+            sent = (si, n, p = berth(ph, i, si, n, [b.x, b.z]), looks = goal?.i === i ? goal.looks : 0) => {
+                goal = { i, id: ph[i].id, si, n, p, key: names.key, at: now, looks };
+                return p;
+            },
+            go = (p) => helm.to(chartWay(C, b, p)),
+            off = (p) => hyp(p[0] - b.x, p[1] - b.z) / SHIP;
+        if (C && !over && fresh > 2) {
+            if (goal?.i !== i) {
+                // written faster than it sails: the newest island is where it goes, twice a second at most
+                if (!goal || now - goal.at > 0.5) go(sent(-1, 0));
+            } else if (goal.key !== names.key && now - goal.at > 0.5) {
+                // the islands have moved a little
+                const lies = helm.lies(),
+                    p = berth(ph, i, goal.si, goal.n, goal.p),
+                    moved = hyp(p[0] - goal.p[0], p[1] - goal.p[1]) / SHIP;
+                if (lies ? costAt(C, [b.x, b.z]) > 100 && off(p) > 0.5 : moved > 0.3) go(sent(goal.si, goal.n, p));
+                goal.key = names.key;
+            } else if (ph.length > 1 && !st.end && helm.lies()) {
+                const S = st.tree[i].sections,
+                    waits = now - b.rest,
+                    j = S.findIndex((s) => s.topics.length && s.topics.some((x) => x.doneAt == null));
+                if (j < 0 && !S.some((s) => s.topics.length)) {
+                    if (waits > 5 && goal.looks < 6) {
+                        const p = sent(goal.looks % 3, 3, undefined, goal.looks + 1);
+                        if (off(p) > 1.8) go(p);
+                        else b.rest = now;
+                    }
+                } else if (j >= 0 && waits > 1.5 && (goal.si !== j || goal.n !== S.length)) {
+                    const p = sent(j, S.length);
+                    if (off(p) > 1.8) go(p);
+                }
+            }
         }
-        const up = Math.sin(a) < 0 ? -1 : 1,
-            e = Math.atan2(Math.cos(a), Math.abs(Math.sin(a))),
-            k = Math.tanh((e + 0.82 * to) / 0.08),
-            lo = up < 0 ? 0.8 : 0.56,
-            g = k * e - lo,
-            e2 = k * (lo + (g + Math.sqrt(g * g + 0.012)) / 2); // it tacks: never straight away from us or at us, always so that one sees its side; it keeps the side of its leg through a small bend and goes through the wind quickly
-        return {
-            x,
-            z,
-            d,
-            cut: L.reduce((m, l) => (l.cut && t - l.t > l.d * 0.5 ? l.s0 + l.o.len : m), 0),
-            a: Math.atan2(up * Math.cos(e2), Math.sin(e2)),
-            mv: ss(0.02, 0.3, spd),
-            vis,
-            dir: a,
-        };
+        helm.step(now, over);
+        return { x: b.x, z: b.z, a: b.a, boom: b.boom, lean: b.lean, dip: b.dip, mv: ss(0.1, 1.3, b.v), vis: 1 };
     }
     // ---- quads
     let buf = f32(36 * 64),
@@ -2799,19 +2623,18 @@ export function createIslands(canvas, env) {
         build(works);
         paint(false, rest);
         // the boat
-        const stop = st.end && st.end !== 'complete' ? now - st.endAge : Infinity,
-            L = n0 < 1 ? [] : legs(st, ph),
-            tb = Math.min(now, Math.max(stop, L[0] ? L[0].t + L[0].d : 0)), // it stops with the run, but not on its way in: that starts beside the page's words
-            b = boatAt(L, tb),
+        const stop = over ? now - st.endAge : Infinity,
+            boat = n0 < st.tree.length ? null : sail(st, ph, inWork, over),
+            b = boat ?? { x: 0, z: 99, a: 0, boom: 0.6, lean: 0, dip: 0, mv: 0, vis: 0 },
             calm = 1 - ss(0, 0.8, now - stop),
             bob = still ? 0 : 0.35 + 0.65 * calm,
             lan = 1 - 0.62 * rest;
 
         const here = inWork,
-            hereAt = L.find((l) => l.pi === here)?.t ?? 0;
+            hereAt = here < 0 ? 0 : turned(st, here);
         const by = (0.01 * Math.sin(T * 1.25) - 0.006) * bob,
-            roll = 0.055 * Math.sin(T * 0.93 + 1) * bob - 0.05 * b.mv,
-            pit = 0.035 * Math.sin(T * 1.13) * bob;
+            roll = 0.055 * Math.sin(T * 0.93 + 1) * bob + b.lean,
+            pit = 0.035 * Math.sin(T * 1.13) * bob + b.dip;
         const dirX = Math.cos(b.a),
             dirZ = -Math.sin(b.a);
         // water
@@ -2851,38 +2674,22 @@ export function createIslands(canvas, env) {
                 u('Fd', sx > 0 ? w : 0, field.y + field.h * (tall ? 0.06 : -0.02), -SUN[0] / l, (-SUN[2] * 0.674) / l);
                 u('Fw', (tall ? 0.3 : 0.16) * w);
             } // the glints lie along the light, as the shadows do
-            // its wake lasts as long as it sails: water older than a sailing boat would have left there is smooth again, so a boat that lies still has none after half a second
+            // its wake: water it left longer ago than a boat under way would have is on its way to being smooth again, so behind a boat that lies still it dies away
             {
                 let mx = 0,
                     x0 = b.x,
                     x1 = b.x,
                     z0 = b.z,
                     z1 = b.z;
-                const N = 9,
-                    step = BS * 0.42,
-                    ages = [],
-                    ds = [];
-                for (let i = 0; i < 30; i++) ds.push(gone(L, tb - 0.008 * i * i));
+                const N = 12,
+                    step = 0.42;
                 for (let i = 0; i < N; i++) {
-                    const d = b.d - i * step;
-                    let k = 0;
-                    while (k < 30 && ds[k] > d) k++;
-                    ages.push(
-                        k > 29 ? 99 : k ? mix(0.008 * (k - 1) * (k - 1), 0.008 * k * k, (ds[k - 1] - d) / (ds[k - 1] - ds[k] || 1)) : 0,
-                    );
-                    if (d < 0) ages[i] = 99;
-                }
-                for (let i = 0; i < N; i++) {
-                    const p = at2(L, Math.max(b.cut, b.d - i * step)),
-                        age = ages[i] + Math.max(0, now - tb),
+                    const p = still || !boat ? [b.x, b.z, 99, 0] : helm.behind(i * step),
+                        age = p[2],
                         am =
-                            still || (i && b.d - i * step < b.cut)
+                            age > 7
                                 ? 0
-                                : Math.exp(-age / 1.5) *
-                                  (1 - ss(0.5, 1.8, age - (i * step) / 0.9)) *
-                                  ss(N - 1, 0, i) *
-                                  (i ? 1 : ss(0, 0.5, b.mv)) *
-                                  (age > 7 ? 0 : 1);
+                                : Math.exp(-age / 1.9) * ss(0, 1.4, p[3]) * (1 - ss(0.4, 2.4, age - (i * step) / 1.4)) * ss(N - 1, 1, i) * (i ? 1 : ss(0, 0.5, b.mv));
                     mx = Math.max(mx, am);
                     if (am > 0.01) {
                         x0 = Math.min(x0, p[0]);
@@ -2891,9 +2698,9 @@ export function createIslands(canvas, env) {
                         z1 = Math.max(z1, p[1]);
                     }
                     const l = ((cur.wk ||= [])[i] ||= gl.getUniformLocation(cur, `wk[${i}]`));
-                    gl.uniform4f(l, p[0], p[1], BS * (0.085 + 0.02 * i), am);
+                    gl.uniform4f(l, p[0], p[1], BS * (0.085 + 0.034 * i), am);
                 }
-                u('Wb', (x0 + x1) / 2, (z0 + z1) / 2, hyp(x1 - x0, z1 - z0) / 2 + BS * 1.1, mx);
+                u('Wb', (x0 + x1) / 2, (z0 + z1) / 2, hyp(x1 - x0, z1 - z0) / 2 + BS * 1.5, mx);
             }
             u(
                 'Bt',
@@ -2936,7 +2743,7 @@ export function createIslands(canvas, env) {
         const boatS = project(b.x, 0, b.z),
             la = b.a,
             ls = BS,
-            lz = [b.x - 0.405 * ls * Math.cos(la), 0.385 * ls + by * ls, b.z + 0.405 * ls * Math.sin(la)],
+            lz = [b.x - 0.415 * ls * Math.cos(la), 0.27 * ls + by * ls, b.z + 0.415 * ls * Math.sin(la)],
             ln = project(...lz);
         // the lantern of a building site hangs on its post, and what it lights is the work: a pool of light that is seen from arm's length, and the lamp itself
         for (const o of lay) {
@@ -3020,26 +2827,25 @@ export function createIslands(canvas, env) {
             u('Bw', ls, roll, pit, lan * b.vis);
             u('hv', ss(0.04, 0.75, b.vis));
             {
-                const s = clamp(Math.sin(b.a), -1, 1),
-                    q = (s > 0 ? 0.37 * (Math.PI / 2 + Math.asin(s)) : 0.58 - 1.2 * ss(0, 0.72, -s)) * Math.tanh(Math.cos(b.a) / 0.07);
-                /* coming towards us the boom lies on our side, or the sail would be seen from its edge */ u('Sl', Math.cos(q), Math.sin(q));
+                u('Sl', Math.cos(b.boom), Math.sin(b.boom));
+                u('tt', still ? 1 : T % 600);
                 let o = 0;
                 for (const f of ph) if (f.up > 0 && b.z < f.z - f.rz * 0.25 && Math.abs(b.x - f.x) < f.rx * 1.6) o = 1;
                 u('occ', o);
                 bind(0, hTex);
                 bind(1, stillT.T);
-            } // the wind blows from us out to sea; the boom lies away from it, so the sail stands broad to us on either tack
+            }
             gl.enable(gl.BLEND);
             gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
             screen();
             gl.disable(gl.BLEND);
             scissor();
-            halo(ln[0], ln[1], 0.34 * ls * ln[2] * (still ? 1 : 0.97 + 0.05 * Math.sin(T * 1.7) * calm), lan * b.vis * mix(0.8, 0.95, DK));
+            halo(ln[0], ln[1], 0.3 * ls * ln[2] * (still ? 1 : 0.97 + 0.05 * Math.sin(T * 1.7) * calm), lan * b.vis * mix(0.55, 0.9, DK), mix(0.25, 0.4, DK));
             flush(1, 5);
         }
         const lines2 = cnt.map((c, i) => says(c, i === inWork, over));
         draw.landed = cnt.reduce((a, c) => a + c.n, 0);
-        draw.places = () => ph.map((f, i) => ({ id: f.id, edge: coast(f, env.phone ? 8 : 10), name: names.list.find((o) => o.i === i) }));
+        draw.places = () => ph.map((f, i) => ({ id: f.id, up: f.up, edge: coast(f, env.phone ? 8 : 10), name: names.list.find((o) => o.i === i) }));
         const words = (m) => {
             const L = names.list.map((o) => [o, here2(o) * m]).filter((v) => v[1] > 0),
                 g = (v) => Math.round(v * dpr) / dpr;
@@ -3218,6 +3024,8 @@ export function createIslands(canvas, env) {
         draw.last = -9;
         names.key = '';
         ways.clear();
+        helm = goal = null;
+        plotting = 0;
         gardens.clear();
         sigs.clear();
         gl.finish();
@@ -3244,6 +3052,14 @@ export function createIslands(canvas, env) {
                 }
             }
             return best;
+        },
+        /** The boat as it sails now, for the picture that is drawn after this one: in parts of the canvas, as it may have another size. */
+        boat() {
+            const lies = still && goal && { x: goal.p[0], z: goal.p[1], a: goal.a, v: 0 };
+            if (!lies && !helm) return null;
+            const { x, z, a, v } = lies || helm.b,
+                p = project(x, 0, z);
+            return { x: p[0] / w, y: p[1] / h, a, v, w, h };
         },
         /** Gives the graphics memory back at once instead of when the page is swept. */
         dispose() {
