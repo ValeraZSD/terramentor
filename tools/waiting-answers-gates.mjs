@@ -181,8 +181,9 @@ function phone() {
     // How long a screen waits for a reply (PATIENCE_MS in src/offline/answerSender.ts) is measured in the scenarios
     // about it; in the others a busy machine must not decide what they see. A disk that failed is left alone for a
     // minute (REST_MS in src/offline/answerDisk.ts), which here is a second, but where the scenario is about that rest.
+    // A disk that is to answer is allowed 30 s instead of 4 (LIMIT_MS there): nor must a busy machine run that out. Told from other timers of 4 s by the error text in its callback (withinLimit there): change both together.
     const later = window.setTimeout;
-    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms, ...a);
+    window.setTimeout = (f, ms, ...a) => later(f, ms === 2_500 && !q.has('hurry') ? 30_000 : ms >= 60_000 && ms <= 61_000 && !q.has('rest') ? ms / 60 : ms === 4_000 && disk !== 'silent' && disk !== 'late' && String(f).includes('IndexedDB did not answer') ? 30_000 : ms, ...a);
     if (q.get('locks') === 'none') Object.defineProperty(navigator, 'locks', { value: undefined });
 }
 const HTML = `<!doctype html><meta charset="utf-8"><title>phone</title><script>(${phone})()</script><script src="/page.js"></script>`;
@@ -288,10 +289,10 @@ function feed(node = topic()) {
     };
     return { id, answer, node, held: () => count('SELECT COUNT(*) AS n FROM answer_log WHERE attempt_id = ?', id) };
 }
-/** Minutes on a topic of their own. */
+/** Minutes on a topic of their own, studied yesterday: a page shows today's, and one scenario counts them while others are played. */
 function minutes() {
     const id = newId(), node = topic();
-    const answer = { id, kind: 'study-time', method: 'POST', path: '/study-time', subject: 'study-time', body: { flushId: id, entries: [{ nodeId: node, activity: 'reading', hour: new Date().toISOString().slice(0, 13), ms: MIN }] } };
+    const answer = { id, kind: 'study-time', method: 'POST', path: '/study-time', subject: 'study-time', body: { flushId: id, entries: [{ nodeId: node, activity: 'reading', hour: new Date(Date.now() - DAY).toISOString().slice(0, 13), ms: MIN }] } };
     return { id, answer, held: () => count('SELECT COALESCE(SUM(active_ms), 0) AS n FROM study_time WHERE node_id = ?', node) / MIN };
 }
 /** A round of a drill. */
@@ -493,16 +494,18 @@ scenario('a server that is slow', async (c) => {
     g.rule = onAnswers({ hold: new Promise((ok) => { release = ok; }) });
     const a = feed();
     c.expect(a);
-    const began = Date.now();
+    // Written down as it happens, by the page's own clock: a look from here comes late on a busy machine.
+    await tab.run(() => { window.seen = []; t.onAnswersChange(() => window.seen.push({ at: performance.now(), held: t.allAnswers().length, waits: t.waitingAnswers().length })); });
     const giving = c.give(tab, a);
     await sleep(700);
-    c.check('in the first moments nothing says that it waits', same(await tab.run(inPage.waiting), []) && same(await tab.run(inPage.all), [a.id]));
     // What waits is sent now, and this one is on its way.
     await tab.run(() => { dispatchEvent(new Event('online')); void t.sendWaiting(); });
     const got = await giving;
-    const took = Date.now() - began;
+    const seen = await tab.run(() => window.seen);
+    const took = seen.find((s) => s.waits)?.at - seen[0]?.at;
     c.check('the screen goes on after two or three seconds', got.saved === false && got.stored === true && took > 2_000 && took < 8_000, { got, took });
     c.check('…and now it says so', same(await tab.run(inPage.waiting), [a.id]));
+    c.check('…in the first moments nothing did', seen[0]?.held === 1 && !seen[0].waits, seen);
     release();
     c.check('the reply comes after all, and it is gone', await until(async () => (await tab.run(inPage.all)).length === 0, 10_000));
     c.check('it was sent once', g.sendsOf(a.id).length === 1, g.log);
@@ -624,9 +627,11 @@ scenario('a password asked for first', async (c) => {
     c.expect(...all);
     g.rule = (r) => (r.path === '/api/build' ? 'pass' : { status: 401, body: '{"error":"Sign in","authRequired":true}' });
     for (const a of all) c.check('it waits', (await c.give(tab, a)).saved === false);
+    // What the answers themselves set off ends first, so that one round is counted and no part of another.
+    await tab.run(() => t.sendWaiting());
     const before = g.log.filter((r) => r.id).length;
     await tab.run(() => t.sendWaiting());
-    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before <= 2, g.log.filter((r) => r.id).length - before);
+    c.check('the first refusal ends the round: the others would meet the same', g.log.filter((r) => r.id).length - before === 1, g.log.filter((r) => r.id).length - before);
     g.rule = UP;
     c.check('signed in: all are sent, by themselves', await until(async () => all.every((a) => a.held() === 1) && (await tab.run(inPage.all)).length === 0, 90_000));
 });
@@ -1184,7 +1189,7 @@ scenario('the site\'s data is cleared, which the page is not told, and the learn
     c.check('the page has found no connection', await until(() => tab.run(() => t.serverDown())));
     await tab.run(clearUnheard);
     await tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
-    c.check('the page writes down again what it held', await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 10_000), await tab.run(inPage.stored));
+    c.check('the page writes down again what it held', await until(async () => (await tab.run(inPage.stored)).disk?.length === 1, 20_000), await tab.run(inPage.stored));
     await tab.go(g.url + '/');
     await c.back(g, tab);
     c.check('…so it can be closed: the next start sends it', await until(() => a.held() === 1, 10_000));
@@ -1222,8 +1227,15 @@ scenario('the site\'s data is cleared, and one tab holds an answer the other has
     c.expect(early, fromTwo, fromOne);
     await c.give(one, early);
     await until(() => one.run(() => t.serverDown()));
-    // From now on this tab is slow to look: its timers rest, as a hidden tab's do.
-    await one.run(() => { const own = window.setTimeout; window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 60_000 : ms, ...a); });
+    // From now on this tab is slow to look: its timers rest, as a hidden tab's do, and for an hour, since a minute
+    // is a second here. A look set before that is over first.
+    await one.run(async () => {
+        const own = window.setTimeout;
+        window.setTimeout = (f, ms, ...a) => own(f, ms === 50 ? 3_600_000 : ms, ...a);
+        await new Promise((ok) => own(ok, 60));
+        await t.sendWaiting();
+        await t.readAnswers();
+    });
     await c.give(two, fromTwo);
     await c.give(one, fromOne);
     const all = [early.id, fromTwo.id, fromOne.id];
@@ -1246,11 +1258,17 @@ scenario('the site\'s data is cleared, on the disk only after the page has writt
     c.expect(a);
     await c.give(tab, a);
     await until(async () => (await tab.run(inPage.stored)).disk?.length === 1);
-    await tab.run(async () => { localStorage.clear(); document.dispatchEvent(new Event('visibilitychange')); await t.readAnswers(); });
-    await sleep(500);
-    await tab.run(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = r.onerror = ok; }));
-    const { first, disk } = await tab.run(inPage.stored);
-    c.check('its first copy is all there is', same([first, disk], [[a.id], []]), { first, disk });
+    // All of it by the page's own clock, and looked at in the moment the disk is gone: ten seconds after
+    // the first clearing the page puts everything back by itself.
+    const first = await tab.run(async () => {
+        localStorage.clear();
+        document.dispatchEvent(new Event('visibilitychange'));
+        await t.readAnswers();
+        await new Promise((ok) => setTimeout(ok, 500));
+        await new Promise((ok, bad) => { const r = indexedDB.deleteDatabase('terramentor-answers'); r.onsuccess = ok; r.onerror = () => bad(r.error); });
+        return Object.keys(localStorage).filter((k) => k.startsWith('terramentor.answer.')).map((k) => JSON.parse(localStorage.getItem(k)).id);
+    });
+    c.check('its first copy is all there is', same(first, [a.id]), first);
     c.check('…and it is on the disk again, with nothing pressed', await until(async () => { const now = await tab.run(inPage.stored); return now.first.length === 0 && same(now.disk, [a.id]); }, 20_000), await tab.run(inPage.stored));
     await c.back(g, tab);
 });

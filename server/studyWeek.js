@@ -86,10 +86,18 @@ export function isScheduleDate(value) {
 
 /**
  * How many study days fall between two dates, inclusive, counted by whole weeks
- * so a century costs the same as a week.
+ * so a century costs the same as a week. `daysOff`: the learner's days off
+ * (`daysOffRanges`, server/daysOff.js), in ranges that never overlap; the study
+ * days inside them are not counted.
+ * @param {string} startDate @param {string} endDate @param {number[]} studyDays
+ * @param {{ first: string, last: string }[]} [daysOff]
  */
-export function countStudyDays(startDate, endDate, studyDays) {
+export function countStudyDays(startDate, endDate, studyDays, daysOff = []) {
     if (!isScheduleDate(startDate) || !isScheduleDate(endDate) || startDate > endDate) return 0;
+    if (daysOff.length) {
+        return daysOff.reduce((left, r) => left - countStudyDays(r.first > startDate ? r.first : startDate, r.last < endDate ? r.last : endDate, studyDays),
+            countStudyDays(startDate, endDate, studyDays));
+    }
     const span = daysBetween(startDate, endDate) + 1;
     const weeks = Math.floor(span / 7);
     let count = weeks * new Set(studyDays).size;
