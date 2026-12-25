@@ -23,7 +23,7 @@ function tongues(i: number, b: Vessel, wide: boolean): Frame['J'] {
     const all = wide ? [[0, .54, 1.5, -.09, .055], [.03, .46, 1.6, .17, .06], [.06, .49, 1.45, -.28, .065]] : [[0, .54, 1.5, -.07, .036], [.03, .47, 1.6, .1, .036], [.06, .52, 1.45, -.24, .044]];
     return all.map(([from, takes, bend, aside, thick]) => {
         const s = max(0, i - from) / takes, r = .012 + thick * min(s, 1.4);
-        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.5, .9, ease(.1, .5, s)) * ease(0, .12, s) + .001];
+        return [b.x + aside * ease(0, .7, s), b.y - b.y * 1.05 * pow(s, bend), r * ease(0, .12, s) + .001, r * mix(.5, .9, ease(.1, .5, s)) * ease(0, .12, s) * (1 + 1.6 * ease(.3, .56, i)) + .001];
     });
 }
 
