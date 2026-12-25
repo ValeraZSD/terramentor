@@ -1,3 +1,4 @@
+import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
 import type { ClientSettingKey } from './settingKeys';
@@ -1254,7 +1255,23 @@ export const api = {
     // server only assembles the prompt text and, later, merges the reply the
     // learner brings back.
     /** The study week and pace a new course with a deadline is sized with. */
-    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null }>('/pace/new-course'),
+    newCoursePace: () => request<{ today: string; studyDays: number[]; perWeek: number | null; daysOff: { first: string; last: string }[] }>('/pace/new-course'),
+
+    // Days off, and the reviews shared out after days away (server/routes/breaks.js).
+    // Every write answers with the whole view.
+    getBreaks: () => request<BreaksData>('/breaks'),
+    previewDaysOff: (first: string, last: string, without: number[] = []) => request<DaysOffPreview>(`/breaks/preview?${new URLSearchParams({ first, last, ...(without.length ? { without: without.join() } : {}) })}`),
+    /** `without`: ids taken out in the same write. With no dates, only that. */
+    addDaysOff: (first?: string, last?: string, without?: number[]) => request<BreaksData>('/breaks', { method: 'POST', body: JSON.stringify({ first, last, without }) }),
+    /** `whole`: Undo. Otherwise the days of it that passed stay days off. */
+    removeDaysOff: (id: number, whole = false) => request<BreaksData>(`/breaks/${id}${whole ? '?whole=1' : ''}`, { method: 'DELETE' }),
+    endDaysOff: (id: number) => request<BreaksData>(`/breaks/${id}/end`, { method: 'POST' }),
+    studyOnDayOff: (id: number) => request<BreaksData>(`/breaks/${id}/study`, { method: 'POST' }),
+    previewSpread: (days: number) => request<CatchUpChoice | null>(`/breaks/spread?days=${days}`),
+    spreadReviews: (days: number) => request<BreaksData>('/breaks/spread', { method: 'POST', body: JSON.stringify({ days }) }),
+    /** Back to the plan stored before (`to`), while `from` is still the one in force. */
+    undoSpread: (from: string, to: string) => request<BreaksData>('/breaks/spread/undo', { method: 'POST', body: JSON.stringify({ from, to }) }),
+    reviewMoreToday: () => request<BreaksData>('/breaks/more', { method: 'POST' }),
     outlineBrief: (fields: OutlineBriefFields) =>
         request<{ prompt: string }>('/authoring/outline-brief', { method: 'POST', body: JSON.stringify(fields) }),
     authoringPhases: (projectId: number) =>

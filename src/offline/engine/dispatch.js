@@ -3,6 +3,7 @@
 // route. One request at a time, each to its end before the next one starts:
 // that is what lets node/async_hooks.js be a plain value.
 import { answerClock } from '../../../server/answerTime.js';
+import { studyIsPartial } from '../../../server/catchUp.js';
 import { errorBody } from '../../../server/clientError.js';
 import { isOtherRow } from '../../../server/rowIdentity.js';
 import { recordIsPartial } from '../../../server/pace.js';
@@ -65,7 +66,7 @@ export function dispatcher(copies, { everyCourse, wholeRecord }) {
     const clocks = [answerClock(isOtherRow), learnerClock];
     const left = uncounted(copies);
     const without = [NEVER_HERE, ...(everyCourse ? [] : [WITHOUT_EVERY_COURSE]), ...(wholeRecord ? [] : [WITHOUT_THE_RECORD])];
-    if (!wholeRecord) recordIsPartial();
+    if (!wholeRecord) { recordIsPartial(); studyIsPartial({ everyCourse }); }
     askOnly(marksHere);
 
     async function run({ method = 'GET', url, headers = {}, body, recorded = false }) {

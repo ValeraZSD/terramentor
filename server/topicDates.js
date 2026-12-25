@@ -16,6 +16,7 @@ import db from './database.js';
 import { layTopicDates } from './scheduling.js';
 import { learnerTimeZone, studyToday } from './studyDay.js';
 import { TEACH_PREFIX } from './nodeRole.js';
+import { DAYS_OFF_SETTING } from './daysOffModel.js';
 
 db.exec(`
     CREATE TEMP TABLE IF NOT EXISTS topic_dates (
@@ -44,7 +45,9 @@ db.function('topic_dates_touch_all', { deterministic: false }, () => {
 // Everything `layTopicDates` reads: the tree and each topic's status and
 // completion, the window and study week, head starts (node_mastery), and what
 // decides whether a project is measured in cards (its cards, `projects.kind`,
-// the per-project "teaches" row in settings).
+// the per-project "teaches" row in settings), and the days off.
+// The two settings that move a plan: which courses teach, and the days off.
+const EVERY_COURSE = (row) => `(${row}.key LIKE '${TEACH_PREFIX}%' OR ${row}.key = '${DAYS_OFF_SETTING}')`;
 const NODE_COLS = 'status, parent_id, position, is_note, role, estimated_weight, completed_at, project_id, deleted_at';
 const OF_NODE = (row) => `(SELECT project_id FROM live_nodes nodes WHERE id = ${row}.node_id)`;
 // A card deleted or restored with its topic: the topic is marked in the same
@@ -73,12 +76,12 @@ db.exec(`
     BEGIN SELECT topic_dates_touch(NEW.id); END;
     CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_project_upd AFTER UPDATE OF start_date, deadline, study_days, kind ON projects
     BEGIN SELECT topic_dates_touch(NEW.id); END;
-    CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_teach_ins AFTER INSERT ON settings WHEN NEW.key LIKE '${TEACH_PREFIX}%'
+    CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_teach_ins AFTER INSERT ON settings WHEN ${EVERY_COURSE('NEW')}
     BEGIN SELECT topic_dates_touch_all(); END;
     CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_teach_upd AFTER UPDATE ON settings
-    WHEN (NEW.key LIKE '${TEACH_PREFIX}%' OR OLD.key LIKE '${TEACH_PREFIX}%') AND (OLD.value IS NOT NEW.value OR OLD.key IS NOT NEW.key)
+    WHEN (${EVERY_COURSE('NEW')} OR ${EVERY_COURSE('OLD')}) AND (OLD.value IS NOT NEW.value OR OLD.key IS NOT NEW.key)
     BEGIN SELECT topic_dates_touch_all(); END;
-    CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_teach_del AFTER DELETE ON settings WHEN OLD.key LIKE '${TEACH_PREFIX}%'
+    CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_teach_del AFTER DELETE ON settings WHEN ${EVERY_COURSE('OLD')}
     BEGIN SELECT topic_dates_touch_all(); END;
     CREATE TEMP TRIGGER IF NOT EXISTS topic_dates_card_move AFTER UPDATE OF node_id ON flashcards
     BEGIN SELECT topic_dates_touch(${OF_NODE('OLD')}); SELECT topic_dates_touch(${OF_NODE('NEW')}); END;
