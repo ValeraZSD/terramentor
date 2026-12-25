@@ -96,7 +96,7 @@ export function createIslands(canvas, env) {
         DK = dark ? 1 : 0;
     // ---- what makes this course's sea its own: side of the first island, light, land, buildings
     const cs = (k) => hid(env.seed || '', k),
-        flip = cs(9) > 0.5,
+        flip = !rtl, // the first island is where reading begins: until there is one the boat keeps to the other side of the sea
         mood = (cs(10) * 3) | 0,
         style = (cs(3) * 3) | 0,
         seed = cs(4),
@@ -741,7 +741,8 @@ export function createIslands(canvas, env) {
         ? [[0.9, 0.93, 0.95], [0.56, 0.64, 0.7], mix3(pal.c3, [0, 0, 0], 0.8)]
         : [pal.ink.map((v) => v * 0.1), pal.ink.map((v) => v * 0.16), [1, 1, 1]]; // linear: names and counts, what is not begun, the letters on the sign of the phase in work
     const SIGN = dark ? [mix3(pal.lamp, [1, 1, 1], 0.12), mix3(pal.c0, [1, 1, 1], 0.6), [0.9, 0.2, 0.15]] : [mix3(pal.c3, pal.ink, 0.55), pal.ink.map((v) => v * 0.5), [0.42, 0.012, 0.012]]; // that sign by lamplight; where the learner stopped the writing; where it failed
-    let harb = { key: null, list: [], ys: 0.15 };
+    let lone = 0.15, // how high land stands before there is a plan
+        harb = { key: null, list: [], ys: lone };
     const isOne = (tree) => tree.length === 1 && tree[0].plain;
     // what stands under each island: number and name, on one line or two, and never a number alone. Where there is room a line of its own says how much is written (full). Where it is tight that second line goes, for all islands alike (lean): a phase that is not begun is dim and dotted, one that is written has its tick before the name, and only the one in work has its sign, which hangs into the free water below it
     const typeOf = (z) => `600 ${z}px ${env.font}`,
@@ -1041,7 +1042,7 @@ export function createIslands(canvas, env) {
             }
         }
         const { list } = got;
-        harb = { key, list, ys: n ? 0.15 * clamp(list.reduce((a, f) => a + f.rx, 0) / n / 0.76, 0.72, 1.7) : 0.15 };
+        harb = { key, list, ys: n ? 0.15 * clamp(list.reduce((a, f) => a + f.rx, 0) / n / 0.76, 0.72, 1.7) : lone };
         return list;
     }
     // how far a coast reaches up, down, left and right of its middle, in half widths
@@ -1440,33 +1441,71 @@ export function createIslands(canvas, env) {
             }
         };
         const solo = st.end === 'complete' && !still && ph.length === 1 && st.tree[0].at > -900 && st.tree[0].at >= st.now - st.endAge - 0.02; // a tiny course arrives all at once with its end: its ground comes up round the bank the boat has found, and then the houses go up one after the other
-        // the wait has its own land: a shallow under clear water, and out of it one bank after another comes up, with a real shore; when the first is dry somebody lands there and hangs up a lantern. With more than one phase it goes under again while the shoals of the phases come up; with one phase it is where the island rises
-        const planAt = st.tree.length ? st.tree[0].at : null;
-        if (planAt == null || planAt > -900) {
+        // the wait has its own land, and it is the course's first: where the first phase will be the water is shallow from the beginning, and as soon as it is known that there will be phases the banks of that island come up, with a real shore; when the first is dry somebody lands there and hangs up a lantern. The phase then only gives it its name (below). A course without phases has one island, in the middle: there the banks come up instead
+        const planAt = st.tree.length ? st.tree[0].at : null,
+            one = st.tree.length ? ph.length === 1 : st.short === true,
+            sized = Math.max(0, Math.min(st.short == null ? 1e9 : st.sizedAt, planAt ?? 1e9)),
+            single = st.short ? sized : planAt, // from when it is known that there is only one island
+            waited = planAt == null || planAt > -900;
+        // how far bank j of the first island has come in the wait: nearly to the surface before anybody knows whether there will be phases, and out of the water after that
+        const early = (j) => {
+            if (!waited) return 0;
+            const v = still
+                ? (j < 3 ? 1 : 0) * (0.3 * ss(0, 0.4, t) + 0.7 * ss(0, 0.4, t - sized))
+                : 0.3 * (1 - Math.exp(-Math.max(0, t - 0.5 - 0.5 * j) / 1.6)) + 0.7 * (1 - Math.exp(-Math.max(0, t - sized - 0.2 - 1.9 * j) / (j ? 3.4 : 2.2)));
+            return v * (one ? 1 - ss(0, still ? 0.4 : 1.2, t - single) : 1);
+        };
+        // the four banks an island begins with, where its parts will be
+        const banks = (f, id, up, w) => {
+            const cx = Math.cos(f.axis),
+                sn = Math.sin(f.axis),
+                r = f.rx * 0.5;
+            for (let j = 0; j < 4; j++) {
+                const [g, camped] = up(j),
+                    v = q9(g),
+                    [ux, uz] = parts(f.kind, j, 4, f.turn),
+                    X = f.x + (ux * cx - uz * sn) * f.rx,
+                    Z = f.z + (ux * sn + uz * cx) * f.rz;
+                if (v > 0)
+                    put('n' + id + j, f.x.toFixed(3) + f.z.toFixed(3) + f.rx.toFixed(3), [v, 1], () => {
+                        const q = hill(X, Z, r * 0.96, r * 0.76, 1, 0, 1, 1.0);
+                        return [
+                            [q, aL, 0, 1.15],
+                            [q, aW, 0, 0.2],
+                            [glow(X, Z, r * 2.1, r * 1.8, r * 2.2), lB, 1, 2.4],
+                        ];
+                    });
+                if (!j && w) camp(id, X, Z, clamp(f.rx * 0.4, 0.26, 0.42), camped);
+            }
+        };
+        if (waited) {
             const go = planAt == null ? 0 : t - planAt,
-                off = planAt == null || ph.length === 1 ? 1 : 1 - ss(0, still ? 0.4 : 0.62 * soft(st.tree[0].atDur * 1.9), go),
-                k = q9(ss(0.1, still ? 0.5 : 1.7, t) * off),
-                tw = planAt == null ? t : Math.min(t, planAt + 1);
-            if (k > 0)
-                put('bank', '', [k, 1], () => [
-                    [hill(bank.x, bank.z, bank.r * 2.9, bank.r * 2.2, 1, 0, 2, 0.7), aP, 0, 0.95],
-                    [hill(bank.x, bank.z, bank.r * 1.8, bank.r * 1.3, 1, 0, 2, 0.7), aS, 0, 0.15],
-                    [glow(bank.x, bank.z, bank.r * 2.4, bank.r * 2.0, bank.r * 2.4), lB, 1, 2.4],
-                ]);
-            let g0 = 0;
-            shoals.forEach((o, j) => {
-                const g = q9(off * (still ? (j < 3 ? ss(0, 0.4, t) : 0) : 1 - Math.exp(-Math.max(0, tw - o.t) / o.d)));
-                if (!j) g0 = g;
-                if (g > 0)
-                    put('bank' + j, '', [g], () => [[hill(o.x, o.z, o.r * 0.86, o.r * 0.66, o.c, o.s, 1, 0.8), aL, 0, j ? 1.25 : 1.05]]);
-            });
-            camp(
-                'w',
-                shoals[0].x,
-                shoals[0].z,
-                clamp(bank.r * 0.5, 0.24, 0.42),
-                ss(0.5, 0.66, g0) * (planAt == null ? 1 : 1 - ss(0, 0.45, go)) * (1 - sk),
-            );
+                off = planAt == null ? 1 : 1 - ss(0, still ? 0.4 : 0.62 * soft(st.tree[0].atDur * 1.9), go),
+                come = (o) => ss(0.1, still ? 0.5 : 1.7, t - o),
+                shallow = (id, o, k) => {
+                    if (k > 0)
+                        put(id, '', [k, 1], () => [
+                            [hill(o.x, o.z, o.r * 2.9, o.r * 2.2, 1, 0, 2, 0.7), aP, 0, 0.95],
+                            [hill(o.x, o.z, o.r * 1.8, o.r * 1.3, 1, 0, 2, 0.7), aS, 0, 0.15],
+                            [glow(o.x, o.z, o.r * 2.4, o.r * 2.0, o.r * 2.4), lB, 1, 2.4],
+                        ]);
+                };
+            const gone = one ? 1 - ss(0, still ? 0.4 : 1.2, t - single) : 1;
+            shallow('bank', { x: first.x, z: first.z, r: first.rx * 0.6 }, q9(come(0) * off * gone));
+            if (planAt == null) banks(first, 'p0', (j) => [early(j), ss(0.5, 0.66, early(0)) * gone * (1 - sk)], true);
+            if (one) {
+                const since = single < 0.6 ? 0 : single,
+                    tw = (planAt == null ? t : Math.min(t, planAt + 1)) - since;
+                shallow('bank1', bank, q9(come(since)));
+                let g0 = 0;
+                shoals.forEach((o, j) => {
+                    const g = q9(still ? (j < 3 ? ss(0, 0.4, t - since) : 0) : 1 - Math.exp(-Math.max(0, tw - o.t) / o.d));
+                    if (!j) g0 = g;
+                    if (g > 0)
+                        put('bank' + (j + 2), '', [g], () => [[hill(o.x, o.z, o.r * 0.86, o.r * 0.66, o.c, o.s, 1, 0.8), aL, 0, j ? 1.25 : 1.05]]);
+                });
+                camp('w', shoals[0].x, shoals[0].z, clamp(bank.r * 0.5, 0.24, 0.42), ss(0.5, 0.66, g0) * (planAt == null ? 1 : 1 - ss(0, 0.45, go)) * (1 - sk));
+            }
         }
         const done = [];
         for (const p of st.tree) for (const s of p.sections) for (const x of s.topics) if (x.doneAt != null) done.push(x);
@@ -1696,30 +1735,21 @@ export function createIslands(canvas, env) {
                     if (age >= 0 && age < 2.6 && !still && x.doneDur > 1 && alone[x.id]) ev.push({ x: x0, z: z0, age, s: M.s });
                 }
             }
-            // a phase that is being planned has its first ground before anything is known of it: bank after bank comes up where its parts will be, and on the first one stands the camp of those who will build here
-            if (go && !solo && t > go.t) {
-                const first = every.length ? Math.min(...every.map((x) => x.at)) : null,
-                    away = first == null ? 0 : ss(0, still ? 0.4 : go.d < 1 ? 0.15 : 1.4, t - first),
-                    tau = go.d < 1 ? 0.12 : 5;
+            // a phase that is being planned has its first ground before anything is known of it: bank after bank comes up where its parts will be, and on the first one stands the camp of those who will build here. The first phase takes over the banks of the wait, which lie where a course of the usual size begins: they go the short way to where it begins in this one
+            const mine = !pi && !one && waited;
+            if (mine || (go && !solo && t > go.t)) {
+                const first1 = every.length ? Math.min(...every.map((x) => x.at)) : null,
+                    away = first1 == null ? 0 : ss(0, still ? 0.4 : go.d < 1 ? 0.15 : 1.4, t - first1),
+                    tau = go.d < 1 ? 0.12 : 5,
+                    k = mine ? Math.round(ss(0, still ? 0.01 : clamp(1.7 * p.atDur, 0.6, 2.6), t - p.at) * 90) / 90 : 1,
+                    at = k < 1 ? { ...f, x: mix(first.x, f.x, k), z: mix(first.z, f.z, k), rx: mix(first.rx, f.rx, k), rz: mix(first.rz, f.rz, k) } : f,
+                    g = (j) =>
+                        Math.max(
+                            mine ? early(j) : 0,
+                            t <= go.t ? 0 : still ? ss(0, 0.4, t - go.t) : 1 - Math.exp(-Math.max(0, t - go.t - go.d * (0.3 + 0.9 * j)) / tau),
+                        );
                 if (away < 1)
-                    for (let j = 0; j < 4; j++) {
-                        const g = still ? ss(0, 0.4, t - go.t) : 1 - Math.exp(-Math.max(0, t - go.t - go.d * (0.3 + 0.9 * j)) / tau),
-                            v = q9(g * (j ? 1 - f.up : 1 - away));
-                        if (v <= 0) continue;
-                        const [ux, uz] = parts(f.kind, j, 4, f.turn),
-                            [X, Z] = spot(ux, uz),
-                            r = f.rx * 0.5;
-                        put('n' + p.id + j, f.x + '', [v, 1], () => {
-                            const q = hill(X, Z, r * 0.96, r * 0.76, 1, 0, 1, 1.0);
-                            return [
-                                [q, aL, 0, 1.15],
-                                [q, aW, 0, 0.2],
-                                [glow(X, Z, r * 2.1, r * 1.8, r * 2.2), lB, 1, 2.4],
-                            ];
-                        });
-                        if (!j && (go.d >= 1 || still))
-                            camp(p.id, X, Z, clamp(f.rx * 0.4, 0.26, 0.42), ss(0.52, 0.68, g) * (1 - away) * (1 - sk));
-                    }
+                    banks(at, p.id, (j) => [g(j) * (j ? 1 - f.up : 1 - away), ss(0.5, 0.66, g(0)) * (1 - away) * (1 - sk)], go.d >= 1 || still || mine);
             }
             {
                 const base = q9(Math.max(sumM > 0 ? 0.85 * (1 - Math.exp(-sumM / 4)) : 0, whole ? Math.max(sk, ss(0, 0.3, lAge)) : 0));
@@ -2097,6 +2127,7 @@ export function createIslands(canvas, env) {
     const ways = new Map(),
         BS = tall ? 0.335 : 0.46;
     // before there is a plan it sails a ring round the middle of the sea: the one island of a short course comes up there, and a boat already on its way never stands on it
+    const TURN = tall ? 0.22 : 0.27;
     const ring = (() => {
         const r = Math.min(field.w * 0.36, field.h * 0.42);
         return {
@@ -2104,7 +2135,7 @@ export function createIslands(canvas, env) {
             y: field.y + field.h * 0.5,
             rx: Math.min(tall ? r * 1.3 : r * 1.75, field.w / 2 - 0.5 * BS * U - 12),
             ry: r * 0.74 + (tall ? 40 : 34),
-            a: (j) => 1.62 + j * 1.22 + 0.22 * (hash((j * 13 + seed * 999) | 0) - 0.5),
+            a: (j) => 1.62 + j * TURN + 0.36 * TURN * (hash((j * 13 + seed * 999) | 0) - 0.5), // from in front of the middle, round the side where nothing rises yet
         };
     })();
     // the sandbank of the wait lies where the one island of a short course will rise; it is made of five banks that come up one after another
@@ -2112,6 +2143,14 @@ export function createIslands(canvas, env) {
         const [x, y, r] = harbour(1, tall, field, floor - 14, seed, [[noneW, CH]], [[0.7, 0.7, 1, 1]]).list[0],
             c = ground(x, y);
         return { x: c[0], z: c[1], r: (r / project(c[0], 0, c[1], cam0)[2] / 1.1) * 0.56 };
+    })();
+    // where the first of the islands stands in a course of the usual five phases, as large as it is there
+    const first = (() => {
+        const L = plan(Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, i, title: 'nnnn nnnn', plain: false, sections: [] })));
+        YS = harb.ys;
+        lone = harb.ys;
+        harb = { key: null, list: [], ys: YS };
+        return L[0];
     })();
     const shoals = [1, 0.92, 0.88, 0.8, 0.74].map((k, j) => {
         const a = seed * 6.283 + j * 2.39996,
