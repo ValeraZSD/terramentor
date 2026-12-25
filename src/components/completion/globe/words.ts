@@ -332,7 +332,7 @@ function marksLine(plan: Plan, walk: Walk, text: SummaryText): string {
     }
     if (plan.steps.length < 2) return '';
     // Fields of many topics side by side look like one; the dots are what can be counted.
-    if (plan.each && !plan.few) return t('Each dot on the globe is a topic, and the line is your route, from the circle to the tick.');
+    if (plan.each && plan.steps.length > 10) return t('Each dot on the globe is a topic, and the line is your route, from the circle to the tick.');
     return plan.each
         ? t('Each coloured field is a topic, and the line is your route, from the circle to the tick.')
         : t('Each coloured field is a topic, and the line follows your route, from the circle to the tick.');

@@ -274,7 +274,7 @@ void main(){
 }`;
 export const ARROW_F = `${FRAG}in vec2 v;in float r,al;uniform vec3 line,casing;uniform float all,px;
 void main(){
-  float w=.7*px,y=abs(v.y),x=max(dot(vec2(v.x-r*1.2,y),vec2(.3,.954)),-v.x-r*.55-y*.7);
+  float w=.7*px,y=abs(v.y),x=max(dot(vec2(v.x-r*1.2,y),vec2(.3,.954)),dot(vec2(-v.x-r*.55,y),vec2(.819,-.573)));
   float A=1.-smoothstep(1.-w,1.+w,x);
   o=vec4(pow(mix(line,casing,smoothstep(-w,w,x)),vec3(1./2.2)),1.)*A*al*all;
 }`;

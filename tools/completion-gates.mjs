@@ -760,7 +760,7 @@ section('the film of any course');
         'topics nobody dated': [course(12, { undated: true })], 'a deck of one card': [deck([1])], 'a deck of 195 cards': [deck([40, 60, 0, 95])],
         'thirty topics on the library’s map': [course(30), map(30)], 'a topic the map has no place for': [course(31), map(30)],
         'a map still being filled': [course(60), map(30)], 'a deck mostly met elsewhere': [deck([150, 20, 30])],
-        'three countries far apart': [course(24), scattered(24)], 'finished again': [course(30), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
+        'three countries far apart': [course(24), scattered(24)], 'finished again': [course(30), null, true], 'a small course finished again': [course(6), null, true], 'five topics, three in one spot': [course(5), heaped(5, [2, 3, 4])], 'five topics, all in one spot': [course(5), heaped(5, [1, 2, 3, 4, 5])],
     };
     const STAGES = { phone: [390, 844], desktop: [1280, 800], 'a phone on its side': [844, 390], 'a small phone': [320, 568] };
     const near = (a, b, by) => Math.abs(a - b) <= by;
@@ -918,7 +918,7 @@ section('the film of any course');
             check(`${name}: the long hops of the finished line say which way they go`, !wrong.length, wrong.slice(0, 4).join(' | '));
             if (plan.arrows.length) arrowed++;
             // Fields that touch look like one, so there the dots are what a person counts.
-            if (!built.walk.deck && plan.steps.length > 1) eq(`${name}: the words under the globe call a topic by what can be counted`, /^Each dot/.test(globe.landLine(plan, built.walk, said)), plan.each && !plan.few);
+            if (!built.walk.deck && plan.steps.length > 1) eq(`${name}: the words under the globe call a topic by what can be counted`, /^Each dot/.test(globe.landLine(plan, built.walk, said)), plan.each && plan.steps.length > 10);
         }
         const crowded = [sky.dates, sky.names].some(line => line.some((v, i) => v.to - v.from < 0.25 || (line[i + 1] && line[i + 1].from < v.to - 1e-6)));
         if (/a map still/.test(name)) check(`${name}: a planet of its own`, plan.own);
