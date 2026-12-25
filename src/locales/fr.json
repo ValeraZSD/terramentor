@@ -1843,7 +1843,7 @@
   "Downloaded courses open on this device without a connection. They are brought up to date whenever your computer can be reached.": "Les cours téléchargés s'ouvrent sur cet appareil sans connexion. Ils sont mis à jour dès que votre ordinateur est joignable.",
   "Downloaded courses stay on this device and are kept up to date. No others are downloaded automatically.": "Les cours téléchargés restent sur cet appareil et sont tenus à jour. Aucun autre n'est téléchargé automatiquement.",
   "Downloading": "Téléchargement",
-  "Downloading {{percent}}%": "Téléchargement {{percent}} %",
+  "Downloading {{percent}}%": "Téléchargement {{percent}} %",
   "Downloading Terramentor {{version}}": "Téléchargement de Terramentor {{version}}",
   "Downloading Terramentor {{version}}: {{received}} of {{total}} MB": "Téléchargement de Terramentor {{version}} : {{received}} sur {{total}} Mo",
   "Downloading version {{version}}.": "Téléchargement de la version {{version}}.",
