@@ -178,7 +178,7 @@ app.post('/api/talk', async (req, res) => {
             },
             passages,
             earlier,
-            find: async (query) => (await searchDocuments(query, node.id, node.project_id, FOUND))
+            find: async (query) => (await searchDocuments(query, node.id, node.project_id, FOUND, { projectWide: true }))
                 .map((/** @type {any} */ c) => ({ title: promptTitle(passageTitle(c)), content: c.content })),
             limitUsd: limitUsd(),
             onTurn: (turn, all) => store.keep(turn, all),
@@ -282,6 +282,8 @@ app.post('/api/talk/:id/stop', theTalk, (req, res) => {
 
 for (const what of /** @type {const} */ (['pause', 'resume'])) {
     app.post(`/api/talk/:id/${what}`, theTalk, (req, res) => {
+        // Switched off during the pause: a resume would send the topic again before the ticker looks.
+        if (what === 'resume' && !talkOn()) { endTalk('labs-off'); return refuseOff(res); }
         /** @type {any} */ (req).talk[what]('learner');
         res.json(shown());
     });

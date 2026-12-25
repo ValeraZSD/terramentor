@@ -124,6 +124,21 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
 }
 {
     const t = await begin();
+    void talk.pauseTalk(); await settle();
+    waiting('pause')[0].res(state({ state: 'paused', epoch: 1 })); await settle();
+    void talk.resumeTalk(); await settle();
+    waiting('resume')[0].rej(new Error('offline')); await settle();
+    await t.push({ type: 'state', ...state({ epoch: 1 }) });
+    ok('after a Resume that failed the microphone stays off, and a server that did go on is paused', now().phase === 'paused' && micsOpen === 0 && waiting('pause').length === 2, [now().phase, micsOpen, calls.map(c => c.name)]);
+    waiting('pause')[1].res(state({ state: 'paused', epoch: 2 })); await settle();
+    void talk.resumeTalk(); await settle();
+    await t.push({ type: 'state', ...state({ epoch: 2 }) });
+    waiting('resume')[1].rej(new Error('answer lost')); await settle();
+    ok('...but one the server is seen to have taken goes on, with nothing to complain of', now().phase === 'live' && micsOpen === 1 && now().problem === null, [now().phase, micsOpen, now().problem]);
+    await finish();
+}
+{
+    const t = await begin();
     await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'Hello.', cut: false, unsaved: true });
     ok('a turn that is not saved is shown, without a row', now().turns.length === 1 && now().turns[0].id === null, now().turns);
     await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'Hello.', cut: false, id: 40, conversationId: 7 });

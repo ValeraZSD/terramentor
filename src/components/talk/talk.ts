@@ -556,7 +556,11 @@ export async function resumeTalk(): Promise<void> {
     try { takeState(r, await api.talkControl(r.id, 'resume')); }
     catch (err) {
         if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
-        if (run === r) set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
+        // Its stream may have said meanwhile that the talk goes on: only the answer was lost.
+        if (run !== r || r.held !== 'no' || get().phase !== 'paused') return;
+        // Still paused as shown: a server that did go on is told so, and the microphone stays off.
+        r.held = 'pause';
+        set({ problem: { kind: 'server', text: err instanceof Error ? err.message : '' } });
     }
 }
 

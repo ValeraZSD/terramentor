@@ -2564,8 +2564,9 @@ const itemSourceRule = (n, subjectRule) => `\n${n}. SOURCE TEXT: the material th
 // call; both callers already await it.
 const RRF_K = 60;
 
-export async function searchDocuments(query, nodeId = null, projectId = null, limit = 5) {
-    const scope = { nodeId, projectId };
+/** `projectWide`: the files on every topic of the course too, not only the course's own and this topic's. */
+export async function searchDocuments(query, nodeId = null, projectId = null, limit = 5, { projectWide = false } = {}) {
+    const scope = { nodeId, projectId, projectWide };
     // Over-fetch each list a bit so fusion has material to work with.
     const keyword = keywordPassages(query, scope, Math.max(limit * 2, 10));
 

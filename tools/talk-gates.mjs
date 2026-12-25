@@ -739,6 +739,12 @@ try {
     const chunk = 'Photosynthesis in the chloroplast: chlorophyll absorbs red and blue light, and stomata let carbon dioxide in.';
     const doc = Number(db.prepare("INSERT INTO documents (node_id, project_id, title, content, file_type, status) VALUES (?, ?, 'leaf-notes', ?, 'text', 'ready')").run(node, project, chunk).lastInsertRowid);
     db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(doc, chunk);
+    // A file added on another topic is filed on that topic alone, with no course of its own.
+    for (const [course, words] of [[project, 'Xylem vessels lift water to the crown.'], [Number(db.prepare("INSERT INTO projects (name) VALUES ('Plumbing')").run().lastInsertRowid), 'Xylem vessels are not pipes.']]) {
+        const topic = Number(db.prepare("INSERT INTO nodes (project_id, title) VALUES (?, 'Roots')").run(course).lastInsertRowid);
+        const file = Number(db.prepare("INSERT INTO documents (node_id, title, content, file_type, status) VALUES (?, 'root-notes', ?, 'text', 'ready')").run(topic, words).lastInsertRowid);
+        db.prepare('INSERT INTO document_chunks (document_id, chunk_index, content) VALUES (?, 0, ?)').run(file, words);
+    }
 
     const server = createServer(createApp());
     await new Promise(r => server.listen(0, '127.0.0.1', r));
@@ -829,6 +835,10 @@ try {
         for (let i = 0; i < 150 && !engine.answers.length; i++) await wait(20);
         const given = engine.answers[0]?.response?.passages?.[0];
         ok('the search finds the learner\'s own passage', !!given?.text?.includes('stomata let carbon dioxide in'), engine.answers[0]);
+        engine.emit({ type: 'tool', id: 'f1b', name: 'find_in_files', args: { query: 'xylem vessels' } });
+        for (let i = 0; i < 150 && engine.answers.length < 2; i++) await wait(20);
+        const elsewhere = (engine.answers[1]?.response?.passages || []).map(p => p.text).join(' | ');
+        ok('...and one in a file of another topic of the course, never of another course', elsewhere.includes('lift water') && !elsewhere.includes('not pipes'), engine.answers[1]);
         engine.emit({ type: 'tool', id: 'f2', name: 'show_source', args: { sources: [given?.number ?? 1] } });
         speaks(engine, 'Your notes say they let carbon dioxide in.');
         engine.emit({ type: 'turn' });
@@ -851,7 +861,7 @@ try {
         r = await call('POST', `/api/talk/${id}/say`, { text: 'Is that all?' });
         const typedRow = db.prepare('SELECT * FROM chat_messages ORDER BY id DESC LIMIT 1').get();
         ok('a typed turn reaches the tutor and is kept as the learner\'s own words', r.status === 200 && engine.prompts.at(-1) === 'Is that all?'
-            && typedRow.content === 'Is that all?' && typedRow.untyped === null && !!rows[0].untyped, typedRow);
+            && typedRow.content === 'Is that all?' && typedRow.untyped === '[]' && rows[0].untyped === JSON.stringify([rows[0].content]), typedRow);
         r = await call('POST', `/api/talk/${id}/say`, { text: 'x'.repeat(2001) });
         ok('one too long to answer aloud is refused', r.status === 413 && r.json?.reason === 'long', r.text);
         r = await call('POST', `/api/talk/${id}/say`, { text: ' ' });
@@ -955,6 +965,21 @@ try {
             r = await call('POST', '/api/talk', { nodeId: node });
             db.prepare = plain;
             ok('switched off while the files are read, nothing goes to the engine', made === 0 && r.status === 409 && r.json?.reason === 'labs-off', [made, r.text]);
+            await call('PUT', '/api/settings/labs_talk', { value: 'on' });
+        }
+        {
+            // Switched off during a pause: Resume may come before the ticker has looked.
+            let resumed = 0;
+            const prompts = [];
+            setTalkEngineForTest(() => (onEvent) => ({ start: async () => { onEvent({ type: 'link', up: true }); }, instruct() { }, prompt(p) { prompts.push(p); }, audio() { }, pause() { }, resume() { resumed++; }, close() { } }));
+            const { setSettingValue } = await import('../server/settingsStore.js');
+            const paused = (await call('POST', '/api/talk', { nodeId: node })).json;
+            await call('POST', `/api/talk/${paused?.id}/pause`, {});
+            const said = prompts.length;
+            setSettingValue('labs_talk', 'off');
+            r = await call('POST', `/api/talk/${paused?.id}/resume`, {});
+            ok('switched off during a pause, Resume sends nothing and the talk is over', !!paused?.id && r.status === 409 && r.json?.reason === 'labs-off' && resumed === 0 && prompts.length === said
+                && (await call('GET', `/api/talk/${paused.id}/events`)).status === 404, [r.text, resumed, prompts.length - said]);
             await call('PUT', '/api/settings/labs_talk', { value: 'on' });
         }
         {

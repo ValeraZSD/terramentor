@@ -56,9 +56,9 @@ export function createTalkStore({ nodeId, conversationId = null, title }) {
             const actions = turn.searched.length
                 ? JSON.stringify(turn.searched.map(s => ({ tool: 'find_in_course', arg: s.query, ...(s.found === null ? { failed: true } : { count: s.found }), at: { reasoning: 0, content: s.at ?? 0 } })))
                 : null;
-            // Heard, not typed: none of it is offered back as words the learner wrote (server/rememberLine.js).
+            // What was heard is never offered back as words the learner wrote; a typed turn is all theirs (server/rememberLine.js).
             const messageId = Number(db.prepare('INSERT INTO chat_messages (conversation_id, role, content, actions, generated_by, untyped) VALUES (?, ?, ?, ?, ?, ?)')
-                .run(into, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' && !turn.typed ? JSON.stringify([content]) : null).lastInsertRowid);
+                .run(into, turn.role, content, actions, turn.role === 'assistant' ? stamp : null, turn.role === 'user' ? JSON.stringify(turn.typed ? [] : [content]) : null).lastInsertRowid);
             db.prepare('UPDATE chat_conversations SET updated_at = ? WHERE id = ?').run(now, into);
             return { id: messageId, conversationId: into, content };
         });
