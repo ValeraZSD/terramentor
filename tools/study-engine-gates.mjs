@@ -446,6 +446,7 @@ section('3. the file');
     const drawn = words(() => randomInt(10, 13));
     delete globalThis.crypto.getRandomValues;
     check('a number it draws is no likelier than another', drawn === 11 && draws.length === 0, `${drawn}, ${draws.length} draws left`);
+    check('...and asked for one it cannot draw, it says so', words(() => randomInt(4)) === 'no number is drawn from 4 to undefined on the phone', words(() => randomInt(4)));
 }
 
 // ============================================================================
