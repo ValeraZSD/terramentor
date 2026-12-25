@@ -425,6 +425,13 @@ section('4. the Gemini adapter: reconnecting');
     await settle();
     const sent = FakeSocket.all[1].sent.filter(m => m.toolResponse);
     ok('with no handle to resume, a fresh session is not sent the old calls\' answers', !FakeSocket.all[1].setup()?.sessionResumption?.handle && !sent.length, JSON.stringify(sent));
+    // Starting afresh, it can fail once like any other reconnect.
+    engine.pause();
+    engine.resume();
+    await settle();
+    FakeSocket.all[2].drop(1006, '');
+    await settle();
+    ok('...and one failed connection does not end the session', !!FakeSocket.all[3]?.setup(), FakeSocket.all.length);
     engine.close();
 }
 

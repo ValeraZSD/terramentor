@@ -15,6 +15,7 @@ import { useDuration, useHiddenClock } from './mockFormat';
 import { CourseMockScreen, CourseResultScreen } from './CourseMock';
 import { ClockToggle, ExamFrame } from './ExamFrame';
 import { PractiseWeakest } from './PractiseWeakest';
+import { keepScreenOn } from '../../utils/screenAwake';
 import { isCourseDetail, type CourseMockDetail, type MockDetail } from './mockExamTypes';
 
 /** One mock, whichever moment it is at: writing, marking or done. */
@@ -138,28 +139,9 @@ function ClockScreen({ detail, onChange, reload, onLeave }: { detail: MockDetail
             .finally(() => setBusy(false));
     };
 
-    // The screen stays on while the clock runs: the device is the clock on the
-    // desk. The browser drops the lock when the tab is hidden, so it is asked
-    // for again when the tab comes back.
+    // The screen stays on while the clock runs: the device is the clock on the desk.
     useEffect(() => {
-        if (!sitting.running || !('wakeLock' in navigator)) return;
-        type Lock = { release: () => Promise<void> };
-        const wake = (navigator as Navigator & { wakeLock: { request: (k: 'screen') => Promise<Lock> } }).wakeLock;
-        let cancelled = false;
-        let lock: Lock | null = null;
-        const ask = () => {
-            if (document.visibilityState !== 'visible') return;
-            wake.request('screen')
-                .then(l => { if (cancelled) void l.release().catch(() => {}); else lock = l; })
-                .catch(() => { /* not granted: the clock still runs */ });
-        };
-        ask();
-        document.addEventListener('visibilitychange', ask);
-        return () => {
-            cancelled = true;
-            document.removeEventListener('visibilitychange', ask);
-            void lock?.release().catch(() => {});
-        };
+        if (sitting.running) return keepScreenOn();
     }, [sitting.running]);
 
     // Closing the tab or the app pauses the clock (MockExamView does that for

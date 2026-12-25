@@ -22,14 +22,27 @@ export const LIVE_PRICE = Object.freeze({
     thoughts: 4.5,
 });
 
-/** A kind the table does not know is priced at the dearest of its side, so a new kind never reads low. */
-const DEAREST_IN = Math.max(...Object.values(LIVE_PRICE.in));
-const DEAREST_OUT = Math.max(...Object.values(LIVE_PRICE.out));
+/** Gemini Live 1, the engine of a spoken talk (server/talk/): the same list prices, and what the
+ *  engine still had cached from the turn before at a twentieth of them. From 12 January 2027 Google
+ *  bills writing to the cache at 1.25 times the input price on its Gemini 4 models: read the page
+ *  again then (https://ai.google.dev/gemini-api/docs/caching). */
+export const LIVE_1_PRICE = Object.freeze({
+    ...LIVE_PRICE,
+    model: 'gemini-live-1',
+    pricedAt: '2026-12-23',
+    cached: Object.freeze({ TEXT: 0.0375, AUDIO: 0.15, IMAGE: 0.05, VIDEO: 0.05, DOCUMENT: 0.0375 }),
+});
 
-/** @typedef {{ in: Record<string, number>, out: Record<string, number>, thoughts: number, usd: number }} LiveUsage */
+/** @typedef {{ model: string, pricedAt: string, in: Readonly<Record<string, number>>, out: Readonly<Record<string, number>>, thoughts: number, cached?: Readonly<Record<string, number>> }} LivePrice */
+
+/** A kind the table does not know is priced at the dearest of its side, so a new kind never reads low. */
+const dearest = (/** @type {Readonly<Record<string, number>>} */ table) => Math.max(...Object.values(table));
+
+/** `cached` counts the part of `in` the engine read from its cache.
+ *  @typedef {{ in: Record<string, number>, cached: Record<string, number>, out: Record<string, number>, thoughts: number, usd: number }} LiveUsage */
 
 /** @returns {LiveUsage} */
-export const emptyUsage = () => ({ in: {}, out: {}, thoughts: 0, usd: 0 });
+export const emptyUsage = () => ({ in: {}, cached: {}, out: {}, thoughts: 0, usd: 0 });
 
 /** A count as given, or 0 when it is not a whole number of tokens. @param {unknown} v */
 const tokens = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
@@ -40,18 +53,24 @@ const details = (v) => (Array.isArray(v) ? v : []);
  * Adds one turn's `usageMetadata` to `totals` and returns what that turn cost
  * in USD. The prompt's per-kind details can leave part of the prompt unnamed
  * (the tool declarations, it seems); that rest is priced as text.
- * @param {LiveUsage} totals @param {any} usage
+ * Cached tokens are part of the prompt's count: each takes its kind's discount
+ * off, where the table has one, and never more of them than the kind had.
+ * @param {LiveUsage} totals @param {any} usage @param {LivePrice} [price]
  */
-export function addUsage(totals, usage) {
+export function addUsage(totals, usage, price = LIVE_PRICE) {
     if (!usage || typeof usage !== 'object') return 0;
     let usd = 0;
+    /** @type {Record<string, number>} */
+    const prompt = {};
+    // Google names kinds in capitals; anything else (an inherited name like `constructor`) is an unknown kind.
+    const known = (/** @type {string} */ kind) => (/^[A-Z_]{1,32}$/.test(kind) ? kind : 'UNKNOWN');
     const add = (/** @type {'in' | 'out'} */ side, /** @type {string} */ kind, /** @type {number} */ n) => {
         if (!n) return;
-        const table = /** @type {Record<string, number>} */ (LIVE_PRICE[side]);
-        // Google names kinds in capitals; anything else (an inherited name like `constructor`) is an unknown kind.
-        const k = /^[A-Z_]{1,32}$/.test(kind) ? kind : 'UNKNOWN';
+        const table = price[side];
+        const k = known(kind);
         totals[side][k] = (totals[side][k] || 0) + n;
-        usd += n * (Object.hasOwn(table, k) ? table[k] : side === 'in' ? DEAREST_IN : DEAREST_OUT) / 1e6;
+        if (side === 'in') prompt[k] = (prompt[k] || 0) + n;
+        usd += n * (Object.hasOwn(table, k) ? table[k] : dearest(table)) / 1e6;
     };
     let named = 0;
     for (const d of details(usage.promptTokensDetails)) {
@@ -60,6 +79,26 @@ export function addUsage(totals, usage) {
         add('in', String(d?.modality || 'TEXT'), n);
     }
     add('in', 'TEXT', Math.max(0, tokens(usage.promptTokenCount) - named) + tokens(usage.toolUsePromptTokenCount));
+    const discount = price.cached;
+    if (discount) {
+        const hit = (/** @type {string} */ kind, /** @type {number} */ n) => {
+            const k = known(kind);
+            if (!Object.hasOwn(discount, k)) return;
+            const from = Math.min(n, prompt[k] || 0);
+            if (!from) return;
+            prompt[k] -= from;
+            totals.cached[k] = (totals.cached[k] || 0) + from;
+            usd -= from * (price.in[k] - discount[k]) / 1e6;
+        };
+        let told = 0;
+        for (const d of details(usage.cacheTokensDetails)) {
+            const n = tokens(d?.tokenCount);
+            told += n;
+            hit(String(d?.modality || 'TEXT'), n);
+        }
+        // Cached tokens of no named kind are taken as text, the kind with the least to save.
+        hit('TEXT', Math.max(0, tokens(usage.cachedContentTokenCount) - told));
+    }
     let said = 0;
     for (const d of details(usage.responseTokensDetails)) {
         const n = tokens(d?.tokenCount);
@@ -70,7 +109,7 @@ export function addUsage(totals, usage) {
     add('out', 'AUDIO', Math.max(0, tokens(usage.responseTokenCount) - said));
     const thought = tokens(usage.thoughtsTokenCount);
     totals.thoughts += thought;
-    usd += thought * LIVE_PRICE.thoughts / 1e6;
+    usd += thought * price.thoughts / 1e6;
     totals.usd += usd;
     return usd;
 }
