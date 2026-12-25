@@ -280,15 +280,17 @@ function readdirAll(dir, out = []) {
 // ";", ":" and "»" and one after "«". A translator types an ordinary space,
 // which is where a line may break: on a phone a line then began with "%" or
 // "?". The files keep what was typed; the app reads it as a no-break space
-// (`src/i18n/signs.ts`). Asked here of the app's own `t()`, in each language.
+// (`src/i18n/signs.ts`). Asked here of the texts the app itself has read, in
+// each language.
 {
     const { buildSync } = await import('esbuild');
     const code = buildSync({ entryPoints: [join(srcDir, 'i18n', 'index.ts')], bundle: true, write: false, format: 'esm', platform: 'node',
         define: { 'import.meta.glob': 'globalThis.filesOf' }, nodePaths: [join(repoRoot, 'node_modules')] }).outputFiles[0].text;
     const texts = Object.fromEntries(readdirSync(localesDir).map((f) => [basename(f, '.json'), JSON.parse(readFileSync(join(localesDir, f), 'utf8'))]));
     // An extension's texts are read the same way.
-    const own = { 'Only in an extension': '{{n}} % ?' };
-    globalThis.filesOf = (pattern) => (pattern.includes('extensions') ? { '../extensions/texts/fr.json': { default: own } }
+    const own = { fr: '{{n}} % ?', tr: '{{n}} %{{pct}} ?' };
+    globalThis.filesOf = (pattern) => (pattern.includes('extensions')
+        ? Object.fromEntries(Object.entries(own).map(([c, text]) => [`../extensions/texts/${c}.json`, { default: { 'Only in an extension': text } }]))
         : Object.fromEntries(Object.keys(texts).map((c) => [`../locales/${c}.json`, async () => ({ default: texts[c] })])));
     const { default: i18next, setUiLanguage } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
     const NO_BREAK = String.fromCharCode(0xa0);
@@ -300,8 +302,8 @@ function readdirAll(dir, out = []) {
         if (lng === 'en') continue; // its texts are the keys
         for (const [key, typed] of Object.entries(all)) {
             const got = shown(lng, key);
-            // "%" with a number before it, not the Turkish one that stands before its number.
-            if (/[\d}] %(?![\d{])/.test(got) || (lng === 'fr' && /[^ ] [?!;:»]|« /.test(got))) loose.push(`${lng}: ${got}`);
+            // Turkish writes its "%" before the number, so there the space is where a line may break.
+            if ((lng !== 'tr' && got.includes(' %')) || (lng === 'fr' && /[^ ] [?!;:»]|« /.test(got))) loose.push(`${lng}: ${got}`);
             if (got.replaceAll('_', ' ') !== typed.replaceAll(NO_BREAK, ' ').replaceAll('_', ' ')) other.push(`${lng}: ${got}`);
         }
     }
@@ -310,6 +312,7 @@ function readdirAll(dir, out = []) {
     check('a German per cent', shown('de', '{{pct}}%'), '{{pct}}_%');
     check('a Turkish one, which stands before its number, keeps its space', shown('tr', 'Uploading {{percent}}%'), 'Yükleniyor %{{percent}}');
     check("an extension's text as well", shown('fr', 'Only in an extension'), '{{n}}_%_?');
+    check('...while a Turkish one keeps its spaces', shown('tr', 'Only in an extension'), '{{n}} %{{pct}} ?');
     delete globalThis.filesOf;
 }
 
