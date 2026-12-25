@@ -103,7 +103,8 @@ export function landView(regions: HomeRegion[], was: HomeView | null = null): Ho
  * meridian; of the equally good ones, the one nearest the weight of the land.
  *
  * With `was`, the seam stays there while it cuts little; when a region has
- * grown over it, it moves to the nearest meridian that does.
+ * grown over it, it moves to the nearest meridian that does. Not when most of
+ * the land would then lie behind the reader: that is another library.
  */
 export function flatHomeYaw(regions: HomeRegion[], was: number | null = null): number {
     if (!regions.length) return 0;
@@ -121,15 +122,6 @@ export function flatHomeYaw(regions: HomeRegion[], was: number | null = null): n
             ? Math.asin(Math.min(1, Math.cos(r.lat) * Math.sin(d)))
             : Math.PI / 2 - Math.abs(r.lat);
     };
-    if (was != null) {
-        const land = at.reduce((sum, r) => sum + r.w, 0) * SEAM_KEPT;
-        for (let step = 0; step < 360; step++) {
-            const yaw = was + (Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI) / 180;
-            if (at.reduce((sum, r) => sum + (away(r, yaw + Math.PI) < r.cap + SEAM_ROOM ? r.w : 0), 0) <= land) {
-                return Math.atan2(Math.sin(yaw), Math.cos(yaw));
-            }
-        }
-    }
     let best = 0, least = Infinity;
     for (let step = 0; step < 360; step++) {
         // Nearest to yaw 0 first: 0, +1°, −1°, +2°… so a tie keeps the
@@ -143,6 +135,18 @@ export function flatHomeYaw(regions: HomeRegion[], was: number | null = null): n
             if (d < r.reach) cut += r.w * (r.reach - d);
         }
         if (cut < least - 1e-12) { least = cut; best = yaw; }
+    }
+    if (was == null) return best;
+    // The land the seam runs through, and how much more of it lies before the
+    // reader than behind. The meridian found above passes its own test, or the
+    // map it chose would not be kept the next time.
+    const through = (yaw: number) => at.reduce((sum, r) => sum + (away(r, yaw + Math.PI) < r.cap + SEAM_ROOM ? r.w : 0), 0);
+    const before = (yaw: number) => at.reduce((sum, r) => sum + r.w * Math.cos(r.lat) * Math.cos(r.lon - yaw), 0);
+    if (before(was) < Math.min(0, before(best)) - 1e-12) return best;
+    const most = Math.max(at.reduce((sum, r) => sum + r.w, 0) * SEAM_KEPT, through(best)) + 1e-12;
+    for (let step = 0; step < 360; step++) {
+        const yaw = was + (Math.ceil(step / 2) * (step % 2 ? 1 : -1) * Math.PI) / 180;
+        if (through(yaw) <= most) return step ? Math.atan2(Math.sin(yaw), Math.cos(yaw)) : was;
     }
     return best;
 }

@@ -276,9 +276,9 @@ if (H && P) {
         return cut / all;
     };
     const was = H.flatHomeYaw(land);
-    const grown = [...land, at(-150 + (was / deg), 60, 5), at(75, 0, 9)];
+    const grown = [...land, at(was / deg + 192, 0, 9)];
     const kept = H.flatHomeYaw(grown, was);
-    check('the flat map stays where it opened when a course joins beside its seam', turn(kept, was) < 1e-6,
+    check('the flat map stays where it opened when a course joins beside its seam', turn(kept, was) < 1e-6 && turn(H.flatHomeYaw(grown), was) > 1,
         `${turn(kept, was).toFixed(1)}° turned, ${turn(H.flatHomeYaw(grown), was).toFixed(1)}° without the old view`);
     const over = [...land, at(was / deg + 180, 0, 11)];
     const moved = H.flatHomeYaw(over, was);
@@ -286,6 +286,17 @@ if (H && P) {
     let nearest = 180;
     for (let k = 0; k <= 180; k++) if ([k, -k].some(d => share(over, was + d * deg) <= 0.059)) { nearest = k; break; }
     check('...no further than it must', turn(moved, was) <= nearest + 2, `${turn(moved, was).toFixed(0)}°, the nearest good meridian is ${nearest}° away`);
+
+    const small = [at(0, 5, 14), at(12, -10, 8)];
+    check('...and an old view of other land is not kept', turn(H.flatHomeYaw(small, 140 * deg), H.flatHomeYaw(small)) < 1e-6, `${(H.flatHomeYaw(small, 140 * deg) / deg).toFixed(0)}°`);
+    // Opened again with nothing changed: the view it chose is the one it keeps.
+    const r = rng(41);
+    const turned = Array.from({ length: 1500 }, () => {
+        const rs = Array.from({ length: 5 + Math.floor(r() * 40) }, () => at(r() * 360 - 180, (r() - 0.5) * 150, r() < 0.2 ? 10 + r() * 14 : 2 + r() * 6));
+        const first = H.flatHomeYaw(rs), globe = H.landView(rs);
+        return Math.max(turn(H.flatHomeYaw(rs, first), first), turn(H.landView(rs, globe).yaw, globe.yaw));
+    });
+    check('the same library opens the same way again, 1500 of them', Math.max(...turned) < 1e-6, `${turned.filter(t => t > 1e-6).length} turned, the most ${Math.max(...turned).toFixed(0)}°`);
 
     const view = H.landView(land);
     const more = [...land, at(50, 0, 6)];
