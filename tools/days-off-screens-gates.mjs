@@ -119,7 +119,7 @@ async function page(name, props, { data = { breaks: [], current: null, catchUp: 
         }
         else if (method === 'DELETE') state.breaks = state.breaks.filter(b => b.id !== parseInt(path.split('/').at(-1)));
         if (path === '/feed/header') return answer(header);
-        if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header, items: state.feed ?? [], exhausted: true });
+        if (/^\/feed(\?|$)/.test(path)) return answer({ date: day(0), header: { ...header, away: !!(state.current || state.catchUp) }, items: state.feed ?? [], exhausted: true });
         return answer(path.startsWith('/breaks') ? state : []);
     };
     w.eval(`{ const Real = Date; window.Date = class extends Real { constructor(...a) { if (a.length) super(...a); else super(${NOW}); } static now() { return ${NOW}; } }; }`);
@@ -228,7 +228,20 @@ section('2. A day off');
     empty.close();
     const first = await page('FeedScreen', {}, { store });
     check('…and without a day off that screen is the first step', !first.named('End my days off') && first.text().length > 20, first.text());
+    const words = first.text();
     first.close();
+    // Asked after the stream, the days off queue behind the other screens' code: 3.6 s more on a slow phone.
+    const cold = { ...store, feedHeader: null };
+    const usual = await page('FeedScreen', {}, { data: { breaks: [], current: null, catchUp: null, hold: '/breaks' }, store: cold });
+    check('on a usual day Today does not wait to hear about days off', usual.text() === words && usual.calls.includes('GET /breaks'), usual.text());
+    usual.close();
+    const off = await page('FeedScreen', {}, { data: { breaks: [current], current, catchUp: null, hold: '/breaks' }, store: cold });
+    check('on a day off the stream is not shown and taken away again', off.text() !== words && !off.named('End my days off'), off.text());
+    off.state.hold = null;
+    off.state.release();
+    await off.settle();
+    check('…its card is the first thing there', !!off.named('End my days off'), off.text());
+    off.close();
 }
 
 section('3. Settings');

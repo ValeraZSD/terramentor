@@ -65,7 +65,7 @@ const { learnerPace, judgeDate, weeklyTarget } = await import('../server/paceMod
 const { refreshTopicDates } = await import('../server/topicDates.js');
 const { newCoursePace } = await import('../server/pace.js');
 const { courseTime } = await import('../server/courseTime.js');
-const { composeFeed } = await import('../server/feed.js');
+const { buildFeedHeader, composeFeed } = await import('../server/feed.js');
 const sync = await import('../server/syncWire.js');
 const { AI_PROMPTS } = await import('../server/ai.js');
 
@@ -242,6 +242,7 @@ section('after five days without study');
     const view = cu.catchUpView();
     // 10 a day is usual: 80 / 20 = 4 days, 80 / 4 = 20 a day (nothing else comes due).
     check('the pile starts to be shared by itself: 20 a day over 4 days', gate.plan?.perDay === 20 && view.days === 4, { plan: gate.plan, view });
+    check('Today’s header says there is a card about it', buildFeedHeader().away === true);
     check('it is the first look since coming back', view.begun === false && view.total === 80 && view.todayLeft === 20, view);
     const asked = dueList();
     const oldest = [...pile].reverse().slice(0, 20).sort((a, b) => a - b);
@@ -329,6 +330,7 @@ section('the days after');
     check('one day missed does not start again', cu.reviewGate().plan?.from === TODAY && getSetting('catch_up', '') === plan, getSetting('catch_up', ''));
     cu.spreadReviews(1);
     for (const r of dueList()) reviewed(r.id, at('2026-06-12', 11), at('2026-06-28'));
+    check('nothing left: Today’s header has no card to wait for', buildFeedHeader().away === false);
     check('nothing left: it is over, and new cards come again', cu.catchUpView() === null && !cu.newCardsWait() && decks.deckCounts(pid).newRemaining > 0, decks.deckCounts(pid));
     goTo('2026-06-13');
     check('…and it stays over', cu.catchUpView() === null && JSON.parse(getSetting('catch_up', '')).done === true);
@@ -341,6 +343,7 @@ section('a day off');
     check('one card owed before', agree(everyCount(), 1), everyCount());
     const id = off.addDaysOff('2026-06-13', '2026-06-14', '2026-06-13');
     check('nothing is asked for, no new cards', agree(everyCount(), 0) && cu.newCardsWait() && decks.deckCounts(pid).newRemaining === 0, everyCount());
+    check('Today’s header says it is a day off', buildFeedHeader().away === true);
     check('the card keeps its date', db.prepare('SELECT next_review AS n FROM flashcards WHERE id = ?').get(pile[0]).n === at('2026-06-13', 1));
     check('the forecast puts it on the first day back', cu.askedOn(7).get(pile[0]) === 2, cu.askedOn(7).get(pile[0]));
     off.studyOnDayOff(id, '2026-06-13');

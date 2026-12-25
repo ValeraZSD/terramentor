@@ -1765,7 +1765,8 @@ export function buildFeedHeader({ capacity = null, plan = true } = {}) {
         }
     }
 
-    return { date: today, stats, catchUp, deadline };
+    // `away`: Today has a card about a day off or a catch-up (`GET /api/breaks`).
+    return { date: today, stats, catchUp, deadline, away: newCardsWait() };
 }
 
 /**
