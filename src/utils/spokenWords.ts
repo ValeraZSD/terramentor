@@ -44,7 +44,7 @@ function begun(text: string, share: number): number {
 export function joinSpoken(before: string, after: string): string {
     if (!before || /\s$/.test(before) || !/^[\p{L}\p{N}]/u.test(after) || NO_SPACES.test(after[0])) return before + after;
     // It began a new sentence rather than going on with this one.
-    const anew = /^\p{Lu}/u.test(after) && !/[.!?…:]["'”’»)\]]*$/.test(before);
+    const anew = /^(?!I(?![\p{L}\p{M}]))\p{Lu}/u.test(after) && !/[.!?…:。！？؟।]["'”’»)\]]*$/.test(before);
     return `${before}${anew ? '…' : ''} ${after}`;
 }
 

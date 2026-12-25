@@ -14,7 +14,7 @@ function Mine({ text, open = false }: { text: string; open?: boolean }) {
     const { t } = useTranslation();
     return (
         <div className="relative flex justify-end">
-            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-sm text-on-accent">
+            <p className="max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-ee-sm bg-accent px-3 py-2 text-body sm:text-sm text-on-accent">
                 <span className="sr-only">{t("You said:")} </span>
                 {/* Its own direction: the label before it is in the app's language. */}
                 <span dir="auto" className="block">{text}{open && !ENDED.test(text) && '…'}</span>
@@ -28,7 +28,7 @@ function Tutors({ text }: { text: string }) {
     return (
         <div className="relative">
             <span className="sr-only">{t("Assistant said:")}</span>
-            <p dir="auto" className="whitespace-pre-wrap break-words text-sm leading-6 text-normal">{text}</p>
+            <p dir="auto" className="whitespace-pre-wrap break-words text-body leading-7 sm:text-sm sm:leading-6 text-normal">{text}</p>
         </div>
     );
 }

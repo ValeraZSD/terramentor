@@ -271,8 +271,8 @@ app.post('/api/talk/:id/audio', theTalk, rawAudio, (req, res) => {
     const e = typeof req.query.e === 'string' && /^\d{1,9}$/.test(req.query.e) ? Number(req.query.e) : null;
     if (e === null) return res.status(400).json(apiError('expected the epoch the audio was captured in'));
     if (!Buffer.isBuffer(body) || !body.length || body.length % 2) return res.status(400).json(apiError('expected 16-bit PCM audio'));
-    heardIn(req, req.query.h);
     if (!(/** @type {any} */ (req).talk.audio(body, e))) return res.status(409).json({ ...apiError('captured before the talk last paused'), reason: 'stale' });
+    heardIn(req, req.query.h);
     res.status(204).end();
 });
 

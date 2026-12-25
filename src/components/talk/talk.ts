@@ -124,8 +124,8 @@ interface Run {
     came: number;
     /** Somebody is heard over the tutor: the voice stands still at `at`, with what was not played yet. */
     waiting: { at: number; voices: Voice[] } | null;
-    /** The learner cut the answer off here, and what the server sent before it knew is not played. */
-    deaf: boolean;
+    /** The learner cut the answer off here, and what the server sent before it knew is not played: the last such press, until the server answers it. */
+    deaf: object | null;
     /** What the pause pressed here tells of how far the voice was heard. */
     pausedAt: number | null;
     /** What the tutor says, each piece with its place in the voice; `said` shows it as it is heard. */
@@ -479,10 +479,10 @@ function onEvent(r: Run, e: TalkEvent): void {
         case 'state': takeState(r, e); return;
         // Listening and answering are time on the topic, as a video playing is.
         case 'audio': if (r.held === 'no' && get().phase === 'live') { reportFrameActivity(); play(r, e.data, e.at); } return;
-        case 'said': r.script.push({ at: e.at, text: e.text }); showWords(r); return;
+        case 'said': if (r.deaf) return; r.script.push({ at: e.at, text: e.text }); showWords(r); return;
         case 'unsaid': {
             let left = e.length;
-            r.script = r.script.map(piece => { const text = piece.text.slice(0, left); left -= text.length; return { ...piece, text }; });
+            r.script = r.script.map(piece => { const text = piece.text.slice(0, left); left -= text.length; return { ...piece, text }; }).filter(piece => piece.text);
             set(s => ({ said: s.said.slice(0, e.length) }));
             return;
         }
@@ -509,16 +509,19 @@ function onEvent(r: Run, e: TalkEvent): void {
             }));
             return;
         // Read again: a turn stored meanwhile is not among them.
-        case 'words':
+        case 'words': {
+            // The answer that was held may have ended while nothing was heard here.
+            const same = e.said !== '' && e.said.startsWith(get().said);
             // What was said before is not timed any more: it is there at once.
             r.script = e.said ? [{ at: -1e9, text: e.said }] : [];
             set(s => ({ kept: s.kept + 1, turns: settled(s.turns, e.unsaved), heard: e.heard, said: e.said, next: e.next }));
-            if (!e.held) goOn(r);
+            if (r.waiting && !e.held) { if (same) goOn(r); else silence(r); }
             return;
+        }
         case 'open':
             r.script = [];
             set({ heard: e.heard, next: '', said: '', half: false }); return;
-        case 'interrupted': silence(r); r.deaf = false; return;
+        case 'interrupted': silence(r); r.deaf = null; return;
         case 'hold': hold(r); return;
         case 'go-on': goOn(r); return;
         case 'searching': set({ looking: e.query, thinking: true }); r.lastWords = Date.now(); return;
@@ -594,7 +597,8 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     clearInterval(r.words);
     r.events.abort();
     for (const f of r.letGo) f();
-    void r.ctx.close().catch(() => { });
+    // The voice fades out first.
+    setTimeout(() => void r.ctx.close().catch(() => { }), FADE_S * 2000);
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
         lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id, sure }))],
@@ -635,7 +639,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
-        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: false, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
+        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: null, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
         events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
@@ -652,9 +656,10 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const permission = micPermission();
     void permission.then(state => { if (state === 'prompt' && run === r && !r.mic) set({ askingMic: true }); });
     const opening = openMic(r).catch((): TalkProblem => ({ kind: 'mic-missing' }));
-    // Where the page may use the microphone, the engine is asked for while it opens. Otherwise after it: a refusal costs nothing.
+    // Where the page may use the microphone, the engine is asked for while it opens. Otherwise after it: a refusal
+    // costs nothing. So too with something to do `first`: another talk is not ended for one that cannot listen.
     const starting = (async () => {
-        if (await permission !== 'granted' && await opening) return null;
+        if ((first || await permission !== 'granted') && await opening) return null;
         if (run !== r) return null;
         await first?.();
         if (run !== r) return null;
@@ -829,9 +834,9 @@ function settleLost(id: string, s: TalkShown): void {
 function cutOff<T>(r: Run, send: (heard: number | null) => Promise<T>): Promise<T> {
     const heard = playedMs(r);
     silence(r);
-    r.deaf = true;
+    const mine = r.deaf = {};
     const sending = send(heard);
-    const over = () => { r.deaf = false; };
+    const over = () => { if (r.deaf === mine) r.deaf = null; };
     void sending.then(over, over);
     return sending;
 }

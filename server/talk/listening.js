@@ -11,6 +11,10 @@ const FOLLOWING = new Set((
     + 'نعم أها اها آها أجل اجل حسنا أوكي اوكي أوكيه اوكيه تمام ایم ام آره بله باشه خب اوهوم हाँ हां हा जी ठीक है अच्छा हम्म ओके '
     + '嗯 嗯嗯 哦 噢 啊 对 對 对对 是 是的 好 好的 行 明白 はい うん うんうん ええ そう そうですね なるほど オーケー ふむ 네 예 응 어 음 그래 맞아요 알겠어요 오케이 ครับ ค่ะ ใช่ โอเค อ๋อ ναι εντάξει כן אוקיי হ্যাঁ আচ্ছা হুম'
 ).split(' '));
+/** The same sound twice, written as one word, says no: "uh-uh", "mm-mm". */
+const NO = /(?<![\p{L}\p{M}])(u+h+|m+|e+h+|n+u+h+)-\1(?![\p{L}\p{M}])/iu;
+/** Asks: also the Greek question mark, which is written as a semicolon. */
+const ASKS = /[?？؟\u037e]|;\s*$/;
 /** Two words that only together say no more than that. */
 const PAIRS = new Set(['i see', 'got it', 'all right', 'ik snap', 'ik begrijp', 'ich verstehe', 'je vois', 'd accord', 'de acuerdo', 'ho capito', 'я понял', 'я поняла', 'я розумію']);
 /** "Mm-hm, yes, okay": more words than this are a turn of their own. */
@@ -22,9 +26,12 @@ const MOST = 3;
  * @param {string} text
  */
 export function isListening(text) {
-    if (/[?？؟]/.test(text)) return false;
+    if (ASKS.test(text) || NO.test(text)) return false;
     const words = text.normalize('NFC').toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || [];
     if (!words.length || words.length > MOST) return false;
-    if (words.length === 2 && PAIRS.has(words.join(' '))) return true;
-    return words.every(w => HUM.test(w) || FOLLOWING.has(w));
+    for (let i = 0; i < words.length; i++) {
+        if (PAIRS.has(`${words[i]} ${words[i + 1]}`)) i++;
+        else if (!HUM.test(words[i]) && !FOLLOWING.has(words[i])) return false;
+    }
+    return true;
 }

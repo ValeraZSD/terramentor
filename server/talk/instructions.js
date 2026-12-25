@@ -76,5 +76,7 @@ const lastOf = (text) => (text.length <= 80 ? text : text.slice(-80).replace(/^\
 export const heardUpTo = (text) => `(You were cut off. The last words of yours they heard were: "${lastOf(text)}". They heard nothing you said after that.)`;
 /** After a noise stopped the tutor, and it did not go on by itself. @param {string} text What they had heard. */
 export const goOnFrom = (text) => `That was only a noise. Go on from the very next word after: "${lastOf(text)}". Repeat nothing, and do not mention it.`;
-/** The same before any of the answer was heard. @param {string} words What the learner had said. */
+/** A noise ended an answer before any of it was heard. */
+export const SAY_AGAIN = 'That was only a noise, and the learner heard nothing of what you had just begun to say. Say it now, from its beginning, and do not mention the noise.';
+/** The line went before any of the answer was heard. @param {string} words What the learner had said. */
 export const unheard = (words) => `The line dropped before the learner heard anything of your answer. They had said: "${words}". Answer that now, without mentioning the line.`;

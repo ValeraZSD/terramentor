@@ -33,7 +33,7 @@ let events = null;
 let sound = async () => ({ status: 204 });
 const holds = globalThis.__holds = [];
 globalThis.__api = {
-    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what) => asks(what)(id), talkEndRunning: asks('endRunning'),
+    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what, ...more) => asks(what)(id, ...more), talkEndRunning: asks('endRunning'),
     talkSay: asks('say'), talkStop: asks('stop'), talkAudio: (...args) => sound(...args),
     talkEvents: (id, signal, hooks) => events(id, signal, hooks),
 };
@@ -51,7 +51,7 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
     mediaDevices: { getUserMedia: async () => { if (micDelay) await micDelay; micsOpen++; const track = { stop() { micsOpen--; }, addEventListener() { } }; return { getTracks: () => [track], getAudioTracks: () => [track] }; } },
 } });
 let sounds = null;
-globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { } };
+globalThis.AudioContext = class { constructor() { sounds = this; } currentTime = 0; state = 'running'; createBuffer = (_c, length, rate) => ({ duration: length / rate, copyToChannel() { } }); createBufferSource = () => { const one = { from: null, skip: 0, stopped: null }; played.push(one); return { connect() { }, start(at, skip = 0) { Object.assign(one, { from: at, skip }); }, stop(at = 0) { one.stopped = at; } }; }; sampleRate = 16_000; destination = {}; audioWorklet = { addModule: async () => { } }; createGain = node; createMediaStreamSource = node; async resume() { } async close() { this.state = 'closed'; } };
 globalThis.AudioWorkletNode = class { constructor() { Object.assign(this, node()); micNode = this; } };
 globalThis.document = { visibilityState: 'visible', addEventListener() { }, removeEventListener() { } };
 globalThis.window = { addEventListener() { }, removeEventListener() { } };
@@ -252,6 +252,41 @@ const at = async (seconds) => { sounds.currentTime = seconds; mock.timers.tick(1
     void talk.sayInTalk('Why?'); await settle();
     ok('so does a typed question', typeof waiting('say')[0]?.args[2] === 'number', waiting('say')[0]?.args);
     waiting('say')[0].res({ ok: true }); await settle();
+    await t.push({ type: 'open', heard: '' });
+
+    // Two in a row: the first one's answer does not let the second one's leftovers through.
+    calls.length = 0;
+    talk.hushTalk(); talk.hushTalk(); await settle();
+    waiting('stop')[0].res(); await settle();
+    played.length = 0;
+    await t.push(tenth(22)); await t.push({ type: 'said', text: 'Leftover', at: 2200 });
+    ok('a second Stop holds until its own answer, for the voice and the words', played.length === 0 && now().said === '', [played, now().said]);
+    waiting('stop')[1].res(); await settle();
+    await finish(); talk.clearLostWords();
+}
+{
+    // The stream dropped during a wait, and the answer was ended meanwhile.
+    const t = await begin();
+    await answers(t);
+    await at(1.25);
+    await t.push({ type: 'hold' });
+    played.length = 0;
+    await t.push({ type: 'words', unsaved: [], heard: 'Why?', said: '', next: '', held: false });
+    ok('an answer that ended while the page heard nothing is not taken up again', played.length === 0 && !now().speaking, played);
+    const over = talk.endTalk(); await settle();
+    ok('End says how far the voice was heard', typeof waiting('end')[0].args[2] === 'number', waiting('end')[0].args);
+    waiting('end')[0].res(state({ state: 'ended' })); await over; await settle(); talk.clearLostWords();
+
+    // Words taken back, and others in their place.
+    const s = await begin();
+    await answers(s, 0);
+    await s.push({ type: 'said', text: 'Keep', at: 0 });
+    for (let n = 0; n < 10; n++) await s.push(tenth(n));
+    await s.push({ type: 'said', text: ' gone', at: 1000 }); await s.push({ type: 'unsaid', length: 4 });
+    await s.push({ type: 'said', text: ' the next four words', at: 1000 });
+    for (let n = 10; n < 20; n++) await s.push(tenth(n));
+    await at(1.6);
+    ok('words put in the place of others are timed as if those had never been', now().said === 'Keep the next', now().said);
     await finish(); talk.clearLostWords();
 }
 {
@@ -277,6 +312,13 @@ const at = async (seconds) => { sounds.currentTime = seconds; mock.timers.tick(1
     waiting('start')[0].res(state()); await p.going; await settle();
     ok('...and ends a talk that had begun', waiting('end').length === 1, calls.map(c => c.name));
     waiting('end')[0].res(state({ state: 'ended' })); await settle();
+    // Another device's talk is ended for this one only once this one can listen.
+    calls.length = 0;
+    let refuseMic; micDelay = new Promise((_, rej) => { refuseMic = () => rej(Object.assign(new Error('no'), { name: 'NotFoundError' })); }); micDelay.catch(() => { });
+    const over = talk.takeOverTalk(); await settle();
+    const early = calls.length;
+    refuseMic(); await over; await settle(); micDelay = null;
+    ok('taking a talk over ends the other one only once the microphone is open', early === 0 && calls.length === 0 && now().problem?.kind === 'mic-missing', [early, calls.map(c => c.name), now().problem]);
     permission = 'granted';
     talk.clearTalkNotice();
 }
@@ -584,6 +626,21 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     ok('a phone put away while Resume was on its way is not listened to', now().phase === 'paused' && micsOpen === 0 && waiting('pause').length === 2, [now().phase, micsOpen]);
     keyboard = true; document.visibilityState = 'visible';
     await finish();
+}
+
+{
+    // End, in the middle of the voice.
+    const t = await begin();
+    await answers(t, 30, 9);
+    await at(1.25);
+    const mine = sounds;
+    const ending = talk.endTalk(); await settle();
+    const early = mine.state;
+    for (const c of waiting('end')) c.res({ ended: true, unsaved: [] });
+    await ending; await settle();
+    mock.timers.tick(100); const fading = mine.state;
+    mock.timers.tick(300); await settle();
+    ok('End lets the voice fade before the sound is let go', early === 'running' && fading === 'running' && mine.state === 'closed', [early, fading, mine.state]);
 }
 
 {
