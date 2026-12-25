@@ -14,7 +14,7 @@
  *    1  every table and every setting goes along, or stays for a stated reason
  *    2  a download holds its own course and nothing of another, and changes nothing
  *    3  the engine's file: what is in it and what is not, and its database against the server's
- *    4  every read the phone answers is the server's reply
+ *    4  every read the phone answers is the server's reply, from a database it had filled before
  *    5  the same answers on both sides, then every read again
  *    6  courses downloaded at different times: each answer counts once
  *    7  what only the computer can do is said, never answered wrongly
@@ -205,8 +205,11 @@ console.log(`        ${Math.round(performance.now() / 1000)} s with the engine b
 
 /** What an engine said went wrong. */
 const complaints = [];
-/** The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable by name. */
-async function phoneWith(copies) {
+/**
+ * The built file as text in a worker that looks like a browser's: what Node has and a browser has not is not reachable
+ * by name. `filled`: what an earlier one said it had made of these copies, and starts with in their place.
+ */
+async function phoneWith(copies, filled) {
     const shim = `
 const { parentPort } = require('node:worker_threads');
 globalThis.self = globalThis; globalThis.WorkerGlobalScope = function () {}; globalThis.location = new URL('http://phone/engine.js');
@@ -218,17 +221,17 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
     const worker = new Worker(`${shim}\n(0, eval)(${JSON.stringify(built.code)});`, { eval: true });
     const waits = new Map();
     let n = 0;
-    await new Promise((up, failed) => {
+    const made = await new Promise((up, failed) => {
         worker.on('error', failed);
         worker.on('message', (m) => {
             if (m.said) return complaints.push(m.said);
-            if (m.ready) return up();
+            if (m.ready) return up(m.filled);
             if (m.failed) return failed(new Error(m.failed));
             const [done, no] = waits.get(m.id);
             waits.delete(m.id);
             if (m.error) no(new Error(m.error)); else done(m.reply && readReply(m.reply));
         });
-        worker.postMessage({ wasm: built.wasm, copies });
+        worker.postMessage({ wasm: built.wasm, ...(filled ? { filled } : { copies }) });
     });
     const ask = (method, url, body, headers = {}, more = {}) => new Promise((done, no) => {
         const id = ++n;
@@ -237,7 +240,7 @@ parentPort.on('message', (data) => { drawn = 7; self.onmessage({ data }); });
     });
     downloaded = copies.join();
     numbers = new Map();
-    return { ask, close: () => worker.terminate() };
+    return { ask, filled: made, close: () => worker.terminate() };
 }
 
 const TIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?Z?$/;
@@ -424,6 +427,15 @@ section('3. the file');
         'true': d => d.prepare('SELECT ? AS a').get(true),
         'a date': d => d.prepare('SELECT ? AS a').get(new Date(0)),
         'bytes': d => d.prepare('SELECT typeof(?) AS type').get(new Uint8Array([1])),
+        'a database as one file, opened again and written to': d => {
+            put(d, 'x', 1);
+            const again = new d.constructor(d.serialize());
+            again.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5000) INSERT INTO t (a, b) SELECT 'row ' || i, hex(zeroblob(50)) FROM n`);
+            try { again.transaction(() => { again.exec('DELETE FROM t'); throw new Error('taken back'); })(); } catch { /* as it was */ }
+            const said = [again.prepare('SELECT COUNT(*) AS n, MAX(a) AS a FROM t').get(), again.pragma('foreign_keys', { simple: true }), words(() => again.prepare('INSERT INTO t (a) VALUES (?)').run('x')), d.prepare('SELECT COUNT(*) AS n FROM t').get()];
+            again.close();
+            return said;
+        },
         'the same text twice': d => { put(d, 'x', 1); return d.prepare('INSERT INTO t (a) VALUES (?)').run('x'); },
         'what a write says': d => put(d, 'x', 1),
         'a whole number too long to be exact': d => d.prepare('SELECT 9007199254740993 AS n, -9007199254740993 AS m').get(),
@@ -504,7 +516,20 @@ async function compare(phone, what, { courses = everywhere, least = 300, expecte
     const lines = [...bad].map(([url, d]) => `${url}\n            ${d.slice(0, process.env.ALL ? 40 : 6).join('\n            ')}`);
     check(`${what}: ${same + bad.size} replies, each the server's`, bad.size === 0 && same >= least, `${same} the same, ${notHere} not found on either; ${bad.size} not:\n        ${lines.slice(0, process.env.ALL ? 999 : 15).join('\n        ')}`);
 }
-const phone = await phoneWith([...copies.values()].map(c => c.text));
+const texts = [...copies.values()].map(c => c.text);
+const filler = await phoneWith(texts);
+const phone = await phoneWith(texts, filler.filled);
+{
+    // Without its rows a copy tells the engine little; without the texts nothing else would.
+    const kept = new db.constructor(Buffer.from(filler.filled.bytes));
+    const rows = (d, table) => d.prepare(`SELECT COUNT(*) FROM "${table}"`).pluck().get();
+    const sent = Object.fromEntries(Object.keys(COPIED).filter(t => t !== 'topic_comparisons').map(t => [t, [...copies.values()].reduce((n, c) => n + (c.body.tables[t]?.rows.length ?? 0), 0)]));
+    const off = Object.entries(sent).filter(([t, n]) => rows(kept, t) !== n);
+    check('an engine hands over what it has filled its database with: the rows of these courses, and it needs no copy to start again', off.length === 0 && phone.filled === undefined && filler.filled.bytes.length > 100_000,
+        `${off.map(([t, n]) => `${t}: ${n} sent, ${rows(kept, t)} there`).join(', ')}; ${filler.filled.bytes.length} bytes`);
+    kept.close();
+}
+await filler.close();
 const opened = (await phone.ask('GET', `/api/today/sittings/${sittingsOf(studied.id)[0]}`))?.body;
 check('a check of the day opens with its questions and what was answered', opened?.items?.length === 8 && opened.items.some(i => i.correct && i.answer) && opened.items.some(i => !i.correct && i.answer), JSON.stringify(opened)?.slice(0, 300));
 await compare(phone, 'after the download');
@@ -625,7 +650,11 @@ section('6. courses downloaded at different times');
     const newer = new Map();
     for (const id of everywhere) newer.set(id, (await download(id)).text);
     for (const [what, fresh] of [['neither course has them', []], ['only the first has them', [studied.id]], ['only the second has them', [other.id]], ['both have them', [studied.id, other.id]]]) {
-        const two = await phoneWith(everywhere.map(id => (fresh.includes(id) ? newer : older).get(id)));
+        const held = everywhere.map(id => (fresh.includes(id) ? newer : older).get(id));
+        const first = await phoneWith(held);
+        // From what that one has filled, which has to say too which answers are in it.
+        const two = await phoneWith(held, first.filled);
+        await first.close();
         const replies = [];
         for (const request of given) replies.push(await two.ask(...asGiven(request)));
         await compare(two, `${what}, and all are given to the phone`);

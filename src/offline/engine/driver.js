@@ -15,7 +15,7 @@ const KEPT = 400;
 const COMMENTS = /--.*|\/\*[\s\S]*?\*\//g;
 
 export function driverOf(sqlite3) {
-    const { capi } = sqlite3;
+    const { capi, wasm } = sqlite3;
 
     const own = (e) => {
         if (e && typeof e.resultCode === 'number') {
@@ -128,8 +128,13 @@ export function driverOf(sqlite3) {
     }
 
     return class Database {
-        constructor() {
+        /** `bytes`: a database as `serialize` gave it, to go on with. */
+        constructor(bytes) {
             this.handle = new sqlite3.oo1.DB(':memory:', 'c');
+            if (bytes) {
+                const { SQLITE_DESERIALIZE_FREEONCLOSE: OURS, SQLITE_DESERIALIZE_RESIZEABLE: GROWS } = capi;
+                this.handle.checkRc(capi.sqlite3_deserialize(this.handle.pointer, 'main', wasm.allocFromTypedArray(bytes), bytes.byteLength, bytes.byteLength, OURS | GROWS));
+            }
             capi.sqlite3_extended_result_codes(this.handle.pointer, 1);
             // better-sqlite3 starts with both, SQLite's own build without.
             this.handle.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000');
@@ -225,6 +230,9 @@ export function driverOf(sqlite3) {
             const run = of('BEGIN');
             return Object.assign(run, { default: run, deferred: of('BEGIN DEFERRED'), immediate: of('BEGIN IMMEDIATE'), exclusive: of('BEGIN EXCLUSIVE') });
         }
+
+        /** The whole database as one file. */
+        serialize() { return capi.sqlite3_js_db_export(this.handle.pointer); }
 
         close() {
             for (const list of this.idle.values()) for (const c of list) c.st.finalize();
