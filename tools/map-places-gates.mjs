@@ -42,7 +42,7 @@ const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
 const { capsFor, growMap, placeTopics, regionKeys } = await import(B + 'mapPlaces.js');
-const { angleBetween, shortOfPole, worstOverlap } = await import(B + 'globe.js');
+const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
 let pass = 0, fail = 0;
@@ -336,12 +336,22 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
 // Past the limit on regions, straight at the arithmetic: 12 regions, 10 allowed.
 {
     const region = (id, s, n) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, vec: Float32Array.from(topicOf(s)) })); return { id, key: `key ${id}`, u: unit([Math.cos(id), Math.sin(id), (id % 5) / 5 - 0.4]), labelId: null, labelSize: 0, size: n, members, away: [], off: new Map(members.map((m, k) => [m.id, [k / n - 0.5, 0]])), loose: new Set() }; };
-    const twelve = S.slice(0, 12).map((s, i) => region(i, s, 4 + i));
+    // Regions in pairs, 0 and 1, 2 and 3, each most like the other of its pair and on the other side of the globe from it;
+    // the pairs named in `beside` lie next to each other. No two overlap: these are the corners of an icosahedron.
+    const G = (1 + Math.sqrt(5)) / 2, corners = [[0, 1, G], [0, -1, G], [1, G, 0], [-1, G, 0], [G, 0, 1], [G, 0, -1]].map(unit);
+    const kindOf = (i) => (i % 2 ? unit(S[i >> 1].map((x, d) => x + S[12 + (i >> 1)][d] * 0.9)) : S[i >> 1]);
+    const paired = (sizes, beside = []) => sizes.map((n, i) => {
+        const r = region(i, kindOf(i), n), far = corners[i >> 1].map(x => -x);
+        r.u = i % 2 ? far : beside.includes(i >> 1) ? moveAlong(far, spareTangent(far, 0), 35 / DEG) : corners[i >> 1];
+        return r;
+    });
+    const twelve = paired([4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], [0, 1]);
     twelve[0].away = [{ node_id: 1, x: 0.5, y: 0, loose: 0, text_hash: null }]; twelve[0].size++;
     setRegionName('key 0', 'By the learner', 4);
     const all = twelve.flatMap(r => r.members.map(m => m.id));
-    const kept = await growMap(twelve, [{ id: 9999, vec: Float32Array.from(topicOf(S[11])) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
-    check('past the limit the smallest regions join others', kept.length === 10 && !kept.some(r => r.id === 0) && [4, 5, 6, 7, 8, 9, 10, 11].every(id => kept.some(r => r.id === id)), kept.map(r => r.id).join(' '));
+    const kept = await growMap(twelve, [{ id: 9999, vec: Float32Array.from(topicOf(kindOf(11))) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
+    check('past the limit the smallest regions join the neighbour they are most like', kept.map(r => r.id).join() === '1,3,4,5,6,7,8,9,10,11'
+        && [[1, 0], [3, 2]].every(([host, gone]) => kept.find(r => r.id === host).members.filter(m => Math.floor(m.id / 100) === gone).length === twelve[gone].members.length), kept.map(r => r.id).join(' '));
     check('...and no topic is lost', JSON.stringify(kept.flatMap(r => r.members.map(m => m.id)).sort((x, y) => x - y)) === JSON.stringify([...all, 9999].sort((x, y) => x - y)));
     check('...each with a place inside its region', kept.every(r => r.members.every(m => Math.hypot(...r.off.get(m.id)) <= 1)));
     check('...nor one in the bin', kept.reduce((n, r) => n + r.away.length, 0) === 1 && kept.every(r => r.size === r.members.length + r.away.length));
@@ -404,14 +414,22 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     const beside2 = cut.find(r => r.id === 12), fromNear = angleBetween(beside2.u, near2.u) * DEG, whole2 = cut.find(r => r.id === 10);
     check('...and the half that is new gives way, not the neighbours', fromNear < 6, `${fromNear.toFixed(2)}° ${(angleBetween(whole2.u, odd.u) * DEG).toFixed(2)}°`);
     // At the limit.
-    const ten = S.slice(0, 10).map((s, i) => region(i, s, 6 + i));
-    const births = Array.from({ length: 3 }, (_, k) => ({ id: 7400 + k, vec: Float32Array.from(topicOf(S[12])) }));
-    const held = await growMap(ten, births, { threshold: 0.6, limit: 10, arrange: flat });
-    check('past the limit, a region founded just now is not the one that goes', held.length === 10 && !held.some(r => r.id === 0) && held.some(r => r.id === null && births.every(b => r.members.includes(b))), held.map(r => `${r.id}:${r.members.length}`).join(' '));
+    const tenOf = (beside) => paired(Array.from({ length: 10 }, (_, i) => 6 + i), beside);
+    const kin3 = (from, s, n = 3) => Array.from({ length: n }, (_, k) => ({ id: from + k, vec: Float32Array.from(topicOf(s)) }));
+    const births = kin3(7400, S[20]), said = (map) => map.map(r => `${r.id}:${r.members.length}`).join(' ');
+    const held = await growMap(tenOf([0]), births, { threshold: 0.6, limit: 10, arrange: flat });
+    check('past the limit, two neighbours become one and a new subject has its region', held.length === 10 && !held.some(r => r.id === 0) && held.some(r => r.id === null && births.every(b => r.members.includes(b))), said(held));
+    // The region each is most like lies on the other side of the globe: a join would carry its topics over there.
+    const before = tenOf([]), was = before.map(r => r.u), crowded = await growMap(before, births, { threshold: 0.6, limit: 10, arrange: flat });
+    check('...where no two alike lie side by side, no region goes', crowded.map(r => r.id).join() === '0,1,2,3,4,5,6,7,8,9', said(crowded));
+    check('...no topic crosses the globe', crowded.every(r => r.members.every(m => m.id >= 7400 || Math.floor(m.id / 100) === r.id) && angleBetween(r.u, was[r.id]) * DEG < 3), crowded.map(r => (angleBetween(r.u, was[r.id]) * DEG).toFixed(1)).join(' '));
+    check('...and the new ones stay guests', births.every(b => crowded.some(r => r.loose.has(b.id) && r.members.includes(b) && r.off.has(b.id))));
+    const last = await growMap(paired([6, 7, 8, 9, 10, 11, 12, 13, 14]), [...births, ...kin3(7420, S[21], 5)], { threshold: 0.6, limit: 10, arrange: flat });
+    check('with room for one region more, the larger of two new subjects has it', last.length === 10 && last.find(r => r.id === null).members.map(m => m.id).join() === '7420,7421,7422,7423,7424' && births.every(b => last.some(r => r.loose.has(b.id))), said(last));
     const row = (id) => ({ node_id: id, x: 0, y: 0, loose: 0, text_hash: null });
-    const binned = S.slice(0, 11).map((s, i) => region(i, s, 6 + i));
+    const binned = paired(Array.from({ length: 11 }, (_, i) => 6 + i), [0]);
     binned[0].away = Array.from({ length: 9 }, (_, k) => row(k)); binned[0].size += 9;
-    const spared = await growMap(binned, [{ id: 9999, vec: Float32Array.from(topicOf(S[10])) }], { threshold: 0.6, limit: 10, arrange: flat });
+    const spared = await growMap(binned, [{ id: 9999, vec: Float32Array.from(topicOf(kindOf(10))) }], { threshold: 0.6, limit: 10, arrange: flat });
     check('...and what a region keeps for the bin counts when the smallest is looked for', spared.some(r => r.id === 0) && !spared.some(r => r.id === 1), spared.map(r => r.id).join(' '));
     const empty = region(10, S[10], 5); empty.away = empty.members.map(m => row(m.id)); empty.members = []; empty.off.clear();
     const unseen = await growMap([...S.slice(0, 10).map((s, i) => region(i, s, 6 + i)), empty], [{ id: 9999, vec: Float32Array.from(topicOf(S[9])) }], { threshold: 0.6, limit: 10, arrange: flat });
@@ -542,11 +560,16 @@ console.log('\n--- a join, stored ---');
     setRegionName(least.signature, 'Outlives its region', least.size);
     const extra2 = addTopic(lively.p, topicOf(S[4]));
     topics.push({ id: extra2, vec: Float32Array.from(topicOf(S[4])), text_hash: null, archived: 0 });
-    db.prepare('UPDATE map_places SET region_id = region_id').run();
+    // The one to go is the smallest, and beside the one it is most like.
+    db.prepare('DELETE FROM nodes WHERE id = ?').run(lively.ids[0]); topics.shift();
+    const midOf = (r) => unit(r.topics.filter(t => vecs.has(t.id)).reduce((sum, t) => sum.map((x, d) => x + vecs.get(t.id)[d]), Array(DIM).fill(0)));
+    const like = (r) => midOf(r).reduce((sum, x, d) => sum + x * midOf(least)[d], 0);
+    const next = withoutIt.regions.filter(r => r.id !== least.id).sort((x, y) => like(y) - like(x))[0];
+    db.prepare('UPDATE map_regions SET ux = ?, uy = ?, uz = ? WHERE id = ?').run(...moveAlong(next.u, spareTangent(next.u, 0), (least.cap + next.cap) * 1.1), least.id);
     const joined = await placeTopics(topics, { archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, likeness: async () => 0.8, arrange: null, labelOf: (r) => r.members[0].id });
     const stands = db.prepare('SELECT signature FROM map_regions').pluck().all();
     check('a region joined to another is gone from the store, and the name the learner gave it stands', joined.regions.length === 4 && stands.length === 4 && stands.includes(least.signature), stands.length);
-    check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 26);
+    check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 25);
 }
 
 console.log('\n--- the first map of a library that had one before places were stored ---');

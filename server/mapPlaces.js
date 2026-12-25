@@ -10,7 +10,8 @@
 //   found   three or more alike topics no region is like become a region of
 //           their own, on free ground beside the regions they are most like.
 //   cut     a region grown past the size limit becomes two where it lies.
-//   join    past the limit on regions, the smallest goes to the one it is most like.
+//   join    past the limit on regions, a small one goes to the neighbour it is most like;
+//           where no two such lie side by side, the new topics stay guests instead.
 //
 // Caps are never stored: they come from how many topics each region shows. A region
 // may still be nudged when a neighbour grows or a new one needs the room; the new
@@ -57,6 +58,8 @@ const PAIR_SLACK = 0.04;
 const CUT_TRIM = 0.1;
 /** A rewritten topic leaves its region when it is this far below the likeness that makes a region. */
 const FAR_OUTSIDE = 0.1;
+/** Two regions lie side by side when their middles are at most this many times as far apart as they would be touching. */
+const BESIDE = 1.5;
 /** The share of the library that may still wait for a vector when a whole layout is stored. */
 const MAX_WAITING = 0.1;
 const SEPARATE_PASSES = 400;
@@ -250,16 +253,21 @@ function cutRegion(region, parts, isNew) {
 }
 
 /**
- * Past the limit, the smallest region goes to the one it is most like, member by member. One
- * founded just now is the last to go: a course arriving in small batches starts small.
+ * Past the limit two regions become one: the smallest whose most alike region lies beside it
+ * goes there, topic by topic. Only a neighbour will do, however few topics it is about: the
+ * reader knows where they are, and the most alike region may lie on the other side of the globe.
+ * Returns the two, or null when no two alike lie side by side.
  */
-function joinSmallest(regions) {
+function joinNeighbours(regions) {
     const live = regions.filter(r => r.centroid);
-    if (live.length < 2) return false;
-    const old = live.filter(r => r.old);
-    const small = (old.length ? old : live).reduce((a, r) => (r.size < a.size ? r : a));
+    let small = null, host = null;
+    for (const r of live) {
+        if (small && r.size >= small.size) continue;
+        const { region } = nearestRegion(live.filter(o => o !== r), r.centroid);
+        if (region && angleBetween(r.u, region.u) <= (r.cap + region.cap) * CAP_GAP * BESIDE) { small = r; host = region; }
+    }
+    if (!small) return null;
     regions.splice(regions.indexOf(small), 1);
-    const { region: host } = nearestRegion(regions, small.centroid);
     // The larger region's name stands, unless only the smaller was named by the learner.
     const byLearner = (r) => !!r.key && nameModelFor(r.key) === USER_MODEL;
     if (byLearner(small) && !byLearner(host)) {
@@ -268,8 +276,7 @@ function joinSmallest(regions) {
     for (const m of small.members) seat(host, m, small.loose.has(m.id));
     host.away.push(...small.away);
     host.size += small.away.length;
-    host.centroid = middleOf(host);
-    return true;
+    return { small, host };
 }
 
 /**
@@ -355,6 +362,20 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         await breathe();
     }
 
+    // Ground kept for topics in the bin is not drawn, and does not count.
+    const drawn = () => map.reduce((n, r) => n + (r.members.length ? 1 : 0), 0);
+    const remeasure = () => {
+        const total = map.reduce((a, r) => a + r.size, 0);
+        for (const r of map) { if (r.gained || r.stale) r.centroid = middleOf(r); r.cap = capRadius(r.size, total); }
+    };
+    const joinTwo = () => {
+        remeasure();
+        const joined = joinNeighbours(map);
+        // A guest of the one that went is a guest of the other now.
+        if (joined) for (const s of strays) if (s.host === joined.small) s.host = joined.host;
+        return !!joined;
+    };
+
     const made = [];
     if (strays.length) {
         const groups = [];
@@ -372,7 +393,13 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         const founding = groups.filter(g => g.list.length >= MIN_FOUND);
         // Nothing on the map to be a guest of: the largest group founds it, however small.
         if (!founding.length && !map.some(r => r.centroid)) founding.push(groups.reduce((a, g) => (g.list.length > a.list.length ? g : a)));
+        // Where there is room for some of them only, the largest are founded.
+        founding.sort((a, b) => b.list.length - a.list.length);
+        const founds = new Set();
         for (const g of founding) {
+            while (drawn() + made.length >= limit && joinTwo()) await nextTick();
+            if (drawn() + made.length >= limit) break;
+            founds.add(g);
             for (const s of g.list) if (s.host) unseat(s.host, s.topic);
             const members = g.list.map(s => s.topic);
             const region = {
@@ -382,12 +409,13 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
             region.off = arrange(region);
             made.push(region);
         }
-        const hosts = [...map, ...made], founds = new Set(founding);
+        const hosts = [...map, ...made];
         for (const g of groups) if (!founds.has(g)) for (const s of g.list) {
             if (!s.host) seat(nearestRegion(hosts, s.topic.vec).region, s.topic, true);
             await breathe();
         }
     }
+    while (drawn() + made.length > limit && joinTwo()) await nextTick();
     for (const r of map) await settle(r, m => newIds.has(m.id));
 
     // A region all of whose topics left has nothing to stand for.
@@ -403,10 +431,6 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         await nextTick();
     }
     for (const r of map) if (r.gained || r.stale) r.centroid = middleOf(r);
-
-    // Ground kept for topics in the bin is not drawn, and does not count.
-    const drawn = () => map.reduce((n, r) => n + (r.members.length ? 1 : 0), 0);
-    while (drawn() > limit && joinSmallest(map)) await nextTick();
 
     // Only what grew is cut. A region the whole layout left large stays as it was.
     const most = Math.max(CUT_MIN, Math.ceil(total * CUT_SHARE));
