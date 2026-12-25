@@ -79,22 +79,23 @@ const withMissed = <C extends TopicCards | null>(cards: C, { id, node_id }: Miss
     const others = cards.missed.filter(x => x !== id);
     return { ...cards, missed: missed ? [...others, id] : others };
 };
-/** What was last changed on that list here, by card, and when in the order of such changes. */
-const missedHere = new Map<number, { card: MissedCard; missed: boolean; seq: number }>();
+/** What was last changed on that list here, by card: when in the order of such changes, and by which rating (given, or taken back). */
+const missedHere = new Map<number, { card: MissedCard; missed: boolean; seq: number; name: string }>();
 let missedSeq = 0;
-const noteMissed = (card: MissedCard, missed: boolean) => {
-    missedHere.set(card.id, { card, missed, seq: ++missedSeq });
+const noteMissed = (card: MissedCard, missed: boolean, name: string) => {
+    missedHere.set(card.id, { card, missed, seq: ++missedSeq, name });
     useStore.setState(s => ({ feedTopicCards: withMissed(s.feedTopicCards, card, missed) }));
 };
 /**
  * The list as a page of the stream has it, with what changed here since that page was asked for
- * (`since`: `missedSeq` then) and what a rating or an undo of `before` changed: held then (`heldNow`),
- * it may not have been there yet.
+ * (`since`: `missedSeq` then) and what a rating or an undo of `before` changed:
+ * held then (`heldNow`), it may not have been there yet.
  */
 const missedSince = (cards: TopicCards | null | undefined, since: number, before: readonly WaitingAnswer[]): TopicCards | null => {
-    const held = new Set(before.filter(a => a.refused === undefined).map(a => `${a.kind}:${a.path}`));
-    // Put on the list by a rating, taken off it by an undo: another answer that waits says nothing of an older change.
-    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held.has(`${m.missed ? 'rating' : 'undo'}:/ai/flashcards/${m.card.id}`) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
+    const waits = before.filter(a => a.refused === undefined);
+    // That very rating or its undo: another answer about the card says nothing of an older change.
+    const held = (m: { missed: boolean; name: string }) => waits.some(a => (m.missed ? a.id === m.name : a.kind === 'undo' && a.body.undo_answer === m.name));
+    return [...missedHere.values()].reduce((all, m) => (m.seq > since || held(m) ? withMissed(all, m.card, m.missed) : all), cards ?? null);
 };
 /** What the server counts on `day`, and the ratings given here that day which it does not have yet. */
 const withWaiting = (stats: FeedStats, day: string | undefined): FeedStats => waitingAnswers().reduce((s, { id }) => {
@@ -851,6 +852,19 @@ async function refreshFeedHeader() {
         feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
+/**
+ * The open course after its plan changed: its outline, its pace (none without
+ * dates) and its dashboard. The learner can open another course while one of
+ * them is on its way; what is left of it is not this one's to load any more.
+ */
+async function rereadCourse(projectId: number, { dated = true } = {}) {
+    const open = () => useStore.getState().currentProjectId === projectId;
+    await useStore.getState().refreshNodes();
+    if (!open()) return;
+    if (dated) await useStore.getState().loadPaceData(projectId);
+    else useStore.setState({ paceData: null, paceLoading: false });
+    if (open()) await useStore.getState().loadDashboard(projectId);
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1297,6 +1311,8 @@ interface AppState {
     setFeedFocusItem: (feedItemId: number | null) => void;
     /** Initial load — replaces the stream. */
     loadFeed: (scope?: FeedScope) => Promise<void>;
+    /** Days off or the catch-up changed: every course's dates and counts are read again, and Today when what it asks for changed. */
+    planMoved: (askedToday: boolean) => Promise<void>;
     /** Open the feed scoped to one topic or section: `/project/:id/study/:nodeId`. */
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
@@ -3162,7 +3178,7 @@ export const useStore = create<AppState>((set, get) => ({
         // Not where the card was on the list before: Undo must not take an earlier Again off it.
         const listed = !!again && !get().feedTopicCards?.missed.includes(again.id);
         const rated = { key, isNew, day: get().feedHeader?.date, again, listed };
-        if (again && listed) noteMissed(again, true);
+        if (again && listed) noteMissed(again, true, name);
         ratedInFeed.set(name, rated);
         countFeedRating(1, rated);
     },
@@ -3175,8 +3191,9 @@ export const useStore = create<AppState>((set, get) => ({
         countFeedRating(-1, rated);
         if (rated.again && rated.listed) {
             // Another Again of the card that day keeps it there, and takes it off when it goes too.
-            const other = [...ratedInFeed.values()].find(r => r.again?.id === rated.again!.id && r.day === rated.day);
-            if (other) other.listed = true; else noteMissed(rated.again, false);
+            const other = [...ratedInFeed].find(([, r]) => r.again?.id === rated.again!.id && r.day === rated.day);
+            if (other) other[1].listed = true;
+            noteMissed(rated.again, !!other, other?.[0] ?? name);
         }
         get().unmarkFeedCardDone(rated.key);
     },
@@ -3834,6 +3851,16 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    planMoved: async (askedToday) => {
+        if (get().currentProjectId) paceSeq++;
+        await get().loadProjects();
+        void refreshFeedHeader();
+        const projectId = get().currentProjectId;
+        if (projectId) await rereadCourse(projectId);
+        // Today's stream is drawn again only when what it asks for changed.
+        if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3847,7 +3874,7 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId);
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
@@ -3862,7 +3889,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId, { dated: false });
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {

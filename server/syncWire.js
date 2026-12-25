@@ -30,6 +30,7 @@ import { SETTINGS, settingSpec, PROJECT_SETTING_PREFIXES } from './settingsSchem
 import { settingTravels } from './extension.js';
 import { deviceId, quietly } from './syncChanges.js';
 import { STORED_MARK_RULES, storedMarks } from './photoMarkShapes.js';
+import { isCatchUpPlan, isDaysOffList } from './daysOffModel.js';
 
 /** The wire's own version, apart from the app's. A changed declaration is a new number. */
 export const WIRE_PROTOCOL = 1;
@@ -466,7 +467,7 @@ export function specText(spec) {
  * after that, it is protocol 2.
  */
 export const DECLARATION_DIGESTS = Object.freeze({
-    1: 'd7af83d1adedb1c3c9f11283fed7aee2412b5c6d0086384e8ae6721bbceed21b',
+    1: 'd33b38a5bb1ff854bccc0d9f96cd28fe47b80a5c7bc0891139990b1e7fb23d8f',
 });
 
 /**
@@ -1090,6 +1091,8 @@ export const SERVER_SETTING_CHECKS = Object.freeze({
     fsrs_params: jsonCheck(4_096, isNumbers),
     bkt_params_meta: jsonCheck(16_384, isPlainObject),
     fsrs_params_meta: jsonCheck(16_384, isPlainObject),
+    days_off: jsonCheck(49_152, isDaysOffList),
+    catch_up: jsonCheck(1_024, isCatchUpPlan),
     onboarding_dismissed: yesOrNo,
     first_lesson_read_at: (v) => { if (!readableTime(v)) throw new Error('not a time'); return v; },
     deck_new_per_day_: numberIn(0, 100_000, true),

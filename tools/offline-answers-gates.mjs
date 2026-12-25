@@ -837,6 +837,13 @@ for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope
         await q.wait(30);
         await q.g.act(async () => { bring([]); await done; });
         check('...and one missed before it was asked for, whose rating still waits, stays too', was === '9' && q.kept().length === 1 && t().feedTopicCards?.missed.join() === '9', `${was} | ${q.kept().length} | ${t().feedTopicCards?.missed.join()}`);
+        // The Again of an earlier time has arrived. The rating that waits is another one.
+        q.g.act(() => q.g.useStore.setState(st => ({ feedCards: [FCARD], feedExhausted: false, feedLoading: false, feedTopicCards: { ...st.feedTopicCards, missed: [] } })));
+        q.g.act(() => t().feedCardRated(FCARD.key, 'arrived', 'again'));
+        await q.g.act(async () => { done = ask(t()); });
+        await q.wait(30);
+        await q.g.act(async () => { bring([]); await done; });
+        check('...but not for another rating of the card that waits', q.kept().length === 1 && t().feedTopicCards?.missed.join() === '', `${q.kept().length} | ${t().feedTopicCards?.missed.join()}`);
         q.close();
     }
     if (asks === 'the next page') {

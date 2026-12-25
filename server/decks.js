@@ -3,7 +3,8 @@
 // Reviews (owed) and new cards (rationed by a daily limit) are counted
 // separately. A never-seen card is not backlog.
 
-import db, { NOW_ISO } from './database.js';
+import db from './database.js';
+import { askedOn, dueSql, gateOf, isActiveCourse, newCardsWait, offFrom, passesGate } from './catchUp.js';
 import { clearProjectSetting, readProjectSetting, writeProjectSetting } from './projectSettings.js';
 import {
     configureSrs, forecastDailyReviews, normalRetention, MAX_RETENTION, MIN_RETENTION, REQUEST_RETENTION, RETENTION_CHOICES,
@@ -165,16 +166,19 @@ export function retentionForecast(projectId, { now = new Date() } = {}) {
 }
 
 /**
- * SQL: is this card's review OWED, i.e. scheduled for a moment that has passed?
+ * SQL: is this card's review asked for now? Scheduled for a moment that has
+ * passed, and let through by the day's gate (server/catchUp.js): nothing on a
+ * day off, the day's share while catching up.
  * The one definition of "due". It excludes a never-seen card: that is work
  * available to start, rationed by the daily new limit, not backlog.
  * Takes the alias so callers with different table aliases agree on the column.
+ * Call it where the query is built: a statement prepared once would keep one
+ * day's answer.
  */
-export const reviewDue = (alias = 'f') =>
-    `${alias}.next_review IS NOT NULL AND ${alias}.next_review <= ${NOW_ISO}`;
+export const reviewDue = (alias = 'f') => dueSql(alias);
 
 const CARD_COLUMNS = `
-    f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses
+    f.id, f.node_id, f.review_count, f.last_reviewed, f.last_interval, f.next_review, f.lapses, f.stability
 `;
 
 /**
@@ -194,7 +198,7 @@ function loadCards(projectId) {
     `).all(projectId);
 }
 
-const isDueNow = (card, nowIso) => !!card.next_review && card.next_review <= nowIso;
+const isDueNow = (card, nowIso, gate) => !!card.next_review && card.next_review <= nowIso && (!gate || passesGate(card, gate));
 
 /**
  * The daily counters Anki draws at the top of a deck. `introducedToday` comes
@@ -202,6 +206,7 @@ const isDueNow = (card, nowIso) => !!card.next_review && card.next_review <= now
  */
 export function deckCounts(projectId, { now = new Date() } = {}) {
     const nowIso = now.toISOString();
+    const gate = gateOf(projectId, { now });
     const cards = loadCards(projectId);
     const totals = { cards: cards.length, new: 0, learning: 0, young: 0, mature: 0 };
     let dueReviews = 0;
@@ -210,7 +215,7 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     for (const c of cards) {
         const state = cardState(c);
         totals[state]++;
-        if (state !== 'new' && isDueNow(c, nowIso)) dueReviews++;
+        if (state !== 'new' && isDueNow(c, nowIso, gate)) dueReviews++;
         if (c.review_count > 0) {
             reviewed++;
             if ((Number(c.lapses) || 0) > 0) lapsed++;
@@ -237,7 +242,8 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
     `).get(projectId, ...learnerDay(now)).n;
 
     const perDay = getNewPerDay(projectId);
-    const newRemaining = Math.max(0, perDay - introducedToday);
+    // None on a day off, nor while the cards of days away are caught up.
+    const newRemaining = newCardsWait({ now }) ? 0 : Math.max(0, perDay - introducedToday);
 
     return {
         totals,
@@ -260,7 +266,8 @@ export function deckCounts(projectId, { now = new Date() } = {}) {
  * What is coming, day by day.
  * Bucketed by the learner's own days (server/studyDay.js): bar k holds cards
  * falling due before the end of day k, so clock-change days keep their real
- * length. Clamped at day 0 so an overdue backlog lands on today.
+ * length. Clamped at day 0 so an overdue backlog lands on today, unless days
+ * off or a catch-up hold cards back: those count on the day they are asked for.
  * `now` is injectable so fixtures can pin the day. Nothing in the app passes
  * it.
  */
@@ -282,10 +289,35 @@ export function deckForecast(projectId, { days = 14, now = new Date() } = {}) {
 
     const buckets = new Array(days).fill(0);
     let beyond = 0;
+    // A course that is not active is in no share: its cards keep their own days,
+    // and wait only for days off.
+    const active = isActiveCourse(projectId);
+    const asked = active ? askedOn(days, { now }) : null;
+    if (asked) {
+        for (const id of db.prepare(`
+            SELECT f.id FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
+            WHERE n.project_id = ? AND f.next_review IS NOT NULL AND f.review_count > 0
+        `).pluck().all(projectId)) {
+            const k = asked.get(id) ?? days;
+            if (k < days) buckets[k]++;
+            else beyond++;
+        }
+        return { days: buckets, beyond };
+    }
     for (const r of rows) {
         if (r.offset === null) continue;
         if (r.offset < days) buckets[r.offset] += r.n;
         else beyond += r.n;
+    }
+    if (!active) {
+        const off = offFrom(studyDay({ now: now.getTime() }).date);
+        let held = 0;
+        for (let k = 0; k < days; k++) {
+            held += buckets[k];
+            buckets[k] = off(k) ? 0 : held;
+            if (!off(k)) held = 0;
+        }
+        beyond += held;
     }
     return { days: buckets, beyond };
 }
@@ -311,6 +343,7 @@ const STATE_CHAR = { new: 'n', learning: 'l', young: 'y', mature: 'm' };
  */
 export function deckStages(projectId, { now = new Date() } = {}) {
     const nowIso = now.toISOString();
+    const gate = gateOf(projectId, { now });
     const nodes = db.prepare(`
         SELECT n.id, n.title, n.description, n.position, n.status, n.parent_id,
                p.title AS parent_title
@@ -340,7 +373,7 @@ export function deckStages(projectId, { now = new Date() } = {}) {
             states[state]++;
             if (state !== 'new') seen++;
             if (state === 'mature') mature++;
-            if (state !== 'new' && isDueNow(c, nowIso)) due++;
+            if (state !== 'new' && isDueNow(c, nowIso, gate)) due++;
             if (cards.length <= MAP_MAX) map += STATE_CHAR[state];
         }
         out.push({
@@ -433,12 +466,15 @@ export function studyQueue(projectId, { now = new Date(), newLimit = null, stage
         WHERE n.project_id = ? AND (? IS NULL OR f.node_id = ?)
     `).all(projectId, stageId, stageId);
 
+    // A stage opened on purpose and studying ahead both ask for more than the
+    // day does, so neither is held back by a day off or a catch-up.
+    const gate = stageId != null || aheadDays > 0 ? null : gateOf(projectId, { now });
     const reviews = [];
     const fresh = [];
     for (const r of rows) {
         if (!photoCards && (r.photo_uuid || r.covers)) continue;
         if (cardState(r) === 'new') fresh.push(r);
-        else if (isDueNow(r, horizonIso)) reviews.push(r);
+        else if (isDueNow(r, horizonIso, gate)) reviews.push(r);
     }
     reviews.sort((a, b) => String(a.next_review).localeCompare(String(b.next_review)));
     fresh.sort((a, b) =>
