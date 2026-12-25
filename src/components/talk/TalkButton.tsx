@@ -16,8 +16,8 @@ export function useTalkOffered(): boolean {
 /**
  * The way into a talk: about a topic, going on with a conversation or starting
  * one. Drawn only while the Labs switch is on. Not a microphone: that mark
- * would promise dictation into the box beside it. With a talk running it opens
- * the one running.
+ * would promise dictation into the box beside it. Gone while a talk runs: the
+ * assistant's button is then the way back to it.
  */
 export default function TalkButton({ about, conversationId = null, size = 'sm', variant, disabled = false, iconClass = 'w-4 h-4' }: {
     about: TalkAbout;
