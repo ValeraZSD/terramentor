@@ -39,8 +39,10 @@ export const MIN_FOUND = 3;
 /** No region above this share of the topics, and none cut below this many (as `atlas.js` splits). */
 const CUT_SHARE = 0.035;
 const CUT_MIN = 24;
-/** The fewest regions the limit may allow, however few the last whole layout had. */
-export const MIN_REGION_LIMIT = 130;
+/** Two topics are less alike than a topic and the middle of its subject, so a pair is asked a little less. */
+const PAIR_SLACK = 0.04;
+/** The share of a region's topics, those least like it, that may not say where it is cut. */
+const CUT_TRIM = 0.1;
 /** A rewritten topic leaves its region when it is this far below the likeness that makes a region. */
 const FAR_OUTSIDE = 0.1;
 /** The share of the library that may still wait for a vector when a whole layout is stored. */
@@ -56,6 +58,13 @@ function centroidOf(members) {
     const c = new Float32Array(dim);
     for (const m of members) for (let d = 0; d < dim; d++) c[d] += m.vec[d];
     return normalizeInto(c) ? c : Float32Array.from(members[0].vec);
+}
+
+/** What a region is about: its topics, less the guests that only stay with it for want of a better place. */
+function middleOf(region) {
+    const own = region.members.filter(m => !region.loose.has(m.id));
+    if (own.length) return centroidOf(own);
+    return region.members.length ? centroidOf(region.members) : null;
 }
 
 /** The most alike of `regions` (those with a centroid), and how alike. */
@@ -85,7 +94,7 @@ function seat(region, topic, loose = false) {
     region.members.push(topic);
     region.size++;
     region.gained = true;
-    if (loose) region.loose.add(topic.id);
+    if (loose) region.loose.add(topic.id); else region.loose.delete(topic.id);
     if (seated.length === 0) { region.off.set(topic.id, [0, 0]); return; }
     const pull = pullOf(seated, m => dot(m.vec, topic.vec));
     let x = 0, y = 0, sum = 0;
@@ -94,7 +103,7 @@ function seat(region, topic, loose = false) {
         x += o[0] * w; y += o[1] * w; sum += w;
     }
     x /= sum; y /= sum;
-    const gap = 1.5 / Math.sqrt(region.members.length);
+    const gap = 1 / Math.sqrt(region.members.length);
     let best = [x, y], least = Infinity;
     for (let i = 0; i < SEATS; i++) {
         const r = Math.sqrt((i + 0.5) / SEATS) * 0.95, a = i * GOLDEN_ANGLE;
@@ -119,10 +128,24 @@ function unseat(region, topic) {
     region.loose.delete(topic.id);
 }
 
+/**
+ * Seat the new topics of a region again, now that they can see each other: the first of a
+ * course was seated before the topics it is most like had come.
+ */
+function settle(region, isNew) {
+    const fresh = region.members.filter(isNew);
+    if (fresh.length < 2 || fresh.length === region.members.length) return;
+    for (let pass = 0; pass < 2; pass++) for (const m of fresh) {
+        const loose = region.loose.has(m.id);
+        unseat(region, m);
+        seat(region, m, loose);
+    }
+}
+
 /** Free ground for a new region: beside the three it is most like, off its neighbours and off the poles. */
 function findSpot(regions, made) {
+    if (regions.length === 0) return [0, 1, 0];
     const known = regions.filter(r => r.centroid && r.u);
-    if (known.length === 0) return [0, 1, 0];
     const pull = pullOf(known, r => dot(r.centroid, made.centroid));
     let best = null, least = Infinity;
     for (const p of SPOTS) {
@@ -146,11 +169,19 @@ function tangents(u) {
     return [e1, e2];
 }
 
-/** Two groups of a region's members, each around one of its extremes; null when they will not part. */
+/**
+ * Two groups of a region's members, each around one of its extremes; null when they will not
+ * part. One or two topics unlike all the others are no extreme: cut off by themselves they
+ * would be too few, and the region could never be cut.
+ */
 function halves(region) {
+    const own = region.members.filter(m => !region.loose.has(m.id))
+        .map(m => ({ m, s: dot(m.vec, region.centroid) })).sort((a, b) => a.s - b.s);
+    const asked = own.slice(Math.ceil(own.length * CUT_TRIM)).map(o => o.m);
+    if (asked.length < 2) return null;
     const farthest = (vec) => {
-        let pick = region.members[0], least = Infinity;
-        for (const m of region.members) { const s = dot(m.vec, vec); if (s < least) { least = s; pick = m; } }
+        let pick = asked[0], least = Infinity;
+        for (const m of asked) { const s = dot(m.vec, vec); if (s < least) { least = s; pick = m; } }
         return pick;
     };
     const first = farthest(region.centroid);
@@ -182,28 +213,31 @@ function cutRegion(region, parts, isNew) {
             ? [0, 1, 2].map(k => (e1[k] * mx + e2[k] * my) / away)
             : spareTangent(region.u, i * Math.PI);
         return {
-            ...(i === 0 ? region : { id: null, key: null, labelId: null, labelSize: 0 }),
+            ...(i === 0 ? region : { id: null, key: null, labelId: null, labelSize: 0, away: [] }),
             members,
             size: members.length,
-            centroid: centroidOf(members),
-            old: region.old,
+            // The half that is new gives way, to its other half as to everyone else.
+            old: region.old && i === 0,
             gained: true,
             u: moveAlong(region.u, t, away * region.cap),
             off: new Map(members.map((m, k) => [m.id, [(at[k][0] - mx) / reach * 0.95, (at[k][1] - my) / reach * 0.95]])),
             loose: new Set(members.filter(m => region.loose.has(m.id)).map(m => m.id)),
         };
     });
-    // Topics the build could not load (in the bin, say) stay with the row they are stored under.
-    made[0].size += region.size - region.members.length;
+    made[0].size += region.away.length;
+    for (const half of made) half.centroid = middleOf(half);
     return made;
 }
 
-/** Past the limit, the smallest region goes to the one it is most like, member by member. */
+/**
+ * Past the limit, the smallest region goes to the one it is most like, member by member. One
+ * founded just now is the last to go: a course arriving in small batches starts small.
+ */
 function joinSmallest(regions) {
     const live = regions.filter(r => r.centroid);
     if (live.length < 2) return false;
-    let small = live[0];
-    for (const r of live) if (r.members.length < small.members.length) small = r;
+    const old = live.filter(r => r.old);
+    const small = (old.length ? old : live).reduce((a, r) => (r.size < a.size ? r : a));
     regions.splice(regions.indexOf(small), 1);
     const { region: host } = nearestRegion(regions, small.centroid);
     // The larger region's name stands, unless only the smaller was named by the learner.
@@ -212,7 +246,9 @@ function joinSmallest(regions) {
         host.key = small.key; host.labelId = small.labelId; host.labelSize = small.labelSize;
     }
     for (const m of small.members) seat(host, m, small.loose.has(m.id));
-    host.centroid = centroidOf(host.members);
+    host.away.push(...small.away);
+    host.size += small.away.length;
+    host.centroid = middleOf(host);
     return true;
 }
 
@@ -225,8 +261,8 @@ async function separateRegions(regions) {
     const keepOffPole = (r, i) => {
         const short = shortOfPole(Math.asin(Math.max(-1, Math.min(1, r.u[2]))), r.cap) - allowed[i];
         if (short <= 0) return;
-        const away = tangentToward(r.u, [0, 0, r.u[2] > 0 ? 1 : -1]);
-        if (away) r.u = moveAlong(r.u, away, -short);
+        const away = tangentToward(r.u, [0, 0, r.u[2] > 0 ? 1 : -1]) ?? spareTangent(r.u, 0);
+        r.u = moveAlong(r.u, away, -short);
     };
     for (let pass = 0; pass < SEPARATE_PASSES; pass++) {
         let moved = false;
@@ -275,64 +311,59 @@ export function capsFor(dirs, counts) {
  * Seat new topics on an existing map. Returns the regions, in place of the ones given;
  * `regions` is not to be used afterwards.
  *
- * @param {object[]} regions `{ id, key, u, labelId, labelSize, size, members, off, loose }`
+ * @param {object[]} regions `{ id, key, u, labelId, labelSize, size, members, away, off, loose }`
  * @param {{id:number, vec:Float32Array}[]} fresh topics with no place, in id order
  * @param {{threshold:number, limit:number, arrange:(region:object)=>Map<number, number[]>}} opts
  *   `arrange` lays out the inside of a region that has no places yet
  */
 export async function growMap(regions, fresh, { threshold, limit, arrange }) {
     const newIds = new Set(fresh.map(t => t.id));
-    let map = regions.map(r => ({ ...r, old: true, gained: false, centroid: r.members.length ? centroidOf(r.members) : null }));
+    let map = regions.map(r => ({ ...r, old: true, gained: false, centroid: middleOf(r) }));
 
+    // Earlier guests are asked again with the new topics: a course that arrives in small batches
+    // would otherwise never found its own region, two topics at a time, nor call in the first
+    // ones once it has.
+    const asked = fresh.map(topic => ({ topic, host: null }));
+    for (const r of map) for (const m of r.members) if (r.loose.has(m.id)) asked.push({ topic: m, host: r });
     const strays = [];
-    for (let i = 0; i < fresh.length; i++) {
-        const { region, sim } = nearestRegion(map, fresh[i].vec);
-        if (region && sim >= threshold) seat(region, fresh[i]);
-        else strays.push({ topic: fresh[i], host: null });
+    for (let i = 0; i < asked.length; i++) {
+        const { topic, host } = asked[i];
+        const { region, sim } = nearestRegion(map, topic.vec);
+        if (!region || sim < threshold) strays.push(asked[i]);
+        else if (region === host) host.loose.delete(topic.id);
+        else { if (host) unseat(host, topic); seat(region, topic); }
         if (i % 64 === 63) await nextTick();
     }
 
-    // Earlier guests are asked again: a course that arrives in small batches would otherwise
-    // never found its own region, two topics at a time.
     const made = [];
     if (strays.length) {
-        for (const r of map) for (const m of r.members) if (r.loose.has(m.id)) strays.push({ topic: m, host: r });
         const groups = [];
         for (const s of strays) {
             let best = null, sim = -Infinity;
             for (const g of groups) { const v = dot(g.centroid, s.topic.vec); if (v > sim) { sim = v; best = g; } }
-            if (best && sim >= threshold) { best.list.push(s); best.centroid = centroidOf(best.list.map(x => x.topic)); }
-            else groups.push({ list: [s], centroid: Float32Array.from(s.topic.vec) });
+            if (best && sim >= threshold - (best.list.length < MIN_FOUND ? PAIR_SLACK : 0)) {
+                best.list.push(s); best.centroid = centroidOf(best.list.map(x => x.topic));
+            } else groups.push({ list: [s], centroid: Float32Array.from(s.topic.vec) });
         }
-        const guests = [];
-        for (const g of groups) {
-            // A first map can have no region to be a guest of.
-            if (g.list.length < MIN_FOUND && (map.length || groups.length > 1)) { guests.push(...g.list); continue; }
+        const founding = groups.filter(g => g.list.length >= MIN_FOUND);
+        // Nothing on the map to be a guest of: the largest group founds it, however small.
+        if (!founding.length && !map.some(r => r.centroid)) founding.push(groups.reduce((a, g) => (g.list.length > a.list.length ? g : a)));
+        for (const g of founding) {
             for (const s of g.list) if (s.host) unseat(s.host, s.topic);
             const members = g.list.map(s => s.topic);
             const region = {
                 id: null, key: null, labelId: null, labelSize: 0, old: false, gained: true,
-                members, size: members.length, centroid: centroidOf(members), loose: new Set(), off: new Map(), u: null, cap: 0,
+                members, away: [], size: members.length, centroid: centroidOf(members), loose: new Set(), off: new Map(), u: null, cap: 0,
             };
             region.off = arrange(region);
             made.push(region);
         }
-        // Every group too small and nothing on the map: the largest one founds it.
-        for (const s of guests) {
-            if (s.host) continue;
-            const { region } = nearestRegion([...map, ...made], s.topic.vec);
-            if (region) seat(region, s.topic, true);
-            else {
-                const alone = {
-                    id: null, key: null, labelId: null, labelSize: 0, old: false, gained: true,
-                    members: [s.topic], size: 1, centroid: Float32Array.from(s.topic.vec), loose: new Set(),
-                    off: new Map([[s.topic.id, [0, 0]]]), u: null, cap: 0,
-                };
-                made.push(alone);
-            }
+        for (const g of groups) if (!founding.includes(g)) for (const s of g.list) {
+            if (!s.host) seat(nearestRegion([...map, ...made], s.topic.vec).region, s.topic, true);
         }
         await nextTick();
     }
+    for (const r of map) { settle(r, m => newIds.has(m.id)); await nextTick(); }
 
     // A region all of whose topics left has nothing to stand for.
     map = map.filter(r => r.size > 0);
@@ -346,14 +377,16 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
         map.push(r);
         await nextTick();
     }
-    for (const r of map) if (r.gained || r.lost) r.centroid = r.members.length ? centroidOf(r.members) : null;
+    for (const r of map) if (r.gained || r.lost) r.centroid = middleOf(r);
 
-    while (map.length > limit && joinSmallest(map)) await nextTick();
+    // Ground kept for topics in the bin is not drawn, and does not count.
+    const drawn = () => map.reduce((n, r) => n + (r.members.length ? 1 : 0), 0);
+    while (drawn() > limit && joinSmallest(map)) await nextTick();
 
     // Only what grew is cut. A region the whole layout left large stays as it was.
     const most = Math.max(CUT_MIN, Math.ceil(total * CUT_SHARE));
     const large = map.filter(r => r.gained && r.members.length > most);
-    while (large.length && map.length < limit) {
+    while (large.length && drawn() < limit) {
         const r = large.pop();
         const parts = halves(r);
         if (!parts) continue;
@@ -380,31 +413,30 @@ const spaceOf = (topics) => ({ model: settingOf('embedding_space'), dim: topics[
 const sameSpace = (state, space) => state.dim === space.dim
     && (state.space === null || space.model === null || state.space === space.model);
 
-/** The stored map over the topics at hand, or null when nothing is stored for any of them. */
+/** The stored map with the topics at hand on it, or null when nothing is stored. */
 function readMap(topics) {
-    const state = db.prepare('SELECT space, dim, limit_regions, seed_capped FROM map_state WHERE id = 1').get();
+    const state = db.prepare('SELECT space, dim, threshold, seed_capped FROM map_state WHERE id = 1').get();
     if (!state) return null;
     const regions = new Map(db.prepare('SELECT id, signature, ux, uy, uz, label_node_id, label_size FROM map_regions ORDER BY id').all()
         .map(r => [r.id, {
             id: r.id, key: r.signature, u: [r.ux, r.uy, r.uz], labelId: r.label_node_id, labelSize: r.label_size,
-            size: 0, members: [], off: new Map(), loose: new Set(),
+            size: 0, members: [], away: [], off: new Map(), loose: new Set(),
         }]));
     const byId = new Map(topics.map(t => [t.id, t]));
-    const hashes = new Map();
+    const places = new Map();
     for (const p of db.prepare('SELECT node_id, region_id, x, y, loose, text_hash FROM map_places ORDER BY node_id').all()) {
         const region = regions.get(p.region_id);
         if (!region) continue;
-        // A topic in the bin, or of an archived course, keeps its place and its share of the
-        // ground for when it comes back.
+        places.set(p.node_id, p);
         region.size++;
         const topic = byId.get(p.node_id);
-        if (!topic) continue;
+        // In the bin: it keeps its place and its share of the ground for when it comes back.
+        if (!topic) { region.away.push(p); continue; }
         region.members.push(topic);
         region.off.set(p.node_id, [p.x, p.y]);
         if (p.loose) region.loose.add(p.node_id);
-        hashes.set(p.node_id, p.text_hash);
     }
-    return hashes.size ? { state, regions: [...regions.values()].filter(r => r.size > 0), hashes } : null;
+    return places.size ? { state, regions: [...regions.values()].filter(r => r.size > 0), places } : null;
 }
 
 /** Keep the topic a plain label was read off until the region has outgrown it. */
@@ -434,11 +466,14 @@ export function regionKeys(regions) {
     });
 }
 
-const writeMap = db.transaction((regions, state, { whole }) => {
+/** Saves what is not already stored: `places` are the rows the map was read from, null for a whole new map. */
+const writeMap = db.transaction((regions, state, places) => {
     const exists = db.prepare('SELECT 1 FROM nodes WHERE id = ?').pluck();
-    if (whole) db.prepare('DELETE FROM map_regions').run();
-    // Two regions may swap a key in one pass, so the old ones step aside first.
-    else db.prepare(`UPDATE map_regions SET signature = 'was:' || id`).run();
+    if (!places) db.prepare('DELETE FROM map_regions').run();
+    // Those that are gone go first: a region may have taken over the key of one it was joined with.
+    const kept = new Set(regions.map(r => r.id));
+    const drop = db.prepare('DELETE FROM map_regions WHERE id = ?');
+    for (const id of db.prepare('SELECT id FROM map_regions').pluck().all()) if (!kept.has(id)) drop.run(id);
     const putRegion = db.prepare(`
         INSERT INTO map_regions (id, signature, ux, uy, uz, label_node_id, label_size) VALUES (?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET signature = excluded.signature, ux = excluded.ux, uy = excluded.uy, uz = excluded.uz,
@@ -451,20 +486,20 @@ const writeMap = db.transaction((regions, state, { whole }) => {
         putRegion.run(r.id, r.key, ...r.u, r.labelId, r.labelSize);
     }
     for (const r of regions) {
-        for (const m of r.members) {
+        const put = (id, x, y, loose, hash) => {
+            const was = places?.get(id);
+            if (was && was.region_id === r.id && was.x === x && was.y === y && was.loose === loose && was.text_hash === hash) return;
             // Deleted while the map was being worked out.
-            if (!exists.get(m.id)) continue;
-            putPlace.run(m.id, r.id, ...r.off.get(m.id), r.loose.has(m.id) ? 1 : 0, m.text_hash ?? null);
-        }
+            if (exists.get(id)) putPlace.run(id, r.id, x, y, loose, hash);
+        };
+        for (const m of r.members) put(m.id, ...r.off.get(m.id), r.loose.has(m.id) ? 1 : 0, m.text_hash ?? null);
+        for (const p of r.away) put(p.node_id, p.x, p.y, p.loose, p.text_hash);
     }
-    const kept = new Set(regions.map(r => r.id));
-    const drop = db.prepare('DELETE FROM map_regions WHERE id = ?');
-    for (const id of db.prepare('SELECT id FROM map_regions').pluck().all()) if (!kept.has(id)) drop.run(id);
     db.prepare(`
-        INSERT INTO map_state (id, space, dim, limit_regions, seed_capped) VALUES (1, ?, ?, ?, ?)
+        INSERT INTO map_state (id, space, dim, threshold, seed_capped) VALUES (1, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET space = excluded.space, dim = excluded.dim,
-            limit_regions = excluded.limit_regions, seed_capped = excluded.seed_capped`)
-        .run(state.space, state.dim, state.limit_regions, state.seed_capped);
+            threshold = excluded.threshold, seed_capped = excluded.seed_capped`)
+        .run(state.space, state.dim, state.threshold, state.seed_capped);
 });
 
 /**
@@ -475,11 +510,13 @@ function takeOverKeys(regions, earlier) {
     if (!earlier) return;
     const homeOf = new Map();
     for (const r of earlier.regions) for (const m of r.members) homeOf.set(m.id, r);
+    const taken = new Set(regions.map(r => r.key).filter(Boolean));
     const claims = [];
     for (const r of regions) {
+        if (r.key) continue;
         const shared = new Map();
         for (const m of r.members) { const was = homeOf.get(m.id); if (was) shared.set(was, (shared.get(was) || 0) + 1); }
-        for (const [was, n] of shared) if (n * 2 > r.members.length && n * 2 > was.members.length) claims.push({ r, was, n });
+        for (const [was, n] of shared) if (!taken.has(was.key) && n * 2 > r.members.length && n * 2 > was.size) claims.push({ r, was });
     }
     for (const { r, was } of claims) r.key = was.key;
 }
@@ -490,16 +527,18 @@ let chain = Promise.resolve();
  * The regions to draw, each with its stored place; new topics are seated and saved first.
  * One at a time: two builds seating the same topics would each write their own answer.
  *
- * @param {object[]} topics every topic to draw that has a vector; `archived` marks one of an archived course
+ * @param {object[]} topics every topic that has a vector; `archived` marks one of an archived course
  * @param {object} opts
+ * @param {boolean} opts.archived whether to draw the archived courses too; they have their places either way
  * @param {boolean} opts.redraw lay the whole map out again
- * @param {number} opts.threshold the likeness that makes a region
+ * @param {number} opts.limit the most regions there may be
  * @param {() => number} opts.waiting how many topics have no vector yet
- * @param {(topics:object[]) => Promise<object>} opts.layout a whole layout: `{ regions, seedCapped }`,
- *   each region with `members`, `centroid`, `u` and `off`
+ * @param {(topics:object[]) => Promise<object>} opts.layout a whole layout: `{ regions, threshold,
+ *   seedCapped }`, each region with `members`, `centroid`, `u` and `off`. `threshold` is the likeness
+ *   that makes a region; it is kept with the map, so a later course is measured as the first was
  * @param {(region:object) => Map<number, number[]>} opts.arrange
  * @param {(region:object) => number} opts.labelOf the topic a region's plain label is read off
- * @returns {Promise<{ regions: object[], seedCapped: boolean, limit: number }>}
+ * @returns {Promise<{ regions: object[], threshold: number, seedCapped: boolean }>}
  */
 export function placeTopics(topics, opts) {
     const run = chain.then(() => placeNow(topics, opts));
@@ -507,26 +546,25 @@ export function placeTopics(topics, opts) {
     return run;
 }
 
-async function placeNow(topics, { redraw, threshold, waiting, layout, arrange, labelOf }) {
+async function placeNow(topics, { archived, redraw, limit, waiting, layout, arrange, labelOf }) {
     const space = spaceOf(topics);
     const stored = readMap(topics);
     const moved = !!stored && !sameSpace(stored.state, space);
-    // Most of the library still has no vector: a layout of the rest would be kept for good.
-    const early = () => waiting() > MAX_WAITING * topics.length;
+    // Too much of the library still has no vector: a layout of the rest would be kept for good.
+    const early = () => { const n = waiting(); return n > MAX_WAITING * (topics.length + n); };
 
     let regions, state, whole = false;
     if (redraw || !stored || (moved && !early())) {
-        // Archived topics never shape the map: they are seated on it, the first time they are shown.
+        // Archived topics never shape the map: they are seated on it.
         const active = topics.filter(t => !t.archived);
         const drawn = await layout(active.length ? active : topics);
         regions = drawn.regions.map((r, id) => ({
             id, key: null, u: r.u, labelId: null, labelSize: 0, size: r.members.length,
-            members: r.members, off: r.off, loose: new Set(),
+            members: r.members, away: [], off: r.off, loose: new Set(),
         }));
         takeOverKeys(regions, stored);
         state = {
-            space: space.model, dim: space.dim, seed_capped: drawn.seedCapped ? 1 : 0,
-            limit_regions: Math.max(MIN_REGION_LIMIT, regions.length),
+            space: space.model, dim: space.dim, threshold: drawn.threshold, seed_capped: drawn.seedCapped ? 1 : 0,
         };
         whole = true;
     } else {
@@ -540,13 +578,14 @@ async function placeNow(topics, { redraw, threshold, waiting, layout, arrange, l
         const homes = new Set(regions.flatMap(r => r.members.map(m => m.id)));
         const fresh = topics.filter(t => !homes.has(t.id));
         if (!whole) {
-            const { out, rewritten } = takeOutRewritten(regions, stored.hashes, threshold);
+            const { out, rewritten } = await takeOutRewritten(regions, stored.places, state.threshold);
             fresh.push(...out);
             changed = rewritten;
         }
         if (fresh.length) {
             fresh.sort((a, b) => a.id - b.id);
-            regions = await growMap(regions, fresh, { threshold, limit: state.limit_regions, arrange });
+            regions = await growMap(regions, fresh, { threshold: state.threshold, limit, arrange });
+            if (whole) takeOverKeys(regions, stored);
             changed = true;
         }
     }
@@ -564,19 +603,23 @@ async function placeNow(topics, { redraw, threshold, waiting, layout, arrange, l
         // A first layout of a half-indexed library is drawn, and worked out again next time.
         if (!whole || redraw || !early()) {
             try {
-                writeMap(regions, state, { whole });
+                writeMap(regions, state, whole ? null : stored.places);
             } catch (err) {
+                if (redraw) throw err;
                 // The picture is still right; it is worked out again on the next build.
                 console.error(`[Atlas] the map's places could not be saved: ${err.message}`);
             }
         }
     }
 
-    // A region whose topics are all hidden or in the bin keeps its ground and is not drawn.
-    const view = regions.filter(r => r.members.length).sort((a, b) => a.id - b.id);
+    // A region whose topics are all archived or in the bin keeps its ground and is not drawn.
+    const view = regions.map(r => {
+        const members = archived ? r.members : r.members.filter(m => !m.archived);
+        return members.length === r.members.length ? r : { ...r, members, centroid: members.length ? centroidOf(members) : null };
+    }).filter(r => r.members.length).sort((a, b) => a.id - b.id);
     const caps = capsFor(view.map(r => r.u), view.map(r => r.members.length));
     view.forEach((r, i) => { r.cap = caps[i]; });
-    return { regions: view, seedCapped: !!state.seed_capped, limit: state.limit_regions };
+    return { regions: view, threshold: state.threshold, seedCapped: !!state.seed_capped };
 }
 
 /**
@@ -585,13 +628,14 @@ async function placeNow(topics, { redraw, threshold, waiting, layout, arrange, l
  * One that still fits stays where it is. A hash is missing while a topic is indexed again,
  * which says nothing about its text.
  */
-function takeOutRewritten(regions, hashes, threshold) {
+async function takeOutRewritten(regions, places, threshold) {
     const out = [];
     let rewritten = false;
-    const known = regions.filter(r => r.members.length).map(r => ({ region: r, centroid: centroidOf(r.members) }));
+    const known = regions.filter(r => r.members.length).map(r => ({ region: r, centroid: middleOf(r) }));
     for (const { region, centroid } of known) {
+        await nextTick();
         for (const m of [...region.members]) {
-            const was = hashes.get(m.id);
+            const was = places.get(m.id)?.text_hash;
             if (!m.text_hash) { m.text_hash = was; continue; }
             if (m.text_hash === was) continue;
             rewritten = true;

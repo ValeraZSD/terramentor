@@ -1121,8 +1121,8 @@ try {
 // nothing. `map_regions`: a region's direction on the globe and `signature`, the hash of
 // the topics it STARTED with, under which `region_names` keeps its name while it grows.
 // `map_places`: a topic's region and its place inside it, in radii of that region.
-// `map_state` (one row): which vectors the places came from, and the limits of the last
-// whole layout. Derived from this device's own vectors, so never synced.
+// `map_state` (one row): which vectors the places came from, and how alike topics had to
+// be to share a region in the last whole layout. Derived from this device's own vectors, so never synced.
 try {
   db.exec(`
     CREATE TABLE IF NOT EXISTS map_regions (
@@ -1147,7 +1147,7 @@ try {
       id INTEGER PRIMARY KEY CHECK (id = 1),
       space TEXT,
       dim INTEGER NOT NULL,
-      limit_regions INTEGER NOT NULL,
+      threshold REAL NOT NULL,
       seed_capped INTEGER NOT NULL DEFAULT 0
     );
   `);

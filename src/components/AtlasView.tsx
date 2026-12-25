@@ -76,6 +76,8 @@ import { LoadFailedPage, useReloadOnReturn } from './LoadFailed';
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
+/** How often the map was asked to be drawn again: an answer asked for before the last one is the old map. */
+let redraws = 0;
 
 /**
  * Below this page width the index stops being a column beside the map and
@@ -291,8 +293,10 @@ export default function AtlasView() {
     const load = async (refresh = false) => {
         setLoading(true);
         setError(null);
+        const asked = redraws;
         try {
             const next = await api.getAtlas({ refresh });
+            if (asked !== redraws) return;
             lastAtlas = next;
             setData(next);
         } catch (e: any) {
@@ -581,6 +585,7 @@ export default function AtlasView() {
         });
         if (!ok) return;
         setRedrawing(true);
+        redraws++;
         try {
             const next = await api.redrawAtlas();
             lastAtlas = next;

@@ -1203,9 +1203,11 @@ neighbour distances), and lists cross-project **bridges** separately.
 
 That whole layout runs once and is then **kept** (`server/mapPlaces.js`; tables
 `map_regions`, `map_places`, `map_state`). A later build reads the places back and
-seats only what is new: a topic joins the region it is most like, three or more
-alike topics that fit nowhere found a region on free ground beside their nearest
-kin, a region grown too large is cut in two where it lies, and past the limit on
+seats only what is new, by the closeness bar that was measured for the whole
+layout and is kept with it: a topic joins the region it is most like, three or
+more alike topics that fit nowhere found a region on free ground beside their
+nearest kin, a topic with no kin yet is a guest that is asked again whenever the
+map grows, a region grown too large is cut in two where it lies, and past the limit on
 regions the smallest joins the one it is most like. A region already there is
 nudged only when a neighbour needs the room, and its name stays with it. The
 whole layout runs again only when the learner presses *Redraw the map*

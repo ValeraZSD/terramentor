@@ -41,7 +41,7 @@ const { default: db, vecAvailable } = await import(B + 'database.js');
 const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
 const { setRegionName } = await import(B + 'regionNaming.js');
-const { capsFor, growMap } = await import(B + 'mapPlaces.js');
+const { capsFor, growMap, placeTopics, regionKeys } = await import(B + 'mapPlaces.js');
 const { angleBetween, shortOfPole, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
@@ -121,6 +121,7 @@ const sameSeat = (a, b, id) => {
 const togetherIn = (map, ids) => ids.filter(id => homeOf(map, id) === homeOf(map, ids[0])).length;
 const noOverlap = (map) => worstOverlap(map.regions.map(r => r.u), map.regions.map(r => r.cap)) <= 1.001;
 const rows = () => JSON.stringify([db.prepare('SELECT * FROM map_regions ORDER BY id').all(), db.prepare('SELECT * FROM map_places ORDER BY node_id').all()]);
+const placed = (id) => !!db.prepare('SELECT 1 FROM map_places WHERE node_id = ?').get(id);
 const settled = () => enqueueVectorJob(async () => { });
 
 ensureVecTable(DIM, 'vec_nodes');
@@ -142,7 +143,9 @@ check('drawn again from what is stored, it is the same map',
 check('...and nothing was written', rows() === stored);
 
 const third = addCourse('Third', S.slice(9, 12), 10);
+const writes = db.prepare('SELECT total_changes()').pluck(), wrote = writes.get();
 const two = await buildAtlas();
+check('...and only what is new is written, not the whole map', writes.get() - wrote < 77, writes.get() - wrote);
 const step = movesOf(one, two);
 check('every earlier topic is still on the map', step.length === 77);
 const centres = one.regions.map(r => angleBetween(r.u, two.regions.find(o => o.id === r.id).u) * DEG).sort((x, y) => x - y);
@@ -153,6 +156,7 @@ check('...in the regions they were in', one.regions.every(r => { const now = hom
 check('the new subjects have regions of their own', [0, 1, 2].every(i => { const ids = third.ids.slice(i * 10, i * 10 + 10); return togetherIn(two, ids) === 10 && homeOf(two, ids[0]).size === 10; }), two.regions.map(r => r.size).join(' '));
 check('no two regions overlap', noOverlap(two));
 check('no land reaches a pole', two.regions.every(r => shortOfPole(Math.asin(r.u[2]), r.cap) < 0.02), Math.max(...two.regions.map(r => shortOfPole(Math.asin(r.u[2]), r.cap))).toFixed(3));
+check('...and the likeness that makes a region is still the first map\'s', two.stats.regionSimilarity === one.stats.regionSimilarity);
 // What the store replaces, on this same library: a whole new layout.
 const apart = await buildAtlas({ regionSimilarity: two.stats.regionSimilarity });
 check('a layout from nothing would have moved them all', median(movesOf(one, apart)) > 15, `${median(movesOf(one, apart)).toFixed(1)}°`);
@@ -192,7 +196,15 @@ db.prepare('UPDATE nodes SET deleted_at = NULL WHERE id = ?').run(gone);
 const undone = await buildAtlas();
 check('a topic back from the bin lies where it lay', sameSeat(back, undone, gone));
 db.prepare('DELETE FROM nodes WHERE id = ?').run(gone);
-check('a deleted topic leaves no place behind', !db.prepare('SELECT 1 FROM map_places WHERE node_id = ?').get(gone));
+const hurried = addTopic(fourth, topicOf(S[1])), beside = addTopic(fourth, topicOf(S[1]));
+const meanwhile = buildAtlas();
+db.prepare('DELETE FROM nodes WHERE id = ?').run(hurried);
+const stays = addTopic(fourth, topicOf(S[2]));
+await meanwhile;
+check('a topic deleted while the map is worked out does not cost it the rest', placed(beside) && !placed(hurried));
+const [shown, whole] = await Promise.all([buildAtlas(), buildAtlas({ includeArchived: true })]);
+check('two maps asked for at once seat a new topic in one place', sameSeat(shown, whole, stays));
+check('a deleted topic leaves no place behind', !placed(gone));
 
 // ---- text that changes ------------------------------------------------------
 console.log('\n--- a topic is rewritten ---');
@@ -205,9 +217,16 @@ putVector(wanderer, topicOf(S[10]), 'another subject');
 const left = await buildAtlas({ refresh: true });
 check('given another subject, it moves there', homeOf(left, wanderer) === homeOf(left, third.ids[10]));
 db.prepare('DELETE FROM node_embeddings').run();
-check('indexing everything again moves nothing', median(movesOf(left, await buildAtlas({ refresh: true }))) === 0);
-for (const id of db.prepare('SELECT id FROM nodes').pluck().all()) db.prepare('INSERT INTO node_embeddings (node_id, text_hash, model, status) VALUES (?, ?, ?, ?)').run(id, `text ${id} again`, 'space-one', 'indexed');
-check('...nor does the end of it', movesOf(left, await buildAtlas({ refresh: true })).at(-1) < 0.05);
+check('indexing everything again moves nothing', movesOf(left, await buildAtlas({ refresh: true })).at(-1) < 1e-4);
+const [meant, was] = [first.ids[20], db.prepare('SELECT embedding FROM vec_nodes WHERE rowid = ?').pluck().get(BigInt(first.ids[20]))];
+putVector(meant, topicOf(S[10]), 'rewritten meanwhile');
+check('...but a topic rewritten meanwhile is seen to be', homeOf(await buildAtlas({ refresh: true }), meant) !== homeOf(left, meant)
+    && db.prepare('SELECT region_id FROM map_places WHERE node_id = ?').pluck().get(meant) === homeOf(left, third.ids[10]).id);
+putVector(meant, Array.from(new Float32Array(was.buffer, was.byteOffset, DIM)), 'and put back');
+await buildAtlas({ refresh: true });
+for (const id of db.prepare('SELECT id FROM nodes').pluck().all()) db.prepare('INSERT OR REPLACE INTO node_embeddings (node_id, text_hash, model, status) VALUES (?, ?, ?, ?)').run(id, `text ${id} again`, 'space-one', 'indexed');
+const over = await buildAtlas({ refresh: true });
+check('...nor does the end of it', first.ids.filter(id => id !== meant && homeOf(left, id)).every(id => sameSeat(left, over, id)));
 
 // ---- names ------------------------------------------------------------------
 console.log('\n--- a region keeps its name ---');
@@ -234,6 +253,44 @@ const renamed = await buildAtlas({ refresh: true }); await settled();
 check('...and arrives', homeOf(renamed, first.ids[30]).label !== other.label);
 check('...and is not asked for twice', asked === count + 1, asked - count);
 naming(false);
+const labelled = () => db.prepare('SELECT label_node_id AS id, label_size AS size FROM map_regions WHERE id = ?').get(homeOf(renamed, first.ids[0]).id);
+const label = labelled();
+const plus = addTopic(fourth, topicOf(S[0])); await buildAtlas();
+check('the topic a plain label is read off stays when one more joins', labelled().id === label.id && labelled().size === label.size);
+const many = Array.from({ length: 7 }, () => addTopic(fourth, topicOf(S[0]))); await buildAtlas();
+check('...and is looked for again once the region has outgrown it', labelled().size >= label.size * 1.5, `${label.size} -> ${labelled().size}`);
+for (const id of [plus, ...many]) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+
+// ---- archived, and the map drawn again --------------------------------------
+console.log('\n--- an archived course and the rest of the map ---');
+addTopic(second.p, topicOf(S[5]));      // no longer the topics it started with
+const theirs = homeOf(await buildAtlas(), second.ids[0]);
+setRegionName(theirs.signature, 'Kept in the archive', theirs.size); invalidateAtlas();
+const onMap = await buildAtlas();
+archive(second.p, true);
+await buildAtlas();
+const drawnAgain = buildAtlas({ redraw: true });
+const asked2 = await buildAtlas();
+check('asked for while it is drawn again, the map is the new one', JSON.stringify(asked2.regions) === JSON.stringify((await drawnAgain).regions));
+addTopic(fourth, topicOf(S[1]));
+const begun = buildAtlas({ refresh: true }), overtaken = buildAtlas({ redraw: true });
+await begun;
+check('...also when a map begun before it comes out first', JSON.stringify((await buildAtlas()).regions) === JSON.stringify((await overtaken).regions));
+archive(second.p, false);
+const reopened = await buildAtlas();
+check('a region of an archived course has its name after that', homeOf(reopened, second.ids[0]).label === 'Kept in the archive');
+for (const p of db.prepare('SELECT id FROM projects').pluck().all()) archive(p, true);
+const only = addCourse('The only one', S.slice(20, 23), 5);
+const alone = await buildAtlas();
+check('a course begun when all others are archived has its map', alone.stats.mapped === 15 && togetherIn(alone, only.ids.slice(0, 5)) === 5 && noOverlap(alone));
+for (const p of db.prepare('SELECT id FROM projects').pluck().all()) archive(p, false);
+check('...and theirs are where they were', median(movesOf(reopened, await buildAtlas())) < 1.5 && movesOf(onMap, reopened).length === onMap.stats.mapped);
+
+for (const id of only.ids) db.prepare('DELETE FROM nodes WHERE id = ?').run(id);
+addTopic(fourth, topicOf(S[0]));
+await buildAtlas();
+check('a region whose topics are all deleted gives up its ground', db.prepare('SELECT COUNT(*) FROM map_regions WHERE id NOT IN (SELECT region_id FROM map_places)').pluck().get() === 0
+    && !db.prepare('SELECT 1 FROM map_regions WHERE id = ?').get(homeOf(alone, only.ids[0]).id));
 
 // ---- the limits -------------------------------------------------------------
 console.log('\n--- a region too large, and too many regions ---');
@@ -244,23 +301,108 @@ const left1 = Array.from({ length: 16 }, () => addTopic(two2, topicOf(a)));
 for (const s of S.slice(0, 6)) for (let i = 0; i < 8; i++) addTopic(two2, topicOf(s));
 const small = await buildAtlas();
 setRegionName(homeOf(small, left1[0]).signature, 'The first half', 16); invalidateAtlas();
-for (let i = 0; i < 9; i++) addTopic(two2, topicOf(a));
+for (let i = 0; i < 7; i++) addTopic(two2, topicOf(a));
 const right = Array.from({ length: 5 }, () => addTopic(two2, topicOf(b)));
 const wide = await buildAtlas();
 check('a region past the limit is cut where its topics part', homeOf(wide, left1[0]) !== homeOf(wide, right[0]) && togetherIn(wide, right) === 5, wide.regions.map(r => r.size).join(' '));
-check('...the half with the earlier topics keeps the name', homeOf(wide, left1[0]).label === 'The first half');
+const holds = (r) => left1.filter(id => homeOf(wide, id) === r).length;
+const halves = [...new Set(left1.map(id => homeOf(wide, id)))].sort((p, q) => holds(q) - holds(p));
+const insider = left1.find(id => homeOf(wide, id) === halves[0]);
+check('...the half with the earlier topics keeps the name', halves[0].label === 'The first half' && halves.slice(1).every(r => r.label !== 'The first half'));
 check('...and lies beside the other', angleBetween(homeOf(wide, left1[0]).u, homeOf(wide, right[0]).u) < 3 * (homeOf(wide, left1[0]).cap + homeOf(wide, right[0]).cap));
 check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(movesOf(small, wide)).toFixed(2)}°`);
 
 // Past the limit on regions, straight at the arithmetic: 12 regions, 10 allowed.
 {
-    const region = (id, s, n) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, vec: Float32Array.from(topicOf(s)) })); return { id, key: `key ${id}`, u: unit([Math.cos(id), Math.sin(id), (id % 5) / 5 - 0.4]), labelId: null, labelSize: 0, size: n, members, off: new Map(members.map((m, k) => [m.id, [k / n - 0.5, 0]])), loose: new Set() }; };
+    const region = (id, s, n) => { const members = Array.from({ length: n }, (_, k) => ({ id: id * 100 + k, vec: Float32Array.from(topicOf(s)) })); return { id, key: `key ${id}`, u: unit([Math.cos(id), Math.sin(id), (id % 5) / 5 - 0.4]), labelId: null, labelSize: 0, size: n, members, away: [], off: new Map(members.map((m, k) => [m.id, [k / n - 0.5, 0]])), loose: new Set() }; };
     const twelve = S.slice(0, 12).map((s, i) => region(i, s, 4 + i));
+    twelve[0].away = [{ node_id: 1, x: 0.5, y: 0, loose: 0, text_hash: null }]; twelve[0].size++;
+    setRegionName('key 0', 'By the learner', 4);
     const all = twelve.flatMap(r => r.members.map(m => m.id));
     const kept = await growMap(twelve, [{ id: 9999, vec: Float32Array.from(topicOf(S[11])) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
     check('past the limit the smallest regions join others', kept.length === 10 && !kept.some(r => r.id === 0) && [4, 5, 6, 7, 8, 9, 10, 11].every(id => kept.some(r => r.id === id)), kept.map(r => r.id).join(' '));
     check('...and no topic is lost', JSON.stringify(kept.flatMap(r => r.members.map(m => m.id)).sort((x, y) => x - y)) === JSON.stringify([...all, 9999].sort((x, y) => x - y)));
     check('...each with a place inside its region', kept.every(r => r.members.every(m => Math.hypot(...r.off.get(m.id)) <= 1)));
+    check('...nor one in the bin', kept.reduce((n, r) => n + r.away.length, 0) === 1 && kept.every(r => r.size === r.members.length + r.away.length));
+    check('...nor the name the learner gave', kept.some(r => r.key === 'key 0'));
+    // One region holding two kinds that are alike enough to have been seated together.
+    const [p, q] = [S[13], unit(S[13].map((x, d) => x + S[14][d] * 0.8))];
+    const both = region(0, p, 20), more = region(1, q, 20);
+    both.members.push(...more.members); more.members.forEach((m, k) => both.off.set(m.id, [k / 20 - 0.5, 0.5])); both.size = 40; both.key = 'key both';
+    const parted = await growMap([both, region(2, S[15], 6)], [{ id: 9999, vec: Float32Array.from(topicOf(p)) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
+    check('a region grown past its share is cut along its two kinds', parted.length === 3 && parted.filter(r => r.members.some(m => m.id < 200)).every(r => new Set(r.members.filter(m => m.id < 200).map(m => m.id >= 100)).size === 1), parted.map(r => r.members.length).join(' '));
+    // A new region wants to be beside the one it is most like, which lies as far north as it may.
+    const north = region(3, p, 30); north.u = [Math.cos(1.1), 0, Math.sin(1.1)];
+    const kin = Array.from({ length: 30 }, (_, k) => ({ id: 5000 + k, vec: Float32Array.from(topicOf(unit(S[13].map((x, d) => x + S[16][d] * 1.6)))) }));
+    const up = await growMap([north, region(4, S[17], 30)], kin, { threshold: 0.85, limit: 10, arrange: (r) => new Map(r.members.map(m => [m.id, [0, 0]])) });
+    const born = up.find(r => r.members.some(m => m.id >= 5000));
+    check('a new region keeps its land off the pole', shortOfPole(Math.asin(born.u[2]), born.cap) <= 0.001, shortOfPole(Math.asin(born.u[2]), born.cap).toFixed(3));
+    const tight = region(5, S[18], 6);
+    const [full] = await growMap([tight], Array.from({ length: 12 }, (_, k) => ({ id: 6000 + k, vec: tight.members[0].vec })), { threshold: 0.6, limit: 10, arrange: () => new Map() });
+    const seats = [...full.off].filter(([id]) => id >= 6000).map(([, o]) => o);
+    check('topics just alike sit beside each other, not on each other', seats.every((s, i) => seats.every((t, j) => i >= j || Math.hypot(s[0] - t[0], s[1] - t[1]) > 0.1)));
+    // Small batches. A is a small region; B is somewhat like it, below what makes a region.
+    const A = S[13], B = unit(A.map((x, d) => x + S[14][d] * 1.1)), flat = (r) => new Map(r.members.map((m, k) => [m.id, [k / 10 - 0.5, 0]]));
+    const kindB = Array.from({ length: 6 }, (_, k) => ({ id: 7000 + k, vec: Float32Array.from(topicOf(B, 0.1)) }));
+    let grown = [region(6, A, 4), region(7, S[15], 9)];
+    for (const topic of kindB) grown = (await growMap(grown, [topic], { threshold: 0.8, limit: 240, arrange: flat })).map((r, id) => ({ ...r, id, key: `key ${id}` }));
+    const ofB = grown.filter(r => r.members.some(m => m.id >= 7000));
+    check('a subject that comes one topic at a time is not swallowed by a region a little like it', ofB.length === 1 && ofB[0].members.length === 6 && ofB[0].loose.size === 0, grown.map(r => r.members.length).join(' '));
+    const hosting = region(8, A, 6), own = region(9, S[16], 6);
+    const early = { id: 7100, vec: Float32Array.from(topicOf(S[16])) }, late = { id: 7101, vec: Float32Array.from(topicOf(A)) };
+    for (const m of [early, late]) { hosting.members.push(m); hosting.size++; hosting.off.set(m.id, [0, 0.5]); hosting.loose.add(m.id); }
+    const called = await growMap([hosting, own], [{ id: 7102, vec: Float32Array.from(topicOf(A)) }], { threshold: 0.8, limit: 240, arrange: flat });
+    const at = (id) => called.find(r => r.members.some(m => m.id === id));
+    check('a guest goes to the region of its own subject once there is one', at(7100).id === 9 && !at(7100).loose.has(7100));
+    check('...and one that turns out to belong is a guest no more, and stays put', at(7101).id === 8 && !at(7101).loose.has(7101) && at(7101).off.get(7101).join() === '0,0.5');
+    const loners = await growMap([], [S[17], S[18], S[18]].map((s, k) => ({ id: 7200 + k, vec: Float32Array.from(topicOf(s)) })), { threshold: 0.8, limit: 240, arrange: flat });
+    check('with nothing on the map, the largest group founds it', loners.length === 1 && [...loners[0].loose].join() === '7200', loners.map(r => `${r.members.length} (${r.loose.size})`).join(' '));
+    // Two topics of a subject are less alike than a topic and the middle of it: three of these, each 0.78 like the others.
+    const axis = (k) => Array.from({ length: DIM }, (_, d) => (d === k ? 1 : 0));
+    const trio = [1, 2, 3].map(k => ({ id: 7250 + k, vec: Float32Array.from(axis(0).map((x, d) => x * Math.sqrt(0.78) + axis(k)[d] * Math.sqrt(0.22))) }));
+    const elsewhere = region(8, axis(9), 6);
+    check('three topics found a region though each pair is a little less alike than a region asks', (await growMap([elsewhere], trio, { threshold: 0.8, limit: 240, arrange: flat })).some(r => r.members.length === 3));
+    // A region with a kind at either end; the new ones are of a kind between the two, and come one after the other.
+    const ends = region(0, p, 8), far = region(1, q, 8), mids = Array.from({ length: 6 }, (_, k) => ({ id: 7270 + k, vec: Float32Array.from(topicOf(unit(p.map((x, d) => x + q[d] + S[22][d] * 0.7)), 0.25)) }));
+    ends.members.forEach((m, k) => ends.off.set(m.id, [-0.7 + (k % 3) * 0.15, (k - 4) * 0.12])); ends.members.push(...far.members); far.members.forEach((m, k) => ends.off.set(m.id, [0.7 - (k % 3) * 0.15, (k - 4) * 0.12])); ends.size = 16;
+    const [mixed] = await growMap([ends], mids, { threshold: 0.6, limit: 240, arrange: flat });
+    const near = mids.map(m => { const o = mixed.off.get(m.id); return mixed.members.filter(x => x.id !== m.id).map(x => ({ id: x.id, d: Math.hypot(mixed.off.get(x.id)[0] - o[0], mixed.off.get(x.id)[1] - o[1]) })).sort((x, y) => x.d - y.d).slice(0, 3).filter(x => x.id >= 7270).length; }).reduce((x, y) => x + y, 0) / 18;
+    check('topics that come together sit together, whichever came first', near > 0.7, near.toFixed(2));
+    // Two kinds and two topics like neither.
+    const odd = region(10, p, 13), kinds = region(11, q, 12), apart2 = [S[19], S[20]].map((s, k) => ({ id: 7300 + k, vec: Float32Array.from(topicOf(unit(p.map((x, d) => x * 0.3 + s[d])))) }));
+    odd.members.push(...kinds.members, ...apart2); odd.members.forEach((m, k) => odd.off.set(m.id, [(k % 6) / 6 - 0.4, Math.floor(k / 6) / 6 - 0.4])); odd.size = odd.members.length;
+    const near2 = region(12, S[21], 20); near2.u = unit([odd.u[0], odd.u[1], odd.u[2] + 0.55]);
+    const cut = await growMap([odd, near2], [{ id: 7302, vec: Float32Array.from(topicOf(p)) }], { threshold: 0.6, limit: 240, arrange: flat });
+    const halfOf = (from) => cut.find(r => r.members.some(m => m.id === from));
+    check('one or two topics like nothing else do not keep a region from being cut', cut.length === 3 && halfOf(1000) !== halfOf(1100), cut.map(r => r.members.length).join(' '));
+    const beside2 = cut.find(r => r.id === 12), fromNear = angleBetween(beside2.u, near2.u) * DEG, whole2 = cut.find(r => r.id === 10);
+    check('...and the half that is new gives way, not the neighbours', fromNear < 6, `${fromNear.toFixed(2)}° ${(angleBetween(whole2.u, odd.u) * DEG).toFixed(2)}°`);
+    // At the limit.
+    const ten = S.slice(0, 10).map((s, i) => region(i, s, 6 + i));
+    const births = Array.from({ length: 3 }, (_, k) => ({ id: 7400 + k, vec: Float32Array.from(topicOf(S[12])) }));
+    const held = await growMap(ten, births, { threshold: 0.6, limit: 10, arrange: flat });
+    check('past the limit, a region founded just now is not the one that goes', held.length === 10 && !held.some(r => r.id === 0) && held.some(r => r.members.length === 3 && r.members.every(m => m.id >= 7400)), held.map(r => `${r.id}:${r.members.length}`).join(' '));
+    const row = (id) => ({ node_id: id, x: 0, y: 0, loose: 0, text_hash: null });
+    const binned = S.slice(0, 11).map((s, i) => region(i, s, 6 + i));
+    binned[0].away = Array.from({ length: 9 }, (_, k) => row(k)); binned[0].size += 9;
+    const spared = await growMap(binned, [{ id: 9999, vec: Float32Array.from(topicOf(S[10])) }], { threshold: 0.6, limit: 10, arrange: flat });
+    check('...and what a region keeps for the bin counts when the smallest is looked for', spared.some(r => r.id === 0) && !spared.some(r => r.id === 1), spared.map(r => r.id).join(' '));
+    const empty = region(10, S[10], 5); empty.away = empty.members.map(m => row(m.id)); empty.members = []; empty.off.clear();
+    const unseen = await growMap([...S.slice(0, 10).map((s, i) => region(i, s, 6 + i)), empty], [{ id: 9999, vec: Float32Array.from(topicOf(S[9])) }], { threshold: 0.6, limit: 10, arrange: flat });
+    check('...and ground that shows nothing does not count to the limit', unseen.length === 11);
+    // Two old regions are alike to the new one and lie on either side of the pole: beside both is the pole itself.
+    const wantsPole = [region(1, A, 30), region(2, A, 30)];
+    wantsPole.forEach((r, i) => { r.u = [(i ? -1 : 1) * Math.cos(0.74), 0, Math.sin(0.74)]; });
+    const polar = await growMap(wantsPole, Array.from({ length: 6 }, (_, k) => ({ id: 7500 + k, vec: Float32Array.from(topicOf(unit(A.map((x, d) => x + S[22][d] * 1.6)))) })), { threshold: 0.85, limit: 10, arrange: flat });
+    const cold = polar.find(r => r.members.some(m => m.id >= 7500));
+    check('a new region between two on either side of a pole does not lie on it', shortOfPole(Math.asin(cold.u[2]), cold.cap) <= 0.001, shortOfPole(Math.asin(cold.u[2]), cold.cap).toFixed(3));
+    const south = region(3, S[15], 30), edge = region(4, S[17], 30);
+    edge.u = [Math.cos(0.95), 0, Math.sin(0.95)]; south.u = [Math.cos(0.4), 0, Math.sin(0.4)];
+    const swell = Array.from({ length: 90 }, (_, k) => ({ id: 7600 + k, vec: Float32Array.from(topicOf(S[15], 0.05)) }));
+    const pushed = await growMap([south, edge], swell, { threshold: 0.6, limit: 2, arrange: flat });
+    const still = pushed.find(r => r.id === 4), short = shortOfPole(Math.asin(still.u[2]), still.cap);
+    check('an old region that has to give way is not pushed onto a pole', angleBetween(still.u, edge.u) > 0.01 && short <= 0.02, `${angleBetween(still.u, edge.u).toFixed(3)} ${short.toFixed(3)}`);
+    check('two regions that start with the same topics have keys of their own', new Set(regionKeys([region(1, A, 3), region(1, A, 3)].map(r => ({ ...r, key: null })))).size === 2);
     const caps = capsFor([[1, 0, 0], [Math.cos(0.1), Math.sin(0.1), 0], [0, 0, 1]], [40, 40, 5]);
     check('caps shrink together until none overlap, and no further', worstOverlap([[1, 0, 0], [Math.cos(0.1), Math.sin(0.1), 0]], caps.slice(0, 2)) <= 1 && caps[0] > 0.045, caps.map(c => c.toFixed(3)).join(' '));
 }
@@ -272,7 +414,7 @@ const asGrown = await buildAtlas();
 const route = routes.calls.find(c => c.method === 'post' && c.args[0] === '/api/atlas/redraw');
 const redrawn = await new Promise((done) => route.args.at(-1)({ query: {}, body: {} }, { status() { return this; }, json: done }));
 check('drawing the map again moves it', median(movesOf(asGrown, redrawn)) > 5, `${median(movesOf(asGrown, redrawn)).toFixed(1)}°`);
-check('...keeps the name of a region that is still there', homeOf(redrawn, left1[0]).label === 'The first half');
+check('...keeps the name of a region that is still there', homeOf(redrawn, insider).label === 'The first half');
 check('...and is what stands from then on', JSON.stringify((await buildAtlas()).regions) === JSON.stringify(redrawn.regions));
 
 console.log('\n--- another embedding model ---');
@@ -281,13 +423,15 @@ const T = Array.from({ length: 24 }, subject);
 const ids = db.prepare('SELECT id FROM nodes ORDER BY id').pluck().all();
 ensureVecTable(DIM, 'vec_nodes');
 ids.slice(0, 20).forEach((id, i) => putVector(id, topicOf(T[i % 3])));
+const newcomer = addTopic(two2, topicOf(T[0]));
 const during = await buildAtlas({ refresh: true });
 check('while the library is indexed again, topics show where they were', during.stats.mapped === 20 && [...placesOf(during)].every(([id]) => homeOf(during, id).signature === homeOf(redrawn, id).signature));
 const held = db.prepare('SELECT COUNT(*) c FROM map_places').get().c;
+check('...a new one waits, for its vector cannot be compared with theirs', !placed(newcomer));
 check('...and no place is given up', held === ids.length, `${held} of ${ids.length}`);
 ids.slice(20).forEach((id, i) => putVector(id, topicOf(T[3 + (i % 9)])));
 const anew = await buildAtlas({ refresh: true });
-check('once it is done, the map is laid out from the new vectors', togetherIn(anew, ids.slice(0, 20).filter((_, i) => i % 3 === 0)) === 7 && anew.stats.mapped === ids.length);
+check('once it is done, the map is laid out from the new vectors', togetherIn(anew, ids.slice(0, 20).filter((_, i) => i % 3 === 0)) === 7 && anew.stats.mapped === ids.length + 1);
 invalidateAtlas();
 check('...once', JSON.stringify((await buildAtlas()).regions) === JSON.stringify(anew.regions));
 
@@ -298,6 +442,36 @@ for (let i = 0; i < 30; i++) addTopic(half, i < 12 ? topicOf(S[i % 2]) : null);
 const partial = await buildAtlas();
 check('what has a vector is drawn', partial.stats.mapped === 12);
 check('...and no place is kept yet', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 0);
+wipe();
+const nearly = addProject('Nearly');
+for (let i = 0; i < 21; i++) addTopic(nearly, i < 19 ? topicOf(S[i % 3]) : null);
+await buildAtlas();
+check('with no more than a tenth of the library still to come, it is kept', db.prepare('SELECT COUNT(*) c FROM map_places').get().c === 19);
+
+console.log('\n--- what an archived course has to say ---');
+wipe();
+const lively = addCourse('Lively', S.slice(0, 5), 5), dusty = addCourse('Dusty', S.slice(3, 9), 7);
+archive(dusty.p, true);
+const withIt = await buildAtlas({ redraw: true });
+check('a map drawn again seats the archived courses too', dusty.ids.every(placed));
+db.prepare('DELETE FROM nodes WHERE project_id = ?').run(dusty.p);
+const withoutIt = await buildAtlas({ redraw: true });
+check('...without their having a say in it', lively.ids.every(id => sameSeat(withIt, withoutIt, id)) && JSON.stringify(withIt.regions.map(r => r.u)) === JSON.stringify(withoutIt.regions.map(r => r.u)));
+
+console.log('\n--- a join, stored ---');
+{
+    const vecs = new Map(lively.ids.map(id => [id, new Float32Array(db.prepare('SELECT embedding FROM vec_nodes WHERE rowid = ?').pluck().get(BigInt(id)).buffer.slice(0))]));
+    const topics = lively.ids.map(id => ({ id, vec: vecs.get(id), text_hash: `text ${id}`, archived: 0 }));
+    const least = homeOf(withoutIt, lively.ids[0]);
+    setRegionName(least.signature, 'Outlives its region', least.size);
+    const extra2 = addTopic(lively.p, topicOf(S[4]));
+    topics.push({ id: extra2, vec: Float32Array.from(topicOf(S[4])), text_hash: null, archived: 0 });
+    db.prepare('UPDATE map_places SET region_id = region_id').run();
+    const joined = await placeTopics(topics, { archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, arrange: null, labelOf: (r) => r.members[0].id });
+    const stands = db.prepare('SELECT signature FROM map_regions').pluck().all();
+    check('a region joined to another is gone from the store, and the name the learner gave it stands', joined.regions.length === 4 && stands.length === 4 && stands.includes(least.signature), stands.length);
+    check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 26);
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 await finish();

@@ -93,7 +93,7 @@ const nextTick = () => new Promise(resolve => setImmediate(resolve));
  * so a whole layout is deterministic: region assignment is a single pass and
  * would otherwise depend on SQLite's row order.
  */
-async function loadTopics({ includeArchived = false } = {}) {
+async function loadTopics() {
     const rows = db.prepare(`
         SELECT n.id, n.title, n.status, n.project_id, n.parent_id, ne.text_hash,
                COALESCE(p.status, 'active') = 'archived' AS archived,
@@ -136,7 +136,6 @@ async function loadTopics({ includeArchived = false } = {}) {
         LEFT JOIN node_mastery nm ON nm.node_id = n.id
         LEFT JOIN node_embeddings ne ON ne.node_id = n.id
         WHERE n.is_note = 0
-          ${includeArchived ? '' : `AND COALESCE(p.status, 'active') != 'archived'`}
           -- A slice cut out of a deck's card order is PAGINATION, not a topic:
           -- "Stage 1".."Stage 30" is thirty near-identical strings, which embed
           -- to thirty near-identical vectors and form an artificially tight
@@ -1116,12 +1115,14 @@ function drawnStatements() {
 }
 
 /** Topics the map would draw if every one had a vector. */
-const countTopics = (includeArchived) => db.prepare(
+const countTopics = () => db.prepare(
     `SELECT COUNT(*) c FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
-     WHERE n.is_note = 0 AND ${TOPIC_NODE} ${includeArchived ? '' : `AND COALESCE(p.status, 'active') != 'archived'`}`
+     WHERE n.is_note = 0 AND ${TOPIC_NODE}`
 ).get()?.c || 0;
 
 let cache = { key: null, value: null };
+/** Goes up when places or names change, which the key does not say: a build begun before is not kept. */
+let edition = 0;
 let drawnSignatures = null;
 
 function unavailable(reason) {
@@ -1147,7 +1148,7 @@ async function layoutAfresh(topics, threshold) {
         r.off = new Map(r.members.map((m, k) => [m.id, [(packed[k].x - at.x) / radius, (packed[k].y - at.y) / radius]]));
         if (i % 8 === 7) await nextTick();
     }
-    return { regions, seedCapped };
+    return { regions, threshold, seedCapped };
 }
 
 /** The inside of one new region, laid out like the rest: each topic's place in radii of it. */
@@ -1181,7 +1182,7 @@ async function drawApart(topics, threshold) {
     const { regions, seedCapped } = await layoutAfresh(topics, threshold);
     const caps = capsFor(regions.map(r => r.u), regions.map(r => r.members.length));
     const keys = regionKeys(regions);
-    return { regions: regions.map((r, i) => ({ ...r, id: i, key: keys[i], cap: caps[i] })), seedCapped };
+    return { regions: regions.map((r, i) => ({ ...r, id: i, key: keys[i], cap: caps[i] })), threshold, seedCapped };
 }
 
 /**
@@ -1227,8 +1228,13 @@ async function buildAtlasNow({
 
     const key = `${sig}|${regionSimilarity}|${includeArchived}`;
     if (!refresh && !redraw && cache.key === key && cache.value) return cache.value;
+    // Whoever asks from here on waits for the new map.
+    if (redraw) invalidateAtlas();
+    const began = edition;
 
-    const topics = await loadTopics({ includeArchived });
+    const everything = await loadTopics();
+    const active = everything.filter(t => !t.archived);
+    const topics = includeArchived ? everything : active;
     const totalTopics = db.prepare(
         `SELECT COUNT(*) c FROM live_nodes n JOIN live_projects p ON p.id = n.project_id
          WHERE n.is_note = 0 ${includeArchived ? '' : `AND COALESCE(p.status, 'active') != 'archived'`}`
@@ -1238,17 +1244,17 @@ async function buildAtlasNow({
         return unavailable('No topics have been mapped yet.');
     }
 
-    const threshold = regionSimilarity ?? await deriveThreshold(sample(topics, SAMPLE_SIZE));
-    // Where everything lies is stored; only new topics are seated (`mapPlaces.js`).
-    const { regions, seedCapped } = regionSimilarity == null
-        ? await placeTopics(topics, {
-            redraw, threshold,
-            waiting: () => countTopics(includeArchived) - topics.length,
-            layout: (some) => layoutAfresh(some, threshold),
+    // Where everything lies is stored; only new topics are seated (`mapPlaces.js`). Archived
+    // courses have their places too, shown or not.
+    const { regions, threshold, seedCapped } = regionSimilarity == null
+        ? await placeTopics(everything, {
+            archived: includeArchived, redraw, limit: MAX_REGIONS,
+            waiting: () => countTopics() - everything.length,
+            layout: async (some) => layoutAfresh(some, await deriveThreshold(sample(some, SAMPLE_SIZE))),
             arrange: arrangeRegion,
             labelOf: (r) => pickLabel(r).topicId,
         })
-        : await drawApart(topics, threshold);
+        : await drawApart(topics, regionSimilarity);
     if (regions.length === 0) return unavailable('The mapped topics could not be read as vectors.');
 
     // Topics are not sent twice: the client places them on the globe from the flat
@@ -1294,7 +1300,7 @@ async function buildAtlasNow({
 
     const stats = {
         topics: totalTopics,
-        mapped: topics.length,
+        mapped: summaries.reduce((a, s) => a + s.size, 0),
         projects: new Set(topics.map(t => t.project_id)).size,
         regions: summaries.length,
         crossProjectRegions: summaries.filter(s => s.crossProject).length,
@@ -1333,7 +1339,7 @@ async function buildAtlasNow({
     const value = { available: true, reason: null, stats, regions: summaries, bridges, next, builtAt: new Date().toISOString() };
     // The build yields, so a write meanwhile can split the result. Answer with
     // it, but cache only if the library is still the one the key describes.
-    if (signature(includeArchived) === sig) {
+    if (edition === began && signature(includeArchived) === sig) {
         cache = { key, value, plain: regionSimilarity == null && !includeArchived };
         if (cache.plain) drawnSignatures = summaries.map(r => r.signature).filter(Boolean);
     }
@@ -1357,6 +1363,7 @@ export function redrawAtlas({ includeArchived = false } = {}) {
 
 /** Drop the cached atlas (used by the reindex endpoints). */
 export function invalidateAtlas() {
+    edition++;
     cache = { key: null, value: null };
 }
 

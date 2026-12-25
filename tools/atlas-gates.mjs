@@ -205,7 +205,7 @@ check('distinct regions do not sit on top of each other',
 console.log('\n--- determinism (a map must be recognisable next visit) ---');
 invalidateAtlas();
 const again = await buildAtlas({ refresh: true });
-const shape = (a) => JSON.stringify(a.regions.map(r => [r.label, r.size, r.x.toFixed(6), r.y.toFixed(6)]));
+const shape = (a) => JSON.stringify(a.regions.map(r => [r.label, r.size, r.x.toFixed(6), r.y.toFixed(6), r.u, r.cap, r.topics.map(t => [t.id, t.x, t.y])]));
 check('two builds draw the identical map', shape(atlas) === shape(again),
     `${shape(atlas)}\n      vs ${shape(again)}`);
 // The places are stored (`mapPlaces.js`), so the layout itself is only seen with none stored.
