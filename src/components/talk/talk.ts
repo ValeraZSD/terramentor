@@ -408,8 +408,6 @@ function onEvent(r: Run, e: TalkEvent): void {
             finish(r, e.summary);
             // What the learner can put right is said as it is when a start is refused.
             if (r.failed !== 'key' && r.failed !== 'quota') return;
-            // Trying again goes on in the conversation this talk was kept in.
-            if (lastStart) lastStart.conversationId = get().conversationId;
             set({ problem: { kind: 'server', text: '', reason: r.failed } });
             return;
     }
@@ -482,6 +480,12 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
+    goOnHere();
+}
+
+/** Trying again, or going on after a talk that broke off, is in the conversation that talk was kept in. */
+function goOnHere(): void {
+    if (lastStart) lastStart.conversationId = get().conversationId;
 }
 
 /** Whose turn it is, from what was heard and how quiet it is: the engine says nothing between the two. */
@@ -518,13 +522,11 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
     r.letGo.push(holdReload('talk'), () => screenOn(r, false));
     screenOn(r, true);
-    // A phone put away stops the page, and nobody should be heard from a pocket.
-    const hidden = () => { if (document.visibilityState === 'hidden' && !hasPhysicalKeyboard()) void pauseTalk(); };
     // The conversation is kept as it was said, so leaving the page ends the talk and loses nothing.
     const gone = () => { if (r.id) void api.talkControl(r.id, 'end', true).catch(() => { }); };
-    document.addEventListener('visibilitychange', hidden);
+    document.addEventListener('visibilitychange', pauseIfAway);
     window.addEventListener('pagehide', gone);
-    r.letGo.push(() => { document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', gone); });
+    r.letGo.push(() => { document.removeEventListener('visibilitychange', pauseIfAway); window.removeEventListener('pagehide', gone); });
 
     // Asked for before the engine: a refusal costs nothing.
     void micQuestionOpen().then(open => { if (open && run === r && !r.mic) set({ askingMic: true }); });
@@ -543,7 +545,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         takeState(r, s);
         void follow(r);
         // Put away while it was starting: nothing told the page since.
-        hidden();
+        pauseIfAway();
     } catch (err) {
         if (run !== r) return;
         finish(r, null);
@@ -564,6 +566,11 @@ export async function takeOverTalk(): Promise<void> {
     const which = problem?.kind === 'server' ? problem.talk ?? null : null;
     if (lastStart) await startTalk(lastStart.about, lastStart.conversationId, () => api.talkEndRunning(which).catch(() => { }));
     else set({ problem: null });
+}
+
+/** A phone put away stops the page, and nobody should be heard from a pocket. */
+function pauseIfAway(): void {
+    if (document.visibilityState === 'hidden' && !hasPhysicalKeyboard()) void pauseTalk();
 }
 
 export async function pauseTalk(): Promise<void> {
@@ -598,6 +605,7 @@ export async function resumeTalk(): Promise<void> {
     const r = run;
     if (!r?.id || get().phase !== 'paused' || r.goingOn) return;
     r.goingOn = true;
+    const atLimit = get().why === 'limit';
     set({ problem: null });
     // A phone stops the sound of a page that was put away; the press may start it again.
     void r.ctx.resume().catch(() => { });
@@ -605,9 +613,15 @@ export async function resumeTalk(): Promise<void> {
     r.goingOn = false;
     // Ended meanwhile.
     if (run !== r || r.held === 'end') return;
+    // The pause turned out to be at the limit: more money is a press of its own.
+    if (!atLimit && get().why === 'limit') return;
     r.held = 'no';
     r.lastWords = 0;
-    try { takeState(r, await api.talkControl(r.id, 'resume')); }
+    try {
+        takeState(r, await api.talkControl(r.id, 'resume'));
+        // Put away while it was on its way.
+        if (run === r) pauseIfAway();
+    }
     catch (err) {
         if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
         // Its stream may have said meanwhile that the talk goes on: only the answer was lost.
@@ -670,6 +684,7 @@ function settleLost(id: string, s: TalkShown): void {
             conversationId: s.conversationId ?? before.conversationId, kept: before.kept + 1,
         } : {}),
     });
+    if (lastTalk === id) goOnHere();
 }
 
 /** The tutor falls silent; the talk goes on. */

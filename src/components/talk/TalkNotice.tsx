@@ -73,13 +73,13 @@ export default function TalkNotice({ onLeave }: { onLeave: () => void }) {
     return (
         <div role="status" data-talk-notice="over" className="space-y-2 rounded-lg bg-inset px-3 py-2">
             <div className="flex items-center gap-2">
-                {/* No tick beside words that were lost. */}
-                {!lost && <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
+                {/* No tick beside words that were lost, or a talk that broke off. */}
+                {!lost && !BROKE_OFF.has(over.why) && <CircleCheck className="h-4 w-4 shrink-0 text-secondary" aria-hidden="true" />}
                 <p className="min-w-0 flex-1 text-help text-secondary">{[why, sum].filter(Boolean).join(' ')}</p>
                 <IconButton size="sm" onClick={clearTalkNotice} label={t("Dismiss")} tooltip={false} icon={<X className="h-4 w-4" />} />
             </div>
             {/* It broke off: the same conversation goes on from here. */}
-            {over && BROKE_OFF.has(over.why) && <ActionLine><Button size="sm" variant="neutral" onClick={retryTalk}>{t("Go on talking")}</Button></ActionLine>}
+            {BROKE_OFF.has(over.why) && <ActionLine><Button size="sm" variant="neutral" onClick={retryTalk}>{t("Go on talking")}</Button></ActionLine>}
         </div>
     );
 }

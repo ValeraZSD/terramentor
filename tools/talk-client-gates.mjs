@@ -37,6 +37,8 @@ globalThis.__api = {
     talkSay: asks('say'), talkStop: asks('stop'), talkAudio: (...args) => sound(...args),
     talkEvents: (id, signal, hooks) => events(id, signal, hooks),
 };
+let keyboard = true;
+globalThis.__keyboard = () => keyboard;
 const waiting = (name) => calls.filter(c => c.name === name);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 
@@ -55,7 +57,7 @@ globalThis.window = { addEventListener() { }, removeEventListener() { } };
 const stubs = {
     api: 'export const api = globalThis.__api;',
     freshness: 'export const holdReload = (why) => { globalThis.__holds.push(why); return () => { globalThis.__holds.splice(globalThis.__holds.indexOf(why), 1); }; };',
-    platform: 'export const hasPhysicalKeyboard = () => true;',
+    platform: 'export const hasPhysicalKeyboard = () => globalThis.__keyboard();',
     frameActivity: 'export const reportFrameActivity = () => {};',
     screenAwake: 'export const keepScreenOn = () => () => {};',
 };
@@ -356,6 +358,31 @@ const finish = async () => { const over = talk.endTalk(); await settle(); waitin
     waiting('start')[0].rej(Object.assign(new Error('busy'), { status: 409, data: { reason: 'busy', talk: 12 } })); await started;
     void talk.takeOverTalk(); await settle();
     ok('ending the talk of another page names the one it was told of', waiting('endRunning')[0]?.args[0] === 12, waiting('endRunning')[0]?.args);
+    waiting('endRunning')[0].res(); await settle();
+    waiting('start')[1].rej(new Error('no')); await settle();
+}
+{
+    // Going on after a talk that broke off, or was put away.
+    const t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'Hello.', cut: false, id: 40, conversationId: 7 });
+    await t.push({ type: 'ended', summary: { why: 'engine-error', liveMs: 60_000, usd: 0.02, unsaved: 0 } });
+    calls.length = 0;
+    talk.retryTalk(); await settle();
+    ok('a talk that broke off goes on in the conversation it was kept in', waiting('start')[0]?.args[1] === 7, waiting('start')[0]?.args);
+    waiting('start')[0].rej(new Error('no')); await settle();
+
+    await begin();
+    void talk.pauseTalk(); await settle();
+    void talk.resumeTalk(); await settle();
+    waiting('pause')[0].res(state({ state: 'paused', why: 'limit', epoch: 1 })); await settle();
+    ok('a Resume pressed before the pause turned out to be at the limit spends no more', now().phase === 'paused' && now().why === 'limit' && waiting('resume').length === 0, calls.map(c => c.name));
+    void talk.resumeTalk(); await settle();
+    ok('...and the press after it does', waiting('resume').length === 1, calls.map(c => c.name));
+    keyboard = false; document.visibilityState = 'hidden';
+    waiting('resume')[0].res(state({ epoch: 1 })); await settle();
+    ok('a phone put away while Resume was on its way is not listened to', now().phase === 'paused' && micsOpen === 0 && waiting('pause').length === 2, [now().phase, micsOpen]);
+    keyboard = true; document.visibilityState = 'visible';
+    await finish();
 }
 
 {
