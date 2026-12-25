@@ -393,13 +393,22 @@ void main(){if(mode<.5){vec4 c=texture2D(A,u,-.7);gl_FragColor=vec4(c.rgb*v.y,c.
  else if(mode>2.6&&v.y>9.){float W=floor(v.y/2048.),K=(v.y-W*2048.)*.1;vec2 q=abs(u)-vec2(W*.1,K)+K;float d=length(max(q,0.))+min(max(q.x,q.y),0.)-K,a=ss(.6,-.6,d)*v.x,k=exp(-max(d,0.)*max(d,0.)*.03)*.35*v.x*(1.-a)*glow;gl_FragColor=vec4(tone(sign)*(a+k),a+k*.5);} // the plate under the count of the phase in work
  else{float r=length(u*2.-1.),a=ss(1.,.45,r)*v.x;gl_FragColor=vec4(tone(mix(mix(calmc*calmc*.45,foam*.80,dk),lamp,v.y))*a,a);}}`;
 
-// the tide it comes in on: one front, the whole width, with the button as its first water
+// the tide it comes in on and leaves by. Coming in it breaks out of the button, opens to the width of the page beside it, and from there one uneven front
+// runs up, foaming, as the water of the first entry does. Leaving (Go) it is one front over the whole width
 const IN =
     HEAD +
-    `uniform sampler2D T,W,N;uniform vec4 O;uniform vec2 Gv;uniform float t,Rd,dk,Lp;uniform vec3 Bc,c0,c1,c2,c3,foam,glit,acc;
-void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy,b=O.zw+Gv;float rad=min(min(b.x,b.y),Rd);vec2 q=abs(v)-b+rad;float db=length(max(q,0.))+min(max(q.x,q.y),0.)-rad; // the button itself, growing evenly: one edge from the first frame to the last
- float n=texture2D(N,vec2(s.x*.00062+.1,t*.10+s.y*.0003)).b-.5,n2=texture2D(N,vec2(s.x*.0021+.4,s.y*.0006-t*.16)).r-.5,n3=texture2D(N,vec2(s.x*.0085,s.y*.004+t*.1)).r-.5;
- float up=ss(.12,.42,t),d=db+(n*26.+n2*13.+n3*3.)*up,e=-d; // e: how far behind the edge, px
+    `uniform sampler2D T,W,N;uniform vec4 O,Ex;uniform vec2 Gv;uniform vec3 Wv;uniform float t,Rd,dk,Lp,Go;uniform vec3 Bc,c0,c1,c2,c3,foam,glit,acc;
+void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy;
+ float up=mix(ss(.02,.14,t),ss(.12,.42,t),Go),d;
+ if(Go>.5){vec2 b=O.zw+Gv,q=abs(v)-b;d=length(max(q,0.))+min(max(q.x,q.y),0.);
+  d+=((texture2D(N,vec2(s.x*.00062+.1,t*.10+s.y*.0003)).b-.5)*26.+(texture2D(N,vec2(s.x*.0021+.4,s.y*.0006-t*.16)).r-.5)*13.+(texture2D(N,vec2(s.x*.0085,s.y*.004+t*.1)).r-.5)*3.)*up;}
+ else{vec2 q=abs(v)-O.zw+Rd,m=vec2(v.x,-v.y),ax=mix(Ex.xw,Ex.yz,.5+.5*m*inversesqrt(m*m+.35*m.yx*m.yx+1.)),e=m/ax;
+  float bt=length(max(q,0.))+min(max(q.x,q.y),0.)-Rd,l=length(e)+1e-4,k=(1.-l)*l/(length(e/ax)+1e-6);
+  // its waves: small ones while it is small, and they run up faster than it does
+  vec2 p=(m-vec2(0.,Wv.z))*Wv.x;float n=(texture2D(W,p*.00062+vec2(.31,.12+t*.05)).b-.5)*.95+(texture2D(W,p*.0019+vec2(.1-t*.08,.6)).b-.5)*.62+(texture2D(N,p*.0058+.7).r-.5)*.16;
+  n=mix(min(n,.45),min(n,-.12),ss(.10,.55,-k/Wv.y))*Wv.y*ss(0.,.1,t); // so far out a wave would lie on the page as a drop by itself
+  d=min(bt,-k-n);}
+ float e=Go>.5?-d:min(-d,Ex.z+60.); // e: how far behind the edge, px; no deeper anywhere than straight below the front, or a wedge shows over the button
  vec4 o=vec4(0.);float sh=exp(-max(d,0.)/mix(9.,26.,up))*ss(.0,.10,t);o=vec4(vec3(0.),mix(.22,.42,dk)*sh*step(0.,d));
  if(e>-1.){float th=ss(0.,150.,e);vec4 w=texture2D(W,vec2(s.x*.0026,s.y*.0052+t*.55)),w2=texture2D(W,vec2(s.x*.0061+.3,s.y*.0125+t*1.1));
   vec2 g=(w.rg-.5)*.6+(w2.rg-.5)*.5;float home=ss(.70,.97,t),run=exp(-e/260.)*up*(1.-home); // home: at its end the tide is the sea itself, so nothing changes when the sea takes over
@@ -408,10 +417,10 @@ void main(){vec2 s=vec2(gl_FragCoord.x,R.y-gl_FragCoord.y)*px,v=s-O.xy,b=O.zw+Gv
   vec3 c=lin(texture2D(T,clamp((s+off)/(R*px),0.,1.)*vec2(1.,-1.)+vec2(0.,1.)).rgb);
   vec3 body=mix(c2,c3,.35+.3*w.b);c=mix(body,c,max(home,min(1.,ss(.08,.45,t)*ss(20.,300.,e)+.12)));
   c*=1.+(g.y*1.5+g.x*.5)*run*.7;                                // the backs of the small waves that run up behind it
-  float face=ss(Lp,6.,e)*up;c=mix(c,mix(c1,c0,.35)*mix(.92,.80,dk),face*.72);  // the thin lip lets the light through
-  c=mix(c,acc*(1.+.35*ss(.0,.09,t)*ss(-1.,1.,-v.y/O.w)+g.y*1.2*ss(.0,.1,t)),ss(.24,.05,t)); // the button's own colour is the first water
+  float face=ss(Lp*mix(.35+1.3*w.b,1.,Go),6.,e)*up;c=mix(c,mix(c1,c0,.35)*mix(.92,.80,dk),face*.72);  // the thin lip lets the light through
+  c=mix(c,acc*(1.+.35*ss(.0,.09,t)*ss(-1.,1.,-v.y/O.w)+g.y*1.2*ss(.0,.1,t)),mix(ss(.16,.03,t),0.,Go)); // the button's own colour is the first water
   float la=max(texture2D(N,vec2(s.x*.0050,s.y*.0068+t*.22)).a,texture2D(N,vec2(s.x*.0117,s.y*.0150+t*.40)).a*.92);
-  float f=ss(.62,1.05,la*.55+.60*exp(-e/5.))*up;
+  float br=mix(ss(.30,.60,texture2D(N,vec2(s.x*.0024+.2,s.y*.0028+t*.25)).b)*ss(1.05,.55,t),0.,Go),f=ss(.62,mix(1.05,.92,br),la*.55+.60*exp(-e/(5.+34.*br)))*up; // br: where the front breaks, its foam lies broad
   c=mix(c,foam*(.62+.38*la)*mix(1.,.72,dk),f*.88);
   c+=glit*ss(2.4,.0,abs(e-2.))*mix(.22,.35,dk);
   c*=1.-.14*ss(10.,.0,abs(e-15.))*(1.-f)*up;

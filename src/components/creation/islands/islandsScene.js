@@ -3111,7 +3111,7 @@ export function createIslands(canvas, env) {
             u('t', mix(0.97, 0.43, x)); // its clock runs back, so the water runs back too
             u('Bc', -999, -999, 1);
             u('Gv', 2 * w, 2 * h + far - (h + 2 * far) * (0.35 * x + 0.65 * x * x));
-            u('Rd', 0);
+            u('Go', 1);
             u('Lp', mix(70, 26, DK)); // by night a wide lit lip is a pale ribbon across the page
             screen();
         }
@@ -3121,19 +3121,29 @@ export function createIslands(canvas, env) {
             use('in');
             const o = env.origin,
                 wo = ss(0.78, 1.0, now),
-                x = clamp(now / (ENTER - 0.03)),
-                f = 0.3 * x * x * (3 - 2 * x) + 0.7 * (1 - Math.pow(1 - x, 2.3)) * ss(-0.25, 0.3, x);
+                i = now / 0.97,
+                wide = w > h * 0.8,
+                since = (from, to, bend) => Math.pow(Math.max(0, i - from) / (to - from), bend);
             u('R', cw, ch);
             u('px', w / cw);
             u('O', o.x, o.y, o.w / 2, o.h / 2);
+            u('Go', 0);
             u('t', now);
-            u('Lp', 70);
+            u('Rd', o.r);
+            u('Lp', wide ? 70 : 48);
             u('Bc', boatS[0], boatS[1] - 0.3 * ls * boatS[2], 0.55 * ls * boatS[2]);
             {
-                const gy = (Math.max(o.y, h - o.y) + 90) * f + 4 * ss(0, 0.08, now),
-                    need = Math.max(o.x, w - o.x) * 2.1;
-                u('Gv', Math.max(gy * 1.1, need * Math.pow(f, 0.72)), gy);
-                u('Rd', o.r + gy * 0.55);
+                // How far it reaches to the left, the right, up and down. All sides at one speed would be one shape that gets larger;
+                // it goes far past the sides, so the front is nearly level by the time it is at the upper corners.
+                const head = h * (wide ? 0.03 + 0.1 * i : 0.02 + 0.05 * i) * ss(0, 0.12, i),
+                    aside = (wide ? 3.2 : 7) * since(0.03, 0.76, 1.2),
+                    along = wide ? 0 : o.w * 0.75 * ss(0, 0.1, i), // a button as wide as the page lets it out along its whole width
+                    rise = o.y * 1.62 * since(0.1, 0.96, 1.4),
+                    E = [head * 1.5 + along + o.x * aside, head * 1.5 + along + (w - o.x) * aside, head * 1.1 + rise, head + (h - o.y) * 1.4 * since(0.04, 0.4, 1.2) + 2 * rise],
+                    size = wide ? (E[0] + E[1] + E[2] + E[3]) / 4 : E[2] * 1.4;
+                u('Ex', ...E.map((x) => Math.max(1, x)));
+                // the waves of its edge: how small, how high, how far they have run
+                u('Wv', Math.max(1, Math.pow((h * (wide ? 0.5 : 0.7)) / (size + 0.04 * h), 0.55)), h * Math.min(wide ? 0.3 : 0.2, 0.05 + (0.35 * size) / h), h * 0.9 * i);
             }
             screen();
             if (wo > 0) {
