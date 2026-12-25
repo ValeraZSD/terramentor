@@ -1838,7 +1838,7 @@ export function createIslands(canvas, env) {
         ROWS = 40,
         rows = new Map(),
         strip = document.createElement('canvas'),
-        ink = strip.getContext('2d'),
+        ink = strip.getContext('2d', { willReadFrequently: true }), // kept in memory: on the graphics card a phrase now and then came back empty, and stayed so
         rowH = CH + 4,
         rowW = 340;
     strip.width = Math.ceil(rowW * dpr);

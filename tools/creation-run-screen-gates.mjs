@@ -182,6 +182,10 @@ section('a failed first status request is asked again');
     const calls = [];
     const gl = new Proxy({}, { get: (_, name) => (/^[A-Z_]+$/.test(name) ? 1 : (...x) => { calls.push(name); return x.length ? {} : undefined; }) });
     prepareIslands(gl);
+    // Chromium now and then loses what was just drawn on a canvas it keeps on the graphics card, and a
+    // phase stood without its count for the rest of the run. One kept in memory loses nothing.
+    const drawnOn = readFileSync(join(root, 'src/components/creation/islands/islandsScene.js'), 'utf8').match(/getContext\('2d'[^;,]*(, \{[^}]*\})?\)/g) ?? [];
+    check('the words of the picture are written on canvases kept in memory', drawnOn.length >= 2 && drawnOn.every(x => x.includes('willReadFrequently: true')), drawnOn.join(' '));
     check('the picture\'s programs are sent off as soon as they are asked for', calls.includes('linkProgram') && calls.at(-1) === 'flush', calls.slice(-3).join(' '));
 }
 // Reattaching happens once per page: each case below loads the store afresh.
