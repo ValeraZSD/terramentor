@@ -515,19 +515,22 @@ export default function TaskDock() {
     useLayoutEffect(() => {
         if (courseHere == null) setStood(null);
         else if (!allWell || heldOpen) setStood({ on: courseHere, news: beingWritten });
+        // Straight on to another new course: the bar of the first has been left.
+        else setStood(was => (was?.on === courseHere ? was : null));
     }, [courseHere, allWell, heldOpen, beingWritten]);
     useEffect(() => {
         if (!allWell || heldOpen || silent) return;
         let since = Date.now(), end = 0;
         const look = () => {
-            if (pointerRef.current || summaryRef.current) { since = Date.now(); return; }
+            if (pointerRef.current || summaryRef.current || heldRef.current.size) { since = Date.now(); return; }
             if (end || (news && Date.now() - since < autoDismissMs('done'))) return;
             setParting(true);
             end = window.setTimeout(() => setStood(null), motionReduced() ? 0 : EXIT_MS);
         };
         const timer = window.setInterval(look, 500);
-        look();
-        return () => { window.clearInterval(timer); window.clearTimeout(end); setParting(false); };
+        // Not at once: the keyboard may be on its way from a row that went to the one now there.
+        const first = window.setTimeout(look);
+        return () => { window.clearInterval(timer); window.clearTimeout(first); window.clearTimeout(end); setParting(false); };
     }, [allWell, heldOpen, silent, news]);
 
     // Which rows are on their way out, so they keep their place for the length
@@ -621,8 +624,6 @@ export default function TaskDock() {
         for (const id of askedRef.current) if (!live.has(id)) askedRef.current.delete(id);
         for (const id of heldRef.current) if (!live.has(id)) heldRef.current.delete(id);
         for (const id of seenRef.current.keys()) if (!live.has(id)) seenRef.current.delete(id);
-        // No bar, so no pointer on it: the element it was on never said it left.
-        if (live.size === 0) pointerRef.current = false;
         if (live.size <= 1) setExpanded(false);
         setReading(r => (r && !live.has(r.id) ? null : r));
     }, [aiTasks]);
@@ -658,6 +659,8 @@ export default function TaskDock() {
     // Typing on a phone leaves no room for it, as for the places under it: the
     // component stays, so countdowns and announcements go on.
     const shown = aiTasks.length > 0 && !(phone && typing) && !silent;
+    // No bar, so no pointer on it: the element it was on never said it left.
+    useEffect(() => { if (!shown) pointerRef.current = false; }, [shown]);
     useEffect(() => {
         const root = document.documentElement;
         const el = barRef.current;
@@ -741,7 +744,7 @@ export default function TaskDock() {
     const tasks = sortTasks(aiTasks);
     const allLeaving = parting || tasks.every(t => leaving.has(t.id));
     const row = (task: AITaskSummary, first: boolean, only = false) => (
-        <RowExit key={task.id} leaving={leaving.has(task.id)}>
+        <RowExit key={task.id} leaving={leaving.has(task.id) || (only && parting)}>
             <TaskRow
                 task={task}
                 phone={phone}

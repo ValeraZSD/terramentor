@@ -525,6 +525,54 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     await later(0);
     check('...and goes when it is closed', !!card(), false);
 
+    // What held the bar on one page holds nothing on the next.
+    // A new id each time: a row that has cleared itself does not come back.
+    const isWriting = (id) => show([write(id, SONG), first]);
+    const hasEnded = (id, ...more) => show([write(id, SONG, landed), { ...first, progress: { ...first.progress, message: 'the next one' } }, map, ...more]);
+    const mouse = (type) => act(() => {
+        const e = new dom.window.MouseEvent(type, { bubbles: true });
+        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+        card().dispatchEvent(e);
+    });
+    await at(ELSE);
+    mouse('pointerover');
+    await at(OWN);
+    await isWriting('c7');
+    await hasEnded('c7');
+    await later(20000);
+    check('a pointer that was on the bar of another page does not keep this one', !!card(), false);
+    await isWriting('c8');
+    await hasEnded('c8');
+    mouse('pointerover');
+    await later(20000);
+    check('...while one that is on it does', !!card(), true);
+    mouse('pointerout');
+    await later(40000);
+    check('...until it leaves', !!card(), false);
+
+    // Two courses just written, straight from the pages of one to those of the other.
+    await hasEnded('c8', write('c9', MUSIC, landed));
+    await isWriting('c10');
+    await hasEnded('c10');
+    check('its writing has just ended: the page says so', !!card(), true);
+    await at(DASH);
+    check('...the page of the other new course has no bar', !!card(), false);
+    await at(OWN);
+    check('...and back on the first that is no news any more', !!card(), false);
+
+    // The one task left is for another course: a row of its own, not the summary.
+    const other = { ...first, ...MUSIC };
+    await show([other, failed]);
+    keyOn(true);
+    await show([other]);
+    check('the failure is gone and one task for another course is left: a row, with the keyboard on it',
+        [!!summary(), document.activeElement === $$('[data-task-open]')[0]], [false, true]);
+    await later(20000);
+    check('...which stays for as long as the keyboard is there', !!card(), true);
+    act(() => document.activeElement.blur());
+    await later(20000);
+    check('...and no longer', !!card(), false);
+
     await show([]);
     await show([write('c1', MUSIC, landed), lessons, map]);
     await show([lessons, map]);
