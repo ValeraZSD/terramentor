@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Send, Square } from 'lucide-react';
+import { Mic, MicOff, Send, Square } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
 import { TextInput } from '../ui/Field';
 import { useUsd } from '../live/PastSessions';
@@ -11,33 +11,26 @@ import { useTalkWords } from './useTalkWords';
 /** The longest typed turn the server takes (server/routes/talk.js, SAY_MAX). */
 const SAY_MAX = 2000;
 
-/**
- * The microphone's switch, drawn as the talk itself: the same orb that stands
- * on the assistant's button while the assistant is closed, so the two are known
- * for one thing. Filled while the talk is live, and it moves with the voices.
- */
+/** The microphone's switch, beside the field for typing: the two ways to answer in one row. */
 function MicButton() {
     const { t } = useTranslation();
-    const phase = useTalk(s => s.phase);
     const mic = useTalk(s => s.mic);
-    const orb = <TalkOrb size={2.75} place="bar" beside micMark />;
-    // While paused or starting there is no microphone to switch: a mark, not a control.
-    if (phase !== 'live') return orb;
     return (
         <IconButton
             size="lg"
-            round
+            variant="subtle"
             label={mic ? t("Switch the microphone off") : t("Switch the microphone on")}
             onClick={() => switchMic(!mic)}
-            icon={orb}
+            icon={mic ? <Mic className="w-5 h-5" /> : <MicOff className="w-5 h-5" />}
         />
     );
 }
 
-/** Typing instead of saying it. Its button is Stop while the tutor speaks and nothing is typed. While the talk is paused it only holds the words. */
+/** Typing instead of saying it. With the microphone off nobody can talk over the tutor, so its button is Stop then. While the talk is paused it only holds the words. */
 function TypeRow() {
     const { t } = useTranslation();
-    const speaking = useTalk(s => s.speaking);
+    const hush = useTalk(s => s.speaking && !s.mic);
+    const live = useTalk(s => s.phase === 'live');
     const paused = useTalk(s => s.phase === 'paused');
     const text = useTalk(s => s.draft ?? '');
     const [sending, setSending] = useState(false);
@@ -50,6 +43,7 @@ function TypeRow() {
     };
     return (
         <div className="flex items-center gap-2">
+            {live && <MicButton />}
             <TextInput
                 size="lg"
                 className="flex-1 min-w-0 select-text"
@@ -63,7 +57,7 @@ function TypeRow() {
                 placeholder={t("Or type it…")}
                 autoComplete="off"
             />
-            {speaking && !text.trim() ? (
+            {hush && !text.trim() ? (
                 <IconButton size="lg" variant="subtle" onClick={hushTalk} label={t("Stop the tutor speaking")} icon={<Square className="w-4 h-4" />} />
             ) : (
                 <IconButton size="lg" variant="primary" onClick={() => void send()} busy={sending} disabled={!text.trim() || paused} label={t("Send")} tooltip={false} icon={<Send className="w-4 h-4" />} />
@@ -95,7 +89,8 @@ export default function TalkBar() {
     return (
         <div data-talk-bar={mode} className="space-y-3 pt-1">
             <div className="flex items-start gap-3">
-                <MicButton />
+                {/* The orb the assistant's button shows while the assistant is closed, so the two are known for one thing. */}
+                <TalkOrb size={2.75} place="bar" beside />
                 {/* Two lines of room in every state, so the buttons under it stay put. */}
                 <div className="min-h-11 min-w-0 flex-1" role="status" aria-live="polite">
                     <p className="break-words text-body font-semibold leading-6 text-strong">{head}</p>

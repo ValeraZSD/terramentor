@@ -301,11 +301,10 @@ try {
 
         t.f.emit({ type: 'tool', id: 'c1', name: 'show_source', args: { sources: [1, 9] } });
         await settle();
-        const shown = t.events.filter(e => e.type === 'sources');
-        ok('a source is shown only for a passage the server gave out', shown.length === 1 && JSON.stringify(shown[0].sources.map(s => s.n)) === '[1]', shown);
+        ok('a source is shown only for a passage the server gave out', JSON.stringify(t.f.answers.at(-1).response.shown) === '[1]', t.f.answers.at(-1));
         t.f.emit({ type: 'tool', id: 'c2', name: 'show_source', args: { sources: [7] } });
         await settle();
-        ok('a number it made up is refused', t.events.filter(e => e.type === 'sources').length === 1 && !!t.f.answers.at(-1).response.error, t.f.answers.at(-1));
+        ok('a number it made up is refused', !!t.f.answers.at(-1).response.error, t.f.answers.at(-1));
         heard(t.f, 'What does it do?');
         speaks(t.f, 'It takes up red light.');
         t.f.emit({ type: 'turn' });
@@ -718,6 +717,28 @@ try {
     }
 
     section('3. nothing runs unattended');
+    {
+        // An answer the engine is cut off in is billed, and the count for it never comes.
+        const second = Buffer.alloc(48_000).toString('base64');
+        const cut = async (over) => {
+            const t = await makeTalk({ limitUsd: 0.5, ...over });
+            t.f.emit(costing(0.3));
+            for (let i = 0; i < 10; i++) t.f.emit({ type: 'audio', data: second });
+            return t;
+        };
+        const paused = await cut();
+        paused.s.pause();
+        const one = paused.s.state();
+        ok('an answer cut off by a pause is counted, from the voice that came', Math.abs(one.usd - (0.6 + 250 * 12 / 1e6)) < 1e-9, one.usd);
+        ok('...and the limit it went past is said', one.why === 'limit', one.why);
+        const over = await cut();
+        over.s.end('learner');
+        ok('...and so is one cut off by the end', Math.abs(over.ended.usd - 0.603) < 1e-9, over.ended.usd);
+        const whole = await cut({ limitUsd: 5 });
+        whole.f.emit({ type: 'turn' }); whole.f.emit(costing(0.1));
+        whole.s.pause();
+        ok('an answer the engine counted is not counted twice', Math.abs(whole.s.state().usd - 0.4) < 1e-5, whole.s.state().usd);
+    }
     {
         const t = await makeTalk();
         t.f.emit(costing(0.3));

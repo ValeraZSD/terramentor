@@ -1800,7 +1800,7 @@ section('a line about the talk points at its button');
     check('a line with nothing to point at goes by itself, unseen', !hint());
     covered = false;
     await open(true); await open(false);
-    check('...so it is still said the first time the button can be seen', /goes on here/.test(shown()), shown());
+    check('...so it is still said the first time the button can be seen', /Still listening/.test(shown()), shown());
     await open(true); await open(false);
     check('...and never again', !hint(), shown());
     is('data-talk-way', 'here');

@@ -68,6 +68,7 @@ export default function TalkGuide() {
     const panelOpen = useStore(s => s.assistantOpen);
     const phase = useTalk(s => s.phase);
     const why = useTalk(s => s.why);
+    const mic = useTalk(s => s.mic);
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const over = useTalk(s => s.over);
@@ -104,8 +105,8 @@ export default function TalkGuide() {
         if (news && news !== told.current) {
             setText(paused ? head : end);
             onShown.current = () => { told.current = news; };
-        } else if (runs && phase !== 'paused' && !seen()) {
-            setText(t("The talk goes on here. Press to open it."));
+        } else if (runs && phase !== 'paused' && mic && !seen()) {
+            setText(t("Still listening. Press here to pause or end the talk."));
             onShown.current = () => { try { localStorage.setItem(SEEN_KEY, '1'); } catch { /* private mode: said again next time */ } };
         } else setText('');
         // Said when it happens, not again when its words change.
@@ -128,7 +129,8 @@ function Bubble({ text, onShown, onDone }: { text: string; onShown: () => void; 
     useLayoutEffect(() => {
         let misses = 0, shown = false;
         const follow = () => {
-            const box = ref.current?.getBoundingClientRect();
+            // Its full size: what is on screen is smaller while it opens.
+            const box = ref.current && { width: ref.current.offsetWidth, height: ref.current.offsetHeight };
             const to = place()?.getBoundingClientRect();
             // The button may be a moment behind the screen that brings it; a screen without one has nothing to point at.
             if (!box || !to) { if (++misses > 5) said.current.onDone(); return; }

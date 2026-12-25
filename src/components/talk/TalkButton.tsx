@@ -30,7 +30,9 @@ export default function TalkButton({ about, conversationId = null, size = 'sm', 
     const { t } = useTranslation();
     const offered = useTalkOffered();
     const openAssistant = useStore(s => s.openAssistant);
-    if (!offered) return null;
+    const runs = useTalk(s => s.phase !== 'idle');
+    // One talk at a time: the assistant's button is the way to the one that runs.
+    if (!offered || runs) return null;
     return (
         <IconButton
             data-talk-start=""

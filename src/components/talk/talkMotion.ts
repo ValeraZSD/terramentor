@@ -152,13 +152,11 @@ interface Mote { x: number; y: number; vx: number; vy: number; age: number; r: n
 /** What one orb remembers from frame to frame. */
 export interface OrbMemory { motes: Mote[]; loud: boolean }
 
-export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, colour: { accent: string; mark: string; idle: string; rim: string }, memory: OrbMemory, { over, beside, glyph }: {
+export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, colour: { accent: string; mark: string; idle: string; rim: string }, memory: OrbMemory, { over, beside }: {
     /** A word stands right under the orb: what is around it fades out before it gets there. */
     over: boolean;
     /** Words stand right beside it: its waves stay close. */
     beside: boolean;
-    /** The orb draws its own mark for speaking and thinking. */
-    glyph: boolean;
 }): void {
     const { mix, learner, tutor, still } = f;
     const m = box / 2, r = box / ORB_ROOM / 2;
@@ -250,21 +248,19 @@ export function drawOrb(c: CanvasRenderingContext2D, box: number, f: TalkFrame, 
         light.addColorStop(0, rgb(colour.mark, 0.24 * live)); light.addColorStop(1, rgb(colour.mark, 0));
         circle(r); c.fillStyle = light; c.fill();
     }
-    if (glyph) {
-        c.lineCap = 'round';
-        if (mix.speak > 0) {
-            c.lineWidth = r * 0.15; c.strokeStyle = rgb(colour.mark, mix.speak);
-            for (let i = 0; i < 4; i++) {
-                const tall = still ? [0.18, 0.36, 0.28, 0.14][i] : 0.05 + (0.1 + 0.42 * tutor) * (0.55 + 0.45 * Math.sin(f.out * (3.1 + i * 0.9) + i * 1.9));
-                const x = m + (i - 1.5) * r * 0.3;
-                c.beginPath(); c.moveTo(x, m - r * tall); c.lineTo(x, m + r * tall); c.stroke();
-            }
+    c.lineCap = 'round';
+    if (mix.speak > 0) {
+        c.lineWidth = r * 0.15; c.strokeStyle = rgb(colour.mark, mix.speak);
+        for (let i = 0; i < 4; i++) {
+            const tall = still ? [0.18, 0.36, 0.28, 0.14][i] : 0.05 + (0.1 + 0.42 * tutor) * (0.55 + 0.45 * Math.sin(f.out * (3.1 + i * 0.9) + i * 1.9));
+            const x = m + (i - 1.5) * r * 0.3;
+            c.beginPath(); c.moveTo(x, m - r * tall); c.lineTo(x, m + r * tall); c.stroke();
         }
-        if (mix.think > 0) {
-            for (let i = 0; i < 3; i++) {
-                c.beginPath(); c.arc(m + (i - 1) * r * 0.42, m, r * 0.11, 0, TAU);
-                c.fillStyle = rgb(colour.mark, mix.think * (still ? 1 : 0.7 + 0.3 * Math.sin(f.round * 5 - i * 0.9))); c.fill();
-            }
+    }
+    if (mix.think > 0) {
+        for (let i = 0; i < 3; i++) {
+            c.beginPath(); c.arc(m + (i - 1) * r * 0.42, m, r * 0.11, 0, TAU);
+            c.fillStyle = rgb(colour.mark, mix.think * (still ? 1 : 0.7 + 0.3 * Math.sin(f.round * 5 - i * 0.9))); c.fill();
         }
     }
 
@@ -310,7 +306,9 @@ export function drawEdge(c: CanvasRenderingContext2D, w: number, h: number, f: T
         return hold + voice * room * near * (0.52 + 0.33 * Math.sin(d * 0.115 + way) + 0.15 * Math.sin(d * 0.061 + way * 0.7 + 1));
     };
     const from = Math.max(0, x - REACH), to = Math.min(w, x + REACH);
-    const y = (up: number) => (down ? 0.5 + up : h - 0.5 - up);
+    // As thick as the browser draws the bar's own border, which it lies on: whole pixels of the screen.
+    const px = c.getTransform().a || 1, thick = Math.max(1, Math.floor(px)) / px;
+    const y = (up: number) => (down ? thick / 2 + up : h - thick / 2 - up);
     c.beginPath(); c.moveTo(from, y(0));
     for (let at = from; at < to; at += 2) c.lineTo(at, y(tall(at)));
     c.lineTo(to, y(tall(to)));
@@ -319,7 +317,7 @@ export function drawEdge(c: CanvasRenderingContext2D, w: number, h: number, f: T
     c.fillStyle = colour.bar; c.fill();
     c.restore();
     const edge = () => { c.beginPath(); for (let at = from; at < to; at += 2) c.lineTo(at, y(tall(at))); c.lineTo(to, y(tall(to))); };
-    edge(); c.lineWidth = 1; c.strokeStyle = colour.line; c.stroke();
+    edge(); c.lineWidth = thick; c.strokeStyle = colour.line; c.stroke();
     if (voice > 0.004) {
         const lit = c.createLinearGradient(x - REACH, 0, x + REACH, 0);
         lit.addColorStop(0.1, rgb(colour.accent, 0)); lit.addColorStop(0.5, rgb(colour.accent, Math.min(1, voice * 1.6))); lit.addColorStop(0.9, rgb(colour.accent, 0));

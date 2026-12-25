@@ -56,7 +56,6 @@ export type TalkEvent =
     /** The learner's words still waiting for their turn to end, after one ended. */
     | { type: 'open'; heard: string }
     | { type: 'turn' } | { type: 'interrupted' }
-    | { type: 'sources'; sources: { n: number; title: string }[] }
     | { type: 'searching'; query: string }
     | { type: 'searched'; query: string; found: number | null }
     | { type: 'error'; kind: string }

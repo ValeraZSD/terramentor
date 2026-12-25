@@ -11,7 +11,7 @@ const ROOM = `${ORB_ROOM * 100}%`;
  * go, and whether the microphone is on, from its mark. Only a picture: the
  * control it stands in carries the words. Drawn outside React (`talkMotion`).
  */
-export default function TalkOrb({ size, place, over = false, beside = false, micMark = false }: {
+export default function TalkOrb({ size, place, over = false, beside = false }: {
     /** Across, in rem: it grows with the interface. */
     size: number;
     /** `way`: on a button that leads to the talk; `bar`: in the talk itself. The flight goes from one to the other (TalkGuide). */
@@ -20,8 +20,6 @@ export default function TalkOrb({ size, place, over = false, beside = false, mic
     over?: boolean;
     /** Words stand right beside it. */
     beside?: boolean;
-    /** Always the microphone's own mark: on the switch of the microphone. */
-    micMark?: boolean;
 }) {
     const mode = useTalk(talkMode);
     const ref = useRef<HTMLCanvasElement>(null);
@@ -32,12 +30,12 @@ export default function TalkOrb({ size, place, over = false, beside = false, mic
         const memory: OrbMemory = { motes: [], loud: false };
         return onTalkFrame(f => {
             const canvas = openCanvas(el);
-            if (canvas) drawOrb(canvas.c, canvas.w, f, colours(), memory, { over, beside, glyph: !micMark });
+            if (canvas) drawOrb(canvas.c, canvas.w, f, colours(), memory, { over, beside });
         });
-    }, [over, beside, micMark]);
+    }, [over, beside]);
 
     // Speaking and thinking are drawn with the orb, live.
-    const mark = mode === 'paused' ? 'pause' : mode === 'mic-off' ? 'off' : !micMark && (mode === 'speaking' || mode === 'thinking' || mode === 'looking') ? null : 'mic';
+    const mark = mode === 'paused' ? 'pause' : mode === 'mic-off' ? 'off' : mode === 'speaking' || mode === 'thinking' || mode === 'looking' ? null : 'mic';
     const filled = mode !== 'paused' && mode !== 'mic-off' && mode !== 'starting' && mode !== 'reconnecting';
     const icon = (shown: boolean) => `absolute h-1/2 w-1/2 transition-opacity duration-200 ${shown ? '' : 'opacity-0'}`;
     return (

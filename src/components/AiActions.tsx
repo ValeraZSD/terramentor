@@ -201,8 +201,11 @@ export function describeLookups(actions: AiAction[] | null | undefined, tr: TFun
         switch (tool) {
             case 'search_web':
                 return tr("searched the web {{count}} times", { count });
+            case 'find_in_course': {
+                const looked = tr("Looked through this course");
+                return looked.charAt(0).toLocaleLowerCase() + looked.slice(1);
+            }
             case 'find_in_library':
-            case 'find_in_course':
                 return tr("looked through your library {{count}} times", { count });
             case 'find_in_chats':
                 return tr("looked through your old chats {{count}} times", { count });

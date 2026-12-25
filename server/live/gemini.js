@@ -168,6 +168,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     let ws = null;
     let ready = false;
     let everReady = false;
+    /** A resume that starts a new session, not yet up: nothing is lost by trying again. */
+    let afresh = false;
     /** @type {'open' | 'paused' | 'closed'} */
     let wanted = 'open';
     let attempts = 0;
@@ -266,7 +268,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
     /** @param {EngineError} error */
     function retryOr(error) {
         if (wanted !== 'open') return;
-        if (!handle || attempts >= retryDelaysMs.length) return sayClosed(error);
+        if ((!handle && !afresh) || attempts >= retryDelaysMs.length) return sayClosed(error);
         const delay = retryDelaysMs[attempts++];
         if (!delay) { connect(); return; }
         setTimeout(() => { if (wanted === 'open' && !ws) connect(); }, delay).unref?.();
@@ -281,6 +283,7 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             clearSetupTimer();
             ready = true;
             everReady = true;
+            afresh = false;
             attempts = 0;
             // Instructions changed after the setup went out (a new level, a note) are not in it.
             if (config.instructions !== givenInstructions) sendNow(instructionsMessage(config.instructions));
@@ -436,7 +439,8 @@ export function geminiEngine({ key, onEvent, open = safeWebSocket, retryDelaysMs
             // instructions, and answers to the old session's calls would name calls it never made.
             // The same holds for a pause before the engine gave any handle: the resume starts afresh.
             if (now() - pausedAt > (config.voiceOnly ? TALK_HANDLE_TTL_MS : HANDLE_TTL_MS)) handle = '';
-            if (!handle) heldAnswers = [];
+            afresh = !handle;
+            if (afresh) heldAnswers = [];
             connect();
         },
         close() {
