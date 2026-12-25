@@ -89,7 +89,7 @@ const modules = `
     export * from './src/offline/courses';
     export * from './src/offline/downloads';
     export { canReloadNow } from './src/utils/freshness';
-    export { askDevice, deviceTake } from './src/offline/engineClient';
+    export { askDevice, deviceTake } from './src/offline/askEngine';
     export { allAnswers, answersRead } from './src/offline/answerStore';
     export { rateCard, unrateCard } from './src/offline/ratings';
     export { giveAnswer, sendWaiting } from './src/offline/answerSender';
@@ -174,6 +174,8 @@ const halfOf = (d, rest) => (r) => (isCopy(r) && r.path.includes(`/${d.id}/`) ? 
 const toBeWritten = (d, lessons = 0, topics = 1) => ({ status: 200, headers: { etag: '"to be written"' }, body: JSON.stringify({ ...offlineCopy(d.id).copy, holds: { topics, lessons, files: true } }) });
 /** The computer is there, and no newer copy of a course comes from it. */
 const NO_COPY = (r) => (isCopy(r) ? 'cut' : 'pass');
+/** The computer is there, and every copy is as it was. The list of all courses is in each: one that another scenario adds meanwhile would make them new. */
+const NOTHING_NEW = (r) => (isCopy(r) ? { status: 304 } : 'pass');
 
 // ---- the library ---------------------------------------------------------------
 
@@ -1332,9 +1334,11 @@ scenario('a database filled ahead, while the computer is there', async (c) => {
     const [here, there] = [await starts(tab), await starts(beside)];
     c.check('…by one of the windows, once', same([...here, ...there], ['2 copies']), [here, there]);
     c.check('…whose engine does not stay', await until(async () => await ended() === 1), await ended());
+    g.rule = NOTHING_NEW;
     await tab.run(inPage.refresh);
     await sleep(2_000);
-    c.check('asked about again, and nothing has changed: it is left as it is', same([...await starts(tab), ...await starts(beside)], []));
+    const again = [await starts(tab), await starts(beside)];
+    c.check('asked about again, and nothing has changed: it is left as it is', same(again, [[], []]), [again, await tab.run(() => t.serverDown())]);
     await c.off(g, tab);
     c.check('the computer goes: the engine opens it', (await tab.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(tab), ['filled']));
     db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed', mine.node);
@@ -1372,9 +1376,11 @@ scenario('a phone with little room for a filled database', async (c) => {
     const by = Object.keys(FILES).join();
     c.check('none: that is written down', await until(async () => (await filledWith(little)).by === by, 15_000) && (await filledWith(little)).size === 0, await filledWith(little));
     const once = await starts(little);
+    g.rule = NOTHING_NEW;
     await little.run(inPage.refresh);
     await sleep(2_000);
-    c.check('…and it is not filled ahead again for nothing', same([once, await starts(little)], [['1 copies'], []]), once);
+    const twice = await starts(little);
+    c.check('…and it is not filled ahead again for nothing', same([once, twice], [['1 copies'], []]), [once, twice]);
     await c.off(g, little);
     c.check('…the course opens from its copy', (await little.run(inPage.read, 'getNodes', mine.id)).got?.length === 1 && same(await starts(little), ['1 copies']));
     const tries = await little.run(() => globalThis.tries);
@@ -1419,10 +1425,12 @@ scenario('a phone with little room for a filled database', async (c) => {
     await updated.run(inPage.read, 'getNodes', mine.id);
     c.check('fixture: one is kept once more', await until(async () => (await filledWith(updated)).size > 0), await filledWith(updated));
     await c.back(g, updated);
+    // The page looks by itself as the computer comes back, and has been past the files then.
+    await updated.run(inPage.refresh);
     await updated.run(async () => { await caches.delete('terramentor-offline'); globalThis.isTight = true; });
     await updated.run(inPage.refresh);
     const files = await updated.run(async () => (await (await caches.open('terramentor-offline')).keys()).map((r) => new URL(r.url).pathname));
-    c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated)]);
+    c.check("…and so has the engine's own file, when an update has brought another", same(files.sort(), Object.keys(FILES).sort()) && (await filledWith(updated)).size === 0, [files, await filledWith(updated), await updated.run(() => t.serverDown())]);
 });
 
 scenario('a phone without the memory for a second database beside the engine', async (c) => {
@@ -1436,11 +1444,12 @@ scenario('a phone without the memory for a second database beside the engine', a
     await c.off(g, tab);
     const r = await tab.run(inPage.read, 'getNodes', mine.id);
     c.check('the computer goes: the course opens from its copy', r.got?.length === 1 && same(await starts(tab), ['1 copies']), r);
-    g.rule = UP;
+    g.rule = NOTHING_NEW;
     tab = await c.open(g, 'ahead');
     await tab.run(inPage.refresh);
     await sleep(2_000);
-    c.check('…and it is not filled ahead again for nothing', same(await starts(tab), []));
+    const again = await starts(tab);
+    c.check('…and it is not filled ahead again for nothing', same(again, []), [again, await tab.run(() => t.serverDown())]);
 });
 
 scenario('a first download that was cut short', async (c) => {

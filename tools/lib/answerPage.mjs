@@ -81,7 +81,7 @@ const bundle = (await esbuild.build({
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
     // What a course kept here makes of a check is the case's to say (`deviceSays`): jsdom has no Worker.
     plugins: [{ name: 'device', setup(b) {
-        b.onResolve({ filter: /\/engineClient$/ }, ({ importer }) => (/[\\/]offline[\\/]checks\.ts$/.test(importer) ? { path: 'device', namespace: 'device' } : undefined));
+        b.onResolve({ filter: /\/askEngine$/ }, ({ importer }) => (/[\\/]offline[\\/]checks\.ts$/.test(importer) ? { path: 'device', namespace: 'device' } : undefined));
         b.onLoad({ filter: /.*/, namespace: 'device' }, () => ({ contents: 'export const deviceTake = async (id) => globalThis.__deviceTake?.(id) ?? null;', loader: 'js' }));
     } }],
     // --root may name a bare copy of src/ with no packages of its own.

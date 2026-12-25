@@ -13,8 +13,7 @@
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
 import { engineFiles } from '../sw-register';
-import { coursesOpen, dropFilled, dropLeftFilled, engineStart, FILES, heldCourses, isUnfilled, journalAnswers, keepFilled, onCoursesChange, type Filled } from './courses';
-import { MARK } from './fromDevice';
+import { coursesOpen, dropFilled, engineStart, FILES, heldCourses, isUnfilled, journalAnswers, keepFilled, onCoursesChange, type Filled } from './courses';
 
 export interface DeviceRequest {
     method: string; url: string; headers?: Record<string, string>; body?: unknown;
@@ -180,9 +179,6 @@ export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> =
 /** What this device makes of an answer that waits to be sent, or null: the reply its request would get. */
 export const deviceTake = (id: string): Promise<DeviceReply | null> => ofEngine(e => e.given.get(id));
 
-/** The reply as the page reads one. It says where it is from: the computer it is not. */
-export const asResponse = ({ status, headers, text }: DeviceReply, mark = '1'): Response => new Response(text, { status, headers: { ...headers, [MARK]: mark } });
-
 /** Fill a database for the next start, where that would have to. One tab does it for all. */
 async function fillAhead(): Promise<void> {
     const files = engineFiles();
@@ -204,21 +200,23 @@ async function fillAhead(): Promise<void> {
 let soon: ReturnType<typeof setTimeout> | undefined;
 function fillSoon(): void {
     clearTimeout(soon);
-    if (!heldCourses().length) void dropLeftFilled().catch((e) => { console.error('[study engine] what it filled is still here:', e); });
-    else soon = setTimeout(() => { void fillAhead().catch((e) => { console.error('[study engine]', e); }); }, AT_REST_MS);
+    if (heldCourses().length) soon = setTimeout(() => { void fillAhead().catch((e) => { console.error('[study engine]', e); }); }, AT_REST_MS);
 }
 
 if (typeof window !== 'undefined') {
     onCoursesChange(fillSoon);
     fillSoon();
+    // Started now, it is there when the first screen asks.
+    const startAhead = () => { if (serverDown() && coursesOpen()) void inTurn(upToDate); };
+    startAhead();
     let leaves: ReturnType<typeof setTimeout> | null = null;
     onServerReachChange(() => {
         if (leaves) clearTimeout(leaves);
         // What was missing may have come since: it is tried again when the computer goes, too.
         failures = 0;
         hopeless = '';
-        // Started now, it is there when the first screen asks.
-        if (serverDown()) { if (coursesOpen()) void inTurn(upToDate); return; }
+        startAhead();
+        if (serverDown()) return;
         leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
     });
 }
