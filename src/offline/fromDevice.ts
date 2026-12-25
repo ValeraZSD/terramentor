@@ -4,11 +4,14 @@
 // what was answered here since. It is there to be shown. What is on the
 // computer may be newer, so it is never what an edit starts from, and it is
 // read again once the computer is back.
+import type { DeviceReply } from './engineClient';
 
-/** Set on every reply this device made (`engineClient.ts`). */
+/** Set on every reply this device made. */
 export const MARK = 'x-study-engine';
 /** Its value on a reply the computer has none of: asked again, it would come from here again. */
 export const ONLY_HERE = 'only';
+/** What this device said, as the page reads a reply. It says where it is from: the computer it is not. */
+export const asResponse = ({ status, headers, text }: DeviceReply, mark = '1'): Response => new Response(text, { status, headers: { ...headers, [MARK]: mark } });
 
 const here = new WeakSet<object>();
 

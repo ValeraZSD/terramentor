@@ -14,7 +14,7 @@ import { giveAnswer, onAnswerSettled, takenMeanwhile } from './answerSender';
 import { allAnswers, onAnswersChange, useWaiting, writeAnswer, type WaitingAnswer } from './answerStore';
 import { dropBegun } from './begunChecks';
 import { keptHere } from './courses';
-import { deviceTake } from './engineClient';
+import { deviceTake } from './askEngine';
 // First in line to hear of an answer (`onAnswerSettled`): what the computer makes of a check is its word from after it took it.
 import './topicEnds';
 import { topicName } from './topicNames';

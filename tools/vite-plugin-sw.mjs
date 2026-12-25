@@ -39,7 +39,8 @@ const PUBLIC_SHELL = ['boot-guard.js', 'lang-boot.js', 'theme-boot.js', 'update-
 /** What the first screen does without and an offline launch must not: the
  *  feed's cards, what the app frame opens over any page and the other screens,
  *  each fetched by its own import (`feed/feedCards.tsx`, `overlays.tsx`,
- *  `App.tsx`), with the Markdown and KaTeX they bring. Installed with the shell,
+ *  `App.tsx`), with the Markdown and KaTeX they bring, and the page side of the
+ *  study engine (`offline/askEngine.ts`). Installed with the shell,
  *  so a lesson opens offline though none was opened online. The app fetches all
  *  of it in its first idle moment anyway. `tools/freshness-gates.mjs` holds this
  *  list to the imports in those files. */
@@ -56,6 +57,7 @@ export const ON_DEMAND = [
     'src/components/Settings.tsx',
     'src/components/AtlasView.tsx',
     'src/components/ScheduleModal.tsx',
+    'src/offline/engineClient.ts',
 ];
 /** The faces nearly every formula is set in (`src/utils/mathFonts.ts`); the
  *  rest are kept the first time a page draws them. */

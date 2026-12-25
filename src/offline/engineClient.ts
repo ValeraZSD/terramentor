@@ -6,11 +6,14 @@
 // One at a time, in the order asked: a request sees every answer given before
 // it. The worker is thrown away, never mended, when what it was started with
 // is no longer so: another copy, or an answer that was not to count after all.
+//
+// Filling its database is most of a start. So it is filled while the computer is
+// there, once the copies have come to rest, and kept (courses.ts): a start
+// without the computer opens it, however many courses there are.
 import { onServerReachChange, serverDown } from '../utils/serverReach';
 import { allAnswers, answersKnown, type WaitingAnswer } from './answerStore';
 import { engineFiles } from '../sw-register';
-import { courseTexts, coursesOpen, FILES, heldCourses, journalAnswers } from './courses';
-import { MARK } from './fromDevice';
+import { coursesOpen, dropFilled, engineStart, FILES, heldCourses, isUnfilled, journalAnswers, keepFilled, onCoursesChange, type Filled } from './courses';
 
 export interface DeviceRequest {
     method: string; url: string; headers?: Record<string, string>; body?: unknown;
@@ -24,8 +27,10 @@ const START_MS = 60_000;
 const REPLY_MS = 30_000;
 /** Its files are on this device. One the browser has cleared may still come from the computer, unless that is silent. */
 const FILE_MS = 10_000;
-/** How long it stays after the computer is back, which may be for a moment. */
+/** How long it stays unasked while the computer is there, which may be for a moment. */
 const LINGER_MS = 2 * 60_000;
+/** How long the copies are left to change before a database is filled from them. */
+const AT_REST_MS = 20_000;
 
 interface Engine {
     /** What it was started with. */
@@ -37,11 +42,15 @@ interface Engine {
 }
 
 let engine: Engine | null = null;
-/** Started twice with this, it failed twice. Until the computer has been back: what was missing may have come from it. */
+/** Started twice with this, it failed twice. Until the computer comes or goes: what was missing may have come from it. */
 let hopeless = '';
 let failures = 0;
 /** Did the last one start, and take every answer? What fails after that is one request's. */
 let up = false;
+/** Was the last one given a database that was filled before? */
+let filledBefore = false;
+/** What the last one filled is on its way to the disk. */
+let keeping: Promise<void> = Promise.resolve();
 
 function stop(): void {
     engine?.worker.terminate();
@@ -60,16 +69,21 @@ async function fileOf(url: string): Promise<ArrayBuffer | null> {
     return res?.ok ? res.arrayBuffer() : null;
 }
 
+/** The engine by name: another with every change of it. In development its files keep their names, so there it is another on every page. */
+const nameOf = (files: readonly string[]) => (files[0].startsWith('/@') ? `${performance.timeOrigin}` : files.join());
+
 async function start(key: string): Promise<Engine | null> {
     const files = engineFiles();
     if (!files) return null;
-    const [texts, wasm] = await Promise.all([
+    const [from, wasm] = await Promise.all([
         // Read twice already (disk.ts): the disk's failure, not the engine's.
-        courseTexts(heldCourses()).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
+        engineStart(heldCourses(), nameOf(files)).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
         fileOf(files[1]),
     ]);
     if (!wasm) hopeless = key;
-    if (!texts || !wasm) return null;
+    if (!from || !wasm) return null;
+    const { filled, copies, of } = from;
+    filledBefore = !!filled;
     const worker = new Worker(files[0]);
     const waiting = new Map<number, { ok: (reply: DeviceReply | null) => void; bad: (e: Error) => void }>();
     let last = 0;
@@ -77,9 +91,9 @@ async function start(key: string): Promise<Engine | null> {
         worker.onerror = (e) => { e.preventDefault(); bad(new Error(e.message || 'The study engine could not be loaded')); };
     });
     broken.catch((e) => { for (const w of waiting.values()) w.bad(e); });
-    const ready = new Promise<void>((ok, bad) => {
+    const ready = new Promise<Filled | undefined>((ok, bad) => {
         worker.onmessage = ({ data }) => {
-            if (data.ready) return ok();
+            if (data.ready) return ok(data.filled);
             if (data.failed) return bad(new Error(data.failed));
             const asked = waiting.get(data.id);
             waiting.delete(data.id);
@@ -87,9 +101,10 @@ async function start(key: string): Promise<Engine | null> {
             else asked?.ok(data.reply);
         };
     });
-    worker.postMessage({ wasm, copies: texts }, [wasm]);
+    worker.postMessage({ wasm, filled, copies }, [wasm, ...(filled ? [filled.bytes.buffer] : [])]);
     try {
-        await within(Promise.race([ready, broken]), START_MS, 'start');
+        const made = await within(Promise.race([ready, broken]), START_MS, 'start');
+        if (of) keeping = keepFilled(made, of);
     } catch (e) {
         worker.terminate();
         throw e;
@@ -140,18 +155,28 @@ async function upToDate(): Promise<Engine | null> {
 let turn: Promise<unknown> = Promise.resolve();
 /** What fails is tried once more before the next has its turn: nothing would ask again for a part of a screen that did not come. */
 function inTurn<T>(work: () => Promise<T | null>): Promise<T | null> {
-    const failed = (e: unknown) => {
+    const failed = async (e: unknown) => {
         console.error('[study engine]', e);
         stop();
         if (!up && ++failures >= 2) hopeless = keyOf();
+        // It may be what is wrong: the next one fills its own.
+        if (filledBefore && !up) await dropFilled().catch(() => { /* nor can it be read again */ });
         return null;
     };
-    const mine = turn.then(work).catch((e) => { failed(e); return work(); }).catch(failed);
+    const mine = turn.then(work).catch(async (e) => { await failed(e); return work(); }).catch(failed);
     turn = mine;
     return mine;
 }
 
+let leaves: ReturnType<typeof setTimeout> | undefined;
+function leaveSoon(): void {
+    clearTimeout(leaves);
+    if (!serverDown()) leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+}
+
 const ofEngine = (ask: (engine: Engine) => Promise<DeviceReply | null> | DeviceReply | null | undefined): Promise<DeviceReply | null> => inTurn(async () => {
+    // Also asked while the computer is there, about an answer that did not take.
+    leaveSoon();
     const e = await upToDate();
     return (e && await ask(e)) ?? null;
 });
@@ -162,17 +187,41 @@ export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> =
 /** What this device makes of an answer that waits to be sent, or null: the reply its request would get. */
 export const deviceTake = (id: string): Promise<DeviceReply | null> => ofEngine(e => e.given.get(id));
 
-/** The reply as the page reads one. It says where it is from: the computer it is not. */
-export const asResponse = ({ status, headers, text }: DeviceReply, mark = '1'): Response => new Response(text, { status, headers: { ...headers, [MARK]: mark } });
+/** Fill a database for the next start, where that would have to. One tab does it for all. */
+async function fillAhead(): Promise<void> {
+    const files = engineFiles();
+    if (!files || serverDown() || !coursesOpen()) return;
+    await navigator.locks?.request('terramentor-engine-fill', { ifAvailable: true }, async (lock) => {
+        if (!lock || !await isUnfilled(nameOf(files))) return;
+        await inTurn(async () => {
+            if (serverDown()) return null;
+            // The one that is here has other copies.
+            stop();
+            engine = await start(keyOf()).catch((e) => { console.error('[study engine] no database could be filled ahead:', e); return null; });
+            // The computer went meanwhile: then it is the one that is asked now.
+            if (!serverDown()) stop();
+            return null;
+        });
+        await keeping;
+    });
+}
+let soon: ReturnType<typeof setTimeout> | undefined;
+function fillSoon(): void {
+    clearTimeout(soon);
+    if (heldCourses().length) soon = setTimeout(() => { void fillAhead().catch((e) => { console.error('[study engine]', e); }); }, AT_REST_MS);
+}
 
 if (typeof window !== 'undefined') {
-    let leaves: ReturnType<typeof setTimeout> | null = null;
+    onCoursesChange(fillSoon);
+    fillSoon();
+    // Started now, it is there when the first screen asks.
+    const startAhead = () => { if (serverDown() && coursesOpen()) void inTurn(upToDate); };
+    startAhead();
     onServerReachChange(() => {
-        if (leaves) clearTimeout(leaves);
-        // Started now, it is there when the first screen asks.
-        if (serverDown()) { if (coursesOpen()) void inTurn(upToDate); return; }
+        // What was missing may have come since: it is tried again when the computer goes, too.
         failures = 0;
         hopeless = '';
-        leaves = setTimeout(() => { void inTurn(async () => { if (!serverDown()) stop(); return null; }); }, LINGER_MS);
+        leaveSoon();
+        startAhead();
     });
 }
