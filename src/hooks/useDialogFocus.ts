@@ -135,8 +135,8 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
         // over its placeholder), the opener read while rendering went with that
         // one, which has given focus back by now: its opener is ours too.
         const seen = openerRef.current;
-        const self: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null };
-        stack.push(self);
+        const token: OpenDialog = { container, opener: seen?.isConnected ? seen : document.activeElement as HTMLElement | null };
+        stack.push(token);
         lockScroll();
 
         // A child that focused itself (autoFocus, its own effect) already chose.
@@ -150,7 +150,7 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
         }
 
         const onKey = (e: KeyboardEvent) => {
-            if (stack[stack.length - 1] !== self) return;
+            if (stack[stack.length - 1] !== token) return;
             if (e.key === 'Escape') {
                 if (!e.isComposing) optsRef.current.onEscape?.(e);
             } else if (e.key === 'Tab' && !e.defaultPrevented && container) {
@@ -173,9 +173,9 @@ export function useDialogFocus(open: boolean, containerRef: RefObject<HTMLElemen
         return () => {
             releaseBack?.();
             document.removeEventListener('keydown', onKey);
-            const i = stack.indexOf(self);
+            const i = stack.indexOf(token);
             if (i >= 0) stack.splice(i, 1);
-            const { opener } = self;
+            const { opener } = token;
             // Closed under a dialog it opened (a form that hands over to the
             // screen of what it started): what opened this one is where that
             // one gives focus back, its own opener being gone with this one.
