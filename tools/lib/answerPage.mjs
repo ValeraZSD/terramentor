@@ -1,6 +1,7 @@
 /**
  * A page of the real app for a learner who answers while the computer cannot be
- * reached. Two suites open it: offline-answers-gates.mjs and offline-cards-gates.mjs.
+ * reached. Four suites open it: offline-answers-gates.mjs, offline-cards-gates.mjs,
+ * offline-checks-gates.mjs and offline-begun-checks-gates.mjs.
  *
  * Every case mounts the real components with the real store, `api.ts` and
  * i18n in a jsdom page of its own; only `fetch` is replaced, by a server that
@@ -42,7 +43,9 @@ const bundle = (await esbuild.build({
             import { act } from 'react';
             import { createRoot } from 'react-dom/client';
             import { MemoryRouter } from 'react-router-dom';
-            import { useStore } from './src/store';
+            import { useStore, setFeedReaderFront } from './src/store';
+            import { api } from './src/api';
+            import { EXPLAIN_HELP_EVENT } from './src/utils/lessonSelection';
             import QuestionCard from './src/components/feed/QuestionCard';
             import LessonCard from './src/components/feed/LessonCard';
             import FlashcardFeedCard from './src/components/feed/FlashcardFeedCard';
@@ -54,25 +57,33 @@ const bundle = (await esbuild.build({
             import InlineQuestion from './src/components/feed/InlineQuestion';
             import { ExplainBack } from './src/components/feed/LessonPrompts';
             import FeedView from './src/components/feed/FeedView';
+            import RevisitCard from './src/components/feed/RevisitCard';
+            import CheckpointCard from './src/components/feed/CheckpointCard';
             import { CourseMockScreen } from './src/components/mockExam/CourseMock';
             import AssistantDrawer from './src/components/AssistantDrawer';
             import { canReloadNow } from './src/utils/freshness';
             import * as reach from './src/utils/serverReach';
-            import { useItemReports } from './src/utils/itemReportStore';
             import CardsPanel from './src/components/deck/CardsPanel';
             import FlashcardEditor from './src/components/FlashcardEditor';
             import ResourceList from './src/components/ResourceList';
             ${has('offline/fromDevice.ts') ? "import { setDeviceReplies } from './src/api';" : 'const setDeviceReplies = () => { };'}
-            ${has('offline/answerSender.ts') ? "import { giveAnswer } from './src/offline/answerSender';" : 'const giveAnswer = async () => { };'}
+            ${has('offline/answerSender.ts') ? "import { giveAnswer, onAnswerSettled } from './src/offline/answerSender';" : 'const giveAnswer = async () => { }, onAnswerSettled = () => { };'}
+            ${has('offline/checks.ts') ? "import * as checks from './src/offline/checks';" : 'const checks = { };'}
+            import { useItemReports } from './src/utils/itemReportStore';
             import i18n from './src/i18n';
-            window.__gate = { React, act, createRoot, MemoryRouter, useStore, canReloadNow, giveAnswer, setDeviceReplies, reach, useItemReports, i18n, M: {
+            window.__gate = { React, act, createRoot, MemoryRouter, useStore, api, EXPLAIN_HELP_EVENT, setFeedReaderFront, useItemReports, canReloadNow, giveAnswer, onAnswerSettled, setDeviceReplies, reach, checks, i18n, M: {
                 QuestionCard, LessonCard, FlashcardFeedCard, GlobalFlashcardReview, FlashcardView, StudyTools, DrillModal, MasteryGateModal,
-                InlineQuestion, ExplainBack, FeedView, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
+                InlineQuestion, ExplainBack, FeedView, RevisitCard, CheckpointCard, CourseMockScreen, AssistantDrawer, CardsPanel, FlashcardEditor, ResourceList } };`,
         resolveDir: ROOT, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
     define: { 'process.env.NODE_ENV': '"development"', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
     loader: { '.css': 'empty', '.svg': 'dataurl', '.woff2': 'empty', '.woff': 'empty', '.ttf': 'empty', '.png': 'empty' },
+    // What a course kept here makes of a check is the case's to say (`deviceSays`): jsdom has no Worker.
+    plugins: [{ name: 'device', setup(b) {
+        b.onResolve({ filter: /\/engineClient$/ }, ({ importer }) => (/[\\/]offline[\\/]checks\.ts$/.test(importer) ? { path: 'device', namespace: 'device' } : undefined));
+        b.onLoad({ filter: /.*/, namespace: 'device' }, () => ({ contents: 'export const deviceTake = async (id) => globalThis.__deviceTake?.(id) ?? null;', loader: 'js' }));
+    } }],
     // --root may name a bare copy of src/ with no packages of its own.
     nodePaths: [join(repo, 'node_modules')],
 })).outputFiles[0].text;
@@ -95,11 +106,65 @@ export function diskOf(answers, ms, writes = 0) {
 }
 
 /**
+ * An IndexedDB in memory, with what src/offline/disk.ts asks of one. Handed to
+ * a second page it is the same browser after a reload, or another tab. `rows`
+ * is what a store holds, `put` writes a row as an earlier page would have. With
+ * `broken` nothing can be written (a name: to that database), with `unreadable` nothing be read, and with
+ * `silent` neither is done and nobody is told.
+ */
+export function memoryDisk() {
+    const names = new Map();
+    const copy = (v) => (v === undefined ? v : JSON.parse(JSON.stringify(v)));
+    const held = (name, store) => names.get(name)?.get(store);
+    const disk = {
+        broken: false,
+        unreadable: false,
+        silent: false,
+        rows: (name, store) => [...(held(name, store)?.rows.values() ?? [])],
+        put: (name, store, key, row) => {
+            if (!names.has(name)) names.set(name, new Map());
+            if (!held(name, store)) names.get(name).set(store, { key, rows: new Map() });
+            held(name, store).rows.set(row[key], copy(row));
+        },
+        open(name) {
+            const asked = {}, broken = () => disk.broken === true || disk.broken === name;
+            setTimeout(() => {
+                const isNew = !names.has(name);
+                if (isNew) names.set(name, new Map());
+                asked.result = {
+                    close() { },
+                    createObjectStore: (store, { keyPath }) => { names.get(name).set(store, { key: keyPath, rows: new Map() }); },
+                    transaction: (_, mode) => {
+                        const tx = { error: null, objectStore: (store) => {
+                            const { key, rows } = held(name, store);
+                            const found = (v) => { const asked = { result: copy(v) }; void Promise.resolve().then(() => asked.onsuccess?.()); return asked; };
+                            const may = () => !broken() && !disk.silent;
+                            return {
+                                get: (k) => found(rows.get(k)), getKey: (k) => found(rows.has(k) ? k : undefined), count: () => found(rows.size),
+                                getAll: () => found([...rows.values()]), getAllKeys: () => found([...rows.keys()]),
+                                put: (row) => { if (may()) rows.set(row[key], copy(row)); return found(row[key]); },
+                                delete: (k) => { if (may()) rows.delete(k); return found(undefined); },
+                            };
+                        } };
+                        setTimeout(() => (disk.silent ? undefined : (mode === 'readwrite' ? broken() : disk.unreadable) ? tx.onabort?.() : tx.oncomplete?.()), 0);
+                        return tx;
+                    },
+                };
+                if (isNew) asked.onupgradeneeded?.();
+                asked.onsuccess?.();
+            }, 0);
+            return asked;
+        },
+    };
+    return disk;
+}
+
+/**
  * A fresh page. `net.mode`: 'up' (the server answers: `net.routes[path]`, else
  * {}) or 'gone' (every request rejects as Chrome does). `net.log` holds every
  * request with its method and parsed body. `storage` seeds localStorage, as a
  * reload of the same browser would find it, and `disk` the IndexedDB of
- * `diskOf`, which jsdom does not have.
+ * `diskOf` or `memoryDisk`, which jsdom does not have.
  */
 export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {}) {
     const d = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -118,6 +183,7 @@ export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {
     w.Range.prototype.getBoundingClientRect = function () { return { x: 0, y: 0, top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 }; };
     w.IS_REACT_ACT_ENVIRONMENT = true;
     w.MessageChannel = MessageChannel;
+    const deviceSays = (outcome) => { w.__deviceTake = () => (outcome ? { status: 200, headers: {}, text: JSON.stringify(outcome) } : null); };
     const net = { mode, routes, log: [] };
     w.fetch = async (url, init = {}) => {
         const path = new URL(String(typeof url === 'string' ? url : url.url), 'http://localhost/').pathname;
@@ -180,7 +246,7 @@ export function page({ storage = {}, routes = {}, mode = 'up', disk = null } = {
             el.dispatchEvent(new w.Event('input', { bubbles: true }));
         });
     };
-    return { w, g, h, net, wait, mount, goAway, comeBack, toasts, sent, kept, close, storageCopy, buttons, click, typeInto };
+    return { w, g, h, net, wait, deviceSays, mount, goAway, comeBack, toasts, sent, kept, close, storageCopy, buttons, click, typeInto };
 }
 
 // Our own words for the states.
@@ -209,8 +275,29 @@ export function feedCard(p, Card, card) {
     };
 }
 
+// Where the build before kept them, all in one list: they go like the others.
+export const KEPT_KEY = 'terramentor.keptAnswers';
+export const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'question', feedItemId: 21, nodeId: 5, result: { correct: true }, attemptId: id } });
+
 /** The suite's last line, and its exit code. */
 export function finish() {
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
 }
+
+// The mastery check of topic 3, as the two suites about checks open it.
+export const DRAW = '/api/nodes/3/mastery-check/draw';
+export const CHECK = '/api/projects/1/mastery/mastery-check';
+export const drawn = (questions, more = {}) => ({ size: questions.length, bankSize: questions.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions, ...more });
+/** The check open on `questions`, each choice answered. */
+export async function openCheck(p, { questions = [0, 1, 2, 3].map(MCQ), pick = () => '4', ...props } = {}) {
+    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { }, ...props }));
+    await p.wait(300);
+    const body = p.w.document.body;
+    for (let i = 0; i < questions.length; i++) {
+        await p.click(p.buttons(body, pick(i))[0]);
+        if (i < questions.length - 1) await p.click(p.buttons(body, 'Next')[0]);
+    }
+    return { m, body, text: () => body.textContent, submit: async () => { await p.click(p.buttons(body, 'Submit mastery check')[0]); await p.wait(300); } };
+}
+export const ENDCARD = { ...COMMON, nodeId: 3, key: 'checkpoint-3', kind: 'checkpoint', nodeStatus: 'in_progress', gateMode: 'advisory', masteryScore: 0, eligible: false, feedCorrect: 0, feedTotal: 0, isOverdue: false, scheduledEnd: null, deadline: null, cards: { due: 0, total: 0 } };

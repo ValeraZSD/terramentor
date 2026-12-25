@@ -1154,6 +1154,8 @@ export interface FeedRevisitCard extends FeedCardCommon {
     practice: number;
     /** A model is set up, so a lesson can be written. */
     canWrite: boolean;
+    /** From the course kept on this device: only the computer writes one. */
+    needsComputer?: boolean;
     /** A new version (or the first lesson) is being written now. */
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */

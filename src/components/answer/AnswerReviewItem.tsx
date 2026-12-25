@@ -32,8 +32,9 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
     /** Half right (`GradedAnswer.partial`): drawn apart from a wrong answer, scored as one. */
     partial?: boolean;
     /** No verdict came (`notMarked`): left out of the score, so neither right
-     *  nor wrong, and its key is kept back for a later check. */
-    unmarked?: boolean;
+     *  nor wrong, and its key is kept back for a later check. `'computer'`:
+     *  given without the computer, which alone can mark it. */
+    unmarked?: boolean | 'computer';
     /** The grader's explanation; the question's own is the fallback. */
     explanation?: string;
     /** A code answer graded by running it: the test rows behind the verdict. */
@@ -87,7 +88,9 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                                 {unmarked && (
                                     <p className={`text-sm font-semibold mb-1 ${look.text}`}>
                                         {t("Not marked")}
-                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {t("The AI model could not be reached, so this answer is left out of the score.")}</span>
+                                        <span className="font-normal text-slate-600 dark:text-slate-300"> · {unmarked === 'computer'
+                                            ? t("This answer could not be marked without your computer, so it is left out of the score.")
+                                            : t("The AI model could not be reached, so this answer is left out of the score.")}</span>
                                     </p>
                                 )}
                                 {kind === 'partial' && (
@@ -106,7 +109,7 @@ export default function AnswerReviewItem({ question, answer, correct, partial = 
                             // and painted with the verdict.
                             <div className="mt-2">
                                 <p className="text-sm text-slate-500 dark:text-slate-400 mb-1">{t("Your answer:")}</p>
-                                <AnswerInput question={question} value={answer} onChange={() => {}} disabled={unmarked} result={unmarked ? null : { correct, answer, run }} />
+                                <AnswerInput question={question} value={answer} onChange={() => {}} disabled={!!unmarked} result={unmarked ? null : { correct, answer, run }} />
                             </div>
                         ) : (
                             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">

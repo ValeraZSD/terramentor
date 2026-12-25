@@ -91,6 +91,7 @@ const modules = `
     export { allAnswers, answersRead } from './src/offline/answerStore';
     export { rateCard, unrateCard } from './src/offline/ratings';
     export { giveAnswer, sendWaiting } from './src/offline/answerSender';
+    export { giveCheck } from './src/offline/checks';
     export { isUnreached, serverDown } from './src/utils/serverReach';
     export { api } from './src/api';`;
 const script = await bundle(modules, true);
@@ -212,7 +213,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const browser = await startTabs(exe, join(scratch, 'profile'));
 let pass = 0, fail = 0, given = 0, heldOnce = 0;
 const scenarios = [];
-const scenario = (title, run) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run }); };
+/** `alone`: its phone has to hold every course being studied, so it is played after the rest, with theirs put away. */
+const scenario = (title, run, alone) => { if (!only || title.toLowerCase().includes(only)) scenarios.push({ title, run, alone }); };
 
 async function play({ title, run }) {
     const lines = [], tabs = [], ways = [], ends = [], ratings = [];
@@ -495,6 +497,20 @@ scenario('an answer the computer takes while the course is on its way', async (c
     // A look that is under way may be past this course, so the page is looked at until one begins.
     const look = () => tab.run(() => { document.dispatchEvent(new Event('visibilitychange')); });
     c.check('…so the next look at the page asks again', await until(async () => { await look(); return (await at(second.id)) > 0; }, 20_000), await at(second.id));
+
+    // A course is as old as the question it answers: what was done on the computer meanwhile may not be in it.
+    await tab.run(() => t.refreshCourses());
+    let come, looks = 0;
+    const slow = new Promise((ok) => { come = ok; });
+    c.atEnd(() => come());
+    g.rule = (r) => (r.path === `/api/projects/${second.id}/offline` && ++looks === 1 ? { reply: slow } : 'pass');
+    const looking = tab.run(() => t.refreshCourses());
+    await until(() => looks === 1);
+    const meanwhile = await tab.run(() => Date.now());
+    come();
+    await looking;
+    const now = await at(second.id);
+    c.check('…and it is as old as that look, not as its answer', now > 0 && now <= meanwhile, [now, meanwhile]);
 });
 
 scenario('a page closed as the computer takes an answer', async (c) => {
@@ -1118,7 +1134,10 @@ async function realPhone(c, name) {
     p.press = async (...what) => until(() => p.tab.run(onScreen.press, ...what), 15_000);
     p.keep = async (id) => {
         if (!await until(() => p.tab.run(() => !!navigator.serviceWorker.controller), 60_000)) throw new Error('no service worker is in charge of the page');
-        return p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
+        const kept = await p.tab.run(`((source, id) => { (0, eval)(source); return t.downloadCourse(id).then((c) => c.id, (e) => e.stack); })`, `${keeper};globalThis.t = t;`, id);
+        // Every row after it would be about a phone without the course.
+        if (kept !== id) throw new Error(`the course was not downloaded: ${kept}`);
+        return kept;
     };
     return p;
 }
@@ -1409,9 +1428,528 @@ scenario('a code question in the app, without the computer', async (c) => {
     c.check('…and keeps what is typed; nothing on the page has gone wrong', (await field()) === 'def one(): return 1' && !(await p.tab.run(onScreen.says, 'Something went wrong')) && !(await p.tab.run(onScreen.says, 'went wrong')), [await field(), await p.tab.run(() => document.body.innerText.slice(-600))]);
 });
 
+// The mastery check in the app. What the server holds of one topic's.
+const checksOf = (topic) => ({
+    evidence: count("SELECT COUNT(*) AS n FROM mastery_evidence WHERE node_id = ? AND evidence_type = 'mastery_check'", topic),
+    attempts: count("SELECT COUNT(*) AS n FROM answer_attempts WHERE surface = 'mastery_check' AND subject = ?", `node:${topic}`),
+    answers: count("SELECT COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'mastery_check'", topic),
+    status: db.prepare('SELECT status FROM nodes WHERE id = ?').get(topic).status,
+});
+const RIGHT = 'This one is right';
+const closed = (n) => ({ uuid: randomUUID(), question: `Closed question ${n}?`, type: 'multiple_choice', options: ['Not this one', RIGHT, 'Nor this one', 'Nor that one'], correct_answer: RIGHT, explanation: 'It says so.' });
+const open = (n) => ({ uuid: randomUUID(), question: `Open question ${n}?`, type: 'short_answer', correct_answer: 'Because of the interval.', explanation: 'It does.' });
+const some = (n, make) => Array.from({ length: n }, (_, i) => make(i));
+const DIALOG = '[role="dialog"]';
+/** A course whose first topic has a lesson, a question, `cards` cards and these questions for its check. */
+async function withCheck(questions, cards = 2) {
+    const mine = await imported();
+    db.prepare('DELETE FROM flashcards WHERE node_id = ? AND id NOT IN (SELECT id FROM flashcards WHERE node_id = ? ORDER BY id LIMIT ?)').run(mine.topic, mine.topic, cards);
+    db.prepare('DELETE FROM quizzes WHERE node_id = ?').run(mine.topic);
+    // Planned as that one part: with it read, the topic is taught and ends with its check.
+    insert('feed_items', { node_id: mine.topic, kind: 'plan', seq: 0, status: 'consumed', content: JSON.stringify({ parts: [{ title: 'Who measured it' }] }), meta: '{}' });
+    insert('quizzes', { node_id: mine.topic, title: 'Bank', questions: JSON.stringify(questions) });
+    return mine;
+}
+const dialogText = (p) => p.tab.run(() => (document.querySelector('[role="dialog"]')?.innerText ?? '(no dialog)').replace(/\s+/g, ' '));
+const saysThere = (p, words, ms = 15_000) => until(async () => (await dialogText(p)).includes(words), ms);
+/** The computer answers again, and the page asks it. */
+/** The app has noticed that the computer is gone. Its line says so in other words once the page knows of a course here. */
+const isGone = async (p) => { if (!await until(() => p.tab.run(() => !!document.querySelector('[data-connection-line]')), 20_000)) throw new Error('the app did not notice that the computer is gone'); };
+const isBack = async (p) => { p.g.rule = UP; await p.tab.run(() => { dispatchEvent(new Event('online')); }); };
+/** The check is on the screen: each question answered, the closed ones as `pick` says, the last `but` of them left; how many it answered. */
+async function answerAll(p, pick = () => RIGHT, but = 0) {
+    const seen = () => p.tab.run(() => /(Closed|Open) question \d+\?/.exec(document.querySelector('[role="dialog"]')?.innerText ?? '')?.[0] ?? null);
+    for (let n = 0, last = null; ; n++) {
+        if (n > 0 && !await p.tab.run(onScreen.press, 'Next', DIALOG)) return n;
+        if (!await until(async () => { const q = await seen(); return q && q !== last; }, 15_000)) return `stuck after ${n}, on ${last}`;
+        last = await seen();
+        if (but && await p.tab.run((but) => { const m = /Question (\d+) of (\d+)/.exec(document.querySelector('[role="dialog"]').innerText); return m[2] - m[1] < but; }, but)) return n;
+        if (last.startsWith('Closed')) await p.press(pick(n), DIALOG);
+        else await p.tab.run(() => { const e = document.querySelector('[role="dialog"] textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(e, 'Because of the interval'); e.dispatchEvent(new Event('input', { bubbles: true })); });
+        await sleep(80);
+    }
+}
+scenario('a lesson, a review and a mastery check in the app, from a cold start with the computer off', async (c) => {
+    const mine = await withCheck(some(8, closed));
+    const p = await realPhone(c, 'check');
+    const kept = await p.keep(mine.id);
+    c.check('the course is kept by the built app', kept === mine.id, kept);
+    p.g.close();
+    const ms = await p.coldStart(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    c.check(`its topic is on the screen (${ms} ms)`, ms !== null, await p.tab.run(() => document.body.innerText.slice(0, 400)));
+    const did = await studyTopic(p);
+    c.check('its lesson is read, its question answered and its two cards rated', did.lesson && did.question && did.cards === 2, did);
+    const ending = () => p.tab.run(() => document.querySelector('[data-topic-end]')?.innerText.trim());
+    c.check('the topic ends on its check', await until(async () => await ending() === 'To finish this topic, pass its mastery check, a short test.' || await ending() === 'The mastery check is optional: a short test that shows if you know this topic.', 10_000), await ending());
+    await p.press('Take the mastery check');
+    c.check('the check asks its eight questions', await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT)) === 8, await dialogText(p));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('passed, and the screen says that it is kept here and not at the computer yet', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'Saved on this device'), await dialogText(p));
+    const waiting = ['check', 'feed', 'feed', 'rating', 'rating'];
+    c.check('everything waits on the phone', await until(async () => same(await answersWaiting(p), waiting), 10_000), await answersWaiting(p));
+    c.check('nothing of the check is at the computer', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
+    await p.press('Continue', DIALOG);
+    c.check('…and once it is passed, nothing says that it is still to be proven', await until(async () => await ending() === 'Topic completed: your answers prove you know it.', 10_000), await ending());
+
+    const again = await p.coldStart(`/project/${mine.id}/outline/${mine.topic}`, mine.title);
+    const status = () => p.tab.run(() => [...document.querySelectorAll('[aria-labelledby~="topic-status-label"]')].map((e) => (e.selectedOptions?.[0]?.textContent ?? e.innerText).trim()));
+    c.check(`killed and started again: the topic is completed (${again} ms)`, await until(async () => same(await status(), ['Completed']), 15_000), [await status(), await p.tab.run(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 900))]);
+    c.check('…and all of it still waits', same(await answersWaiting(p), waiting), await answersWaiting(p));
+
+    await p.g.back();
+    const seen = [];
+    await isBack(p);
+    c.check('the computer is on: nothing waits any more', await until(async () => { seen.push(...await status()); return (await answersWaiting(p)).length === 0; }), await answersWaiting(p));
+    for (let i = 0; i < 15; i++) { seen.push(...await status()); await sleep(100); }
+    c.check('the topic stays completed on the screen all the while', seen.length > 0 && seen.every((s) => s === 'Completed'), [...new Set(seen)]);
+    const held = checksOf(mine.topic);
+    const read = count("SELECT COUNT(*) AS n FROM feed_items WHERE id = ? AND status = 'consumed'", mine.lesson);
+    const answered = count("SELECT COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'feed'", mine.topic);
+    const reviews = count('SELECT COUNT(*) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id = ?)', mine.topic);
+    const cards = count('SELECT COUNT(DISTINCT card_id) AS n FROM review_log WHERE card_id IN (SELECT id FROM flashcards WHERE node_id = ?)', mine.topic);
+    given += 5; heldOnce += (held.evidence === 1 && held.attempts === 1) + (read === 1) + (answered === 1) + (reviews === 2 && cards === 2) * 2;
+    c.check('…and the server holds the lesson, the answer, both reviews and the check once, the check with its eight answers', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }) && read === 1 && answered === 1 && reviews === 2 && cards === 2, { held, read, answered, reviews, cards });
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check drawn at the computer, and handed in without it', async (c) => {
+    const mine = await withCheck([...some(6, closed), ...some(2, open)], 0);
+    const p = await realPhone(c, 'drawn');
+    await p.keep(mine.id);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await until(async () => checksOf(mine.topic).evidence === 0 && (await answersWaiting(p)).length === 0);
+    await p.press('Take the mastery check');
+    c.check('all eight questions are asked, those a model marks too', await saysThere(p, 'Question 1 of 8'), await dialogText(p));
+    p.g.close();
+    const asked = await answerAll(p);
+    c.check('with the computer gone in the middle of it, each can be answered', asked === 8, asked);
+    c.check('it is said which of them this phone cannot mark', await saysThere(p, '2 of these answers can only be marked on your computer. Submit now and they\'re left out of the score for good, or submit later: your answers are kept on this device.'), await dialogText(p));
+    await footFits(c, p, 'Submit mastery check', 'Save for later');
+    // At the largest text the dialog itself scrolls: the main button must not be the one below its edge.
+    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; });
+    await p.press('Previous', DIALOG);
+    // From the top, and pressed where it is: `press` would bring the button into view itself.
+    await p.tab.run(() => { const box = document.querySelector('[role="dialog"]'); box.scrollTop = 0; [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Next').click(); });
+    await sleep(200);
+    const inView = await p.tab.run(() => {
+        const box = document.querySelector('[role="dialog"]'), b = box.getBoundingClientRect();
+        return [box.scrollTop > 0, ...['Submit mastery check', 'Save for later'].map((words) => { const a = [...box.querySelectorAll('button')].find((x) => x.innerText.trim() === words).getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom; })];
+    });
+    c.check('at the largest text both ways on are brought into view', same(inView, [true, true, true]), inView);
+    // Read again from the top, while the computer comes and goes.
+    await p.tab.run(() => { document.querySelector('[role="dialog"]').scrollTop = 0; });
+    const waits = (yes) => until(async () => yes === await p.tab.run(() => [...document.querySelectorAll('[role="dialog"] button')].some((b) => b.innerText.trim() === 'Save for later')), 20_000);
+    await p.g.back();
+    await isBack(p);
+    const came = await waits(false);
+    p.g.close();
+    await p.tab.run(() => { dispatchEvent(new Event('online')); });
+    const went = await waits(true);
+    await sleep(200);
+    const stays = await p.tab.run(() => document.querySelector('[role="dialog"]').scrollTop);
+    c.check('…once: with the computer back and gone again, the page stays where it is being read', came && went && stays === 0, [came, went, stays]);
+    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+    const shut = await p.press('Save for later', DIALOG) && await until(async () => !await p.tab.run(() => !!document.querySelector('[role="dialog"]')));
+    c.check('…and "later" has its button: the check is closed, and nothing of it is handed in', shut && (await answersWaiting(p)).length === 0, shut);
+    c.check('…opened again it is as it was', await p.press('Continue the mastery check') && await saysThere(p, '8/8 answered'), await dialogText(p));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('handed in, it is scored on the six others', await saysThere(p, 'You scored 6/6') && await saysThere(p, 'Saved on this device'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…and the two are said to be the computer\'s to mark, in the result and on their rows, not a model\'s that is out of reach', said.includes('2 answers could not be marked without your computer, so they are left out of the score.') && said.split('This answer could not be marked without your computer, so it is left out of the score.').length === 3 && !/could not be reached/.test(said), said);
+    await p.g.back();
+    await isBack(p);
+    c.check('sent with the dialog open: it says that it is saved', await saysThere(p, 'Saved on your computer'), await dialogText(p));
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    const verdicts = db.prepare("SELECT verdict, COUNT(*) AS n FROM answer_log WHERE node_id = ? AND surface = 'mastery_check' GROUP BY verdict ORDER BY verdict").all(mine.topic);
+    c.check('…once, scored on six, with the two others noted as not marked', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }) && db.prepare('SELECT total FROM mastery_evidence WHERE node_id = ? AND evidence_type = ?').get(mine.topic, 'mastery_check').total === 6 && verdicts.length === 2 && verdicts.some((v) => v.n === 2), [held, verdicts]);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+/** In the check: its heading (null), or its button with these words, is on the screen, or the learner can scroll to it. A box with `overflow: hidden` moves for a script alone. */
+const inReach = (p, words) => p.tab.run((words) => {
+    const box = document.querySelector('[role="dialog"]');
+    const it = words === null ? box.querySelector('h2') : [...box.querySelectorAll('button')].find((b) => b.innerText.trim() === words);
+    const seen = () => { const a = it.getBoundingClientRect(), b = box.getBoundingClientRect(); return a.top >= Math.max(0, b.top) - 1 && a.bottom <= Math.min(innerHeight, b.bottom) + 1; };
+    if (seen()) return true;
+    if (!/auto|scroll/.test(getComputedStyle(box).overflowY)) return false;
+    it.scrollIntoView({ block: 'nearest' });
+    return seen();
+}, words);
+/** On a phone, upright and on its side, with the usual text and the largest: the check's heading and these buttons are in reach, and its question has room. */
+async function footFits(c, p, ...buttons) {
+    for (const [name, ...size] of [['a phone', 390, 844], ['a phone on its side', 844, 390]]) for (const text of ['100%', '160%']) {
+        await p.tab.size(...size);
+        await p.tab.run((text) => { document.documentElement.style.fontSize = text; }, text);
+        await sleep(200);
+        const there = [];
+        for (const it of [null, ...buttons]) there.push(await inReach(p, it));
+        c.check(`${name}, text at ${text}: the check's heading and ${buttons.map((b) => `"${b}"`).join(' and ')} are in reach`, there.every(Boolean), there);
+        const room = await p.tab.run(() => [...document.querySelector('[role="dialog"]').children].find((el) => getComputedStyle(el).overflowY === 'auto').clientHeight);
+        c.check('…and the question has room, not a strip of it', room >= 0.39 * size[1] || room >= 220, room);
+    }
+    await p.tab.size(390, 844);
+    await p.tab.run(() => { document.documentElement.style.fontSize = ''; });
+}
+scenario('the last answer of a mastery check is typed at the largest text, with the computer off', async (c) => {
+    const mine = await withCheck(some(8, open), 0);
+    const p = await realPhone(c, 'typed');
+    await p.keep(mine.id);
+    await p.tab.size(390, 844);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await until(async () => (await answersWaiting(p)).length === 0);
+    await p.press('Take the mastery check');
+    await saysThere(p, 'Question 1 of 8');
+    p.g.close();
+    const before8 = await answerAll(p, undefined, 1);
+    c.check('eight are asked, and the last of them is still empty', before8 === 7 && await saysThere(p, '7/8 answered'), [before8, await dialogText(p)]);
+    await p.tab.run(() => { document.documentElement.style.fontSize = '160%'; document.querySelector('[role="dialog"]').scrollTop = 0; document.querySelector('[role="dialog"] textarea').focus({ preventScroll: true }); });
+    const at = () => p.tab.run(() => { const d = document.querySelector('[role="dialog"]'), a = d.querySelector('textarea').getBoundingClientRect(), b = d.getBoundingClientRect(); return { typed: d.querySelector('textarea').value, scrolls: d.scrollHeight > d.clientHeight + 1, from: Math.round(a.top - b.top) }; });
+    const before = await at();
+    await p.tab.run(() => { document.execCommand('insertText', false, 'B'); });
+    const kept = await saysThere(p, '8/8 answered') && await saysThere(p, 'Your answers are kept on this device');
+    await sleep(200);
+    const after = await at();
+    c.check('its first letter completes the check, and the box being typed in stays where it is', kept && before.scrolls && after.typed === 'B' && after.from === before.from, { kept, before, after });
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+scenario('a mastery check begun at the computer, left without it, and handed in on another day', async (c) => {
+    const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
+    const p = await realPhone(c, 'begun');
+    await p.keep(mine.id);
+    await p.tab.size(390, 844);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await until(async () => (await answersWaiting(p)).length === 0);
+    await p.press('Take the mastery check');
+    c.check('all nine questions are asked', await saysThere(p, 'Question 1 of 9'), await dialogText(p));
+    p.g.close();
+    const asked = await answerAll(p);
+    c.check('the computer goes, and too few are left that this phone can mark: the answers are kept, and it says so', asked === 9 && await saysThere(p, 'Your answers are kept on this device, so you can close this check and submit it later. Only your computer can mark it.'), [asked, await dialogText(p)]);
+    await footFits(c, p, 'Save for later');
+
+    // The browser is killed with the check on the screen: nothing more is written.
+    p.g.log.length = 0;
+    await p.g.back();
+    p.g.rule = (r) => (r.path === '/api/ai/check-answer' ? { status: 200, body: '{"correct":true,"explanation":"Fine."}' } : 'pass');
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
+    c.check('started again with the computer on, the end of the topic says that a check is kept', await until(() => p.tab.run(onScreen.says, 'not submitted yet'), 15_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('…and its button goes on with it', await p.press('Continue the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('…which opens as it was left, and says from when the answers are', await saysThere(p, 'not submitted yet') && await saysThere(p, '9/9 answered') && /Your answers from \w+\s\w+, not submitted yet/.test(await dialogText(p)), await dialogText(p));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('handed in, all nine are marked', await saysThere(p, 'You scored 9/9'), await dialogText(p));
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('…and the server holds the check once, with its nine answers', same(held, { evidence: 1, attempts: 1, answers: 9, status: 'completed' }), held);
+    const left = () => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-checks'); r.onsuccess = () => { const all = r.result.transaction('checks').objectStore('checks').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.length); }; }; }));
+    c.check('…and the phone keeps it no longer', await until(async () => await left() === 0, 5_000), await left());
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check passed in the app, of a topic that is gone from the computer', async (c) => {
+    const mine = await withCheck(some(6, closed), 0);
+    const p = await realPhone(c, 'gone');
+    await p.keep(mine.id);
+    p.g.close();
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    await answerAll(p);
+    await p.press('Submit mastery check', DIALOG);
+    c.check('passed here, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    softDelete('nodes', mine.topic);
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer has no such topic: the result says that it does not count, and why', await saysThere(p, 'Your computer did not save this check, so it does not count. That topic no longer exists.'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…and neither that the topic is completed nor that the check is kept or saved', !/marked completed|Saved on this device|Saved on your computer/.test(said), said);
+    await p.press('Continue', DIALOG);
+    await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000);
+    await sleep(1_000);
+    c.check('closed, no card says that the topic is completed', !await p.tab.run(onScreen.says, 'Topic completed'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    c.check('nothing of a check was recorded', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
+});
+
+/** A check of eight, seven of them right, taken and passed in the app with the computer off: its page, and what the computer has of it changed by `change`. */
+async function passedAway(c, name, change) {
+    const mine = await withCheck(some(8, closed), 0);
+    const p = await realPhone(c, name);
+    await p.keep(mine.id);
+    p.g.close();
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
+    await p.press('Submit mastery check', DIALOG);
+    c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    // A disk that was silent is left alone for a minute, and the check is written there after it.
+    const asked = await until(() => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check')?.body.asked); }; }; })), 75_000);
+    if (!asked) throw new Error('the check did not reach the disk');
+    change(mine, asked);
+    return { mine, p };
+}
+/** On the computer the check's bank has lost all but `right` of the questions answered right, and the wrong one. */
+const fewerLeft = (right) => (mine, asked) => {
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    const stay = new Set([asked.find((a) => !a.correct), ...asked.filter((a) => a.correct).slice(0, right)].map((a) => a.uuid));
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify(JSON.parse(questions).filter((q) => stay.has(q.uuid))), id);
+};
+const DIFFERENTLY = 'Your computer\'s result counts';
+/** The end card of the topic on the screen says that it is completed. */
+const topicDone = (p) => p.tab.run(onScreen.says, 'Topic completed');
+const closeDialog = async (p, button) => { await p.press(button, DIALOG); await until(() => p.tab.run(() => !document.querySelector('[role="dialog"]')), 10_000); };
+
+scenario('a mastery check passed in the app that the computer does not pass, with its result on the screen', async (c) => {
+    const { mine, p } = await passedAway(c, 'otherwise', fewerLeft(3));
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer has judged it on the four questions it still has: its result is the one shown', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 3/4 (75%)'), await dialogText(p));
+    const said = await dialogText(p);
+    c.check('…with why it is another, straight under it, and nothing left of the first', /Not Yet Mastered\s+This device counted 7 of 8 right\. Your computer's result counts/.test(said) && !/Mastery check passed|marked completed|Saved on this device/.test(said), said);
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer holds it once, not passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'not_started' }) || same(held, { evidence: 1, attempts: 1, answers: 8, status: 'in_progress' }), held);
+    await closeDialog(p, 'Close');
+    await sleep(1_000);
+    c.check('closed, no card says that the topic is completed, and its check can be taken', !await topicDone(p) && await p.tab.run(() => [...document.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Take the mastery check' && b.offsetParent && !b.disabled)), await p.tab.run(() => document.body.innerText.slice(-600)));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+for (const [what, name, change, says] of [
+    ['does not pass', 'after', fewerLeft(3), 'after all: its questions or the pass mark have changed'],
+    ['cannot take for a check', 'less', fewerLeft(2), 'Too few of this topic\'s questions have been checked yet'],
+    ['refuses', 'refused', (mine) => softDelete('nodes', mine.topic), 'Failed to save your progress'],
+]) scenario(`a mastery check passed and closed in the app that the computer ${what}`, async (c) => {
+    const { mine, p } = await passedAway(c, name, change);
+    await closeDialog(p, 'Continue');
+    c.check('closed, the topic is completed for now', await until(() => topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    await p.tab.run(() => { globalThis.told = new Set(); new MutationObserver(() => { for (const e of document.querySelectorAll('[data-toast], [role="status"], [role="alert"]')) told.add(e.innerText.replace(/\s+/g, ' ')); }).observe(document.body, { childList: true, subtree: true, characterData: true }); });
+    await p.g.back();
+    await isBack(p);
+    const told = () => p.tab.run(() => [...globalThis.told]);
+    c.check('the computer is on: the learner is told', await until(async () => (await told()).some((s) => s.includes(says)), 15_000), await told());
+    c.check('…and no card says any more that the topic is completed', await until(async () => !await topicDone(p), 10_000), await p.tab.run(() => document.body.innerText.slice(-600)));
+    // It is told before the answer is off this device's disk.
+    const settled = name === 'refused' || await until(async () => (await answersWaiting(p)).length === 0, 10_000);
+    const held = checksOf(mine.topic);
+    c.check('…as the computer has it', settled && held.status !== 'completed' && held.evidence === (name === 'after' ? 1 : 0), [held, await answersWaiting(p)]);
+    if (name === 'after') { given++; heldOnce += held.evidence === 1 && held.attempts === 1; }
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+for (const killed of [false, true]) scenario(`a mastery check passed and closed in the app that the computer passes too${killed ? ', the app killed in between' : ''}`, async (c) => {
+    const { mine, p } = await passedAway(c, `agreed-${killed}`, () => { });
+    await closeDialog(p, 'Continue');
+    if (killed) await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'End of topic');
+    const ending = () => p.tab.run(() => document.querySelector('[data-topic-end]')?.innerText.trim());
+    const DONE = 'Topic completed: your answers prove you know it.';
+    c.check('the topic\'s end says that it is proven', await until(async () => await ending() === DONE, 10_000), await ending());
+    await p.tab.run(() => {
+        globalThis.ends = new Set();
+        const look = () => { const end = document.querySelector('[data-topic-end]'); ends.add(end ? end.innerText.trim() : 'no end'); if ([...document.querySelectorAll('button')].some((b) => b.offsetParent && b.innerText.trim() === 'Take the mastery check')) ends.add('the check is offered'); };
+        look();
+        new MutationObserver(look).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    p.g.log.length = 0;
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer is on: it has the check', await until(async () => (await answersWaiting(p)).length === 0 && checksOf(mine.topic).evidence === 1), [await answersWaiting(p), checksOf(mine.topic)]);
+    const asked = () => { const sent = p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check') && r.reached); return p.g.log.some((r, i) => i > sent && r.reached && r.path.includes(`/${mine.topic}`)); };
+    await until(asked, 5_000);
+    await sleep(2_000);
+    const ends = await p.tab.run(() => [...globalThis.ends]);
+    c.check('…and at no moment did the topic\'s end say anything else, or offer the check again', same(ends, [DONE]), ends);
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer holds it once, passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'completed' }), held);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check with questions this phone\'s copy has not', async (c) => {
+    const mine = await withCheck(some(5, closed), 0);
+    const p = await realPhone(c, 'part');
+    await p.keep(mine.id);
+    // Written since: the copy is not made again before the connection goes.
+    p.g.rule = NO_COPY;
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify([...JSON.parse(questions), ...some(5, (n) => closed(n + 5))]), id);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('drawn at the computer: ten questions, five of them written since the download', await saysThere(p, 'Question 1 of 10'), await dialogText(p));
+    // Those this phone has are answered right, the others wrong.
+    const old = () => p.tab.run(() => Number(/Closed question (\d+)\?/.exec(document.querySelector('[role="dialog"]').innerText)[1]) < 5);
+    for (let n = 0; n < 10; n++) {
+        if (n > 0) await p.press('Next', DIALOG);
+        await saysThere(p, `Question ${n + 1} of 10`);
+        await p.press(await old() ? RIGHT : 'Not this one', DIALOG);
+        await sleep(80);
+    }
+    p.g.close();
+    await isGone(p);
+    await p.press('Submit mastery check', DIALOG);
+    c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Saved on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer is on: its result comes by itself', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 5/10 (50%)'), await dialogText(p));
+    c.check('…and nothing says that there was another', !(await dialogText(p)).includes(DIFFERENTLY), await dialogText(p));
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('…once', held.evidence === 1 && held.attempts === 1 && held.answers === 10 && held.status !== 'completed', held);
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+for (const off of [false, true]) scenario(`a mastery check the computer took after this phone\'s copy was made${off ? ', handed in while that was off' : ''}`, async (c) => {
+    const mine = await withCheck(some(5, closed), 0);
+    const p = await realPhone(c, `taken-${off}`);
+    await p.keep(mine.id);
+    p.g.rule = NO_COPY;
+    const { id, questions } = db.prepare('SELECT id, questions FROM quizzes WHERE node_id = ?').get(mine.topic);
+    db.prepare('UPDATE quizzes SET questions = ? WHERE id = ?').run(JSON.stringify([...JSON.parse(questions), ...some(5, (n) => closed(n + 5))]), id);
+    await p.tab.go(`${p.g.url}/project/${mine.id}/study/${mine.topic}`);
+    await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000);
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('ten questions, five of them written since the download', await answerAll(p) === 10, await dialogText(p));
+    if (off) { p.g.close(); await isGone(p); }
+    await p.press('Submit mastery check', DIALOG);
+    if (off) {
+        c.check('kept, and no result yet', await saysThere(p, 'You get the result once your computer has the check'), await dialogText(p));
+        await p.g.back();
+        await isBack(p);
+    }
+    c.check('all right, says the computer', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 10/10'), await dialogText(p));
+    await closeDialog(p, 'Continue');
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('the computer has it, and the topic completed', held.evidence === 1 && held.attempts === 1 && held.status === 'completed', held);
+    // Killed before the phone has noted that it was sent, it would rightly come back with the check still to send.
+    if (!off && !await until(async () => !(await answersWaiting(p)).some((k) => k !== 'study-time'), 15_000)) throw new Error('the phone still holds what the computer has');
+    p.g.close();
+    // Within the same page the engine goes on that left this check to the computer.
+    if (off) {
+        await isGone(p);
+        await p.press('Dashboard');
+        if (!await until(async () => !await p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 10_000)) throw new Error('the lesson is still on the screen');
+        await p.tab.run(() => { history.back(); });
+        if (!await until(() => p.tab.run(onScreen.says, 'Hermann Ebbinghaus'), 15_000)) throw new Error('Back did not open the lesson');
+    } else await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await sleep(1_000);
+    c.check('opened without the computer, the topic is not one to do again', !await p.tab.run(onScreen.says, 'Take the mastery check'), await p.tab.run(() => document.body.innerText.slice(-600)));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check this phone has too few questions for, in the app', async (c) => {
+    const mine = await withCheck([...some(3, closed), ...some(6, open)], 0);
+    const p = await realPhone(c, 'few');
+    await p.keep(mine.id);
+    p.g.close();
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('it says that the check needs the computer', await saysThere(p, 'Too few of this topic\'s questions can be marked without your computer, so this check needs it. It loads by itself once your computer can be reached.'), await dialogText(p));
+    c.check('…and offers nothing that would fail', await p.tab.run(() => ![...document.querySelectorAll('[role="dialog"] button')].some((b) => /Skip topic|Mark done/.test(b.innerText))), await dialogText(p));
+    await p.g.back();
+    await isBack(p);
+    c.check('the computer is on: the check comes by itself, with all nine questions', await saysThere(p, 'Question 1 of 9'), await dialogText(p));
+    c.check('nothing of a check was recorded', same(checksOf(mine.topic), { evidence: 0, attempts: 0, answers: 0, status: 'not_started' }), checksOf(mine.topic));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+});
+
+scenario('a mastery check of today, opened from the day\'s list without the computer', async (c) => {
+    const mine = await withCheck(some(5, closed), 0);
+    const p = await realPhone(c, 'day');
+    await p.keep(mine.id);
+    p.g.close();
+    await p.opensAt(`/project/${mine.id}/study/${mine.topic}`, 'Hermann Ebbinghaus');
+    await studyTopic(p);
+    await p.press('Take the mastery check');
+    c.check('fixture: passed', await answerAll(p) === 5 && await p.press('Submit mastery check', DIALOG) && await saysThere(p, 'Mastery check passed'), await dialogText(p));
+    await p.press('Continue', DIALOG);
+    await p.tab.go(`${p.g.url}/`);
+    c.check('the day counts what was done', await p.press('done'), await p.tab.run(() => document.body.innerText.slice(0, 600)));
+    c.check('its list has the check', await saysThere(p, 'Mastery check'), await dialogText(p));
+    const row = () => p.tab.run(() => { const b = [...document.querySelectorAll('[role="dialog"] button')].find((e) => /Mastery check/.test(e.innerText) && !e.closest('[inert]')); b?.click(); return !!b; });
+    c.check('…which opens to its answers', await row() && await saysThere(p, '5 of 5 correct') && await saysThere(p, 'Closed question 4?'), await dialogText(p));
+    // Sent while it is open: the computer has given it a number of its own.
+    p.g.log.length = 0;
+    await p.g.back();
+    await isBack(p);
+    await until(() => checksOf(mine.topic).evidence === 1);
+    c.check('sent meanwhile: the list under it is read again from the computer', await until(() => p.g.log.some((r) => r.path.startsWith('/api/today/activity') && r.reached)), p.g.log.map((r) => r.path));
+    const [sentAt, readAt] = [p.g.log.findIndex((r) => r.path.endsWith('/mastery/mastery-check') && r.reached), p.g.log.findIndex((r) => r.path.startsWith('/api/today/activity'))];
+    c.check('…after the check: it has it', sentAt >= 0 && sentAt < readAt, [sentAt, readAt, p.g.log.map((r) => r.path)]);
+    c.check('…and the answers on the screen stay', (await dialogText(p)).includes('5 of 5 correct'), await dialogText(p));
+    await p.press('Back to today', DIALOG);
+    c.check('back on the list, the check opens by the number it has at the computer', await until(row, 5_000) && await saysThere(p, '5 of 5 correct') && await saysThere(p, 'Closed question 4?') && p.g.log.some((r) => /^\/api\/today\/sittings\/\d{1,9}$/.test(r.path) && r.reached), [await dialogText(p), p.g.log.map((r) => r.path)]);
+    const held = checksOf(mine.topic);
+    given++; heldOnce += held.evidence === 1 && held.attempts === 1;
+    c.check('no number of this phone\'s was asked of the computer', !p.g.log.some((r) => /sittings\/\d{10,}/.test(r.path)), p.g.log.map((r) => r.path));
+    const wrong = p.errors();
+    c.check('no error on any screen', wrong.length === 0, wrong.slice(0, 3).join(' | '));
+}, 'alone');
+
+scenario('a mastery check the computer refuses', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(0), kept = course(0);
+    for (const { node } of [mine, kept]) insert('quizzes', { node_id: node, title: 'Bank', questions: JSON.stringify(some(5, closed)) });
+    for (const { id } of [mine, kept]) await tab.run(inPage.keep, id);
+    await c.off(g, tab);
+    const handIn = (project, node, right) => tab.run(async (project, node, right) => {
+        const { questions } = await t.api.drawMasteryCheck(node);
+        const asked = questions.map((q, i) => ({ quizId: q.quizId, index: q.index, uuid: q.uuid, stem: q.question, correct: i < right }));
+        const review = questions.map((q, i) => ({ question: q, answer: i < right ? q.correct_answer : q.options[0], correct: i < right }));
+        const id = crypto.randomUUID();
+        return { id, ...await t.giveCheck([project, node, right, questions.length, questions, asked, id, review, []], 'Its topic') };
+    }, project, node, right);
+    const statusOf = async (project, node) => (await tab.run(inPage.read, 'getNodes', project)).got?.find((n) => n.id === node)?.status;
+    const fine = await handIn(kept.id, kept.node, 2), no = await handIn(mine.id, mine.node, 5);
+    c.check('each is judged here: one passed, one not', no.outcome?.passed === true && no.saved === false && fine.outcome?.passed === false && await statusOf(mine.id, mine.node) === 'completed' && await statusOf(kept.id, kept.node) !== 'completed', [no, fine]);
+    // The day's list names the one by a number of this phone's.
+    const day = await tab.run(inPage.read, 'getTodayActivity', '');
+    const sitting = day.got?.events?.find((e) => e.evidenceId != null && e.nodeId === kept.node)?.evidenceId;
+    // The topic has become a section on the computer since: no check is taken of one.
+    insert('nodes', { project_id: mine.id, parent_id: mine.node, title: 'Part of it' });
+    await tab.run(() => { globalThis.said = []; t.useStore.subscribe((s) => said.push(...s.toasts.map((x) => `${x.type}: ${x.message}`))); });
+    await c.back(g, tab, NO_COPY);
+    const open = () => tab.run(() => t.allAnswers().map((a) => (a.refused === undefined ? 'waits' : 'refused')));
+    c.check('both are answered for, and neither waits', await until(async () => same(await open(), ['refused'])), await open());
+    const [a, b] = [checksOf(mine.node), checksOf(kept.node)];
+    given++; heldOnce += b.evidence === 1 && b.attempts === 1;
+    c.check('the computer holds the one, once, and nothing of the other', b.evidence === 1 && b.attempts === 1 && a.evidence === 0 && a.attempts === 0 && a.status === 'not_started', [a, b]);
+    c.check('the learner is told', await tab.run(() => said.includes('error: Failed to save your progress')), await tab.run(() => said));
+    const opened = await Promise.race([tab.run(inPage.read, 'getSittingReview', sitting), new Promise((ok) => setTimeout(ok, 40_000, { got: null, said: 'no reply in 40 s' }))]);
+    c.check('opened by the number it has here, it is this phone\'s to show: the computer has it under another', sitting > 1_000_000_000 && opened.got?.items?.length === 5 && !g.log.some((r) => r.path.endsWith(`/sittings/${sitting}`)), [sitting, opened, sitting == null && [kept.node, day]]);
+    g.rule = UP;
+    await tab.run(inPage.refresh);
+    await c.off(g, tab);
+    c.check('…and without the computer the topic is open again on the phone', await statusOf(mine.id, mine.node) === 'not_started', await statusOf(mine.id, mine.node));
+}, 'alone');
+
 // At the same time, a few at once: most of each is waiting for a timer.
-const queue = scenarios.slice().reverse();
+const queue = scenarios.filter((s) => !s.alone).reverse();
 await Promise.all(Array.from({ length: Number(argOf('--jobs') ?? 5) }, async () => { while (queue.length) await play(queue.shift()); }));
+for (const one of scenarios.filter((s) => s.alone)) {
+    db.prepare("UPDATE projects SET status = 'archived'").run();
+    await play(one);
+}
 
 await browser.close();
 app.closeAllConnections();

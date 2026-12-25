@@ -12,7 +12,11 @@ import { engineFiles } from '../sw-register';
 import { courseTexts, coursesOpen, heldCourses, journalAnswers } from './courses';
 import { MARK } from './fromDevice';
 
-export interface DeviceRequest { method: string; url: string; headers?: Record<string, string>; body?: unknown }
+export interface DeviceRequest {
+    method: string; url: string; headers?: Record<string, string>; body?: unknown;
+    /** An answer the computer has taken: it counts here as far as this device can count it. */
+    recorded?: boolean;
+}
 export interface DeviceReply { status: number; headers: Record<string, string>; text: string }
 
 /** Far past the slowest seen: then it hangs. */
@@ -30,8 +34,8 @@ interface Engine {
     key: string;
     worker: Worker;
     ask(request: DeviceRequest): Promise<DeviceReply | null>;
-    /** The answers it has been given, and what it said to those the computer has not taken. */
-    given: Map<string, DeviceReply | null>;
+    /** The answers it has been given, and what it said to those the computer had not taken: null, only that can say. */
+    given: Map<string, DeviceReply | null | undefined>;
 }
 
 let engine: Engine | null = null;
@@ -117,7 +121,11 @@ async function upToDate(): Promise<Engine | null> {
     }
     for (const a of all) {
         if (!engine) return null;
-        if (!engine.given.has(a.id)) engine.given.set(a.id, waits.has(a.id) ? await engine.ask(asRequest(a)) : (await engine.ask(asRequest(a)), null));
+        const recorded = !waits.has(a.id);
+        // One that was left to the computer counts here too once that has it.
+        if (engine.given.has(a.id) && !(recorded && engine.given.get(a.id) === null)) continue;
+        const reply = await engine.ask({ ...asRequest(a), recorded });
+        engine.given.set(a.id, recorded ? undefined : reply);
     }
     failures = 0;
     return engine;
@@ -151,7 +159,7 @@ export const askDevice = (request: DeviceRequest): Promise<DeviceReply | null> =
 export const deviceTake = (id: string): Promise<DeviceReply | null> => ofEngine(e => e.given.get(id));
 
 /** The reply as the page reads one. It says where it is from: the computer it is not. */
-export const asResponse = ({ status, headers, text }: DeviceReply): Response => new Response(text, { status, headers: { ...headers, [MARK]: '1' } });
+export const asResponse = ({ status, headers, text }: DeviceReply, mark = '1'): Response => new Response(text, { status, headers: { ...headers, [MARK]: mark } });
 
 if (typeof window !== 'undefined') {
     let leaves: ReturnType<typeof setTimeout> | null = null;

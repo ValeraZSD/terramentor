@@ -23,6 +23,7 @@ import { mkdirSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -109,9 +110,16 @@ console.log('--- the server: a pass is a completed topic ---');
     check('a section is never completed by a check written against it', row(section).status === 'in_progress' && onSection.outcome.completed === false, JSON.stringify(row(section)));
 
     const thin = addNode('Too few checked');
-    const { qs, quizId } = bankFor(thin);
-    const tooFew = recordMasteryCheck({ nodeId: thin, score: 2, total: 2, questions: qs.slice(0, 2), asked: qs.slice(0, 2).map((q, i) => ({ quizId, index: i, uuid: q.uuid, correct: true })), attemptId: 'thin' });
+    const sitTwo = (nodeId, attemptId) => {
+        const { qs, quizId } = bankFor(nodeId);
+        return recordMasteryCheck({ nodeId, score: 2, total: 2, questions: qs.slice(0, 2), asked: qs.slice(0, 2).map((q, i) => ({ quizId, index: i, uuid: q.uuid, correct: true })), attemptId });
+    };
+    const tooFew = sitTwo(thin, 'thin');
     check('a check too small to count completes nothing', tooFew.outcome.unproven === true && row(thin).status === 'in_progress', JSON.stringify(tooFew.outcome));
+    // A screen that had said "completed" of it goes by this.
+    const thinDone = addNode('Too few checked, completed before', { status: 'completed', completedAt: early });
+    const tooFewDone = sitTwo(thinDone, 'thin-done');
+    check('...and says whether its topic is completed all the same', tooFew.outcome.completed === false && tooFewDone.outcome.unproven === true && tooFewDone.outcome.completed === true && row(thinDone).completed_at === early, JSON.stringify([tooFew.outcome, tooFewDone.outcome]));
 }
 
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
@@ -143,8 +151,9 @@ const stubs = {
         export const isDarkTheme = () => false;`,
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('span', null, content); }`,
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
-        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
+    'api': `${CHECK_SENDER}
+        export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
+        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq); export const EVIDENCE_CHANGED = 'evidence';`,
 };
 const stubPlugin = {
     name: 'stubs',

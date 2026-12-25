@@ -9,6 +9,14 @@ import LessonCardsList from './LessonCardsList';
 import { EvidenceButton } from '../evidence/TopicEvidence';
 import { useElementWidth } from '../../hooks/useElementWidth';
 import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useServerDown } from '../../hooks/useServerDown';
+import { keptHere } from '../../offline/courses';
+import { fromDevice } from '../../offline/fromDevice';
+import { sendWaiting } from '../../offline/answerSender';
+import { begunCheck, begunDay } from '../../offline/begunChecks';
+import { computerSaid, isClosed, passedOnItsWay, withTheComputersWord } from '../../offline/topicEnds';
+import { useResultToCome } from '../../utils/keptAnswers';
+import { useReloadOnReturn } from '../LoadFailed';
 import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
 
 /**
@@ -19,6 +27,9 @@ import { topicEnd, type TopicEndAction, type TopicEndState } from './topicEnd';
 const STACK_BELOW_REM = 28;
 
 type Facts = Partial<Awaited<ReturnType<typeof api.getCheckpointFacts>>>;
+
+/** What a card hears of a topic the computer no longer has: there is nothing to finish. */
+const GONE: Facts = { eligible: false, evidenceCount: 0 };
 
 /**
  * Cards this page has already drawn once, with the last facts each heard. The
@@ -53,6 +64,11 @@ interface Props {
  * more test to take. A closed topic offers what is still open to it, and
  * does not shout. Guard: `tools/finish-topic-gates.mjs`.
  *
+ * Without the computer only the check of a course kept on this device can be
+ * taken; closing the topic any other way is the computer's to write. Those
+ * buttons wait, greyed, in their place, and with the main one among them the
+ * sentence says for what.
+ *
  * "Take the mastery check" opens the gate modal RIGHT HERE. Navigating into the
  * workspace instead would leave the learner staring at a node detail panel,
  * having to find the mastery check themselves — three taps and a lost scroll
@@ -68,9 +84,11 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     // and so does anything that closes the topic.
     const savedHere = useStore(s => s.feedSavedByNode[composed.nodeId] ?? 0);
     // Kept with the card they are about: a rebuilt feed can hand this place a
-    // newly composed card, whose own facts are the newer ones.
+    // newly composed card, whose own facts are the newer ones. How a topic that
+    // stays closed was closed is kept over it, until the facts it asks for land:
+    // the new card may have been composed before that.
     const [heard, setHeard] = useState<{ card: FeedCheckpointCard; facts: Facts | null }>(() => ({ card: composed, facts: DRAWN.get(composed)?.facts ?? null }));
-    const live = heard.card === composed ? heard.facts : null;
+    const live = heard.card === composed || isClosed(heard.facts?.nodeStatus) ? heard.facts : null;
     // The check modal closing on THIS topic asks again too: a pass, or a
     // retake of a topic marked done without it, is closed with the modal's own
     // buttons, which tell this card nothing. So does the evidence view, where
@@ -84,6 +102,14 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         if (gateOnHere) gateWasOnHere.current = true;
         else if (gateWasOnHere.current) { gateWasOnHere.current = false; askAgain(); }
     }, [gateOnHere]);
+    // A check begun here and not handed in: the button that takes the check goes on with it.
+    const [begunAt, setBegunAt] = useState<number | null>(null);
+    useEffect(() => {
+        if (gateOnHere) return;
+        let stale = false;
+        begunCheck(composed.nodeId, composed.projectId).then((left) => { if (!stale) setBegunAt(left?.at ?? null); }, () => { /* it is there when the check is opened */ });
+        return () => { stale = true; };
+    }, [gateOnHere, composed.nodeId, composed.projectId]);
     // Asking again while the evidence dialog is open could take its button away
     // (a report in it can void the last answer), and the dialog's Undo with it.
     const evidenceOpen = useRef(false);
@@ -94,29 +120,54 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         else askAgain();
     };
     // How this card closed the topic. It stands until facts asked for after it
-    // land: the ones it was composed with predate it.
+    // land: the ones it was composed with predate it. The topic open again after
+    // all is a new card (`reopenFeedTopic`) that is not done: it has closed nothing.
     const [closedHere, setClosedHere] = useState<'skipped' | 'unproven' | 'completed' | 'proven' | null>(null);
+    // A new card that is open: nothing of the one before is so any more, nor will it be when this one is closed.
+    if (!done && heard.card !== composed) {
+        setHeard({ card: composed, facts: null });
+        setClosedHere(null);
+    }
     const [refusal, setRefused] = useState<{ card: FeedCheckpointCard; advisory: boolean } | null>(null);
     const refused = refusal?.card === composed ? refusal : null;
     // Refusals so far: facts asked for before a refusal must not clear it.
     const refusals = useRef(0);
+    const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
+    // The computer has not answered since this card last asked: a course kept
+    // on this device did, or nobody. It is asked once it is back, after what
+    // was answered here has reached it.
+    const [unheard, setUnheard] = useState(false);
+    useReloadOnReturn(unheard, () => sendWaiting().finally(askAgain));
     useEffect(() => {
         if (asked === 0 && savedHere === 0 && !done) return;
         let stale = false;
         const seen = refusals.current;
-        // Fresh facts supersede a refusal: the answers since may have proven it.
-        api.getCheckpointFacts(composed.nodeId).then(f => {
-            if (stale) return;
+        const at = Date.now();
+        const hear = (f: Facts) => {
             setHeard({ card: composed, facts: f });
             const drawn = DRAWN.get(composed);
             // Asked before a refusal, they still call the topic proven.
             if (drawn) drawn.facts = refusals.current === seen ? f : { ...f, eligible: false };
             setClosedHere(null);
+            // Fresh facts supersede a refusal: the answers since may have proven it.
             if (refusals.current === seen) setRefused(null);
-        }).catch(() => { });
+        };
+        api.getCheckpointFacts(composed.nodeId).then(f => {
+            if (stale) return;
+            const here = fromDevice(f);
+            setUnheard(here);
+            if (here) return hear(withTheComputersWord(composed, f));
+            // Without the check that was passed here, what it says is from before that.
+            if (passedOnItsWay(composed.nodeId) && !(f.nodeStatus === 'completed' && f.eligible)) return;
+            computerSaid(composed.nodeId, f, at);
+            hear(f);
+        }).catch((e) => {
+            if (stale) return;
+            if (e?.status === 404) hear(GONE);
+            else setUnheard(true);
+        });
         return () => { stale = true; };
     }, [savedHere, asked, done, composed]);
-    const card: FeedCheckpointCard = live ? { ...composed, ...live } : composed;
     // A report anywhere can void the answer a proof rests on, and it is no answer
     // saved here: a card that says "your answers prove it" asks again, once per burst.
     // It keeps listening once the claim is gone, because the report can be undone.
@@ -148,7 +199,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const stateFromFacts = (): TopicEndState => {
         // Marked done in the feed, and this card has neither closed it nor
         // heard from the server: `done` outlives the card, how it closed does not.
-        if (done && !live) return 'closed';
+        if (live === GONE || (done && !live)) return 'closed';
         if (card.nodeStatus === 'skipped') return 'skipped';
         if (card.nodeStatus === 'completed' || (done && !card.nodeStatus)) {
             return gateMode !== 'off' && !proven ? 'unproven' : 'completed';
@@ -164,13 +215,21 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
         borrowed: card.borrowedEstimate,
     });
 
+    const down = useServerDown();
+    const resultToCome = useResultToCome(card.nodeId);
+    const away = (action: TopicEndAction) => down && (action !== 'check' || !keptHere(card.projectId));
+    const waits = end.main !== null && away(end.main);
+    const tone = waits ? 'plain' : end.tone;
+
     // The stream's own way onward is filled only while this card fills nothing.
-    const filled = state === 'open' && end.main !== null;
+    const filled = state === 'open' && end.main !== null && !waits;
     const setEndCardFilled = useStore(s => s.setEndCardFilled);
     useLayoutEffect(() => { setEndCardFilled(composed.key, filled); }, [composed.key, filled, setEndCardFilled]);
 
     const closed = (how: NonNullable<typeof closedHere>) => {
         setClosedHere(how);
+        // Of a check that this device judged it has not said it yet: when it says otherwise, it is asked again (`onCheckJudged`).
+        computerSaid(card.nodeId, { nodeStatus: how === 'skipped' ? 'skipped' : 'completed', eligible: how === 'proven' || proven });
         // Skipping proves nothing: a refusal stands until fresh facts land.
         if (how !== 'skipped') setRefused(null);
         // What it heard is from before this: drawn again too soon, it would offer to close the topic twice.
@@ -237,7 +296,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const stack = width > 0 && width < STACK_BELOW_REM * rootPx;
 
     const ACTIONS: Record<TopicEndAction, { label: string; run: () => void }> = {
-        check: { label: t("Take the mastery check"), run: startMasteryCheck },
+        check: { label: begunAt === null ? t("Take the mastery check") : t("Continue the mastery check"), run: startMasteryCheck },
         complete: { label: t("Complete topic"), run: () => complete(false) },
         markDone: { label: t("Mark done without the check"), run: () => complete(true) },
         skip: { label: t("Skip topic"), run: skip },
@@ -245,7 +304,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     const button = (action: TopicEndAction, variant: 'primary' | 'neutral') => (
         <Button
             key={action} variant={variant} block={stack} wrap={stack} onClick={ACTIONS[action].run}
-            {...(action === 'check' ? { disabled: saving } : { busy: saving })}
+            {...(action === 'check' ? { disabled: saving || away(action) } : { busy: saving, disabled: away(action) })}
         >
             {ACTIONS[action].label}
         </Button>
@@ -258,7 +317,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
     ].filter(Boolean);
     if (stack) buttons.reverse();
 
-    const Mark = end.tone === 'success' ? CheckCircle2 : end.tone === 'warning' ? ShieldAlert : null;
+    const Mark = tone === 'success' ? CheckCircle2 : tone === 'warning' ? ShieldAlert : null;
     return (
         // No frame of its own: the topic's card is the box, and a hairline already parts it from the lesson.
         <div ref={rootRef} className="space-y-3">
@@ -274,14 +333,20 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
 
             {/* Keyed by role: an alert is announced when it appears, a status when its text changes. */}
             <p
-                key={end.tone === 'warning' ? 'alert' : 'status'}
+                key={tone === 'warning' ? 'alert' : 'status'}
                 data-topic-end={state}
-                role={end.tone === 'warning' ? 'alert' : 'status'}
-                className={`flex items-start gap-2 text-body font-medium ${end.tone === 'success' ? 'text-success' : end.tone === 'warning' ? 'text-warning' : 'text-strong'}`}
+                role={tone === 'warning' ? 'alert' : 'status'}
+                className={`flex items-start gap-2 text-body font-medium ${tone === 'success' ? 'text-success' : tone === 'warning' ? 'text-warning' : 'text-strong'}`}
             >
                 {Mark && <Mark className="mt-1 w-4 h-4 shrink-0" aria-hidden="true" />}
-                <span className="min-w-0 text-pretty">{t(end.line)}</span>
+                <span className="min-w-0 text-pretty">
+                    {waits && state !== 'unproven' ? t("You can finish this topic once your computer can be reached.") : t(end.line)}
+                </span>
             </p>
+            {begunAt !== null && end.main === 'check' && (
+                <p className="text-caption text-normal">{t("Your answers from {{date}}, not submitted yet", { date: begunDay(begunAt) })}</p>
+            )}
+            {resultToCome && !gateOnHere && <p className="text-caption text-normal">{t("You get the result once your computer has the check.")}</p>}
 
             {buttons.length > 0 && (
                 <div className={`flex gap-2 ${stack ? 'flex-col' : 'flex-wrap items-center justify-end'}`}>{buttons}</div>

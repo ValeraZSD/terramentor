@@ -69,9 +69,11 @@ export interface AnswerClocks<K> {
  * Clocks for a screen that moves between items (a check's questions, a mock's
  * parts): an item's time on screen is the sum of its visits, and its time to
  * answer runs to the last change made to it, counted over those visits.
+ * `earlier`: the timings so far of a round that is taken up again.
  */
-export function createAnswerClocks<K>(env: AnswerClockEnv = browserEnv): AnswerClocks<K> {
-    const past = new Map<K, { shown: number; latency: number | null }>();
+export function createAnswerClocks<K>(env: AnswerClockEnv = browserEnv, earlier: readonly (readonly [K, AnswerTiming])[] = []): AnswerClocks<K> {
+    const past = new Map<K, { shown: number; latency: number | null }>(
+        earlier.flatMap(([key, t]) => (t.shownMs > 0 ? [[key, { shown: t.shownMs, latency: t.latencyMs }] as const] : [])));
     let open: { key: K; clock: AnswerClock; changed: boolean } | null = null;
     const before = (key: K) => past.get(key) ?? { shown: 0, latency: null };
     const close = () => {

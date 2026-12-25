@@ -9,7 +9,7 @@
  * under the header (connection-line-gates.mjs) says why every request fails;
  * this suite is about the answers given meanwhile, as the screens show them.
  * How they are kept and sent is waiting-answers-gates.mjs. Cards have
- * offline-cards-gates.mjs.
+ * offline-cards-gates.mjs, the mastery check offline-checks-gates.mjs.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by
@@ -18,8 +18,6 @@
  * - a drill round is kept and sent later, with one id, and a typed drill
  *   answer is not sent to a checker that is gone; the drill says why itself,
  *   since it covers the header;
- * - a mastery check whose save got no reply keeps that sitting (same attempt
- *   id, answers as sent) until a reply comes;
  * - an update's reload waits while answers are open on a screen;
  * - code questions, the explain-back check and the assistant's Send are
  *   greyed out while the computer is gone; a scoped stream does not say there
@@ -33,8 +31,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-    finish, ROOT, check, json, gone, diskOf, page, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE,
-    UNCHECKED, MCQ, QCARD, LCARD, CONSUME, STATS, feedCard
+    finish, ROOT, check, json, gone, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, UNCHECKED,
+    MCQ, QCARD, LCARD, CONSUME, STATS, diskOf, page, feedCard, KEPT_KEY, keptFeed
 } from './lib/answerPage.mjs';
 
 // ---------------------------------------------------------------------------
@@ -245,9 +243,6 @@ console.log('--- a lesson part marked read while the computer is gone ---');
 
 // ---------------------------------------------------------------------------
 console.log('--- sending what was kept, by this build or the one before ---');
-// Where the build before kept them, all in one list: they go like the others.
-const KEPT_KEY = 'terramentor.keptAnswers';
-const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'question', feedItemId: 21, nodeId: 5, result: { correct: true }, attemptId: id } });
 {
     // The first kept answer fails on the server (its topic deleted on the
     // computer meanwhile, say); the one behind it still goes.
@@ -548,43 +543,6 @@ console.log('--- each kind of answer says which topic its number stood for ---')
     const named = (kind) => p.kept().filter(a => a.kind === kind).map(a => a.node);
     for (const [kind, what] of [['feed', 'a question of the stream'], ['pre-questions', 'the opening questions of a part'], ['drill', 'a drill round']])
         check(`${what}: kept with the topic's own name`, JSON.stringify(named(kind)) === '[[5,"topic-5"]]', `${JSON.stringify(named(kind))} of ${p.kept().map(a => a.kind).join(' ')}`);
-    p.close();
-}
-
-// ---------------------------------------------------------------------------
-console.log('--- the mastery check: a save with no reply keeps its sitting ---');
-{
-    const questions = [0, 1, 2, 3].map(MCQ);
-    const p = page({ routes: {
-        '/api/nodes/3/mastery-check/draw': () => json({ size: 4, bankSize: 4, unverified: 0, minQuestions: 4, status: 'in_progress', questions }),
-        '/api/projects/1/mastery/mastery-check': () => json({ passed: true, pass_threshold: 0.8, completed: true }),
-    } });
-    const m = p.mount(p.h(p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } }));
-    await p.wait(300);
-    const body = p.w.document.body;
-    for (let i = 0; i < 4; i++) {
-        await p.click(p.buttons(body, '4')[0]);
-        if (i < 3) await p.click(p.buttons(body, 'Next')[0]);
-    }
-    p.net.mode = 'gone';
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const first = p.sent('/api/projects/1/mastery/mastery-check')[0];
-    check('fixture: the sitting was sent and got no reply', !!first?.body?.attemptId && /weren'?t saved|can'?t be checked/.test(body.textContent), `id=${first?.body?.attemptId} :: ${body.textContent.slice(-300)}`);
-    // The learner tries to change the last answer before the computer is back.
-    const options = ['3', '4', '5', '6'].map(o => p.buttons(body, o)[0]).filter(Boolean);
-    check('while no reply has come, the answers sent are locked', options.length === 4 && options.every(b => b.disabled), options.map(b => b.disabled).join(','));
-    await p.click(p.buttons(body, '3')[0]);
-    await p.comeBack();
-    await p.click(p.buttons(body, 'Submit mastery check')[0]);
-    await p.wait(300);
-    const second = p.sent('/api/projects/1/mastery/mastery-check')[1];
-    check('sent again, it is the same sitting: same attempt id, same score',
-        !!second && second.body?.attemptId === first?.body?.attemptId && second.body?.score === first?.body?.score,
-        `${first?.body?.attemptId} ${first?.body?.score} vs ${second?.body?.attemptId} ${second?.body?.score}`);
-    check('...and the answers on screen are the ones sent (not editable until a reply)',
-        second?.body?.review?.[3]?.answer === '4', JSON.stringify(second?.body?.review?.[3]?.answer));
-    m.done();
     p.close();
 }
 

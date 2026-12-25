@@ -77,16 +77,15 @@ export function KeptNote({ saved = false, many = false, centred = false, classNa
 }
 
 /** Why an answer has no verdict: the computer is known gone (`down`), one
- *  check got no answer (`lost`), one check timed out with the computer there
- *  (`slow`), or every answer was checked but the save got no answer in time,
- *  so it may or may not be stored (`unsaved`). */
-export type Unchecked = 'down' | 'lost' | 'slow' | 'unsaved';
+ *  check got no answer (`lost`), or one timed out with the computer there (`slow`). */
+export type Unchecked = 'down' | 'lost' | 'slow';
 
 /**
  * Said where an answer would have been checked: under a question whose check
  * needs the computer. `down` greys the check out until the line above goes;
  * the others can be tried again at once. `many`: a whole set of answers waits
- * behind one button.
+ * behind one button, in the dialog that asked for them and nowhere else. That
+ * closing it would lose them is an alert, which is read out when it appears.
  */
 export function UncheckedNote({ why, many = false, brief = false, className = '' }: { why: Unchecked; many?: boolean; brief?: boolean; className?: string }) {
     const { t } = useTranslation();
@@ -96,19 +95,17 @@ export function UncheckedNote({ why, many = false, brief = false, className = ''
         ? t("Not checked yet.")
         : why === 'down'
         ? t("Answers can't be checked while your computer can't be reached.")
-        : why === 'unsaved'
-            ? t("Couldn't confirm that your answers were saved.")
-            : why === 'slow'
-                ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
-                : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
+        : why === 'slow'
+            ? (many ? t("The check took too long, so your answers weren't checked.") : t("The check took too long, so this answer wasn't checked."))
+            : (many ? t("Couldn't reach your computer, so your answers weren't checked.") : t("Couldn't reach your computer, so this answer wasn't checked."));
     const Icon = why === 'slow' ? Hourglass : WifiOff;
     return (
-        <p data-unchecked-note role="status" className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
+        <p data-unchecked-note role={many && why === 'down' ? 'alert' : 'status'} className={`flex items-start gap-1.5 text-sm text-amber-800 dark:text-amber-200 ${className}`}>
             <Icon className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0">
                 {text}
-                {/* A whole set of answers waits behind one Submit: say it is safe. */}
-                {many && <> {t("Your answers are still here.")}</>}
+                {/* A whole set of answers waits behind one Submit: say what keeps it. */}
+                {many && <> {why === 'down' ? t("Keep this check open, or your answers are lost.") : t("Your answers are still here.")}</>}
             </span>
         </p>
     );

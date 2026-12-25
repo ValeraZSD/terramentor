@@ -1329,7 +1329,7 @@ ok('…and its keys (Space, 1-4) stand down while the Explain panel holds the fo
 // unanswered while it is still a test. Out: the mock exam (an exam: the host is
 // not mounted there) and the assistant's proposals (no course text yet).
 const surfaces = [
-    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !awaitingReply, item: currentQ \}\)/],
+    ['the mastery check, each question its own item', 'src/components/MasteryGateModal.tsx', /explainRegion\(at\.nodeId, at\.nodeTitle, 'question', \{ unanswered: true, uncounted: !locked, item: currentQ \}\)/],
     ['placement, until its verdict (not uncounted while an answer is being checked)', 'src/components/PlacementModal.tsx', /explainRegion\(question\.nodeId, question\.nodeTitle, 'question', \{ unanswered: !verdict, uncounted: !verdict && !busy \}\)/],
     ['a drill, until its feedback', 'src/components/drills/DrillPlayer.tsx', /explainRegion\(spec\.nodeId, spec\.nodeTitle \?\? '', 'question', \{ unanswered: !feedback, uncounted: !feedback \}\)/],
     ['paper practice, until its result', 'src/components/feed/PracticeCard.tsx', /explainRegion\(card\.nodeId, card\.nodeTitle, 'question', \{ unanswered: phase !== 'result' \}\)/],

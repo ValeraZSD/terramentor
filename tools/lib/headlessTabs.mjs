@@ -101,12 +101,14 @@ export async function startTabs(exe, profile, { timeZone = null, tries = 20 } = 
             }
             throw new Error(`${to} did not load: the tab is at ${at.url}`);
         };
+        /** Give the page a window of this size, in CSS pixels. */
+        const size = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }, sessionId);
         /** What it is still asked by then never gets a reply. */
         const close = async () => { await send('Target.closeTarget', { targetId }).catch(() => { }); for (const [id, p] of pending) if (p.sessionId === sessionId) settle(id); };
         /** Run `fn` in every page of this tab from now on, before the page's own scripts. */
         const first = (fn) => send('Page.addScriptToEvaluateOnNewDocument', { source: `(${fn})()` }, sessionId);
         await go(url);
-        return { run, go, close, first, errors };
+        return { run, go, close, size, first, errors };
     }
 
     /** End every process of it at once, as a phone that kills an app does: nothing is told and nothing is written. */

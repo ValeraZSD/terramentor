@@ -39,6 +39,8 @@ export interface FormatSpec {
     label: string;
     /** The learner's answer reads as a BLOCK (code, an ordering) rather than one line of text. */
     blockAnswer?: boolean;
+    /** Put together press by press: whole, it may still be changed, so nothing moves it from under the hand. */
+    pressByPress?: boolean;
 }
 
 // `k()` marks a table string as an i18n key (the render site wraps it in `t()`),
@@ -108,6 +110,7 @@ export const ANSWER_FORMATS: Record<AnswerFormat, FormatSpec> = {
         hint: k("Press a piece to place it; press a placed piece to take it out"),
         label: k("Build from pieces"),
         blockAnswer: true,
+        pressByPress: true,
     },
 };
 

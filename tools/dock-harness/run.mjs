@@ -144,6 +144,7 @@ await require('esbuild').build({
             build.onResolve({ filter: /^\.\.?\/api$/ }, () => ({ path: 'api-stub', namespace: 'stub' }));
             build.onLoad({ filter: /^api-stub$/, namespace: 'stub' }, () => ({
                 contents: `export const goToSiteSignIn = () => {};
+                export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
                 export const setSignedOutHandler = () => {};
                 export const newAttemptId = () => Math.random().toString(36).slice(2, 14);
                 export const api = new Proxy({}, {

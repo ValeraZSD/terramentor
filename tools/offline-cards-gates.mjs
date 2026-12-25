@@ -14,8 +14,8 @@
  * The page is tools/lib/answerPage.mjs, which also says what --root is for.
  */
 import {
-    finish, check, json, gone, diskOf, page, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD,
-    CONSUME, STATS, feedCard
+    finish, check, json, gone, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD, CONSUME, STATS,
+    diskOf, page, feedCard
 } from './lib/answerPage.mjs';
 
 // Our own words for the states.

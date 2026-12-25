@@ -39,6 +39,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { CHECK_SENDER } from './lib/checkSender.mjs';
 
 const argv = process.argv.slice(2);
 const argOf = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : null; };
@@ -236,8 +237,9 @@ const stubs = {
     'Markdown': `import { createElement } from 'react'; export default function Markdown({ content }) { return createElement('span', null, content); }`,
     'CodeEditor': `import { createElement } from 'react'; export default function CodeEditor({ value, readOnly }) { return createElement('textarea', { value, readOnly, onChange() { }, 'data-editor': '' }); }`,
     'codeLanguages': `import { createElement } from 'react'; export const highlightLanguage = (l) => l; export default function SyntaxHighlighter({ children }) { return createElement('pre', null, children); }`,
-    'api': `export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (() => new Promise(() => { })))(...args) });
-        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq);`,
+    'api': `${CHECK_SENDER}
+        export const api = new Proxy({}, { get: (_, name) => (...args) => (globalThis.__api?.[name] ?? (name === 'sendAnswer' ? checkSender(api.submitMasteryCheck) : () => new Promise(() => { })))(...args) });
+        let seq = 0; export const newAttemptId = () => 'attempt-' + (++seq); export const EVIDENCE_CHANGED = 'evidence';`,
 };
 const stubPlugin = {
     name: 'stubs',
@@ -312,7 +314,7 @@ async function sit(answers, set, { failFirst = false } = {}) {
         checkAnswer,
         drawMasteryCheck: async () => ({ size: answers.length, bankSize: answers.length, unverified: 0, minQuestions: 4, status: 'in_progress', questions: answers.map((_, i) => saq(i, set)) }),
         submitMasteryCheck: async (_p, _n, score, total, kept, asked, attemptId) => {
-            if (failFirst && calls++ === 0) { sent.push({ failed: true, score, total, attemptId }); throw new Error('network'); }
+            if (failFirst && calls++ === 0) { sent.push({ failed: true, score, total, attemptId }); throw Object.assign(new Error('Not found'), { refused: true }); }
             sent.push({ score, total, kept: kept?.length, asked, attemptId });
             return { passed: score / total >= 0.8, pass_threshold: 0.8, score, total, completed: false };
         },
@@ -369,7 +371,7 @@ async function sit(answers, set, { failFirst = false } = {}) {
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
     const [first, second] = m.sent;
-    check('a resend after a failed send is the same sitting: same id, same 4 of 4', !!first?.failed && first.total === 4 && second?.total === 4 && second.score === 4 && !!second.attemptId && second.attemptId === first.attemptId,
+    check('a resend after a refused send is the same sitting: same id, same 4 of 4', !!first?.failed && first.total === 4 && second?.total === 4 && second.score === 4 && !!second.attemptId && second.attemptId === first.attemptId,
         JSON.stringify(m.sent.map(s => ({ failed: s.failed, score: s.score, total: s.total, id: s.attemptId }))));
     m.done();
 }
@@ -385,7 +387,7 @@ async function sit(answers, set, { failFirst = false } = {}) {
     m.done();
 }
 {
-    // An answer changed after the failed send is a new sitting: graded afresh, new id.
+    // An answer changed after the refused send is a new sitting: graded afresh, new id.
     const m = await sit(['RIGHT a', 'RIGHT b', 'RIGHT c', 'RIGHT d', 'WRONG e'], 5, { failFirst: true });
     const box = m.host.querySelector('textarea');
     if (box) await typeInto(box, 'RIGHT e');
