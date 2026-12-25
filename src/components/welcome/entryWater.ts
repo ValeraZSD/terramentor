@@ -57,8 +57,10 @@ export function boxOf(el: Element): Box {
 
 // --- made ready before the press ----------------------------------------------
 
+/** The system draws every control in its own colours: no water at all. */
+export const forcedColours = () => window.matchMedia('(forced-colors: active)');
 /** The system or the learner asks for a page without moving pictures. */
-const stillOnly = () => motionReduced() || window.matchMedia('(forced-colors: active)').matches;
+const stillOnly = () => motionReduced() || forcedColours().matches;
 
 interface Made { water: Water; scene: Scene; scale: number; able: boolean; key: string; page: { w: number; h: number } }
 let made: Made | null = null;
@@ -209,6 +211,7 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         cancelAnimationFrame(frame);
         window.removeEventListener('keydown', key, true);
         window.removeEventListener('resize', resized);
+        unlock();
         over.removeEventListener('wheel', still);
         show();
         film = null;
@@ -237,6 +240,12 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
         fill();
     };
     const still = (e: Event) => e.preventDefault();
+    // The lock screen takes the page: this goes, and opens nothing behind it.
+    const unlock = useStore.subscribe((s) => {
+        if (!s.authEnabled || s.authenticated) return;
+        opened = true; focusUntil = 0;
+        end();
+    });
 
     film = {
         home(next) {
@@ -255,14 +264,15 @@ function play(water: Water, { TIMES }: Scene, scale: number, button: HTMLElement
 
     const draw = () => {
         const t = now();
-        if (!water.ready()) { end(); return; }
+        // ...or motion was switched off since the press
+        if (!water.ready() || stillOnly()) { end(); return; }
         if (t >= TIMES.enter + .02) show();
         if (goneAt < 0 && t >= TIMES.enter + TIMES.rise) {
             const read = readsOpenSince(0) === 0, late = t >= TIMES.enter + WAIT_S;
             // a page that stays without the button has courses already
             const whole = read && (home !== null || t >= TIMES.enter + NO_BUTTON_S);
             if (saidAt >= 0) { if (t >= saidAt + TIMES.read) goneAt = t; }
-            else if (answer === true && home && read) saidAt = t;
+            else if (answer === true && home && read && !late) saidAt = t;
             else if (late || (answer !== null && whole)) { goneAt = t; if (home) home.button.style.opacity = ''; }
         }
         const gone = goneAt < 0 ? -1 : t - goneAt, into = saidAt >= 0 && home ? boxOf(home.button) : null;

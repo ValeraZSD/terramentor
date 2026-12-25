@@ -512,6 +512,21 @@ try {
         check('…and not while AI is turned off', off.chatReady === false, JSON.stringify({ chatReady: off.chatReady }));
         check('…and a course run is asked for on its own list: the chat job\'s model does not make it ready',
             routed.coursesReady === false, JSON.stringify({ coursesReady: routed.coursesReady }));
+        // A course job on a connection of its own can start while the main model
+        // is down (nothing listens there), but not once its saved model is gone.
+        {
+            const other = addConnection({ kind: 'custom', baseUrl: 'http://127.0.0.1:9/v1', model: 'm' });
+            dropRow.run('ai_active_connection');
+            setJobRoute('courses', [{ connectionId: other, model: '', effort: '' }]);
+            const open = await (await api('/api/ai/status')).json();
+            db.prepare("UPDATE ai_connections SET model = ''").run();
+            const emptied = await (await api('/api/ai/status')).json();
+            clearJobRoutes();
+            db.prepare('DELETE FROM ai_connections').run();
+            dropRow.run('ai_active_connection');
+            check('a course can start on the course job\'s own model while the main one is down, and not on a connection with no model',
+                open.available === false && open.coursesNow === true && emptied.coursesNow === false, JSON.stringify([open, emptied].map(s => [s.available, s.coursesNow])));
+        }
         // The status is polled every minute: asking it files no connection
         // (a chat call does, aiConnections.js reconcile) and changes no row.
         setRow.run('ai_provider', 'openai');

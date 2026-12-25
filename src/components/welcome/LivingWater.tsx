@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { api } from '../../api';
 import { canStartCourse } from '../../utils/aiStatus';
 import { motionReduced } from '../../utils/accessibility';
-import { FRAME_MS, boxOf, entryHome, pageAccent, pageDark, type Arrived } from './entryWater';
+import { FRAME_MS, boxOf, entryHome, forcedColours, pageAccent, pageDark, type Arrived } from './entryWater';
 import type { Water } from './water/scene';
 
 /** The water may stand over the button's edge by this much, css px. */
@@ -32,6 +32,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
         let water: Water | null = null, live = true, seen = true, frame = 0, last = 0, scale = 1, asked = false, painted = '';
         // Where the water's own clock stands; it does not run while nothing is drawn.
         let t = 20, gone = 60, from = boxOf(button);
+        const forced = forcedColours();
 
         const drop = () => { water?.dispose(); water?.canvas.remove(); water = null; };
         const over = () => {
@@ -65,6 +66,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
         wake.current = go;
         const put = (w: Water) => {
             drop();
+            if (forced.matches) { w.dispose(); return; }
             water = w;
             w.canvas.style.cssText = `position:absolute;left:-${MARGIN}px;top:-${MARGIN}px;width:calc(100% + ${2 * MARGIN}px);height:calc(100% + ${2 * MARGIN}px);max-width:none`;
             at.append(w.canvas);
@@ -81,7 +83,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             const able = await api.getAIStatus().then(canStartCourse, () => false);
             if (!live) return;
             if (!able) { drop(); return; }
-            if (water || window.matchMedia('(forced-colors: active)').matches) return;
+            if (water || forced.matches) return;
             const scene = await import('./water/scene').catch(() => null);
             if (!scene || !live || water) return;
             const made = scene.Water.in(document.createElement('canvas'), { page: { w: window.innerWidth, h: window.innerHeight }, dark: pageDark(), accent: pageAccent() });
@@ -114,6 +116,8 @@ export default function LivingWater({ paused }: { paused: boolean }) {
 
         const back = () => { if (document.visibilityState === 'visible') { go(); void ask(); } };
         document.addEventListener('visibilitychange', back);
+        const recoloured = () => { if (forced.matches) drop(); else void ask(); };
+        forced.addEventListener('change', recoloured);
         const sight = new IntersectionObserver((all) => { seen = all[all.length - 1].isIntersecting; go(); });
         sight.observe(button);
         const size = new ResizeObserver(go);
@@ -125,6 +129,7 @@ export default function LivingWater({ paused }: { paused: boolean }) {
             live = false;
             cancelAnimationFrame(frame);
             document.removeEventListener('visibilitychange', back);
+            forced.removeEventListener('change', recoloured);
             sight.disconnect(); size.disconnect(); theme.disconnect();
             home.gone();
             drop();

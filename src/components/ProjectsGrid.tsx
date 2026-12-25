@@ -109,6 +109,7 @@ export default function ProjectsGrid() {
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const confirming = useStore(s => s.confirmDialog.isOpen);
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
@@ -582,7 +583,7 @@ export default function ProjectsGrid() {
                                 {t("Create your first course to get started")}
                             </p>
                             <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
-                                <LivingWater paused={showCreate || linkPage !== null} />
+                                <LivingWater paused={showCreate || linkPage !== null || confirming} />
                                 {t("New course")}
                             </Button>
                         </div>

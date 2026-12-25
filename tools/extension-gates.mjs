@@ -511,12 +511,12 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     // A spent allowance: the job has a model, and the module refuses every call
     // for now. An invitation to start a course asks for the second.
     {
-        const open = await call('/api/ai/status');
+        const open = aiJobs.jobOpen('courses', true);
         globalThis.__chainFinal = 'courses';
-        let spent;
-        try { spent = await call('/api/ai/status'); } finally { globalThis.__chainFinal = false; }
-        ok('the status says a course can be started now, and that it cannot while the module refuses them all', open.json?.coursesReady === true && open.json?.coursesNow === true && spent.status === 200 && spent.json?.coursesReady === true && spent.json?.coursesNow === false,
-            JSON.stringify([open, spent].map((r) => [r.json?.enabled, r.json?.coursesReady, r.json?.coursesNow])));
+        let spent, shut;
+        try { spent = await call('/api/ai/status'); shut = aiJobs.jobOpen('courses', true); } finally { globalThis.__chainFinal = false; }
+        ok('a course can be started now with a model that answers, and not while the module refuses them all', open === true && shut === false && spent.status === 200 && spent.json?.coursesReady === true && spent.json?.coursesNow === false,
+            JSON.stringify([open, shut, spent.json?.coursesReady, spent.json?.coursesNow]));
     }
 
     // A chat turn the module refuses reaches no model: the question, asked

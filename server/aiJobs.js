@@ -288,13 +288,17 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
 /**
  * Whether a call for `job` started now would be given a model. `jobReady` asks
  * no extension, so it stays true for one that refuses every model for now (a
- * spent allowance); this asks it, as the call would.
+ * spent allowance); this asks it, as the call would. `mainAnswers` is the main
+ * model's own check: it decides only for a list that has nothing but the
+ * server it checked.
  */
-export function jobOpen(job) {
+export function jobOpen(job, mainAnswers) {
     if (!jobReady(job)) return false;
     try {
-        const first = firstChoice(job, { quiet: true });
-        return !first.unavailable && !first.routeGone;
+        const main = getAISettings();
+        const server = (s) => `${s.provider} ${s.provider === 'ollama' ? s.ollamaUrl : s.baseUrl}`;
+        const chain = chainFor(job, { quiet: true });
+        return !!chain[0].model && (mainAnswers || chain.some((s) => server(s) !== server(main)));
     } catch {
         return false;
     }
