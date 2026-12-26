@@ -84,8 +84,9 @@ const outboundProbe = (() => {
 // to a temporary .mjs rather than copied: a copy would drift from the very file
 // it is meant to be guarding. The gate once rendered its OWN chain, and the
 // component's could lose the sanitizer with every check here still green.
-const { transformSync } = await import('esbuild');
-const schemaSrc = transformSync(fs.readFileSync(path.join(root, 'src/utils/markdownSanitize.ts'), 'utf8'), { loader: 'ts', format: 'esm' }).code;
+const { buildSync } = await import('esbuild');
+// Bundled with its own imports; the packages stay the installed ones.
+const schemaSrc = buildSync({ entryPoints: [path.join(root, 'src/utils/markdownSanitize.ts')], bundle: true, packages: 'external', format: 'esm', platform: 'node', write: false }).outputFiles[0].text;
 const probeFile = path.join(root, 'tools', '.markdownSchema.probe.mjs');
 fs.writeFileSync(probeFile, schemaSrc);
 let markdownRehypePlugins;

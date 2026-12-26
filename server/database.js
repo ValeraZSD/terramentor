@@ -1786,6 +1786,10 @@ addColumnIfMissing('chat_messages', 'actions', 'TEXT DEFAULT NULL');
 // next turn is told, so "undo" is a marker the model can write
 // (server/assistantSettings.js).
 addColumnIfMissing('chat_messages', 'settings_before', 'TEXT DEFAULT NULL');
+// The sentences an answer took from a source, each with the words that support
+// it (server/passageLinks.js). Null for a turn that cited nothing and for every
+// turn written before the column.
+addColumnIfMissing('chat_messages', 'citations', 'TEXT DEFAULT NULL');
 // On a question: the model it was sent to, in the stamp's own shape. Its own
 // column, since `generated_by` on a person's words means a model wrote them.
 addColumnIfMissing('chat_messages', 'asked_with', 'TEXT DEFAULT NULL');
@@ -2523,6 +2527,14 @@ addColumnIfMissing('explain_backs', 'follow_ups', 'TEXT');
 addColumnIfMissing('projects', 'made_from', 'TEXT DEFAULT NULL');
 // The same, for a source Read staged before its course exists.
 addColumnIfMissing('staged_documents', 'origin', 'TEXT DEFAULT NULL');
+// The page or video a document's text was read from, so a passage of it can be
+// opened where it lives (server/passageLinks.js). No row for a file. A table of
+// this computer's own rather than a column of `documents`: a column would be
+// sent to copies whose build refuses one it does not know (server/syncWire.js).
+db.exec(`CREATE TABLE IF NOT EXISTS document_addresses (
+    document_id INTEGER PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,
+    url TEXT NOT NULL
+)`);
 // A mock exam drawn from the course's own questions (server/mockExams.js) is a
 // question set in the past paper's tables, kept apart from any attempt at it:
 // `source` 'course' (a draw) or 'paper' (a past paper); `pass_right` the real

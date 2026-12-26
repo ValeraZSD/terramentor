@@ -9,24 +9,62 @@
 //     and nonsense in a Copy.
 //   - A marker naming a source that was not retrieved produces NOTHING: no
 //     guess, no nearest document. Citing source 7 when three were offered
-//     invents a provenance.
+//     invents a provenance. The one thing that overrules a number is the
+//     marker's own quote, found word for word in another source (`meantBy`).
 //   - The resolved form is part of the message TEXT, so it is stored and a
 //     reopened conversation still says where its answer came from, on every
 //     surface.
 
+import { findQuote } from './citedPassages.js';
+
 /**
  * `[[src:N]]` in every spelling a model writes: a list or a range
  * (`[[src:1,2]]`, `[[src:1-3]]`), capitals and padding, a closing bracket
- * short, or cut off at the end of a stopped answer. Everything between `src`
- * and the brackets is the body, read by `citedIn`; a body naming nothing is
- * removed like an unretrieved source, so no `[[src…` fragment is left. Shared
- * by the chat and lessonSources.js. The client strips the same shape while
- * streaming (src/utils/citations.ts); tools/citation-gates.mjs runs one table
- * of spellings through both.
+ * short, or cut off at the end of a stopped answer; and with the words it
+ * relies on copied after the number (`[[src:2 "at most 2 g per week"]]`), which
+ * may themselves hold a bracket ("[20]") or run over a line. Everything between
+ * `src` and the brackets is the body, read by `citedIn` and `quoteIn`; a body
+ * naming nothing is removed like an unretrieved source, so no `[[src…` fragment
+ * is left. Shared by the chat and lessonSources.js. The client strips the same
+ * shape while streaming (src/utils/citations.ts); tools/citation-gates.mjs runs
+ * one table of spellings through both.
+ *
+ * The bodies, tried in order: a quote that closes before both brackets, and may
+ * hold any bracket itself (`"m[i[0]]"`); one that closes before a single
+ * bracket; no bracket at all; brackets without a quotation mark; a quote cut
+ * off at the end of the text. A quote stops at another marker or a blank line,
+ * so one left open eats no paragraph.
+ *
+ * A small local model, asked for the words, writes `[[1 "at most 2 g"]]` or
+ * `[[1] "at most 2 g"]` as often as not. A number followed straight by a
+ * quotation mark is a marker too, where there are sources and it is not in code
+ * (`isCodeNotMarker`: `m = [[1 "a"]]` is data); a bare `[[1]]` is left alone.
  */
-export const CITATION_MARKER = /\s*\[\[\s*src(?![a-z])([^[\]\n]*)(?:\]\]?|$)/gi;
+export const CITATION_MARKER = /(?<!\s)\s*\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))([^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\]\])|[^[\]\n"“„«「]*\]?\s*["“„«「](?:(?!\]\]|\[\[|\n\s*\n)[\s\S]){0,600}?["”“»」]\s*(?=\])|[^[\]\n]*(?=\]|$)|(?:(?!\[\[\s*(?:src(?![a-z])|\d{1,3}\s*\]?\s*["“„«「])|\n\s*\n)[^\n]){1,600}?(?=\]\])|[^[\]\n"“„«「]*["“„«「](?:(?!\]\]|\[\[)[^\n"”»」]){0,600}$)(?:\]\]?|$)/gi;
+const QUOTE_OPENS = /["“„«「]/;
 /** Is there anything marker-shaped in the text at all? */
-const MARKER_HINT = /\[\[\s*src(?![a-z])/i;
+const MARKER_HINT = /\[\[\s*(?:src(?![a-z])|(?=\d{1,3}\s*\]?\s*["“„«「]))/i;
+
+/**
+ * Fenced blocks (in a quotation too), inline code and indented blocks of a text,
+ * as [from, to]. Indented text under a list item is the item's, not code.
+ */
+function codeSpans(text) {
+    return [...text.matchAll(/(?:^|\n)[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:\n[ \t]*\1|$)|$)|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|(?:^|\n)[ \t]*>[ \t>]*(`{3,}|~{3,})[^\n]*(?:\n(?![ \t>]*\3)[ \t]*>[^\n]*)*(?:\n[ \t>]*\3)?|(?= {4}|\t)(?<=^|(?:^|\n)(?![-*+][ \t]|\d+[.)][ \t])\S[^\n]*\n(?:[ \t]*\n)+)(?: {4}|\t)[^\n]*(?:\n(?:[ \t]*\n)*(?: {4}|\t)[^\n]*)*/g)]
+        .map(m => [m.index, m.index + m[0].length]);
+}
+
+/** For `text`: is a match of CITATION_MARKER at `at` code, not a marker? Only the form without `src` can be. */
+function isCodeNotMarker(text, sources) {
+    let spans = null;
+    return (match, at) => {
+        if (/^\s*\[\[\s*src/i.test(match)) return false;
+        if (!sources.length) return true;
+        spans ??= codeSpans(text);
+        const from = at + match.search(/\S/);
+        return spans.some(([a, b]) => from >= a && from < b);
+    };
+}
 
 /**
  * The retrieved sources a marker's body names, in the order it names them:
@@ -40,7 +78,8 @@ const MARKER_HINT = /\[\[\s*src(?![a-z])/i;
 function citedIn(body, sources) {
     const out = [];
     const add = (s) => { if (s && !out.includes(s)) out.push(s); };
-    for (const [, a, b] of String(body).matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
+    // The numbers stand before the quoted words: a "2 g" inside them is no source.
+    for (const [, a, b] of String(body).split(/["“„«「'‘]/, 1)[0].matchAll(/(\d+)(?:\s*[-‐-―]\s*(\d+))?/g)) {
         if (b === undefined) { add(sources.find(s => Number(s.n) === Number(a))); continue; }
         const lo = Math.min(Number(a), Number(b)), hi = Math.max(Number(a), Number(b));
         sources.filter(s => Number(s.n) >= lo && Number(s.n) <= hi)
@@ -49,12 +88,86 @@ function citedIn(body, sources) {
     return out;
 }
 
+/**
+ * The sources a marker means. Its number is what the model wrote; its quote is
+ * what it read, and a small model often copies the right words under the wrong
+ * number. So words that do not stand in the numbered source and do stand in
+ * another one of this turn name that one. `contents[i]` is the text of source
+ * i + 1; without it the number is taken as written.
+ */
+function meantBy(body, sources, contents) {
+    const cited = citedIn(body, sources);
+    const quote = contents ? quoteIn(body) : '';
+    if (!quote || cited.some(s => findQuote(contents[s.n - 1], quote))) return cited;
+    const held = sources.find(s => findQuote(contents[s.n - 1], quote));
+    return held ? [held] : cited;
+}
+
+/** The words a marker's body quotes, without their quotation marks, or ''. */
+function quoteIn(body) {
+    const at = String(body).search(QUOTE_OPENS);
+    return at < 0 ? '' : String(body).slice(at + 1).replace(/["”“»」]\s*$/, '').trim();
+}
+
+/**
+ * The words just before a marker, as they stand in the resolved text: what the
+ * screen finds the sentence by. Not an offset, because an answer is drawn in
+ * pieces (between its photos and lookups) and its visuals are repaired in
+ * place. From the marker's own paragraph when that gives enough to go by.
+ */
+const NEAR_CHARS = 60;
+const NEAR_LEAST = 12;
+function nearOf(before) {
+    // A photo's marker is written anew when it is placed, so the words stop at it.
+    let words = before.trimEnd();
+    for (let at; words.endsWith(']]') && (at = words.lastIndexOf('[[')) >= 0 && words.startsWith('[[photo:', at);) words = words.slice(0, at).trimEnd();
+    const photo = words.lastIndexOf('[[photo:'), shut = photo < 0 ? -1 : words.indexOf(']]', photo);
+    const tail = (shut < 0 ? words : words.slice(shut + 2).trimStart()).slice(-NEAR_CHARS);
+    const own = tail.slice(tail.lastIndexOf('\n') + 1);
+    return own.length >= NEAR_LEAST ? own : tail;
+}
+
+/** The sentence a marker closes: back to the end of the one before it, or the start of its line. */
+function sentenceBefore(before) {
+    const line = before.trimEnd().split('\n').pop() ?? '';
+    const ends = [...line.slice(0, -1).matchAll(/[.!?\u061F](?=\s)|[\u3002\uFF01\uFF1F]/g)];
+    const from = ends.length ? ends[ends.length - 1].index + 1 : 0;
+    return line.slice(from).replace(/\[\[photo:[^\]]*\]\]/g, '').trim().slice(-600);
+}
+
+/** Marks whose place among equal words is counted: more than are ever kept (passageLinks.js). */
+const COUNTED_MARKS = 100;
+
+/** Fences and blocks of formulas, as src/utils/citeMarks.ts reads them (`spansOf`). */
+const BLOCKS = [/(^|\n)(```|~~~)[\s\S]*?(?:\n\2|$)/g, /\$\$[\s\S]*?(?:\$\$|$)/g];
+
+/**
+ * Which copy of its `near` each mark follows, as `nth` from 0, absent for the
+ * first: "The dose is 5 mg." may be said twice and rest on two sources. Copies
+ * in a block are not counted, since a card may be drawn elsewhere, and a mark
+ * in one counts the copies in blocks instead, from -1 down. `ends[i]` is where
+ * mark i stood in `text`.
+ */
+function countCopies(marks, ends, text) {
+    const blocks = BLOCKS.flatMap(re => [...text.matchAll(re)].map(m => [m.index, m.index + m[0].length]));
+    marks.slice(0, COUNTED_MARKS).forEach((m, i) => {
+        let n = -1, inside = 0, inBlock = false;
+        for (let at = text.indexOf(m.near); at !== -1 && at + m.near.length <= ends[i]; at = text.indexOf(m.near, at + 1)) {
+            const end = at + m.near.length;
+            inBlock = blocks.some(([from, to]) => end > from && end < to);
+            if (inBlock) inside++; else n++;
+        }
+        if (inBlock) m.nth = -inside;
+        else if (n > 0) m.nth = n;
+    });
+}
+
 /** The line the resolved citations are written as. English on purpose: server-written text is. */
 const SOURCES_PREFIX = 'Sources: ';
 /** The tail `resolveCitations` appends — a rule, then the one line — at the end of the text. */
-export const SOURCES_TAIL = /\n+---\nSources: [^\n]*\s*$/;
+export const SOURCES_TAIL = /(?<!\n)\n+---\nSources: [^\n]*\s*$/;
 /** A line of that shape anywhere in the text, at the end or not. */
-const RULED_SOURCES = /\n+---\nSources: [^\n]*/g;
+const RULED_SOURCES = /(?<!\n)\n+---\nSources: [^\n]*/g;
 /** `text` with every ruled Sources line taken out. */
 export const withoutRuledSources = (text) => String(text ?? '').replace(RULED_SOURCES, '');
 /** Does `text` hold a ruled Sources line anywhere? */
@@ -89,7 +202,7 @@ export const inertTitle = (title) => String(title)
  * @returns {{title: string, page: number|null}[]}
  */
 export function citedDocumentReadings(entry) {
-    const text = String(entry ?? '').trim();
+    const text = String(entry ?? '').trim().replaceAll(' ·\u00A0', ' · ');
     if (!text) return [];
     const out = [{ title: text, page: null }];
     const m = /^(.+?), (?:page (\d+)|pages (\d+)\s*[-–]\s*\d+|characters [\d,]+\s*[-–]\s*[\d,]+ of [\d,]+)$/.exec(text);
@@ -136,11 +249,16 @@ function unclosedFence(text) {
 const inertUrl = (url) => String(url).replace(/[\u0000- \u007f[\]()`<>]/g,
     (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase()}`);
 
-/** One retrieved source as the Sources line writes it, or '' for one with no title. */
+/**
+ * One retrieved source as the Sources line writes it, or '' for one with no
+ * title. ` · ` parts the entries, so a file's own (`Week 3 · Notes`) is written
+ * with a no-break space: it looks the same and is never read as two sources,
+ * which would hand every entry after it another source's number.
+ */
 function sourceEntry(source) {
     const title = inertTitle(source.title || '');
     if (!title) return '';
-    return source.url ? `[${title}](${inertUrl(source.url)})` : title;
+    return source.url ? `[${title}](${inertUrl(source.url)})` : title.replaceAll(' · ', ' ·\u00A0');
 }
 
 /**
@@ -155,9 +273,11 @@ function sourceEntry(source) {
  * can strand the rest where a shorter one (`A`, then `B · C`) reads it all.
  */
 function isOwnSourcesTail(text, sources) {
-    const m = /\n+---\nSources: ([^\n]*?)\s*$/.exec(text);
+    const m = /(?<!\n)\n+---\nSources: ([^\n]*?)\s*$/.exec(text);
     if (!m) return false;
-    const entries = [...new Set(sources.map(sourceEntry).filter(Boolean))];
+    // A line stored before a title's own separator was told apart has plain ones.
+    const plain = (t) => t.replaceAll(' ·\u00A0', ' · ');
+    const entries = [...new Set(sources.map(s => plain(sourceEntry(s))).filter(Boolean))];
     // Remembered per position, so titles built to overlap cannot make it slow.
     const seen = new Map();
     const readsAll = (rest) => {
@@ -168,7 +288,7 @@ function isOwnSourcesTail(text, sources) {
         }));
         return seen.get(rest.length);
     };
-    return m[1] !== '' && readsAll(m[1]);
+    return m[1] !== '' && readsAll(plain(m[1]));
 }
 
 /**
@@ -182,9 +302,12 @@ function isOwnSourcesTail(text, sources) {
  *
  * @param {string} text the model's answer, markers included
  * @param {{n: number, title: string, url?: string}[]} sources what this turn retrieved
- * @returns {{text: string, cited: string[]}} the answer as the learner reads it
+ * @param {string[]} [contents] the text of each source, in number order: a quote then corrects a wrong number
+ * @returns {{text: string, cited: string[], marks: {n: number, entry: number, near: string, nth?: number, sentence: string, quote: string}[]}}
+ *   the answer as the learner reads it, the entries of its Sources line, and
+ *   every sentence that was marked: with which source, and which entry
  */
-export function resolveCitations(text, sources = []) {
+export function resolveCitations(text, sources = [], contents = null) {
     const body = String(text ?? '').replace(/\r\n?/g, '\n');
     // The Sources line is the app's account of what it retrieved, so every ruled
     // "Sources:" line the MODEL wrote goes, at the end or not, and the app
@@ -195,30 +318,150 @@ export function resolveCitations(text, sources = []) {
         // and ends in its line, every entry on it a source this turn retrieved
         // (a re-save must not lose it, nor a retry stack a second one).
         const own = SOURCES_TAIL.test(body) && isOwnSourcesTail(body, sources) ? SOURCES_TAIL.exec(body)[0] : '';
-        return { text: withoutRuledSources(body.slice(0, body.length - own.length)) + own, cited: [] };
+        return { text: withoutRuledSources(body.slice(0, body.length - own.length)) + own, cited: [], marks: [] };
     }
 
     const cited = [];
+    const marks = [];
 
     // The marker eats the whitespace before it, so removing one never leaves a
     // gap in front of the full stop it was written after. Ruled lines go before
     // the markers are read (a marker on one cites nothing) and again after,
     // since taking a marker out can join a rule to a line.
-    const stripped = withoutRuledSources(withoutRuledSources(body).replace(CITATION_MARKER, (_m, markerBody) => {
-        for (const source of citedIn(markerBody, sources)) {
+    const marked = withoutRuledSources(body);
+    // The text so far with its markers out, kept as it grows: each piece is read once.
+    let before = '', last = 0, length = 0;
+    const ends = [];
+    const isCode = isCodeNotMarker(marked, sources);
+    const unmarked = marked.replace(CITATION_MARKER, (m, markerBody, at) => {
+        if (isCode(m, at)) return m;
+        length += at - last;
+        before = (before + marked.slice(last, at)).slice(-2000);
+        last = at + m.length;
+        const cites = meantBy(markerBody, sources, contents);
+        // Words the sentence was built on stay in it (`keptWords`).
+        const kept = keptWords(before, m, marked.slice(last, last + 8), quoteIn(markerBody), cites, contents);
+        before += kept;
+        length += kept.length;
+        for (const source of cites) {
             const rendered = sourceEntry(source);
-            if (rendered && !cited.includes(rendered)) cited.push(rendered);
+            if (!rendered) continue;
+            if (!cited.includes(rendered)) cited.push(rendered);
+            const near = nearOf(before);
+            if (near) {
+                marks.push({ n: source.n, entry: cited.indexOf(rendered), near, sentence: sentenceBefore(before), quote: quoteIn(markerBody) });
+                ends.push(length);
+            }
         }
-        return '';
-    }));
+        return kept;
+    });
+    countCopies(marks, ends, unmarked);
+    const stripped = withoutRuledSources(unmarked);
 
-    if (!cited.length) return { text: stripped.trimEnd(), cited: [] };
+    if (!cited.length) return { text: stripped.trimEnd(), cited: [], marks: [] };
     // An answer stopped mid-fence (the learner pressed Stop while a ```card was
     // arriving, or the model never closed it) would read the sources line INTO
     // that block, which the drawer offers as the assistant's card. Close it first.
     const closer = unclosedFence(stripped);
     const body2 = closer ? `${stripped.trimEnd()}\n${closer}` : stripped.trimEnd();
-    return { text: `${body2}\n\n---\n${SOURCES_PREFIX}${cited.join(' · ')}`, cited };
+    return { text: `${body2}\n\n---\n${SOURCES_PREFIX}${cited.join(' · ')}`, cited, marks };
+}
+
+/** Words a sentence cannot end on: what follows them is what "that" introduces. */
+const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017Ce|\u0447\u0442\u043E|\u0449\u043E))$/iu;
+
+/**
+ * Did the writer use a marker's words as part of its own sentence ("It is
+ * [[src:1 "smooth and ropey"]].")? With the marker gone that sentence would
+ * have a hole in it. Read from what stands around the marker, never from what
+ * the words say: the sentence breaks off before it, or begins with it.
+ *
+ * @param {string} before the text up to the marker
+ * @param {string} gap the whitespace the marker stood after
+ * @param {string} after the text behind it
+ */
+function speaksThrough(before, gap, after, quote) {
+    const line = gap.includes('\n') ? '' : before.split('\n').pop();
+    if (line.includes('|')) return false;
+    // Letters without case tell a sentence going on only where its line begins with the marker.
+    if (!line.trim() && /^,? ?\p{Lo}/u.test(after)) return true;
+    if (!line.trim() || /[.!?\u061F\u3002\uFF01\uFF1F]["'\u201D\u00BB)*_]*$/.test(line)) return /^,? ?\p{Ll}/u.test(after);
+    const words = (t) => t.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+    const said = words(sentenceBefore(before)), quoted = words(quote);
+    // The words are already said, and the marker only points at them.
+    if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
+    return LEADS_ON.test(line) || (said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote));
+}
+
+/**
+ * What a marker leaves in the text: nothing, or, where the writer made its
+ * words part of the sentence, those words, in quotation marks when they are
+ * the source's.
+ */
+function keptWords(before, marker, after, quote, cited, contents) {
+    const gap = /^\s*/.exec(marker)[0];
+    if (!quote || !speaksThrough(before, gap, after, quote)) return '';
+    const words = quote.replace(/\s+/g, ' ');
+    return `${gap}${cited.some(s => contents && findQuote(contents[s.n - 1], quote)) ? `\u201C${words}\u201D` : words}`;
+}
+
+/** `text` with every marker out and no Sources line of its own: an answer about to be written on from. */
+export const withoutCitations = (text) => resolveCitations(text, [{ n: NaN, title: '' }]).text;
+
+/** A marked sentence as its quote is filed: its source and the letters just before the mark. */
+const quoteKey = (n, near) => `${n}:${near.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '').slice(-32)}`;
+
+/**
+ * A draft with the words taken out of its markers (`[[src:2 "…"]]` becomes
+ * `[[src:2]]`), and those words filed by the sentence they stood after. A
+ * lesson is checked, repaired and cut before its markers are resolved, and the
+ * quotes are not part of the lesson those steps read. Words the writer made
+ * part of its own sentence stay in it, in quotation marks when they are the
+ * source's.
+ *
+ * @param {string[]} [contents] as in `resolveCitations`
+ * @returns {{text: string, quotes: Map<string, string[]>}}
+ */
+export function liftQuotes(text, sources = [], contents = null) {
+    const body = String(text ?? '');
+    const quotes = new Map();
+    let before = '', last = 0;
+    const isCode = isCodeNotMarker(body, sources);
+    const plain = body.replace(CITATION_MARKER, (m, markerBody, at) => {
+        if (isCode(m, at)) return m;
+        before = (before + body.slice(last, at)).slice(-2000);
+        last = at + m.length;
+        const quote = quoteIn(markerBody);
+        const cited = meantBy(markerBody, sources, contents);
+        // A mark without words holds its place, or the next sentence that ends alike loses its own.
+        const file = () => { for (const s of cited) { const key = quoteKey(s.n, nearOf(before)); quotes.set(key, [...(quotes.get(key) ?? []), quote]); } };
+        if (!quote) { file(); return m; }
+        const gap = /^\s*/.exec(m)[0];
+        const kept = keptWords(before, m, body.slice(last, last + 8), quote, cited, contents);
+        before += kept;
+        file();
+        return `${kept || gap}[[src:${cited.map(s => s.n).join(',')}]]`;
+    });
+    return { text: plain, quotes };
+}
+
+/**
+ * The marks of a resolved text with the words `liftQuotes` filed for them. Two
+ * sentences that end alike take theirs in the order they stand in. When one of
+ * them was cut from the lesson since, which one is not known: no words are
+ * better than another sentence's.
+ */
+export function returnQuotes(marks, quotes) {
+    const taken = new Map(), left = new Map();
+    for (const m of marks) { const key = quoteKey(m.n, m.near); left.set(key, (left.get(key) ?? 0) + 1); }
+    return marks.map(m => {
+        if (m.quote) return m;
+        const key = quoteKey(m.n, m.near), filed = quotes.get(key) ?? [];
+        if (filed.length !== left.get(key)) return { ...m, quote: new Set(filed).size === 1 ? filed[0] : '' };
+        const at = taken.get(key) ?? 0;
+        taken.set(key, at + 1);
+        return { ...m, quote: filed[at] };
+    });
 }
 
 /**
@@ -227,21 +470,39 @@ export function resolveCitations(text, sources = []) {
  * A lookup row records how much answer text the turn had produced when it ran
  * (server/aiTools.js `runToolCalls` `at.content`), counted as streamed, markers
  * included. The stored answer has every `[[src:N]]` resolved out, so each
- * position moves back by the marker characters before it. Stripping the prefix
- * measures that exactly, because a marker never spans a lookup. Clamped to the
- * stored text, whose trailing whitespace `resolveCitations` trims.
+ * position moves back by the marker characters before it, less the words a
+ * marker left in its sentence. Clamped to the stored text, whose trailing
+ * whitespace `resolveCitations` trims.
  *
  * @param {string} raw the answer as it streamed
  * @param {number} offset a position in `raw`
  * @param {number} [storedLength] the stored answer's length (the sources line is
  *   appended after every position, so it never moves one)
+ * @param {{n: number}[]} [sources] and [contents], as `resolveCitations` had them
  */
-export function resolvedOffset(raw, offset, storedLength = Infinity) {
+export function resolvedOffset(raw, offset, storedLength = Infinity, sources = [], contents = null) {
     const text = String(raw ?? '');
     const at = Math.max(0, Math.min(Number(offset) || 0, text.length));
-    const moved = text.slice(0, at).replace(CITATION_MARKER, '').length;
+    const isCode = isCodeNotMarker(text, sources);
+    let moved = at, before = '', last = 0;
+    for (const m of text.matchAll(CITATION_MARKER)) {
+        if (m.index >= at) break;
+        if (isCode(m[0], m.index)) continue;
+        before = (before + text.slice(last, m.index)).slice(-2000);
+        last = m.index + m[0].length;
+        const kept = keptWords(before, m[0], text.slice(last, last + 8), quoteIn(m[1]), meantBy(m[1], sources, contents), contents);
+        before += kept;
+        moved += kept.length - (Math.min(last, at) - m.index);
+    }
     return Math.min(moved, storedLength);
 }
+
+/**
+ * How a marker is written, for the chat and the lesson writer alike. The words
+ * are what a press on the source opens at (citedPassages.js), so they are asked
+ * for as they stand: a translated or reworded quote is found nowhere.
+ */
+export const MARKER_RULE = 'A marker is the source\'s number, then the few words of that source that say it, copied exactly as they stand there (4 to 12 words, in the source\'s own language, never translated or reworded): [[src:1 "boils at 100 degrees at sea level"]]. The reader never sees the marker; the app turns it into a link to those words.';
 
 /**
  * Format everything retrieved for one turn as the prompt's numbered source block.
@@ -278,7 +539,7 @@ export function formatSourceContext(items = [], { offset = 0 } = {}) {
             // The instruction rides WITH the sources rather than living in the
             // system prompt: a turn that retrieved nothing then never sees it,
             // and so is never tempted to cite a source it was not given.
-            + '\n\nWhen a statement above is what you are relying on, end that sentence with its marker — [[src:1]] for source 1, and so on. Cite only these numbers, only where you actually used them, and never more than one marker per sentence. Do not write a source list yourself; the app builds it from your markers.'
+            + `\n\nWhen a statement above is what you are relying on, end that sentence with its marker. ${MARKER_RULE} Cite only these numbers, only where you actually used them, and never more than one marker per sentence. Do not write a source list yourself; the app builds it from your markers.`
             // A source block is REFERENCE MATERIAL, and some of it is a web page
             // the model itself picked out of search results — so its text is the
             // one thing in the prompt that neither the learner nor this app

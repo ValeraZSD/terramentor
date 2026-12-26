@@ -123,6 +123,8 @@ export const STATUS_TOKENS = {
     'success-line': ['emerald-200', 'emerald-800/50'],
     /** Dark 300, not 400: blue-400 is 4.4:1 on a card under the mint tint. */
     info: ['blue-700', 'blue-300'],
+    /** Behind words something points at: the passage a source was cited for. */
+    marked: ['yellow-200', 'yellow-800/60'],
     /** The keyboard focus ring: always the accent, the one in force where the
      *  ring is drawn (a course's, a project card's), so it has no variable of
      *  its own (`followsAccent`). */

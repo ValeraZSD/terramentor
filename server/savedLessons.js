@@ -18,6 +18,7 @@
 
 import db from './database.js';
 import { SOURCES_TAIL } from './citations.js';
+import { readCitations } from './passageLinks.js';
 import { specFencesForReading } from './specFences.js';
 import { topicSourceHash } from './topicSource.js';
 import { parseJsonText } from './jsonRepair.js';
@@ -67,7 +68,7 @@ let partsStmt = null;
 /**
  * A topic's saved lesson parts in reading order:
  * `{ lessonId, feedItemId, partIndex, partCount, partTitle, readAt,
- * newVersionAsked, checkFault?, markdown? }`. `feedItemId` is the part's row
+ * newVersionAsked, checkFault?, markdown?, citations? }`. `feedItemId` is the part's row
  * in the stream (what the "this is wrong" flag names), null once that row is
  * gone. A part the learner reported is not listed: it is not taught text.
  *
@@ -88,7 +89,9 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
     for (const r of partsStmt.all(nodeId)) {
         if (read && !r.read_at) continue;
         if (!(r.part_index < before)) continue;
-        const stage = parseJsonText(r.meta)?.unresolvedFault?.stage;
+        const meta = parseJsonText(r.meta);
+        const stage = meta?.unresolvedFault?.stage;
+        const citations = withText ? readCitations(meta?.citations) : null;
         out.push({
             lessonId: r.id,
             feedItemId: r.feed_id ?? null,
@@ -102,6 +105,7 @@ export function savedLessonParts(nodeId, { read = false, before = Infinity, with
                 : stage === 'fact' ? { checkFault: 'fact' }
                 : stage === 'visual-dispute' ? { checkFault: 'visual' } : {}),
             ...(withText ? { markdown: r.content } : {}),
+            ...(citations ? { citations } : {}),
         });
     }
     return out;

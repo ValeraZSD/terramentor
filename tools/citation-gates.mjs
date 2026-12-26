@@ -32,7 +32,7 @@ process.env.DB_PATH = join(dbScratch, 'test.db');
 process.env.VAULT_ROOT = join(dbScratch, 'vault');
 process.on('exit', () => { try { rmSync(dbScratch, { recursive: true, force: true }); } catch { /* Windows holds the open database */ } });
 
-const { resolveCitations, formatSourceContext } = await import(new URL('../server/citations.js', import.meta.url).href);
+const { resolveCitations, formatSourceContext, citedDocumentReadings, liftQuotes, returnQuotes, resolvedOffset, withoutCitations, MARKER_RULE } = await import(new URL('../server/citations.js', import.meta.url).href);
 
 const require = createRequire(import.meta.url);
 const esbuild = require('esbuild');
@@ -94,7 +94,9 @@ const OVERLAP = [{ n: 1, title: 'A' }, { n: 2, title: 'B · C' }, { n: 3, title:
 const overlapOnce = resolveCitations('X. [[src:1]] Y. [[src:2]]', OVERLAP);
 const overlapTwice = resolveCitations(overlapOnce.text, OVERLAP);
 check('a line whose titles hold the separator is kept on a second pass',
-    overlapOnce.text.endsWith('Sources: A · B · C') && overlapTwice.text === overlapOnce.text, JSON.stringify(overlapTwice.text));
+    overlapOnce.text.endsWith('Sources: A · B ·\u00A0C') && overlapTwice.text === overlapOnce.text, JSON.stringify(overlapTwice.text));
+const older = overlapOnce.text.replace('\u00A0', ' ');
+check('...and one stored before a title\'s own was told apart', resolveCitations(older, OVERLAP).text === older);
 // A page's own title must not be able to close its link and open another.
 const BRACKET = [{ n: 1, title: 'x\\](https://evil.example)', url: 'https://real.example/page' }];
 const bracketLine = splitSourcesTail(resolveCitations('A. [[src:1]]', BRACKET).text).sources;
@@ -147,9 +149,22 @@ const SPELLINGS = [
     ['[[src:]]', []],
     ['[[src:abc]]', []],
     ['[[src]]', []],
+    ['[[src:1 "V = IR"]]', [1]],
+    ['[[src:2 "at most 2 g [20] per week"]]', [2]],
+    ['[[src:2 “at most 1 g”]]', [2]],
+    ['[[src:1 «не более 2 г»]]', [1]],
+    ['[[src:1 「水は百度で沸騰する」]]', [1]],
+    ['[[src:1 "cut short]]', [1]],
+    ['[[src:1 "grid = [[0] * 3]"]]', [1]],
+    ['[[src:1 "x = m[i[0]] value"]]', [1]],
+    ['[[src:2 "read with a["key"] here"]]', [2]],
+    ["[[src:1 'see [2] there']]", [1]],
+    ['[[1 "V = IR"]]', [1]],
+    ['[[2] "at most 1 g"]', [2]],
+    ['[[1] «не более 2 г»]', [1]],
 ];
 const TITLES = { 1: 'Lecture notes week 3', 2: 'Textbook ch. 4' };
-const LEFTOVER = /\[\[\s*src/i;
+const LEFTOVER = /\[\[\s*(?:src|\d)/i;
 for (const [marker, want] of SPELLINGS) {
     const r = resolveCitations(`The claim holds. ${marker}`, SOURCES);
     const expected = want.map((n) => TITLES[n]);
@@ -160,13 +175,110 @@ for (const [marker, want] of SPELLINGS) {
         JSON.stringify(r));
     check(`chat: ${marker} takes its leading space with it`, r.text.startsWith('The claim holds.') && !/holds\. \n|holds\. $/.test(r.text), JSON.stringify(r.text));
 }
+// A stopped answer can end inside the quote.
+const stopped = resolveCitations('The claim holds. [[src:1 "cut off by the end', SOURCES);
+check('a quote cut off by the end of the answer still cites, and leaves nothing behind',
+    stopped.text === `The claim holds.\n\n---\nSources: ${TITLES[1]}`
+    && stripCitationMarkers('The claim holds. [[src:1 "cut off by the end') === 'The claim holds.', JSON.stringify(stopped));
+// What only looks like one: a list in code, and a bare number.
+for (const kept of ['Data:\n\n```\nm = [[1 "a"]]\n```\n\nand more', 'The matrix `[[1 "a"]]` is data.', 'const a = [[1, "one"], [2, "two"]];', 'np.array([[1]])', 'x = [["1", "2"]]', 'See [1] "Notes".']) {
+    check(`${kept} is left as written`, resolveCitations(kept, SOURCES).text === kept && stripCitationMarkers(kept) === kept);
+}
+
+section('a mark keeps its sentence and the words it rests on');
+const marked = resolveCitations('Rest first. Take at most 2 g a week. [[src:2 "limited to no more than 2 g per week"]] Then V = IR [[src:1]].', SOURCES).marks;
+check('each mark names its source and its place in the Sources line', JSON.stringify(marked.map(m => [m.n, m.entry])) === '[[2,0],[1,1]]', JSON.stringify(marked));
+check('...its words, a number in them read as no source', marked[0].quote === 'limited to no more than 2 g per week' && marked[1].quote === '', JSON.stringify(marked));
+check('...its own sentence, not the one before', marked[0].sentence === 'Take at most 2 g a week.', marked[0].sentence);
+check('...and the letters it stands after in the stored text', 'Rest first. Take at most 2 g a week. Then V = IR.'.includes(marked[0].near) && marked[0].near.endsWith('a week.'), marked[0].near);
+const draft = liftQuotes('Take at most 2 g a week. [[src:2 "no more than 2 g"]] Then V = IR [[src:1]].', SOURCES);
+check('a lesson draft gives up its quotes and keeps its marks', draft.text === 'Take at most 2 g a week. [[src:2]] Then V = IR [[src:1]].', draft.text);
+const back = returnQuotes(resolveCitations(draft.text, SOURCES).marks, draft.quotes);
+check('...and they return to the sentence they stood after', back[0].quote === 'no more than 2 g' && back[1].quote === '', JSON.stringify(back));
+
+// The reader never sees a marker's words, so a writer who made them part of a
+// sentence left it with a hole: "It , so the liver can rebuild". They stay in.
+{
+    const SAYS = [{ n: 1, title: TITLES[1] }];
+    const TEXT = ['NAC acts as a precursor for glutathione. Lava is smooth and often ropey. Start at the low end of the range. Water freezes at 0 degrees.'];
+    const read = (md) => { const d = liftQuotes(md, SAYS, TEXT); return resolveCitations(d.text, SAYS).text.split('\n\n---\n')[0]; };
+    const holes = [
+        ['It [[src:1 "acts as a precursor for glutathione"]], so it helps.', 'It \u201Cacts as a precursor for glutathione\u201D, so it helps.'],
+        ['One. It is [[src:1 "smooth and often ropey"]].', 'One. It is \u201Csmooth and often ropey\u201D.'],
+        ['Dosing is cautious, [[src:1 "at the low end"]] of the range.', 'Dosing is cautious, \u201Cat the low end\u201D of the range.'],
+        ['The label reports that [[src:1 "NAC acts as a precursor"]].', 'The label reports that \u201CNAC acts as a precursor\u201D.'],
+        ['One. [[src:1 "Start at the low end"]] is the advice.', 'One. \u201CStart at the low end\u201D is the advice.'],
+        ['It is [[src:1 "rough and full of clinkers"]].', 'It is rough and full of clinkers.'],
+    ];
+    for (const [md, want] of holes) check(`a sentence keeps the words it was built on: ${want}`, read(md) === want, read(md));
+    const whole = [
+        ['Lava can be ropey [[src:1 "smooth and often ropey"]].', 'Lava can be ropey.'],
+        ['Water freezes [[src:1 "Water freezes at 0 degrees"]].', 'Water freezes.'],
+        ['Lava is ropey.[[src:1 "smooth and often ropey"]] Then it cools.', 'Lava is ropey. Then it cools.'],
+        ['\u6EB6\u5CA9\u306F\u6ED1\u3089\u304B\u3067\u3059\u3002[[src:1 "smooth and often ropey"]] \u305D\u306E\u5F8C\u3001\u51B7\u3048\u307E\u3059\u3002', '\u6EB6\u5CA9\u306F\u6ED1\u3089\u304B\u3067\u3059\u3002 \u305D\u306E\u5F8C\u3001\u51B7\u3048\u307E\u3059\u3002'],
+        ['It is smooth and often ropey, [[src:1 "smooth and often ropey"]] and hot.', 'It is smooth and often ropey, and hot.'],
+        ['| Lava, [[src:1 "at the low end"]] | hot |', '| Lava, | hot |'],
+    ];
+    for (const [md, want] of whole) check(`a sentence complete without them gains nothing: ${want}`, read(md) === want, read(md));
+    // A chat answer has no lifting step: its markers are resolved with the words in them.
+    const chat = (md) => resolveCitations(md, SAYS, TEXT).text.split('\n\n---\n')[0];
+    for (const [md, want] of [...holes, ...whole]) check(`...and in a chat answer: ${want}`, chat(md) === want, chat(md));
+    const lookup = `${holes[0][0]} Then a lookup.`;
+    check('a lookup row after such a sentence keeps its place', chat(lookup).slice(resolvedOffset(lookup, lookup.indexOf(' Then'), Infinity, SAYS, TEXT)) === ' Then a lookup.');
+    check('an answer written on from keeps no marker in any spelling', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.') === 'It is so. And more.', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.'));
+    const d = liftQuotes(holes[0][0], SAYS, TEXT);
+    check('...and the mark still finds its words', returnQuotes(resolveCitations(d.text, SAYS).marks, d.quotes)[0]?.quote === 'acts as a precursor for glutathione');
+}
+
+// A quote with no sources offered is not a marker, and two sentences that end
+// alike each keep their own words.
+check('with no sources, text in double brackets stays', liftQuotes('See [[1 "one"]] there.', []).text === 'See [[1 "one"]] there.' && resolveCitations('See [[1 "one"]] there.', []).text === 'See [[1 "one"]] there.');
+{
+    const twin = 'Tank one holds water at the set level of the main tank. [[src:1 "tank one holds 40 litres"]] Tank two holds water at the set level of the main tank. [[src:1 "tank two holds 90 litres"]]';
+    const d = liftQuotes(twin, SOURCES);
+    const q = returnQuotes(resolveCitations(d.text, SOURCES).marks, d.quotes).map(m => m.quote);
+    check('two sentences that end alike each keep their own words', JSON.stringify(q) === '["tank one holds 40 litres","tank two holds 90 litres"]', JSON.stringify(q));
+}
+{
+    const twin = 'Tank one holds water at the set level of the main tank. [[src:1]] Tank two holds water at the set level of the main tank. [[src:1 "tank two holds 90 litres"]]';
+    const d = liftQuotes(twin, SOURCES);
+    const q = returnQuotes(resolveCitations(d.text, SOURCES).marks, d.quotes).map(m => m.quote);
+    check('...and one that quoted nothing takes nobody else\'s', JSON.stringify(q) === '["","tank two holds 90 litres"]', JSON.stringify(q));
+}
+{
+    const one = 'Tank one holds water at the set level of the main tank. [[src:1 "tank one holds 40 litres"]]', two = ' Tank two holds water at the set level of the main tank. [[src:1 "tank two holds 90 litres"]]';
+    const d = liftQuotes(one + two, SOURCES);
+    const left = d.text.slice(d.text.indexOf(' Tank two'));
+    check('...and when the first was cut since, the second does not take its words', returnQuotes(resolveCitations(left, SOURCES).marks, d.quotes)[0]?.quote === '', JSON.stringify(left));
+}
+{
+    const kept = ['Data:\n\n    m = [[1 "alpha beta"]]\n\nEnd.', '> ```\n> m = [[1 "alpha beta"]]\n> ```\n\nEnd.'];
+    check('double brackets in indented and quoted code are data', kept.every(t => resolveCitations(t, SOURCES).text === t && stripCitationMarkers(t) === t), JSON.stringify(kept.map(t => [resolveCitations(t, SOURCES).text, stripCitationMarkers(t)])));
+    const open = '> ```\n> code\n\nThe dose is five.[[1 "alpha beta"]]', inner = '```\ncode\n> ```\nm = [[1 "alpha beta"]]\n```\nThe dose is five.[[1 "alpha beta"]]';
+    check('...a quoted fence ends with its quotation, and closes no other', [open, inner].every(t => [resolveCitations(t, SOURCES).text.split('\n\n---\n')[0], stripCitationMarkers(t)].every(r => r === t.replace(/\[\[1 "alpha beta"\]\]$/, ''))), JSON.stringify([open, inner].map(t => [resolveCitations(t, SOURCES).text, stripCitationMarkers(t)])));
+    const item = '1. Rest.\n\n    Drink water. [[1 "alpha beta"]]';
+    check('...a paragraph of a list item is not', !resolveCitations(item, SOURCES).text.includes('[[') && !stripCitationMarkers(item).includes('[['));
+    check('double brackets still arriving in code show as they are, named ones do not', stripCitationMarkers('```\nm = [[1 "alpha beta') === '```\nm = [[1 "alpha beta' && stripCitationMarkers('```\nm = [[src:1 "alp') === '```\nm =');
+    check('a finished [[1]] at the end of a text stays, one still arriving does not show', stripCitationMarkers('A = [[1]]') === 'A = [[1]]' && ['A [[1', 'A [[1]', 'A [[1] "al', 'A [[1 "al'].every(t => stripCitationMarkers(t) === 'A'));
+}
+{
+    const ja = resolveCitations('[[src:1 "水は百度で沸騰する"]] と説明されています。', SOURCES).text, next = resolveCitations('水は沸騰する。[[src:1 "水は百度で沸騰する"]]次の文です。', SOURCES).text;
+    check('a sentence without letter case keeps the words it opens with, and the next one gains none', ja.startsWith('水は百度で沸騰する と説明') && next.startsWith('水は沸騰する。次の文です。'), JSON.stringify([ja, next]));
+}
+// A file called "Week 3 · Notes" is one entry, or every number after it opens another source.
+{
+    const r = resolveCitations('A. [[src:1]] B. [[src:2]]', [{ n: 1, title: 'Week 3 · Notes' }, { n: 2, title: 'Label' }]);
+    const line = splitSourcesTail(r.text).sources;
+    check('a file name holding the separator stays one entry', line.length === 2 && line[1].entry === 'Label', JSON.stringify(line));
+    check('...which still names the file', citedDocumentReadings(line[0].entry)[0].title === 'Week 3 · Notes');
+}
+
 const glued = resolveCitations('One. [[src:1]][[SRC:2]] Two. [[src:1, 2]]', SOURCES);
 check('adjacent markers in mixed spellings: none survives, each source listed once',
     !LEFTOVER.test(glued.text) && JSON.stringify(glued.cited) === JSON.stringify([TITLES[1], TITLES[2]]), JSON.stringify(glued));
 const huge = resolveCitations('Claim. [[src:1-999999999]]', SOURCES);
 check('a range naming a billion sources is resolved against what was retrieved, not walked',
     JSON.stringify(huge.cited) === JSON.stringify([TITLES[1], TITLES[2]]), JSON.stringify(huge));
-const { resolvedOffset } = await import(new URL('../server/citations.js', import.meta.url).href);
 const rawStream = 'A [[SRC: 1, 2]] B';
 check('a lookup row\'s position moves back by a listed marker too', resolvedOffset(rawStream, rawStream.length) === 'A B'.length,
     String(resolvedOffset(rawStream, rawStream.length)));
@@ -179,7 +291,7 @@ const ctx = formatSourceContext([
 check('each chunk is numbered', ctx.text.includes('[1] Lecture notes week 3') && ctx.text.includes('[2] Textbook ch. 4'));
 check('the numbers match the source list', JSON.stringify(ctx.sources.map(s => s.n)) === '[1,2]');
 check('the chunk text is carried', ctx.text.includes('V = IR') && ctx.text.includes('Kirchhoff'));
-check('the citing instruction rides with the sources', ctx.text.includes('[[src:1]]'));
+check('the citing instruction rides with the sources', ctx.text.includes(MARKER_RULE) && MARKER_RULE.includes('[[src:1 "'));
 // A turn that retrieved nothing must never be told about markers — a model
 // offered the vocabulary with no sources will cite one anyway.
 const empty = formatSourceContext([]);
@@ -276,7 +388,7 @@ check('the vault is searched on every turn, the open topic\'s documents first', 
 check('...and the whole library when the page\'s scope finds nothing', /searchDocuments\(message, null, null, limit\)/.test(indexSrc));
 check('the web is only searched when the setting allows it',
     /chatTools\(\{ web: webSearchEnabled\(\)/.test(indexSrc));
-check('the streaming turn resolves before it stores', /resolveCitations\(placedText\.text, ragSources\)/.test(indexSrc));
+check('the streaming turn resolves before it stores', /withoutSendStamp\(placedText\.text, moved\);\s*const resolved = resolveCitations\(raw, ragSources, /.test(indexSrc));
 check('the resolved answer is handed back in the terminal frame', /content: finalContent \|\| null/.test(indexSrc));
 
 section('a source cannot write into the answer the app acts on');

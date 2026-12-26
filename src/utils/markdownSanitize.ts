@@ -4,6 +4,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import type { Options as SanitizeSchema } from 'rehype-sanitize';
 import type { Options as MarkdownOptions } from 'react-markdown';
+import { rehypeCiteMarks } from './citeMarks';
 
 /**
  * The sanitize schema for the ONE markdown pipeline that parses raw HTML.
@@ -72,5 +73,8 @@ export const markdownSchema: SanitizeSchema = {
  * The rehype chain itself, in the order note 1 above needs. It lives here, not
  * in `Markdown.tsx`, so `tools/security-gates.mjs` renders THIS list: a copy
  * in the gate stayed safe while the component's own lost its sanitizer.
+ *
+ * The source numbers (`citeMarks.ts`) come after the sanitizer, so no text can
+ * write one as an element, and before KaTeX, whose output would hide one in TeX.
  */
-export const markdownRehypePlugins: NonNullable<MarkdownOptions['rehypePlugins']> =[rehypeRaw, [rehypeSanitize, markdownSchema], rehypeKatex];
+export const markdownRehypePlugins: NonNullable<MarkdownOptions['rehypePlugins']> = [rehypeRaw, [rehypeSanitize, markdownSchema], rehypeCiteMarks, rehypeKatex];

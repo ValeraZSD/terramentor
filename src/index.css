@@ -779,7 +779,8 @@ html[data-line-spacing] .prose p { margin-bottom: 2em !important; }
      however small the interface size (WCAG 2.5.5 counts CSS pixels). A link
      inside running text is exempt, as 2.5.5 allows: growing it would tear
      its line open; a chip drawn in an answer (`not-prose`) is not such a
-     link. A switch keeps its track; its target already spills to 44px round
+     link. The number of a source after a sentence stands in the text too: it
+     grows to what a line holds (below). A switch keeps its track; its target already spills to 44px round
      it (ui/Switch.tsx). A native tickbox is pressed through its label.
      A textarea is left out: every one is taller than the floor already.
      Height and width are two rules so that a control which asks for MORE
@@ -800,7 +801,7 @@ html[data-larger-ui] :is(
   input:not([type="hidden"], [type="checkbox"], [type="radio"]),
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
-):not(.sr-only, [role="switch"], :is(p, blockquote, .prose) a:not(.not-prose *),
+):not(.sr-only, [role="switch"], [data-cite-number], :is(p, blockquote, .prose) a:not(.not-prose *),
   .min-h-12, .min-h-14, .min-h-16, .min-h-20, .min-h-24, .min-h-28, .min-h-32, [class*="min-h-["]) {
   min-height: var(--target-floor);
 }
@@ -814,10 +815,14 @@ html[data-larger-ui] :is(
   input:not([type="hidden"], [type="checkbox"], [type="radio"]),
   [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"],
   [role="menuitemcheckbox"], [role="option"], [role="radio"], [role="checkbox"]
-):not(.sr-only, [role="switch"], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
+):not(.sr-only, [role="switch"], [data-cite-number], .flex-1[data-segment], :is(p, blockquote, .prose) a:not(.not-prose *),
   .min-w-14, .min-w-64, [class*="min-w-[5.5rem]"], [class*="min-w-[6rem]"], [class*="min-w-[8rem]"], [class*="min-w-[9rem]"], [class*="min-w-[9.5rem]"], [class*="min-w-[10rem]"], [class*="min-w-[12rem]"],
   [class*="min-w-[13rem]"], [class*="min-w-[14rem]"], [class*="min-w-[140px]"]) {
   min-width: var(--target-floor);
+}
+html[data-larger-ui] [data-cite-number] {
+  height: 1.5rem;
+  min-width: 1.5rem;
 }
 /* A title in a narrow list (the course tree, the outline) wraps instead of
    being cut short: the larger text would otherwise leave "The night ..." of
@@ -1420,7 +1425,7 @@ body.assistant-overlay-open {
    `Sources:` line on a dark tint read 2:1 after the tint fix had shipped.
    Not inside `not-prose`: a control drawn in an answer (a source chip) is not
    an inline link, and as element+class this rule outranked its own classes. */
-.prose a:not(.not-prose *) {
+.prose a:not(.not-prose *, [data-cite-number]) {
   @apply text-accent-fg hover:underline;
 }
 

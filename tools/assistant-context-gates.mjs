@@ -18,7 +18,8 @@
  *
  *   node tools/assistant-context-gates.mjs
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readServerFiles } from './lib/serverSource.mjs';
@@ -169,6 +170,23 @@ ok('the whole block stays short with a full list (under 2.2k characters)', ctx.c
 // ---------------------------------------------------------------------------
 // The source: every chat path uses it, per turn
 // ---------------------------------------------------------------------------
+{
+    // It opens the library: a scratch one, never the learner's.
+    const scratch = mkdtempSync(join(tmpdir(), 'assistant-context-gates-'));
+    process.env.DB_PATH = join(scratch, 'test.db');
+    process.env.DATA_DIR = scratch;
+    process.env.VAULT_ROOT = join(scratch, 'vault');
+    const server = (name) => import(pathToFileURL(join(repo, 'server', name)).href);
+    const { default: db, DB_PATH } = await server('database.js');
+    if (!DB_PATH.startsWith(scratch)) { console.error(`refusing: the library is ${DB_PATH}, not the scratch one`); process.exit(2); }
+    const { storedActions } = await server('aiTools.js');
+    const said = '[sent 2026-12-01]\nIt is so. Next.', at = { content: said.indexOf(' Next'), reasoning: 0 };
+    const { text, calls } = ctx.withoutSendStamp(said, [{ tool: 'search_web', at }, { tool: 'search_web' }]);
+    const rows = storedActions(calls, { raw: text, stored: text });
+    ok('a lookup keeps its place when the answer opened with a stamp', text.slice(0, rows[0].at.content) === 'It is so.' && !rows[1].at, JSON.stringify(rows));
+    db.close();
+    try { rmSync(scratch, { recursive: true, force: true }); } catch { /* Windows may hold the WAL */ }
+}
 console.log('wiring');
 // The turn (server/chatTurn.js) and the route file that starts one (the
 // assistant is the app's one chat; the per-topic tutor was merged into it).
@@ -182,7 +200,7 @@ ok('the turn builds the block INSIDE the turn (per message), after the prompt is
 ok('…in one place', (turn.match(/chatNowBlock\(/g) || []).length === 1);
 ok('the turn stamps its conversation\'s history', (turn.match(/stampHistory\(/g) || []).length === 1);
 ok('the turn leaves its own task out of the list', /collectRunningWork\(t => t\.kind === 'today_chat'\)/.test(turn));
-ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /photoTurn\.place\(fullResponse\b/.test(turn) && /stripSendStamp\(resolveCitations\(placedText\.text/.test(turn));
+ok('the turn filters a leading echo on screen and strips it from the stored row', /createStampFilter\(emitFrame\)/.test(turn) && /photoTurn\.place\(fullResponse\b/.test(turn) && /withoutSendStamp\(placedText\.text, moved\);\s+const resolved = resolveCitations\(raw,/.test(turn));
 ok('the block comes after the system prompt, never before (prompt-cache prefix stays stable)', /\$\{system\}\\n\\n\$\{chatNowBlock/.test(turn));
 ok('no chat-history SELECT reads content without the time it was sent', !/SELECT role, content FROM chat_messages/.test(turn));
 ok('the route passes the page\'s zone on', (index.match(/timeZone: req\.body\.timeZone/g) || []).length === 1);

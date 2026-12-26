@@ -719,7 +719,59 @@ export interface ChatMessage {
     asked_with?: ModelIdentity | null;
     /** Photos an answer placed (assistant turns only), drawn at their `[[photo:<uuid>]]`. */
     photos?: ChatPhoto[];
+    /** The sentences this answer took from a source (assistant turns only). Null for a
+     *  turn that cited nothing, and for every turn written before the column existed. */
+    citations?: Citation[] | null;
     created_at: string;
+}
+
+/**
+ * A sentence of an answer or a lesson and the words of the source that support
+ * it, kept when it was written (server/passageLinks.js `citationsFor`).
+ */
+export interface Citation {
+    /** The last words before the mark, exactly as stored: where its number goes. */
+    near: string;
+    /** Which copy of those words, from 0, where the text says them more than once; for a mark inside a block (a side-by-side card), which copy inside one, from -1 down. */
+    nth?: number;
+    /** Which entry of the Sources line it is, from 0. The number shown is one more. */
+    entry: number;
+    /** The library document, by uuid, and where the words stood in its text. */
+    doc?: string;
+    from?: number;
+    to?: number;
+    /** Or the web page. */
+    url?: string;
+    /** The words. Absent when they were not found: `from`–`to` is then the sentence closest to them, or the whole part the model was given. */
+    text?: string;
+    /** How that part starts, to tell it from what a changed file has there now. As long as `from`–`to`: all of it. */
+    begins?: string;
+    /** The marked sentence, kept when the words were not found: it is what the reader has to check. */
+    said?: string;
+}
+
+/** A cited document open at its words (server/passageLinks.js `openPassage`). */
+export type OpenedPassage = { status: 'missing' } | OpenedDocument;
+export interface OpenedDocument {
+    /** The words are at `start`–`end`; were never found (`start` is where the part begins); or are not in the text any more. */
+    status: 'found' | 'part' | 'changed';
+    id: number;
+    title: string;
+    page: number | null;
+    original: boolean;
+    /** Where the text was read from on the web; `seconds` into a video. */
+    address: { url: string; seconds: number | null } | null;
+    /** It is an article read from the web, not a file or a video. */
+    webPage: boolean;
+    content: string;
+    cutBefore: boolean;
+    cutAfter: boolean;
+    start: number;
+    end: number;
+    /** Of a part that is one sentence: where it ends now, whatever its line breaks. */
+    beginsTo?: number;
+    /** The page `content` opens inside, for a PDF. */
+    firstPage: number | null;
 }
 
 /**
@@ -1106,6 +1158,8 @@ export interface FeedLessonCard extends FeedCardCommon {
     partCount: number;
     partTitle: string | null;
     markdown: string;
+    /** The sentences it took from the course's sources. Absent when none, and on parts written before they were kept. */
+    citations?: Citation[];
     /** true = composed from the node's own notes (AI off / not generated yet). */
     degraded: boolean;
     source: 'generated' | 'authored';
@@ -1261,6 +1315,7 @@ export interface FeedReadPart {
     partTitle: string | null;
     readAt: string | null;
     markdown?: string;
+    citations?: Citation[];
 }
 
 export interface FeedQuestionCard extends FeedCardCommon {

@@ -363,7 +363,7 @@ const NOT_MEASURED = {
         bg: new Set([...PAIRS.map(([, , b]) => b), ...STATUS_ON, ...EDGE_ON]),
         text: new Set(PAIRS.map(([, t]) => t)),
         border: new Set(EDGES),
-        status: new Set([...STATUS_WORDS, ...Object.values(SOFT)]),
+        status: new Set([...STATUS_WORDS, ...Object.values(SOFT), 'marked']),
     };
     const groups = { bg: BG_TOKENS, text: TEXT_TOKENS, border: BORDER_TOKENS, status: STATUS_TOKENS };
     const loose = Object.entries(groups).flatMap(([g, table]) => Object.keys(table)
@@ -400,6 +400,9 @@ function measureTheme(mode, tint, more, tokens = { BG_TOKENS, TEXT_TOKENS, BORDE
             need(`text-${s} on bg-${SOFT[s]} over bg-${under}`, fg(soft), soft, 4.5);
         }
     }
+    // The words of a passage somebody was sent to, on a dialog.
+    const marked = over(rgba(tokens.STATUS_TOKENS.marked[i], vars), bg('surface'));
+    need('text-strong on bg-marked over bg-surface', over(rgba(tokens.TEXT_TOKENS.strong[i], vars), marked), marked, 4.5);
     for (const e of EDGES) {
         for (const b of EDGE_ON) need(`border-${e} on bg-${b}`, over(rgba(tokens.BORDER_TOKENS[e][i], vars), bg(b)), bg(b), 3);
     }

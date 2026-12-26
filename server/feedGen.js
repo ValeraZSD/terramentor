@@ -19,7 +19,9 @@ import { briefsIn, getCachedVisual, visualBriefHash } from './visualAuthor.js';
 import { drawAhead, drawingAhead } from './drawAhead.js';
 import { courseContextForNode, courseLeaves } from './courseContext.js';
 import { headStartFor, reviewParts, teachingStarted } from './headStart.js';
-import { lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { groundingAsSent, lessonSourcesFor, resolveLessonCitations, teachingText, passagesForReading } from './lessonSources.js';
+import { liftQuotes, returnQuotes } from './citations.js';
+import { citationsFor } from './passageLinks.js';
 import { awaitTopicPhotos, photoPartsTodo, photosForPart, placePhotoMarkers, spreadPhotos } from './topicPhotos.js';
 import { lessonCardsDue, lessonCardsWritten, lessonCardsFailed, lessonCardsWait, lessonPartsWritten, LESSON_CARD_TRIES, withdrawUnseenLessonCards } from './lessonCards.js';
 import { contextBudget, contextFor, coursePiece, languagePiece, nodeContext, nodeRecipe, passagesPiece, sourceFor } from './promptContext.js';
@@ -1921,6 +1923,8 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             given: { course: coursePiece(courseContextForNode(f.nodeId)), passages: passagesPiece(grounding) },
             budget: contextBudget('feed.lesson'),
         });
+        // What a sentence of it may rest on: the passages that fitted.
+        const read = groundingAsSent(grounding, { text: lessonContext, manifest });
         const priorParts = collectPriorParts(f.nodeId, missing.parts, missing.i);
         // What this part's checks read: the material it was written from, with
         // passages among it. Built here so writer and checkers read one topic.
@@ -1955,6 +1959,7 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         let unaudited = null;  // the audit that could not run on the draft served
         let auditRead = false; // whether an auditor actually READ the draft served
         let writer = null;     // which model wrote the draft served (each attempt may fall over)
+        let quotes = new Map(); // the source words its markers copied, kept out of what the checks read
         for (let attempt = 0; attempt < LESSON_ATTEMPTS; attempt++) {
             auditRead = false;
             const { system, user } = AI_PROMPTS.feed_lesson(
@@ -1971,10 +1976,12 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
                 },
             );
             const answered = {};
-            const candidate = stripSelfCertifyingCloser(
-                clampLesson(await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest })),
-                lang,
+            const draft = liftQuotes(
+                await generateResponse(user, system, [], { temperature: 0.6, signal, operation: 'authoring', answered, callId: 'feed.lesson', manifest }),
+                read.sources, read.passages.map(p => p.content),
             );
+            quotes = draft.quotes;
+            const candidate = stripSelfCertifyingCloser(clampLesson(draft.text), lang);
             writer = answered;
 
             const defects = lessonDefects(candidate, f.nodeId);
@@ -2040,10 +2047,13 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         // chat answer's do; one naming a passage that was not offered is
         // dropped. A lesson written without passages is stored as written.
         if (scopeMoved()) return;
-        const { text: cited_, cited } = resolveLessonCitations(vetted ? vetted.markdown : md, grounding.sources);
+        const { text: cited_, cited, marks } = resolveLessonCitations(vetted ? vetted.markdown : md, read.sources);
         // `[[photo:N]]` becomes the photo's id on a line of its own; on a
         // topic learned by sight, an image the writer wrote itself goes.
         const { text: stored, placed } = placePhotoMarkers(cited_, photos);
+        // Each marked sentence with the words that support it, for the number
+        // after it to open.
+        const citations = citationsFor(returnQuotes(marks, quotes), read.passages);
         const rowMeta = {
             ...JSON.parse(partMeta),
             ...aiProvenanceFields({ job: 'courses', answered: writer }),
@@ -2053,11 +2063,12 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
             // What was offered and cited, by document id and passage or page
             // address, for tools/feed-audit.mjs. Absent without documents or
             // links.
-            ...(grounding.passages.length ? {
-                sources: grounding.passages.map((p, i) => (p.url
+            ...(read.passages.length ? {
+                sources: read.passages.map((p, i) => (p.url
                     ? { n: i + 1, url: p.url }
                     : { n: i + 1, documentId: p.documentId, chunkIndex: p.chunkIndex })),
                 cited: cited.length,
+                ...(citations.length ? { citations } : {}),
             } : {}),
             ...(photos ? { photosOffered: photos.length, photosPlaced: placed.size } : {}),
             ...(vetted?.removed.length ? { visualsRemoved: vetted.removed } : {}),

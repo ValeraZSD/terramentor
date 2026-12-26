@@ -31,6 +31,7 @@ import { stripCitationMarkers } from '../utils/citations';
 import { failureText } from '../utils/failureText';
 import { readableAnswer } from '../utils/answerText';
 import { photoSegments } from '../utils/photoMarkers';
+import { pieceCitations } from '../utils/citeMarks';
 import { withoutPhotoDrafts } from '../utils/chatPhotos';
 import { speakable } from '../utils/speakable';
 import { createDeltaBatcher, createPaintCoalescer } from '../utils/paintCoalescer';
@@ -38,7 +39,7 @@ import { taskStateKey } from '../utils/taskList';
 import SettingChanges from './SettingChanges';
 import AssistantChanges, { adoptSaved, changesOf } from './AssistantChanges';
 import AiActions from './AiActions';
-import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto } from '../types';
+import { AIStatus, ChatConversation, ChatConversationHit, ChatMessage, AiAction, ChatAttachment, ChatPhoto, Citation } from '../types';
 import AssistantHeader from './AssistantHeader';
 import AiDisclosure from './AiDisclosure';
 import AIUnavailableNotice from './AIUnavailableNotice';
@@ -1511,6 +1512,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let settledContent: string | null = null;
         let settledActions: AiAction[] | null = null;
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // The row the server stored the answer under (the terminal frame
         // carries what the turn returned, its id among it).
         let savedId: number | null = null;
@@ -1524,6 +1526,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     if (typeof evt.content === 'string' && evt.content.trim()) {
                         settledContent = evt.content;
                         settledPhotos = Array.isArray(evt.photos) ? evt.photos as ChatPhoto[] : null;
+                        settledCitations = Array.isArray(evt.citations) ? evt.citations as Citation[] : null;
                     }
                     settledActions = Array.isArray(evt.actions) ? evt.actions as AiAction[] : null;
                     if (typeof evt.assistantMessageId === 'number') savedId = evt.assistantMessageId;
@@ -1590,6 +1593,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     actions: rows,
                     ...wroteIt,
                     ...(settledContent != null && settledPhotos?.length ? { photos: settledPhotos } : {}),
+                    ...(settledContent != null && settledCitations?.length ? { citations: settledCitations } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(shown);
@@ -1915,6 +1919,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         let wroteIt: Pick<ChatMessage, 'answered_by' | 'settings_before'> = {};
         // …and the photos THAT text places (server/chatPhotos.js).
         let settledPhotos: ChatPhoto[] | null = null;
+        let settledCitations: Citation[] | null = null;
         // Reasoning arrived: the server keeps a failed turn that got this far
         // (its question and the trace), so its failure is read from history.
         let reasoned = false;
@@ -1934,7 +1939,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 untyped: sentUntyped,
             }, {
                 signal: controller.signal,
-                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; terminal = true; stopped = !!meta.cancelled; },
+                onDone: meta => { savedId = meta.assistantMessageId; settled = meta.content ?? null; settledActions = meta.actions ?? null; wroteIt = { answered_by: meta.answeredBy ?? null, settings_before: meta.settingsBefore ?? null }; settledPhotos = meta.photos ?? null; settledCitations = meta.citations ?? null; terminal = true; stopped = !!meta.cancelled; },
                 onThinkingChunk: delta => { if (delta.trim()) reasoned = true; appendReasoning(assistantId, delta); },
                 onTask: id => { taskId = id; liveTaskRef.current = id; attachedRef.current.add(id); },
                 onNote: setNote,
@@ -2036,6 +2041,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 const settledText = settled as string | null;
                 const settledRows = settledActions as AiAction[] | null;
                 const settledPics = settledPhotos as ChatPhoto[] | null;
+                const settledCites = settledCitations as Citation[] | null;
                 const stored = !!settledText?.trim() || (!full.trim() && !!settledRows);
                 setMessages(prev => [...prev, {
                     id: assistantId, role: 'assistant',
@@ -2049,6 +2055,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     actions: stored && settledRows ? settledRows : (looked.length ? looked : null),
                     ...wroteIt,
                     ...(stored && settledPics?.length ? { photos: settledPics } : {}),
+                    ...(stored && settledCites?.length ? { citations: settledCites } : {}),
                     created_at: new Date().toISOString(),
                 } as ChatMessage]);
                 say(stored && settledText ? settledText : full);
@@ -2689,6 +2696,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // then, and only the first, so the rest are lists and no
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
+                    // The text of the pieces drawn so far: a repeated sentence is counted from the top.
+                    let drawnText = '';
                     const prepared = writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
                         + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
@@ -2765,6 +2774,8 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                     }
                                                     const drawn = renderBody(seg.text, arriving && j === pieces.length - 1, !choicesDrawn);
                                                     const shown = settings.length ? plainSettingWords(drawn) : drawn;
+                                                    const cited = pieceCitations(m.citations, drawnText, seg.text);
+                                                    drawnText += `${seg.text}\n`;
                                                     if (!choicesDrawn && splitChoices(seg.text, arriving && j === pieces.length - 1).choices.length > 0) choicesDrawn = true;
                                                     return shown.trim() ? (
                                                         // A side-by-side card that names a topic offers
@@ -2779,6 +2790,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                                                             autoRepair={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             autoBuild={!isStreaming && freshIdsRef.current.has(m.id)}
                                                             surface="assistant"
+                                                            citations={cited}
                                                             messageId={savedMessageId(m.id)}
                                                             onRepaired={repairHandlerFor(m.id)}
                                                         />

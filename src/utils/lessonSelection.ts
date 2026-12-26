@@ -231,6 +231,8 @@ function readable(frag: DocumentFragment | Element, from?: Element | null): stri
     // Hidden from every reader (a copy of a question's options laid out only
     // to be measured, an icon's glyph): not text anyone reads there.
     for (const h of Array.from(box.querySelectorAll('[aria-hidden="true"]'))) h.remove();
+    // The number of a source after a sentence (CiteNumber): not the lesson's words.
+    for (const c of Array.from(box.querySelectorAll('[data-cite]'))) c.remove();
     // A drawing the selection runs across: its labels are not the lesson's sentence.
     for (const v of Array.from(box.querySelectorAll(VISUAL))) v.replaceWith(' ');
     for (const br of Array.from(box.querySelectorAll('br'))) br.replaceWith(' ');
