@@ -725,6 +725,29 @@ scenario('an outline keeps what was answered while the answers are on their way'
     c.check('…and at no moment it counted fewer', all.every((n) => n === 2), [early, all]);
 });
 
+scenario('an outline keeps what was answered while the computer cannot save the answers', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(3);
+    await tab.run(inPage.keep, mine.id);
+    await c.off(g, tab);
+    for (const card of mine.cards.slice(0, 2)) c.expect((await tab.run(inPage.rate, mine.node, card, 'easy')).name);
+    await tab.run((id) => t.useStore.getState().openProject(id), mine.id);
+    const seen = () => tab.run(() => t.useStore.getState().nodes[0]?.seen);
+    c.check('without the computer it counts them', await until(async () => (await seen()) === 2, 15_000), await seen());
+    await tab.run(() => { globalThis.shown = []; t.useStore.subscribe((s, was) => { if (s.nodes !== was.nodes) globalThis.shown.push(s.nodes[0]?.seen); }); });
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    await c.back(g, tab, (r) => (isCopy(r) ? 'cut' : r.id ? { status: 500 } : 'pass'));
+    await until(() => g.log.filter((r) => r.id && r.name).length >= 2);
+    await sleep(1_500);
+    c.check('back, and it cannot save them: they still count', await seen() === 2 && (await tab.run(() => globalThis.shown)).every((n) => n === 2), [await seen(), await tab.run(() => globalThis.shown)]);
+    g.rule = UP;
+    await tab.run(() => { dispatchEvent(new Event('online')); });
+    c.check('…once it can, it is read again from the computer', await until(() => tab.run(() => t.useStore.getState().nodes[0]?.title === 'Renamed there'), 30_000), await tab.run(() => t.useStore.getState().nodes[0]?.title));
+    const all = await tab.run(() => globalThis.shown);
+    c.check('…and at no moment it counted fewer', all.length > 0 && all.every((n) => n === 2), all);
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -2767,7 +2790,7 @@ scenario('a mastery check passed in the app, of a topic that is gone from the co
     await p.press('Take the mastery check');
     await answerAll(p);
     await p.press('Submit mastery check', DIALOG);
-    c.check('passed here, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    c.check('passed here, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'This topic is marked completed'), await dialogText(p));
     softDelete('nodes', mine.topic);
     await p.g.back();
     await isBack(p);
@@ -2792,7 +2815,7 @@ async function passedAway(c, name, change) {
     await p.press('Take the mastery check');
     await answerAll(p, (n) => (n === 0 ? 'Not this one' : RIGHT));
     await p.press('Submit mastery check', DIALOG);
-    c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'this topic is marked completed'), await dialogText(p));
+    c.check('passed here, seven of eight right, and said to complete the topic', await saysThere(p, 'Mastery check passed') && await saysThere(p, 'You scored 7/8') && await saysThere(p, 'This topic is marked completed'), await dialogText(p));
     const asked = await until(() => p.tab.run(() => new Promise((ok) => { const r = indexedDB.open('terramentor-answers'); r.onsuccess = () => { const all = r.result.transaction('answers').objectStore('answers').getAll(); all.onsuccess = () => { r.result.close(); ok(all.result.find((a) => a.kind === 'check')?.body.asked); }; }; })), RESTED_MS);
     if (!asked) throw new Error('the check did not reach the disk');
     change(mine, asked);
