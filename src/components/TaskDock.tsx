@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { api } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, BookOpen, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
@@ -11,7 +12,7 @@ import i18n, { k } from '../i18n';
 import { useAccentVars } from '../hooks/useAccentVars';
 import { useBackClose } from '../hooks/dialogHistory';
 import { usePhoneNav } from '../hooks/usePhoneNav';
-import { useCourseHere, usePlaceIsHere } from '../hooks/usePlaceIsHere';
+import { useCourseHere, usePlaceIsHere, useStudyHere } from '../hooks/usePlaceIsHere';
 import { useCourseReady } from '../hooks/useCourseReady';
 import { isBeingWritten, type CourseReady } from '../utils/courseReady';
 import { motionReduced } from '../utils/accessibility';
@@ -66,6 +67,8 @@ function autoDismissMs(status: AITaskSummary['status']): number {
 const EXIT_FADE_MS = 140;
 const EXIT_COLLAPSE_MS = 200;
 const EXIT_MS = EXIT_FADE_MS + EXIT_COLLAPSE_MS;
+/** How long a press on "You can study now" waits to hear that it still is so. */
+const STUDY_ANSWER_MS = 1200;
 
 /**
  * THE TASK BAR: every background AI generation (assistant turns, mastery
@@ -80,8 +83,10 @@ const EXIT_MS = EXIT_FADE_MS + EXIT_COLLAPSE_MS;
  * row opens the task's record; a finished one whose result is on another page
  * also carries "Open"; ✕ clears a finished task at once and asks before it
  * stops one that is still running. Several tasks are one row that says how
- * many and how the first of them is going, and opens into the list. Navigating
- * away never cancels anything: generations run server-side.
+ * many and how the first of them is going, and opens into the list. While it
+ * says a new course can be studied, its words go to the lesson and the arrow
+ * beside them opens the list. Navigating away never cancels anything:
+ * generations run server-side.
  */
 
 /** How a task is going, in a word or a number. Module-level, so it reads the
@@ -306,6 +311,23 @@ const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-cente
 /** The part of a row that is one press. The ring is inside: the bar clips. */
 const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
+/** The arrow at its end while its words go elsewhere: the same press, as wide as a finger. */
+const ARROW = `flex w-12 shrink-0 items-center justify-center self-stretch border-s border-hairline transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
+
+/** The icon and the words of a course that can be studied: the way to its lesson. */
+function StudyPress({ ready, words, phone, onStudy }: {
+    ready: CourseReady; words: NonNullable<ReturnType<typeof useReadyWords>>; phone: boolean; onStudy: () => void;
+}) {
+    const { t: tr } = useTranslation();
+    const act = ready.projectName ? tr("Start studying {{name}}", { name: ready.projectName }) : tr("Start Studying");
+    return (
+        <button data-dock type="button" data-task-study="" onClick={onStudy} className={PRESS} aria-label={`${words.title}: ${act}`}>
+            <ReadyIcon ready={ready} />
+            <RowText phone={phone} ownTitle={false} {...words} />
+        </button>
+    );
+}
+
 interface TaskRowProps {
     task: AITaskSummary;
     phone: boolean;
@@ -320,15 +342,18 @@ interface TaskRowProps {
     onHold: (held: boolean) => void;
     /** The only row there is, while a new course is prepared. */
     ready?: CourseReady | null;
+    /** To the lesson, while that course can be studied: the row's words go there then, and an arrow opens the task. */
+    onStudy?: (() => void) | null;
 }
 
-function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
+function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, onDetails, onOpen, onStop, onDismiss, onHold }: TaskRowProps) {
     const { t: tr } = useTranslation();
     // The app's own colour while it speaks to the learner: in the course's, a red
     // course read as something gone wrong.
     const accentVars = useTaskAccent(ready ? null : task.projectColor);
     const readyWords = useReadyWords(ready, { only: true });
     const { kindLabel, title, state, about, own } = useRowWords(task);
+    const split = ready && readyWords && onStudy;
     const written = progressSize(task);
     const active = isActive(task);
     // A row that is taken away (the list closes, a second task arrives) never
@@ -361,7 +386,9 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
             onBlurCapture={() => onHold(false)}
         >
             {!ready && <RowProgress task={task} />}
+            {split && <StudyPress key="study" ready={ready} words={readyWords} phone={phone} onStudy={onStudy} />}
             <button data-dock
+                key="open"
                 type="button"
                 data-task-open=""
                 title={tooltip}
@@ -370,13 +397,13 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
                 // navigated took them off that page for a glance at a number.
                 onClick={onDetails}
                 aria-haspopup="dialog"
-                className={PRESS}
-                // Its two lines are its name then.
-                aria-label={ready ? undefined : diagnosed
+                className={split ? ARROW : PRESS}
+                // Its two lines are its name while they say what the learner waits for.
+                aria-label={ready && !split ? undefined : diagnosed
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
-                {ready && readyWords ? <>
+                {split ? <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" /> : ready && readyWords ? <>
                     <ReadyIcon ready={ready} />
                     <RowText phone={phone} ownTitle={false} {...readyWords} />
                 </> : <>
@@ -408,8 +435,10 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onDetails, onOpen,
 
 /** Several tasks, as one row: how many, how the first of them is going, and,
  *  when that one is over, how far the work that is still going has got. */
-function SummaryRow({ lead, running, ready, here, count, phone, expanded, onToggle, onHold }: {
+function SummaryRow({ lead, running, ready, here, count, phone, expanded, onToggle, onStudy, onHold }: {
     lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
+    /** To the lesson, while the course can be studied: the words go there then, and only the arrow opens the list. */
+    onStudy: (() => void) | null;
     /** On the course's own pages. */
     here: boolean;
     /** The keyboard is on this row, or has left it. */
@@ -418,7 +447,9 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
     const { t: tr } = useTranslation();
     const accentVars = useTaskAccent(ready ? null : (running ?? lead).projectColor);
     const readyWords = useReadyWords(ready, { here });
+    const split = !expanded && ready && readyWords && onStudy;
     const { title, state } = useRowWords(lead);
+    const list = tr("{{count}} AI tasks", { count });
     const holdRef = useRef(onHold);
     holdRef.current = onHold;
     useEffect(() => () => holdRef.current(false), []);
@@ -429,21 +460,27 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
             onBlurCapture={() => onHold(false)}
         >
             {!expanded && !ready && running && <RowProgress task={running} />}
+            {split && <StudyPress key="study" ready={ready} words={readyWords} phone={phone} onStudy={onStudy} />}
+            {/* One button through all of it, so the keyboard stays on it as the list opens and closes. */}
             <button data-dock
+                key="list"
                 type="button"
                 data-task-summary=""
                 onClick={onToggle}
                 aria-expanded={count > 1 ? expanded : undefined}
                 aria-haspopup={count > 1 ? undefined : 'dialog'}
-                className={PRESS}
+                className={split ? ARROW : PRESS}
+                aria-label={split ? list : undefined}
+                title={split ? list : undefined}
             >
+                {split ? <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" /> : <>
                 {/* Open, its words stay where they were, over the rows' own. */}
                 {expanded ? <span className="w-5 shrink-0" aria-hidden="true" /> : ready ? <ReadyIcon ready={ready} /> : <StateIcon task={lead} />}
                 {expanded
                     // Open, the list right above says the rest.
-                    ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{tr("{{count}} AI tasks", { count })}</span>
+                    ? <span className={cx('min-w-0 flex-1 truncate text-start font-medium text-strong', phone ? 'text-body' : 'text-help')}>{list}</span>
                     : readyWords ? <RowText phone={phone} ownTitle={false} {...readyWords} />
-                    : <RowText phone={phone} title={tr("{{count}} AI tasks", { count })} ownTitle={false}
+                    : <RowText phone={phone} title={list} ownTitle={false}
                         state={lead.failure?.interrupted ? tr(taskStateKey({ status: 'cancelled' })) : state} about={title} own={!lead.labelKey} />}
                 {!expanded && !ready && running && running !== lead && (
                     <span className={cx('flex shrink-0 items-center gap-1.5 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')} data-task-also="">
@@ -456,6 +493,7 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                 <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
                     {count > 1 && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
                 </span>
+                </>}
             </button>
         </div>
     );
@@ -469,6 +507,7 @@ export default function TaskDock() {
     const openAiTask = useStore(s => s.openAiTask);
     const showConfirm = useStore(s => s.showConfirm);
     const hideConfirm = useStore(s => s.hideConfirm);
+    const studyProject = useStore(s => s.studyProject);
     const phone = usePhoneNav();
     const mapFullscreen = useStore(s => s.mapFullscreen);
     const typing = useTyping();
@@ -483,6 +522,7 @@ export default function TaskDock() {
     // that moves when a job ends or fails moves from under the pointer. The
     // phone's row is in the page's flow and covers nothing.
     const speaksHere = ready?.projectId != null && courseHere === ready.projectId;
+    const studyHere = useStudyHere(ready?.projectId ?? null);
     const [corner, setCorner] = useState<number | null>(null);
     const cornerNow = speaksHere ? courseHere : aiTasks.length && corner === courseHere ? corner : null;
     useLayoutEffect(() => setCorner(cornerNow), [cornerNow]);
@@ -715,6 +755,8 @@ export default function TaskDock() {
     // The same for a record or a question opened from a row that is gone by the
     // time it closes: the dialog has nothing to give the keyboard back to.
     const focusInRef = useRef(false);
+    // …and from the words that go to the lesson to the words that do, where the other has them.
+    const onStudyRef = useRef(false);
     const lentRef = useRef(false);
     useEffect(() => {
         if (covered) { lentRef.current = true; return; }
@@ -722,10 +764,34 @@ export default function TaskDock() {
         if (lentRef.current && lost) focusInRef.current = true;
         lentRef.current = false;
         if (!focusInRef.current || !lost) return;
-        const next = barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
+        const next = (onStudyRef.current ? barRef.current?.querySelector<HTMLElement>('[data-task-study]') : null)
+            ?? barRef.current?.querySelector<HTMLElement>('[data-task-summary], [data-task-open]');
         if (next) next.focus();
         else focusInRef.current = false;
     });
+
+    // The bar's words were drawn a moment ago: the course can have gone since, or its lesson be
+    // written again. So the press asks what Start Studying is offered on (`useFirstLesson`), and
+    // opens the list where the answer is no. One that does not come goes by what the bar says.
+    const studyAsked = useRef(false);
+    const study = async (id: number) => {
+        if (studyAsked.current) return;
+        studyAsked.current = true;
+        const from = window.location.href;
+        const there = await Promise.race([
+            api.getFirstLesson(id).then(r => r.written, () => false),
+            new Promise<boolean>(done => { window.setTimeout(done, STUDY_ANSWER_MS, true); }),
+        ]);
+        studyAsked.current = false;
+        // The reader has gone somewhere else meanwhile.
+        if (window.location.href !== from) return;
+        const left = useStore.getState().aiTasks;
+        if (there) studyProject(id);
+        else if (left.length > 1) setExpanded(true);
+        else if (left.length) setReading({ id: left[0].id, what: 'record' });
+    };
+    const studyId = ready?.say === 'study' && !studyHere ? ready.projectId : null;
+    const onStudy = studyId != null ? () => void study(studyId) : null;
 
     const readTask = reading && aiTasks.find(t => t.id === reading.id);
     const goTo = (task: AITaskSummary) => {
@@ -751,6 +817,7 @@ export default function TaskDock() {
                 phone={phone}
                 first={first}
                 ready={only ? ready : null}
+                onStudy={only ? onStudy : null}
                 canOpen={task.status === 'done' && !!taskPlace(task) && !isHere(taskPlace(task))}
                 onDetails={() => setReading({ id: task.id, what: task.status === 'error' && task.failure ? 'failure' : 'record' })}
                 onOpen={() => goTo(task)}
@@ -772,7 +839,7 @@ export default function TaskDock() {
     );
     const foot = tasks.length > 1 || folded
         ? <RowExit leaving={parting}>
-            <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded}
+            <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onStudy={onStudy}
                 onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
         </RowExit>
         : row(tasks[0], !phone, true);
@@ -792,7 +859,7 @@ export default function TaskDock() {
                 // covers must not take a Tab press. The card, and an open
                 // list, stand over the map.
                 inert={mapFullscreen && phone && !expanded}
-                onFocusCapture={() => { focusInRef.current = true; }}
+                onFocusCapture={e => { focusInRef.current = true; onStudyRef.current = e.target.hasAttribute('data-task-study'); }}
                 onBlurCapture={() => { focusInRef.current = false; }}
                 onPointerEnter={e => { if (e.pointerType === 'mouse') pointerRef.current = true; }}
                 onPointerLeave={() => { pointerRef.current = false; }}

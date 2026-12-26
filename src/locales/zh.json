@@ -3782,6 +3782,7 @@
   "Start it now": "立即开始",
   "Start over from the given code": "从给定代码重新开始",
   "Start Studying": "开始学习",
+  "Start studying {{name}}": "开始学习“{{name}}”",
   "Start Terramentor from its icon, the way you usually open it. It opens your library in a window of its own.": "像平时一样通过图标启动 Terramentor。你的课程库会在单独的窗口中打开。",
   "Start the clock": "开始计时",
   "Start the mock": "开始模拟考试",

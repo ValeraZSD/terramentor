@@ -99,7 +99,7 @@ globalThis.fetch = async () => { throw new Error('the harness makes no network c
 const calls = [];
 let dismissFails = false;
 const firstLessons = new Set();
-const noAnswer = new Set();
+const noAnswer = new Set(), lateAnswer = new Set();
 globalThis.__api = {
     dismissTask: async (id) => {
         calls.push(['dismiss', id]);
@@ -116,7 +116,11 @@ globalThis.__api = {
         id, title: 'Doppler Effect for Sound and Light', projectId: 7, projectName: 'Physics', status: 'in_progress', projectStatus: 'active', kind: 'topic',
     })),
     // Whether a course's Study opens on a written lesson yet.
-    getFirstLesson: async (id) => { if (noAnswer.has(id)) throw new Error('no answer'); return { nodeId: 1, written: firstLessons.has(id) }; },
+    getFirstLesson: async (id) => {
+        if (noAnswer.has(id)) throw new Error('no answer');
+        if (lateAnswer.has(id)) await new Promise(() => { });
+        return { nodeId: 1, written: firstLessons.has(id) };
+    },
     // The task feed, held open: the harness pushes snapshots through the real
     // reader instead of a server, and never ends the stream — which is also
     // what a phone's dropped socket looks like from in here.
@@ -397,7 +401,9 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     const lessons = own('l1', 'feed', 'feed', MUSIC), map = own('m1', 'embed', 'index_topics'), words = own('s1', 'search_words', 'search_words');
     const show = async (list) => { globalThis.__pushTasks(list); await settle(); };
     const button = () => summary() ?? $$('[data-task-open]')[0];
-    const said = () => button()?.textContent ?? '';
+    /** What goes to the lesson, while the bar says there is one. */
+    const study = () => $$('[data-task-study]')[0] ?? null;
+    const said = () => [study(), button()].map(b => b?.textContent ?? '').join('');
     const lines = () => $$('[data-task-progress]').length;
     const tint = () => button().parentElement.style.getPropertyValue('--accent-rgb');
     firstLessons.clear();
@@ -432,7 +438,6 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('one task left says the same, on a row that still opens and still stops',
         [said(), $$('button').some(b => b.getAttribute('aria-label') === `Stop ${lessons.label}`), lines()],
         ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
-    check('...and what a screen reader calls it is what it shows', button().getAttribute('aria-label'), null);
     await show([map, words]);
     check('with only small jobs left it still says so, by the name the course was written under', said(), 'You can study nowMusic theory');
     act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
@@ -440,6 +445,45 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     check('...and the same once the list has it', said(), 'You can study nowMusic theory');
     await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
     check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
+
+    // While it says so, its words are the way to the lesson and its arrow opens the list.
+    const went = [];
+    act(() => globalThis.__store.setState({ _navigate: (to) => { went.push(to); } }));
+    const pressStudy = async () => { await click(study()); await settle(); const to = went.splice(0).join(); return [to, chips().length]; };
+    const parts = () => $$('[data-task-bar] button').map(b => b.getAttribute('aria-label') ?? b.textContent);
+    await show([lessons, map, words]);
+    check('the bar is two buttons, the lesson first, each with a name of its own', parts(), ['You can study now: Start studying Music theory', '3 AI tasks']);
+    check('...a press on its words opens the first lesson of the course it names, and no list', await pressStudy(), ['/project/7/study', 0]);
+    await click(summary());
+    check('...a press on its arrow opens the list and goes nowhere', [chips().length, went.length, summary().getAttribute('aria-expanded')], [3, 0, 'true']);
+    check('...which has no way to the lesson in the foot that closes it', !!study(), false);
+    act(() => summary().focus());
+    await click(summary());
+    check('...and the keyboard stays on the arrow through both', [chips().length, document.activeElement === summary()], [0, true]);
+    act(() => study().focus());
+    await show([lessons]);
+    check('with one task left the words still go there, and the keyboard is still on them', [document.activeElement === study(), await pressStudy()], [true, ['/project/7/study', 1]]);
+    check('...the arrow opens that task, and Stop stays the last', parts().map(n => n.split(' ')[0]), ['You', 'Open', 'Stop']);
+    await click($$('[data-task-open]')[0]);
+    check('...with its record', [!!$$('[role=dialog]').length, went.length], [true, 0]);
+    act(() => dom.window.document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await settle();
+    await show([lessons, map]);
+    for (const [why, gone] of [['its lesson is being written again', () => firstLessons.delete(7)], ['the course is gone', () => noAnswer.add(7)]]) {
+        gone();
+        check(`pressed when ${why}: the list, and no page`, await pressStudy(), ['', 2]);
+        check('...with the keyboard on the button that closes it', document.activeElement === summary() || document.activeElement === document.body, true);
+        await click(summary());
+        firstLessons.add(7); noAnswer.delete(7);
+    }
+    lateAnswer.add(7);
+    await click(study()); await click(study());
+    await act(() => new Promise(r => setTimeout(r, 1500)));
+    check('an answer that does not come: it goes by what the bar says, once', went.splice(0), ['/project/7/study']);
+    lateAnswer.delete(7);
+    await show([lessons, { ...map, status: 'error', error: 'x', finishedAt: ago(0) }]);
+    check('a failure, and any other state, is one button that opens the list', [!!study(), parts().length], [false, 1]);
+    await show([lessons, map]);
 
     // On that course's own pages the bar speaks of that course alone, small and in the corner.
     const at = async (path) => {
@@ -509,6 +553,10 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     firstLessons.add(11);
     await show([{ ...first, progress: { ...first.progress, message: 'the next one' } }, map]);
     check('the first lesson is there: the bar says so', said(), 'You can study nowSongwriting');
+    check('...and goes there', await pressStudy(), ['/project/11/study', 0]);
+    await at('/project/11/study');
+    check('...but not from the lessons themselves, where a press would do nothing', [said(), !!study()], ['You can study nowSongwriting', false]);
+    await at(OWN);
     await later(6000);
     check('...for as long as any finished task stays', !!card(), true);
     keyOn(true);
