@@ -158,6 +158,13 @@ await require('esbuild').build({
                 });`,
                 loader: 'js',
             }));
+            // The dock's own dialogs come through `overlays.tsx`, as in the app. What
+            // else that file opens is not part of this page.
+            build.onResolve({ filter: /^\.\/(AssistantDrawer|MasteryGateModal|PlacementModal|AnkiImportModal|SelectionExplain|feed\/\w+)$/ },
+                (a) => (/overlays\.tsx$/.test(a.importer) ? { path: 'other-overlay', namespace: 'stub' } : undefined));
+            build.onLoad({ filter: /^other-overlay$/, namespace: 'stub' }, () => ({
+                contents: 'export default () => null; export const cardCode = { preload: async () => {} };', loader: 'js',
+            }));
         },
     }],
 });
