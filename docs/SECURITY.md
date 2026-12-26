@@ -1425,7 +1425,7 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   as the same box a typed answer gets, and the library changes only when you press it there. A spoken
   "yes" presses nothing. It has no tool that marks an answer, records that you know something or
   finishes a topic. The address of a page it wants to save must be one that you gave, or that stands
-  in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it prepare a box you see.
+  in what it read; for a search link it may name a site by itself, and the box shows which. Text in a file or on a page that tells it to act can at most make it look something up (on the web too, while that is on) or prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
   the passages the tutor used or what it said can be read in (compared on your computer), its
   look-ups and the changes it prepared; you
