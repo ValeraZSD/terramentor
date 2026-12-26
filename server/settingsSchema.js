@@ -300,6 +300,8 @@ export const SETTINGS = {
     // skipped there), then 'false' once answered or put away. An older library has no row.
     about_you_ask: client('ui', bool),
     ai_setup_dismissed: client('ui', bool),
+    // Today's line about an account, put away on this computer.
+    account_offer_dismissed: client('ui', bool),
     // The library folder the notice was dismissed for, or '' to show it again.
     library_notice_dismissed: client('ui', text(4096)),
     // Which "move Terramentor into Applications" notice was dismissed (macOS:
@@ -480,7 +482,7 @@ export const SETTING_SCOPES = Object.freeze({
         'theme', 'theme_tint', 'theme_surfaces', 'accent_color', 'app_icon_style', 'app_icon_bg', 'app_icon_radius',
         'page_pattern', 'page_pattern_strength', 'page_pattern_size', 'page_pattern_spacing', 'page_pattern_colour', 'page_pattern_custom', 'page_pattern_photo',
         'ui_scale', 'sidebarWidth', 'detailPanelWidth', 'atlas_color_mode', 'atlas_surface', 'atlas_viewer', 'phone_nav_icons_only',
-        'ai_setup_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
+        'ai_setup_dismissed', 'account_offer_dismissed', 'library_notice_dismissed', 'app_placement_notice_dismissed', 'activity_log_enabled',
         'ai_enabled', 'ai_model', 'ai_openai_model', 'pdf_recovery_vision_model', 'paper_vision_model', 'atlas_naming_model',
         'ai_provider', 'ai_openai_base_url', 'ai_ollama_url', 'searxng_url', 'labs_screen_teacher', 'labs_screen_teacher_record', 'labs_talk', 'labs_talk_limit',
         'embedding_provider', 'embedding_model', 'embedding_enabled', 'embedding_dim', 'embedding_space',

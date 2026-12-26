@@ -46,7 +46,7 @@ export default function SyncSettings({ active }: { active: boolean }) {
 }
 
 /** The site this project runs. */
-const OUR_HOST = 'learn.terramentor.com';
+export const OUR_HOST = 'learn.terramentor.com';
 const OUR_ORIGIN = `https://${OUR_HOST}`;
 
 type Pending = null | 'connect' | 'cancel' | 'now' | 'choose' | 'off';
@@ -81,7 +81,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
     const defaultHost = hostOf(state.defaultMaster ?? '') ?? OUR_HOST;
     const typedHost = hostOf(address);
     // Where the copy would go: the default only while no address is typed, and null for one that cannot be read.
-    const goesTo = address.trim() ? originOf(address) : originOf(state.defaultMaster ?? '') ?? OUR_ORIGIN;
+    const goesTo = goesToOf(address, state);
     const host = state.connection?.host ?? state.handover?.host ?? typedHost ?? defaultHost;
     const press = state.mayPress;
     const canConnect = state.onComputer && press;
@@ -153,13 +153,11 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         <div id={hintId}>
                             {/* First: under the pitch and the server fold, it was missed. */}
                             <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} />
-                            <p>{t("Your library online at {{host}}: open it in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
+                            <p>{t("Your library online at {{host}}: open it on your phone or in any browser, and keep it the same on every computer you connect.", { host: typedHost ?? defaultHost })}</p>
                             {/* Before the first press: where the copy is, and for our own site when we open it, as its
                                 privacy policy promises. "We can read it" read as a threat, with the when beside it too.
                                 Nothing is said of an address that cannot be read: no copy goes anywhere. */}
-                            {goesTo && <p className="mt-1">{goesTo === OUR_ORIGIN
-                                ? t("Your online copy is kept on our server in Germany. We never open it unless you ask us for help or the law requires it.")
-                                : t("Your online copy is kept on {{host}}, by whoever runs that server.", { host: typedHost ?? defaultHost })}</p>}
+                            <WhoCanRead origin={goesTo} host={typedHost ?? defaultHost} className="mt-1" />
                             {/* A browser that opened by itself alarmed a reader who was not told it would. */}
                             <p className="mt-1">{state.onComputer
                                 ? t("Turning it on opens your browser, to sign in or create an account. Before the first sync, a backup of this library is saved on this computer.")
@@ -241,7 +239,7 @@ function SyncPanel({ active, state }: { active: boolean; state: SyncState }) {
                         onNow={() => void syncNow()} onConnect={() => void connect()} canConnect={canConnect}
                         onUpdates={() => navigate('/settings#library')}
                         problem={phase === 'removed' && pending !== 'connect'
-                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again /> : null} />
+                            ? <ConnectProblem refusal={refusal} error={state.connectError ?? null} host={refusal?.host ?? host} again={RETURN_AGAIN_TEXT} /> : null} />
                 )}
 
                 {/* Not while the first copy runs (half a library), nor offline (a press that can only fail). */}
@@ -402,10 +400,19 @@ const RETURN_AGAIN_TEXT: Record<string, string> = {
     'refused': k("The server did not accept this computer. Press Connect again."),
 };
 
-/** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
-function ConnectProblem({ refusal, error, host, again = false }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string; again?: boolean }) {
+/** Where the copy online is kept and when we open it, said before anything goes there: `origin`, null for an address that cannot be read. */
+export function WhoCanRead({ origin, host, className }: { origin: string | null; host: string; className?: string }) {
     const { t } = useTranslation();
-    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? (again && RETURN_AGAIN_TEXT[error]) || RETURN_TEXT[error] : null;
+    if (!origin) return null;
+    return <p className={className}>{origin === OUR_ORIGIN
+        ? t("Your online copy is kept on our server in Germany. We never open it unless you ask us for help or the law requires it.")
+        : t("Your online copy is kept on {{host}}, by whoever runs that server.", { host })}</p>;
+}
+
+/** Why turning it on did not get as far as the browser, or why the browser came back without a connection. */
+export function ConnectProblem({ refusal, error, host, again }: { refusal: { why: SyncBeginRefusal | 'failed' } | null; error: string | null; host: string; again?: Record<string, string> }) {
+    const { t } = useTranslation();
+    const text = refusal ? BEGIN_TEXT[refusal.why] : error ? again?.[error] || RETURN_TEXT[error] : null;
     if (!text) return null;
     return <p role="status" className="mb-2 font-medium text-warning">{t(text, { host })}</p>;
 }
@@ -473,7 +480,7 @@ function Counts({ counts }: { counts: SyncLibraryCounts }) {
 
 const REPLACED_AT_THE_END = k("This computer's library stays as it is until the whole copy is here. What you change here meanwhile goes only into its backup.");
 
-function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
+export function CopyRow({ copy, locale }: { copy: NonNullable<SyncState['firstCopy']>; locale: string }) {
     const { t } = useTranslation();
     const up = copy.way === 'up';
     const done = up ? copy.up.total - copy.up.left : copy.down.done;
@@ -758,7 +765,9 @@ function urlOf(address: string): URL | null {
     if (!raw) return null;
     try { return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
 }
-const hostOf = (address: string) => urlOf(address)?.host || null;
+export const hostOf = (address: string) => urlOf(address)?.host || null;
+/** Where the library would go: the address typed, or this app's own. Null for one that cannot be read. */
+export const goesToOf = (address: string, state: SyncState | null) => (address.trim() ? originOf(address) : originOf(state?.defaultMaster ?? '') ?? OUR_ORIGIN);
 /** Scheme and all: what is promised about our own site holds over https only. */
 const originOf = (address: string) => {
     const url = urlOf(address);

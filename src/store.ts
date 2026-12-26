@@ -1533,7 +1533,10 @@ interface AppState {
     loadSettings: () => Promise<boolean>;
     /** Leave the welcome screen for good on this library, finished or skipped.
      *  `aboutYou`: About you was answered there, so Today does not ask. */
-    finishWelcome: (aboutYou?: boolean) => Promise<void>;
+    finishWelcome: (aboutYou?: boolean | null) => Promise<void>;
+    /** Signing in from the welcome brings the account's `welcome_done`: this window's welcome ends by its own button. */
+    welcomeHeld: boolean;
+    holdWelcome: () => void;
     openProject: (id: number) => Promise<void>;
     closeProject: () => void;
     selectNode: (id: number | null) => Promise<void>;
@@ -2478,7 +2481,7 @@ export const useStore = create<AppState>((set, get) => ({
             const forgiveSpelling = settings.forgive_spelling === 'on';
             // Written by the welcome screen, or by the migration in
             // server/database.js for a library that was already in use.
-            const welcome = settings.welcome_done === 'true' ? 'done' : 'needed';
+            const welcome = settings.welcome_done === 'true' && !get().welcomeHeld ? 'done' : 'needed';
             writeWelcomeCache(welcome === 'done');
             const keyShortcuts = settings.key_shortcuts !== 'false';
             setSingleKeyShortcuts(keyShortcuts);
@@ -2527,13 +2530,16 @@ export const useStore = create<AppState>((set, get) => ({
         if (keys.length) set(s => ({ settingsRev: s.settingsRev + 1, ...(keys.some(key => key.startsWith('ai_')) ? { aiConfigRev: s.aiConfigRev + 1 } : {}) }));
     },
 
-    finishWelcome: async (aboutYou = false) => {
-        set({ welcome: 'done' });
+    welcomeHeld: false,
+    holdWelcome: () => set({ welcomeHeld: true }),
+    finishWelcome: async (aboutYou: boolean | null = false) => {
+        set({ welcome: 'done', welcomeHeld: false });
         writeWelcomeCache(true);
         await Promise.all([
             api.setSetting('welcome_done', 'true').catch(() => { /* shown again next start; harmless */ }),
             // Skipped, Today asks for it once a first lesson is read (feed/AboutYouCard).
-            api.setSetting('about_you_ask', String(!aboutYou)).catch(() => { /* never asked; Settings has it */ }),
+            // Null: a library from an account came with its own answer.
+            aboutYou === null ? null : api.setSetting('about_you_ask', String(!aboutYou)).catch(() => { /* never asked; Settings has it */ }),
         ]);
     },
 

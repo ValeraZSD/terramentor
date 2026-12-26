@@ -90,7 +90,7 @@ async function reloadScreens() {
     reloadOwed = false;
     triesLeft--;
     reloadedAt = Date.now();
-    const { currentProjectId, selectedNodeId, loadSettings, loadResources, loadProjects } = useStore.getState();
+    const { currentProjectId, selectedNodeId, feedHeader, feedCards, feedLoading, feedScope, loadSettings, loadResources, loadProjects, loadFeed } = useStore.getState();
     const settings = loadSettings().then(read => { if (!read) throw new Error('the settings did not load'); });
     // The course list first: the open course's pace is read only when the
     // list says it has dates, and those may be what just arrived.
@@ -99,6 +99,10 @@ async function reloadScreens() {
         if (useStore.getState().projectsLoadError) throw new Error('the course list did not load');
     });
     const resources = selectedNodeId != null ? loadResources(selectedNodeId) : null;
+    // Today asks for its cards once. Asked before the first courses came, it
+    // would say "No active courses yet" over them, also when
+    // that answer is still on its way; with cards, it is being read.
+    if (feedCards.length === 0 && (feedHeader || feedLoading)) void loadFeed(feedScope);
     window.dispatchEvent(new Event(EVIDENCE_CHANGED));
     const done = await Promise.allSettled([settings, course, resources]);
     if (seq === reloadSeq) reloadOwed = done.some(d => d.status === 'rejected');

@@ -6,7 +6,12 @@ import type { AIStatus } from '../../types';
 import { describeAIUnavailable, isAIUsable } from '../../utils/aiStatus';
 import { Button, IconButton } from '../ui/Button';
 import ConnectAIActions from '../ConnectAIActions';
+import LineCard from './LineCard';
+import { arrivalOf } from './ArrivingCourses';
+import { useStore } from '../../store';
 import { useTranslation } from 'react-i18next';
+import { useSyncState } from '../../hooks/useSyncState';
+import { OUR_HOST } from '../settings/SyncSettings';
 
 const DISMISS_KEY = 'ai_setup_dismissed';
 
@@ -38,6 +43,8 @@ export default function AiSetupCard() {
     const [status, setStatus] = useState<AIStatus | null | undefined>(undefined);
     const [dismissed, setDismissed] = useState<boolean | null>(null);
     const [checking, setChecking] = useState(false);
+    const sync = useSyncState();
+    const courses = useStore(s => s.projects.length);
 
     const check = useCallback(async () => {
         setChecking(true);
@@ -62,6 +69,8 @@ export default function AiSetupCard() {
     if (status === undefined || status === null) return null;   // still checking, or no server
     if (!status.enabled || isAIUsable(status)) return null;
     if (dismissed !== false) return null;
+    // While an account's first courses come down, their card says what is happening.
+    if (arrivalOf(sync)) return null;
 
     // The words and the way in come from the one status rule the assistant
     // reads too, so the two never describe the same library differently.
@@ -71,6 +80,18 @@ export default function AiSetupCard() {
         setDismissed(true);
         try { await api.setSetting(DISMISS_KEY, 'true'); } catch { /* cosmetic only */ }
     };
+
+    // Courses that came with an account have their lessons: "connect a model to
+    // start learning" over them read as if they had not come. One line then,
+    // which also answers why the AI they had online is not here.
+    if (info.connect && sync?.connection && courses > 0) return (
+        <LineCard icon={<Bot className="w-4 h-4" />} title={t("Your courses are ready to study")} action={t("Connect a model")}
+            onAction={() => navigate('/settings#ai')} onDismiss={() => void dismiss()}>
+            {sync.connection.host === OUR_HOST
+                ? t("To write new lessons on this computer, connect an AI model. The AI in your account works in your browser.")
+                : t("To write new lessons on this computer, connect an AI model.")}
+        </LineCard>
+    );
 
     return (
         <section
