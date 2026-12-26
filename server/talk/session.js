@@ -273,6 +273,10 @@ export function createTalkSession({
     /** Changes not stored with an answer yet. @type {Prepared[]} */
     let prepared = [];
     let preparedAt = 0;
+    /** Of those, the ones made while the learner's sentence stood unfinished, and the ones the engine made for an answer it then gave up for the whole sentence. @type {Set<Prepared>} */
+    let early = new Set();
+    /** @type {Set<Prepared>} */
+    let guesses = new Set();
     /** The changes prepared lately, stored or not, and how often the learner had spoken by then. @type {{ made: Prepared, at: number, spoke: number }[]} */
     let lately = [];
     let spoke = 0;
@@ -303,8 +307,8 @@ export function createTalkSession({
     let wait = null;
     /** The engine is done with an answer the page is still playing: the turn is over when it has been heard,
      *  and what the engine sends meanwhile waits. `cited`, `searched` and `boxes` are that answer's, `lost`: one that had
-     *  begun behind it was given up, `voiceAt`: how many events waited when a voice was last heard over it.
-     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, boxes: Set<Prepared>, lost: boolean, voiceAt: number } | null} */
+     *  begun behind it was given up, `voiceAt` and `before`: how many events waited, and what was prepared, when a voice was last heard over it.
+     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, boxes: Set<Prepared>, before: Set<Prepared> | null, lost: boolean, voiceAt: number } | null} */
     let tail = null;
     /** That lost answer is asked for again, unless the engine gives it by itself first. @type {ReturnType<typeof setTimeout> | null} */
     let again = null;
@@ -398,9 +402,12 @@ export function createTalkSession({
         held = null;
         cited = new Set();
         searched = searched.filter(s => s.running);
-        broken = true;
+        givenUp();
         return more;
     }
+
+    /** The engine answered half a sentence: what it says next is for the whole of it. */
+    function givenUp() { broken = true; guesses = early; early = new Set(); }
 
     /** @param {() => void} f @param {number} ms */
     const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
@@ -430,7 +437,7 @@ export function createTalkSession({
     /** The page's voice stands still until `judge` has decided. */
     function breakIn() {
         if (goingOn) { clearTimeout(goingOn.timer); goingOn = null; }
-        if (tail) clearTimeout(tail.timer);
+        if (tail) { clearTimeout(tail.timer); tail.before ??= new Set(prepared); }
         played = { ms: heardMs(), at: Infinity };
         wait = { since: now(), words: '', timer: later(noWords, wordsMs) };
         send({ type: 'hold' });
@@ -619,14 +626,14 @@ export function createTalkSession({
             const after = (/** @type {number} */ from) => { const at = Math.min(from, answer.length); if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
             const done = mine.searched.filter(s => !s.running).map(({ query, found, at, row }) => ({ query, found, at: after(at), ...(row ? { row } : {}) }));
             keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut, prepared: takePrepared(closed ? closed.boxes : null) });
-            // The answer they were prepared for goes with the one that was stopped.
-            if (closed && !whole) keepPrepared();
+            // The answer they were prepared for goes with the one that was stopped; what came once they spoke is theirs.
+            if (closed && !whole) keepPrepared(closed.before);
         }
         // The engine often ends a turn between preparing and speaking of it. The question is written down by
         // now, so the box can stand under it; without one its words may still be on their way.
         else if (question || cut || typed) {
             if (closed) keepPrepared(closed.boxes);
-            if (!closed || !whole) keepPrepared();
+            if (!closed || !whole) keepPrepared(closed?.before);
         }
         asked = next;
         said = '';
@@ -638,6 +645,8 @@ export function createTalkSession({
         typed = false;
         heldOut = false;
         broken = false;
+        early = new Set();
+        guesses = new Set();
         if (due) { due--; dueUntil = now() + DUE_MS; }
         // A search that is not done, or whose answer has not begun, belongs to the turn that comes of it.
         const goesOn = (/** @type {typeof searched} */ all) => all.filter(s => s.running || (!answer && !cut)).map(s => Object.assign(s, { at: 0 }));
@@ -679,6 +688,8 @@ export function createTalkSession({
         const reply = (response) => { owed = true; due++; engine.answer(callId, name, response, 'WHEN_IDLE'); };
         // Told to the model, never shown, so English.
         const refuse = (/** @type {string} */ why, /** @type {'WHEN_IDLE' | 'SILENT'} */ when = 'WHEN_IDLE') => (when === 'SILENT' ? engine.answer(callId, name, { error: why }, when) : reply({ error: why }));
+        // Asked by an answer that was stopped, or that nobody asked for: they hear no more of it.
+        if (dropping && name !== 'show_source') return refuse('Nothing was looked up or prepared: the learner stopped that answer', 'SILENT');
         if (reach?.changes(name)) {
             if (++changesInARow > CHANGES_IN_A_ROW) return refuse('that is enough for one go: say what waits on the screen, and go on once they have spoken', changesInARow > CHANGES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
             if (onlyThinking(raw)) return refuse('NOT PREPARED, and nothing is on the screen: one of the values held only your own notes. Call it again with the value itself');
@@ -766,6 +777,12 @@ export function createTalkSession({
         const what = (/** @type {Prepared} */ p) => JSON.stringify(p.text ?? { .../** @type {any} */ (p.row?.change), ref: null });
         const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && what(a) === what(b);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
+        // Made from half a sentence, and now there is one for the whole of it.
+        const guessed = prepared.filter(p => guesses.has(p) && p.kind === made.kind);
+        if (guessed.length && !guessed.some(p => same(p, made))) {
+            prepared = prepared.filter(p => !guessed.includes(p));
+            lately = lately.filter(l => !guessed.includes(l.made));
+        }
         const old = prepared.find(p => sameThing(p, made));
         const before = lately.findLast(l => sameThing(l.made, made)), newest = before?.made;
         // The newest box about it, stored or not, holds all of this already.
@@ -783,6 +800,7 @@ export function createTalkSession({
             return { not: 'NOT PREPARED: the screen shows no more of these under one answer. Say what is there, and offer to go on with the rest once they have looked at it.' };
         }
         prepared.push(box);
+        if (isHalf()) early.add(box);
         preparedAt = now();
         lately.push({ made: box, at: now(), spoke });
         counts.prepared++;
@@ -929,10 +947,10 @@ export function createTalkSession({
                 if (dropping) { dropping = false; return; }
                 if (brokenInto) { brokenInto = false; return; }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
-                if (!speaking && !written && isHalf()) { broken = true; return; }
+                if (!speaking && !written && isHalf()) { givenUp(); return; }
                 if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
                     const left = sentMs - heardMs();
-                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), boxes: new Set(prepared), lost: false, voiceAt: Infinity };
+                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), boxes: new Set(prepared), before: null, lost: false, voiceAt: Infinity };
                     cited = new Set();
                     searched = searched.filter(s => s.running).map(s => Object.assign(s, { at: 0 }));
                     return;
@@ -942,7 +960,7 @@ export function createTalkSession({
             case 'voice':
                 voiceOn = !!e.on;
                 if (voiceOn) {
-                    if (tail) tail.voiceAt = tail.events.length;
+                    if (tail) { tail.voiceAt = tail.events.length; tail.before = new Set(prepared); }
                     if ((tail || goingOn) && !wait) breakIn();
                 }
                 // Its words are written down as it ends, or not at all.
@@ -967,7 +985,7 @@ export function createTalkSession({
                 owed = true;
                 return send({ type: 'interrupted' });
             case 'tool':
-                called = true;
+                if (!dropping) called = true;
                 onTool(e).catch((err) => console.error('[talk] tool failed:', err?.message || err));
                 return;
             case 'cancel':
@@ -1156,7 +1174,19 @@ export function createTalkSession({
             if (state !== 'connecting' && !pages.size && now() - pageGoneSince > orphanMs) return end('page-gone');
             if (unkept.length && !store()) sayState();
             // Prepared, and not a word came with it.
-            if (prepared.length && !speaking && !held && !tail && !running.size && now() - preparedAt > UNSAID_MS) keepPrepared();
+            if (prepared.length && !speaking && !held && !tail && !running.size && now() - preparedAt > UNSAID_MS) {
+                // Under the words that asked for it, once those are all there.
+                if (!tidy(asked)) keepPrepared();
+                else if (!voiceOn && !typed && now() - lastLoud > LOUD_MS) {
+                    keep({ role: 'user', text: tidy(asked), cited: [], searched: [], cut: false });
+                    asked = '';
+                    // An answer may still come.
+                    owed = true;
+                    broken = false;
+                    keepPrepared();
+                    send({ type: 'open', heard: '' });
+                }
+            }
             sayWhere();
             const quiet = now() - lastSound;
             if (state === 'live' && quiet > quietMs && (now() - lastLoud > QUIET_VOICE_MS || quiet > quietMs + QUIET_MORE_MS)) return pause('quiet');

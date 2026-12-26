@@ -1793,6 +1793,8 @@ section('the words a talk could not save');
     await set({ lost: [turn(4, null, 'user', 'Make a card.'), box] });
     const both = panel()?.textContent ?? '';
     check('a prepared change that could not be saved is said, with nothing to copy', /A change the tutor prepared could not be saved/.test(only) && !/last words|Copy/.test(only), only);
+    await set({ lost: [{ ...box, sure: false, open: true }] });
+    check('a change nobody can speak for any more may be lost, and where to look for it is said', /may not have been saved. If it is not in the conversation/.test(panel()?.textContent ?? '') && !/Copy/.test(panel()?.textContent ?? ''), panel()?.textContent);
     await set({ lost: [{ ...box, sure: false }] });
     check('...and one that may still be saved is not spoken of', !panel() && !!tick(), panel()?.textContent);
     await set({ lost: [turn(4, null, 'user', 'Make a card.'), box] });

@@ -23,6 +23,9 @@ import type { PreparedBox, TalkEvent, TalkSessionState, TalkShown, TalkStatus, T
 /** A turn as it was said, until the conversation on screen holds its stored row. */
 export interface TalkTurn { key: string; n: number; id: number | null; role: 'user' | 'assistant'; text: string; /** How many prepared changes stand with it. */ changes?: number }
 
+/** One the learner may have to be told was lost. `sure`: the server said so; `open`: nobody can say any more. */
+export interface LostTurn extends TalkTurn { talk: string | null; sure: boolean; open?: boolean }
+
 export type TalkProblem =
     | { kind: 'mic-blocked' | 'mic-missing' | 'mic-address' }
     /** `talk`: the one that runs elsewhere, when that is the reason. */
@@ -58,7 +61,7 @@ interface Talk {
     turns: TalkTurn[];
     /** Turns that ended talks could not save: kept through a new start, until the learner puts them away.
      *  `sure`: the server said so; without it, its answer has not come (yet). */
-    lost: (TalkTurn & { talk: string | null; sure: boolean })[];
+    lost: LostTurn[];
     /** The words of the turn being spoken; the tutor's as far as they have been heard. */
     heard: string;
     said: string;
@@ -873,22 +876,23 @@ export async function endTalk(): Promise<void> {
     }
 }
 
-/** A lost turn the learner is told of: words that may be lost can be copied, a change alone is spoken of only when it is. */
-export const lostShown = (turn: { text: string; sure: boolean }): boolean => turn.sure || turn.text.trim() !== '';
+/** A lost turn the learner is told of: words that may be lost can be copied, a change alone waits for the server's word while there may be one. */
+export const lostShown = (turn: LostTurn): boolean => turn.sure || !!turn.open || turn.text.trim() !== '';
 
+/** Some twenty minutes. */
+const END_TRIES = 45;
 /** Ends the talk on the server when the press did not get there: until it does, or the server notices that
- *  no page follows, the engine is still billed. Asked on, more slowly, while the page shows words that only
- *  the answer can call saved or lost. */
+ *  no page follows, the engine is still billed. Its answer also tells of changes that wait. Asked on, more
+ *  slowly, and without end while the page holds words that only the answer can call saved or lost. */
 async function endOnServer(id: string): Promise<void> {
-    for (let tries = 0; tries < 5 || get().lost.some(turn => turn.talk === id && !turn.sure); tries++) {
+    for (let tries = 0; tries < END_TRIES || get().lost.some(turn => turn.talk === id && !turn.sure); tries++) {
         try {
             settleLost(id, await api.talkControl(id, 'end'));
             return;
         }
         catch (err) {
             if ((err as { status?: number } | null)?.status === 404) {
-                // Nobody can say it any more: words stay as ones that may be lost, a change without words has nothing to copy.
-                set(s => ({ lost: s.lost.filter(turn => turn.talk !== id || lostShown(turn)) }));
+                set(s => ({ lost: s.lost.map(turn => (turn.talk === id && !turn.sure ? { ...turn, open: true } : turn)) }));
                 return;
             }
             await new Promise(res => setTimeout(res, tries < 5 ? 3000 : 30_000));
@@ -902,9 +906,10 @@ const putAway = new Set<string | null>();
 /** The server's word, come after the page let go of the talk, on which of its last turns were lost. */
 function settleLost(id: string, s: TalkShown): void {
     const before = get();
-    const names = s.lost ?? [];
+    // Of a talk whose words were put away, only what the learner was not told of then.
+    const names = (s.lost ?? []).filter(u => !putAway.has(id) || before.lost.some(turn => turn.talk === id && turn.n === u.n));
     takePrepared(s.prepared);
-    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim() || turn.changes).map(turn => ({ ...turn, talk: id, sure: true }));
+    const lost = settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim() || turn.changes).map(turn => ({ ...turn, talk: id, sure: true }));
     set({
         lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
         ...(lastTalk === id ? {
@@ -1014,10 +1019,10 @@ export const clearTalkNotice = () => set({ problem: null, over: null });
 
 /** The lost turns are put away: they leave the log too, where they would pass for kept. */
 export function clearLostWords(): void {
-    const { lost } = get();
+    const lost = get().lost.filter(lostShown);
     const gone = new Set(lost.map(turn => turn.key));
     for (const turn of lost) putAway.add(turn.talk);
-    if (gone.size) set(s => ({ lost: [], turns: s.turns.filter(turn => !gone.has(turn.key)), kept: s.kept + 1 }));
+    if (gone.size) set(s => ({ lost: s.lost.filter(turn => !gone.has(turn.key)), turns: s.turns.filter(turn => !gone.has(turn.key)), kept: s.kept + 1 }));
 }
 
 // Only this page holds lost words: a reload by itself would take them away.

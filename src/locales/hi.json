@@ -565,6 +565,7 @@
   "A card that says what it shows and what to notice — readable on its own.": "ऐसा कार्ड जो बताए कि वह क्या दिखाता है और क्या ध्यान देना है — अपने आप में पढ़ने योग्य।",
   "A change needs the id of what it changes.": "बदलाव के लिए उस आइटम की ID चाहिए जिसे बदला जा रहा है।",
   "A change the tutor prepared could not be saved. Ask for it again.": "ट्यूटर का तैयार किया एक बदलाव सहेजा नहीं जा सका। उसे फिर से माँगें।",
+  "A change the tutor prepared may not have been saved. If it is not in the conversation, ask for it again.": "हो सकता है ट्यूटर का तैयार किया एक बदलाव सहेजा न गया हो। अगर वह बातचीत में नहीं है, तो उसे फिर से माँगें।",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "कोर्स चैटबॉट लिखता है और यह ऐप उसे पढ़ाता है। यहाँ से कुछ भी नहीं भेजा जाता — आप जिस चैट का पहले से उपयोग करते हैं उसमें प्रॉम्प्ट पेस्ट करें और उसका उत्तर यहाँ ले आएँ।",
   "A colour per course; stronger is more proven.": "प्रत्येक कोर्स का एक रंग; गहरा रंग अधिक प्रमाणित होने का संकेत है।",
   "A colour written #rrggbb": "#rrggbb प्रारूप में लिखा गया रंग",

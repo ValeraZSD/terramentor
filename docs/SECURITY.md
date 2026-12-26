@@ -1411,7 +1411,8 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   did not find. With embeddings on, the topic's title and the words the tutor searches for also go
   to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
 - **The page you have open.** One line saying where you are in the app (the course, the topic and
-  the kind of page) goes when the talk starts and each time you go to another page. What stands on
+  the kind of page) goes when the talk starts and each time you go to another page. With the tools
+  go the names of your search links and whether each is on, and how many reviews wait. What stands on
   the page (its topic, and the card, question or lesson you see) goes only when the tutor looks at
   it, as the text the typed assistant gets; an answer that is not shown to you yet is marked as such.
 - **What it looks up.** The typed assistant's own look-ups, with the same limits on what one may

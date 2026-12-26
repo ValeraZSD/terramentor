@@ -21,6 +21,7 @@ export default function LostWords({ className = '', children }: { className?: st
     if (!lost.some(lostShown)) return null;
     const words = lost.filter(turn => turn.text.trim());
     const change = lost.some(turn => turn.sure && turn.changes);
+    const maybe = !change && lost.some(turn => turn.changes && lostShown(turn));
     const text = words.map(turn => `${turn.role === 'user' ? t("You said:") : t("Assistant said:")} ${turn.text}`).join('\n\n');
     const done = copied === text;
     const copy = async () => {
@@ -33,6 +34,7 @@ export default function LostWords({ className = '', children }: { className?: st
                 <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                     {change && <p role="alert" className="break-words">{t("A change the tutor prepared could not be saved. Ask for it again.")}</p>}
+                    {maybe && <p role="alert" className="break-words">{t("A change the tutor prepared may not have been saved. If it is not in the conversation, ask for it again.")}</p>}
                     {words.length > 0 && <>
                         <p role="alert" className="break-words">{words.every(turn => turn.sure)
                             ? t("The last words could not be saved. Copy them if you need them.")

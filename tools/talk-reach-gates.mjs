@@ -406,6 +406,63 @@ try {
     ok('stopped before a word was heard, the changes of two answers stand apart', apart.length === 2 && /cuticle/.test(apart[0]) && /root hair/.test(apart[1]), apart);
     await call('POST', `/api/talk/${t.id}/resume`, {});
 
+    // What the engine still sends of an answer that was stopped is nobody's any more.
+    heard('Make a card about ATP.');
+    engine.emit({ type: 'audio', data: second }); engine.emit({ type: 'said', text: 'Sure, one moment.' });
+    await call('POST', `/api/talk/${t.id}/say`, { text: 'What is NADPH?' });
+    a = await uses('prepare_card', { front: 'What is ATP?', back: 'Energy money' });
+    const sums = await uses('calculate_exact', { expression: '1 + 1' });
+    engine.emit({ type: 'turn' });
+    says('It carries electrons.');
+    ok('a change an answer asks for after it was stopped is not prepared', !waits(a) && a?.scheduling === 'SILENT' && sums?.scheduling === 'SILENT' && !(last()?.content ?? '').includes('```') && /electrons/.test(last()?.content ?? ''), [a, sums, last()?.content]);
+
+    // Prepared from half a sentence, before they went on: the change they then asked for takes its place.
+    {
+    const cards = (from) => db.prepare("SELECT role, content FROM chat_messages WHERE id > ? ORDER BY id").all(from);
+    let since = last().id;
+    heard('Make a card about the');
+    await uses('prepare_outline', { steps: [{ do: 'add', section: String(part), title: 'Guessed step', covers: 'A guess.' }] });
+    engine.emit({ type: 'audio', data: second }); engine.emit({ type: 'said', text: 'Here is a guess.' });
+    engine.emit({ type: 'voice', on: true }); engine.emit({ type: 'interrupted' }); engine.emit({ type: 'turn' });
+    heard('roots of a plant.');
+    await uses('prepare_outline', { steps: [{ do: 'add', section: String(part), title: 'Real step', covers: 'What they asked.' }] });
+    says('It is there.');
+    let told = JSON.stringify(cards(since));
+    ok('a change made from half a sentence makes room for the one they asked for', /Real step/.test(told) && !/Guessed step/.test(told), told);
+    // Two of one whole sentence both stay, also when its end is written down late.
+    since = last().id;
+    heard('Make two cards about');
+    await uses('prepare_card', { front: 'What is xylem?', back: 'It carries water' });
+    engine.emit({ type: 'audio', data: second }); engine.emit({ type: 'said', text: 'Two cards.' });
+    heard(' plants.');
+    await uses('prepare_card', { front: 'What is phloem?', back: 'It carries sugar' });
+    engine.emit({ type: 'turn' });
+    for (let i = 0; i < 40 && !/phloem/.test(last()?.content); i++) await wait(100);
+    told = JSON.stringify(cards(since));
+    ok('...and one whose end was only written down late loses none', /xylem/.test(told) && /phloem/.test(told), told);
+
+    // Asked for over an answer still playing, and prepared before the words were written down.
+    since = last().id;
+    heard('Tell me about light.');
+    engine.emit({ type: 'said', text: 'Light is energy that travels in waves.' }); engine.emit({ type: 'audio', data: Buffer.alloc(480_000).toString('base64') }); engine.emit({ type: 'turn' });
+    engine.emit({ type: 'voice', on: true });
+    await uses('prepare_card', { front: 'What is a lens?', back: 'Glass that bends light' });
+    engine.emit({ type: 'voice', on: false });
+    heard('Make a card about lenses.');
+    says('I made one.');
+    for (let i = 0; i < 40 && !/made one/.test(last()?.content); i++) await wait(100);
+    const stood = cards(since);
+    ok('a change asked for over the answer before stands under its own question', /lens\?/.test(stood.at(-1)?.content ?? '') && /made one/.test(stood.at(-1)?.content ?? '') && stood.at(-2)?.role === 'user' && stood.filter(m => /lens\?/.test(m.content)).length === 1, stood);
+    // Prepared for words with no full stop, and the engine says nothing of it: the box comes after those words.
+    since = db.prepare('SELECT MAX(id) AS id FROM chat_messages').get().id;
+    heard('Make a card about seeds');
+    await uses('prepare_card', { front: 'What is a seed?', back: 'A plant in a coat' });
+    engine.emit({ type: 'turn' });
+    for (let i = 0; i < 130 && !/a seed/.test(last()?.content); i++) await wait(100);
+    const quiet = cards(since);
+    ok('a change nobody spoke of stands under the words that asked for it', quiet.length === 2 && quiet[0].role === 'user' && /seeds/.test(quiet[0].content) && /a seed/.test(quiet[1].content), quiet);
+    }
+
     heard('Two cards about water.');
     await uses('prepare_card', { front: 'Where does water go in?', back: 'The roots' });
     engine.emit({ type: 'turn' });

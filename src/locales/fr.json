@@ -726,6 +726,7 @@
   "A card that says what it shows and what to notice — readable on its own.": "Une carte qui dit ce qu’elle montre et ce qu’il faut remarquer — lisible seule.",
   "A change needs the id of what it changes.": "Une modification a besoin de l'identifiant de ce qu'elle modifie.",
   "A change the tutor prepared could not be saved. Ask for it again.": "Une modification préparée par le tuteur n'a pas pu être enregistrée. Demandez-la de nouveau.",
+  "A change the tutor prepared may not have been saved. If it is not in the conversation, ask for it again.": "Une modification préparée par le tuteur n'a peut-être pas été enregistrée. Si elle n'est pas dans la conversation, demandez-la de nouveau.",
   "A chatbot writes the course; this app teaches it. Nothing is sent from here — you paste the prompt into whatever chat you already use, and bring the reply back.": "Un chatbot rédige le cours, cette application vous l’enseigne. Rien n’est envoyé d’ici : vous collez le prompt dans le chat que vous utilisez déjà, puis vous rapportez la réponse.",
   "A colour per course; stronger is more proven.": "Une couleur par cours ; plus elle est soutenue, plus c’est prouvé.",
   "A colour written #rrggbb": "Une couleur au format #rrggbb",
