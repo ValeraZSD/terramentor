@@ -4951,6 +4951,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "보낸 내용이 모델이 한 번에 읽을 수 있는 길이를 넘었어요. 분량을 줄여서 보내거나(파일 수나 길이 줄이기, 대화 짧게 하기), 설정 → AI 및 모델에서 더 많이 읽을 수 있는 모델을 선택해 주세요.",
   "What was written before it stopped is saved.": "중단되기 전까지 작성된 내용은 저장되어 있어요.",
   "What went wrong": "무엇이 잘못되었나요",
+  "What will you learn first?": "먼저 무엇을 배울까요?",
   "What you already know": "이미 아는 내용",
   "What you already know (sets the floor)": "이미 아는 내용 (최소 기준이 돼요)",
   "What you can do": "할 수 있는 일",

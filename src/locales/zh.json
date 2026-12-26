@@ -4951,6 +4951,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "发送的内容超过了模型一次能读取的长度。请少发一些（减少或缩短文件、缩短对话），或在“设置 → AI 与模型”中选择能读取更多内容的模型。",
   "What was written before it stopped is saved.": "停止前已写好的内容已保存。",
   "What went wrong": "出了什么问题",
+  "What will you learn first?": "你想先学什么？",
   "What you already know": "你已掌握的知识",
   "What you already know (sets the floor)": "你已掌握的知识（设定基础）",
   "What you can do": "你可以做什么",

@@ -5527,6 +5527,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "Lo que se envió era más largo de lo que el modelo puede leer de una vez. Envía menos (menos archivos o más cortos, una conversación más corta) o elige en Ajustes → IA y modelos un modelo que pueda leer más.",
   "What was written before it stopped is saved.": "Lo que se escribió antes de detenerse está guardado.",
   "What went wrong": "Qué salió mal",
+  "What will you learn first?": "¿Qué aprenderás primero?",
   "What you already know": "Lo que ya sabes",
   "What you already know (sets the floor)": "Lo que ya sabes (fija el nivel mínimo)",
   "What you can do": "Qué puedes hacer",
