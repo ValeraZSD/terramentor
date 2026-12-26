@@ -189,7 +189,7 @@ export default function CoverFace({ covers, picture, heading, name, note, flippe
                     <ImageOff className="h-4 w-4 shrink-0" aria-hidden="true" />{t("picture unavailable")}
                 </p>
             ) : (
-                <span dir="ltr" data-cover-picture className={cx('block w-fit max-w-full', beside ? 'sticky top-0 col-start-2 row-span-6 row-start-1' : 'relative')}>
+                <span dir="ltr" data-cover-picture data-marked-frame className={cx('block w-fit max-w-full', beside ? 'sticky top-0 col-start-2 row-span-6 row-start-1' : 'relative')}>
                     <PhotoOpener
                         className="rounded-lg"
                         picture={{

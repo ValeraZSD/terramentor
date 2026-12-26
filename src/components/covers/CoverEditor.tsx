@@ -241,6 +241,14 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         else scrollIntoViewWithin(field.closest('li'), { boundary: dialogRef.current });
     }, [chosenN]);
 
+    // A cover taken away, or the last step undone, takes the focused control with it: the
+    // dialog has focus then, or Ctrl+Z would go nowhere.
+    useEffect(() => {
+        if (!past.length && !shapes.length) return;
+        const at = document.activeElement;
+        if (!at || at === document.body || (at as HTMLButtonElement).disabled) dialogRef.current?.focus({ preventScroll: true });
+    }, [past, shapes]);
+
     const canSave = !busy && parts.length > 0 && (!set || dirty) && !saveError?.stale;
     const onKeyDown = (e: KeyboardEvent) => {
         const typing = (e.target as HTMLElement).matches('input, textarea');

@@ -8,9 +8,17 @@
 
 import db from './database.js';
 import { statementCache } from './statements.js';
+import { derivedUuid } from './syncTables.js';
 import { MAX_COVERS, coverName, coversColumn, parseCovers, samePlace } from './pictureCovers.js';
 
 const stmt = statementCache();
+
+/**
+ * The set of a card from a file that names none (one written by hand): the
+ * cards with one drawing on one picture are one set. `media` is the card's column.
+ */
+export const setInFile = (projectId, covers, media) => covers.set
+    ?? derivedUuid(['cover-set', projectId, media, JSON.stringify(parseCovers(covers)?.shapes.map(({ n, at }) => [n, at]))]);
 
 /**
  * One set in one course. The course is asked too: a course added twice from

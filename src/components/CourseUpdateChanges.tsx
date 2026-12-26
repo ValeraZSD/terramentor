@@ -14,6 +14,7 @@ import { coverParts, parseCovers } from '../utils/covers';
 import CoverLayer from './covers/CoverLayer';
 import Radio from './ui/Radio';
 import { Button } from './ui/Button';
+import { useNumberFormat } from '../hooks/useNumberFormat';
 
 type Items = NonNullable<CourseUpdatePreview['items']>;
 type ChangeKind = 'changed' | 'added' | 'moved' | 'removed' | 'kept' | 'unmatched';
@@ -118,10 +119,11 @@ const Empty = () => {
 
 /** A card's covers without the picture: where each stood says more than its numbers would. */
 function Drawing({ json }: { json: string }) {
+    const num = useNumberFormat();
     const covers = useMemo(() => parseCovers(json), [json]);
     if (!covers) return <Empty />;
     return (
-        <span role="img" aria-label={coverParts(covers.shapes).map(p => p.name || p.n).join(', ')} dir="ltr"
+        <span role="img" aria-label={coverParts(covers.shapes).map((p, i) => p.name || num(i + 1)).join(', ')} dir="ltr"
             className="relative mt-1 block w-full max-w-60 rounded-md border border-line bg-[rgb(var(--picture-page))]"
             style={{ aspectRatio: covers.w && covers.h ? `${covers.w} / ${covers.h}` : '4 / 3' }}>
             <CoverLayer covers={covers} flipped={false} />

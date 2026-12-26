@@ -2,7 +2,7 @@
 // change is decided by the pure planner (courseMerge.js); this reads the three
 // snapshots it compares, writes what it decided in one transaction, records
 // the new base, and keeps what the update changed so it can be taken back.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import db, { NOW_ISO } from './database.js';
 import { ENTITY_FIELDS, KINDS, PROJECT_FIELDS, fieldHash } from './courseMerge.js';
 import { importedQuestion, portableQuestion } from './questionTrust.js';
@@ -14,7 +14,7 @@ import { WRITTEN_FROM_OLD_TEXT } from './savedLessons.js';
 import { statementCache } from './statements.js';
 import { parseJsonOrNull } from './jsonRepair.js';
 import { coveredPicture, coversColumn, onOtherPicture, parseCovers } from './pictureCovers.js';
-import { settleCoverSet, settleCoverSets } from './coverSets.js';
+import { setInFile, settleCoverSet, settleCoverSets } from './coverSets.js';
 
 const ORDERED = new Set(['node', 'resource']);
 /** Statements prepared once: the readers and the writer run one per item. A
@@ -568,7 +568,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
                 // The set goes with the drawing: without it the card is in no picture's editor.
-                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? covered?.set ?? randomUUID() : null); }
+                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? setInFile(projectId, covered, picture ? JSON.stringify(picture) : row?.media) : null); }
                 sets.push(`${f} = ?`); vals.push(v);
             }
             const stamp = restamp('flashcards', o.id, ['front', 'back', 'extra', 'extra_front'], o.fields, o.source?.generated_by);
@@ -600,7 +600,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const id = prep(`INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say, covers, cover_set)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, c.front, c.back, c.extra ?? null, c.extra_front ?? null,
                 media, declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say),
-                c.covers ? coversColumn(c.covers) : null, c.covers ? c.covers.set ?? randomUUID() : null).lastInsertRowid;
+                c.covers ? coversColumn(c.covers) : null, c.covers ? setInFile(projectId, c.covers, media) : null).lastInsertRowid;
             const uuid = prep('SELECT uuid FROM live_flashcards flashcards WHERE id = ?').get(id).uuid;
             writeBase('card', uuid, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
