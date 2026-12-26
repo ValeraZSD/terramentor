@@ -249,13 +249,18 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     const partsLeftOut = new Map();
     const setsHere = new Map(), cardOfSet = new Map();
     for (const l of local.entities) if (l.held?.set && !cardOfSet.has(l.held.set)) cardOfSet.set(l.held.set, l);
+    // Its cards can be in two sets here (`apart`): the one the file names, else the one with most of them.
+    const cardsIn = new Map();
     for (const [ref, l] of matched) {
         const set = fileSet(upByRef.get(ref));
-        if (set && l.held?.set && !setsHere.has(set)) setsHere.set(set, l.held.set);
+        if (!set || !l.held?.set) continue;
+        const counts = cardsIn.get(set) ?? cardsIn.set(set, new Map()).get(set);
+        counts.set(l.held.set, (counts.get(l.held.set) ?? 0) + 1);
     }
+    for (const [set, counts] of cardsIn) setsHere.set(set, counts.has(set) ? set : [...counts].reduce((a, b) => (b[1] > a[1] ? b : a))[0]);
     /**
-     * Drawings of the file whose new parts have numbers that other cards, which stay, have in the set here. One
-     * number is one part in a set, so the new cards get a set of their own.
+     * Drawings of the file whose new parts have numbers that other cards, which stay or can be brought back, have in
+     * the set here. One number is one part in a set, so the new cards get a set of their own.
      */
     const apart = new Set();
     /** The set here of a picture of the file: the one of its cards that are here. A file can name another. */
@@ -317,7 +322,11 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     const numbersKept = new Set(staysAlone.map(l => `${l.held.set} ${partOf(l.fields.covers)}`));
     for (const u of ups) {
         const set = matched.has(u.ref) || ambiguous.has(u.ref) || withheld.has(u.ref) ? null : fileSet(u), here = setsHere.get(set);
-        if (here && here !== set && numbersKept.has(`${here} ${u.source.covers.ask}`)) apart.add(set);
+        if (!here || here === set) continue;
+        // A deleted part that the file has as it was is that part, not another one.
+        const another = (d) => d.set === here && partOf(d.covers) === u.source.covers.ask
+            && matchText(d.back) !== matchText(u.fields.back) && !onOnePlace(d.covers, u.fields.covers);
+        if (numbersKept.has(`${here} ${u.source.covers.ask}`) || local.deletedParts?.some(another)) apart.add(set);
     }
 
     // One drawing is on every card of a picture, so all of them stay on one picture: half on the new one, each

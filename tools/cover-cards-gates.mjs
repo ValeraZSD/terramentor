@@ -810,6 +810,29 @@ section('a course file');
             const places = (list) => list.map(c => { const k = parseCovers(c.covers); return k.shapes.filter(s => s.n === k.ask).map(s => s.at[1]); });
             same('…and every card asks its own place', [places(others.map(o => now.find(c => c.id === o.id))), places(organs), new Set(organs.map(c => c.cover_set)).size, organs[0].cover_set === shared.cover_set], [places(others), [[0.85], [0.85]], 1, false]);
         }
+        {
+            // The same with the learner's cards deleted, and brought back after the update. A later edition adds a part to the drawing.
+            const back = await course(), [first, ...away] = back.cards(), only = parseCovers(first.covers).ask;
+            const askedAt = (c) => { const k = parseCovers(c.covers); return k.shapes.filter(s => s.n === k.ask).map(s => s.at[1]); };
+            db.prepare('UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)').run(first.cover_set, back.id);
+            for (const c of away) await call('DELETE', `/api/ai/flashcards/${c.id}`);
+            const organs = (more) => (theirs, e) => {
+                for (const c of theirs) {
+                    delete c.covers.set; delete c.covers.picture;
+                    if (c.covers.ask !== only) c.back = `Organ ${c.covers.ask}`;
+                    c.covers.shapes = c.covers.shapes.map(s => (s.n === only ? s : { ...s, name: `Organ ${s.n}`, at: [s.at[0], 0.85, s.at[2], 0.95] }));
+                    if (more) c.covers.shapes.push(box(4, 0.7, 'Organ 4'));
+                }
+                if (more) e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { ...structuredClone(theirs[0]), back: 'Organ 4', covers: { ...structuredClone(theirs[0].covers), ask: 4 } }];
+            };
+            update(back, organs(false));
+            for (const c of away) await call('POST', `/api/deleted/flashcards/${c.id}/restore`);
+            const now = back.cards(), theirs = now.filter(c => /^Organ/.test(c.back));
+            same('…nor the numbers of cards the learner deleted and brings back', [away.map(o => askedAt(now.find(c => c.id === o.id) ?? o)), now.length, theirs.map(askedAt)], [away.map(askedAt), 5, [[0.85], [0.85]]]);
+            update(back, organs(true));
+            const later = back.cards(), fourth = later.find(c => c.back === 'Organ 4');
+            same('…and a part a later edition adds goes to the drawing it is on', [later.length, fourth?.cover_set === theirs[0].cover_set], [6, true]);
+        }
         const mineNamed = await course(), [own] = mineNamed.cards();
         await call('PUT', `/api/ai/flashcards/${own.id}`, { back: 'My own word' });
         mineNamed.renewed({ sets: false, change: (theirs) => { for (const c of theirs) delete c.uuid; } });

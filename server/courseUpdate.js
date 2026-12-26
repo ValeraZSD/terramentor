@@ -137,9 +137,13 @@ export function readInstalledCourse(projectId) {
             });
         }
     }
+    // Parts of pictures whose cards the learner deleted and can bring back: their numbers are still theirs.
+    const deletedParts = prep(`SELECT f.cover_set AS cover_set, f.covers AS covers, f.back AS back FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+        WHERE n.project_id = ? AND f.cover_set IS NOT NULL AND f.deleted_at IS NOT NULL AND f.deleted_by IS NOT 'app'`).all(projectId)
+        .map(c => ({ set: c.cover_set, covers: c.covers, back: c.back }));
     return {
         project: { id: project.id, uuid: project.uuid, fields: projectFields(project) },
-        entities,
+        entities, deletedParts,
     };
 }
 
