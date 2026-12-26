@@ -2057,6 +2057,8 @@ console.log('\n--- the planet draws what shows ---');
         colorMode: 'mastery', fullscreen: false, onToggleFullscreen: () => { },
     };
     const g = globalThis.__mountGlobe(el4, props);
+    // Its cities are at hand only while no other library was mapped since.
+    for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
     flush(20);
     const canvas4 = el4.querySelector('canvas');
     const k = () => g.ref.current.camera().k;
