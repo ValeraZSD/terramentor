@@ -8,6 +8,9 @@
  * - cards are rated all the same, in the feed and in the full-screen review,
  *   and a rating is taken back all the same; the screen says it is not saved
  *   yet. The full-screen review says why itself, since it covers the header;
+ * - with little or no room to store them, the note under a card or a question
+ *   says whether the page may be closed, and a new build of the app loads only
+ *   when it may;
  * - a review of a downloaded course asks the computer, once that is back, which
  *   cards are still due; an edit sends only what it changed.
  *
@@ -17,6 +20,12 @@ import {
     finish, check, json, gone, diskOf, page, KEPT, MAY_CLOSE, KEEP_OPEN, SAVED, LINE, QCARD, LCARD,
     CONSUME, STATS, feedCard
 } from './lib/answerPage.mjs';
+
+/** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
+export const SOURCES = [
+    'src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/utils/itemReportStore.ts', 'src/utils/scrollWithin.ts',
+    'src/offline/answerSender.ts', 'src/components/ui/Popover.tsx',
+];
 
 // Our own words for the states.
 const RATINGS_KEPT = /ratings saved on this device\. they're sent when the app is open and your computer is on/i;

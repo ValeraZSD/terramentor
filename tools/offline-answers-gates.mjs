@@ -8,8 +8,8 @@
  * A phone keeps its page after the computer behind it went to sleep. The line
  * under the header (connection-line-gates.mjs) says why every request fails;
  * this suite is about the answers given meanwhile, as the screens show them.
- * How they are kept and sent is waiting-answers-gates.mjs. Cards have
- * offline-cards-gates.mjs.
+ * How they are kept and sent is waiting-answers-gates.mjs. Rating a card has
+ * offline-cards-gates.mjs; how a feed that loads shows rated cards is here.
  *
  * - a feed question answered, or a lesson part marked read, says it is not
  *   saved yet; the answer survives a remount and a reload, and is sent by
@@ -36,6 +36,12 @@ import {
     finish, ROOT, check, json, gone, diskOf, page, KEPT, MAY_CLOSE_GONE, MAY_CLOSE, KEEP_OPEN, SAVED, LINE,
     UNCHECKED, MCQ, QCARD, LCARD, CONSUME, STATS, feedCard
 } from './lib/answerPage.mjs';
+
+/** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
+export const SOURCES = [
+    'src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/utils/itemReportStore.ts', 'src/utils/scrollWithin.ts',
+    'src/offline/answerSender.ts', 'src/components/ui/Popover.tsx',
+];
 
 // ---------------------------------------------------------------------------
 console.log('--- a feed question answered while the computer is gone ---');
