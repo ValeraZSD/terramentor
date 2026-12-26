@@ -33,32 +33,35 @@ import { readSetting } from './statements.js';
 
 /** Which projects have already had their summary shown and dismissed. */
 const CELEBRATED_SETTING = 'celebrated_projects';
+/** Which of them were opened up again after that: their next ending is not the first. */
+const REOPENED_SETTING = 'reopened_projects';
 
-function setSetting(key, value) {
+/** Rows of ids, all written or none: one statement. */
+function writeIds(rows) {
     try {
-        db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
-            .run(key, value);
+        db.prepare(`INSERT INTO settings (key, value) VALUES ${rows.map(() => '(?, ?)').join(', ')} ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
+            .run(...rows.flatMap(([key, ids]) => [key, JSON.stringify([...ids])]));
     } catch { /* a locked database must not break a dismissal */ }
 }
 
-/** Ids whose summary has been seen. One settings row, not one per project. */
-export function celebratedProjects() {
+function readIds(key) {
     try {
-        const raw = JSON.parse(readSetting(CELEBRATED_SETTING) || '[]');
+        const raw = JSON.parse(readSetting(key) || '[]');
         return new Set(Array.isArray(raw) ? raw.map(Number).filter(Number.isInteger) : []);
     } catch {
         return new Set();
     }
 }
 
-function writeCelebrated(ids) {
-    setSetting(CELEBRATED_SETTING, JSON.stringify([...ids]));
-}
+/** Ids whose summary has been seen. One settings row, not one per project. */
+export const celebratedProjects = () => readIds(CELEBRATED_SETTING);
 
+/** Only an ending can have been seen: a mark on an open course would make its first ending a repeat. */
 export function markCelebrated(projectId) {
+    if (!projectCompletion(projectId)?.complete) return;
     const ids = celebratedProjects();
     ids.add(Number(projectId));
-    writeCelebrated(ids);
+    writeIds([[CELEBRATED_SETTING, ids]]);
 }
 
 /**
@@ -70,7 +73,7 @@ export function markCelebrated(projectId) {
 export function clearCelebrated(projectId) {
     const ids = celebratedProjects();
     if (!ids.delete(Number(projectId))) return;
-    writeCelebrated(ids);
+    writeIds([[CELEBRATED_SETTING, ids], [REOPENED_SETTING, readIds(REOPENED_SETTING).add(Number(projectId))]]);
 }
 
 /**
@@ -200,6 +203,13 @@ const ACTIVITY_MINUTES = `
     GROUP BY at
 `;
 
+/** What was done and studied on a project, as stored: per UTC minute and per UTC hour. */
+export function activityRows(projectId) {
+    const id = Number(projectId);
+    const s = statements();
+    return { minutes: s.activity.all(id, id, id), hours: s.timeHours.all(id) };
+}
+
 /**
  * Everything done on the project: one `{ day, n }` per learner's day, oldest
  * first; the study clock's ms per day; and `firstUtcDate`, the UTC date of the
@@ -207,19 +217,20 @@ const ACTIVITY_MINUTES = `
  * A day the clock counted time on is a day studied even with nothing done: it
  * adds a day and no things done.
  */
-function activityDays(s, id) {
+function activityDays(id) {
+    const { minutes, hours } = activityRows(id);
     const timeZone = learnerTimeZone();
     const dayOf = minuteDates(timeZone);
     const counts = new Map();
     let firstUtcDate = null;
-    for (const r of s.activity.all(id, id, id)) {
+    for (const r of minutes) {
         const day = dayOf(r.at);
         counts.set(day, (counts.get(day) || 0) + r.n);
         const utc = r.at.slice(0, 10);
         if (!firstUtcDate || utc < firstUtcDate) firstUtcDate = utc;
     }
     const time = new Map();
-    for (const r of s.timeHours.all(id)) {
+    for (const r of hours) {
         const day = hourDate(r.hour, timeZone);
         time.set(day, (time.get(day) || 0) + r.ms);
         if (!counts.has(day)) counts.set(day, 0);
@@ -331,7 +342,7 @@ export function projectCompletion(projectId) {
     // Reopened since: clear it here, on the read, rather than hook every edit.
     if (!complete && celebrated) clearCelebrated(id);
 
-    const { days: activity, time: timeByDay, firstUtcDate } = activityDays(s, id);
+    const { days: activity, time: timeByDay, firstUtcDate } = activityDays(id);
     const span = activitySpan(activity);
     const reviews = s.reviews.get(id) || {};
     const answers = s.answers.get(id) || {};
@@ -363,6 +374,8 @@ export function projectCompletion(projectId) {
     return {
         complete,
         celebrated: complete && celebrated,
+        // Its ending was shown before and the course was opened up since.
+        again: readIds(REOPENED_SETTING).has(id),
         project: {
             id: project.id,
             name: project.name,

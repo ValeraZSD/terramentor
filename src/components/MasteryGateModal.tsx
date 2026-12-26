@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { api, newAttemptId } from '../api';
-import { X, ShieldCheck, AlertTriangle, CheckCircle, XCircle, Brain, Check, Info } from 'lucide-react';
+import { X, ShieldCheck, AlertTriangle, Brain, Check, Info } from 'lucide-react';
 import { QuizQuestion, DrawnQuestion } from '../types';
 import QuestionStem from './QuestionStem';
 import AnswerInput from './answer/AnswerInput';
 import AnswerReviewItem from './answer/AnswerReviewItem';
+import CheckRing, { ringStartOf, type RingStart } from './CheckRing';
 import { formatOf, answerHint, defaultAnswer } from './answer/formats';
 import { isUnchecked, askedEntry } from './UncheckedKeyNote';
 import { gradeAnswer, needsComputer, notMarked, type GradedAnswer } from '../utils/grading';
@@ -22,6 +23,7 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { Button, IconButton } from './ui/Button';
 import ProgressBar from './ui/ProgressBar';
 import { DIALOG_SHELL, DialogFooter } from './ui/Dialog';
+import TextLink from './ui/TextLink';
 import ReportItem, { FLAG_IN_ROW, reportedLine } from './ui/ReportItem';
 import { KeptNote, UncheckedNote } from './ConnectionLine';
 import { useReloadOnReturn } from './LoadFailed';
@@ -45,7 +47,7 @@ import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } fr
 /** `helped`: Explain was pressed on the question before Submit; marked and
  *  shown, and left out of the score like an answer nobody marked.
  *  `unmarked: 'computer'`: handed in without the computer, which alone can mark it. */
-type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; explanation?: string; run?: GradedAnswer['run'] };
+type CheckResult = { correct: boolean; partial?: boolean; unmarked?: boolean | 'computer'; helped?: boolean; /** The server left its question out: its bank no longer holds it. */ uncounted?: boolean; explanation?: string; run?: GradedAnswer['run'] };
 
 interface MasteryGateModalProps {
     isOpen: boolean;
@@ -63,6 +65,8 @@ interface MasteryGateModalProps {
     onMarkAnyway?: () => void;
     /** Mark the topic skipped (honestly closed, not verified). */
     onSkip?: () => void;
+    /** Open this topic on the Atlas; called once the dialog is left. */
+    onShowOnAtlas?: () => void;
 }
 
 export default function MasteryGateModal({
@@ -75,6 +79,7 @@ export default function MasteryGateModal({
     advisory = true,
     onMarkAnyway: markAnyway,
     onSkip: skip,
+    onShowOnAtlas,
 }: MasteryGateModalProps) {
     const { t } = useTranslation();
     const num = useNumberFormat();
@@ -99,11 +104,11 @@ export default function MasteryGateModal({
     // `completed`: the topic is completed on the server, by the write that
     // recorded this pass (server/masteryCheck.js) or since this check was
     // drawn, so nothing here has to finish it.
-    // `score` and `total` are the ones it was judged on, `sent` the number of
-    // questions handed in, `counted` those it was judged on, by uuid. `here`:
-    // judged on this device, and the computer has yet to say; `shownBefore`: it
-    // has, and said otherwise than this device had, which counted these.
-    const [result, setResult] = useState<{ score: number; total: number; sent: number; counted?: string[]; passed: boolean; passThreshold: number; completed: boolean; here: boolean; shownBefore?: { score: number; total: number } } | null>(null);
+    // `score` and `total` are the ones it was judged on, `ring` the number of
+    // questions the ring shows. `here`: judged on this device, and the
+    // computer has yet to say; `shownBefore`: it has, and said otherwise than
+    // this device had, which counted these.
+    const [result, setResult] = useState<{ score: number; total: number; ring: number; passed: boolean; passThreshold: number; completed: boolean; filledOnAtlas: boolean; here: boolean; shownBefore?: { score: number; total: number } } | null>(null);
     /** The smallest check the server judges, as the draw said (MIN_GATE_QUESTIONS). */
     const [minQ, setMinQ] = useState(4);
     const [loading, setLoading] = useState(false);
@@ -138,7 +143,7 @@ export default function MasteryGateModal({
     const lateRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     /** Is a row of this check on the disk, or on its way there? Null while there is none on screen. */
     const rowRef = useRef<boolean | null>(null);
-    const answeredAt = useRef(0);
+    const lastAnswer = useRef(0);
     /** The attempt id of the check on screen, from its draw on: it is kept and handed in under it. */
     const attemptRef = useRef('');
     const drop = () => { if (rowRef.current) dropBegun(attemptRef.current); };
@@ -211,6 +216,10 @@ export default function MasteryGateModal({
     runtimeRef.current = runtime;
 
     const lastTriggerRef = useRef<string | null>(null);
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const barRef = useRef<HTMLDivElement>(null);
+    const [ringStart, setRingStart] = useState<RingStart | null>(null);
     // The last send of the check on screen: the draw it answers, its answers
     // and reports, how they were graded, its attempt id, and all of it as it
     // was `given`.
@@ -296,7 +305,7 @@ export default function MasteryGateModal({
                     const open = left.questions.findIndex((q, i) => left.answers[i] === undefined && defaultAnswer(q) === '');
                     rowRef.current = true;
                     attemptRef.current = left.id;
-                    answeredAt.current = left.at;
+                    lastAnswer.current = left.at;
                     setBegun(left);
                     setOnDisk(true);
                     setBankSize(0);
@@ -570,7 +579,7 @@ export default function MasteryGateModal({
 
     const handleAnswer = useCallback((questionIndex: number, answer: string) => {
         clocks.input();
-        answeredAt.current = Date.now();
+        lastAnswer.current = Date.now();
         setAnswers(prev => ({ ...prev, [questionIndex]: answer }));
     }, [clocks]);
 
@@ -590,7 +599,8 @@ export default function MasteryGateModal({
 
     /** What the check handed in came to: the computer's word, or until that comes this device's (`here`). */
     const showOutcome = (outcome: CheckOutcome, here: boolean) => {
-        const [, , score, total] = sentRef.current!.given!;
+        const { given, results } = sentRef.current!;
+        const [, , score, total] = given!;
         // The server found too little checked among what was asked (fewer
         // than MIN_GATE_QUESTIONS, none at all included) and wrote no
         // evidence: not a fail, a check that did not happen. With questions
@@ -606,12 +616,28 @@ export default function MasteryGateModal({
             return;
         }
         const passed = !!outcome.passed;
+        // The ring holds the questions that were counted, named by their places
+        // among those sent. Without the list (an answer recorded before it was
+        // sent), all sent.
+        const scored = (i: number) => !!results[i] && !results[i].unmarked && !results[i].helped;
+        const places = questions.flatMap((q, i) => (scored(i) && askedEntry(q, false).quizId != null ? [i] : []));
+        const counted = outcome.counted?.length === outcome.proven_total ? new Set(outcome.counted?.map(k => places[k])) : null;
+        setAnswerResults(counted
+            ? Object.fromEntries(Object.entries(results).map(([i, r]) => [i, !scored(Number(i)) || counted.has(Number(i)) ? r : { ...r, uncounted: true }]))
+            : results);
         setResult(was => ({
-            score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, sent: total, counted: outcome.counted, passed,
+            score: outcome.proven_score ?? score, total: outcome.proven_total ?? total, ring: counted?.size ?? total, passed,
             passThreshold: typeof outcome.pass_threshold === 'number' ? outcome.pass_threshold : 0.8,
             completed: outcome.completed === true,
+            filledOnAtlas: passed && outcome.filled_on_atlas === true,
             here, shownBefore: !was?.here ? was?.shownBefore : was.passed !== passed ? { score: was.score, total: was.total } : undefined,
         }));
+        // The result takes the question's place, top first, and its ring
+        // grows out of the bar as it stands now.
+        if (barRef.current) {
+            if (bodyRef.current) bodyRef.current.scrollTop = 0;
+            setRingStart(ringStartOf(barRef.current, dialogRef.current));
+        }
         // A pass is already a completed topic on the server. Leaving the
         // result (Continue, the X, Escape) still goes through onPassed,
         // which re-reads the tree and the dashboard, tells the card that
@@ -621,7 +647,7 @@ export default function MasteryGateModal({
 
     /** The check on screen, to be taken up again as it is. */
     const asLeft = (): BegunCheck => ({
-        id: attemptRef.current, node: nodeId, projectId, at: answeredAt.current, questions, answers, helped: [...helped], minQ, retake,
+        id: attemptRef.current, node: nodeId, projectId, at: lastAnswer.current, questions, answers, helped: [...helped], minQ, retake,
         timings: questions.map((_, i) => clocks.read(i)),
     });
 
@@ -798,16 +824,19 @@ export default function MasteryGateModal({
     const computerMarks = Object.values(answerResults).some(r => r.unmarked === 'computer');
     // Answers given after Explain on their question, left out of it too.
     const helpedCount = Object.values(answerResults).filter(r => r.helped && !r.unmarked).length;
+    // Reported, before Submit or on the result: left out as well.
+    const reportedCount = questions.filter((_, i) => isReported(i)).length;
     // The result as it stands now: a question reported on the results screen
     // is taken out of the check on the server (re-scored, and below the
     // minimum no check at all), so the score here follows it.
+    const graded = questions.flatMap((_, i) => {
+        const r = answerResults[i];
+        return r && !r.unmarked && !r.helped && !r.uncounted && !isReported(i) ? [i] : [];
+    });
     const shownResult = (() => {
         if (!result) return null;
-        const { counted } = result;
-        const graded = questions.flatMap((q, i) => (i in answerResults && !answerResults[i].unmarked && !answerResults[i].helped && !isReported(i)
-            && (!counted || (!!q.uuid && counted.includes(q.uuid))) ? [i] : []));
         // A computer that counted fewer than were sent and does not say which: its result stands.
-        if (graded.length === (counted?.length ?? result.sent) || (!counted && result.total !== result.sent)) return { ...result, tooFew: false };
+        if (graded.length === result.ring || result.ring !== result.total) return { ...result, tooFew: false };
         const score = graded.filter(i => answerResults[i].correct).length;
         const total = graded.length;
         return {
@@ -816,12 +845,20 @@ export default function MasteryGateModal({
             tooFew: total < minQ,
         };
     })();
+    // The ring's pieces: every question the score counts, in the order asked.
+    const ringResults = graded.map(i => answerResults[i].correct);
+    const moreToPass = (r: NonNullable<typeof shownResult>) => Math.max(1, Math.ceil(r.passThreshold * r.total - 1e-9) - r.score);
+    const missedAt = (i: number) => !answerResults[i].correct && !answerResults[i].unmarked;
+    const answeredAt = questions.flatMap((_, i) => (i in answerResults ? [i] : []));
+    const reviewOrder = [...answeredAt.filter(missedAt), ...answeredAt.filter(i => !missedAt(i))];
     // Answering questions — the phase that gets the fixed frame, so its
     // furniture (progress bar, Previous/Next) doesn't move between a short
-    // true/false question and a tall multiple choice one. Loading, errors and
-    // the results review stay content-sized: they're read top-to-bottom once,
-    // and there's nothing to hold still.
+    // true/false question and a tall multiple choice one. Loading and
+    // errors stay content-sized: there's nothing to hold still.
     const questionPhase = !loading && !error && !submitted && questions.length > 0;
+    // The result keeps the questions' frame and header line: it grows out of
+    // the last question, so the dialog must not change size between them.
+    const resultPhase = submitted && !!shownResult;
 
     // One too few of whose questions still count is no check any more, and is not kept.
     const worthKeeping = questions.filter((_, i) => !isReported(i) && !helped.has(i)).length >= minQ;
@@ -852,9 +889,21 @@ export default function MasteryGateModal({
     // did a fail, where the topic has been completed another way.
     const leave = submitted && !retake && !checkRefused && (shownResult?.passed || (completedHere && result?.passed)) ? () => onPassed(completedHere, !!shownResult?.passed) : onClose;
 
+    // ONE way past the topic, where the check stops the learner: done without it
+    // where it is advice, else Skip topic (still in the topic's own menu, and
+    // under the questions). Never both: a footer holds two buttons.
+    const wayPast = offerMarkAnyway ? (
+        <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
+            {t("Mark done without the check")}
+        </Button>
+    ) : offerSkip ? (
+        <Button wrap className="me-auto self-stretch" onClick={onSkip}>
+            {t("Skip topic")}
+        </Button>
+    ) : null;
+
     // The shared dialog contract. Escape closes it only while nothing typed
     // would go with it: half-answered and not kept, the X is the deliberate way out.
-    const dialogRef = useRef<HTMLDivElement>(null);
     useDialogFocus(isOpen, dialogRef, {
         onEscape: () => { if (locked || (!submitting && (submitted || answeredCount === 0 || onDisk))) leave(); },
     });
@@ -922,7 +971,7 @@ export default function MasteryGateModal({
                 aria-modal="true"
                 aria-labelledby="mastery-check-title"
                 tabIndex={-1}
-                className={`${DIALOG_SHELL} bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl border border-slate-200 dark:border-slate-700 outline-none ${questionPhase ? 'modal-frame-stable' : ''}`}
+                className={`${DIALOG_SHELL} bg-white dark:bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl border border-slate-200 dark:border-slate-700 outline-none ${questionPhase || resultPhase ? 'modal-frame-stable' : ''}`}
             >
                 <div className="flex [container-type:inline-size] items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700 flex-shrink-0">
                     <div className="flex items-center gap-3">
@@ -936,7 +985,7 @@ export default function MasteryGateModal({
                             <p className="text-sm text-slate-500 dark:text-slate-400">
                                 {nodeTitle}
                             </p>
-                            {questionPhase && bankSize > questions.length && (
+                            {(questionPhase || resultPhase) && bankSize > questions.length && (
                                 <p className="text-xs text-slate-500 dark:text-slate-400">
                                     {t("{{n}} of the topic's {{bank}} questions, the ones you have not been asked first", { count: bankSize, n: questions.length, bank: num(bankSize) })}
                                 </p>
@@ -977,7 +1026,7 @@ export default function MasteryGateModal({
                                 </span>
                             </span>
                         </div>
-                        <ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative />
+                        <div ref={barRef}><ProgressBar value={keptCount ? (answeredCount / keptCount) * 100 : 100} decorative /></div>
                     </div>
                 )}
 
@@ -988,7 +1037,7 @@ export default function MasteryGateModal({
                 {/* A question keeps room to be read and answered in: where the
                     rest leaves too little of it (large text, a phone on its
                     side), the whole dialog scrolls. */}
-                <div inert={submitting} className={`flex-1 ${questionPhase ? 'min-h-[min(14rem,40dvh)]' : 'min-h-16'} overflow-auto px-6 py-4`}>
+                <div ref={bodyRef} inert={submitting} className={`flex-1 ${questionPhase ? 'min-h-[min(14rem,40dvh)]' : 'min-h-16'} overflow-auto px-6 py-4`}>
                     {loading && !submitted && (
                         <div className="flex flex-col items-center justify-center py-12">
                             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-accent-fg" />
@@ -1124,14 +1173,14 @@ export default function MasteryGateModal({
                             </p>
                         );
                         return (
-                        <div ref={resultFocus.ref} tabIndex={-1} className="py-6 outline-none">
+                        <div ref={resultFocus.ref} tabIndex={-1} className="pb-2 outline-none">
                             <div className="text-center">
                                 {result.tooFew ? (
                                     <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-slate-100 dark:bg-slate-700 mb-4">
-                                            <Info className="w-8 h-8 text-slate-500 dark:text-slate-300" aria-hidden="true" />
+                                        <div className="mt-4 inline-flex items-center justify-center w-16 h-16 rounded-full bg-fill mb-4">
+                                            <Info className="w-8 h-8 text-secondary" aria-hidden="true" />
                                         </div>
-                                        <p className="text-slate-600 dark:text-slate-300">
+                                        <p className="text-normal">
                                             {t("Too few questions are left once the reported ones are taken out, so this can't count as a mastery check.")}
                                         </p>
                                         {/* A report filed after a pass: the server
@@ -1143,44 +1192,46 @@ export default function MasteryGateModal({
                                             </p>
                                         )}
                                     </>
-                                ) : result.passed ? (
-                                    <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-900/30 mb-4">
-                                            <CheckCircle className="w-8 h-8 text-emerald-500" />
-                                        </div>
-                                        <h3 className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mb-2">
-                                            {t("Mastery check passed")}
-                                        </h3>
-                                        {otherThanShown}
-                                        <p className="text-slate-600 dark:text-slate-300">
-                                            {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
-                                        </p>
-                                        {!checkRefused && <p className="text-sm text-emerald-500 dark:text-emerald-400 mt-1">
-                                            {retake
-                                                ? t("You proved it again — the topic stays completed.")
-                                                : result.completed
-                                                    ? t("You proved it — this topic is marked completed.")
-                                                    : t("You proved it — this topic will be marked completed.")}
-                                        </p>}
-                                    </>
                                 ) : (
                                     <>
-                                        <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 dark:bg-red-900/30 mb-4">
-                                            <XCircle className="w-8 h-8 text-red-500" />
-                                        </div>
-                                        <h3 className="text-xl font-bold text-red-600 dark:text-red-400 mb-2">
-                                            {t("Not Yet Mastered")}
+                                        <CheckRing results={ringResults} passed={result.passed} start={ringStart} dialog={dialogRef} body={bodyRef}>
+                                            {!result.passed && !completedHere && (
+                                                // Two short lines that fit inside the ring in every language.
+                                                <p className="relative">
+                                                    <span className="block text-base group-data-[wide]:text-lg font-bold leading-6 group-data-[wide]:leading-6 text-strong">{t("{{n}} more", { n: num(moreToPass(result)) })}</span>{' '}
+                                                    <span className="block text-caption text-secondary">{t("to pass")}</span>
+                                                </p>
+                                            )}
+                                        </CheckRing>
+                                        <h3 className="mt-3 text-xl font-bold text-strong">
+                                            {result.passed ? t("Mastery check passed") : t("Not yet mastered")}
                                         </h3>
                                         {otherThanShown}
-                                        <p className="text-slate-600 dark:text-slate-300">
+                                        <p className="mt-1 text-body text-normal">
                                             {t("You scored {{score}}/{{total}} ({{round}}%)", { score: result.score, total: result.total, round: Math.round((result.score / result.total) * 100) })}
                                         </p>
-                                        <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                                            {t("You need at least {{round}}% to pass this mastery check.", { round: Math.round(result.passThreshold * 100) })}
-                                        </p>
-                                        {((retake && !checkRefused) || completedHere) && (
-                                            <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                                        {!(result.passed && checkRefused) && <p className="mt-0.5 text-help text-secondary">
+                                            {!result.passed
+                                                ? t("You need at least {{round}}% to pass this mastery check.", { round: Math.round(result.passThreshold * 100) })
+                                                : retake
+                                                    ? t("You proved it again. The topic stays completed.")
+                                                    : result.completed
+                                                        ? t("You proved it. This topic is marked completed.")
+                                                        : t("You proved it. This topic will be marked completed.")}
+                                        </p>}
+                                        {!result.passed && ((retake && !checkRefused) || completedHere) && (
+                                            <p className="mt-1 text-help text-secondary">
                                                 {t("The topic stays completed. This score goes into its mastery estimate.")}
+                                            </p>
+                                        )}
+                                        {/* What a first pass changed there: the topic was on the
+                                            map before it. Left the way Continue leaves, so the
+                                            topic is finished before the Atlas opens. */}
+                                        {result.passed && result.filledOnAtlas && onShowOnAtlas && (
+                                            <p className="mt-2 text-help">
+                                                <TextLink name="atlas" onClick={() => { leave(); onShowOnAtlas(); }}>
+                                                    {t("This topic is now filled in on your Atlas")}
+                                                </TextLink>
                                             </p>
                                         )}
                                     </>
@@ -1197,14 +1248,19 @@ export default function MasteryGateModal({
                                 )}
                                 {/* The score counts fewer than were answered: why, once. */}
                                 {!result.tooFew && unmarkedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
+                                    <p className="text-help text-secondary text-balance mt-3">
                                         {computerMarks
                                             ? t("{{count}} answers could not be marked without your computer, so they are left out of the score.", { count: unmarkedCount })
                                             : t("{{count}} answers could not be marked because the AI model could not be reached, so they are left out of the score.", { count: unmarkedCount })}
                                     </p>
                                 )}
+                                {!result.tooFew && reportedCount > 0 && (
+                                    <p className="text-help text-secondary mt-3">
+                                        {t("{{count}} questions you reported as wrong are left out.", { count: reportedCount })}
+                                    </p>
+                                )}
                                 {!result.tooFew && helpedCount > 0 && (
-                                    <p className="text-sm text-slate-500 dark:text-slate-400 text-balance mt-3">
+                                    <p className="text-help text-secondary text-balance mt-3">
                                         {t("{{count}} answers came after you used Explain on their question, so they are left out of the score.", { count: helpedCount })}
                                     </p>
                                 )}
@@ -1216,19 +1272,21 @@ export default function MasteryGateModal({
                             {questions.length > 0 && Object.keys(answerResults).length > 0 && (() => {
                                 const wrongCount = questions.filter((_, i) => answerResults[i] && !answerResults[i].correct && !answerResults[i].unmarked && !isReported(i)).length;
                                 return (
-                                    <div className="mt-8 text-start">
-                                        <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-200 mb-3">
+                                    <div className="mt-6 text-start">
+                                        <h4 className="text-help font-semibold text-strong mb-3">
                                             {t("Review Answers")}
                                             {wrongCount > 0 && (
-                                                <span className="ms-2 font-normal text-slate-500 dark:text-slate-400">
+                                                <span className="ms-2 font-normal text-secondary">
                                                     {t("· {{wrongCount}} to revisit", { wrongCount })}
                                                 </span>
                                             )}
                                         </h4>
                                         <div className="space-y-3">
-                                            {/* A question reported before Submit was never
-                                                graded and is not read back. */}
-                                            {questions.map((q, i) => i in answerResults && (
+                                            {/* The missed ones first; within each group, the order
+                                                asked. A row reported here keeps its place. A question
+                                                reported before Submit was never graded and is not
+                                                read back. */}
+                                            {reviewOrder.map(i => ({ q: questions[i], i })).map(({ q, i }) => (
                                                 <AnswerReviewItem
                                                     key={i}
                                                     question={q}
@@ -1266,7 +1324,7 @@ export default function MasteryGateModal({
                     result with a long "Review answers" list put Continue and
                     Retry below the window, as the questions once did Submit. */}
                 {submitted && shownResult && (
-                    <DialogFooter inset="px-6">
+                    <DialogFooter inset="px-6" className="flex-nowrap">
                         {shownResult.passed ? (
                             <Button
                                 variant="primary"
@@ -1278,27 +1336,21 @@ export default function MasteryGateModal({
                             </Button>
                         ) : (
                             <>
-                                {/* The ways out of a failed check are still quiet, as
-                                    in the footer while answering: a new draw is the
-                                    way on. Outlined, up to four buttons would wrap
-                                    this row, so it waits for a cut (QUIET_ALLOWED in
-                                    dialog-footer-gates); the footer of a check that
-                                    could not start, below, is already outlined. */}
-                                <Button variant="quiet" className="me-auto" onClick={leave}>
-                                    {t("Study More")}
-                                </Button>
-                                {offerSkip && (
-                                    <Button variant="quiet" onClick={onSkip}>
-                                        {t("Skip topic")}
-                                    </Button>
-                                )}
-                                {offerMarkAnyway && (
-                                    <Button variant="quiet" onClick={onMarkAnyway}>
-                                        {t("Mark done without the check")}
+                                {/* The pair of a check that could not start, below:
+                                    one way past the topic and a new draw, in one row
+                                    on a phone, long labels breaking inside their own
+                                    button. Going back to study is the X and Escape;
+                                    it is a button only where there is no way past
+                                    (the topic is already completed). */}
+                                {wayPast ?? (
+                                    <Button variant="quiet" wrap className="me-auto self-stretch" onClick={leave}>
+                                        {t("Study more")}
                                     </Button>
                                 )}
                                 <Button
                                     variant="primary"
+                                    wrap
+                                    className="self-stretch"
                                     // A fresh draw, never the same ten with their
                                     // answer keys just shown on the review screen.
                                     onClick={() => setDrawSeq(s => s + 1)}
@@ -1324,17 +1376,9 @@ export default function MasteryGateModal({
                     "Opnieuw proberen" at 390px). Both stretch to one height.
                     Try again is capped at 60% of the row, so at a large text
                     size it wraps too rather than push the row off the side. */}
-                {error && !submitted && ((!uncheckedOnly && !notTopic) || offerMarkAnyway || offerSkip) && (
+                {error && !submitted && ((!uncheckedOnly && !notTopic) || wayPast) && (
                     <DialogFooter inset="px-6" className="flex-nowrap">
-                        {offerMarkAnyway ? (
-                            <Button wrap className="me-auto self-stretch" onClick={onMarkAnyway}>
-                                {t("Mark done without the check")}
-                            </Button>
-                        ) : offerSkip && (
-                            <Button wrap className="me-auto self-stretch" onClick={onSkip}>
-                                {t("Skip topic")}
-                            </Button>
-                        )}
+                        {wayPast}
                         {/* Trying again gets nowhere before the computer is
                             back, and then the check loads by itself. */}
                         {!uncheckedOnly && !notTopic && (

@@ -116,7 +116,7 @@ export default function VaultProjectView() {
                     <div>
                         <h2 className="text-lg font-semibold text-slate-800 dark:text-slate-100">{t("Course Vault")}</h2>
                         <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                            {t("Upload your own materials — curriculum, notes, textbooks, past exams. They become searchable text the AI uses to ground answers, quizzes and mastery checks. Originals stay on your machine.")}
+                            {t("Upload your own materials — curriculum, notes, textbooks, past exams. They become searchable text the AI uses to ground answers, quizzes and mastery checks.")}
                         </p>
                     </div>
                     <div className="relative self-start shrink-0 flex items-center gap-2">

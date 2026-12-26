@@ -130,13 +130,16 @@ export default function App() {
     // Not before: the first screen's own code goes first.
     const inApp = authChecked && (!authEnabled || authenticated)
         && (welcome === 'done' || (welcome === 'needed' && arrivedByCourseLink()));
+    // The welcome ends on Courses, so that one is fetched while it is read.
+    const inWelcome = !inApp && authChecked && (!authEnabled || authenticated) && welcome === 'needed';
     useEffect(() => {
-        if (!inApp) return;
+        if (!inApp && !inWelcome) return;
         const preload = () => {
+            void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
+            if (!inApp) return;
             // Markdown, KaTeX and the cards: a first lesson finds them here.
             void preloadOverlays();
             void preloadRouteChunk(k("Workspace"), importWorkspace);
-            void preloadRouteChunk(k("Courses Grid"), importProjectsGrid);
             void preloadRouteChunk(k("Settings"), importSettings);
             void preloadRouteChunk(k("Atlas"), importAtlas);
             // The plan dialog, opened from Today's checklist as well.
@@ -148,7 +151,7 @@ export default function App() {
         }
         const id = window.setTimeout(preload, 1000);
         return () => window.clearTimeout(id);
-    }, [inApp]);
+    }, [inApp, inWelcome]);
     // Someone who opened a course link came for that course: the welcome, which
     // is about making courses with a model, waits for their next visit.
     const welcomeWaits = welcome === 'needed' && arrivedByCourseLink();

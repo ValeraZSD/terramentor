@@ -18,7 +18,7 @@ The full terms are below and they are what counts; this summary only describes t
 
 The project's engine is and will remain **AGPL-3.0-or-later**, free to run, fork, self-host and
 audit. Alongside it, the Maintainer intends to offer optional commercial components (a managed
-remote-access relay, and later an end-to-end-encrypted sync service) that build on shared code.
+remote-access relay, a sync service, and later an end-to-end-encrypted mode for it) that build on shared code.
 
 Offering that shared code under a second, non-AGPL licence requires permission from everyone who
 wrote part of it. This agreement obtains that permission. It does **not** take anything away from

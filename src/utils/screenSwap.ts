@@ -75,6 +75,13 @@ let swapSeq = 0;
 let holding = 0;
 export const holdingScreen = () => holding > 0;
 
+/** The move made now is drawn at once, holding nothing: it leaves the welcome,
+ *  which is not one of the app's screens. What would be held is Today, drawn
+ *  for a moment under the old address, or a picture of the water that covers
+ *  the page. For that one move, and only if it comes within the second. */
+let atOnceUntil = 0;
+export function moveAtOnce(): void { atOnceUntil = performance.now() + 1000; }
+
 /** The screen on view changed without a swap (a move back to it, or within
  *  it): a swap still waiting must not hold the page for a screen it no longer
  *  draws. */
@@ -196,12 +203,15 @@ type ViewTransitionStart = (update: () => Promise<void>) => {
 /**
  * Draw the next screen with `draw` (which must render it synchronously, e.g.
  * through `flushSync`), keeping the current one on view until the new one is
- * whole. `draw` always runs, exactly once, whatever the browser supports.
+ * whole. `draw` always runs, exactly once, whatever the browser supports; at
+ * once when the move asked for that (`moveAtOnce`).
  */
 export function swapScreen(draw: () => void): void {
     const seq = ++swapSeq;
     const start = (document as Document & { startViewTransition?: ViewTransitionStart }).startViewTransition;
-    if (typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
+    const atOnce = performance.now() < atOnceUntil;
+    atOnceUntil = 0;
+    if (atOnce || typeof start !== 'function' || document.visibilityState !== 'visible') { draw(); return; }
     let drawn = false;
     holding = seq;
     try {

@@ -44,7 +44,7 @@ name: Gates
 
 on:
   pull_request:
-  # A release branch (release/X.Y, CONTRIBUTING.md "Releasing") is tested on
+  # A release branch (release/X.Y, docs/RELEASING.md) is tested on
   # every push like main: its head is what that version's stable is built from,
   # and the release workflow takes a push run that passed as its own.
   push:
@@ -98,8 +98,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest'
-        # The frontend, then the server modules tsconfig.server.json lists.
-        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
+        # The frontend, then the server.
+        run: npx tsc --noEmit && node tools/check-server-types.mjs
 
       - name: Server parses
         if: matrix.shard == 'rest'
@@ -174,8 +174,8 @@ jobs:
 
       - name: Types
         if: matrix.shard == 'rest-1'
-        # The frontend, then the server modules tsconfig.server.json lists.
-        run: npx tsc --noEmit && npx tsc -p tsconfig.server.json
+        # The frontend, then the server.
+        run: npx tsc --noEmit && node tools/check-server-types.mjs
 
       - name: Server parses
         if: matrix.shard == 'rest-1'

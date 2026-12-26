@@ -190,6 +190,9 @@ export const CONTRACT = Object.freeze({
     'assistant.answer': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.native': row('TEACH', 'chatTurn.js', 32768, { thinking: true }),
     'assistant.continue': row('TEACH', 'chatTurn.js', 32768),
+    // What the tutor knows of the topic before a spoken talk (server/talk/): read again at every
+    // turn of it, so held smaller than a written answer's.
+    'talk.start': row('TEACH', 'routes/talk.js', 32768, { context: 6000 }),
     // An answer that claimed a change nobody made, written once more with the facts.
     'assistant.native_again': row('TEACH', 'chatTurn.js', 32768),
     'assistant.again': row('TEACH', 'chatTurn.js', 32768),
