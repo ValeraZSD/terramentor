@@ -2580,14 +2580,18 @@ export const api = {
         if (opts.refresh) params.set('refresh', 'true');
         if (opts.archived) params.set('archived', 'true');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
     // Name a region by hand, or hand it back to the map. Addressed by the
-    // region's member-set signature, because a region has no id that survives a
-    // rebuild. Both invalidate the atlas server-side, so the next load draws it.
+    // region's signature, which it keeps while it grows. Both invalidate the
+    // atlas server-side, so the next load draws it.
     renameAtlasRegion: (signature: string, label: string, size?: number) =>
         request<{ label: string; labelSource: 'user' }>(`/atlas/regions/${signature}/name`, {
             method: 'PUT',

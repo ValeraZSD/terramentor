@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../api';
+import { api, newAttemptId } from '../api';
 import { useStore, isDarkTheme } from '../store';
 import { AtlasColorMode, AtlasData, AtlasRegion, AtlasSurface, AtlasTopic } from '../types';
 import GlobeMap from './atlas/GlobeMap';
@@ -10,7 +10,8 @@ import BridgeList from './atlas/BridgeList';
 import CourseList from './atlas/CourseList';
 import TopicMark from './atlas/TopicMark';
 import TracePanel from './atlas/TracePanel';
-import { CourseTrace, listCourses, traceCourse } from './atlas/coursePaths';
+import { CourseTrace, listCourses, onOwnLand, traceCourse } from './atlas/coursePaths';
+import { newOnTheMap } from './atlas/homeView';
 import { AtlasStage, useJourneyReplay } from './atlas/useJourneyReplay';
 import { paceOf } from './atlas/atlasSettings';
 import AtlasSettingsModal from './atlas/AtlasSettingsModal';
@@ -73,14 +74,17 @@ import TalkWay from './talk/TalkWay';
  * It is worth keeping because it is expensive at both ends: the payload is
  * hundreds of kB of JSON for a large library, and the server needs seconds to
  * build it after a restart (milliseconds once its own cache is warm).
- * Re-fetching all of that to redraw a map that is deterministic — same topics
- * in, same picture out — would make the atlas feel slow.
+ * Re-fetching all of that to redraw a map that keeps its places would make the
+ * atlas feel slow.
  *
  * Held for the session only, and always revalidated behind the drawn map, so a
  * newly embedded topic or a newly proven one still appears: the server's cache
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
+/** Which wish to have the map drawn again is the newest, and how many of them have come true: an answer asked
+ *  for before the last one did may still be the old map. */
+let redrawAsked = 0, redrawn = 0;
 /** Which request is the newest, counted across visits like the map it fills: an older one that answers late is dropped. */
 let lastAsked = 0;
 
@@ -188,6 +192,7 @@ export default function AtlasView() {
     const arriving = arrivalOf(useSyncState()) != null;
     const openProjectNode = useStore(s => s.openProjectNode);
     const addToast = useStore(s => s.addToast);
+    const showConfirm = useStore(s => s.showConfirm);
     const colorMode = useStore(s => s.atlasColorMode);
     const setAtlasColorMode = useStore(s => s.setAtlasColorMode);
     const surface = useStore(s => s.atlasSurface);
@@ -203,6 +208,7 @@ export default function AtlasView() {
     const pace = useMemo(() => paceOf(viewer), [viewer]);
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
+    const [redrawing, setRedrawing] = useState(false);
     const [loading, setLoading] = useState(false);
     /** The topic a link asked for, in the address (the effect that follows it is below). */
     const [params] = useSearchParams();
@@ -287,6 +293,17 @@ export default function AtlasView() {
     // the resting state — the replay is a way of watching a path that is
     // already there, never the only way to see it.
     const [traceId, setTraceId] = useState<number | null>(null);
+    /** The course the map opened on because it was not on it the last time. */
+    const [arrivedId, setArrivedId] = useState<number | null>(null);
+    /** The map opened on that course by itself, so the reader is looking at the map: on a phone the
+     *  folded sheet stays as low as it is under a course, also once the course is closed, until the
+     *  reader pulls it up. */
+    const [sheetLow, setSheetLow] = useState(false);
+    useEffect(() => { if (sheetOpen) setSheetLow(false); }, [sheetOpen]);
+    /** The reader has pressed something here: the map is theirs, and does not turn by itself. */
+    const touched = useRef(false);
+    /** How often they have taken hold of it: a press anywhere here, the wheel or a key on the map. */
+    const taken = useRef(0);
     /** Whether the viewer's own settings are open — see `AtlasSettingsModal`. */
     const [settingsOpen, setSettingsOpen] = useState(false);
     /** The index's scroller — the one thing a pick on the map may move. */
@@ -307,9 +324,12 @@ export default function AtlasView() {
         const turn = ++lastAsked;
         setLoading(true);
         setError(null);
+        const before = redrawn;
         try {
             const next = await api.getAtlas({ refresh });
             if (turn !== lastAsked) return;
+            // Asked again rather than dropped: a link may be waiting for the answer.
+            if (before !== redrawn) return void load(refresh);
             lastAtlas = next;
             setData(next);
             setAnsweredFor(linked);
@@ -408,6 +428,20 @@ export default function AtlasView() {
     const rootRef = useRef<HTMLDivElement | null>(null);
     const escapeState = useRef({ selectedId, traceId, fullscreen, sheetOpen, stop });
     escapeState.current = { selectedId, traceId, fullscreen, sheetOpen, stop };
+    const framing = useRef({ traceId, arrivedId, playing, data });
+    framing.current = { traceId, arrivedId, playing, data };
+    /** Go to the traced course two frames on, when the map has the size it is about to get, unless
+     *  the reader has let the course go, started its replay or moved the map by then. */
+    const frameSoon = useCallback((id: number) => {
+        const before = taken.current;
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (before !== taken.current) return;
+            const { traceId: traced, arrivedId: arrived, playing: replayed, data: now } = framing.current;
+            if (traced !== id || replayed || !now?.available) return;
+            const next = traceCourse(now.regions, id);
+            if (next) stageRef.current?.frameOnCourse(id === arrived ? onOwnLand(now.regions, next) : next);
+        }));
+    }, []);
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (!pageMayTakeEscape(e, rootRef.current)) return;
@@ -430,6 +464,7 @@ export default function AtlasView() {
                 const inPlayer = !!closeRef.current?.closest('[role="group"]')?.contains(document.activeElement);
                 s.stop();
                 setTraceId(null);
+                setArrivedId(null);
                 if (inPlayer) stageRef.current?.canvas()?.focus();
             }
             else setFullscreen(false);
@@ -447,6 +482,8 @@ export default function AtlasView() {
     // here, and the player that shows it is handed to whichever surface is drawn.
     useEffect(() => {
         if (playing) stageRef.current?.followJourney();
+        // Not replayed, the course is still what this map is about: the other surface opens on it too.
+        else if (traceId != null) frameSoon(traceId);
         // `playing` is deliberately not a dependency: this is about the SURFACE
         // changing under a running replay, and starting one already follows.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -509,6 +546,20 @@ export default function AtlasView() {
         });
     };
 
+    // The land keeps its places, so a course that was just added can lie anywhere, on a phone
+    // past the edge of the screen. The first time it is on the map the map opens on it, traced
+    // as if it had been picked: framed, named, and let go with the same ✕. A link to a topic
+    // comes first: the new course then waits for the next visit.
+    useEffect(() => {
+        if (!data?.available || touched.current || linked != null || linkedTopic.current != null) return;
+        const id = newOnTheMap(listCourses(data.regions).map(c => c.id));
+        if (id == null) return;
+        setArrivedId(id);
+        setTraceId(id);
+        setSheetLow(true);
+        frameSoon(id);
+    }, [data, frameSoon]);
+
     /**
      * `/atlas?topic=ID` opens the map on that topic: its region faces the
      * reader and is open in the list. A finished mastery check links here.
@@ -543,6 +594,7 @@ export default function AtlasView() {
 
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);
+        setArrivedId(null);
         stop();
         // Go to the course, the way picking a region goes to the region.
         // Without this, choosing a course that lives in one or two bubbles
@@ -576,13 +628,8 @@ export default function AtlasView() {
         if (id == null || sheetOpen || !data?.available) return;
         pendingTrace.current = null;
         closeRef.current?.focus();
-        const regionsNow = data.regions;
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            if (escapeState.current.traceId !== id) return;
-            const next = traceCourse(regionsNow, id);
-            if (next) stageRef.current?.frameOnCourse(next);
-        }));
-    }, [sheetOpen, traceId, data]);
+        frameSoon(id);
+    }, [sheetOpen, traceId, data, frameSoon]);
 
     // The folded height is read when the sheet RESIZES while folded and at
     // rest, not on every render: a replay re-renders this page many times a
@@ -631,6 +678,38 @@ export default function AtlasView() {
     const stopTracing = (narrow: boolean) => {
         traceCourseById(null, narrow);
         stageRef.current?.canvas()?.focus();
+    };
+
+    // The map keeps every place by itself, so this is the one way to have it
+    // laid out afresh, and it asks: the learner knows where things are by now.
+    const redraw = async () => {
+        const ok = await showConfirm({
+            title: tr("Redraw the map?"),
+            message: tr("Every region and topic may move to a new place. A region that keeps most of its topics keeps its name."),
+            confirmLabel: tr("Redraw"),
+            cancelLabel: tr("Keep this map"),
+            variant: 'info',
+        });
+        if (!ok) return;
+        setRedrawing(true);
+        const mine = ++redrawAsked;
+        try {
+            // Longer than one request can wait: it goes on there, and asked again by its name it is the same one.
+            const press = newAttemptId();
+            const drawn = (more: number): Promise<AtlasData> => api.redrawAtlas(press).catch(e => {
+                if (e?.timedOut && more && mine === redrawAsked) return drawn(more - 1);
+                throw e;
+            });
+            const next = await drawn(4);
+            if (mine !== redrawAsked) return;
+            redrawn++;
+            lastAtlas = next;
+            setData(next);
+        } catch (e: any) {
+            if (mine === redrawAsked) addToast('error', tr("Could not redraw the map"), failureText(e, ''));
+        } finally {
+            setRedrawing(false);
+        }
     };
 
     const openTopic = (t: AtlasTopic) => openProjectNode(t.projectId, t.id);
@@ -794,10 +873,11 @@ export default function AtlasView() {
             course={tracedCourse}
             swatch={swatches.find(s => s.id === tracedCourse.id)?.color ?? null}
             onClose={() => stopTracing(narrow)}
+            arrived={tracedCourse.id === arrivedId}
             trace={trace}
             step={journeyStep}
             playing={playing}
-            onPlay={startReplay}
+            onPlay={() => { setArrivedId(null); startReplay(); }}
             onPause={pause}
             onRestart={restartReplay}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -942,6 +1022,13 @@ export default function AtlasView() {
                     <div className="px-1.5 pt-4">
                         <BridgeList bridges={data.bridges} />
                     </div>
+                    {!query.trim() && (
+                        <div className="px-1.5 pt-4">
+                            <Button variant="quiet" size="sm" onClick={() => void redraw()} busy={redrawing} icon={<RefreshCw className="w-4 h-4" aria-hidden="true" />}>
+                                {tr("Redraw the map")}
+                            </Button>
+                        </div>
+                    )}
                 </section>
             ) : (
                 <section aria-label={tr("Courses")}>
@@ -1058,7 +1145,7 @@ export default function AtlasView() {
         // player already stands on it. The folded sheet gives the map all it
         // can and keeps only the handle and the two tabs, which say what is
         // underneath and open it.
-        const compact = narrow && !open && traceId != null;
+        const compact = narrow && !open && (traceId != null || sheetLow);
         // Searching on a phone is asking for the list: the colour switch and
         // its key step aside so the results start higher.
         const searching = narrow && query.trim() !== '';
@@ -1120,6 +1207,9 @@ export default function AtlasView() {
             // its strip of the screen (`--assistant-w`, 0px with none docked).
             className={fullscreen ? 'fixed inset-0 z-30 flex flex-col safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex flex-1 flex-col min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
             style={fullscreen ? { paddingBottom: 'var(--safe-bottom)', insetInlineEnd: 'var(--assistant-w, 0px)' } : undefined}
+            // Not the list's own wheel: it may still be rolling when a course is picked in it.
+            onWheelCapture={() => { taken.current++; }}
+            onKeyDownCapture={() => { taken.current++; }}
         >
             {/* Full screen covers the header and its line. */}
             {fullscreen && <TalkLineOverPage />}
@@ -1164,7 +1254,13 @@ export default function AtlasView() {
         // the server rebuilds behind it, and since the cache follows progress
         // that rebuild takes seconds after a study session — seconds of a
         // greyed-out page over a map that is still right.
-        <div ref={rootRef} className="h-full">
+        <div
+            ref={rootRef}
+            className="h-full"
+            onPointerDownCapture={() => { touched.current = true; taken.current++; }}
+            onWheelCapture={() => { touched.current = true; }}
+            onKeyDownCapture={() => { touched.current = true; }}
+        >
             {/* The top bar already names the page; the heading is for the
                 outline a screen reader walks, not for the eye. */}
             <h1 className="sr-only">{tr("Atlas")}</h1>
