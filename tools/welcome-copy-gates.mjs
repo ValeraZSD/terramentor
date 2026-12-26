@@ -715,7 +715,7 @@ const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list 
             if (at.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }))) at.click();
             await settle();
         }),
-        up: () => act(() => { doc.activeElement.dispatchEvent(new w.KeyboardEvent('keyup', { key: 'Enter', bubbles: true })); }),
+        up: (key = 'Enter') => act(() => { doc.activeElement.dispatchEvent(new w.KeyboardEvent('keyup', { key, bubbles: true })); }),
         asks: () => drawn.some(m => m.said >= 0), last: () => drawn[drawn.length - 1],
         seen: () => home() && home().style.opacity !== '0',
         close: () => { act(() => r.unmount()); w.close(); },
@@ -772,7 +772,9 @@ for (const [why, how, until] of [['through the water', {}, COVERED + .2], ['with
     await p.press();
     await p.to(until);
     p.home().addEventListener('click', () => pressed++);
-    await p.enter(true); await p.enter(true);
+    await p.enter(true);
+    p.up('Shift');   // another key let go meanwhile
+    await p.enter(true);
     check(`Enter held down on the last button, ${why}: it presses nothing on Courses`, pressed === 0 && p.w.document.activeElement === p.home() && !!p.over() === !how.reduced, JSON.stringify([pressed, !!p.over()]));
     p.up();
     if (p.over()) await p.to(COVERED + TIMES.read + LANDS + .5);

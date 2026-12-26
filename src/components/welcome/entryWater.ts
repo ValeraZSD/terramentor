@@ -141,13 +141,14 @@ export function entryHome(home: Home): { coming: boolean; gone: () => void } {
 /** Enter still down from the press goes on pressing whatever has the focus, and
  *  that is New course by then: nothing, until the key is let go. */
 function keepHeldEnter(): void {
-    const over = () => { window.removeEventListener('keydown', held, true); window.removeEventListener('keyup', over, true); };
+    const over = () => { window.removeEventListener('keydown', held, true); window.removeEventListener('keyup', up, true); };
+    const up = (e: KeyboardEvent) => { if (e.key === 'Enter') over(); };
     const held = (e: KeyboardEvent) => {
         if (!e.repeat) over();
         else if (e.key === 'Enter') e.preventDefault();
     };
     window.addEventListener('keydown', held, true);
-    window.addEventListener('keyup', over, true);
+    window.addEventListener('keyup', up, true);
 }
 
 /** Leave the welcome by `button`; `open` shows the Courses page. */
