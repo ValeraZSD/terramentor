@@ -108,7 +108,7 @@ const PLACEHOLDER_NAMES = new Set([
 ]);
 
 /**
- * A region's identity is its member set alone, not its index or the naming model.
+ * The hash of a set of topics: neither a region's index nor the naming model is in it.
  * The `\0` separator is the escape, never a literal control byte, which makes grep
  * treat the file as binary.
  */

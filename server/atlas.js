@@ -1217,7 +1217,8 @@ async function drawApart(topics, threshold) {
  * joins the first. Keyed on the options AND the progress signature, so a request
  * after a topic was finished does not join a build that read the library before
  * it; and on the edition, so one that comes while the map is drawn again does not
- * join a build of the old map. A second redraw does join the first.
+ * join a build of the old map. A second redraw does join the first, whatever was
+ * finished since: the page asks again when the first takes longer than it can wait.
  *
  * @param {object} [opts]
  * @param {number} [opts.regionSimilarity] override the derived region threshold
@@ -1227,12 +1228,16 @@ async function drawApart(topics, threshold) {
  * @param {boolean} [opts.names] false: ask no model to name what is new; a later build does
  */
 const inflight = new Map();
+const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
+/** The press the map was last drawn again for. */
+let lastDrawn = '';
 
 export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
     // runs.
     const sig = signature(!!opts.includeArchived);
-    const key = `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${opts.redraw ? 'redraw' : edition}|${opts.names !== false}`;
+    const key = opts.redraw ? redrawKey(opts.includeArchived)
+        : `${sig}|${opts.regionSimilarity ?? null}|${!!opts.includeArchived}|${!!opts.refresh}|${edition}|${opts.names !== false}`;
     const running = inflight.get(key);
     if (running) return running;
     const promise = buildAtlasNow(opts, sig).finally(() => inflight.delete(key));
@@ -1393,9 +1398,17 @@ async function buildAtlasNow({
     return value;
 }
 
-/** Lay the whole map out again, on the learner's word: every region and topic may move. Names stay. */
-export function redrawAtlas({ includeArchived = false } = {}) {
-    return buildAtlas({ includeArchived, redraw: true });
+/**
+ * Lay the whole map out again, on the learner's word: every region and topic may move. Names stay.
+ *
+ * `press` names the press it is for. A page that could not wait for the answer asks again with the
+ * same name: one that is done is answered with its map, and only one that is not is drawn.
+ */
+export async function redrawAtlas({ includeArchived = false, press = '' } = {}) {
+    if (press && press === lastDrawn && !inflight.has(redrawKey(includeArchived))) return buildAtlas({ includeArchived });
+    const map = await buildAtlas({ includeArchived, redraw: true });
+    lastDrawn = press;
+    return map;
 }
 
 /** Drop the cached atlas (used by the reindex endpoints). */

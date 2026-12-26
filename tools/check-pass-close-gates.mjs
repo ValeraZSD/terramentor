@@ -500,8 +500,19 @@ console.log('--- the Atlas line opens the map on the topic ---');
         // The courses this device's map has shown before.
         if (shown) w.localStorage.setItem('terramentor-map-seen', JSON.stringify(shown));
         let held = null, drawnAnew = null;
-        w.fetch = async (url) => {
-            if (/\/atlas\/redraw$/.test(String(url))) return new Response(JSON.stringify(await drawnAnew.answer), { headers: { 'content-type': 'application/json' } });
+        // How long each request may take, and a way to have that time over.
+        const limits = [], clock = w.setTimeout.bind(w);
+        w.setTimeout = (fn, ms, ...rest) => { if (ms >= 30_000) limits.push({ fn, ms }); return clock(fn, ms, ...rest); };
+        w.fetch = async (url, init) => {
+            if (/\/atlas\/redraw$/.test(String(url))) {
+                const limit = limits.at(-1);
+                drawnAnew.asked = (drawnAnew.asked ?? 0) + 1;
+                (drawnAnew.presses ??= []).push(JSON.parse(init.body).press);
+                drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
+                const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
+                const map = await Promise.race([drawnAnew.answer, over]);
+                return new Response(JSON.stringify(map === 'refused' ? { error: 'Not now' } : map), { status: map === 'refused' ? 409 : 200, headers: { 'content-type': 'application/json' } });
+            }
             const isAtlas = /\/atlas(\?|$)/.test(String(url));
             const mine = isAtlas && held;
             if (mine) await mine.wait;
@@ -522,8 +533,13 @@ console.log('--- the Atlas line opens the map on the topic ---');
                 let open; drawnAnew = { answer: new Promise(r => { open = r; }) };
                 await w.__gate.act(async () => { w.__gate.useStore.setState({ showConfirm: async () => true }); });
                 await w.__gate.act(async () => { [...w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent)).click(); });
-                return async (next) => { open(next); await flush(); };
+                const mine = drawnAnew;
+                return Object.assign(async (next) => { open(next); await flush(); }, { giveUp: async () => { await w.__gate.act(async () => { mine.giveUp(); }); await flush(); } });
             },
+            askedAnew: () => drawnAnew.asked,
+            presses: () => drawnAnew.presses,
+            /** The redraw's time is over before the server is done with it. */
+            giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
             map: () => w.document.querySelector('[data-map]')?.dataset.map, text: () => w.document.body.textContent,
             again: async (e, next) => { atlas = next; w.__gate.act(() => root.unmount()); w.__flights.length = w.__rows.length = 0; root = w.__gate.mount(w.document.getElementById('root'), e); await flush(); },
@@ -628,6 +644,35 @@ console.log('--- the Atlas line opens the map on the topic ---');
         p.close();
     }
     {
+        // A big library is drawn for longer than one request waits; the server goes on, and asked again it is the same redraw.
+        const DRAWN = { ...MAP, regions: [region(6, [1, 2, 3, 10, 4])] };
+        const p = await atlasPage(['/atlas'], MAP);
+        const failed = () => p.w.__gate.useStore.getState().toasts.filter(t => t.type === 'error').length;
+        const drawn = await p.redraw(), patience = await p.giveUp();
+        const button = [...p.w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent));
+        check('a redraw longer than the page waits is not called failed: the page asks for it again and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
+        await p.giveUp();
+        await drawn(DRAWN);
+        check('...saying that it is the same one', p.presses().length === 3 && !!p.presses()[0] && new Set(p.presses()).size === 1, p.presses().join());
+        check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
+        const refuse = await p.redraw();
+        await p.giveUp(); await refuse('refused');
+        check('...while one the server gives up in the end is', failed() === 1 && /Region 6/.test(p.text()), `${failed()} error(s)`);
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        await (await p.redraw())('refused');
+        check('...and one it refuses at once, which is not asked again', failed() === 1 && p.askedAnew() === 1, `${failed()} error(s), asked ${p.askedAnew()} time(s)`);
+        // The page is left and opened again, and the button pressed once more.
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        const old = await p.redraw();
+        await p.again(['/atlas'], MAP);
+        const other = await p.redraw();
+        await old.giveUp();
+        const asked = p.askedAnew();
+        await other(DRAWN);
+        check('a press after it is the one that counts: the first is not asked for again', asked === 1 && failed() === 0 && /Region 6/.test(p.text()), `asked ${asked} time(s), ${failed()} error(s)`);
+        p.close();
+    }
+    {
         const p = await atlasPage(['/atlas?topic=10'], 'gone');
         check('the atlas could not be read: the page says so and keeps the address for its own retry', p.at() === '/atlas?topic=10' && /Couldn't load the atlas|Waiting for the atlas/.test(p.text()), `${p.at()} ${p.text().slice(0, 200)}`);
         p.close();
@@ -713,7 +758,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         await a.press(row);
         const first = w.__framed.length;
         next(); w.__gate.act(() => { gesture({ map }, w); }); next(); next();
-        check(`${what}: ${goes ? 'the map goes there' : 'the map stays with the reader'}`, a.player() && first === 0 && w.__framed.length === (goes ? 1 : 0), `${a.player()} ${first} ${w.__framed}`);
+        check(`${what}: ${goes ? 'the map goes there' : 'the map stays with the reader'}`, a.player() && first === 0 && w.__framed.length === (goes ? 1 : 0), `${a.player()} ${first} ${w.__framed.length}`);
         a.p.close();
     }
 }

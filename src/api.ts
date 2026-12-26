@@ -2582,13 +2582,15 @@ export const api = {
         // false: no model is asked to name what has no name yet.
         if (opts.names === false) params.set('names', 'false');
         const qs = params.toString();
-        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`);
+        // Many new topics are seated first, which takes longer than an ordinary answer.
+        return request<AtlasData>(`/atlas${qs ? `?${qs}` : ''}`, { timeout: 120_000 });
     },
     /** Vectors and places for what a course being written has so far. A library's first vectors take a while. */
     mapArrivals: (projectId: number) =>
         request<AtlasArrivals>('/atlas/arrivals', { method: 'POST', body: JSON.stringify({ projectId }), timeout: 120000 }),
-    /** Lays the whole map out again: every place may move. Answers with the new map. */
-    redrawAtlas: () => request<AtlasData>('/atlas/redraw', { method: 'POST' }),
+    /** Lays the whole map out again: every place may move. Answers with the new map. `press` names
+     *  the press: asked again with the same name, one that took too long is not drawn twice. */
+    redrawAtlas: (press: string) => request<AtlasData>('/atlas/redraw', { method: 'POST', body: JSON.stringify({ press }), timeout: 120_000 }),
     /** Never builds the atlas: counted against the last one built, or the stored names. */
     getAtlasNaming: () => request<AtlasNamingStats>('/atlas/naming'),
 
