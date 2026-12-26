@@ -2676,11 +2676,12 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // where it is drawn.
             canvas.width = capture ? capture.width : Math.round(r.width * dpr);
             canvas.height = capture ? capture.height : Math.round(r.height * dpr);
-            requestDraw();
+            // A resized canvas is empty, and it is shown before the next frame runs.
+            drawRef.current();
         });
         ro.observe(wrap);
         return () => ro.disconnect();
-    }, [requestDraw, capture]);
+    }, [capture]);
 
     // `trace` and `journeyStep` too: the loop stops once
     // nothing moves, and a replay's first step can reach `live` AFTER the frame

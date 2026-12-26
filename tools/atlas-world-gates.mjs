@@ -1283,6 +1283,21 @@ console.log('\n--- the hand on the map');
     check('a key press asks globeKeyAction before it takes the key from the browser',
         asks > 0 && stops > asks && /if \(!action\) return;/.test(keys.slice(asks, stops)));
 
+    // A canvas given a new size is empty until it is drawn again, and the
+    // browser shows it right after the observer ran: a draw left to the next
+    // frame shows the reader one blank map (a finished task's bar going away).
+    {
+        const resized = body('new ResizeObserver(() => {').replace('new ResizeObserver(', '');
+        let blank = false, later = 0;
+        const canvas = { set width(v) { blank = true; }, set height(v) { blank = true; } };
+        try {
+            new Function('wrap', 'canvas', 'capture', 'captureRatio', 'refreshRootFontScale', 'dprRef', 'sizeRef', 'drawRef', 'requestDraw',
+                `(${resized})()`)({ getBoundingClientRect: () => ({ width: 390, height: 600 }) }, canvas, undefined, () => 2, () => {},
+                { current: 1 }, { current: null }, { current: () => { blank = false; } }, () => { later++; });
+        } catch (e) { blank = String(e); }
+        check('a map that changes size is drawn again before the browser shows it', blank === false, `blank: ${blank}, left for a later frame: ${later}`);
+    }
+
     // Every field the frame reads from `live` must redraw a still planet when
     // it changes: the draw loop stops once nothing moves.
     const draw = body('drawRef.current = () => {');
