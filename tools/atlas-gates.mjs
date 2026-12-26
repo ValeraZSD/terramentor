@@ -2036,7 +2036,7 @@ if (viewer) {
 // whole box, a course ran under it: on a 390px phone the replayed path went
 // under the player and the zoom row (s-phone-light-paper-map-2replay, round 2).
 const framing = await bundleTs('src/components/atlas/framing.ts', scratch,
-    { what: 'course framing', needs: ['viewAbove', 'discView', 'MAX_INSET_SHARE'] });
+    { what: 'course framing', needs: ['viewAbove', 'discView', 'liftAt', 'liftLeft', 'MAX_INSET_SHARE'] });
 if (framing) {
     console.log('\n--- a framed course stays above the player ---');
     const { viewAbove, discView, MAX_INSET_SHARE } = framing;
@@ -2059,14 +2059,27 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift : 0;/.test(globeSrc)
+        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
-    check('a course let go holds the ground until the reader moves the map, through a change of its size',
-        /if \(flatRef\.current && wasTracingRef\.current && !tracing\) \{/.test(globeSrc)
-        && /sameGround\(stood, stood\.R, stood, \{ cx: w \/ 2, cy: h \/ 2 \}\)/.test(globeSrc)
-        && /const takeCamera = useCallback\(\(\) => \{\s*targetRef\.current = null;\s*heldRef\.current = null;/.test(globeSrc));
+    // A course let go leaves the sheet's middle where it stands, whatever the frame's height does
+    // next (the land itself is measured in tools/harness). Its scale is worked out for the box
+    // above the strip, `h - 2 * lift`, which is then the same box.
+    {
+        const stands = [[564, 61, 564], [564, 61, 431], [564, 61, 620], [745, 48, 745]].map(([h, lift, to]) => {
+            const was = discView(390, h, lift).cy, now = framing.liftAt(to, was);
+            return Math.abs(discView(390, to, now).cy - was) + Math.abs((to - 2 * now) - (h - 2 * lift));
+        });
+        check('a course let go leaves the middle and the box its scale is for', Math.max(...stands) < 1e-9, stands.join(', '));
+        // The zoom gives it back: a little for a little, all of it where the sheet just fills the frame.
+        let left = 1, most = 0, R = 300;
+        for (; R > 200; R /= 1.01) { const next = framing.liftLeft(left, R, R / 1.01, 300, 200); most = Math.max(most, left - next); left = next; }
+        check('…and zooming out gives it back by the time the sheet just fills the frame', left === 0 && most < 0.08, `left ${left}, ${most.toFixed(3)} in one step`);
+        check('…zooming in as well, and never the other way', framing.liftLeft(1, 300, 600, 300, 200) === 0 && framing.liftLeft(0.4, 250, 300, 300, 200) <= 0.4);
+        const jump = 1 - framing.liftLeft(1, 201, 200, 201, 200);
+        check('…with no jump from just above there', jump > 0 && jump < 0.05, jump.toFixed(3));
+    }
     check('the map hears the strip\'s height',
         (globeSrc.match(/<MapOverlay [^>]*onInset=\{onInset\}/g) || []).length === 1
         && /onInset\(Math\.max\(0, stage\.getBoundingClientRect\(\)\.bottom - el\.getBoundingClientRect\(\)\.top/.test(overlaySrc));

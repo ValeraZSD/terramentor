@@ -1656,6 +1656,103 @@ console.log('\n--- a course framed above the player ---');
     renderWith({ trace: null, journeyStep: null });
 }
 
+console.log('\n--- a course let go leaves the land where it is ---');
+// The player goes, and on a phone the list grows back under the map: the frame changes, the land
+// does not. The sheet is bent away from its middle, so a camera that turns to a new middle can
+// hold the ground there and still move every country at the edges: they are what is measured.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const player = globalThis.__h('div', null, 'player');
+    // The strip along the bottom, 120px of the map as it is on a phone.
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    window.Element.prototype.getBoundingClientRect = function () {
+        const box = boxOf.call(this);
+        return this.closest('[data-map-chrome]') ? { ...box, y: frameBox.h - 120, top: frameBox.h - 120, bottom: frameBox.h - 120 } : box;
+    };
+    /** One frame: the lines of its grid, eleven of 73 points each wherever the camera is, so one
+     *  place is the same point in every frame, and the outline of every territory. */
+    const lands = (hand = [3, 3]) => {
+        reset(); pointer('pointermove', ...hand); flush(1);
+        const snap = snapshot();
+        return { grid: snap.strokes.filter(s => s.pts.length === 73).slice(-11).map(s => s.pts), land: landColours(snap).map(f => f.pts) };
+    };
+    /** How far the land moved between two frames, by the edge of the frame it stood near. */
+    const moved = (a, b, w, h) => {
+        const by = { left: [], right: [], top: [], bottom: [], middle: [] };
+        if (a.grid.length !== 11 || b.grid.length !== 11) return { worst: Infinity, seen: 0, by: {} };
+        // What goes out over one side of the sheet comes back in at the other.
+        const xs = a.grid.flat().map(p => p.x), world = Math.max(...xs) - Math.min(...xs);
+        const measure = (was, now) => was.forEach((p, j) => {
+            const q = now[j];
+            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h || Math.abs(q.x - p.x) > world * 0.8) return;
+            const near = [['left', p.x / w], ['right', 1 - p.x / w], ['top', p.y / h], ['bottom', 1 - p.y / h]].filter(e => e[1] < 0.25);
+            for (const [edge] of near.length ? near : [['middle']]) by[edge].push(Math.hypot(q.x - p.x, q.y - p.y));
+        });
+        a.grid.forEach((line, i) => measure(line, b.grid[i]));
+        // A camera that moved draws its coasts through other points: those say nothing.
+        if (a.land.length === b.land.length && a.land.every((l, i) => l.length === b.land[i].length)) a.land.forEach((l, i) => measure(l, b.land[i]));
+        const most = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, Math.max(0, ...v)]));
+        return { worst: Math.max(...Object.values(most)), seen: Object.values(by).filter(v => v.length).length, by: most };
+    };
+    const say = (m) => Object.entries(m.by).map(([k, v]) => `${k} ${Number(v).toFixed(1)}`).join(', ');
+    const pick = () => { renderWith({ trace, journeyStep: null, player }); frameCourse(); };
+    const letGo = () => renderWith({ trace: null, journeyStep: null });
+    const cases = [
+        { name: 'a computer\'s map', w: 900, h: 600, to: 600 },
+        { name: 'a phone\'s map', w: 390, h: 564, to: 564 },
+        { name: 'a phone\'s map as its list grows back', w: 390, h: 564, to: 431 },
+    ];
+    for (const c of cases) {
+        resizeTo(c.w, c.h);
+        pick();
+        const stood = lands();
+        letGo();
+        if (c.to !== c.h) resizeTo(c.w, c.to);
+        let worst = moved(stood, lands(), c.w, c.to);
+        for (let i = 0; i < 40; i++) { const m = moved(stood, lands(), c.w, c.to); if (m.worst > worst.worst) worst = m; }
+        check(`${c.name}: no land moves, at no edge`, worst.seen === 5 && worst.worst <= 2, `px at most: ${say(worst)}`);
+
+        // The reader's own move starts from there too: a hand, the wheel, the way home.
+        const at = [c.w / 2, c.to / 2];
+        const held = lands();
+        pointer('pointerdown', ...at);
+        const drag = moved(held, lands([at[0] + 2, at[1]]), c.w, c.to);
+        // Not a tap, which would open a card.
+        pointer('pointermove', at[0] + 12, at[1]); pointer('pointerup', at[0] + 12, at[1]);
+        check(`${c.name}: …and a hand laid on it takes it from there`, drag.worst > 0 && drag.worst < 12, `px for a drag of 2: ${say(drag)}`);
+        const before = lands();
+        wheelTo(cam().k * 1.01, ...at);
+        const zoomed = moved(before, lands(), c.w, c.to);
+        check(`${c.name}: …as does the wheel`, zoomed.worst > 0 && zoomed.worst < 12, `px for a hundredth of zoom: ${say(zoomed)}`);
+        globalThis.__act(() => handle.ref.current.reset());
+        let last = lands(), first = 0;
+        for (let i = 0; i < 3; i++) { const now = lands(); first = Math.max(first, moved(last, now, c.w, c.to).worst); last = now; }
+        check(`${c.name}: …and the way home begins softly`, first < 30, `${first.toFixed(1)} px in a frame`);
+
+        // Zoomed all the way out, the sheet fills the frame as it always does.
+        home();
+        const opened = lands();
+        pick(); letGo(); if (c.to !== c.h) resizeTo(c.w, c.to);
+        lands();
+        for (const k of [0.1, 1]) { wheelTo(k, ...at); flush(60); }
+        const out = lands(), top = (l) => Math.min(...l.grid.flat().map(p => p.y));
+        check(`${c.name}: …and zoomed out the sheet stands in the middle again`, Math.abs(cam().k - 1) < 1e-6 && Math.abs(cam().pitch) < 1e-9
+            && Math.abs(top(out) - top(opened)) < 0.5, `k ${cam().k}, pitch ${cam().pitch}, its top at ${top(out).toFixed(1)}, opened at ${top(opened).toFixed(1)}`);
+        renderWith({ trace: null, journeyStep: null });
+        home();
+    }
+    resizeTo(900, 600);
+    // Home asked for in the very frame a course goes is not lost with it.
+    pick(); letGo();
+    const back = home() && cam();
+    check('a move asked for as the course goes still happens', back.k === 1 && back.pitch === 0, JSON.stringify(back));
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
+}
+
 console.log('\n--- two fingers ---');
 // The pinch. Every fault here is a FEEL rather than an error: the map lurches,
 // or slides out from under the fingers holding it, and nothing throws. Two that
