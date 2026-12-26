@@ -1883,6 +1883,7 @@ section('a change the tutor prepared, with the assistant closed');
         return log.scrollTop;
     };
     const tops = [await placed(1500, 200), await placed(1500, 700), await placed(1900, 100)];
+    check('...and one at the very end stands there whole', tops[2] === 1900, tops);
     check('Show brings the whole box into view, not the words after it', tops[0] === 1500, tops);
     check('...the foot of one taller than the view, where its button is', tops[1] === 1900, tops);
     check('...which stays there while the talk goes on, and is let go at a touch', await (async () => {
@@ -1891,6 +1892,59 @@ section('a change the tutor prepared, with the assistant closed');
         log.scrollTop = 900; await grow(2700);
         return kept && log.scrollTop === 900;
     })(), log.scrollTop);
+    await placed(1500, 200);
+    // Words run on under the box, so the button that goes on to them is there.
+    const under = log.firstElementChild.lastElementChild;
+    under.getBoundingClientRect = () => ({ top: 1550 - log.scrollTop, bottom: 2050 - log.scrollTop, height: 200 });
+    await grow(2050);
+    const down = p.button(/^More below$/);
+    log.scrollTo = ({ top }) => { log.scrollTop = top; };
+    await p.fire(down, 'click');
+    log.scrollTop = 1700;
+    await grow(2600);
+    check('"More below" goes on from the box, and nothing pulls the reader back', !!down && log.scrollTop === 1700, [!!down, log.scrollTop]);
+
+    // While the talk goes on, and the reader had scrolled up in it before leaving.
+    await set({ phase: 'live', conversationId: 7, title: 'Leaves', nodeId: 12, turns: [] });
+    await open(true); await read(); findLog();
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+    log.scrollTop = 0;
+    await p.act(async () => { log.dispatchEvent(new p.w.Event('scroll', { bubbles: true })); await settle(); });
+    const live = await placed(1500, 200);
+    check('Show brings the box up in a running talk too, also for a reader who had scrolled up', live === 1500, live);
+
+    // The words at the top name the topic only while the learner is on it: the tutor goes along to the next one.
+    const top = () => [...p.w.document.querySelectorAll('#root *')].map(e => e.childElementCount ? '' : e.textContent).find(x => /^Google Gemini/.test(x ?? ''));
+    const on = (id) => p.act(async () => { p.useStore.setState({ selectedNodeId: id }); await settle(); });
+    await on(12); const there = top();
+    await on(13); const next = top();
+    await on(null);
+    check('the topic the talk began on is not named on another topic', there === 'Google Gemini · Leaves' && next === 'Google Gemini · Talk with the tutor', [there, next]);
+
+    // Prepared while the list lay over the conversation: it waited there as well.
+    await open(true);
+    await set({ phase: 'idle', over: null });
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await set({ prepared: 7 });
+    await p.fire(p.button(/Leaves/), 'click');
+    await read(); findLog();
+    Object.defineProperty(log, 'clientHeight', { configurable: true, value: 300 });
+    log.getBoundingClientRect = () => ({ top: 50, bottom: 350, height: 300 });
+    const behind = log.querySelector('[data-prepared]');
+    if (behind) behind.getBoundingClientRect = () => ({ top: 1550 - log.scrollTop, bottom: 1750 - log.scrollTop, height: 200 });
+    await grow(2000);
+    check('a box that waited behind the list of conversations is brought up as well', log.scrollTop === 1500, log.scrollTop);
+
+    // What is answered or done already waits for nobody: a question with answers to press, a change that was made.
+    await open(false);
+    await set({ prepared: 9 });
+    await p.fire(press('Show'), 'click');
+    await p.show(true);
+    const asked = 'Which one?\n\n```choices\nRed\nBlue\n```';
+    await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(61, 'assistant', card), msg(62, 'user', 'And?'), msg(63, 'assistant', asked)]));
+    const rows = [...p.w.document.querySelectorAll('#root [data-prepared]')].map(e => e.getAttribute('data-turn-id'));
+    check('an answer with choices to press is not taken for the box', rows.join() === '61' && p.text().includes('Which one?'), [rows, p.text().slice(-200)]);
 
     await open(false);
     await set({ prepared: 7 });

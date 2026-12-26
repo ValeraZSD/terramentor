@@ -132,6 +132,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     const anchorRef = useRef<{ id: string; offset: number } | null>(null);
     /** Where the reader was, for a scroller rebuilt when the panel docks or undocks. */
     const readerRef = useRef({ top: 0, pastAnchor: 0 });
+    /** Lets go of the log's end, or of the row, that is held in sight (`holdBottom`). */
+    const letGoRef = useRef<() => void>(() => { });
     /** Whether a scroller was attached before this one (a rebuild, not an opening). */
     const attachedRef = useRef(false);
 
@@ -181,7 +183,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     }, [release]);
 
     /**
-     * Go to the newest message and stay there while it grows, until the reader touches the log. Returns the way to stop.
+     * Go to the newest message and stay there while it grows, until the reader touches the log or presses "More below".
+     * Returns the way to stop.
      * With `of`, the last row matching it stays whole in sight instead, however much is written under it; of one taller
      * than the view, its foot.
      */
@@ -206,6 +209,7 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
         const touches = ['pointerdown', 'wheel', 'keydown'] as const;
         const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, stop); };
         for (const name of touches) el.addEventListener(name, stop, { passive: true });
+        letGoRef.current = stop;
         return stop;
     }, [toBottom]);
 
@@ -315,6 +319,7 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     const nextPage = useCallback((event?: { currentTarget: EventTarget | null }) => {
         const el = ref.current;
         if (!el) return;
+        letGoRef.current();
         const pad = padding(el);
         const button = event?.currentTarget instanceof Element ? event.currentTarget : null;
         const textBottom = el.getBoundingClientRect().bottom - pad.bottom;

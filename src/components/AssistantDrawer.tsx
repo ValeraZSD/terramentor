@@ -82,6 +82,7 @@ import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
 import { askInTalk, clearPrepared, clearTalkNotice, forgetPreparedIn, takeTalkDraft, useTalk } from './talk/talk';
 import { useAssistantCovered } from './talk/TalkLine';
+import { useTalkTopic } from './talk/TalkWay';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -2233,7 +2234,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const talkBegun = useTalk(s => s.begun);
     const talkKept = useTalk(s => s.kept);
     const talkConversation = useTalk(s => s.conversationId);
-    const talkTitle = useTalk(s => s.title);
+    const talkTopic = useTalkTopic();
     /** From the first word until the line saying what it cost is put away. */
     const talkOnScreen = useTalk(s => s.phase !== 'idle' || s.over !== null) && talkConversation === conversationId;
     /** Words of a talk stand in the log: what a new chat says of itself does not belong around them. */
@@ -2366,10 +2367,11 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     const preparedIn = useTalk(s => s.prepared);
     const bringPrepared = useTalk(s => s.showPrepared);
     const covered = useAssistantCovered();
-    // It waited while the assistant was out of sight: more may have been said since, so its box is what opens.
+    // It waited out of sight (the assistant closed, or on its list or another conversation): more may have been
+    // said since, so its box is what opens.
     const waitedRef = useRef(preparedIn !== null);
     useEffect(() => {
-        if (!open || covered) waitedRef.current = preparedIn !== null;
+        if (!open || covered || showList || (conversationId !== null && preparedIn !== conversationId)) waitedRef.current = preparedIn !== null;
         if (!open || covered || streaming || preparedIn === null) return;
         if (preparedIn === conversationId) {
             if (showList || loadingHistory) return;
@@ -2612,7 +2614,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             )}
 
             <AssistantHeader status={status} loading={status ? statusStale : statusLoading}
-                about={talking ? `Google Gemini · ${talkTitle || tr("Talk with the tutor")}` : undefined}>
+                about={talking ? `Google Gemini · ${talkTopic || tr("Talk with the tutor")}` : undefined}>
                 <div className="flex items-center gap-1 shrink-0">
                     {/* Both lock while a turn streams or a talk runs: what is
                         written or said belongs to the conversation on screen. */}
@@ -2722,17 +2724,18 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     // answer is ever left out of both.
                     let choicesDrawn = choices.length === 0;
                     const settings = m.role === 'assistant' ? splitSettingChanges(m.content).changes : [];
-                    const prepared = settings.length + writes.cards.length + writes.reports.length
+                    // What waits for a press: not an answer to choose, nor a change made already.
+                    const waits = settings.length + writes.cards.length + writes.reports.length
                         + writes.projects.length + writes.topics.length + writes.outlines.length + writes.links.length + writes.courses.length
-                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length + choices.length
-                        + changesOf(m.actions).length > 0;
+                        + writes.shorts.length + writes.saves.length + writes.wrongs.length + writes.remembers.length + writes.breaks.length + writes.catchUps.length > 0;
+                    const prepared = waits || choices.length + changesOf(m.actions).length > 0;
                     // The row the server wrote: what a search names, and what
                     // a repair or a report is keyed on.
                     const savedId = dbIdRef.current.get(m.id) ?? m.id;
                     const turnKey = String(savedId);
                     const mark = marks.get(m.id);
                     return (
-                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId} data-prepared={(m.role === 'assistant' && prepared) || undefined}>
+                    <div key={m.id} className="space-y-4" data-turn-id={m.id} data-message-id={savedId} data-prepared={(m.role === 'assistant' && waits) || undefined}>
                         {dayStarts.has(m.id) && <DateBlob iso={m.created_at} />}
                         {mark && <ModelMarkLine mark={mark} />}
                         {/* `relative`: "You said:" / "Assistant said:" are

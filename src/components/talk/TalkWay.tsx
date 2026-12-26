@@ -16,13 +16,19 @@ export function useTalkAway(): boolean {
     return useStore(s => !s.assistantOpen) && on;
 }
 
+/** The topic the talk began on, and nothing while the learner is on another one: the tutor goes along with them. */
+export function useTalkTopic(): string {
+    const at = useStore(s => s.selectedNodeId);
+    return useTalk(s => (at === null || at === s.nodeId ? s.title : ''));
+}
+
 /** The name of a button that leads back to the talk, and what its tooltip adds: the cost so far and the topic. */
 export function useTalkWayName(): { label: string; title: string } {
     const { t } = useTranslation();
     const { head } = useTalkWords();
     const usd = useUsd();
     const spent = useTalk(s => s.usd);
-    const title = useTalk(s => s.title);
+    const title = useTalkTopic();
     return {
         label: t("Assistant, {{state}}. Open the talk", { state: head.replace(/[.…。]+$/, '') }),
         title: [head, usd(spent), title].filter(Boolean).join(' · '),
@@ -61,7 +67,7 @@ export function TalkWayHere({ className }: { className?: string }) {
     const phase = useTalk(s => s.phase);
     const why = useTalk(s => s.why);
     const spent = useTalk(s => s.usd);
-    const topic = useTalk(s => s.title);
+    const topic = useTalkTopic();
     const anchor = useRef<HTMLButtonElement>(null);
     const [open, setOpen] = useState(false);
     const [busy, setBusy] = useState(false);
