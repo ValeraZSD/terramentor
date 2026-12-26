@@ -457,7 +457,7 @@ rmSync(outDir, { recursive: true, force: true });
 
 // ---- 8. SECURITY.md -----------------------------------------------------------------
 section('8. SECURITY.md');
-const security = readFileSync(new URL('../SECURITY.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
+const security = readFileSync(new URL('../docs/SECURITY.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
 const part = security.slice(security.indexOf("## Photos in the assistant's answers")).slice(0, 6000);
 ok('says a photo asked to be marked goes to the vision model, twice', /`mark_photo`/.test(part) && /sent twice/.test(part));
 

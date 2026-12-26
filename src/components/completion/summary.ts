@@ -15,7 +15,6 @@
  * than laid out: the grid has to hold two tiles as well as it holds six.
  */
 import type { ProjectCompletion } from '../../types';
-import { k } from '../../i18n';
 
 export interface SummaryStat {
     /** Stable, for keys and for the gate to name a tile without its label. */
@@ -33,7 +32,7 @@ export interface SummaryText {
     /** A date, long form, in the reader's language. */
     date: (day: string) => string;
     /** A date, short form, for a chart axis. */
-    shortDate: (day: string) => string;
+    shortDate: (day: string, year?: boolean) => string;
     /** Milliseconds said as "5 hr, 20 min" (`formatStudyTime`); `compact` for a tile. */
     duration: (ms: number, compact?: boolean) => string;
 }
@@ -42,8 +41,8 @@ export interface SummaryText {
  * The tiles, in priority order, capped at six.
  *
  * The order is what a person asks in: how much of the thing did I get through,
- * then how much work was that, then how well did it go, then how long did it
- * take. Streaks and proven-topic counts come last because they are the parts a
+ * then how much work was that, then how well did it go. Streaks and
+ * proven-topic counts come last because they are the parts a
  * learner is least likely to be able to act on.
  */
 export function completionStats(data: ProjectCompletion, text: SummaryText): SummaryStat[] {
@@ -54,81 +53,80 @@ export function completionStats(data: ProjectCompletion, text: SummaryText): Sum
     const add = (key: string, when: boolean, value: string, label: string) => {
         if (when && out.length < MAX_STATS) out.push({ key, value, label });
     };
-    // "1 days studied" is the kind of thing that makes a keepsake look
-    // machine-made. The tiles write both forms out as two plain keys, which is
-    // right for English and wrong for languages with more than two forms; each
-    // wants a `count` key.
-    // The two forms are wrapped in `k()` so the extraction tools can see them:
-    // they scan for a literal inside `t(...)`/`k(...)`, and a string passed
-    // through a helper is invisible to them — which silently orphaned five keys
-    // the first time this was written.
-    const plural = (n: number, one: string, many: string) => t(n === 1 ? one : many);
-
     // The count is topics PROVEN, not topics in the project: a course finished
     // with eleven topics skipped did not finish 48 of them, and the skipped ones
     // are named in the sentence below rather than folded into a bigger number.
     // A count of zero gets no tile.
-    add('topics', topics.completed > 0, num(topics.completed), plural(topics.completed, k('topic finished'), k('topics finished')));
-    add('cards', cards.met > 0, num(cards.met), plural(cards.met, k('card met'), k('cards met')));
+    add('topics', topics.completed > 0, num(topics.completed), t('topics finished', { count: topics.completed }));
+    add('cards', cards.met > 0, num(cards.met), t('cards met', { count: cards.met }));
     // How much work that was, in the unit a person means by it. Only what the
-    // study clock counted; a course older than the clock says so in the
-    // footnote rather than here, where there is room for two words.
-    if (data.time && data.time.totalMs > 0) add('time', true, text.duration(data.time.totalMs, true), t('studied'));
-    add('reviews', e.reviews > 0, num(e.reviews), plural(e.reviews, k('card review'), k('card reviews')));
-    add('answers', e.answers > 0, num(e.answers), plural(e.answers, k('question answered'), k('questions answered')));
+    // study clock counted: for a course older than the clock the label says
+    // since when, or part of its time would stand there as all of it.
+    if (data.time && data.time.totalMs > 0) add('time', true, text.duration(data.time.totalMs, true), sinceLabel(data, text));
+    add('reviews', e.reviews > 0, num(e.reviews), t('card reviews', { count: e.reviews }));
+    add('answers', e.answers > 0, num(e.answers), t('questions answered', { count: e.answers }));
     add('accuracy', e.accuracy != null, `${Math.round((e.accuracy ?? 0) * 100)}%`, t('answered correctly'));
-    add('studyDays', !!data.span, num(data.span?.studyDays ?? 0), plural(data.span?.studyDays ?? 0, k('day studied'), k('days studied')));
-    add('proven', data.mastery.proven > 0, num(data.mastery.proven), plural(data.mastery.proven, k('topic proven'), k('topics proven')));
-    add('streak', (data.span?.longestStreak ?? 0) > 1, num(data.span?.longestStreak ?? 0), t('days in a row'));
+    // No tile says again what stands beside it: every topic proven is the first
+    // tile, and the days studied are in the sentence, so is a run of all of them.
+    add('proven', data.mastery.proven > 0 && data.mastery.proven !== topics.completed, num(data.mastery.proven), t('topics proven', { count: data.mastery.proven }));
+    add('streak', aRun(data.span), num(data.span?.longestStreak ?? 0), t('most days in a row'));
     return out;
 }
 
-/**
- * The sentence under the tiles: how long it took, and how that sat against the
- * plan. Two sentences at most, and the second only when there was a deadline to
- * be early or late for.
- */
-export function completionStory(data: ProjectCompletion, text: SummaryText): string {
-    const { t, num, date } = text;
-    const span = data.span;
-    const parts: string[] = [];
+/** Days in a row, when that says more than "on every one of them". */
+const aRun = (span: ProjectCompletion['span']): boolean => !!span && span.longestStreak > 1 && span.longestStreak < span.calendarDays;
 
-    if (span) {
-        if (span.calendarDays <= 1) {
-            parts.push(t('All of it in a single day, {{date}}.', { date: date(span.lastDay) }));
-        } else if (span.studyDays >= span.calendarDays) {
-            parts.push(t('{{days}} days from {{first}} to {{last}} — and you studied on every one of them.', { count: span.calendarDays,
-                days: num(span.calendarDays), first: date(span.firstDay), last: date(span.lastDay),
-            }));
-        } else {
-            parts.push(t('{{days}} days from {{first}} to {{last}}, and you studied on {{studyDays}} of them.', { count: span.calendarDays,
-                days: num(span.calendarDays), first: date(span.firstDay), last: date(span.lastDay),
-                studyDays: num(span.studyDays),
-            }));
-        }
-    }
-
-    const schedule = data.schedule;
-    if (schedule) {
-        // Late is stated, never scolded: the date was a plan, and a plan that
-        // slipped is the ordinary way a course gets finished at all.
-        if (schedule.daysEarly > 0) {
-            parts.push(t('You finished {{days}} days before the date you set.', { count: schedule.daysEarly, days: num(schedule.daysEarly) }));
-        } else if (schedule.daysEarly < 0) {
-            parts.push(t('That is {{days}} days past the date you set.', { count: -schedule.daysEarly, days: num(-schedule.daysEarly) }));
-        } else {
-            parts.push(t('Exactly on the date you set.'));
-        }
-    }
-
-    return parts.join(' ');
+function sinceLabel({ time, span }: ProjectCompletion, { t, shortDate }: SummaryText): string {
+    if (!time?.partial || !time.since) return t('studied');
+    const sameYear = time.since.slice(0, 4) === span?.lastDay.slice(0, 4);
+    return t('timed since {{date}}', { date: shortDate(time.since, !sameYear) });
 }
 
-/** The line under the chart: the busiest day, the longest run, or both. */
-export function completionCaption(data: ProjectCompletion, text: SummaryText): string {
+/**
+ * The sentence under the tiles: how much of the time was study, and how that sat
+ * against the plan. It names no date: the ends of the chart, or of the ring, do.
+ */
+export function completionStory({ span, schedule }: Pick<ProjectCompletion, 'span' | 'schedule'>, text: SummaryText): string {
+    const { t, num } = text;
+    const out: string[] = [];
+    if (span) {
+        const { calendarDays, studyDays } = span;
+        const values = { days: num(calendarDays), studyDays: num(studyDays) };
+        out.push(calendarDays < 2 ? t('Started and finished in one day.')
+            : studyDays >= calendarDays ? t('Studied on every one of {{days}} days.', values)
+                : t('Studied on {{studyDays}} of {{days}} days.', values));
+    }
+    // Late is stated, never scolded: the date was a plan, and a plan that
+    // slipped is the ordinary way a course gets finished at all.
+    const early = schedule?.daysEarly ?? null;
+    if (early !== null) {
+        out.push(early > 0 ? t('Finished {{days}} days early.', { count: early, days: num(early) })
+            : early < 0 ? t('That is {{days}} days past the date you set.', { count: -early, days: num(-early) })
+                : t('Exactly on the date you set.'));
+    }
+    return glued(out.join(' '));
+}
+
+/** Two dates need their year when they are not both of this one. */
+export const withYears = (first: string, last: string, thisYear = new Date().getFullYear()): boolean =>
+    first.slice(0, 4) !== last.slice(0, 4) || Number(last.slice(0, 4)) !== thisYear;
+
+/** A number stays on the line of the word it counts. */
+export const glued = (says: string) => says.replace(/(\d) (?=\p{L})/gu, '$1\u00a0');
+
+/** What one bar of the chart is. */
+export function chartLine({ days, measure }: NonNullable<ProjectCompletion['timeline']>, { t, num }: SummaryText): string {
+    if (measure === 'time') {
+        return days > 1 ? t('Each bar is {{days}} days, longer for more study.', { count: days, days: num(days) }) : t('Each bar is a day, longer for more study.');
+    }
+    return days > 1 ? t('Each bar is {{days}} days, longer when you did more.', { count: days, days: num(days) }) : t('Each bar is a day, longer when you did more.');
+}
+
+/** Under the chart: the busiest day, the longest run, or both. */
+export function completionCaption(data: ProjectCompletion, text: SummaryText): string[] {
     const { t, num, shortDate } = text;
     const span = data.span;
-    if (!span) return '';
+    if (!span) return [];
     const parts: string[] = [];
     // The longest day in TIME, which is not always the busiest in things done:
     // an afternoon on one hard chapter is a long day with three things in it.
@@ -150,11 +148,11 @@ export function completionCaption(data: ProjectCompletion, text: SummaryText): s
         parts.push(t('Busiest day {{date}} — {{done}} things done', { count: busiest, date: shortDate(span.bestDay.date), done: num(busiest) }));
     }
     // Not when a tile above already says it: the same run twice on one card.
-    if (span.longestStreak > 1 && !completionStats(data, text).some(s => s.key === 'streak')) {
+    if (aRun(span) && !completionStats(data, text).some(s => s.key === 'streak')) {
         parts.push(t('{{days}} days in a row at the longest', { count: span.longestStreak, days: num(span.longestStreak) }));
     }
     if (!timeChart && longest) parts.push(longest);
-    return parts.join(' · ');
+    return parts;
 }
 
 /**
@@ -166,24 +164,21 @@ export function completionCaption(data: ProjectCompletion, text: SummaryText): s
  * learner knows is wrong.
  */
 export function completionFootnote(data: ProjectCompletion, text: SummaryText): string {
-    const { t, num, date } = text;
-    const parts: string[] = [];
-    const { skipped, completed } = data.work.topics;
-    if (skipped > 0 && completed > 0) parts.push(t('{{skipped}} of them were skipped rather than proven.', { skipped: num(skipped) }));
-    // The time tile is the clock's record, and the clock has a first day. A
-    // course with work from before it would otherwise present part of its
-    // time as all of it — the one number on the screen the learner would know
-    // to be short.
-    if (data.time?.partial && data.time.since) {
-        parts.push(t('Time studied is counted from {{date}}, when the app began keeping it.', { date: date(data.time.since) }));
-    }
-    // "Of them" needs the topics tile above it, which a count of zero has not
-    // got. Last, because it is a label and not a sentence with an end.
-    if (skipped > 0 && !completed) parts.push(`${num(skipped)} ${t('topics skipped', { count: skipped })}`);
-    return parts.join(' ');
+    const { skipped } = data.work.topics;
+    return skipped > 0 ? text.t('{{skipped}} topics were skipped rather than proven.', { count: skipped, skipped: text.num(skipped) }) : '';
 }
 
+/** What the first of the two buttons does, said beside them. */
+export const filingNote = ({ work }: ProjectCompletion, { t }: SummaryText): string => (work.cards.total > 0
+    ? t('Moving it takes its cards out of your daily reviews. You can move it back at any time.')
+    : t('Moving it takes it out of your daily study. You can move it back at any time.'));
+
+/** What was finished is the cards: every topic was skipped, or one topic holds them all (server/completionScene.js). */
+export const isDeck = ({ topics, cards }: ProjectCompletion['work']): boolean =>
+    cards.met > 0 && !topics.completed && (topics.total < 2 || topics.skipped === topics.total);
+
 /** "Course complete" or "Deck complete" — a collection of cards is not a course. */
-export function completionEyebrow(data: ProjectCompletion, text: SummaryText): string {
-    return data.work.topics.total > 0 ? text.t('Course complete') : text.t('Deck complete');
+export function completionEyebrow({ work }: ProjectCompletion, text: SummaryText): string {
+    const { total } = work.topics;
+    return !total || (total < 2 && isDeck(work)) ? text.t('Deck complete') : text.t('Course complete');
 }

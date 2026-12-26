@@ -18,6 +18,7 @@
 //                       the learner's own words asked for it
 //             'ask'     change_setting only prepares it; the learner presses Apply
 //             'links'   the search links' own tools
+//             'break'   it writes a ```break block, which the learner presses to add
 //   readOnly  instead of `act`: why the assistant never changes it. Said to the
 //             model, and through it to the learner
 //   rows      for 'apply' and 'ask': the `settings` rows change_setting takes, each
@@ -45,7 +46,7 @@ import { k } from './clientError.js';
 /**
  * @typedef {{ label: string, values?: Record<string, string>, offer?: string[], percent?: boolean, times?: boolean, lists?: string,
  *   levels?: readonly string[], words?: Record<string, string> }} GuideRow
- * @typedef {{ does: string, changes: string, act?: 'marker' | 'apply' | 'ask' | 'links', readOnly?: string,
+ * @typedef {{ does: string, changes: string, act?: 'marker' | 'apply' | 'ask' | 'links' | 'break', readOnly?: string,
  *   rows?: Record<string, GuideRow>, leave?: Record<string, string> }} GuideEntry
  */
 
@@ -117,6 +118,8 @@ export const SETTINGS_GUIDE = {
             mastery_check_size: { label: k("Questions in a mastery check") },
             decay_days: { label: k("Days before a proven topic fades") },
         } },
+    'days-off': { act: 'break', does: 'Days without study that they set beforehand, such as a holiday. They hold for every course at once.',
+        changes: 'No topic is planned on those days and reviews wait. The work moves to the days around them, and afterwards the cards that waited are shared out over several days. No deadline and no card\'s own schedule changes.' },
     'feed-topics': { act: 'ask', does: 'How many open topics the learning feed teaches side by side, and how many of those may come from one course.', changes: NEXT_BATCH,
         rows: { feed_focus_total: { label: k("Topics taught at once") }, feed_focus_per_project: { label: k("Topics taught at once from one course") } } },
     'feed-reviews': { act: 'ask', does: 'The most due flashcards the feed shows in one day.', changes: 'Due cards over this number wait for the next day. No card\'s own schedule changes.',
@@ -183,6 +186,8 @@ export const SETTINGS_GUIDE = {
     embeddings: { does: 'Searching files by meaning, and the map in the atlas, through an embedding model.', changes: 'Changing it re-reads the whole library.', readOnly: 'It can re-index every document, which takes long and may cost money; the page says how much first.' },
     'labs-screen-teacher': { does: 'An experiment: a teacher that sees one shared window and hears the microphone.', changes: 'Whether that screen exists in the app.', readOnly: 'It sends a picture of their screen and their voice to an outside service, so only they turn it on.' },
     'labs-screen-teacher-record': { does: 'Keeps what was said in a screen teacher session, the marks, and pictures of the shared window, on this computer only.', changes: 'Whether sessions from now on are kept. Records already kept stay until they delete them, under Past sessions.', readOnly: 'It keeps pictures of their screen, so only they turn it on or off.' },
+    'labs-talk': { does: 'An experiment: a spoken conversation with the tutor about a topic and its files, kept as text.', changes: 'Whether a topic and the assistant offer to start one.', readOnly: 'It sends their voice, the topic and parts of their files to an outside service that charges their key, so only they turn it on.' },
+    'labs-talk-limit': { does: 'The cost at which a spoken talk pauses and asks before it goes on.', changes: 'How much one talk may cost before it stops to ask.', readOnly: 'It limits what their own key is charged, so only they change it.' },
 
     // ---- Account & sync -------------------------------------------------------
     'sync-account': { does: 'Keeps this library the same online and on every computer they connect, through a Terramentor server.', changes: 'Where the library is stored: the whole of it is also kept on that server.', readOnly: 'It signs them in and sends their library to a server, so only they connect or disconnect it.' },

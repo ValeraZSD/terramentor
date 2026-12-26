@@ -21,13 +21,9 @@
 # ---- deps: production node_modules ------------------------------------------
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS deps
 WORKDIR /app
-# Toolchain for a dependency that compiles with node-gyp on install. None of the
-# current ones does (better-sqlite3 ships its binaries from 13 on). Present in
-# this stage only; it never reaches runtime.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 make g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
+# .npmrc turns install scripts off: nothing compiles and no toolchain is needed. The
+# packages ship binaries for amd64 and arm64, the two platforms this image is for.
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --omit=dev
 
 # ---- build: the SPA ----------------------------------------------------------
@@ -35,10 +31,7 @@ RUN npm ci --omit=dev
 # up in the runtime image.
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        python3 make g++ ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY . .
 RUN npm run build
@@ -93,7 +86,7 @@ COPY --chown=node:node mcp ./mcp
 # What server/ imports from src/ (the card scheduler), and the translations the
 # MCP views read. tools/lib/runtimeSources.mjs finds the imports, and
 # tools/desktop-gates.mjs fails if a line here does not copy one of them.
-COPY --chown=node:node src/utils/srs.ts src/utils/clamp.ts src/utils/cardText.ts src/utils/questionHash.ts src/utils/wordList.ts src/utils/details.ts src/utils/blockTags.ts src/utils/timeline.ts src/utils/mathText.ts src/utils/inSentence.ts ./src/utils/
+COPY --chown=node:node src/utils/srs.ts src/utils/clamp.ts src/utils/cardText.ts src/utils/questionHash.ts src/utils/wordList.ts src/utils/details.ts src/utils/blockTags.ts src/utils/timeline.ts src/utils/mathText.ts src/utils/inSentence.ts src/utils/spokenWords.ts ./src/utils/
 COPY --chown=node:node src/components/visuals/palette.ts src/components/visuals/registry.ts ./src/components/visuals/
 COPY --chown=node:node src/i18n/key.ts ./src/i18n/
 COPY --chown=node:node src/locales ./src/locales

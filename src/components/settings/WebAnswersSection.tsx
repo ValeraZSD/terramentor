@@ -403,7 +403,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                     it: that one, opened inside this opened row, was
                                     a block inside a block. */}
                                 <p className="mb-4 max-w-prose text-sm text-muted">
-                                    {tr("A key joins that engine to every search, on top of the built-in ones — stored in your database, sent only to its own service.")}
+                                    {tr("A key joins that engine to every search, on top of the built-in ones. It is stored on this computer, outside your library, and sent only to its own service.")}
                                 </p>
                                 {/* THREE CARDS ACROSS, not three stacked rows. They
                                     are the same control three times over — one

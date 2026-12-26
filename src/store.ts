@@ -826,6 +826,19 @@ async function refreshFeedHeader() {
         feedHeader: { ...header, stats: shown && shown.stats !== before.stats && shown.date === header.date ? shown.stats : withWaiting(header.stats, header.date) },
     }));
 }
+/**
+ * The open course after its plan changed: its outline, its pace (none without
+ * dates) and its dashboard. The learner can open another course while one of
+ * them is on its way; what is left of it is not this one's to load any more.
+ */
+async function rereadCourse(projectId: number, { dated = true } = {}) {
+    const open = () => useStore.getState().currentProjectId === projectId;
+    await useStore.getState().refreshNodes();
+    if (!open()) return;
+    if (dated) await useStore.getState().loadPaceData(projectId);
+    else useStore.setState({ paceData: null, paceLoading: false });
+    if (open()) await useStore.getState().loadDashboard(projectId);
+}
 /** Which loadProjectData call is the newest: only it may paint the tree. */
 let projectLoadSeq = 0;
 /** The study hub is asked for on two paths at once (StudyDashboard's effect and
@@ -1270,6 +1283,8 @@ interface AppState {
     setFeedFocusItem: (feedItemId: number | null) => void;
     /** Initial load — replaces the stream. */
     loadFeed: (scope?: FeedScope) => Promise<void>;
+    /** Days off or the catch-up changed: every course's dates and counts are read again, and Today when what it asks for changed. */
+    planMoved: (askedToday: boolean) => Promise<void>;
     /** Open the feed scoped to one topic or section: `/project/:id/study/:nodeId`. */
     studyNode: (projectId: number, nodeId: number) => void;
     /** Open the feed scoped to one course: `/project/:id/study`. */
@@ -1433,6 +1448,8 @@ interface AppState {
 
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
+    /** It was opened from the course's menu, so it opens on the finished picture. */
+    completionKept: boolean;
     /** A project that finished at a bad moment (mid review session, mid stream).
      *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
@@ -1921,6 +1938,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     completion: null,
+    completionKept: false,
     completionPending: null,
     completionWaiting: [],
 
@@ -1965,7 +1983,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (open?.project.id === projectId) { leaveTheLine(); return; }
             if (open || !canReloadNow()) { waitItsTurn(); return; }
             leaveTheLine();
-            set({ completion: data });
+            set({ completion: data, completionKept: false });
         } catch (e) {
             if (outdated()) return;
             // Not worth a toast. An error with a status is the server's answer,
@@ -1982,7 +2000,7 @@ export const useStore = create<AppState>((set, get) => ({
             // On the screen now, so a check that is still out changes nothing
             // and its place in the line is used up.
             completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
-            set(s => ({ completion: data, ...lineWithout(projectId, s) }));
+            set(s => ({ completion: data, completionKept: true, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
@@ -3788,6 +3806,16 @@ export const useStore = create<AppState>((set, get) => ({
         scheduleModalProjectId: projectId ?? get().currentProjectId,
     }),
 
+    planMoved: async (askedToday) => {
+        if (get().currentProjectId) paceSeq++;
+        await get().loadProjects();
+        void refreshFeedHeader();
+        const projectId = get().currentProjectId;
+        if (projectId) await rereadCourse(projectId);
+        // Today's stream is drawn again only when what it asks for changed.
+        if (askedToday && get().feedScope === null && get().feedHeader) await get().loadFeed(null);
+    },
+
     scheduleProject: async (projectId, config) => {
         try {
             const result = await api.scheduleProject(projectId, config);
@@ -3801,7 +3829,7 @@ export const useStore = create<AppState>((set, get) => ({
             // verdict says whether a window that short can be met.
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); await get().loadPaceData(projectId); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId);
             get().addToast('success', i18n.t('Plan saved'));
             return true;
         } catch (e: any) {
@@ -3816,7 +3844,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (projectId === get().currentProjectId) paceSeq++;
             await get().loadProjects();
             void refreshFeedHeader();
-            if (projectId === get().currentProjectId) { await get().refreshNodes(); set({ paceData: null, paceLoading: false }); await get().loadDashboard(projectId); }
+            if (projectId === get().currentProjectId) await rereadCourse(projectId, { dated: false });
             get().addToast('success', i18n.t('Schedule removed'));
             return true;
         } catch (e: any) {

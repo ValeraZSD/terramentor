@@ -129,7 +129,20 @@ const types = (node) => childrenOf(node).map((c) => c.type);
         const broken = join(root, 'src', 'components', 'Broken.tsx');
         const brokenText = 'export const Broken = () => <p>Never closed\n';
         writeFileSync(broken, brokenText);
-        run = spawnSync(process.execPath, [join(root, 'tools', 'i18n-extract.mjs'), '--report'], { encoding: 'utf8' });
+        const extract = (...args) => spawnSync(process.execPath, [join(root, 'tools', 'i18n-extract.mjs'), ...args], { encoding: 'utf8' });
+        const before = readFileSync(target, 'utf8');
+        const locale = (code) => join(root, 'src', 'locales', `${code}.json`);
+        const read = (code) => JSON.parse(readFileSync(locale(code), 'utf8'));
+        const old = { 'A sentence reworded since': 'x' };
+        for (const code of ['en', 'nl']) writeFileSync(locale(code), JSON.stringify(old));
+        extract('--report');
+        check('with no file named and no --all it changes no source file', readFileSync(target, 'utf8') === before, true);
+        check('…and no locale', [read('en'), read('nl')], [old, old]);
+        extract('src/components/Fx.tsx');
+        check('a named file is rewritten and its keys added', [readFileSync(target, 'utf8') !== before, 'Plain hint' in read('en')], [true, true]);
+        check('…and no entry is dropped, in English or a translation', [read('en')['A sentence reworded since'], read('nl')], ['x', old]);
+        writeFileSync(target, before);
+        run = extract('--all', '--report');
         check('i18n-extract exits 0', run.status, 0);
         check('it rewrites the component as the TypeScript 5.9 tool did',
             lf(readFileSync(target, 'utf8')) === lf(readFileSync(join(fixtures, 'i18n-extract.expected.tsx.txt'), 'utf8')), true);
@@ -140,6 +153,7 @@ const types = (node) => childrenOf(node).map((c) => c.type);
         ]);
         const enFile = join(root, 'src', 'locales', 'en.json');
         const en = existsSync(enFile) ? JSON.parse(readFileSync(enFile, 'utf8')) : {};
+        check('--all drops what no call uses', [read('en'), read('nl')].some((d) => 'A sentence reworded since' in d), false);
         check('…and writes the same keys', Object.keys(en).filter((k) => !/_(one|other)$/.test(k)).sort(), [
             'Closed panel', 'Favourite things', 'Mark done anyway', 'Module level label', 'Opened panel',
             'Plain hint', 'Search all courses', 'Type a course name',

@@ -39,13 +39,20 @@
  */
 import { LANGUAGES } from './languageCatalog.js';
 
+/** @typedef {{ at: string, text: string, lang?: string, voices: number }} SpeechMark */
+/** @typedef {{ front?: string | null, back?: string | null, extra?: string | null, extra_front?: string | null } | null | undefined} CardText */
+
 export const MAX_SPEECH_MARKS = 12;
 export const MAX_MARK_TEXT = 300;
 export const MAX_VOICES = 2;
 
+/** @param {unknown} code */
 const base = (code) => String(code ?? '').trim().toLowerCase().split(/[-_]/)[0];
 
-/** Unicode classes for each script the catalog names. */
+/**
+ * Unicode classes for each script the catalog names.
+ * @type {Readonly<Record<string, string>>}
+ */
 export const SCRIPT_CLASS = Object.freeze({
     Latin: '\\p{Script=Latin}',
     Cyrillic: '\\p{Script=Cyrillic}',
@@ -64,7 +71,8 @@ export const SCRIPT_CLASS = Object.freeze({
 /** The scripts a catalog language is written in, or null for a language the
  *  catalog does not know. An empty catalog list means Latin letters, except
  *  for two the catalog leaves at that: Greek has its own script, and Serbian is
- *  written in both Cyrillic and Latin. */
+ *  written in both Cyrillic and Latin.
+ *  @param {unknown} code */
 export function scriptsOf(code) {
     const c = base(code);
     if (c === 'el') return ['Greek'];
@@ -75,14 +83,16 @@ export function scriptsOf(code) {
 }
 
 /** How two card lines are compared: Unicode form, spacing and case do not count
- *  (a line written with Markdown's two trailing spaces is the same line). */
+ *  (a line written with Markdown's two trailing spaces is the same line).
+ *  @param {unknown} line */
 export function lineKey(line) {
     return String(line ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 /** Every line a card shows, as the card face draws them: the front whole, the
  *  back whole (each is one block with one speaker, whatever line breaks it
- *  holds), and each supporting line on both sides on its own. */
+ *  holds), and each supporting line on both sides on its own.
+ *  @param {CardText} card */
 export function cardLines(card) {
     const lines = [];
     for (const f of [card?.front, card?.back]) {
@@ -97,7 +107,8 @@ export function cardLines(card) {
 
 /** Line key -> the drawn line a mark's `at` names. A front or back written on
  *  several lines is one drawn line, so a mark naming one of its lines names
- *  the whole side. */
+ *  the whole side.
+ *  @param {CardText} card */
 function drawnLines(card) {
     const lines = new Map(cardLines(card).map(l => [lineKey(l), l]));
     for (const f of [card?.front, card?.back]) {
@@ -118,12 +129,14 @@ const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script
 
 /** Whether `text` is one unbroken stretch of `line`: its words are whole words
  *  of the line, side by side (punctuation between them aside). Two pieces of a
- *  line glued together would be read as one sentence nobody wrote. */
+ *  line glued together would be read as one sentence nobody wrote.
+ *  @param {unknown} text @param {unknown} line */
 export function wordsInLine(text, line) {
     const words = lineKey(text).match(WORD) ?? [];
     if (!words.length) return false;
     if (words.some(w => UNSPACED.test(w))) {
         // No spaces between words: the stretch is found in the line's letters.
+        /** @param {unknown} s */
         const letters = (s) => lineKey(s).replace(/[^\p{L}\p{M}\p{N}]/gu, '');
         return letters(line).includes(letters(text));
     }
@@ -134,7 +147,10 @@ export function wordsInLine(text, line) {
     return false;
 }
 
-/** Whether every letter of `text` is in one of `scripts`. */
+/**
+ * Whether every letter of `text` is in one of `scripts`.
+ * @param {string} text @param {string[]} scripts
+ */
 export function lettersInScripts(text, scripts) {
     const cls = scripts.map(s => SCRIPT_CLASS[s] ?? '').join('');
     if (!cls) return false;
@@ -149,14 +165,15 @@ const LANG_TAG = /^[a-z]{2,3}(?:[-_][a-z0-9]{2,8})*$/i;
  * course teaches.
  *
  * @param {unknown} raw   what the model or the file wrote as `say`
- * @param {{front: string, back: string, extra?: string|null, extra_front?: string|null}} card
- * @param {string} learning  the course's `learning_language`
- * @returns {{ marks: Array<{at: string, text: string, lang?: string, voices: number}> | null,
+ * @param {CardText} card
+ * @param {unknown} learning  the course's `learning_language`
+ * @returns {{ marks: SpeechMark[] | null,
  *             dropped: Array<{ index: number, reason: string }> }}
  *   `marks` null = the card is not marked (nothing usable was written, or the
  *   course teaches no language), so the rules decide its speakers.
  */
 export function normalizeSpeechMarks(raw, card, learning) {
+    /** @type {{ index: number, reason: string }[]} */
     const dropped = [];
     if (!Array.isArray(raw)) return { marks: null, dropped };
     const learn = base(learning);
@@ -166,6 +183,7 @@ export function normalizeSpeechMarks(raw, card, learning) {
         return { marks: null, dropped };
     }
     const lines = drawnLines(card);
+    /** @type {SpeechMark[]} */
     const marks = [];
     const used = new Set();
     const tooMany = `more than ${MAX_SPEECH_MARKS} marks on one card`;
@@ -173,7 +191,8 @@ export function normalizeSpeechMarks(raw, card, learning) {
     // a list of thousands costs nothing to refuse.
     const read = raw.slice(0, MAX_SPEECH_MARKS * 4);
     read.forEach((m, index) => {
-        const drop = (reason) => dropped.push({ index, reason });
+        /** @param {string} reason */
+        const drop = (reason) => { dropped.push({ index, reason }); };
         if (marks.length >= MAX_SPEECH_MARKS) return drop(tooMany);
         if (!m || typeof m !== 'object' || Array.isArray(m)) return drop('not an object');
         const line = typeof m.at === 'string' && m.at.length <= 4000 ? lines.get(lineKey(m.at)) : undefined;
@@ -202,7 +221,10 @@ export function normalizeSpeechMarks(raw, card, learning) {
     return { marks, dropped };
 }
 
-/** The stored form (`flashcards.say`): JSON text, or null for an unmarked card. */
+/**
+ * The stored form (`flashcards.say`): JSON text, or null for an unmarked card.
+ * @param {unknown} marks
+ */
 export const speechMarksColumn = (marks) => (Array.isArray(marks) ? JSON.stringify(marks) : null);
 
 /**
@@ -210,6 +232,7 @@ export const speechMarksColumn = (marks) => (Array.isArray(marks) ? JSON.stringi
  * course update): the marks still true of the card as it now reads. Unmarked
  * stays unmarked and "nothing to say" (`[]`) stays so; a card whose marks all
  * stopped being true goes back to the rules (null).
+ * @param {unknown} rawColumn @param {CardText} card @param {unknown} learning
  */
 export function marksStillTrue(rawColumn, card, learning) {
     if (rawColumn == null) return null;
@@ -222,6 +245,8 @@ export function marksStillTrue(rawColumn, card, learning) {
  * A stored `say` column read back, for a reader that trusts the writer to have
  * checked it (the card face, the export): the shape only. Null when unmarked
  * or unreadable.
+ * @param {unknown} rawColumn
+ * @returns {SpeechMark[] | null}
  */
 export function parseSpeechMarks(rawColumn) {
     let v = rawColumn;

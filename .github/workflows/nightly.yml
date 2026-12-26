@@ -33,7 +33,7 @@
 # It refuses, saying which step is missing, when package.json there is not
 # newer than the latest stable tag, CHANGELOG.md has no section for it, the
 # release review does not cover it, or (for X.Y.0) the nightly is under three
-# days old. CONTRIBUTING.md (Releasing) has the whole cut.
+# days old. docs/RELEASING.md has the whole cut.
 #
 # Pushing a `vX.Y.Z` tag by hand still releases exactly that commit, through
 # release.yml directly, for the day the commit to ship is not a nightly's; it

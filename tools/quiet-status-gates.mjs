@@ -602,6 +602,7 @@ const REASONS = {
     'components/FlashcardEditor.tsx': [2, 'to go through'],
     'components/OtherDevices.tsx': [1, 'to go through'],
     'components/ResourceList.tsx': [1, 'to go through'],
+    'components/ScheduleModal.tsx': [1, 'to go through, with the same notice in store.ts'],
     'components/StudyTools.tsx': [4, 'to go through'],
     'components/feed/CheckpointCard.tsx': [1, 'to go through'],
     'components/settings/LibrarySettings.tsx': [3, 'to go through'],
