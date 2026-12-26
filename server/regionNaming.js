@@ -34,6 +34,7 @@ import { chainFor } from './aiJobs.js';
 import { enqueueVectorJob, isUnavailable } from './embeddings.js';
 import { cleanRegionLabel } from './curriculumLabel.js';
 import { getLanguage, languageDirective } from './language.js';
+import { lazyStatement } from './statements.js';
 import * as tasks from './tasks.js';
 
 /** Members whose titles are shown to the model, most central first. */
@@ -133,10 +134,12 @@ export function getCachedRegionName(signature) {
     }
 }
 
+const namedByStmt = lazyStatement('SELECT model, member_count FROM region_names WHERE signature = ?');
+
 /** Which model wrote the cached name, or null. 'user' means the learner did. */
 export function nameModelFor(signature) {
     try {
-        return db.prepare('SELECT model FROM region_names WHERE signature = ?').get(signature)?.model || null;
+        return namedByStmt().get(signature)?.model || null;
     } catch (_) {
         return null;
     }
@@ -192,7 +195,7 @@ export const RENAME_GROWTH = 1.5;
  */
 function outgrown(signature, size) {
     try {
-        const row = db.prepare('SELECT model, member_count FROM region_names WHERE signature = ?').get(signature);
+        const row = namedByStmt().get(signature);
         return !!row && row.model !== USER_MODEL && row.member_count > 0 && size >= row.member_count * RENAME_GROWTH;
     } catch (_) {
         return false;

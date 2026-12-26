@@ -903,14 +903,14 @@ if (S) {
             m(12, 30, 'not_started', [0.8, 0.6, 0]),
             m(13, 30, 'not_started', [0.7, 0.71, 0]),
         ] },
-    ];
+    ].map((r, i) => ({ id: [3, 8, 11, 20, 40][i], ...r }));
     let got = [];
     try { got = await S.studyNext(regions); } catch (err) { check('a broken or missing vector does not stop the build', false, err.message); }
     check('the not-started topic nearest a finished one, one per region, best first',
         JSON.stringify(got.map(g => g.topicId)) === '[2,12,9]', JSON.stringify(got));
     check('…saying which finished topic it is near, by its clean name',
         got[0]?.nearId === 1 && got[0]?.nearTitle === 'Limits', JSON.stringify(got[0]));
-    check('…and which region it is in', got.map(g => g.regionId).join() === '0,4,2', got.map(g => g.regionId).join());
+    check('…and which region it is in, by its lasting number', got.map(g => g.regionId).join() === '3,40,11', got.map(g => g.regionId).join());
     check('a paused course, a heading, or begun work is never suggested',
         !got.some(g => [4, 5, 7].includes(g.topicId)));
     // Region 0 alone: with topics 2 and 3 started too, what is left there is
@@ -923,7 +923,7 @@ if (S) {
     check('at most the limit', (await S.studyNext(regions, { limit: 1 })).length === 1);
     check('a limit of none suggests none', (await S.studyNext(regions, { limit: 0 })).length === 0);
     // A fourth region with its own suggestion: the default is three, not all.
-    const four = [...regions, { members: [done(20, 30, [0, 1, 0], '2026-09-21T10:00:00Z'), m(21, 30, 'not_started', [0, 0.5, 0.866])] }];
+    const four = [...regions, { id: 41, members: [done(20, 30, [0, 1, 0], '2026-09-21T10:00:00Z'), m(21, 30, 'not_started', [0, 0.5, 0.866])] }];
     check('three by default, however many regions have one', (await S.studyNext(four)).length === 3);
     check('a library with nothing finished suggests nothing', (await S.studyNext([{ members: [m(1, 1, 'not_started', [1])] }])).length === 0);
     // Two topics in one region whose scores round alike: the nearer one is

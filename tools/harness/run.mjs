@@ -263,7 +263,7 @@ const advance = (ms, chunk = 50) => {
 };
 
 for (const k of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MouseEvent',
-    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver',
+    'KeyboardEvent', 'Event', 'CustomEvent', 'HTMLCanvasElement', 'ResizeObserver', 'MutationObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'devicePixelRatio', 'matchMedia', 'getComputedStyle']) {
     Object.defineProperty(globalThis, k, { value: window[k], configurable: true, writable: true });
 }
@@ -1726,8 +1726,9 @@ console.log('\n--- a course let go leaves the land where it is ---');
         wheelTo(cam().k * 1.01, ...at);
         const zoomed = moved(before, lands(), c.w, c.to);
         check(`${c.name}: …as does the wheel`, zoomed.worst > 0 && zoomed.worst < 12, `px for a hundredth of zoom: ${say(zoomed)}`);
-        globalThis.__act(() => handle.ref.current.reset());
+        // From before the press: a jump in the very frame of it counts too.
         let last = lands(), first = 0;
+        globalThis.__act(() => handle.ref.current.reset());
         for (let i = 0; i < 3; i++) { const now = lands(); first = Math.max(first, moved(last, now, c.w, c.to).worst); last = now; }
         check(`${c.name}: …and the way home begins softly`, first < 30, `${first.toFixed(1)} px in a frame`);
 
@@ -1795,10 +1796,39 @@ console.log('\n--- a course let go leaves the land where it is ---');
     check('a country picked after it never backs the map out', flew >= stands * 0.999, `the world ${stands.toFixed(0)} px wide, then ${flew.toFixed(0)}`);
     renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
 
+    // Closer than the zoom goes, a step in on a course just closed never draws the land smaller.
+    home(); resizeTo(390, 900); pick(); wheelTo(15.9, 195, 100); flush(60);
+    letGo(); resizeTo(390, 144); lands();
+    const sizes = [wide(lands())];
+    for (let i = 0; i < 12; i++) { wheelTo(cam().k * 1.01, 195, 72); sizes.push(wide(lands())); }
+    check('zooming in as far as it goes on a course just closed never shrinks the land', sizes[0] > 0 && sizes.every((s, i) => !i || s >= sizes[i - 1] * 0.9999) && sizes.at(-1) > sizes[0],
+        sizes.map(s => s.toFixed(1)).join(' '));
+    // …and what is left of the lift is given back on the way out, as after any other zoom.
+    for (const k of [0.1, 1]) { wheelTo(k, 195, 72); flush(60); }
+    const backOut = middle(lands());
+    check('...and zoomed out from there the sheet stands in the middle again', Math.abs(backOut - 72) < 0.5, `${backOut.toFixed(1)} of 144`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
     // Home asked for in the very frame a course goes is not lost with it.
     pick(); letGo();
     const back = home() && cam();
     check('a move asked for as the course goes still happens', back.k === 1 && back.pitch === 0, JSON.stringify(back));
+    window.Element.prototype.getBoundingClientRect = boxOf;
+
+    // The task dock stands in the middle of the map. A language that reads the other way puts the
+    // list on the other side of it: the map moves and keeps its size.
+    const page = document.documentElement, dockX = () => page.style.getPropertyValue('--task-dock-x');
+    window.Element.prototype.getBoundingClientRect = function () { return { ...boxOf.call(this), left: page.dir === 'rtl' ? 0 : 350 }; };
+    renderWith({ trace: null, journeyStep: null, clearDock: true });
+    const reading = dockX();
+    page.dir = 'rtl'; await Promise.resolve();
+    const other = dockX();
+    page.dir = ''; await Promise.resolve();
+    check('the task dock goes with the map to the other side of the page', reading === '800px' && other === '450px' && dockX() === reading, `${reading}, ${other}, ${dockX()}`);
+    renderWith({ trace: null, journeyStep: null, clearDock: false });
+    page.dir = 'rtl'; await Promise.resolve();
+    check('...and is let go with the map', dockX() === '', dockX());
+    page.removeAttribute('dir');
     window.Element.prototype.getBoundingClientRect = boxOf;
     if (was) Object.defineProperty(proto, 'offsetParent', was);
     else delete proto.offsetParent;

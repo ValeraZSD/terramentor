@@ -233,8 +233,12 @@ Two consumers:
   meaning, on a flat map and on a sphere (the *Terra* view). Drawing it calls no
   model; only a region's *name* is a model enrichment, and it falls back to the
   region's most central topic. The map keeps its places (`mapPlaces.js`): a new
-  topic is seated beside what it is like and nothing else moves, until the
-  learner presses *Redraw the map*. How it is laid out and kept bounded:
+  topic is seated beside what it is like and the rest stays, but for three
+  things growth asks for: a neighbour in the way is nudged aside, a region grown
+  too large is cut in two where it lies, and at the limit on regions two
+  neighbours become one. The whole map is laid out again when the learner
+  presses *Redraw the map*, or once a new embedding model has written its
+  vectors. How it is laid out and kept bounded:
   [TECHNICAL_DOCUMENTATION §7.2](TECHNICAL_DOCUMENTATION.md#72-atlas-serveratlasjs).
 
 ### The degradation contract
