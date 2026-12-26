@@ -1227,8 +1227,8 @@ async function drawApart(topics, threshold) {
  */
 const inflight = new Map();
 const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
-/** The press the map was last drawn again for. */
-let lastDrawn = '';
+/** The presses the map was drawn again for since the server started. */
+const pressesDone = new Set();
 
 export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
@@ -1402,9 +1402,9 @@ async function buildAtlasNow({
  * same name: one that is done is answered with its map, and only one that is not is drawn.
  */
 export async function redrawAtlas({ includeArchived = false, press = '' } = {}) {
-    if (press && press === lastDrawn && !inflight.has(redrawKey(includeArchived))) return buildAtlas({ includeArchived });
+    if (pressesDone.has(press) && !inflight.has(redrawKey(includeArchived))) return buildAtlas({ includeArchived });
     const map = await buildAtlas({ includeArchived, redraw: true });
-    lastDrawn = press;
+    if (press) pressesDone.add(press);
     return map;
 }
 
