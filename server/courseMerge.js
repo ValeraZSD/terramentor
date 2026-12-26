@@ -24,7 +24,7 @@
  * `tools/course-update-gates.mjs` can assert the rules on bare objects.
  */
 import { createHash } from 'node:crypto';
-import { onOtherPicture } from './pictureCovers.js';
+import { onOtherPicture, parseCovers } from './pictureCovers.js';
 
 /** The author-owned fields of each kind of item. `parent` is the owning node's
  *  uuid (a topic's parent, a question's, card's or link's topic). */
@@ -61,6 +61,12 @@ export function matchText(s) {
 
 /** The number of the part a covered card asks: it stays when its cover is moved. */
 const partOf = (covers) => { try { return JSON.parse(covers).ask; } catch { return covers; } };
+/** Whether the part both cards ask lies on one place: the middle of one inside the other. */
+const onOnePlace = (a, b) => {
+    const [one, two] = [a, b].map(json => { const c = parseCovers(json); return c?.shapes.filter(s => s.n === c.ask) ?? []; });
+    const holds = (s, o) => [0, 1].every(i => { const mid = (o.at[i] + o.at[i + 2]) / 2; return mid >= s.at[i] && mid <= s.at[i + 2]; });
+    return one.some(s => two.some(o => holds(s, o) || holds(o, s)));
+};
 /** The fallback key of an item: what an author would call "the same one". */
 const fallbackKey = (e) => {
     switch (e.kind) {
@@ -166,8 +172,13 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
                 claimed.add(pool[0]);
             }
         };
-        // A part keeps its number in its picture, whatever it is called now.
-        if (kind === 'card') pairParts((u, l) => u.source.covers.set === l.held.set);
+        // A part keeps its number in its picture, whatever it is called now. One the learner added to the
+        // file's picture is not the file's; where no card of the picture has a base, none can say so.
+        const baseOfCard = (l) => baseEntities.get(key('card', l.uuid));
+        if (kind === 'card') {
+            const known = new Set(candidates.concat([...claimed]).filter(l => l.held?.set && baseOfCard(l)).map(l => l.held.set));
+            pairParts((u, l) => u.source.covers.set === l.held.set && (!!baseOfCard(l) || !known.has(l.held.set)));
+        }
         for (const u of left) {
             if (matched.has(u.ref)) continue;
             const k = fallbackKey(u);
@@ -181,16 +192,14 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             ambiguous.add(u.ref);
             pool.forEach(l => protectedLocal.add(l));
         }
-        // A part renamed here or in the file, in a file that names no sets: by its number, where the
-        // picture is the same one, or the name here is the file's as it was. Another picture has the same numbers.
+        // A part renamed here or in the file, in a file that names no sets: by its number, and by the name the file
+        // gave it or its place. Another picture, or another drawing on this one, has the same numbers.
         if (kind === 'card') {
-            pairParts((u, l) => {
-                const b = baseEntities.get(key('card', l.uuid));
-                if (!b || matchText(u.fields.front) !== matchText(l.fields.front)) return false;
-                const { picture } = u.source.covers;
-                return !!picture && (!onOtherPicture(u.source.covers, l.held)
-                    || !!matchText(u.fields.back) && b.fields?.back?.hash === fieldHash(u.fields.back));
-            });
+            const heading = (u, l) => !!baseOfCard(l) && matchText(u.fields.front) === matchText(l.fields.front);
+            const installedName = (u, l) => !!matchText(u.fields.back) && baseOfCard(l).fields?.back?.hash === fieldHash(u.fields.back);
+            pairParts((u, l) => heading(u, l) && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held)
+                && (installedName(u, l) || onOnePlace(u.fields.covers, l.fields.covers)));
+            pairParts((u, l) => heading(u, l) && installedName(u, l));
         }
     }
 
