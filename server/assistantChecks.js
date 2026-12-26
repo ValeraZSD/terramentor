@@ -231,18 +231,19 @@ const QUOTED = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/;
 const IN_MARKS = /^`([^`]+)`$/;
 /**
  * One line of code: anything in code marks, a call, a flag, a comparison or a
- * value in quotes. Neither a formula, whose spaces mean nothing, nor
+ * value in quotes. Neither a formula in dollar signs, whose spaces mean nothing, nor
  * "copper(II)" is one.
  */
 function isCode(line) {
     if (IN_MARKS.test(line.trim())) return true;
     const bare = line.split(QUOTED).filter((_, i) => i % 2 === 0).join('""');
-    if (/\$[^$]*\$/.test(bare)) return false;
+    if (bare.trim() === '""') return true;
+    if (/\$(?!\s)[^$]*(?<!\s)\$(?![A-Za-z_{])/.test(bare)) return false;
     return /(?<!\w)[A-Za-z_]\w+\((?!(?:[IVX]+|s|es|innen)\))/.test(bare) || /(?:^|\s)--?[A-Za-z]/.test(bare) || /[=!<>]=|=\s*""/.test(bare);
 }
-/** Code less the spaces beside a bracket, a comma or a semicolon, which change nothing outside quotes, and a full stop behind a call. */
+/** Code less the spaces outside quotes beside a round or curly bracket, a comma or a semicolon, and a full stop behind a call. */
 const asCode = (line) => line.trim().replace(IN_MARKS, '$1').replace(/\)\.$/, ')').split(QUOTED)
-    .map((part, i) => (i % 2 ? part : part.replace(/\s+/g, ' ').replace(/ ?([()[\]{},;]) ?/g, '$1'))).join('');
+    .map((part, i) => (i % 2 ? part : part.replace(/\s+/g, ' ').replace(/ ?([(){},;]) ?/g, '$1'))).join('');
 /**
  * The two say the same. Where either has several lines, only the same lines do,
  * and code only in the same letters: the comparisons drop every space and the
