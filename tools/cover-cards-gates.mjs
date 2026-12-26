@@ -656,6 +656,7 @@ section('a course file');
         const put = await call('PUT', `/api/covered-pictures/${mineOnce.id}`, { ...page, shapes: page.shapes.map(s => (s.n === ask ? { ...s, at: [0.33, 0.33, 0.44, 0.44] } : s)) });
         same('…and the one opened stands for it in the editor', page.cards.find(c => c.n === ask)?.id, mineOnce.id);
         same('a part with two cards is saved from either, on both', [took.status, twins().length, put.status, mySet().every(c => parseCovers(c.covers).shapes.some(s => s.n === ask && s.at[0] === 0.33))], [200, 2, 200, true]);
+        same('…and the answer lists the one opened', put.body?.cards.find(c => c.n === ask)?.id, mineOnce.id);
         const off = await call('PUT', `/api/covered-pictures/${stay.id}`, { ...put.body, shapes: put.body.shapes.filter(s => s.n !== ask) });
         same('…and taken away with both, which the answer names', [off.status, off.body?.removed, off.body?.removedIds?.includes(mineOnce.id), twins().length], [200, 2, true, 0]);
     }
@@ -679,7 +680,7 @@ section('a course file');
             const known = one('SELECT hash, mime, kind, size, filename FROM media_files WHERE project_id = ? AND hash = ?', id, JSON.parse(cards()[0].media).front[0].hash);
             const had = (await call('GET', `/api/export/${id}`)).body;
             for (const r of all('SELECT id FROM live_flashcards WHERE cover_set = ? AND node_id = ?', from, other)) db.prepare('DELETE FROM flashcards WHERE id = ?').run(r.id);
-            const renewed = ({ drop = null, sets = true, choices = {}, choose = null } = {}) => {
+            const renewed = ({ drop = null, sets = true, change = () => {}, choices = {}, choose = null } = {}) => {
                 const e = structuredClone(had), theirs = cardsIn(e.nodes).filter(c => c.front === 'Whole');
                 for (const c of theirs) {
                     Object.assign(c.covers, { picture: newHash, shapes: c.covers.shapes.filter(s => s.name !== drop).map(s => ({ ...s, at: [s.at[0], 0.7, s.at[2], 0.8] })) });
@@ -688,6 +689,7 @@ section('a course file');
                 }
                 const out = (nodes) => { for (const n of nodes) { if (n.flashcards) n.flashcards = n.flashcards.filter(c => !(c.front === 'Whole' && c.back === drop)); out(n.children ?? []); } };
                 if (drop) out(e.nodes);
+                change(theirs, e);
                 const p = planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(id), base: readBase(id), choices: choose ? { [`card:${choose}:covers`]: 'file' } : choices });
                 applyCourseUpdate(id, p, { mediaByName: new Map([['whole-new.png', { ...known, hash: newHash }]]) });
                 return p;
@@ -724,6 +726,20 @@ section('a course file');
         await half.move(['P', 'Q']);
         const [, q] = half.cards();
         const answered = [half.renewed({ choose: q.uuid }), half.renewed({ choose: q.uuid })];
+        same('…and the preview says the picture stays', answered.map(p => p.summary.keptRemoved), [1, 1]);
+        const unmade = await course();
+        await unmade.move(['P']);
+        unmade.renewed({ change: (theirs) => { const c = theirs.find(x => x.back === 'P'); delete c.covers; } });
+        same('a part the file makes a plain card of, and the learner moved, keeps the picture too', unmade.state(), [3, 1, false]);
+        const lonely = await course();
+        await lonely.save(page => [...page.shapes, box(page.highest + 1, 0.8, 'Mine')]);
+        for (const c of lonely.cards().filter(c => c.back !== 'Mine')) await call('DELETE', `/api/ai/flashcards/${c.id}`);
+        const lonelyPlan = lonely.renewed({ change: (theirs, e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { ...structuredClone(theirs[0]), uuid: '7c1f4d1e-20a1-4a38-9d43-1f0c5d9be005', back: 'S', covers: { ...structuredClone(theirs[0].covers), ask: 1_234_570, shapes: [box(1_234_570, 0.7, 'S')] } }]; } });
+        same('…and so does the learner\'s own part, the only one left', [lonely.cards().map(c => c.back), lonely.state()[2], lonelyPlan.summary.keptRemoved], [['Mine'], false, 1]);
+        const unnamed = await course();
+        db.prepare("UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(unnamed.cards()[0].cover_set, unnamed.id);
+        unnamed.renewed({ change: (theirs) => { for (const c of theirs) delete c.uuid; } });
+        same('…and studied cards that a file without card ids cannot be matched to', unnamed.state(), [3, 1, false]);
         same('the file\'s cover chosen for one card of it is asked about again, not dropped unsaid', [half.state(), answered.map(p => p.conflicts.some(c => c.uuid === q.uuid && c.field === 'covers'))], [[3, 1, false], [true, true]]);
 
         // A part that is new in a file without sets is one of the picture here.
@@ -738,7 +754,7 @@ section('a course file');
         applyCourseUpdate(grow.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(grow.id), base: readBase(grow.id) }), { mediaByName: new Map([[names.name, file]]) });
         const page = await grow.open(), again = await call('PUT', `/api/covered-pictures/${page.cardId}`, { ...page, heading: 'Whole' });
         same('a part added by a file without sets joins the picture here', [projectId !== grow.id, new Set(grow.cards().map(c => c.cover_set)).size, page.cards.map(c => c.name), again.body?.added], [true, 1, ['P', 'Q', 'R', 'S'], 0]);
-        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, grow]) await call('DELETE', `/api/projects/${c.id}`);
+        for (const c of [plainOne, withOwn, dropped, studied, unstudied, nameless, half, unmade, lonely, unnamed, grow]) await call('DELETE', `/api/projects/${c.id}`);
     }
 
     // An update made before cards could hold covers, undone by this version. The stored

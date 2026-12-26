@@ -202,12 +202,16 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         const covers = u.kind === 'card' ? u.source?.covers : null;
         return covers && (covers.set ?? JSON.stringify([covers.picture, u.fields.media, covers.shapes?.map(({ n, at }) => [n, at])]));
     };
-    const setsHere = new Map();
+    const setsHere = new Map(), cardOfSet = new Map();
+    for (const l of local.entities) if (l.held?.set && !cardOfSet.has(l.held.set)) cardOfSet.set(l.held.set, l);
     for (const [ref, l] of matched) {
         const set = fileSet(upByRef.get(ref));
         if (set && l.held?.set && !setsHere.has(set)) setsHere.set(set, l.held.set);
     }
-    const setHere = (u) => setsHere.get(fileSet(u)) ?? null;
+    const setHere = (u) => {
+        const set = fileSet(u);
+        return setsHere.get(set) ?? (cardOfSet.has(set) ? set : null);
+    };
     const leaveOut = (u) => {
         const { set: named, ask } = u.source?.covers ?? {}, set = setHere(u) ?? named;
         if (set) partsLeftOut.set(set, [...(partsLeftOut.get(set) ?? []), ask]);
@@ -260,12 +264,16 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     const replaced = new Set(), staying = new Set();
     for (const u of ups) {
         const l = matched.get(u.ref);
-        const covers = u.kind === 'card' && l?.held?.set && u.fields.covers && u.fields.media !== undefined ? u.source?.covers : null;
-        if (!covers || !onOtherPicture(covers, l.held)) continue;
-        replaced.add(l.held.set);
+        const set = u.kind === 'card' && u.fields.media !== undefined ? l?.held?.set ?? setHere(u) : null;
+        if (!set) continue;
+        if (u.fields.covers) {
+            if (!u.source?.covers || !onOtherPicture(u.source.covers, (l?.held?.set ? l : cardOfSet.get(set)).held)) continue;
+            replaced.add(set);
+        }
+        if (!l?.held?.set) continue;
         const prev = baseOf(baseEntities.get(key('card', l.uuid)), 'covers');
         const verdict = decide(u.fields.covers, l.fields.covers ?? null, prev);
-        if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) staying.add(l.held.set);
+        if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) staying.add(set);
     }
     const goneCards = new Set(gone.filter(l => l.kind === 'card' && goes(l)));
     const topicsHere = new Set([...claimed].filter(l => l.kind === 'node').map(l => l.uuid));
@@ -302,7 +310,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             const stays = pictureKept(u) && (f === 'covers' || f === 'media');
             if (stays && verdict !== 'same' && (verdict !== 'conflict' || chosen(ck))) {
                 if (prev) baseFields[f] = prev;
-                if (verdict === 'take') keptOnPicture.set(l.held.set, l);
+                if (verdict !== 'keep') keptOnPicture.set(l.held.set, l);
                 if (verdict !== 'conflict') continue;
             }
             let edited = prev?.edited ? 1 : 0;
@@ -367,7 +375,11 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         // holds down the whole branch: inserting it at the top would be a guess.
         if (u.parentRef != null && parent === undefined) { ambiguous.add(u.ref); continue; }
         // A part of the new picture has no place on the one that stays.
-        if (noPicture(u) || pictureKept(u)) continue;
+        if (noPicture(u)) continue;
+        if (pictureKept(u)) {
+            if (!b || deletedChanged(u, b)) keptOnPicture.set(setHere(u), cardOfSet.get(setHere(u)));
+            continue;
+        }
         if (b) {
             // The learner deleted it. Unchanged in the file: it stays deleted.
             const changed = deletedChanged(u, b);

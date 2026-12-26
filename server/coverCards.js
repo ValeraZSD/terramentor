@@ -317,7 +317,9 @@ export function updateCoverSet(cardId, body) {
         const at = deleteTime(set);
         for (const card of [...live.values()].flat()) if (softDelete('flashcards', card.id, { at })) removedIds.push(card.id);
     })();
-    const saved = readCoverSet(cardsOfSet(set, projectId)[0].id);
+    // Answered from the card that was opened, or a part with two cards would list the other one.
+    const live = cardsOfSet(set, projectId);
+    const saved = readCoverSet((live.find(c => c.id === before.cardId) ?? live[0]).id);
     // The rows of the topic it was edited in: the picture's first card can be in another.
     return { ...saved, rows: rowsOf(before), added, removed: removedIds.length, removedIds };
 }
