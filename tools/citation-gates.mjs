@@ -226,6 +226,16 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['2. First step [[src:1 "at the low end of the range"]]', '2. First step'],
         ['The steps are: [[src:1 "at the low end of the range"]]\n\n1. Start low.\n2. Wait.', 'The steps are:\n\n1. Start low.\n2. Wait.'],
         ['It has two uses: [[src:1 "acts as a precursor for glutathione"]]\n- One\n- Two', 'It has two uses:\n- One\n- Two'],
+        ['- Boiling point [[src:1 "acts as a precursor for glutathione"]] [[src:1]]\n- Colour', '- Boiling point\n- Colour'],
+        ['- Boiling point [[src:1 "acts as a precursor for glutathione"]] [[src:1 "Start at the low end of the range"]]', '- Boiling point'],
+        ['- Boiling point [[src:1 "acts as a precursor for glutathione"]]:\n  - Colour', '- Boiling point:\n  - Colour'],
+        ['- **Boiling point [[src:1 "acts as a precursor for glutathione"]]**\n- Colour', '- **Boiling point**\n- Colour'],
+        ['- Boiling point [[src:1 "acts as a precursor for glutathione"]] (table 2)', '- Boiling point (table 2)'],
+        ['- Het doel [[src:1 "acts as a precursor for glutathione"]]\n- Het middel', '- Het doel\n- Het middel'],
+        ['- Das Ziel [[src:1 "acts as a precursor for glutathione"]]', '- Das Ziel'],
+        ['1. Il cuore [[src:1 "acts as a precursor for glutathione"]]', '1. Il cuore'],
+        ['- IT security [[src:1 "acts as a precursor for glutathione"]]', '- IT security'],
+        ['- To do [[src:1 "acts as a precursor for glutathione"]]', '- To do'],
         ['The doses are: [[src:1 "at the low end of the range"]]\n\n| Age | Dose |\n|---|---|\n| 5 | 2 |', 'The doses are:\n\n| Age | Dose |\n|---|---|\n| 5 | 2 |'],
     );
     holes.push(
@@ -236,14 +246,20 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['- Lava becomes [[src:1 "smooth and often ropey"]].', '- Lava becomes \u201Csmooth and often ropey\u201D.'],
         ['The limit is that [[src:1 "at the low end"]]\n2.5 g a day.', 'The limit is that \u201Cat the low end\u201D\n2.5 g a day.'],
         ['They found that [[src:1 "NAC acts as a precursor"]]\n- more', 'They found that \u201CNAC acts as a precursor\u201D\n- more'],
+        ['- Het bevat [[src:1 "smooth and often ropey"]]', '- Het bevat \u201Csmooth and often ropey\u201D'],
+        ['- Das enth\u00E4lt [[src:1 "smooth and often ropey"]]', '- Das enth\u00E4lt \u201Csmooth and often ropey\u201D'],
+        ['- Il contient [[src:1 "smooth and often ropey"]]', '- Il contient \u201Csmooth and often ropey\u201D'],
+        ['- **It contains [[src:1 "smooth and often ropey"]]**', '- **It contains \u201Csmooth and often ropey\u201D**'],
         ['- Boiling point: [[src:1 "acts as a precursor for glutathione"]]', '- Boiling point: \u201Cacts as a precursor for glutathione\u201D'],
         ['The label says: [[src:1 "NAC acts as a precursor"]]\n\nIt is sold widely.', 'The label says: \u201CNAC acts as a precursor\u201D\n\nIt is sold widely.'],
     );
-    for (const [md, want] of whole.slice(-6)) check(`a label or a lead-in keeps to itself: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
-    for (const [md, want] of holes.slice(-9)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
+    for (const [md, want] of whole.slice(-16)) check(`a label or a lead-in keeps to itself: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
+    for (const [md, want] of holes.slice(-13)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
     // A chat answer has no lifting step: its markers are resolved with the words in them.
     const chat = (md) => resolveCitations(md, SAYS, TEXT).text.split('\n\n---\n')[0];
     for (const [md, want] of [...holes, ...whole]) check(`...and in a chat answer: ${want}`, chat(md) === want, chat(md));
+    const windows = liftQuotes('- Boiling point [[src:1 "acts as a precursor for glutathione"]]\r\n- Colour', SAYS, TEXT).text;
+    check('a label before a Windows line end keeps to itself', windows === '- Boiling point[[src:1]]\r\n- Colour' || windows === '- Boiling point [[src:1]]\r\n- Colour', JSON.stringify(windows));
     const lookup = `${holes[0][0]} Then a lookup.`;
     check('a lookup row after such a sentence keeps its place', chat(lookup).slice(resolvedOffset(lookup, lookup.indexOf(' Then'), Infinity, SAYS, TEXT)) === ' Then a lookup.');
     check('an answer written on from keeps no marker in any spelling', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.') === 'It is so. And more.', withoutCitations('It is so. [[1 "smooth and often ropey"]] And [[src:1]] more.'));

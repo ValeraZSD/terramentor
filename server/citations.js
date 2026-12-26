@@ -374,13 +374,18 @@ const LEADS_ON = /(?:[,:;\u2014\u2013]|(?<!\p{L})(?:that|dat|dass|que|che|\u017C
 const BLOCK_BELOW = /^[ \t]*\n\s*(?:[-*+\u2022](?=\s|$)|\d{1,3}[.)]\s|\||`{3}|~{3})/;
 /** A list item's mark, at the start of its line. */
 const LIST_ITEM = /^\s*(?:[-*+\u2022]|\d{1,3}[.)])\s+/;
-/** Nothing behind the marker on its line, no full stop either: a label ends so, a sentence seldom does. */
-const LINE_ENDS = /^[ \t]*(?:\n|$)/;
+/**
+ * Nothing behind the marker on its line but other markers, a remark in brackets, the end of bold
+ * or a colon, and no full stop: a label ends so, a sentence seldom does.
+ */
+const LINE_ENDS = /^(?:[ \t*_]|\[\[(?:(?!\]\])[^\n])*(?:\]\]|$)|\([^()\n]*(?:\)|$))*:?[ \t*_]*(?:\r?\n|$)/;
 /** What a sentence of two words opens with, or cannot end on: "It contains" has a hole after it, "Boiling point" is a label. */
-const OPEN_SUBJECT = /^\**(?:it|they|this|these|he|she|we|you|het|dit|dat|deze|ze|zij|hij|er|sie|es|das|dies|il|elle|ils|elles|cela|esto|ella|ellos|esso|essa|ele|ela|isso|to|ono|ona|oni|\u043E\u043D|\u043E\u043D\u0430|\u043E\u043D\u043E|\u043E\u043D\u0438|\u044D\u0442\u043E|\u0432\u0456\u043D|\u0432\u043E\u043D\u0430|\u0432\u043E\u043D\u043E|\u0432\u043E\u043D\u0438|\u0446\u0435)(?!\p{L})/iu;
+const OPEN_SUBJECT = /^(?:it|they|this|these|he|she|we|you|het(?= \p{Ll}+t$)|dit|dat|deze|ze|zij|hij|er|sie|es|das(?= \p{Ll})|dies|il(?= \p{Ll}+[td]$)|elle|ils|elles|cela|esto|ella|ellos|esso|essa|ele|ela|isso|to(?! do$)|ono|ona|oni|\u043E\u043D|\u043E\u043D\u0430|\u043E\u043D\u043E|\u043E\u043D\u0438|\u044D\u0442\u043E|\u0432\u0456\u043D|\u0432\u043E\u043D\u0430|\u0432\u043E\u043D\u043E|\u0432\u043E\u043D\u0438|\u0446\u0435)(?!\p{L})/u;
 const OPEN_VERB = /(?<!\p{L})(?:is|are|was|were|means|zijn|waren|betekent|ist|sind|war|bedeutet|est|sont|signifie|es|son|significa|\u00E8|sono|\u00E9|s\u00E3o|jest|s\u0105|\u0454|\u044D\u0442\u043E|\u0446\u0435)$/iu;
-/** How much of the text behind a marker is read. */
-const AFTER = 40;
+/** A list item's words with a small first letter: "Het doel" and "Das Ziel" open with an article, "IT security" with a name. */
+const opening = (line) => line.replace(LIST_ITEM, '').replace(/^\*+/, '').replace(/^\p{Lu}(?!\p{Lu})/u, c => c.toLowerCase());
+/** How much of the text behind a marker is read: enough for the next marker and its words. */
+const AFTER = 400;
 
 /**
  * Did the writer use a marker's words as part of its own sentence ("It is
@@ -403,7 +408,7 @@ function speaksThrough(before, gap, after, quote) {
     // The words are already said, and the marker only points at them.
     if (quoted.filter(w => said.includes(w)).length * 2 > quoted.length) return false;
     if (LEADS_ON.test(line)) return !(line.endsWith(':') && BLOCK_BELOW.test(after));
-    if (LIST_ITEM.test(line) && LINE_ENDS.test(after) && !OPEN_SUBJECT.test(line.replace(LIST_ITEM, '')) && !OPEN_VERB.test(line)) return false;
+    if (LIST_ITEM.test(line) && LINE_ENDS.test(after) && !OPEN_SUBJECT.test(opening(line)) && !OPEN_VERB.test(line)) return false;
     return said.length > 0 && said.length <= 2 && /\p{Ll}$/u.test(line) && /^\p{Ll}/u.test(quote);
 }
 
