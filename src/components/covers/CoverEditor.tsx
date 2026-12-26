@@ -251,7 +251,7 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
         const found = withTwins(pressed, back ? bare : bare.filter(l => !takenOff.has(l))).slice(0, Math.max(0, MAX_COVERS - shapes.length));
         if (!found.length) return;
         remember();
-        const made = coversOn(found, labels ?? [], shapes, first, earlier());
+        const made = coversOn(found, labels ?? [], shapes, first, earlier(), shown ?? undefined);
         setShapes([...shapes, ...made]);
         const read = made.filter((s, i) => s.name && s.name === found[i].name);
         if (read.length) setNamesRead(true);

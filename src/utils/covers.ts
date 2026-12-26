@@ -92,13 +92,18 @@ const labelsUnder = (labels: FoundLabel[], s: Cover) => labels.filter(l => share
 /** The sure names of the found labels under a cover. */
 const spokenUnder = (labels: FoundLabel[], s: Cover) => labelsUnder(labels, s).flatMap(l => spoken(l) ?? []);
 /**
- * Is the cover about as wide as the one word under it? A wider one hides more than was read there: over
- * "Left atrium", with only "Left" read, it is no twin of another "Left". Height says nothing: a finger
- * draws a box higher than the word.
+ * Is the cover about as long as the one word under it? A longer one hides more than was read there: over
+ * "Left atrium", with only "Left" read, it is no twin of another "Left". A short word has a letter's height
+ * to spare. Across the word there is more room, for a finger draws a box higher than the word.
+ * Measured in the picture's own pixels (`w`, `h`): in a wide picture a fraction of the height is less than one of the width.
  */
-const coversJust = (labels: FoundLabel[], s: Cover) => {
+const coversJust = (labels: FoundLabel[], s: Cover, { w, h }: { w: number; h: number }) => {
     const words = labelsUnder(labels, s).filter(isWord);
-    return words.length === 1 && s.at[2] - s.at[0] <= (words[0].at[2] - words[0].at[0]) * 1.5;
+    if (words.length !== 1) return false;
+    const side = ({ at }: { at: Box }) => [(at[2] - at[0]) * w, (at[3] - at[1]) * h];
+    const word = side(words[0]), cover = side(s);
+    const along = word[1] > word[0] * 1.5 ? 1 : 0, across = 1 - along;
+    return cover[along] <= Math.max(word[along] * 1.5, word[along] + word[across]) && cover[across] <= word[across] * 5;
 };
 
 /** `chosen` and every label of `labels` that says the same as one of them: a name printed twice is one part with two covers. */
@@ -112,11 +117,11 @@ export function withTwins(chosen: FoundLabel[], labels: FoundLabel[]): FoundLabe
  * that say the same are one part, and so is one whose twin already has a cover
  * of its own: under "Left ventricle" in one cover, "ventricle" is only a piece.
  * A part whose cover was taken off before (`before`, as in `nameThere`) has its
- * own name again. Numbers start at `n`.
+ * own name again. Numbers start at `n`. `size`: the picture's, in pixels.
  */
-export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = []): Cover[] {
+export function coversOn(chosen: FoundLabel[], labels: FoundLabel[], shapes: Cover[], n: number, before: Cover[][] = [], size = { w: 1, h: 1 }): Cover[] {
     const partOf = new Map<string, { n: number; name: string }>();
-    for (const s of shapes) if (coversJust(labels, s)) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
+    for (const s of shapes) if (coversJust(labels, s, size)) for (const said of spokenUnder(labels, s)) if (!partOf.has(said)) partOf.set(said, { n: s.n, name: nameOfCover(shapes, s.n) });
     return chosen.map((l): Cover => {
         const said = spoken(l), part = (said && partOf.get(said)) || { n: n++, name: nameThere(l.at, shapes, before) || l.name };
         if (said) partOf.set(said, part);

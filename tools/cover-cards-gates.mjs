@@ -981,6 +981,17 @@ section('the page: moving, stretching, listing');
         same('…but a cover over much more than the word is not its twin', page.coversOn([hand[2]], hand, [{ n: 2, kind: 'box', at: [0.02, 0.02, 0.5, 0.28], name: 'Whole hand' }], 4).map(s => [s.n, s.name]), [[4, 'PHALANGES']]);
         same('…nor is one over two words of which one was read', page.coversOn([said('Left', 0.7, 0.7)], [said('Left', 0.1, 0.1), said('Left', 0.7, 0.7)], [{ n: 2, kind: 'box', at: [0.1, 0.1, 0.3, 0.14], name: 'Left atrium' }], 4).map(s => [s.n, s.name]), [[4, 'Left']]);
         same('…while one drawn by a finger, higher than the word, is', page.coversOn([hand[2]], hand, [{ n: 2, kind: 'box', at: [0.09, 0.04, 0.21, 0.2], name: 'Finger bones' }], 4).map(s => s.n), [2]);
+        const twinOf = (word, cover) => page.coversOn([{ ...hand[2], name: word.name }], [word, { ...hand[2], name: word.name }], [{ n: 2, kind: 'box', at: cover, name: 'Mine' }], 4)[0].n;
+        same('…a short word, one written upwards, and neither a piece of a longer one nor of a region', [
+            twinOf({ at: [0.1, 0.1, 0.13, 0.125], name: 'Ear', sure: true }, [0.092, 0.095, 0.142, 0.13]),
+            twinOf({ at: [0.05, 0.3, 0.08, 0.55], name: 'Temperature', sure: true }, [0.038, 0.29, 0.092, 0.56]),
+            twinOf({ at: [0.1, 0.1, 0.13, 0.19], name: 'Left', sure: true }, [0.1, 0.1, 0.13, 0.55]),
+            twinOf({ at: [0.1, 0.1, 0.2, 0.13], name: 'Aorta', sure: true }, [0.09, 0.09, 0.22, 0.33]),
+        ], [2, 2, 4, 4]);
+        const inPixels = (w, h, word, cover) => { const at = ([x, y, dx, dy]) => [x / w, y / h, (x + dx) / w, (y + dy) / h], ears = [word, [w * 0.8, h * 0.8, word[2], word[3]]].map(b => ({ at: at(b), name: 'Ear', sure: true })); return page.coversOn([ears[1]], ears, [{ n: 2, kind: 'box', at: at(cover), name: 'Mine' }], 4, [], { w, h })[0].n; };
+        same('…the same in a wide picture and in a tall one', [[2000, 500], [600, 1800]].map(([w, h]) => [
+            inPixels(w, h, [100, 100, 34, 20], [92, 90, 50, 40]), inPixels(w, h, [100, 100, 34, 20], [98, 98, 165, 24]), inPixels(w, h, [100, 100, 34, 20], [98, 96, 68, 28]),
+        ]), [[2, 4, 4], [2, 4, 4]]);
         same('…and a part covered again has the name the learner gave it, not the one read there', page.coversOn([hand[1], hand[2]], hand, [], 4, [[{ n: 1, kind: 'box', at: hand[1].at, name: 'Carpus' }], fingers]).map(s => s.name), ['Carpus', 'PHALANGES']);
         // A province in large letters, broken around the town between its halves.
         const large = (name, x, y) => ({ at: [x, y, x + 0.12, y + 0.05], name, sure: true }), lake = [0.05, 0.05, 0.4, 0.4];
