@@ -548,7 +548,8 @@ export const STATES = {
 
     async 'topic-assistant'(page, { ids }) {
         await page.go(`/project/${ids.project}/tree/${ids.study}`, 'Details');
-        await page.press(`document.querySelector('[aria-label="Ask the assistant"]')`, 'the assistant');
+        // The topic's own button; on a phone, the assistant's place in the bottom bar.
+        await page.press(`document.querySelector('[aria-label="Ask the assistant"], [data-place="assistant"]')`, 'the assistant');
         await page.waitFor(`document.querySelector('aside[aria-label="Assistant"]')`, 'the assistant drawer');
         await sleep(1000);
     },

@@ -4,6 +4,8 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
 import DetailPanel from './DetailPanel';
+import { TalkLineOverPage } from './talk/TalkLine';
+import { TalkEdgeOverPage } from './talk/TalkWay';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
@@ -561,14 +563,13 @@ export default function Workspace() {
                     <aside
                         ref={panelRef}
                         className={isMobile
-                            // It ends above the task bar, which then has the
-                            // home indicator's strip under it (`TaskDock`), and
-                            // stacks over the bar at rest, so a dialog opened in
-                            // here covers it.
+                            // It ends above the task bar and the places, which stay
+                            // in reach under it as on every page, and stacks over
+                            // both, so a dialog opened in here covers them.
                             ? 'fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface'
                             : `bg-surface ${fit.center ? 'border-s border-line' : ''} flex flex-col shrink-0 overflow-hidden relative`}
                         style={isMobile
-                            ? { bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }
+                            ? { bottom: 'calc(var(--phone-nav-h, 0px) + var(--phone-task-h, 0px))', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-nav-h, 0px) - var(--phone-task-h, 0px))' }
                             : { width: fit.panel }}
                     >
                         {/* Only while there is width to trade with the
@@ -580,7 +581,9 @@ export default function Workspace() {
                                 onMouseDown={handleMouseDown}
                             />
                         )}
-                        <DetailPanel />
+                        {isMobile && <TalkLineOverPage />}
+                        <div className={isMobile ? 'min-h-0 flex-1' : 'contents'}><DetailPanel /></div>
+                        {isMobile && <TalkEdgeOverPage />}
                     </aside>
                 )}
             </div>

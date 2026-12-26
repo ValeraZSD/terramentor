@@ -300,8 +300,9 @@ export function createSyncDriver(deps) {
             })();
         } else if (step === 'up' && !s.notices.has('library_full')) setFirstCopy(db, 'up-files');
         const heldBefore = overPlan(s.files);
-        const files = await fileRound(db, stores, master, { now: now() });
-        s.files = fileState(db, stores);
+        const stopped = () => s.stopping;
+        const files = await fileRound(db, stores, master, { now: now(), stopped });
+        s.files = await fileState(db, stores, { stopped });
         // A file the plan just refused: the storage bar is asked again now, or
         // it shows room beside "waits for room" until the 5-minute refresh.
         const planRefused = overPlan(s.files) > heldBefore;

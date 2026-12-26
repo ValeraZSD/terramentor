@@ -150,6 +150,7 @@ let endpointsFor = () => ({ available: true, endpoints: [] });
 // What GET /api/ai/connections answers the real connection list.
 let connectionsReply = { connections: [], activeId: null, kinds: {} };
 // What GET /api/live/history answers the real Labs panel.
+let talkReply = { on: false, refused: true, ready: true, model: 'gemini-live-1', limitUsd: 0.5, session: null };
 let historyReply = { pricedAt: '2026-12-16', switchRefused: false, recordRefused: false, sessions: [] };
 // GET /api/ai/jobs, for the real "which model does each job"; false: it fails.
 let jobsAnswer = true;
@@ -162,6 +163,7 @@ globalThis.__api = async (name, args) => {
     if (name === 'getAIStatus') return status;
     if (name === 'getConnections') return connectionsReply;
     if (name === 'liveHistory') return historyReply;
+    if (name === 'talkStatus') return talkReply;
     if (name === 'removeConnection') { connectionsReply = { ...connectionsReply, connections: connectionsReply.connections.filter((c) => c.id !== args[0]) }; return { ...connectionsReply, revoked: null }; }
     if (name === 'getAIJobs') { if (!jobsAnswer) throw new Error('stub'); return jobsReply; }
     if (name === 'getModels') return { success: true, models: installed };
@@ -360,7 +362,8 @@ console.log('\nremoving a spare connection is told to the page');
 // ── Labs, where the server refuses its switch ─────────────────────────────
 console.log('\nLabs offers its switch only where the server takes it');
 const pastSession = { id: 7, startedAt: '2026-12-01T10:00:00.000Z', endedAt: '2026-12-01T10:05:00.000Z', liveMs: 300000, replies: 4, marks: 2, usd: 0.12, recorded: true };
-const mountLabs = async (switchRefused, sessions, { recordRefused = false, values = {} } = {}) => {
+const mountLabs = async (switchRefused, sessions, { recordRefused = false, talkRefused = true, values = {} } = {}) => {
+    talkReply = { ...talkReply, refused: talkRefused };
     historyReply = { pricedAt: '2026-12-16', switchRefused, recordRefused, sessions };
     await act(async () => root.unmount());
     root = createRoot(host);
@@ -375,6 +378,7 @@ ok('where it is refused and nothing is past, Labs is not drawn', host.innerHTML 
 await mountLabs(true, [pastSession]);
 ok('where it is refused, past sessions stay and the switch does not', !labsSwitch() && host.textContent.includes('Past sessions') && !!host.querySelector('button'), host.innerHTML.slice(0, 200));
 const labsSwitches = () => [...host.querySelectorAll('[role="switch"]')].map((s) => s.getAttribute('aria-label')).join(', ');
+const limitControl = () => host.querySelector('[aria-label="Spending limit for one talk"]');
 const teacherOn = { labs_screen_teacher: 'on', labs_screen_teacher_record: 'on' };
 await mountLabs(true, [], { values: teacherOn });
 ok('where only the Labs switch is refused, a teacher already on keeps its record switch', labsSwitches() === 'Keep a record of each session', labsSwitches());
@@ -385,6 +389,17 @@ await mountLabs(true, [], { recordRefused: true, values: teacherOn });
 ok('where both are refused, a teacher already on brings back neither', host.innerHTML === '', host.innerHTML.slice(0, 160));
 await mountLabs(false, [], { recordRefused: true, values: teacherOn });
 ok('where only the record is refused, only the Labs switch is offered', labsSwitches() === 'Screen teacher', labsSwitches());
+await mountLabs(true, [], { recordRefused: true, talkRefused: false });
+ok('where only talking is taken, Labs offers that switch alone, and no limit while it is off', labsSwitches() === 'Talk with the tutor' && !limitControl(), labsSwitches());
+const before = writes.length;
+await act(async () => labsSwitch()?.click());
+await flush();
+ok('…and pressing it asks before it writes', writes.length === before && document.body.textContent.includes('Turn on talking with the tutor?'), JSON.stringify(writes.slice(before)));
+await mountLabs(true, [], { recordRefused: true, talkRefused: false, values: { labs_talk: 'on', labs_talk_limit: '1' } });
+ok('while it is on, its limit is shown', !!limitControl(), host.textContent.slice(0, 300));
+await act(async () => labsSwitch()?.click());
+await flush();
+ok('…and turning it off is written at once', writes.some(([key, value]) => key === 'labs_talk' && value === 'off'), JSON.stringify(writes.slice(-2)));
 
 await act(async () => root.unmount());
 rmSync(scratch, { recursive: true, force: true });

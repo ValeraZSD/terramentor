@@ -79,6 +79,9 @@ export function useFlashcardKeys({ enabled = true, onFlip, onRate, onUndo, flipp
             // dialog has focused.
             const own = run?.current;
             if ([...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].some(d => !own || !d.contains(own))) return;
+            // So does a small panel over the session (the talk's, a help mark's),
+            // wherever focus is: the button just pressed in it may be gone.
+            if (document.querySelector('[data-panel-popover]')) return;
             // Nor from the Explain panel over the card: its keys are its own.
             if ((e.target as Element | null)?.closest?.('[data-selection-explain]')) return;
 

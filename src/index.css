@@ -1133,6 +1133,16 @@ html[data-larger-ui] [data-switch-spill] {
   animation: glow-breathe 2s ease-in-out infinite;
 }
 
+@keyframes talk-hint {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: none; }
+}
+
+.animate-talk-hint {
+  /* Once the orb has flown to the button it speaks of. */
+  animation: talk-hint 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.15) 0.42s both;
+}
+
 @keyframes toast-blip {
   0% { transform: scale(1); }
   35% { transform: scale(1.045); }

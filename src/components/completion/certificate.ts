@@ -45,7 +45,7 @@ export interface CertificateContent {
     /** "Course complete" — the small line above the name. */
     eyebrow: string;
     title: string;
-    /** The date it was finished. */
+    /** The date it was finished; empty when the chart ends on it. */
     subtitle: string;
     stats: CertificateStat[];
     /** One or two sentences: the span, and how it sat against the plan. */
@@ -88,6 +88,7 @@ export const STAT_VALUE_MIN = 32;
  *  and "4 godz…" read as one run of text. */
 export const STAT_VALUE_GAP = 40;
 const STAT_LABEL_SIZE = 26;
+const STAT_LABEL_MIN = 19;
 const STAT_ROW_H = 128;
 /** The tick on the corner of the disc, which is what says "finished" at a glance. */
 const BADGE_R = 30;
@@ -140,7 +141,7 @@ export function fitSize(maxWidth: number, max: number, min: number, measureAt: (
     return Math.max(px, min);
 }
 
-export interface StatBox { x: number; y: number; w: number; value: string; valueSize: number; label: string }
+export interface StatBox { x: number; y: number; w: number; value: string; valueSize: number; label: string; labelSize: number }
 export interface BarBox { x: number; y: number; w: number; h: number; empty: boolean }
 
 export interface CertificateLayout {
@@ -207,9 +208,9 @@ export function layoutCertificate(content: CertificateContent, measure: Measure)
     const titleLine = Math.round(titleSize * 1.16);
     y += titleLines.length * titleLine;
 
-    y += 20;
+    y += content.subtitle ? 20 : 0;
     const subtitleY = y;
-    y += SUBTITLE_SIZE;
+    y += content.subtitle ? SUBTITLE_SIZE : 0;
 
     const rules: number[] = [];
     y += RULE_GAP;
@@ -223,6 +224,8 @@ export function layoutCertificate(content: CertificateContent, measure: Measure)
     const columns = 2;
     const cellW = inner.w / columns;
     content.stats.forEach((stat, i) => {
+        // Set smaller before it is cut: a long label ends in the date it is there for.
+        const labelSize = fitSize(cellW - 24, STAT_LABEL_SIZE, STAT_LABEL_MIN, px => measure(stat.label, px, 400));
         const row = Math.floor(i / columns);
         const last = i === content.stats.length - 1 && content.stats.length % columns === 1;
         stats.push({
@@ -231,7 +234,8 @@ export function layoutCertificate(content: CertificateContent, measure: Measure)
             w: cellW,
             value: stat.value,
             valueSize: fitSize(cellW - STAT_VALUE_GAP, STAT_VALUE_SIZE, STAT_VALUE_MIN, px => measure(stat.value, px, 600)),
-            label: ellipsize(stat.label, cellW - 24, s => measure(s, STAT_LABEL_SIZE, 400)),
+            label: ellipsize(stat.label, cellW - 24, s => measure(s, labelSize, 400)),
+            labelSize,
         });
     });
     if (content.stats.length) y += Math.ceil(content.stats.length / columns) * STAT_ROW_H;
@@ -402,7 +406,7 @@ export function paintCertificate(ctx: Ctx, layout: CertificateLayout, content: C
         // ends, so it still sits on its label.
         centred(ctx, stat.value, stat.x, stat.y + STAT_VALUE_SIZE - stat.valueSize);
         ctx.fillStyle = palette.muted;
-        ctx.font = `400 ${STAT_LABEL_SIZE}px ${FONT}`;
+        ctx.font = `400 ${stat.labelSize}px ${FONT}`;
         centred(ctx, stat.label, stat.x, stat.y + STAT_VALUE_SIZE + 12);
     }
 
