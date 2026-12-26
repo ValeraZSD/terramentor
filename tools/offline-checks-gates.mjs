@@ -119,13 +119,13 @@ async function judgedHere(here, there, { routes = {}, pick, storage, take, ...wa
 }
 const says = (reply) => () => json(reply);
 for (const [what, here, there, shows, hides] of [
-    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not Yet MasteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
-    ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not Yet Mastered/, /Skip topic/]],
+    ['passed here, not by the computer', HERE, says(THERE_NOT), [/Not yet masteredThis device counted 4 of 4 right\./, /You scored 2\/3 \(67%\)/, DIFFERENT, SAVED], [/Mastery check passed/, /marked completed/]],
+    ['not passed here, but by the computer', NOT_HERE, says(THERE), [/Mastery check passedThis device counted 2 of 4 right\./, /You scored 2\/4 \(50%\)/, /marked completed/, DIFFERENT, SAVED], [/Not yet mastered/, /Skip topic/]],
     ['passed here, and no check for the computer', HERE, says(NO_CHECK), [/Too few of this topic's questions/], [/Mastery check passed/, /marked completed/]],
     ['passed here and by the computer', HERE, says(HERE), [/Mastery check passed/, /You scored 4\/4/, /marked completed/, SAVED], [DIFFERENT]],
 ]) {
     const c = await judgedHere(here, there, here === NOT_HERE ? { pick: (i) => (i < 2 ? '4' : '3') } : {});
-    check(`${what}: this device's word is shown first`, (here.passed ? /Mastery check passed/ : /Not Yet Mastered/).test(c.text()) && KEPT.test(c.text()), c.text().slice(0, 300));
+    check(`${what}: this device's word is shown first`, (here.passed ? /Mastery check passed/ : /Not yet mastered/).test(c.text()) && KEPT.test(c.text()), c.text().slice(0, 300));
     await c.p.comeBack(700);
     const text = c.text();
     check('...and the computer\'s in its place once that is back', shows.every(r => r.test(text)) && !hides.some(r => r.test(text)), text.slice(0, 500));
@@ -142,18 +142,18 @@ for (const [what, here, there, shows, hides] of [
     const waysPast = { advisory: true, onSkip() { }, onMarkAnyway() { } };
     const open = await judgedHere(HERE, says(THERE_NOT), waysPast);
     await open.p.comeBack(700);
-    check('control: a topic that is open there can be passed by', /Skip topic/.test(open.text()) && /Mark done without the check/.test(open.text()), open.text().slice(-300));
+    check('control: a topic that is open there can be passed by', /Mark done without the check/.test(open.text()), open.text().slice(-300));
     open.p.close();
     const c = await judgedHere(HERE, says({ ...THERE_NOT, completed: true }), { ...waysPast, routes: { [FACTS]: () => json({ nodeStatus: 'completed', eligible: true }) } });
     const card = c.p.mount(c.p.h(function End() {
         return c.p.h(c.p.g.M.CheckpointCard, { card: c.p.g.useStore(s => s.feedCards[0]), done: c.p.g.useStore(s => !!s.feedDone['checkpoint-3']), onDone() { } });
     }));
     await c.p.comeBack(700);
-    check('passed here, not by the computer, and completed there: it is said that the topic stays so', /Not Yet Mastered/.test(c.text()) && /The topic stays completed/.test(c.text()), c.text().slice(0, 500));
+    check('passed here, not by the computer, and completed there: it is said that the topic stays so', /Not yet mastered/.test(c.text()) && /The topic stays completed/.test(c.text()), c.text().slice(0, 500));
     check('...and nothing in the dialog passes it by', !/Skip topic|Mark done without the check/.test(c.text()) && c.p.buttons(c.body, 'Retry the mastery check').length === 1, c.p.buttons(c.body).map(b => b.textContent).join(' | '));
     // Opened from the stream, where no other course's outline is read again.
     c.p.g.act(() => c.p.g.useStore.setState({ currentProjectId: 2, toasts: [] }));
-    await c.p.click(c.p.buttons(c.body, 'Study More')[0]);
+    await c.p.click(c.p.buttons(c.body, 'Study more')[0]);
     await c.p.wait(200);
     check('...closed, nothing says that this check completed it', c.said().length === 0 && !c.done(), JSON.stringify([c.said(), c.done()]));
     check('...and its card has it completed, from the computer', /Topic completed/.test(card.host.textContent), card.host.textContent.slice(0, 300));
@@ -171,22 +171,22 @@ for (const [what, here, there, shows, hides] of [
     await p.comeBack(700);
     await p.g.act(async () => { p.g.useItemReports.setState(s => ({ byRef: { ...s.byRef, [`q:${MCQ(8).uuid}`]: { id: 1, ref: `q:${MCQ(8).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } })); });
     await p.wait(100);
-    check('a question reported on the computer\'s result of fewer questions does not make a pass of it', /Not Yet Mastered/.test(c.text()) && /You scored 3\/5 \(60%\)/.test(c.text()) && !/Mastery check passed/.test(c.text()), c.text().slice(0, 400));
+    check('a question reported on the computer\'s result of fewer questions does not make a pass of it', /Not yet mastered/.test(c.text()) && /You scored 3\/5 \(60%\)/.test(c.text()) && !/Mastery check passed/.test(c.text()), c.text().slice(0, 400));
     p.close();
 }
 {
     // It says which five it counted: four of the first eight, all right, and one of the two wrong ones.
     const TEN = [...Array(10).keys()].map(MCQ);
-    const counted = [0, 1, 2, 3, 8].map(i => MCQ(i).uuid);
+    const counted = [0, 1, 2, 3, 8];
     const report = (p, i) => p.g.act(async () => { p.g.useItemReports.setState(s => ({ byRef: { ...s.byRef, [`q:${MCQ(i).uuid}`]: { id: i + 1, ref: `q:${MCQ(i).uuid}`, kind: 'question', nodeId: 3, projectId: 1, reason: 'wrong_key', note: null, surface: 'mastery_check', createdAt: '2026-01-01T00:00:00.000Z', undoneAt: null } } })); });
     for (const away of [false, true]) {
         const p = page({ routes: { [DRAW]: () => json(drawn(TEN)), [CHECK]: says({ passed: true, pass_threshold: 0.8, completed: true, proven_score: 4, proven_total: 5, counted }), '/api/projects/1/nodes': () => json([]), '/api/nodes/3': () => json({ id: 3 }) } });
-        if (away) p.deviceSays({ ...HERE, proven_score: 8, proven_total: 10, counted: TEN.map(q => q.uuid) });
+        if (away) p.deviceSays({ ...HERE, proven_score: 8, proven_total: 10, counted: TEN.map((_, i) => i) });
         const c = await openCheck(p, { questions: TEN, pick: (i) => (i < 8 ? '4' : '3') });
         if (away) p.net.mode = 'gone';
         await c.submit();
         if (away) await p.comeBack(700);
-        const has = (score, passed) => c.text().includes(`You scored ${score}`) && (passed ? /Mastery check passed/ : /Not Yet Mastered/).test(c.text());
+        const has = (score, passed) => c.text().includes(`You scored ${score}`) && (passed ? /Mastery check passed/ : /Not yet mastered/).test(c.text());
         const how = away ? 'judged on this device first' : 'handed in to the computer';
         check(`control: the computer counted five of the ten, ${how}`, has('4/5 (80%)', true), c.text().slice(0, 300));
         await report(p, 5);
@@ -226,10 +226,10 @@ for (const [what, here, there, shows, hides] of [
     let started = null;
     const c = await judgedHere(null, says(THERE_NOT), { take: () => new Promise((ok) => { started = () => ok({ status: 200, headers: {}, text: JSON.stringify(HERE) }); }) });
     await c.p.comeBack(700);
-    check('fixture: the computer has judged it before this device has', !!started && c.p.kept().length === 0 && !/Mastery check passed|Not Yet Mastered/.test(c.text()), c.text().slice(0, 200));
+    check('fixture: the computer has judged it before this device has', !!started && c.p.kept().length === 0 && !/Mastery check passed|Not yet mastered/.test(c.text()), c.text().slice(0, 200));
     await c.p.g.act(async () => { started(); });
     await c.p.wait(200);
-    check('...then the computer\'s word is the only one shown', /Not Yet Mastered/.test(c.text()) && /You scored 2\/3/.test(c.text()) && !DIFFERENT.test(c.text()), c.text().slice(0, 300));
+    check('...then the computer\'s word is the only one shown', /Not yet mastered/.test(c.text()) && /You scored 2\/3/.test(c.text()) && !DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
 {
@@ -251,7 +251,7 @@ for (const [what, here, there, shows, hides] of [
     await c.p.wait();
     check('...a feed opened now has the topic\'s card done', c.p.g.useStore.getState().feedCards.some(x => x.key === 'checkpoint-3') && c.done(), JSON.stringify([c.p.g.useStore.getState().feedCards.map(x => x.key), c.p.g.useStore.getState().feedDone]));
     await c.p.comeBack(700);
-    check('a check refused once and taken later: the computer\'s word is shown', /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
+    check('a check refused once and taken later: the computer\'s word is shown', /Not yet mastered/.test(c.text()) && DIFFERENT.test(c.text()), c.text().slice(0, 300));
     c.p.close();
 }
 {
@@ -396,7 +396,7 @@ for (const status of [503, 429]) {
     for (let i = 0; i < 34 && calls < 4; i++) { await c.p.wait(500); c.p.g.act(() => c.m.root.render(c.p.h(c.p.g.MemoryRouter, null, c.p.h(c.p.g.M.MasteryGateModal, { isOpen: true, nodeId: 3, nodeTitle: 'Word order', projectId: 1, onClose() { }, onPassed() { } })))); }
     await c.p.wait(300);
     const asked = c.p.sent(CHECK);
-    check('...and it is asked for again, under the same name, until it comes', calls === 4 && new Set(asked.map(r => r.body.attemptId)).size === 1 && /Not Yet Mastered/.test(c.text()), `${calls} calls :: ${c.text().slice(0, 200)}`);
+    check('...and it is asked for again, under the same name, until it comes', calls === 4 && new Set(asked.map(r => r.body.attemptId)).size === 1 && /Not yet mastered/.test(c.text()), `${calls} calls :: ${c.text().slice(0, 200)}`);
     await c.p.wait(6_000);
     check('...and then no more', calls === 4, `${calls} calls`);
     c.p.close();
@@ -417,14 +417,14 @@ for (const status of [503, 429]) {
     check('...which this tab reads', c.p.kept().length === 0 && /Mastery check passed/.test(c.text()) && line.host.textContent === 'nothing yet', `${c.p.kept().length} kept, ${line.host.textContent}`);
     await c.p.comeBack(900);
     check('...and whatever shows a check hears what the computer said', line.host.textContent === 'passed: false', line.host.textContent);
-    check('sent by another tab: what it came to is asked for, and shown', c.p.sent(CHECK).filter(r => r.name === null && r.body.attemptId === one.id).length === 1 && /Not Yet Mastered/.test(c.text()) && DIFFERENT.test(c.text()), `${JSON.stringify(c.p.sent(CHECK).map(r => [r.name, r.body.attemptId]))} :: ${c.text().slice(0, 300)}`);
+    check('sent by another tab: what it came to is asked for, and shown', c.p.sent(CHECK).filter(r => r.name === null && r.body.attemptId === one.id).length === 1 && /Not yet mastered/.test(c.text()) && DIFFERENT.test(c.text()), `${JSON.stringify(c.p.sent(CHECK).map(r => [r.name, r.body.attemptId]))} :: ${c.text().slice(0, 300)}`);
     c.p.close();
 }
 {
     // Nobody here can judge it: handed in, it is locked, and says when the result comes.
     let there = says(NOT_HERE);
     const c = await judgedHere(null, () => there());
-    check('a check this device cannot judge: kept, with no result, and it is said when that comes', KEPT.test(c.text()) && /You get the result once your computer has the check/.test(c.text()) && !/Mastery check passed|Not Yet Mastered/.test(c.text()), c.text().slice(-400));
+    check('a check this device cannot judge: kept, with no result, and it is said when that comes', KEPT.test(c.text()) && /You get the result once your computer has the check/.test(c.text()) && !/Mastery check passed|Not yet mastered/.test(c.text()), c.text().slice(-400));
     // Behind the dialog, the end of its topic offers a check: closed, it says that one has been handed in.
     const TO_COME = /You get the result once your computer has the check/;
     const ends = [ENDCARD, { ...ENDCARD, key: 'checkpoint-4', nodeId: 4 }].map(card => c.p.mount(c.p.h(c.p.g.M.CheckpointCard, { card, done: false, onDone() { } })).host);

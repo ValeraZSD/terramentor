@@ -701,6 +701,30 @@ scenario('what the phone showed is read again when the computer is back', async 
     c.check('back, and nobody on the page: all of it is read again', await until(async () => { const now = await cards(); return now.includes(fresh) && !now.includes(shown[0]); }, 15_000), await cards());
 });
 
+scenario('an outline keeps what was answered while the answers are on their way', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(3);
+    await tab.run(inPage.keep, mine.id);
+    await c.off(g, tab);
+    for (const card of mine.cards.slice(0, 2)) c.expect((await tab.run(inPage.rate, mine.node, card, 'easy')).name);
+    await tab.run((id) => t.useStore.getState().openProject(id), mine.id);
+    const seen = () => tab.run(() => t.useStore.getState().nodes[0]?.seen);
+    c.check('without the computer it counts them', await until(async () => (await seen()) === 2, 15_000), await seen());
+    await tab.run(() => { globalThis.shown = []; t.useStore.subscribe((s, was) => { if (s.nodes !== was.nodes) globalThis.shown.push(s.nodes[0]?.seen); }); });
+    let arrive;
+    const sent = new Promise((ok) => { arrive = ok; });
+    await c.back(g, tab, (r) => (isCopy(r) ? 'cut' : r.id ? { hold: sent } : 'pass'));
+    await until(() => g.log.some((r) => r.id && r.name));
+    await sleep(1_500);
+    const early = await tab.run(() => globalThis.shown);
+    arrive();
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    c.check('back, and they are sent: it is read again from the computer', await until(() => tab.run(() => t.useStore.getState().nodes[0]?.title === 'Renamed there'), 15_000), await tab.run(() => t.useStore.getState().nodes[0]?.title));
+    const all = await tab.run(() => globalThis.shown);
+    c.check('…and at no moment it counted fewer', all.every((n) => n === 2), [early, all]);
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);
@@ -2789,9 +2813,9 @@ scenario('a mastery check passed in the app that the computer does not pass, wit
     const { mine, p } = await passedAway(c, 'otherwise', fewerLeft(3));
     await p.g.back();
     await isBack(p);
-    c.check('the computer has judged it on the four questions it still has: its result is the one shown', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 3/4 (75%)'), await dialogText(p));
+    c.check('the computer has judged it on the four questions it still has: its result is the one shown', await saysThere(p, 'Not yet mastered') && await saysThere(p, 'You scored 3/4 (75%)'), await dialogText(p));
     const said = await dialogText(p);
-    c.check('…with why it is another, straight under it, and nothing left of the first', /Not Yet Mastered\s+This device counted 7 of 8 right\. Your computer's result counts/.test(said) && !/Mastery check passed|marked completed|Saved on this device/.test(said), said);
+    c.check('…with why it is another, straight under it, and nothing left of the first', /Not yet mastered\s+This device counted 7 of 8 right\. Your computer's result counts/.test(said) && !/Mastery check passed|marked completed|Saved on this device/.test(said), said);
     const held = checksOf(mine.topic);
     given++; heldOnce += held.evidence === 1 && held.attempts === 1;
     c.check('the computer holds it once, not passed', same(held, { evidence: 1, attempts: 1, answers: 8, status: 'not_started' }) || same(held, { evidence: 1, attempts: 1, answers: 8, status: 'in_progress' }), held);
@@ -2881,7 +2905,7 @@ scenario('a mastery check with questions this phone\'s copy has not', async (c) 
     c.check('handed in without it: kept, and no result is made up from half of it', await saysThere(p, 'Saved on this device') && await saysThere(p, 'You get the result once your computer has the check') && !/passed|Mastered|You scored/.test(await dialogText(p)), await dialogText(p));
     await p.g.back();
     await isBack(p);
-    c.check('the computer is on: its result comes by itself', await saysThere(p, 'Not Yet Mastered') && await saysThere(p, 'You scored 5/10 (50%)'), await dialogText(p));
+    c.check('the computer is on: its result comes by itself', await saysThere(p, 'Not yet mastered') && await saysThere(p, 'You scored 5/10 (50%)'), await dialogText(p));
     c.check('…and nothing says that there was another', !(await dialogText(p)).includes(DIFFERENTLY), await dialogText(p));
     const held = checksOf(mine.topic);
     given++; heldOnce += held.evidence === 1 && held.attempts === 1;

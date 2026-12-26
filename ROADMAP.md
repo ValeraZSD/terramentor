@@ -21,8 +21,10 @@ fails is rewritten, and if every rewrite fails, the last one is shown with the f
 against it. Anything the check could not read is marked unchecked, and an unchecked question
 never counts as proof that you know a topic. Anything wrong that gets through can be flagged
 where it appears, and each kind of mistake that gets through can become a new check.
-Recall questions will get better at picking the topics most worth a review. A tutor you can
-talk to is planned too, one that follows your accent and pronunciation and hears how you are
+Recall questions will get better at picking the topics most worth a review.
+
+**A tutor you can talk to.** Talking out loud with the tutor about a topic and its files is in
+Labs. Next, it follows your accent and pronunciation and hears how you are
 doing from your voice.
 
 **More languages.** The interface comes in twenty languages, and so do the server's own refusals,
@@ -37,10 +39,10 @@ corrections and new editions when you ask it to.
 
 - **Requiring an account to learn.** The app runs on your computer and your library is a file on
   your disk. Syncing between devices will be optional.
-- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](SECURITY.md)
+- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](docs/SECURITY.md)
   shows how to check this yourself with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you
-  know the material ([CoreIdea.md](CoreIdea.md)).
+  know the material ([CoreIdea.md](docs/CoreIdea.md)).
 - **Rationing learning.** No daily lesson limit, no locked topics, no feature held back to sell
   an upgrade.
 - **Lock-in.** Courses export as files, decks as Anki packages, and the database opens in any

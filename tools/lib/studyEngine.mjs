@@ -26,7 +26,7 @@ const ENGINE = join('src', 'offline', 'engine');
 
 /** Server modules the phone goes without: models, files, the network, tasks, sync, sign-in, uploads. */
 export const COMPUTER_ONLY = new Set([
-    'activityLog', 'ai', 'aiJobs', 'ankiImport', 'courseUpdate', 'creationCalls', 'documentAssets', 'embeddings',
+    'activityLog', 'ai', 'aiJobs', 'ankiImport', 'atlas', 'courseUpdate', 'creationCalls', 'documentAssets', 'embeddings',
     'extract', 'feedGen', 'httpBody', 'lookBack', 'netSafety', 'nodeEmbeddings', 'paths', 'photoMarks', 'searchBackends', 'searchWords', 'storageRoom',
     'syncChanges', 'tasks', 'vaultBlobs', 'vaultStorage', 'version', 'visualAuthor',
 ]);

@@ -86,6 +86,7 @@ import * as devicesApi from './routes/devices.js';
 import * as agentApi from './routes/agent.js';
 import * as shortCoursesApi from './routes/shortCourses.js';
 import * as liveApi from './routes/live.js';
+import * as talkApi from './routes/talk.js';
 import * as syncApi from './routes/sync.js';
 
 const app = routeTable('app');
@@ -570,6 +571,7 @@ export function createApp({ port = () => Number(process.env.PORT) || 3001, onShu
     mount(flashcardsApi.dueRoutes);
     mount(agentApi.routes);
     mount(liveApi.routes);
+    mount(talkApi.routes);
     mount(syncApi.routes);
     mount(tailMiddleware);
     assertEveryBlockMounted(mounted);

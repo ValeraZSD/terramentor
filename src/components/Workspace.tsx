@@ -4,6 +4,8 @@ import { useIsMobile } from '../hooks/useMediaQuery';
 import Sidebar from './Sidebar';
 import NodeTree from './NodeTree';
 import DetailPanel from './DetailPanel';
+import { TalkLineOverPage } from './talk/TalkLine';
+import { TalkEdgeOverPage } from './talk/TalkWay';
 import StudyDashboard from './StudyDashboard';
 import DeckDashboard from './deck/DeckDashboard';
 import VaultProjectView from './VaultProjectView';
@@ -555,15 +557,16 @@ export default function Workspace() {
                     doesn't spend 3rem of screen repeating the title. */}
                 {selectedNodeId && !examFocus && (
                     isMobile ? (
-                        // It ends above the task bar, which then has the
-                        // home indicator's strip under it (`TaskDock`), and
-                        // stacks over the bar at rest, so a dialog opened in
-                        // here covers it.
+                        // It ends above the task bar and the places, which stay
+                        // in reach under it as on every page, and stacks over
+                        // both, so a dialog opened in here covers them.
                         <div
                             className="fixed inset-0 z-[41] safe-p-0 flex flex-col bg-surface"
-                            style={{ bottom: 'var(--phone-task-h, 0px)', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-task-h, 0px))' }}
+                            style={{ bottom: 'calc(var(--phone-nav-h, 0px) + var(--phone-task-h, 0px))', paddingBottom: 'max(0px, var(--safe-bottom) - var(--phone-nav-h, 0px) - var(--phone-task-h, 0px))' }}
                         >
-                            <DetailPanel />
+                            <TalkLineOverPage />
+                            <div className="min-h-0 flex-1"><DetailPanel /></div>
+                            <TalkEdgeOverPage />
                         </div>
                     ) : (
                         <aside

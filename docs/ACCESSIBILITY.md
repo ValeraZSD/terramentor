@@ -205,7 +205,7 @@ what got in the way.
 A report is treated as a bug, whichever way it arrives. A report filed on GitHub is labelled
 `accessibility`. The tracker is public, so do not put private details in it.
 
-[SECURITY.md](../SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
+[The security policy](../.github/SECURITY.md) is for security vulnerabilities only. An accessibility barrier is
 not one; use the form or the email address above.
 
 ## How it is checked
@@ -372,7 +372,7 @@ has nothing the criterion is about.
 
 | Criterion | Conformance level | Remarks |
 |---|---|---|
-| 1.2.4 Captions (Live) | Not applicable | The app has no live audio or video. |
+| 1.2.4 Captions (Live) | Not applicable | The app has no live video with sound. Talk with the tutor is a two-way call; both sides' words appear as text, and you can type instead of speaking. |
 | 1.2.5 Audio Description (Prerecorded) | Not applicable | The app has no prerecorded video of its own. |
 | 1.3.4 Orientation | Supports | Works in portrait and landscape; no orientation is locked. |
 | 1.3.5 Identify Input Purpose | Supports | Password and one-time code fields declare their purpose. |

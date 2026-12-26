@@ -317,7 +317,7 @@ section('5. the drawer: from the stored message, through the one send path');
     // is gone); in the modal panel that left the dialog's focus order.
     ok('a press not from the keyboard moves focus to the conversation, never out of the panel', /if \(byKeyboard\) inputRef\.current\?\.focus\(\);\s*else scroll\.ref\.current\?\.focus\(\{ preventScroll: true \}\);/.test(drawer)
         && /role="log"[\s\S]{0,400}tabIndex=\{-1\}/.test(drawer));
-    ok('…live only by choicesLive over the messages on screen, and never while streaming', /live=\{!streaming && choicesLive\(displayMessages, index, streaming\)\}/.test(drawer));
+    ok('…live only by choicesLive over the messages on screen, and never while streaming or while a talk runs', /live=\{!streaming && !talking && choicesLive\(displayMessages, index, streaming\)\}/.test(drawer));
     ok('a press goes through send(), the path a typed message takes, keeping the composer', /onPick=\{\(answer, byKeyboard\) => \{\s*send\(answer, \{ keepComposer: true \}\);/.test(drawer));
     // From the callback's head to its stream call: the whole path a message takes.
     const sendAt = drawer.indexOf('const send = useCallback');

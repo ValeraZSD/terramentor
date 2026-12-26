@@ -64,8 +64,9 @@ async function start(key: string): Promise<Engine | null> {
     const files = engineFiles();
     if (!files) return null;
     const [texts, wasm] = await Promise.all([
+        // Of a setting two copies bring, the first counts: the one the computer was asked about last.
         // Read twice already (disk.ts): the disk's failure, not the engine's.
-        courseTexts(heldCourses()).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
+        courseTexts([...heldCourses()].sort((a, b) => b.at - a.at)).catch((e) => { console.error('[study engine] the courses could not be read:', e); return null; }),
         fileOf(files[1]),
     ]);
     if (!wasm) hopeless = key;
