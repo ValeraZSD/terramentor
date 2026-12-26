@@ -71,6 +71,10 @@ const second = Buffer.alloc(48_000).toString('base64');
 const tells = (f, ...texts) => { for (const text of texts) { f.emit({ type: 'said', text }); f.emit({ type: 'audio', data: second }); } };
 const breaks = (f) => { f.emit({ type: 'voice', on: true }); f.emit({ type: 'interrupted' }); f.emit({ type: 'turn' }); };
 const quiet = (f) => f.emit({ type: 'voice', on: false });
+/** Waits for what the page is told next, not for a guess of when. @param {any} t @param {string} type */
+const tellsPage = async (t, type, from = 0) => { for (let i = 0; i < 800 && !t.events.slice(from).some(e => e.type === type); i++) await wait(10); };
+/** The learner went on, and the page played the first answer to its end: the lost one is due. */
+const playedOut = async (t) => { await tellsPage(t, 'go-on'); const from = t.events.length; t.clock += 9000; await tellsPage(t, 'turn', from); };
 
 const { geminiSetup } = await import('../server/live/gemini.js');
 const { createTalkSession, TALK_VOICE } = await import('../server/talk/session.js');
@@ -925,7 +929,9 @@ try {
             heard(t.f, 'Why green?');
             tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
             sound(t.f); heard(t.f, 'Mm-hmm.'); quiet(t.f);
-            await wait(500); t.clock += 9000; await wait(1300);
+            await playedOut(t);
+            for (let i = 0; i < 300 && t.f.prompts.length < 2; i++) await wait(10);
+            await wait(300);
             ok(`half of a next answer is not told (${order})`, words(t) === 'L:Why green? | T:One moment.' && !t.events.some(e => e.type === 'said' && /notes/.test(e.text)), words(t));
             ok('...it is asked for again, once', t.f.prompts.length === 2, t.f.prompts);
             tells(t.f, 'Your notes say it reflects.'); t.clock += 9000; t.f.emit({ type: 'turn' });
@@ -990,13 +996,17 @@ try {
         t = await queue();
         tells(t.f, 'Three'); breaks(t.f); quiet(t.f);
         await wait(600); t.clock += 1100; await wait(1300); const soon = t.f.prompts.length;
-        t.clock += 9000; await wait(1500);
+        t.clock += 9000;
+        for (let i = 0; i < 500 && t.f.prompts.length < 2; i++) await wait(10);
+        await wait(300);
         ok('an answer lost behind two others is asked for when both were heard', soon === 1 && t.f.prompts.length === 2 && words(t) === 'L:Why green? | T:One. | T:Two.', [soon, t.f.prompts, words(t)]);
         t.s.end('learner');
-        t = await makeTalk({ wordsMs: 40, goOnMs: 200 });
+        t = await makeTalk({ wordsMs: 40, goOnMs: 600 });
         tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
-        breaks(t.f); quiet(t.f); await wait(500); t.clock += 9000; await wait(1050);
-        t.f.emit({ type: 'voice', on: true }); await wait(400); const over = t.f.prompts.length; quiet(t.f); await wait(600);
+        breaks(t.f); quiet(t.f); await playedOut(t);
+        t.f.emit({ type: 'voice', on: true }); await wait(800); const over = t.f.prompts.length; quiet(t.f);
+        for (let i = 0; i < 300 && t.f.prompts.length < 2; i++) await wait(10);
+        await wait(300);
         ok('...and after a second sound, once it is quiet', over === 1 && t.f.prompts.length === 2, [over, t.f.prompts]);
         t.s.end('learner');
         // A question over an answer that is all there: the engine answers before the words are written down.
@@ -1016,8 +1026,7 @@ try {
         // A question begun while a lost answer waits to be asked for: its words are waited for.
         t = await makeTalk({ wordsMs: 1200, goOnMs: 600 });
         tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
-        breaks(t.f); heard(t.f, 'Mm-hmm.'); quiet(t.f); await wait(500);
-        t.clock += 9000; await wait(1050);
+        breaks(t.f); heard(t.f, 'Mm-hmm.'); quiet(t.f); await playedOut(t);
         t.f.emit({ type: 'voice', on: true }); await wait(100); quiet(t.f); await wait(700);
         heard(t.f, 'And water?'); await wait(900);
         ok('a lost answer is not asked for over a question whose words are on their way', t.f.prompts.length === 1, t.f.prompts);
