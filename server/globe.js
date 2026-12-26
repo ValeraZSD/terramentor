@@ -6,8 +6,8 @@
 // `layoutMembers`' and the client places those offsets on the cap's tangent
 // plane. The wire carries three numbers per region.
 // Deterministic end to end: PCA with `powerIteration`'s fixed seed vector,
-// stably sorted neighbour lists, a fixed step schedule. The same library draws
-// the same planet every visit.
+// stably sorted neighbour lists, a fixed step schedule. The result is stored and
+// grown from there (`server/mapPlaces.js`), not worked out again on every visit.
 
 import {
     deflate, powerIteration, nearestNeighbours,
@@ -66,7 +66,7 @@ export const angleBetween = (a, b) => Math.acos(clamp(dot3(a, b), -1, 1));
  * when the two are the same point or exactly antipodal — in both of which there
  * is no such direction, and the caller must not invent one.
  */
-function tangentToward(a, b) {
+export function tangentToward(a, b) {
     const d = dot3(a, b);
     return unit3([b[0] - a[0] * d, b[1] - a[1] * d, b[2] - a[2] * d]);
 }
@@ -92,7 +92,7 @@ export function farPush(p, q, n) {
  * The exact exponential map, not `p + t·angle` renormalised: at a cap's width
  * the linear step lands short and the relaxation never quite converges.
  */
-function moveAlong(p, t, angle) {
+export function moveAlong(p, t, angle) {
     const c = Math.cos(angle), s = Math.sin(angle);
     return unit3([p[0] * c + t[0] * s, p[1] * c + t[1] * s, p[2] * c + t[2] * s]) || p;
 }
@@ -267,11 +267,11 @@ async function refineOnSphere(seed, regions) {
 // do not fit, the only honest move is to draw them all smaller.
 
 /** A hair of clear sphere between two caps, so a rim reads as a rim. */
-const CAP_GAP = 1.02;
+export const CAP_GAP = 1.02;
 
 /** Some tangent direction at `p`, picked by an angle — for the one case that
  *  has no direction of its own: two centres in exactly the same place. */
-function spareTangent(p, angle) {
+export function spareTangent(p, angle) {
     const up = Math.abs(p[2]) > 0.9 ? [0, 1, 0] : [0, 0, 1];
     const e1 = unit3([
         up[1] * p[2] - up[2] * p[1], up[2] * p[0] - up[0] * p[2], up[0] * p[1] - up[1] * p[0],
@@ -287,7 +287,7 @@ function spareTangent(p, angle) {
  * The worst overlap in a layout: the largest `(cap_i + cap_j) / angle_ij`.
  * At or below 1 nothing overlaps, which is the invariant this file ships.
  */
-function worstOverlap(dirs, caps) {
+export function worstOverlap(dirs, caps) {
     let worst = 0;
     for (let i = 0; i < dirs.length; i++) {
         for (let j = i + 1; j < dirs.length; j++) {
@@ -348,7 +348,7 @@ async function separate(dirs, caps, passes) {
  * radius by at most √s, so `1/worst²` brings every cap to at most `ρ/worst`:
  * enough to seat a layout with `worst` overlap.
  */
-const scaleCaps = (caps, s) => caps.map(c => Math.acos(clamp(1 - s * (1 - Math.cos(c)), -1, 1)));
+export const scaleCaps = (caps, s) => caps.map(c => Math.acos(clamp(1 - s * (1 - Math.cos(c)), -1, 1)));
 
 /**
  * Where every region sits on the globe, and how wide it is.
@@ -431,7 +431,7 @@ export function poleLoad(dirs, caps, p) {
         // The land reaches past its cap (`reachOf` in globeTerritories.ts:
         // 0.26 of the cap and 0.03 more), so the clearance asked for is that
         // reach and a little over.
-        const short = POLE_MARGIN_SHARE * caps[i] + POLE_MARGIN - (Math.PI / 2 - lat - caps[i]);
+        const short = shortOfPole(lat, caps[i]);
         if (short > 0) load += 10 * short;
     }
     return load;
@@ -439,6 +439,8 @@ export function poleLoad(dirs, caps, p) {
 /** How far past a cap's rim a pole must stay: a share of the cap, plus a constant. */
 const POLE_MARGIN_SHARE = 0.3;
 const POLE_MARGIN = 0.06;
+/** How much too near a pole a cap at latitude `lat` lies, in radians; above 0 it is too near. */
+export const shortOfPole = (lat, cap) => POLE_MARGIN_SHARE * cap + POLE_MARGIN - (Math.PI / 2 - Math.abs(lat) - cap);
 
 /**
  * Turn the whole planet, rigidly, so its poles fall on sea and its land faces

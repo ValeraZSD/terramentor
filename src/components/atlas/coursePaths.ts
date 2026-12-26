@@ -164,6 +164,17 @@ export function traceCourse(regions: AtlasRegion[], projectId: number): CourseTr
     };
 }
 
+/**
+ * The part of a course that lies on land mostly its own: what the map frames when it opens on a
+ * course that is new. A topic or two that are guests in a far country would push all the rest
+ * into a corner of a phone. The whole course where less than half of it has land of its own.
+ */
+export function onOwnLand(regions: AtlasRegion[], trace: CourseTrace): CourseTrace {
+    const own = new Set(regions.filter(r => r.topics.filter(t => t.projectId === trace.projectId).length * 2 > r.topics.length).map(r => r.id));
+    const points = new Map([...trace.points].filter(([, p]) => own.has(p.regionId)));
+    return points.size * 2 >= trace.points.size ? { ...trace, points } : trace;
+}
+
 // ---- the journey in TIME ----------------------------------------------------
 //
 // The map draws the journey in space and the replay counts it in events, and
