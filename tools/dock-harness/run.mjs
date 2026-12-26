@@ -434,10 +434,10 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
         ['You can study nowPreparing more lessons and practice · Music theory', true, 0]);
     check('...and what a screen reader calls it is what it shows', button().getAttribute('aria-label'), null);
     await show([map, words]);
-    check('with only small jobs left it still says so', said(), `You can study now${map.label}`);
+    check('with only small jobs left it still says so, by the name the course was written under', said(), 'You can study nowMusic theory');
     act(() => globalThis.__store.setState({ projects: [{ id: 7, name: 'Music theory' }, { id: 5, name: 'Human anatomy' }] }));
     await settle();
-    check('...and names the course that is ready, once the list has it', said(), 'You can study nowMusic theory');
+    check('...and the same once the list has it', said(), 'You can study nowMusic theory');
     await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
     check('...also when the lesson writer has gone on to another course', said(), 'You can study nowMusic theory');
 
@@ -624,6 +624,9 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
     list(8);
     await show([write('c5', POETRY, landed), { ...lessons, ...POETRY }, map]);
     check('a new course the list has not loaded yet is spoken of', said().includes('You can study now'), true);
+    await show([{ ...lessons, projectId: 5, projectName: 'Human anatomy' }, map]);
+    check('...by its own name, with the lesson writer on another course', said(), 'You can study nowPoetry');
+    await show([write('c5', POETRY, landed), { ...lessons, ...POETRY }, map]);
     list(8, 10);
     await settle();
     check('...and still is once the list has it', said().includes('You can study now'), true);

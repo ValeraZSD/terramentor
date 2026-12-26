@@ -30,7 +30,7 @@ export type WrittenCourses = readonly number[];
 export const NO_COURSES: WrittenCourses = [];
 
 const isActive = (t: AITaskSummary) => t.status === 'running' || t.status === 'queued';
-const writesCourse = (t: AITaskSummary) => t.kind === 'create_project' || t.kind === 'short_course';
+export const writesCourse = (t: AITaskSummary) => t.kind === 'create_project' || t.kind === 'short_course';
 const isWritten = (t: AITaskSummary) => writesCourse(t) && t.status === 'done' && t.projectId != null;
 /** The app's own work, that nobody pressed anything for. */
 const isOwn = (t: AITaskSummary) => t.origin?.surface === 'app';
