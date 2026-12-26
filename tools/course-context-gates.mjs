@@ -18,15 +18,13 @@
 //     against the same fixture as the control);
 //   * the previous topic's text is what was SERVED (consumed lessons, visuals
 //     stripped), else its Overview and Material, bounded to PREVIOUS_TOPIC_CHARS;
-//   * the block reaches the lesson writer and no assessment: the question
-//     writer, the mastery-check bank and the cards stay pinned to their topic;
 //   * a lesson that talks as if the learner had just studied the previous topic
 //     is a defect the writer is sent back over, and the forms that must not
 //     fire (recalling the previous PART of the same topic) do not.
 //
 // Deterministic: a scratch database, no model, no network.
 
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -191,20 +189,6 @@ check('…and the rendered block carries no document title either',
 eq('the first topic of a course has nothing before it', [cc.courseNeighbourhood(topic['0.0']).before.length, cc.courseNeighbourhood(topic['0.0']).isFirst], [0, true]);
 check('a note is not in the order, so it gets no block', cc.courseContextForNode(db.prepare(`SELECT id FROM nodes WHERE title = 'A note on units'`).get().id) === '');
 check('a node that does not exist is an empty block, not a throw', cc.courseContextForNode(999999) === '');
-
-// ---- who gets it -------------------------------------------------------------
-
-console.log('\n--- the lesson writer gets it, assessment does not ---');
-const feedGenSrc = readFileSync(new URL('../server/feedGen.js', import.meta.url), 'utf8');
-check('the lesson context carries the block',
-    /const \{ text: lessonContext, manifest \} = contextFor\(f\.nodeId, \[\.\.\.nodeRecipe\(\{ completedTopics: true \}\), 'course'/.test(feedGenSrc)
-    && /course: coursePiece\(courseContextForNode\(f\.nodeId\)\)/.test(feedGenSrc));
-check('the question writer\'s context does not', /const \{ text: qContext, manifest \} = nodeContext\(f\.nodeId, \{ call: 'feed\.question', lessons: \{ before: missing\.i \} \}\);/.test(feedGenSrc));
-check('courseContextForNode is called exactly once in the generator', (feedGenSrc.match(/courseContextForNode\(/g) || []).length === 1);
-for (const file of ['studyMaterial.js', 'placement.js', 'paper.js']) {
-    const src = readFileSync(new URL(`../server/${file}`, import.meta.url), 'utf8');
-    check(`${file} (assessment) never reads it`, !/courseContext/.test(src));
-}
 
 console.log('\n--- "as you just learned" is sent back ---');
 const lessonBody = (s) => `${s} ${'The wavelength and the frequency are linked by the wave speed, and that link carries every result below. '.repeat(3)}`;

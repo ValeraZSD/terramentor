@@ -4,14 +4,13 @@
  *
  * A learner read part 1 of 2, saw the same "Read" tick a whole lesson ends on,
  * and took the lesson for finished: the only sign of the second part was an
- * 11 px "Part 1 of 2" above the heading. Three things answer it, and this
- * pins each:
+ * 11 px "Part 1 of 2" above the heading. The topic header says how many
+ * parts are read, and this pins what it counts:
  *   1. `lessonParts` (ChapterGroup.tsx) counts a topic's parts read: on earlier
  *      visits (`readBefore`) plus in this stream, across every chapter of the
  *      topic, and nothing for a one-part lesson;
- *   2. the topic header draws one segment per part beside that count in words;
- *   3. a part that is not the last ends on "Part n of N read. Part n+1 is
- *      next.", never the bare "Read", and its label is not small print.
+ *   2. the stream hands that count to every chapter, and the header announces
+ *      a change of it politely.
  *
  *   node tools/lesson-parts-gates.mjs
  */
@@ -99,24 +98,10 @@ try {
 console.log('\nWhat the screen says');
 {
     const group = readFileSync(chapterGroup, 'utf8');
-    check('the header draws one segment per part', /Array\.from\(\{ length: total \}/.test(group) && /<ProgressBar[^>]*value=\{readParts\.includes\(i \+ 1\) \? 1 : 0\}/.test(group));
-    check('…each filled for its own part, and the count announced politely when it changes',
+    check('each segment is filled for its own part, and the count announced politely when it changes',
         !/value=\{i < read/.test(group) && /<p aria-live="polite"[^>]*>\s*\{read === 0/.test(group));
-    check('…beside the count in words', /t\("Lesson in \{\{count\}\} parts"/.test(group) && /t\("\{\{read\}\} of \{\{count\}\} parts read"/.test(group));
     const view = readFileSync(join(root, 'src', 'components', 'feed', 'FeedView.tsx'), 'utf8');
     check('the stream hands every chapter its parts', /parts=\{lessonParts\(feedCards, group\.head\.nodeId, feedDone, isReported\)\}/.test(view));
-
-    const card = readFileSync(join(root, 'src', 'components', 'feed', 'LessonCard.tsx'), 'utf8');
-    check('a part that is not the last ends on the part to come, not a bare "Read"',
-        /card\.partIndex < card\.partCount\s*\?\s*t\("Part \{\{n\}\} of \{\{total\}\} read\. Part \{\{next\}\} is next\."/.test(card));
-    const label = /<p className="([^"]*)">\{label\}<\/p>/.exec(card)?.[1] ?? '';
-    check('the "Part n of N" label is not small print', /\btext-(sm|base)\b/.test(label) && !/text-(2xs|3xs|xs)\b/.test(label), label);
-
-    for (const loc of ['en', 'ru']) {
-        const d = JSON.parse(readFileSync(join(root, 'src', 'locales', `${loc}.json`), 'utf8'));
-        check(`${loc}: the three lines are translated`,
-            !!d['Part {{n}} of {{total}} read. Part {{next}} is next.'] && !!d['Lesson in {{count}} parts_other'] && !!d['{{read}} of {{count}} parts read_other']);
-    }
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

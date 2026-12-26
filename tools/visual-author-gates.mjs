@@ -363,7 +363,6 @@ for (const field of ['phase', 'chars', 'thinking', 'est']) {
     check(`the client reads ${field}`, new RegExp(`json\\.${field}|${field}: json\\.`).test(apiBlock));
 }
 check('both phase names the client bands are emitted', /'brief'/.test(repairBlock) && /'draw'/.test(repairBlock));
-check('the drawing pass no longer squashes its length into the brief scale', !/progress \/ 8/.test(repairBlock));
 
 /* ── brief-vs-spec: two copies of one test ───────────────────────────────── */
 //

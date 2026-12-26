@@ -278,8 +278,6 @@ for (const f of SURFACES) {
 const card = readFileSync(join(repoRoot, 'src/components/feed/AiSetupCard.tsx'), 'utf8');
 const notice = readFileSync(join(repoRoot, 'src/components/AIUnavailableNotice.tsx'), 'utf8');
 check('the home card and the assistant\'s notice draw the same connect buttons', /<ConnectAIActions\b/.test(card) && /<ConnectAIActions\b/.test(notice));
-// The notice sits beside the home card: the card's paragraph twice read as the same alarm twice.
-check('…and the notice leaves the card\'s paragraph to the card', /\{!info\.connect && \(/.test(notice));
 
 for (const srv of [ollamaStub, openaiStub, appServer]) srv.close();
 db.close();

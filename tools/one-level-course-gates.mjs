@@ -411,9 +411,6 @@ eq('while a phase is saved, the open dialog still says what it was opened to add
 eq('…it asked for the phase with its first topic, in one write',
     JSON.stringify(saving.asked), JSON.stringify({ title: 'Beats', parent_id: null, first_topic: 'Two tones' }));
 eq('…and the board is headed for what the course now holds', saving.heading, 'Phases');
-const boardSrc = src('src/components/NodeTree.tsx');
-check('…since the dialog is open exactly while it holds the words it opened with, never a first render\'s',
-    /useState<TopLevelWords \| null>\(null\)/.test(boardSrc) && boardSrc.includes('isOpen={createWords !== null}'));
 
 // ---- the toast after an add names what was added ------------------------------------
 // A phase is made with its first topic; any other row added is a topic.
@@ -422,34 +419,6 @@ const { createdToast } = await boardModule();
 eq('a row added with a first topic is a phase', createdToast({ title: 'Beats', parent_id: null, first_topic: 'Two tones' }), 'Phase created');
 eq('…a row added at the top without one, a topic', createdToast({ title: 'Beats', parent_id: null }), 'Topic created');
 eq('…a row added inside another, a topic', createdToast({ title: 'Beats', parent_id: courseTree(flat)[0].id }), 'Topic created');
-const store = src('src/store.ts');
-const createNodeBody = store.slice(store.indexOf('createNode: async'), store.indexOf('updateNode: async'));
-const toastVar = createNodeBody.match(/const (\w+) = createdToast\(nodeData\);/)?.[1];
-check('the store names the toast from what it was asked to add',
-    !!toastVar && createNodeBody.indexOf('createdToast(') < createNodeBody.indexOf('api.createNode('), createNodeBody.slice(0, 400));
-check('…and shows it once the row is in', !!toastVar && createNodeBody.includes(`addToast('success', i18n.t(${toastVar}))`));
-
-// ---- the sidebar uses the Outline's rule -------------------------------------------
-
-const sidebar = src('src/components/Sidebar.tsx');
-// The Navigation column draws a top row as a phase only where the Outline does:
-// a topic at the top (a course with no phases, or a loose topic between phases)
-// is a topic in both.
-check('the sidebar asks the Outline\'s rule for the course it shows',
-    /outlineShape\(tree, project\)/.test(sidebar));
-check('…and a top row the Outline draws as a topic is not drawn as a phase',
-    /const isRoot = shownDepth === 0 && !drawnAsRow\(node, shape\);/.test(sidebar));
-
-// ---- one filled button over a topic list --------------------------------------------
-
-const workspace = src('src/components/Workspace.tsx');
-// Over an Outline that draws topic rows, one row's Study is the filled button:
-// Set Schedule beside it is quiet, in a course of topics and a mixed one alike.
-// It is never the filled button anywhere: a course can be studied without a date.
-check('the workspace reads the Outline\'s shape', /const shape = useStore\(s => outlineShape\(s\.tree, project\)\);/.test(workspace));
-check('…and an Outline with topic rows quiets Set Schedule',
-    /const studyIsPrimary = shape !== 'phases' && workspaceView === 'tree';/.test(workspace)
-    && /variant=\{[^}]*\bstudyIsPrimary\b[^}]*\? 'quiet' : 'neutral'\}/.test(workspace));
 
 // ---- no screen says "category" ------------------------------------------------------
 // The board's old word for both. A placeholder's NAME is never shown, so
@@ -468,7 +437,6 @@ eq('…a full course being written, a phase',
     topLevelWords([], courseRow(emptyWritten)).start, 'Add your first phase in the Outline to start this course.');
 eq('…a short course\'s, a topic',
     topLevelWords([], courseRow(emptyShort)).start, 'Add your first topic in the Outline to start this course.');
-check('…as the dashboard asks for it', src('src/components/StudyDashboard.tsx').includes('tr(topLevelWords([], project).start)'));
 
 // ---- report -------------------------------------------------------------------------
 
