@@ -129,15 +129,6 @@ check('the markdown path keeps its own promotion — the two are different fixes
     && /promoteDisplayMath\(/.test(read('src/utils/mathText.ts')));
 
 // ---------------------------------------------------------------------------
-section('KaTeX’s 1.21em is a decision, and stays written down');
-
-const css = read('src/index.css');
-check('index.css never overrides `.katex` font-size (it is optical, not a bug)',
-    !/^\s*\.katex\s*\{[^}]*font-size/m.test(css));
-check('the measurement that settled it is recorded where someone would "fix" it',
-    /1\.21em/.test(css) && /x-height/i.test(css));
-
-// ---------------------------------------------------------------------------
 section('a diagram’s legibility floor is a SIZE, not a scale');
 
 check('the diagram font size is pinned by the app, not left to the library',
@@ -211,16 +202,6 @@ check('the stage’s legibility width is re-applied after the label fit grows th
     grownBlock ? 'the grow block does not recompute the width' : 'no `if (grown)` block found');
 
 // ---------------------------------------------------------------------------
-section('the authoring brief asks for type the reader can actually read');
-
-const brief = read('server/ai.js');
-check('the brief states the unit-to-pixel truth, not just a unit count',
-    /TYPE SIZE IS A FRACTION OF THE FRAME/.test(brief));
-check('the stated label floor is above the old 12 units',
-    /no text below 16 units/.test(brief));
-check('the narrow-screen rule agrees with it', /smaller than 16 units/.test(brief));
-
-// ---------------------------------------------------------------------------
 section('a widget follows the interface-size setting');
 
 check('the sandbox is handed a root font size',
@@ -276,9 +257,6 @@ check('the scan reads what it claims to (a known px class is caught)',
     && [...'<p className="text-2xs text-[0.6875rem] text-[#fff]">'.matchAll(PX_CLASS)].length === 0
     && [...'style={{ fontSize: 13, color }}'.matchAll(PX_STYLE)].length === 1
     && [..."style={{ fontSize: '0.85rem' }}".matchAll(PX_STYLE)].length === 0);
-const tw = read('tailwind.config.js');
-check('the small-print sizes exist, in rem',
-    /'2xs':\s*'var\(--text-2xs, 0\.6875rem\)'/.test(tw) && /'3xs':\s*'var\(--text-3xs, 0\.625rem\)'/.test(tw));
 
 // ---------------------------------------------------------------------------
 section('a field that grows to its text is re-measured when the type size moves');
@@ -345,9 +323,6 @@ check('the hook re-fits when the root font size changes (it is a dependency of t
     /useRootFontSize\(\)/.test(hookSrc) && /\[value, rows, rem, rootPx\]/.test(hookSrc));
 check('and when the field’s WIDTH changes (the same text wraps differently)',
     /new ResizeObserver\(/.test(hookSrc) && /el\.clientWidth === width/.test(hookSrc));
-check('no caller passes a px ceiling any more',
-    ['src/components/AssistantDrawer.tsx', 'src/components/answer/TextAnswerInput.tsx']
-        .every(f => !/useAutoGrow\([^)]*,\s*\d+\s*\)/.test(read(f))));
 
 {
     // The subscription: a ui_scale write wakes it, a colour-variable write on

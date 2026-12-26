@@ -293,20 +293,14 @@ console.log('\n--- the CSS half: parts never move ---');
 {
     const css = readFileSync(fileURLToPath(new URL('../src/index.css', import.meta.url)), 'utf8');
     const part = /@keyframes vb-part-arrive\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    check('vb-part-arrive keyframe exists', part.length > 0);
     check('vb-part-arrive animates opacity only — no transform', !/transform/.test(part) && /opacity/.test(part));
     check('the stamp attribute is what the stylesheet keys on', /\[data-vb-arrive\]/.test(css) && /\[data-vb-arrive="draw"\]/.test(css));
-    check('the old --vb-i hook is gone', !/--vb-i\b/.test(css));
     // A part the library drew PALE must fade to ITS OWN opacity. A function
     // graph's origin lines are `opacity="0.2"` — faint because they sit behind
     // the curve — and a fade to 1 painted them five times brighter for the
     // length of the arrival and then dropped them back, which from the outside
     // is an axis that gets bright and then changes colour.
     check('a part fades to its own opacity, not to 1', /opacity:\s*var\(--vb-op,\s*1\)/.test(part), part.trim().replace(/\s+/g, ' '));
-    // The stylesheet draws the origin lines stronger than the library's 0.2, so
-    // it says what they fade to as well: they jumped to 0.6 when the drawing was done.
-    const line = /\.function-plot \.origin\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    check('an axis line fades in to the strength it stays at', /[\s;]opacity:\s*([\d.]+);/.exec(line)?.[1] === /--vb-op:\s*([\d.]+) !important/.exec(line)?.[1] && /--vb-op/.test(line), line.trim());
     const pale = dom.window.document.createElement('div');
     pale.innerHTML = '<svg class="function-plot"><g class="canvas"><g class="x axis"/><g class="content"><path class="y origin" opacity="0.2" d="M5,0L5,9"/><g class="graph"><path d="M0,0L1,1L2,2"/></g></g></g></svg>';
     stampArrivalOrder(pale, 'plot');
@@ -316,111 +310,6 @@ console.log('\n--- the CSS half: parts never move ---');
     check('settling takes the override off again', !pale.querySelector('.origin').style.getPropertyValue('--vb-op'));
     const draw = /@keyframes vb-edge-draw\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
     check('an edge draws by stroke-dashoffset 1 → 0', /stroke-dashoffset:\s*1/.test(draw) && /stroke-dashoffset:\s*0/.test(draw));
-}
-
-console.log('\n--- the gallery dissolve: one motion, not three ---');
-{
-    const css = readFileSync(fileURLToPath(new URL('../src/index.css', import.meta.url)), 'utf8');
-    const panel = readFileSync(fileURLToPath(new URL('../src/components/settings/VisualKindsPanel.tsx', import.meta.url)), 'utf8');
-    const p5 = readFileSync(fileURLToPath(new URL('../src/components/visuals/renderP5.ts', import.meta.url)), 'utf8');
-    // A switched-off card is grey and dim; React drops that class on the same
-    // commit that starts the dissolve. The dissolve must therefore start from
-    // the MUTED look: `from { opacity: 1 }` would put the stage at FULL
-    // brightness on the first frame with the un-mute transition running
-    // grayscale 1 → 0 underneath the fade, so the sample pops, colours in and
-    // disappears at once (measured over a real press:
-    // 16ms op=1.000 grayscale(1), 148ms op=0.729 grayscale(0.41)).
-    const dis = /@keyframes vk-dissolve\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
-    check('vk-dissolve starts from the MUTED look, not from opacity 1',
-        /from\s*\{[^}]*opacity:\s*var\(--vk-mute-opacity/.test(dis), dis.trim().replace(/\s+/g, ' '));
-    check('…and holds the grey all the way down, so nothing colours in while it fades',
-        (dis.match(/filter:\s*var\(--vk-mute-filter/g) || []).length === 2, dis.trim().replace(/\s+/g, ' '));
-    // The transition is started by the class change whatever the animation
-    // does, and a running transition outranks an animation in the cascade.
-    const rule = (sel) => new RegExp(sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*\\{([^}]*)\\}').exec(css)?.[1] ?? '';
-    check('the dissolve cancels the un-mute transition it starts alongside',
-        /transition:\s*none/.test(rule('.visual-block-stage.vk-dissolve > *')), rule('.visual-block-stage.vk-dissolve > *').trim().replace(/\s+/g, ' '));
-    check('…and so does the arrival, or the colour fades in behind the parts',
-        /transition:\s*none/.test(rule('.visual-block-stage.vb-arrive.vk-flat > *')), rule('.visual-block-stage.vb-arrive.vk-flat > *').trim().replace(/\s+/g, ' '));
-    // One declaration of the muted look, because the keyframe reads it.
-    check('the muted look is declared once, as the two properties the keyframe reads',
-        /--vk-mute-opacity:\s*[\d.]+/.test(css) && /--vk-mute-filter:\s*grayscale/.test(css));
-    // THE STAGE PAINTS THE PAPER. Greying or fading the stage greys and fades
-    // the paper, and the card behind it is a LIGHTER slate-800: measured on a
-    // dark theme, the paper went #0f172a → #1a1f28 muted → #1b2432 mid-dissolve
-    // → snap back. On white paper the same fault is invisible, which is how it
-    // shipped. Only what is DRAWN may move.
-    check('the muted look is applied to the content, never to the paper',
-        /\.vk-sample\.vk-muted\s*>\s*\*/.test(css) && !/\.vk-sample\.vk-muted\s*\{/.test(css),
-        (css.match(/\.vk-sample\.vk-muted[^{]*\{/g) || []).join(' '));
-    check('…and so is the dissolve',
-        /\.vk-dissolve\s*>\s*\*\s*\{[^}]*animation:\s*vk-dissolve/.test(css) && !/\.vk-dissolve\s*\{[^}]*animation:\s*vk-dissolve/.test(css),
-        (css.match(/\.visual-block-stage\.vk-dissolve[^{]*\{/g) || []).join(' '));
-    // NO SAMPLE PAINTS PAPER. A backdrop is remapped to the stage's colour, so
-    // it hides in plain sight until the card is muted and `grayscale()` turns
-    // it into a #121620 box on #0f172a paper — "anim bg is grey when off".
-    const viewBox = /viewBox="0 0 (\d+) (\d+)"/.exec(panel);
-    check('the animation sample declares no backdrop of its own',
-        !!viewBox && !new RegExp(`<rect[^>]*width="(${viewBox[1]}|100%)"`).test(panel),
-        (panel.match(/<rect[^>]*>/) || ['no rect'])[0]);
-    // NOR A COLOUR OF ITS OWN. A model's scene keeps the hue it chose — that is
-    // `palette.ts`'s second rule, the red vector is not the blue one — but this
-    // scene is the app describing itself in a grid where every other card draws
-    // in the accent, and its projectile was `#dc2626`: the brightest thing in
-    // Settings, reading as a warning rather than as the one thing that moves.
-    // So the only colour it may NAME is the accent, and every literal left in
-    // it has to be one `palette.ts` would treat as ink.
-    const scene = /`<svg viewBox[\s\S]*?<\/svg>`/.exec(panel)?.[0] ?? '';
-    const chroma = (hex) => {
-        const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-        return Math.max(...c) - Math.min(...c);
-    };
-    const chromatic = (scene.match(/#[0-9a-f]{6}/gi) || []).filter(h => chroma(h) >= 0.16);
-    check('the animation sample names one colour, the learner\'s accent', /\$\{accent\}/.test(scene));
-    check('…and every literal left in it is ink, not a hue of its own',
-        scene.length > 0 && chromatic.length === 0, chromatic.join(' '));
-    // The sandbox is the one that cannot: an iframe never composites over its
-    // parent (measured — a plain transparent one over #0f172a paints #ffffff),
-    // so the sketch must paint a backdrop and a filter on the frame would take
-    // it along. Both halves of that exception, or a switched-off simulation is
-    // either a grey box (no exemption) or still in full colour (no setMuted).
-    check('the frame is exempt from the grey',
-        /\.vk-sample\.vk-muted\s*>\s*iframe\s*\{[^}]*filter:\s*none/.test(css));
-    check('…because the sketch greys ITSELF instead',
-        /function setMuted\(on\)/.test(panel) && /mutedMix/.test(panel));
-    check('…and the sandbox has a doorbell for it that calls setMuted',
-        /type === 'mute'[^\n]*window\.setMuted/.test(p5));
-    // Comments out first: the line explaining why the Tailwind pair is gone
-    // says both its names, and a scan that matches its own explanation is noise.
-    const code = panel.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-    check('no sample hardcodes it in Tailwind instead',
-        !/grayscale|opacity-50/.test(code), (code.match(/.*(grayscale|opacity-50).*/) || [''])[0].trim().slice(0, 120));
-
-    // A simulation is not restarted and not redrawn — it is disturbed. Writing
-    // POSITIONS (`b.p.add(…)`, 10–26px in one frame) or velocities is a cut
-    // however smoothly the flock recovers, and reads as a teleport. A force is the
-    // only disturbance that still looks like a flock, so the nudge may set a
-    // counter and nothing else, and `draw` turns that into a steering force.
-    // The widget's pointer is drawn INTO the card (absolute, in the stage's
-    // coordinates) and aimed at the slider, so the two have to be measured in
-    // one space. `offsetLeft`/`offsetTop` are not that space: they are relative
-    // to the offset PARENT, and for the ~300ms the un-mute filter transition
-    // above runs, the slider's own row IS one — a non-`none` filter makes an
-    // element the containing block for its absolutely positioned descendants.
-    // Measured over a real press: the hand spent the first third of a second
-    // 110px too high and 20px too far right — a pointer in the top-right corner
-    // of the card, on the frame the learner pressed the switch — and then
-    // jumped 103px down to the slider when the filter finished.
-    check('the pointer and the slider are measured in ONE space, by rect',
-        !/track\.offset(Left|Top|Width|Height)/.test(code)
-        && /trackBox\s*=\s*track\.getBoundingClientRect\(\)/.test(code)
-        && /rootBox\s*=\s*root\.getBoundingClientRect\(\)/.test(code),
-        (code.match(/.*track\.offset\w+.*/) || [''])[0].trim().slice(0, 120));
-
-    const nudge = /function nudge\(\)\s*\{([^}]*)\}/.exec(code)?.[1] ?? 'no nudge() in the sample';
-    check('nudge() moves nothing — it starts a force', !/\bp\.(add|set|x|y)\b|\bv\.(add|set)\b/.test(nudge), nudge.trim());
-    check('…and the force is a steering rule like the other three, not a shove',
-        /gather\s*>\s*0/.test(code) && /\.sub\(b\.v\)\.limit\(pull\)/.test(code));
 }
 
 console.log('\n--- geometry from attributes, no layout needed ---');

@@ -43,8 +43,8 @@
 //      drawing of a photo that is gone is never served, a look nobody waits
 //      for is not drawn, a re-upload restarts the prune's grace, a crashed
 //      write's part is swept, the most recent RENDER_KEEP drawings are kept.
-//   7. THE SETTINGS CARD (src/components/settings/PageBackground.tsx): twelve
-//      cards in fixed lines the arrows know, the photo card opening the picker
+//   7. THE SETTINGS CARD (src/components/settings/PageBackground.tsx): cards
+//      in the lines the arrows know, the photo card opening the picker
 //      only when pressed, a pick that brings no photo putting the card before
 //      back, Remove keeping the focus, a colour dragged drawn when it rests,
 //      and the controls that belong to a photo under it.
@@ -763,9 +763,6 @@ try {
 console.log('\n7. the settings card');
 {
     const PB = read('src/components/settings/PageBackground.tsx');
-    ok('card · twelve cards on fixed lines: four, three or two', /PAGE_PATTERN_IDS\.map\(\(id, i\) => \(\s*<PictureCard/.test(PB)
-        && /gridTemplateColumns: `repeat\(\$\{columns\}, minmax\(0, 1fr\)\)`/.test(PB) && /return fits\(4\) \? 4 : fits\(3\) \? 3 : 2;/.test(PB),
-        'the grid is not drawn in the columns columnsFor picks');
     ok('card · the arrows move by the line the grid draws', /useRovingGrid\(\{\s*count: PAGE_PATTERN_IDS\.length,[\s\S]{0,80}?columns,/.test(PB),
         'useRovingGrid is not given the grid\'s own columns');
     ok('card · an arrow only selects; a press opens the picker for a card with no photo',

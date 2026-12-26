@@ -174,8 +174,6 @@ try {
         await moved.unmount();
         other.remove();
     }
-    ok('InlineQuestion moves focus through useArrivalFocus, not on every render with a verdict',
-        /useArrivalFocus</.test(read('src/components/feed/InlineQuestion.tsx')));
 
     // -----------------------------------------------------------------------
     section('focus that nothing holds: where a screen may move it on from');

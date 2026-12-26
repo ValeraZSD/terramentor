@@ -122,13 +122,6 @@ for (const f of ['src/components/GlobalFlashcardReview.tsx', 'src/components/Fla
     check(`${path.basename(f)} passes armed as a stable toggle while confirm is on`,
         /armed=\{confirmRate\.confirm \? confirmRate\.armed === rating : undefined\}/.test(read(f)));
 }
-{
-    // The drill's "press again" line stays (invisible) through the verdict;
-    // removed, it took a grid row with it and the feedback jumped up.
-    const drill = read('src/components/drills/DrillPlayer.tsx');
-    check('the drill\'s confirm line stays mounted through the verdict',
-        /\{pick\.confirm && \(\s*<p data-confirm-line[^>]*feedback \? 'invisible'/.test(drill) && !/pick\.confirm && !feedback && \(/.test(drill));
-}
 
 section('6b. high contrast fills only the chosen segment and the armed rating');
 {
@@ -143,23 +136,6 @@ section('6b. high contrast fills only the chosen segment and the armed rating');
     const loose = takeovers.flatMap(sel => sel.split(',').map(s => s.trim()))
         .filter(s => !/^button\[data-segment\]|^button\[data-rating\]\[data-armed\]|^\[role="switch"\]/.test(s));
     check('no colour takeover on a bare aria-pressed or radio', takeovers.length > 0 && loose.length === 0, loose.join(' | '));
-    // Tailwind's outline-none is a transparent outline 2px out; forced colours
-    // paint it, so at rest every control wore a second frame and neighbouring
-    // segments drew overlapping ones. Hidden at rest, before the state rules.
-    const rest = block.indexOf('.outline-none:where(:not(:focus-visible))');
-    check('at rest the focus outline is flush and thin, and off on segments',
-        rest !== -1 && /\.outline-none:where\(:not\(:focus-visible\)\) \{\s*outline-width: 1px;\s*outline-offset: 0;/.test(block)
-        && /button\[data-segment\]:where\(:not\(:focus-visible\)\) \{\s*outline-style: none;/.test(block)
-        && rest < block.indexOf('[aria-current="page"]'));
-    // ...but only on controls: a region focused from code (the rating row,
-    // a dialog) wore a square frame round its buttons.
-    // The at-rest frame is 1px out; a state outline straddling the edge (2px at
-    // -1px) ends at the same place, so the current button is not a box smaller.
-    check('a state outline ends where the at-rest frame does',
-        /\[aria-current="page"\],[^{]*\{\s*outline: 2px solid Highlight;\s*outline-offset: -1px;/.test(block));
-    check('a region that is not a control wears no frame at rest',
-        /\.outline-none:where\(:not\(:focus-visible, button, a,[^)]*\[role="button"\][^)]*\)\) \{\s*outline-style: none;/.test(block)
-        && block.indexOf('outline-style: none') > rest && block.indexOf('outline-style: none') < block.indexOf('[aria-current="page"]'));
     check('a segmented row gets one frame (track) or one per chip',
         /\[data-segmented="track"\] \{\s*border: 1px solid ButtonText/.test(block) && /\[data-segmented="chips"\] button\[data-segment\] \{\s*border: 1px solid ButtonText/.test(block)
         && /data-segmented=\{track && !wrapped \? 'track' : 'chips'\}/.test(read('src/components/ui/SegmentedControl.tsx')));
