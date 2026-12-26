@@ -8,8 +8,11 @@
  *   - a CARD is answered cold by a second call that never sees its back
  *     (`feed_drill_check`, the free pass the feed's own drills and cards go
  *     through), and a cold answer that differs gets one more look with both
- *     shown side by side and unlabelled (`feed_drill_arbiter`). Only a back
- *     that look rejects is DISPUTED — a different wording is not a wrong one.
+ *     shown side by side and unlabelled (`feed_drill_arbiter`). A front the cold
+ *     pass calls ambiguous is read once more WITH its back (`card_open_check`):
+ *     most such questions only have answers of different depth. Only what that
+ *     look rejects is DISPUTED — a back that is wrong, or a question with other
+ *     answers as right as it; a different wording is not a wrong one.
  *     Like every verifier here it catches a slip and not a misconception the
  *     two calls share.
  *   - a LINK is opened once, when Save is pressed (`safeFetch`: every address
@@ -47,8 +50,9 @@ const LINK_READ_BYTES = 64 * 1024;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // Which card check a stored verdict came from: 2 reads the topic's material,
-// lessons and files. A verdict from the earlier title-only check is not reused.
-const CARD_CHECK_GENERATION = 2;
+// lessons and files, 3 reads a front called ambiguous once more with its back.
+// A verdict from an earlier check is not reused.
+const CARD_CHECK_GENERATION = 3;
 // `reading`: a stamp of what the check reads (cardReadingStamp), so a verdict
 // is reused only while the topic's text, lessons, language and the course's
 // files are as they were when it was given.
@@ -196,6 +200,13 @@ async function cardCheckReading(nodeId, group) {
     };
 }
 
+/** What the look at a front with its back says, as a verdict. */
+const OPEN_VERDICT = {
+    one: { verdict: 'ok', reason: null },
+    many: { verdict: 'disputed', reason: 'the question has other right answers besides the one on the back' },
+    wrong: { verdict: 'disputed', reason: 'a second AI checked the answer on the back and found it wrong' },
+};
+
 async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
@@ -220,39 +231,55 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     const verdicts = group.map((c, i) => {
         if (!cold.has(i)) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         const theirs = cold.get(i);
-        if (/^ambiguous$/i.test(theirs)) return { verdict: 'disputed', reason: 'the question has more than one right answer, so the card cannot be checked against one back' };
         if (sameOption(theirs, c.back) || sameAnswer(theirs, c.back)) return { verdict: 'ok', reason: null };
-        return { verdict: 'contested', theirs };
+        // The word may come with a full stop, in bold or with its reason behind it.
+        return { verdict: /^\W*ambiguous\b/i.test(theirs) ? 'open' : 'contested', theirs };
     });
-    const contested = verdicts.map((v, i) => ({ v, i })).filter(x => x.v.verdict === 'contested');
-    if (!contested.length) return verdicts;
-
-    // Side by side, unlabelled: a cold answer that differs is weak evidence on
-    // its own (another spelling, a shorter form of the same answer).
-    const rows = contested.map(({ v, i }, k) => {
-        const keyFirst = k % 2 === 0;
-        return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
-            a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
-    });
-    let looks = null;
-    try {
-        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
-        const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
-        if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
-    } catch (err) {
-        if (err?.name === 'AbortError') throw err;
-    }
-    for (const r of rows) {
-        const look = looks?.get(r.n);
-        if (!['a', 'b', 'both', 'neither'].includes(look)) {
-            verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
-        } else if (look === 'both' || look === r.keyLabel) {
-            verdicts[r.i] = { verdict: 'ok', reason: null };
-        } else {
-            verdicts[r.i] = { verdict: 'disputed', reason: `a second model answered “${r.theirs.slice(0, 120)}”, and a closer look sided with it`, detail: { answer: r.theirs.slice(0, 200) } };
+    /** One more look, as `n` → its word; null when it could not be had. */
+    async function look({ system, user }, callId, word) {
+        try {
+            const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId });
+            const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
+            return Array.isArray(list) ? new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.[word] || '').trim().toLowerCase()])) : null;
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            return null;
         }
     }
+
+    async function withTheBack(open) {
+        if (!open.length) return;
+        const words = await look(AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language }), 'verify.card_open', 'verdict');
+        open.forEach(({ i }, k) => { verdicts[i] = OPEN_VERDICT[words?.get(k + 1)] ?? { verdict: 'unchecked', reason: 'a second look could not be had' }; });
+    }
+
+    async function sideBySide(contested) {
+        if (!contested.length) return;
+        // Side by side, unlabelled: a cold answer that differs is weak evidence on
+        // its own (another spelling, a shorter form of the same answer).
+        const rows = contested.map(({ v, i }, k) => {
+            const keyFirst = k % 2 === 0;
+            return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
+                a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
+        });
+        const words = await look(AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language }), 'verify.card_arbiter', 'correct');
+        for (const r of rows) {
+            const word = words?.get(r.n);
+            if (!['a', 'b', 'both', 'neither'].includes(word)) {
+                verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
+            } else if (word === 'both' || word === r.keyLabel) {
+                verdicts[r.i] = { verdict: 'ok', reason: null };
+            } else if (word === 'neither') {
+                // It sided with nobody: the other answer is not shown as the right one.
+                verdicts[r.i] = OPEN_VERDICT.wrong;
+            } else {
+                verdicts[r.i] = { verdict: 'disputed', reason: `a second model answered “${r.theirs.slice(0, 120)}”, and a closer look sided with it`, detail: { answer: r.theirs.slice(0, 200) } };
+            }
+        }
+    }
+
+    const of = (kind) => verdicts.map((v, i) => ({ v, i })).filter(x => x.v.verdict === kind);
+    await Promise.all([sideBySide(of('contested')), withTheBack(of('open'))]);
     return verdicts;
 }
 

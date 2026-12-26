@@ -154,6 +154,7 @@ const replyFor = (system, user) => {
     // arbiter that settles a disagreement runs too.
     if (/"answers"/.test(system) || /\banswers\b.*\bn\b/s.test(system) && /cold|without|your own answer/i.test(system)) {
         const n = (user.match(/^\s*\d+[.)]/gm) || []).length || 2;
+        if (user.includes(OPEN_FRONT)) return JSON.stringify({ answers: [{ n: 1, answer: 'AMBIGUOUS' }] });
         return JSON.stringify({ answers: Array.from({ length: n }, (_, i) => ({ n: i + 1, answer: `another answer ${i + 1}` })) });
     }
     if (/"verdicts"/.test(system)) {
@@ -348,6 +349,7 @@ const scenarios = (C, tag) => [
  * drops the course language with it.
  */
 const ORIGIN = (C) => ({ surface: 'topic', detail: 'overview', nodeId: C.topic });
+const OPEN_FRONT = 'What becomes of a locked moon?';
 const itemScenarios = (C) => [
     // A content task (no `testsForm`), as the feed and the quiz send it.
     ['grade', () => post('/api/ai/check-answer', { question: 'Why does a locked moon show one face?', correctAnswer: KEY, userAnswer: 'Because it stopped spinning', nodeId: C.topic }), () => 'grade.answer'],
@@ -359,6 +361,8 @@ const itemScenarios = (C) => [
         { nodeId: C.topic, front: 'Locked moon', back: 'Spins once per orbit' },
         { nodeId: C.topic, front: 'Near side', back: 'Always faces the planet' },
     ]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_arbiter')],
+    // A front the cold pass calls ambiguous is read once more with its back.
+    ['card check, open question', () => checkCards([{ nodeId: C.topic, front: OPEN_FRONT, back: 'It stays locked' }]), (c, i) => (i === 0 ? 'verify.card' : 'verify.card_open')],
     ['caption', () => post('/api/ai/visual/caption', { kind: 'mermaid', spec: 'graph TD; A[Bulge] --> B[Torque] --> C[Spin slows]', nodeId: C.topic }), () => 'visual.caption'],
     // A background task: the stream ends when the model call has.
     ['revise', () => post('/api/ai/repair-visual', { kind: 'mermaid', code: 'graph TD; A-->B', feedback: 'label the torque', origin: ORIGIN(C) }), () => 'visual.revise'],

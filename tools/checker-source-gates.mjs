@@ -20,7 +20,9 @@
 //   3. a lesson drill about the course file is kept whole when its checker
 //      is handed the text the lesson was written from;
 //   4. a card whose back the text contradicts still goes: the text decides
-//      both ways.
+//      both ways;
+//   5. a question the cold pass calls ambiguous is read once more with its back,
+//      and only one with other right answers, or a wrong back, is refused.
 //
 // `--server <dir>` runs the same assertions against another copy of server/
 // (the pre-fix code) to prove they fail there.
@@ -61,6 +63,8 @@ const FACTS = [
 
 // ---- the stub model: loopback only, set BEFORE any module can call out ------
 const checks = [];
+/** What the cold pass and the look with the back are made to say of a front. */
+const COLD = new Map(), OPEN = new Map();
 const stub = createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -70,6 +74,7 @@ const stub = createServer((req, res) => {
         const user = msgs.find(m => m.role === 'user')?.content || '';
         const knows = `${system}\n${user}`.includes(SEEN);
         const answerTo = (prompt) => {
+            if (COLD.has(prompt)) return COLD.get(prompt);
             const f = FACTS.find(x => x.re.test(prompt));
             return f ? (knows ? f.right : f.guess) : 'AMBIGUOUS';
         };
@@ -79,6 +84,10 @@ const stub = createServer((req, res) => {
             const prompts = (user.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
                 .map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean);
             content = JSON.stringify({ answers: prompts.map(([, n, p]) => ({ n: Number(n), answer: answerTo(p) })) });
+        } else if (/checking flashcards before a learner keeps them/.test(system)) {
+            checks.push({ kind: 'with the back', system, user, knows });
+            const said = [...user.matchAll(/^(\d+)\. FRONT: (.*)\n\s+BACK: (.*)$/gm)].map(([, n, f]) => ({ n: Number(n), verdict: OPEN.get(f) }));
+            content = said.some(s => s.verdict === undefined) ? 'I cannot say.' : JSON.stringify({ verdicts: said });
         } else if (/settling disagreements/.test(system)) {
             checks.push({ kind: 'second look', system, user, knows });
             const rows = [...user.matchAll(/^(\d+)\. (.*)\n\s+A: (.*)\n\s+B: (.*)$/gm)];
@@ -282,7 +291,59 @@ const LESSON = `The club trains twice a week this autumn.\n\n${DRILL}\n`;
 }
 
 // ---------------------------------------------------------------------------
-console.log('\n--- 4. only a real cut reads as one ---');
+console.log('\n--- 5. a question called ambiguous is read with its back ---');
+{
+    const ask = async (...cards) => { checks.length = 0; try { return await checkCards(cards.map(([f, b]) => card(f, b))); } catch (e) { return [{ err: String(e.message || e) }]; } };
+    const NET = 'What does a net force do to an object?';
+    COLD.set(NET, 'AMBIGUOUS'); OPEN.set(NET, 'one');
+    let [v] = await ask([NET, 'It changes its velocity']);
+    check('a right card whose question can be read more widely is offered', v?.verdict === 'ok', JSON.stringify(v));
+    const look = lastOf('with the back');
+    check('...after a look at the front and the back, with the file and the course language', !!look && look.user.includes('It changes its velocity') && look.knows && /Swedish/.test(look.system), look ? look.user.slice(0, 300) : 'no such look');
+
+    const GAS = 'Name a noble gas';
+    COLD.set(GAS, 'AMBIGUOUS'); OPEN.set(GAS, 'many');
+    [v] = await ask([GAS, 'Argon']);
+    check('a question with other right answers is still refused, with that as the reason', v?.verdict === 'disputed' && /other right answers/.test(v.reason), JSON.stringify(v));
+
+    COLD.set('What does a wave carry?', 'AMBIGUOUS'); OPEN.set('What does a wave carry?', 'wrong');
+    [v] = await ask(['What does a wave carry?', 'Matter']);
+    check('...and so is a wrong back', v?.verdict === 'disputed' && /wrong/.test(v.reason), JSON.stringify(v));
+
+    for (const [i, word] of ['Ambiguous.', '**AMBIGUOUS**', 'AMBIGUOUS (it depends on the object)'].entries()) {
+        const front = `Widely put question ${i}?`;
+        COLD.set(front, word); OPEN.set(front, 'one');
+        [v] = await ask([front, 'Yes']);
+        check(`"${word}" is read as the same word`, v?.verdict === 'ok' && !lastOf('second look'), JSON.stringify(v));
+    }
+
+    const LOST = 'A question nobody can judge?';
+    COLD.set(LOST, 'AMBIGUOUS');
+    [v] = await ask([LOST, 'Yes']);
+    check('a look that says nothing usable leaves the card unchecked', v?.verdict === 'unchecked', JSON.stringify(v));
+    OPEN.set(LOST, 'one');
+    [v] = await ask([LOST, 'Yes']);
+    check('...and it is asked again the next time', v?.verdict === 'ok', JSON.stringify(v));
+
+    // One answer with a card of each kind: every one gets its own verdict.
+    OPEN.set('Wide one?', 'one'); COLD.set('Wide one?', 'AMBIGUOUS');
+    OPEN.set('Open one?', 'many'); COLD.set('Open one?', 'AMBIGUOUS');
+    const mixed = await ask(['Wide one?', 'Yes'], ['When does Tuesday training start?', '19:30'], ['Open one?', 'Yes'], ['Where is Thursday training held?', 'Hall A']);
+    check('cards of every kind in one answer each get their own verdict', mixed.map(x => x?.verdict).join() === 'ok,ok,disputed,disputed', JSON.stringify(mixed));
+    check('...the last with the answer the file gives', mixed[3]?.detail?.answer === 'Hall C', JSON.stringify(mixed[3]));
+
+    // Both answers wrong: the other one is not shown as the right one.
+    COLD.set('When do the hall doors open?', 'An hour before');
+    const real = COLD.get.bind(COLD);
+    let asked = 0;
+    COLD.get = (f) => (f === 'When do the hall doors open?' && asked++ ? 'Fifteen minutes before' : real(f));
+    [v] = await ask(['When do the hall doors open?', 'At noon']);
+    COLD.get = real;
+    check('where a closer look finds both answers wrong, neither is called right', v?.verdict === 'disputed' && !v.detail && !/sided/.test(v.reason), JSON.stringify(v));
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 6. only a real cut reads as one ---');
 {
     // A learner's file may hold a line spelled like the cut line; the checker
     // is told "cut short" only for a piece that was cut.

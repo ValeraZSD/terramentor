@@ -5559,6 +5559,28 @@ ${rows.map(r => `${r.n}. ${r.prompt}\n   A: ${r.a}\n   B: ${r.b}`).join('\n')}${
         };
     },
 
+    // The second look at a flashcard whose front the cold pass called AMBIGUOUS. Read without the back, "What
+    // does a net force do to an object?" can be answered at several depths; beside its back it asks one thing. So
+    // whoever judges it sees both, and only a front with other answers as right as the back, or a wrong back, goes.
+    card_open_check: (nodeTitle, cards, { source = '', language = '' } = {}) => {
+        const src = checkerSource(source);
+        return {
+        system: `You are a subject expert checking flashcards before a learner keeps them. Someone who saw only the FRONT of each said that it has no single correct answer. You see the front and the BACK. The learner answers the front from memory, turns the card, and marks themselves right if they said what the back says, in any words.
+CRITICAL: Output ONLY a JSON object:
+{"verdicts": [{"n": 1, "verdict": "one" | "many" | "wrong"}, ...]}
+Rules:
+1. One entry per card, with its number.
+2. First judge the back by itself: "wrong" when it is not a correct answer to the front, or any statement in it is false. A back that is only partly right is wrong.
+3. "many" when the front asks for any one of several things and the back is just one of them ("Name a noble gas" with "Argon"): a learner who knows the subject can give another answer, with another meaning, that is as correct, and would then find that the back says something else.
+4. "one" when the back is correct and says what the front asks for. It stays "one" when an answer could be shorter, longer, in other words, at another level of detail or from another side of the same fact, and when the topic, or the usual reading of the question, settles what is meant.
+5. Judge by the subject itself. Do not be agreeable: a back that is close to the right answer but names a different thing, value, place or direction is wrong.
+6. No explanations, no other keys.${src.text ? itemSourceRule(7, 5) : ''}${language ? `\n${String(language).trim()}` : ''}`,
+        user: `Subject/topic: ${nodeTitle}
+
+${cards.map((c, i) => `${i + 1}. FRONT: ${c.front}\n   BACK: ${c.back}`).join('\n')}${src.block('the material these cards were written from')}`
+        };
+    },
+
     // Third pass, run only when a lesson carries a rendered visual. Mechanical
     // sanitizers prove a spec PARSES; nothing proves it depicts what the prose
     // around it claims — a cosine captioned as a diffraction pattern renders

@@ -8,7 +8,9 @@
  * order a golden array gives its replies:
  *
  *   1. the cold answers: {"answers": [{"n": 1, "answer": "..."}]}
- *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "correct": "A"|"B"|"both"|"neither"}]}
+ *   2. only when 1 differs from the back: {"verdicts": [{"n": 1, "correct": "A"|"B"|"both"|"neither"}]},
+ *      or, when 1 is AMBIGUOUS, a look at the front with its back (AI_PROMPTS.card_open_check):
+ *      {"verdicts": [{"n": 1, "verdict": "one"|"many"|"wrong"}]}
  *
  * With one contested card the app puts the card's own back in position A (the
  * first contested row keeps the key first), so the arbiter siding with the
@@ -25,6 +27,7 @@
  */
 const answers = (...list) => JSON.stringify({ answers: list.map((answer, i) => ({ n: i + 1, answer })) });
 const looks = (correct) => JSON.stringify({ verdicts: [{ n: 1, correct }] });
+const open = (verdict) => JSON.stringify({ verdicts: [{ n: 1, verdict }] });
 
 const NODES = {
     electricity: 'Electricity',
@@ -67,7 +70,8 @@ function okCard(id, card, cold, otherAnswer) {
         golden: answers(cold),
         mutants: [
             { name: 'cold answer differs and the arbiter sides with it', reply: [answers(otherAnswer), looks('B')] },
-            { name: 'cold answer says the question is ambiguous', reply: answers('AMBIGUOUS') },
+            { name: 'called ambiguous, and the look with the back finds other right answers', reply: [answers('AMBIGUOUS'), open('many')] },
+            { name: 'called ambiguous, and the look with the back finds it wrong', reply: [answers('AMBIGUOUS'), open('wrong')] },
             { name: 'no JSON at all', reply: `The answer is ${cold}.` },
             { name: 'answers list is empty', reply: JSON.stringify({ answers: [] }) },
         ],
