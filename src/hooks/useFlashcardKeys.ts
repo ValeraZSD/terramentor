@@ -75,7 +75,9 @@ export function useFlashcardKeys({ enabled = true, onFlip, onRate, onUndo, flipp
             // can still be mounted underneath one (the card editor, the mastery
             // check). Claiming Space there would swallow it from whatever the
             // dialog has focused.
-            if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+            // So does a small panel over the session (the talk's, a help mark's),
+            // wherever focus is: the button just pressed in it may be gone.
+            if (document.querySelector('[role="dialog"][aria-modal="true"], [data-panel-popover]')) return;
             // Nor from the Explain panel over the card: its keys are its own.
             if ((e.target as Element | null)?.closest?.('[data-selection-explain]')) return;
 

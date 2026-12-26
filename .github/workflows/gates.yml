@@ -44,7 +44,7 @@ name: Gates
 
 on:
   pull_request:
-  # A release branch (release/X.Y, CONTRIBUTING.md "Releasing") is tested on
+  # A release branch (release/X.Y, docs/RELEASING.md) is tested on
   # every push like main: its head is what that version's stable is built from,
   # and the release workflow takes a push run that passed as its own.
   push:

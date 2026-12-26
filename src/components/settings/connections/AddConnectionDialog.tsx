@@ -421,7 +421,7 @@ export default function AddConnectionDialog({ open, onClose, kinds, initialKind 
                     {kind !== 'chatgpt' && (
                         <p className="text-xs text-muted">
                             {local
-                                ? t("A model on this computer: your studying does not leave it.")
+                                ? t("With a model on this computer, lessons and answers are written here.")
                                 : t("The key is stored on this computer and sent only to {{name}}, which bills your account for what you use. Terramentor itself charges nothing.", { name })}
                         </p>
                     )}
