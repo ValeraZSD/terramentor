@@ -226,11 +226,23 @@ function asLines(s) {
     const from = lines.findIndex(Boolean);
     return from < 0 ? '' : lines.slice(from, lines.findLastIndex(Boolean) + 1).join('\n');
 }
-/** One line of code: a call, or anything in code marks. A formula is none: its spaces mean nothing. */
-const isCode = (line) => !line.includes('$') && (/^`[^`]+`$/.test(line.trim()) || /[A-Za-z_]\w*\(/.test(line));
-/** Code less the spaces that change nothing: those beside a mark, outside what stands in quotes. */
-const asCode = (line) => line.trim().replace(/^`([^`]+)`$/, '$1').split(/("[^"]*"|'[^']*')/)
-    .map((part, i) => (i % 2 ? part : part.split(/([^\w\s])/).map((p, k) => (k % 2 ? p : p.trim().replace(/\s+/g, ' '))).join(''))).join('');
+/** What stands in quotes, whole. */
+const QUOTED = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/;
+const IN_MARKS = /^`([^`]+)`$/;
+/**
+ * One line of code: anything in code marks, a call, a flag, a comparison or a
+ * value in quotes. Neither a formula, whose spaces mean nothing, nor
+ * "copper(II)" is one.
+ */
+function isCode(line) {
+    if (IN_MARKS.test(line.trim())) return true;
+    const bare = line.split(QUOTED).filter((_, i) => i % 2 === 0).join('""');
+    if (/\$[^$]*\$/.test(bare)) return false;
+    return /(?<!\w)[A-Za-z_]\w+\((?!(?:[IVX]+|s|es|innen)\))/.test(bare) || /(?:^|\s)--?[A-Za-z]/.test(bare) || /[=!<>]=|=\s*""/.test(bare);
+}
+/** Code less the spaces beside a bracket, a comma or a semicolon, which change nothing outside quotes, and a full stop behind a call. */
+const asCode = (line) => line.trim().replace(IN_MARKS, '$1').replace(/\)\.$/, ')').split(QUOTED)
+    .map((part, i) => (i % 2 ? part : part.replace(/\s+/g, ' ').replace(/ ?([()[\]{},;]) ?/g, '$1'))).join('');
 /**
  * The two say the same. Where either has several lines, only the same lines do,
  * and code only in the same letters: the comparisons drop every space and the
@@ -295,7 +307,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     const verdicts = group.map((c, i) => {
         let theirs = cold.get(i + 1);
         // The reader of a reply keeps a tab as its two letters, for TeX (\text).
-        if (theirs && c.back.includes('\t')) theirs = theirs.replace(/^(?:\\t)+/gm, tabs => '\t'.repeat(tabs.length / 2));
+        if (theirs && c.back.includes('\t') && !c.back.includes('\\t')) theirs = theirs.replaceAll('\\t', '\t');
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         if (calledOpen(theirs)) return { verdict: 'open', theirs };
         if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };

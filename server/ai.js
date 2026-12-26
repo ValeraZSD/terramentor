@@ -2526,7 +2526,7 @@ function sourceCut(text, tokens) {
     return line && start + line[0].length > kept ? Math.max(0, start - 1) : kept;
 }
 
-const noSourceTag = (text) => text.replace(/<\s*(\/?)\s*source_text\b/gi, '<$1source-text');
+const noSourceTag = (text) => text.replace(/<\s*((?:\/\s*)?)source_text\b/gi, '<$1source-text');
 
 /**
  * The text an item was written from, as a checker's prompt carries it: fenced

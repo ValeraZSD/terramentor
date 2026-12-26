@@ -398,6 +398,16 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         ['a name in other letters in a call', 'getName()', 'getname()', false],
         ['a call with other spaces around its marks', 'range( 1,5 )', 'range(1, 5)', true],
         ['a call in code marks', '`len(xs)`', 'len(xs)', true],
+        ['a flag in the other case', 'git branch -d', 'git branch -D', false],
+        ['a value in quotes in the other case', 'x = "Hello"', 'x = "hello"', false],
+        ['a call with a dollar in it', 'print("Total: $5")', 'print("total: $5")', false],
+        ['a name with a dollar in code marks', '`$PATH`', '`$path`', false],
+        ['two minus signs against one mark', 'abs(a) - -b', 'abs(a)--b', false],
+        ['a space inside quotes inside quotes', 'print("say \\"a - b\\"")', 'print("say \\"a-b\\"")', false],
+        ['a full stop behind a call', 'len(xs).', 'len(xs)', true],
+        ['a charge in brackets', 'Copper(II) sulfate', 'copper(II) sulfate', true],
+        ['a formula with a function in it and no dollar signs', 'f(2)=4', 'f(2) = 4', true],
+        ['a tab inside a line', 'name\tage\nBo\t4', 'name\tage\nBo\t4', true],
         ['words with a bracket behind them', 'mitosis (cell division)', 'Mitosis (cell division)', true],
         ['a formula with a function in it', '$F(x)=2x$', '$F(x) = 2x$', true],
         ['lines that start with a tab', 'for x in xs:\n\tprint(x)', 'for x in xs:\n\tprint(x)', true],
@@ -412,9 +422,9 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
     {
         // Long, and nearly all spaces: compared in one go, the server waits for nothing.
         const front = 'A very long back?';
-        COLD.set(front, 'z'); PAIR.set(front, 'B');
+        for (const f of [front, 'A long word?', 'A long tag?']) { COLD.set(f, 'z'); PAIR.set(f, 'B'); }
         const from = performance.now();
-        [v] = await ask([front, `a${' '.repeat(60_000)}z`]);
+        [v] = await ask([front, `a${' '.repeat(60_000)}z`], ['A long word?', 'a'.repeat(60_000)], ['A long tag?', `<${' '.repeat(60_000)}`]);
         const took = Math.round(performance.now() - from);
         check('a long run of spaces does not hold the server up', took < 2000, `${took} ms`);
     }
