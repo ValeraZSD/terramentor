@@ -469,7 +469,11 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
         try {
             const r = await api.mergeMaterial(projectId, parsed);
             setResult(r);
-            announce(tr("Added {{added}} readings to {{topics}} topics.", { count: r.added, added: r.added, topics: r.topics.length }));
+            // What was left out is heard too: it is the part that needs something.
+            announce([
+                tr("Added {{added}} readings to {{topics}} topics.", { count: r.added, added: r.added, topics: r.topics.length }),
+                r.unmatched.length > 0 && `${tr("Not added ({{length}}):", { length: r.unmatched.length })} ${r.unmatched.map(u => u.title).join(', ')}`,
+            ].filter(Boolean).join(' '));
             loadPhases();
             setMerged(n => n + 1);
         } catch (e) {

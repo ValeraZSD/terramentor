@@ -24,9 +24,14 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
     }, []);
     useEffect(() => { if (active) load(); }, [active, load]);
 
+    // Gone before the next answer: the same words again are a new answer, and
+    // only a change in the live region is heard.
+    const clearAnswer = () => { setLast(null); setWasReset(false); };
+
     const optimise = async () => {
         if (busy) return;
         setBusy(true);
+        clearAnswer();
         try {
             const r = await api.optimizeMastery();
             setLast(r);
@@ -38,9 +43,9 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
         }
     };
     const reset = async () => {
+        clearAnswer();
         try {
             await api.resetMasteryParams();
-            setLast(null);
             await load();
             setWasReset(true);
         } catch (e: any) {
