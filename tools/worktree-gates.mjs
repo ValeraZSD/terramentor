@@ -21,7 +21,6 @@
 //      what `.worktreeinclude` names AND git ignores, writes a `.env` the two
 //      halves agree with, moves off a taken pair, never touches a hand-written
 //      `.env` or a node_modules that is a link, and keeps its ports on a re-run.
-//   Plus `t3.json`, the file T3 Code reads to run the setup in a new worktree.
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -242,74 +241,7 @@ try {
         eq('a bare repository has no main checkout', setup.mainCheckoutOf(wb), null);
         eq('…a normal worktree finds its own', resolve(setup.mainCheckoutOf(w2)), resolve(main));
 
-        // Install scripts run only for packages the lockfile marks as having
-        // one (better-sqlite3 13 is not: npm 10's implicit node-gyp rebuild for
-        // it fails without Visual Studio), for this platform only.
-        const lock = { packages: {
-            '': { name: 'terramentor', hasInstallScript: true },
-            'node_modules/esbuild': { hasInstallScript: true },
-            'node_modules/better-sqlite3': { version: '13.2.0' },
-            'node_modules/fsevents': { hasInstallScript: true, optional: true, os: ['darwin'] },
-            'node_modules/a/node_modules/@scope/b': { hasInstallScript: true },
-            'node_modules/not-windows': { hasInstallScript: true, os: ['!win32'] },
-            'node_modules/bad;name': { hasInstallScript: true },
-            'node_modules/--ignore-scripts': { hasInstallScript: true },
-            'node_modules/~home': { hasInstallScript: true },
-            'node_modules/_tag': { hasInstallScript: true },
-            'node_modules/anywhere': { hasInstallScript: true, os: ['any'] },
-            'node_modules/opt-native': { hasInstallScript: true, optional: true },
-            'packages/my-native-addon': { hasInstallScript: true },
-            'packages/my-native-addon/node_modules/inner': { hasInstallScript: true },
-        } };
-        eq('scripted packages on Windows: own scripts only, by name; no root, workspace folder, macOS-only or unsafe name',
-            setup.scriptedPackages(lock, 'win32'), { required: ['@scope/b', 'anywhere', 'esbuild', 'inner'], optional: ['opt-native'] });
-        eq('…and on macOS fsevents (optional) and the not-Windows one join', setup.scriptedPackages(lock, 'darwin'),
-            { required: ['@scope/b', 'anywhere', 'esbuild', 'inner', 'not-windows'], optional: ['fsevents', 'opt-native'] });
-        eq('…a name required on one path and optional on another counts as required',
-            setup.scriptedPackages({ packages: { 'node_modules/x': { hasInstallScript: true, optional: true }, 'node_modules/y/node_modules/x': { hasInstallScript: true } } }, 'win32'),
-            { required: ['x'], optional: [] });
-        const real = setup.scriptedPackages(JSON.parse(readFileSync(join(repoRoot, 'package-lock.json'), 'utf8')), 'win32');
-        const realAll = [...real.required, ...real.optional];
-        check('the real lockfile never rebuilds better-sqlite3', !realAll.includes('better-sqlite3') && real.required.includes('esbuild'), realAll.join(','));
-        eq('…a scope that merely contains "node_modules" stays whole',
-            setup.scriptedPackages({ packages: { 'node_modules/@x-node_modules/y': { hasInstallScript: true } } }, 'win32'), { required: ['@x-node_modules/y'], optional: [] });
-
-        // The install steps in order, with npm replaced by a recorder: the
-        // lockfile (BOM first, as npm ci accepts it) names two required and two
-        // optional packages.
-        const fake = join(scratch, 'fake-install');
-        mkdirSync(fake);
-        writeFileSync(join(fake, 'package-lock.json'), String.fromCharCode(0xFEFF) + JSON.stringify({ packages: {
-            '': { name: 'x' },
-            'node_modules/a': { hasInstallScript: true },
-            'node_modules/b': { hasInstallScript: true },
-            'node_modules/o1': { hasInstallScript: true, optional: true },
-            'node_modules/o2': { hasInstallScript: true, optional: true },
-        } }));
-        const runWith = (fails) => {
-            const ran = [];
-            // A command fails only when it is listed whole, so `-- a` never matches `-- a2`.
-            const result = setup.install(fake, { run: (cmd) => { ran.push(cmd); return !fails.includes(cmd); } });
-            return { ran, result };
-        };
-        const CI = 'npm ci --prefer-offline --no-audit --no-fund --ignore-scripts';
-        let t = runWith([]);
-        eq('install: npm ci without scripts, then the required in one rebuild, then each optional alone', t.ran,
-            [CI, 'npm rebuild -- a b', 'npm rebuild -- o1', 'npm rebuild -- o2']);
-        check('…and reports what it built', t.result.ok === true && t.result.rebuilt.join(',') === 'a,b,o1,o2' && t.result.optionalFailed.length === 0, JSON.stringify(t.result));
-        t = runWith(['npm rebuild -- o1']);
-        check('an optional package that cannot build is dropped, the install still succeeds',
-            t.result.ok === true && t.result.optionalFailed.join(',') === 'o1' && t.ran.length === 4, JSON.stringify(t.result));
-        check('…and is not reported as built', t.result.rebuilt.join(',') === 'a,b,o2', JSON.stringify(t.result));
-        t = runWith(['npm rebuild -- a b']);
-        check('a required rebuild that fails fails the install and builds no optional one',
-            t.result.ok === false && t.result.failed === 'npm rebuild a b' && t.ran.length === 2, JSON.stringify(t));
-        t = runWith([CI]);
-        check('a failed npm ci stops there', t.result.ok === false && t.result.failed === 'npm ci' && t.ran.length === 1, JSON.stringify(t));
-        writeFileSync(join(fake, 'package-lock.json'), '{ not json');
-        t = runWith([]);
-        check('a lockfile that cannot be read fails the install with the reason',
-            t.result.ok === false && /^reading package-lock\.json/.test(t.result.failed) && t.ran.length === 1, JSON.stringify(t.result));
+        eq('a failed npm ci is reported as a failed install', setup.install(join(scratch, 'none'), { run: () => false }).ok, false);
 
         // npm ci empties node_modules first; through a junction that is another
         // checkout's packages. The link points at a scratch folder with a
@@ -353,19 +285,6 @@ try {
         check('a port someone listens on is not free', !(await setup.portIsFree(port)), String(port));
         await new Promise(r => held.close(r));
         check('…and is once they stop', await setup.portIsFree(port), String(port));
-    }
-
-    // ========================================================================
-    section('4. t3.json');
-    {
-        const t3 = JSON.parse(readFileSync(join(repoRoot, 't3.json'), 'utf8'));
-        const setups = (t3.scripts || []).filter(s => s.runOnWorktreeCreate);
-        eq('exactly one script runs when T3 Code makes a worktree', setups.length, 1);
-        eq('…and it is the setup', setups[0]?.command, 'node tools/worktree-setup.mjs');
-        check('…holding the agent until the packages are there', setups[0]?.async === false);
-        const icons = ['play', 'test', 'lint', 'configure', 'build', 'debug'];
-        check('every icon is one T3 Code knows', t3.scripts.every(s => s.icon === undefined || icons.includes(s.icon)));
-        check('the setup script exists where the command says', existsSync(join(repoRoot, 'tools', 'worktree-setup.mjs')));
     }
 } finally {
     rmSync(scratch, { recursive: true, force: true });

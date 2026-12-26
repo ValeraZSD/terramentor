@@ -23,7 +23,8 @@ import Radio from './Radio';
 import Checkbox from '../Checkbox';
 import { Button, IconButton } from './Button';
 import { Field, TextArea } from './Field';
-import { cx, FOCUS_RING } from './vocabulary';
+import TextLink from './TextLink';
+import { cx } from './vocabulary';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { useItemReports, useReportOn, useScreenItem } from '../../utils/itemReportStore';
@@ -155,8 +156,10 @@ export default function ReportItem({ itemRef, surface, shown, onReported, onUndo
  * it centred on that line. `FLAG_FLOAT` sits beside a 24px
  * line (text-base), `FLAG_FLOAT_SM` beside a 20px one (text-sm). The text beside
  * it must be plain blocks: a flex or overflow box is narrowed for its whole height.
+ * Once reported it holds Undo, a button with an edge: it keeps its full height
+ * there, or its edge crosses the words of the second line.
  */
-export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5';
+export const FLAG_FLOAT = 'float-end ms-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5 has-[[role=status]]:my-0 larger-ui:has-[[role=status]]:my-0';
 export const FLAG_FLOAT_SM = 'float-end ms-2 -my-1.5 touch:-my-3 larger-ui:-my-3';
 /** Beside a text-xs line: 16px, or 20px with larger text on (src/index.css). */
 export const FLAG_FLOAT_XS = 'float-end ms-2 -my-2 touch:-my-3.5 larger-ui:-my-3';
@@ -207,7 +210,7 @@ export function ReportedNote({ report, onUndone, onEdit, takeFocus, className }:
         }
     };
     return (
-        <span className={cx('inline-flex items-center gap-1 text-caption text-secondary', className)} role="status">
+        <span className={cx('inline-flex flex-wrap items-center justify-end gap-1 text-caption text-secondary', className)} role="status">
             <Flag className="h-3.5 w-3.5 shrink-0 text-accent" aria-hidden="true" />
             <span className="whitespace-nowrap">{t('Reported')}</span>
             {/* Worded, not bare icons: a pencil and a curved arrow beside
@@ -240,17 +243,7 @@ export function ReportLink({ className }: { className?: string }) {
     return (
         <p aria-live="polite" className={line}>
             {t("Think the app got this one wrong?")}{' '}
-            {/* A link in a sentence: the sentence's type; the padding only
-                takes the hit area to 24px (44px for a finger) without moving
-                the line. */}
-            <button
-                type="button"
-                data-link="report"
-                onClick={flag.open}
-                className={cx('-my-0.5 inline-block rounded py-0.5 font-medium text-accent-fg underline underline-offset-2 can-hover:hover:decoration-2 touch:-my-3 touch:py-3', FOCUS_RING)}
-            >
-                {t("Report it")}
-            </button>
+            <TextLink name="report" onClick={flag.open}>{t("Report it")}</TextLink>
         </p>
     );
 }
