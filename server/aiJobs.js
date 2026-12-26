@@ -217,6 +217,11 @@ export function chainFor(job, options = {}) {
 }
 
 function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
+    // An entry with no model of its own is "the connection's saved model", and
+    // for the connection in use the model picker writes the active rows, not
+    // the row: let the row catch up before it is read. Before the settings are
+    // read too: an address typed a moment ago brings its saved key with it.
+    if (!quiet && !aiEnvOverride()) reconcile();
     const main = getAISettings();
     // A `quiet` read (the polled status) files nothing: it finds the connection
     // in use, and the model picked for it, in the active rows themselves.
@@ -224,10 +229,6 @@ function chainOf(job, { model = null, quiet = false } = {}, extended = false) {
     const first = { ...main, ...(model && { model }), ...(inUse && { connectionId: inUse.id }) };
     if (aiEnvOverride()) return stamped([first], job, false);
     const routes = getJobRoutes();
-    // An entry with no model of its own is "the connection's saved model", and
-    // for the connection in use the model picker writes the active rows, not
-    // the row: let the row catch up before it is read.
-    if (!quiet) reconcile();
     const read = (entry) => entrySettings(entry, inUse);
     const listed = routes[job] || [];
     const own = listed.map(read).filter(Boolean);

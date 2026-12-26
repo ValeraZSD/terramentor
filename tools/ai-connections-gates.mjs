@@ -181,6 +181,7 @@ const row = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)
 // Keys and sign-ins are kept in the credentials file beside the library
 // (server/secrets.js), so the gate reads and writes them there.
 const { getSecret, connectionSecret, deleteSecrets } = await import('../server/secrets.js');
+const { chainFor } = await import('../server/aiJobs.js');
 const connKey = (row) => (row?.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '');
 const creds = (id) => conns.credentialsOf(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id));
 const ANTH_BASE = `http://127.0.0.1:${ANTH_PORT}/v1`;
@@ -1063,6 +1064,119 @@ ai.clearActiveKey();
         put('ai_openai_base_url', DS);
         const row = conns.listConnections().connections.find((c) => c.id === ds);
         check('a connection whose key was lost still asks for it when its address is typed', row.keyMissing === true && row.active, JSON.stringify(row));
+    }
+    // Two connections on one server, at two paths: one origin, two keys.
+    const A = 'https://two.example/a', B = 'https://two.example/b';
+    const pair = (bKey = 'b-key') => {
+        start();
+        const a = conns.addConnection({ kind: 'custom', baseUrl: A, apiKey: 'a-key', model: 'm' });
+        const b = conns.addConnection({ kind: 'custom', baseUrl: B, apiKey: bKey, model: 'm' });
+        conns.useConnection(a);
+        return { a, b };
+    };
+    const inUse = () => ({ key: ai.activeKey().key, id: conns.listConnections().activeId });
+    const local = () => { const o = conns.addConnection({ kind: 'ollama', model: 'm' }); conns.useConnection(o); return o; };
+    {
+        const { a, b } = pair();
+        put('ai_openai_base_url', B);
+        const at = inUse();
+        check('two connections on one server: the address of the other one brings its own key, and both keep theirs',
+            at.id === b && ai.activeKey().key === 'b-key' && saved(a) === 'a-key' && saved(b) === 'b-key', JSON.stringify([saved(a), saved(b)]));
+        conns.saveKeyFor('b-new', B);
+        check('...and a key typed there is the other one\'s', saved(a) === 'a-key' && saved(b) === 'b-new' && inUse().key === 'b-new', JSON.stringify([saved(a), saved(b)]));
+    }
+    {
+        const { a, b } = pair('');
+        put('ai_openai_base_url', B);
+        const at = inUse();
+        check('...the other one has none: it is not given the first one\'s', at.id === b && saved(b) === '' && saved(a) === 'a-key' && ai.activeKey().key === '', JSON.stringify([saved(a), saved(b)]));
+    }
+    {
+        const { a, b } = pair();
+        conns.saveKeyFor('b-new', B);
+        const at = inUse();
+        check('a key for the other one, before its address: the one in use keeps its own and stays in use', at.id === a && at.key === 'a-key' && saved(a) === 'a-key', JSON.stringify([saved(a), at]));
+        check('...and the other one has the new key', saved(b) === 'b-new', saved(b));
+        put('ai_openai_base_url', B);
+        const then = inUse();
+        check('...which is in use once its address lands', then.id === b && ai.activeKey().key === 'b-new' && saved(a) === 'a-key', JSON.stringify([then, saved(a)]));
+    }
+    {
+        const { a } = pair();
+        conns.saveKeyFor('c-key', 'https://two.example/c');
+        check('a key for a path with no connection yet leaves the one in use its own', inUse().key === 'a-key' && saved(a) === 'a-key', saved(a));
+        put('ai_openai_base_url', 'https://two.example/c');
+        const { id } = inUse();
+        check('...and is there when that address lands', id !== a && saved(id) === 'c-key' && ai.activeKey().key === 'c-key', saved(id));
+    }
+    {
+        const { a } = pair();
+        put('ai_openai_base_url', 'https://two.example/longer');
+        const { id } = inUse();
+        check('a new path typed over the one in use takes its key along, as before', id !== a && saved(id) === 'a-key' && saved(a) === 'a-key', saved(id));
+    }
+    // An empty key names the address on screen as well.
+    {
+        const { ds, or } = start();
+        conns.saveKeyFor('', DS);
+        check('a key removed at another connection\'s address is that one\'s', saved(ds) === '' && saved(or) === 'or-key' && inUse().key === 'or-key', JSON.stringify([saved(ds), saved(or)]));
+    }
+    {
+        const { ds, or } = start();
+        put('ai_openai_base_url', DS);
+        conns.saveKeyFor('', DS);
+        conns.listConnections();
+        check('...also when nothing has read the list since that address was typed', saved(ds) === '' && saved(or) === 'or-key' && ai.activeKey().key === '', JSON.stringify([saved(ds), saved(or)]));
+    }
+    {
+        const { or } = start();
+        conns.saveKeyFor('x-key', 'https://nobody.example/v1');
+        conns.saveKeyFor('', 'https://nobody.example/v1');
+        check('a key put and removed at an address nothing is saved at: the one in use has its own again', inUse().key === 'or-key' && saved(or) === 'or-key', JSON.stringify([saved(or), ai.activeKey().origin]));
+    }
+    {
+        const { ds, or } = start();
+        put('ai_openai_base_url', DS);
+        conns.saveKeyFor('x-key', 'https://nobody.example/v1');
+        conns.listConnections();
+        put('ai_openai_base_url', 'https://nobody.example/v1');
+        const { id } = inUse();
+        check('a key typed for a third address waits for it', saved(id) === 'x-key' && saved(ds) === 'ds-key' && saved(or) === 'or-key', JSON.stringify([saved(id), saved(ds), saved(or)]));
+    }
+    // Ollama answers, and the hosted connection used before it changes meanwhile.
+    {
+        const { a } = pair();
+        local();
+        conns.updateConnection(a, { apiKey: 'a-new' });
+        put('ai_provider', 'openai');
+        const at = inUse();
+        check('a key replaced while Ollama answers is the one its address brings back', at.id === a && saved(a) === 'a-new' && ai.activeKey().key === 'a-new', JSON.stringify([saved(a), at]));
+    }
+    {
+        const { a, b } = pair();
+        local();
+        put('ai_provider', 'openai');
+        put('ai_openai_base_url', B);
+        const at = inUse();
+        check('from Ollama to the other one on that server: each its own key', at.id === b && saved(a) === 'a-key' && saved(b) === 'b-key', JSON.stringify([saved(a), saved(b)]));
+    }
+    for (const [why, first] of [['while Ollama answers', true], ['while in use, and Ollama takes over', false]]) {
+        const { a, b } = pair();
+        await conns.removeConnection(b);
+        const o = local();
+        if (!first) { conns.useConnection(a); db.prepare('UPDATE ai_connections SET used_at = ? WHERE id = ?').run('2999-01-01T00:00:00.000Z', o); }
+        await conns.removeConnection(a);
+        check(`a connection removed ${why}: its key is gone from the keys in use`, conns.listConnections().activeId === o && !ai.activeKey().stored, JSON.stringify(ai.activeKey().origin));
+        put('ai_provider', 'openai'); put('ai_openai_base_url', A);
+        const { id } = inUse();
+        check('...and its address typed again starts without one', id !== a && saved(id) === '', saved(id));
+    }
+    {
+        // the first call after an address is typed, with nothing read in between
+        const { ds } = start();
+        put('ai_openai_base_url', DS);
+        const [call] = chainFor('conversation');
+        check('the first call after a saved address is typed carries its key', call.apiKey === 'ds-key', JSON.stringify([ds, call.baseUrl, !!call.apiKey]));
     }
     db.prepare('DELETE FROM ai_connections').run();
     ai.clearActiveKey();
