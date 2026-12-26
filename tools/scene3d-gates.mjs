@@ -82,7 +82,8 @@ const winds = (p) => {
     const step = (i) => v(i + 1).sub(v(i));
     return step(10).cross(step(11)).dot(step(12)) > 0 ? 'right' : 'left';
 };
-caption(winds(A) + ', ' + winds(B));`;
+const L = helix({turns: -2});
+caption(winds(A) + ', ' + winds(B) + ', ' + winds(L) + ' in ' + (L.length - 1));`;
 // Something that moves: a planet on its orbit, a caption per half.
 const ORBIT = `title('A year around the Sun');
 const sun = sphere({r: 0.8, color: 'yellow'});
@@ -921,7 +922,7 @@ async function inBrowser(browserPath, threeCode) {
         check(`it draws (${r})`, r === 'ok');
         if (r === 'ok') {
             const seen = await read(await frame());
-            check(`both strands wind right-handed, as DNA does (${seen.caption})`, seen.caption === 'right, right');
+            check(`both strands wind right-handed, as DNA does, and negative turns left, as smoothly (${seen.caption})`, seen.caption === 'right, right, left in 96');
         }
 
         // ---- a wide, crowded scene on a phone card ----
