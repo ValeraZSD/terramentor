@@ -271,6 +271,8 @@ const saved = r.frames.filter(f => f.phase === 'resources_saved');
 ok('each new topic is reported done at its own coordinates (4, in phase 2)',
     saved.length === 4 && saved.every(f => f.categoryIndex === 1) && sameRows(saved.map(f => `${f.elementIndex}.${f.subElementIndex}`), ['0.0', '0.1', '1.0', '1.1']),
     JSON.stringify(saved.map(f => [f.categoryIndex, f.elementIndex, f.subElementIndex])));
+const tracks = (x) => x.frames.filter(f => f.track).map(f => f.track.carriedOn);
+ok('its clock says it carries on a stopped run, the first one\'s does not', tracks(r).length > 0 && tracks(r).every(v => v === true) && tracks(a).length > 0 && tracks(a).every(v => v === false), JSON.stringify([tracks(a)[0], tracks(r)[0]]));
 ok('every frame carries the continuation\'s own run id', r.frames.every(f => typeof f.runId === 'string' && f.runId === r.frames[0].runId));
 // The client clears the stopped attempt's dock chip by this id when it carries on.
 ok('and its own dock task, not the stopped run\'s',
@@ -400,6 +402,10 @@ ok(`its last topic ("${emptyTopic}") found nothing`, links(a.id).every(l => titl
 searched = [];
 r = await resume(a.id);
 ok('the continuation searched only the four new topics', !!r.done && searched.length === 4 && searched.every(t => /^(Light as a wave|Optics)/.test(t)), JSON.stringify(searched));
+const found = r.frames.filter(f => f.phase === 'resources_saved');
+const hunts = r.frames.filter(f => f.phase === 'finding_resources');
+ok('the frame that looks for a topic\'s links has its place, the one its links are saved under', hunts.length > 0 && hunts.every((f, i) =>
+    ['categoryIndex', 'elementIndex', 'subElementIndex'].every(k => Number.isInteger(f[k]) && f[k] === found[i]?.[k])), JSON.stringify([hunts[0], found[0]]));
 ok(`a topic whose search found nothing was not searched again`, !searched.includes(emptyTopic));
 ok('each new topic that found a link has it once', links(a.id).length === 2 + 2, JSON.stringify(links(a.id).map(l => titleOf(l.node_id))));
 searched = [];

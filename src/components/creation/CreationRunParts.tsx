@@ -58,17 +58,27 @@ function Lead({ children }: { children: React.ReactNode }) {
  * boundary). The screen turns `follow` off the moment the reader scrolls, and
  * offers the way back, so reading phase 1 is never yanked to phase 3.
  */
-export function LiveStructureTree({ tree, activeNodeKey, follow, live }: { tree: LiveNode[]; activeNodeKey: string | null; follow: boolean; live: boolean }) {
+export function LiveStructureTree({ tree, activeNodeKey, follow, from = null, live }: { tree: LiveNode[]; activeNodeKey: string | null; follow: boolean; /** The phase it opens at. */ from?: string | null; live: boolean }) {
     const { t } = useTranslation();
     // The active row: a topic or section row, or a phase heading while the
     // model is still writing that phase's sections.
     const activeNodeRef = useRef<HTMLElement | null>(null);
     const setActiveRow = (el: HTMLElement | null) => { activeNodeRef.current = el; };
 
-    const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
+    const folds = (cat: LiveNode) => isCategoryComplete(cat) && !isCategoryActive(cat);
+    // Opened at a phase, what folds is folded from the start: folding after the
+    // first drawing would carry that phase away from the top.
+    const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(() => new Set(from && tree.some(isCategoryActive)
+        ? tree.filter(cat => cat.key !== from && folds(cat)).map(cat => cat.key) : []));
+    const fromRef = useRef<HTMLLIElement | null>(null);
     // Phases folded automatically once. One the learner opens again stays
     // open: the next frame must not fold it back under their pointer.
-    const autoFolded = useRef<Set<string>>(new Set());
+    const autoFolded = useRef<Set<string>>(new Set(from ? [from, ...collapsedKeys] : []));
+
+    useEffect(() => {
+        const el = fromRef.current;
+        scrollIntoViewWithin(el, { boundary: el?.closest<HTMLElement>(`[${RUN_BODY_ATTR}]`) ?? null, block: 'start' });
+    }, []);
 
     // Following opens the phase the topic is in, if the reader folded it: the
     // way back otherwise led to a row that was not drawn, and nothing moved.
@@ -104,7 +114,7 @@ export function LiveStructureTree({ tree, activeNodeKey, follow, live }: { tree:
         if (!tree.some(isCategoryActive)) return;
         // A phase that is building again (or a new run reusing its key) may
         // fold again once it finishes.
-        for (const cat of tree) if (!isCategoryComplete(cat) || isCategoryActive(cat)) autoFolded.current.delete(cat.key);
+        for (const cat of tree) if (!folds(cat)) autoFolded.current.delete(cat.key);
         // No setState unless a category newly finished. Every stream frame
         // hands this a new tree; a new Set each time (and even an updater that
         // returns `prev`, which still schedules a render) re-rendered the tree
@@ -114,7 +124,7 @@ export function LiveStructureTree({ tree, activeNodeKey, follow, live }: { tree:
         // deps is safe. Each phase folds once: a reader who opens a finished
         // phase to read it had it folded again by the very next frame.
         const finished = tree.filter(cat =>
-            isCategoryComplete(cat) && !isCategoryActive(cat) && !collapsedKeys.has(cat.key) && !autoFolded.current.has(cat.key));
+            folds(cat) && !collapsedKeys.has(cat.key) && !autoFolded.current.has(cat.key));
         if (finished.length === 0) return;
         for (const cat of finished) autoFolded.current.add(cat.key);
         setCollapsedKeys(prev => new Set([...prev, ...finished.map(cat => cat.key)]));
@@ -156,7 +166,7 @@ export function LiveStructureTree({ tree, activeNodeKey, follow, live }: { tree:
             const total = node.children.reduce((n, el) => n + el.children.length, 0);
             const Chevron = isCollapsed ? ChevronRight : ChevronDown;
             return (
-                <li key={node.key} className="mt-2 first:mt-0">
+                <li key={node.key} ref={node.key === from ? fromRef : undefined} className="mt-2 first:mt-0">
                     <button
                         type="button"
                         ref={isActive ? setActiveRow : undefined}
