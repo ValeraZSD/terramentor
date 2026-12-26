@@ -225,6 +225,11 @@ console.log('\n--- the lights ---');
         const two = [on(105, 10), on(20, 30)], both = L.lookFor(aim(two), room, one);
         check('one further off: the planet goes back until both are in view', !!both && both.k < 1.6 && both.k > 1.14 && two.every(u => inside(u, both)), JSON.stringify(both));
         check('...with room to spare, so what comes beside them moves nothing', L.lookFor(aim([on(106, 12), ...two]), room, both) === null);
+        // Fourteen beside each other, and one that belongs elsewhere.
+        const flock = Array.from({ length: 14 }, (_, i) => on(50 + (i % 4) * 4, 12 + (i >> 2) * 4)), stray = on(-4, -14);
+        const lean = L.lookFor(aim([...flock, stray], flock[0]), room, null), side = (u) => Math.hypot(seen(u, lean).x, seen(u, lean).y);
+        const typical = flock.map(side).sort((a, b) => a - b)[7];
+        check('one topic far from all the others stays in view, and they are nearer the middle than it', [...flock, stray].every(u => inside(u, lean)) && typical < side(stray) * 0.7, `${typical.toFixed(2)} ${side(stray).toFixed(2)}`);
         // A course that grows half round the planet, each topic a little beside the last.
         const path = Array.from({ length: 150 }, (_, i) => on(i * 1.1 + 14 * Math.sin(i * 1.9), 26 * Math.sin(i * 0.37)));
         let look = null, moves = 0, lost = 0, nearest = Infinity;

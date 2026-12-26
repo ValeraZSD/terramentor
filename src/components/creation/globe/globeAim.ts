@@ -16,6 +16,8 @@ const CLOSEST = 1.9, CLOSEST_END = 1.35;
 const FURTHEST = 1.14;
 /** A look is framed with its places inside this much of the room there is… */
 const FRAMED = 0.78;
+/** …or this much, when that brings most of them nearer the middle… */
+const SIDE = 0.92;
 /** …and kept until one of them is outside this much of it, */
 const HELD = 0.96;
 /** …or, once they no longer all fit, the topic in work outside this much. */
@@ -81,15 +83,17 @@ function taken(places: Vec3[], middle: Vec3, room: Room): { most: number; at: Ve
     return { most, at };
 }
 
+const mean = (places: Vec3[]) => unit3(places.reduce<Vec3>((a, u) => [a[0] + u[0], a[1] + u[1], a[2] + u[2]], [0, 0, 1e-9]));
+const between = (a: Vec3, b: Vec3, s: number) => unit3([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]);
+
 /** The look that holds them all with the least room taken: it steps towards the one furthest out, ever less. */
 function around(places: Vec3[], room: Room): { middle: Vec3; most: number } {
-    let middle = unit3(places.reduce<Vec3>((a, u) => [a[0] + u[0], a[1] + u[1], a[2] + u[2]], [0, 0, 1e-9]));
+    let middle = mean(places);
     let best = { middle, most: Infinity };
     for (let i = 0; i < 40; i++) {
         const { most, at } = taken(places, middle, room);
         if (most < best.most) best = { middle, most };
-        const s = 1 / (i + 2);
-        middle = unit3([middle[0] + (at[0] - middle[0]) * s, middle[1] + (at[1] - middle[1]) * s, middle[2] + (at[2] - middle[2]) * s]);
+        middle = between(middle, at, 1 / (i + 2));
     }
     return best;
 }
@@ -102,7 +106,14 @@ export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Lo
     const whole = !main || fits(view.most);
     if (main && now?.near && taken(whole ? places : [main], now.middle, room).most * now.k <= (whole ? HELD : HELD_MAIN)) return null;
     // Framed with room to spare, so the next topics find their place in the same look.
-    if (whole) return { middle: view.middle, near: !!main, k: Math.min(closest, Math.max(furthest, view.most > 0 ? FRAMED / view.most : closest)) };
+    if (whole) {
+        const k = Math.min(closest, Math.max(furthest, view.most > 0 ? FRAMED / view.most : closest));
+        // One topic can lie far from all the others: they come to the middle, and it stays in view at the side.
+        const heart = mean(places);
+        let s = 1;
+        while (s > 0 && taken(places, between(view.middle, heart, s), room).most * k > SIDE) s = s > 0.05 ? s - 0.05 : 0;
+        return { middle: between(view.middle, heart, s), near: !!main, k };
+    }
     // They no longer fit: as many of the nearest as do.
     let n = 1, over = places.length;
     view = { middle: main, most: 0 };
@@ -113,7 +124,7 @@ export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Lo
     // The topic in work well inside, not on the edge of them: the next one would turn the planet again.
     let middle = view.middle;
     for (let i = 0; i < 24 && taken([main], middle, room).most * furthest > INNER; i++) {
-        middle = unit3([middle[0] + (main[0] - middle[0]) * 0.1, middle[1] + (main[1] - middle[1]) * 0.1, middle[2] + (main[2] - middle[2]) * 0.1]);
+        middle = between(middle, main, 0.1);
     }
     return { middle, k: furthest, near: true };
 }
