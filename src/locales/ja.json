@@ -4946,6 +4946,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "送った内容が、モデルが一度に読める長さを超えていました。送る量を減らす（ファイルを少なく、または短くする、会話を短くする）か、設定 → AIとモデル でもっと長く読めるモデルを選んでください。",
   "What was written before it stopped is saved.": "停止する前に書かれた内容は保存されています。",
   "What went wrong": "何が起きたか",
+  "What will you learn first?": "まず何を学びますか？",
   "What you already know": "すでに知っていること",
   "What you already know (sets the floor)": "すでに知っていること（下限を設定）",
   "What you can do": "できること",
