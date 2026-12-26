@@ -270,15 +270,21 @@ function joinNeighbours(regions) {
     // Side by side, the ground of the larger is the one to keep.
     if (host.size < small.size) [small, host] = [host, small];
     regions.splice(regions.indexOf(small), 1);
-    // The larger region's name stands, unless only the smaller was named by the learner.
-    const byLearner = (r) => !!r.key && nameModelFor(r.key) === USER_MODEL;
-    if (byLearner(small) && !byLearner(host)) {
-        host.key = small.key; host.labelId = small.labelId; host.labelSize = small.labelSize;
-    }
+    host.took = [...(host.took ?? []), small, ...(small.took ?? [])];
     for (const m of small.members) seat(host, m, small.loose.has(m.id));
     host.away.push(...small.away);
     host.size += small.away.length;
     return { small, host };
+}
+
+/**
+ * The larger region's name stands after a join, unless only one that joined it was named by the
+ * learner. Asked as the map is saved: a name can come while it is being worked out.
+ */
+function keepLearnersName(region) {
+    const byLearner = (r) => !!r.key && nameModelFor(r.key) === USER_MODEL;
+    const named = !byLearner(region) && region.took?.find(byLearner);
+    if (named) { region.key = named.key; region.labelId = named.labelId; region.labelSize = named.labelSize; }
 }
 
 /**
@@ -459,8 +465,8 @@ export async function growMap(regions, fresh, { threshold, limit, arrange }) {
 
 const settingOf = (key) => db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value ?? null;
 
-/** Which vectors the places were worked out from: the model that wrote them, and their length. */
-const spaceOf = (topics) => ({ model: settingOf('embedding_space'), dim: topics[0]?.vec.length || 0 });
+/** The model that wrote the vectors now in the library, or null on one that does not say. */
+export const vectorSpace = () => settingOf('embedding_space');
 
 /** A library older than the stored space has none on record, which says nothing about the vectors. */
 const sameSpace = (state, space) => state.dim === space.dim
@@ -585,6 +591,8 @@ let chain = Promise.resolve();
  *
  * @param {object[]} topics every topic that has a vector; `archived` marks one of an archived course
  * @param {object} opts
+ * @param {string|null} opts.space the model that wrote their vectors, as `vectorSpace` said when they
+ *   were read: by the time they are placed the library may hold another's, and then nothing is saved
  * @param {boolean} opts.archived whether to draw the archived courses too; they have their places either way
  * @param {boolean} opts.redraw lay the whole map out again
  * @param {number} opts.limit the most regions there may be
@@ -604,8 +612,10 @@ export function placeTopics(topics, opts) {
     return run;
 }
 
-async function placeNow(topics, { archived, redraw, limit, waiting, layout, likeness, arrange, labelOf }) {
-    const space = spaceOf(topics);
+async function placeNow(topics, { space: model, archived, redraw, limit, waiting, layout, likeness, arrange, labelOf }) {
+    const space = { model, dim: topics[0]?.vec.length || 0 };
+    // On a library that did not say, the first pass of the indexer notes the model and keeps the vectors.
+    const outdated = () => model !== null && vectorSpace() !== model;
     const stored = readMap(topics);
     const moved = !!stored && !sameSpace(stored.state, space);
     // Too much of the library still has no vector: a layout of the rest would be kept for good.
@@ -613,7 +623,8 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, like
     // None of the topics on the map has its new vector yet: there is no other picture to draw.
     const bare = moved && stored.regions.every(r => !r.members.length);
     // Drawn without them, a map would lose the places of every topic still to come.
-    if (redraw && early()) throw Object.assign(learnerError(k('Some topics are not mapped yet. Redraw the map once they are.')), { status: 409 });
+    const refuse = () => { throw Object.assign(learnerError(k('Some topics are not mapped yet. Redraw the map once they are.')), { status: 409 }); };
+    if (redraw && early()) refuse();
     // Archived topics never shape the map: they are seated on it.
     const active = topics.filter(t => !t.archived);
     const shaping = active.length ? active : topics;
@@ -667,15 +678,17 @@ async function placeNow(topics, { archived, redraw, limit, waiting, layout, like
         r.members.sort((x, y) => x.id - y.id);
         r.centroid = r.members.length ? centroidOf(r.members) : null;
     }
+    if (redraw && outdated()) refuse();
     if (changed) {
         // Never the number of one that is stored: a row left there by a topic made a note would be on it.
         const stands = whole ? -1 : db.prepare('SELECT COALESCE(MAX(id), -1) FROM map_regions').pluck().get();
         let nextId = regions.reduce((most, r) => Math.max(most, r.id ?? -1), stands) + 1;
-        for (const r of regions) r.id ??= nextId++;
+        for (const r of regions) { r.id ??= nextId++; keepLearnersName(r); }
         keepLabels(regions, labelOf);
         regionKeys(regions).forEach((key, i) => { regions[i].key = key; });
-        // A first layout of a half-indexed library is drawn, and worked out again next time.
-        if (!whole || redraw || !early()) {
+        // A first layout of a half-indexed library is drawn, and worked out again next time; so is
+        // one of vectors that are no longer there.
+        if (!outdated() && (!whole || redraw || !early())) {
             try {
                 writeMap(regions, state, whole ? null : stored.places);
             } catch (err) {

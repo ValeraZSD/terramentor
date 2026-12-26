@@ -41,7 +41,7 @@ const { default: db, vecAvailable } = await import(B + 'database.js');
 const { ensureVecTable, enqueueVectorJob } = await import(B + 'embeddings.js');
 const { buildAtlas, invalidateAtlas } = await import(B + 'atlas.js');
 const { regionSignature, setRegionName } = await import(B + 'regionNaming.js');
-const { capsFor, growMap, placeTopics, regionKeys } = await import(B + 'mapPlaces.js');
+const { capsFor, growMap, placeTopics, regionKeys, vectorSpace } = await import(B + 'mapPlaces.js');
 const { angleBetween, moveAlong, shortOfPole, spareTangent, worstOverlap } = await import(B + 'globe.js');
 const { routes } = await import(B + 'routes/atlas.js');
 
@@ -295,8 +295,11 @@ const asked2 = await buildAtlas();
 check('asked for while it is drawn again, the map is the new one', JSON.stringify(asked2.regions) === JSON.stringify((await drawnAgain).regions));
 addTopic(fourth, topicOf(S[1]));
 const begun = buildAtlas({ refresh: true }), overtaken = buildAtlas({ redraw: true });
+const after = buildAtlas({ refresh: true }), twice = buildAtlas({ redraw: true });
+check('the same question asked during a redraw is not answered with the map from before it', after !== begun && twice === overtaken);
 await begun;
 check('...also when a map begun before it comes out first', JSON.stringify((await buildAtlas()).regions) === JSON.stringify((await overtaken).regions));
+check('...and is answered with the new one', JSON.stringify((await after).regions) === JSON.stringify((await overtaken).regions) && JSON.stringify((await begun).regions) !== JSON.stringify((await overtaken).regions));
 archive(second.p, false);
 const reopened = await buildAtlas();
 check('a region of an archived course has its name after that', homeOf(reopened, second.ids[0]).label === 'Kept in the archive');
@@ -347,7 +350,6 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     });
     const twelve = paired([4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], [0, 1]);
     twelve[0].away = [{ node_id: 1, x: 0.5, y: 0, loose: 0, text_hash: null }]; twelve[0].size++;
-    setRegionName('key 0', 'By the learner', 4);
     const all = twelve.flatMap(r => r.members.map(m => m.id));
     const kept = await growMap(twelve, [{ id: 9999, vec: Float32Array.from(topicOf(kindOf(11))) }], { threshold: 0.6, limit: 10, arrange: () => new Map() });
     check('past the limit the smallest regions join the neighbour they are most like', kept.map(r => r.id).join() === '1,3,4,5,6,7,8,9,10,11'
@@ -355,7 +357,6 @@ check('...while the rest stays', median(movesOf(small, wide)) < 3, `${median(mov
     check('...and no topic is lost', JSON.stringify(kept.flatMap(r => r.members.map(m => m.id)).sort((x, y) => x - y)) === JSON.stringify([...all, 9999].sort((x, y) => x - y)));
     check('...each with a place inside its region', kept.every(r => r.members.every(m => Math.hypot(...r.off.get(m.id)) <= 1)));
     check('...nor one in the bin', kept.reduce((n, r) => n + r.away.length, 0) === 1 && kept.every(r => r.size === r.members.length + r.away.length));
-    check('...nor the name the learner gave', kept.some(r => r.key === 'key 0'));
     // One region holding two kinds that are alike enough to have been seated together.
     const [p, q] = [S[13], unit(S[13].map((x, d) => x + S[14][d] * 0.8))];
     const both = region(0, p, 20), more = region(1, q, 20);
@@ -546,17 +547,46 @@ console.log('\n--- a large library ---');
     const kept = await buildAtlas(); invalidateAtlas();
     const lie = (m) => JSON.stringify(m.regions.map(r => [r.id, r.u]));
     check('a request that overtakes a redraw does not leave the old map to be shown', lie(kept) === lie(await buildAtlas()) && lie(kept) !== lie(await faster));
-    let last = performance.now(), most = 0, ticking = true;
-    (function tick() { const now = performance.now(); most = Math.max(most, now - last); last = now; if (ticking) setImmediate(tick); })();
+    // The pauses go by the clock, so here each look at it finds a millisecond gone.
+    const clock = performance.now;
+    let looks = 0, inRow = 0, longest = 0, pauses = 0, ticking = true;
     const wide = 768, axis = (k) => { const v = new Float32Array(wide); v[k % wide] = 1; v[(k * 7 + 1) % wide] += 0.2; return v; };
     const old = { id: 0, key: 'k', u: [0, 1, 0], labelId: null, labelSize: 0, size: 10, away: [], loose: new Set(), members: Array.from({ length: 10 }, (_, i) => ({ id: i, vec: axis(0) })), off: new Map(Array.from({ length: 10 }, (_, i) => [i, [i / 10 - 0.5, 0]])) };
     const batch = [...Array.from({ length: 700 }, (_, i) => ({ id: 100 + i, vec: axis(0) })), ...Array.from({ length: 500 }, (_, i) => ({ id: 1000 + i, vec: axis(i + 1) }))];
-    const t0 = performance.now();
+    const t0 = clock.call(performance);
+    performance.now = () => { longest = Math.max(longest, ++inRow); return t0 + ++looks; };
+    (function tick() { inRow = 0; pauses++; if (ticking) setImmediate(tick); })();
     await growMap([old], batch, { threshold: 0.7, limit: 240, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 700 - 0.5, 0]])) });
     ticking = false;
-    most = Math.max(most, performance.now() - last);
-    const took = performance.now() - t0;
-    check('1,200 topics at once do not hold the server up', most < took / 8, `${Math.round(most)} of ${Math.round(took)} ms`);
+    performance.now = clock;
+    check('1,200 topics at once do not hold the server up', looks >= 1200 && longest <= 14, `${longest} of ${looks} looks at the clock in a row, ${pauses} pauses`);
+    console.log(`        (${Math.round(performance.now() - t0)} ms on this computer)`);
+}
+
+console.log('\n--- another model while the library is being read ---');
+{
+    // Reading more than 400 topics takes a pause. In it every topic gets a vector of the new model,
+    // in which the subjects are others: what was read before it says nothing about them.
+    const mapState = db.prepare('SELECT space FROM map_state WHERE id = 1').pluck(), before = mapState.get();
+    const course = db.prepare('SELECT id FROM projects').pluck().get();
+    db.transaction(() => { for (let i = 0; i < 30; i++) addTopic(course, topicOf(S[i % 10])); })();
+    const all = db.prepare('SELECT id FROM nodes ORDER BY id').pluck().all();
+    const reading = buildAtlas();
+    setSetting.run('embedding_model', 'space-three');
+    ensureVecTable(DIM, 'vec_nodes');
+    db.transaction(() => all.forEach((id, i) => putVector(id, topicOf(S[12 + (i % 5)]))))();
+    const drawn = await reading;
+    const kindOf = new Map(all.map((id, i) => [id, i % 5]));
+    check('a map begun on the old vectors is not kept as one of the new model', all.length > 400 && mapState.get() !== before && drawn.stats.mapped === all.length
+        && drawn.regions.every(r => new Set(r.topics.map(t => kindOf.get(t.id))).size === 1), `${before} then ${mapState.get()}, ${drawn.stats.mapped} on ${drawn.regions.length}`);
+    // A swap that leaves no vector at all has nothing to draw, and says so.
+    addTopic(course, topicOf(S[12]));
+    const emptied = buildAtlas();
+    setSetting.run('embedding_model', 'space-four');
+    ensureVecTable(DIM, 'vec_chunks');
+    const none = await emptied.catch((err) => ({ available: err.message }));
+    check('...and one whose vectors are all dropped meanwhile says there is none yet', none.available === false && none.reason === 'No topics have been mapped yet.', `${none.available} ${none.reason}`);
+    ensureVecTable(DIM, 'vec_nodes');
 }
 
 console.log('\n--- what an archived course has to say ---');
@@ -574,7 +604,6 @@ console.log('\n--- a join, stored ---');
     const vecs = new Map(lively.ids.map(id => [id, new Float32Array(db.prepare('SELECT embedding FROM vec_nodes WHERE rowid = ?').pluck().get(BigInt(id)).buffer.slice(0))]));
     const topics = lively.ids.map(id => ({ id, vec: vecs.get(id), text_hash: `text ${id}`, archived: 0 }));
     const least = homeOf(withoutIt, lively.ids[0]);
-    setRegionName(least.signature, 'Outlives its region', least.size);
     const extra2 = addTopic(lively.p, topicOf(S[4]));
     topics.push({ id: extra2, vec: Float32Array.from(topicOf(S[4])), text_hash: null, archived: 0 });
     // The one to go is the smallest, and beside the one it is most like.
@@ -583,9 +612,28 @@ console.log('\n--- a join, stored ---');
     const like = (r) => midOf(r).reduce((sum, x, d) => sum + x * midOf(least)[d], 0);
     const next = withoutIt.regions.filter(r => r.id !== least.id).sort((x, y) => like(y) - like(x))[0];
     db.prepare('UPDATE map_regions SET ux = ?, uy = ?, uz = ? WHERE id = ?').run(...moveAlong(next.u, spareTangent(next.u, 0), (least.cap + next.cap) * 1.1), least.id);
-    const joined = await placeTopics(topics, { archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, likeness: async () => 0.8, arrange: null, labelOf: (r) => r.members[0].id });
-    const stands = db.prepare('SELECT signature FROM map_regions').pluck().all();
-    check('a region joined to another is gone from the store, and the name the learner gave it stands', joined.regions.length === 4 && stands.length === 4 && stands.includes(least.signature), stands.length);
+    const join = () => placeTopics(topics.map(t => ({ ...t })), { space: vectorSpace(), archived: false, redraw: false, limit: 4, waiting: () => 0, layout: null, likeness: async () => 0.8, arrange: null, labelOf: (r) => r.members[0].id });
+    const keys = () => db.prepare('SELECT signature FROM map_regions').pluck().all();
+    // The name comes before the join, or in any of the pauses it is worked out in.
+    const tables = ['map_regions', 'map_places'].map(t => ({ t, rows: db.prepare(`SELECT * FROM ${t}`).all() }));
+    const asBefore = db.transaction(() => {
+        for (const { t } of [...tables].reverse()) db.prepare(`DELETE FROM ${t}`).run();
+        for (const { t, rows } of tables) for (const r of rows) db.prepare(`INSERT INTO ${t} (${Object.keys(r)}) VALUES (${Object.keys(r).map(() => '?')})`).run(...Object.values(r));
+        db.prepare('DELETE FROM region_names WHERE signature = ?').run(least.signature);
+    });
+    const lost = [];
+    let joined, stands, pause = 0, ended = false;
+    for (; !ended; pause++) {
+        asBefore();
+        const run = join().then(r => { ended = true; return r; });
+        for (let i = 0; i < pause && !ended; i++) await new Promise(r => setImmediate(r));
+        if (ended && pause) { await run; break; }
+        ended = false;
+        setRegionName(least.signature, 'Outlives its region', least.size);
+        joined = await run; stands = keys(); ended = false;
+        if (joined.regions.length !== 4 || stands.length !== 4 || !stands.includes(least.signature)) lost.push(pause);
+    }
+    check('a region joined to another is gone from the store, and the name the learner gave it stands', pause > 6 && !lost.length, `${pause} pauses, lost in ${lost.join(' ') || 'none'}`);
     check('...with every topic in a region that is there', db.prepare('SELECT COUNT(*) FROM map_places').pluck().get() === 25);
 }
 
@@ -642,7 +690,7 @@ console.log('\n--- one at a time ---');
     let go;
     const held = new Promise(r => { go = r; });
     const asLaid = async (some) => { await held; return { threshold: 0.8, seedCapped: false, regions: [0, 1, 2].map(i => ({ members: some.slice(i * 5, i * 5 + 5), u: unit(S[i].slice(0, 3)), off: new Map(some.slice(i * 5, i * 5 + 5).map((m, k) => [m.id, [k / 5 - 0.4, 0]])) })) }; };
-    const opts = { archived: false, limit: 240, waiting: () => 0, likeness: async () => 0.8, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 9 - 0.4, 0]])), labelOf: (r) => r.members[0].id };
+    const opts = { space: vectorSpace(), archived: false, limit: 240, waiting: () => 0, likeness: async () => 0.8, arrange: (r) => new Map(r.members.map((m, k) => [m.id, [k / 9 - 0.4, 0]])), labelOf: (r) => r.members[0].id };
     const long = placeTopics(topicsOf(), { ...opts, redraw: true, layout: asLaid });
     const late = addTopic(both.p, topicOf(S[7]));
     const short = placeTopics(topicsOf(), { ...opts, redraw: false, layout: null });
@@ -650,6 +698,17 @@ console.log('\n--- one at a time ---');
     go();
     await Promise.all([long, short]);
     check('a topic seated while the map is drawn again is still on it afterwards', placed(late) && both.ids.every(placed));
+
+    // The model changes while the layout is worked out, after the vectors were read.
+    const lay = rows(), was = db.prepare('SELECT * FROM map_state').get();
+    const asWas = () => rows() === lay && JSON.stringify(db.prepare('SELECT * FROM map_state').get()) === JSON.stringify(was);
+    const last = addTopic(both.p, topicOf(S[7])), old = topicsOf();
+    const swapped = async (some) => { setSetting.run('embedding_space', 'openai:space-nine'); return asLaid(some); };
+    const refused = await placeTopics(old, { ...opts, redraw: true, layout: swapped }).then(() => 'drawn', (err) => err.status);
+    check('a map drawn again while the model changed is refused, and nothing is kept of it', refused === 409 && asWas(), `${refused} ${db.prepare('SELECT space FROM map_state').pluck().get()}`);
+    // Read before the change, placed after it: the old vectors are still the old model's.
+    const shown = await placeTopics(old, { ...opts, redraw: false, layout: null });
+    check('...a new topic read before it is shown, and its place not kept either', shown.regions.some(r => r.members.some(m => m.id === last)) && asWas(), db.prepare('SELECT space FROM map_state').pluck().get());
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
