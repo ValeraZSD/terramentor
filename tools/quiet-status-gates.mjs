@@ -428,6 +428,16 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
         await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
         check('an Undo that fails is said', bad().length === 1, said());
     });
+    world({
+        api: { getSearchProviders: async () => ({ providers: [] }), addSearchProvider: async (m) => ({ ...m, enabled: true, builtin: false }), setSearchProviderEnabled: refuse },
+        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); return true; } },
+    });
+    await mounted('SearchProvidersPanel, back but not switched off', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        check('a link that came back switched on is on screen, and only its switch is said to have failed',
+            globalThis.__st.state.searchProviders[0]?.enabled === true && bad().length === 1 && /Could not change/.test(bad()[0].message), said());
+    });
     const sent = [];
     const taken = { ...own, urlTemplate: 'https://example.org/?q={query}' };
     world({
@@ -496,21 +506,23 @@ await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSet
         const radios = () => [...el.querySelectorAll('input[type="radio"],[role="radio"]')];
         await press(radios()[1]);
         await press(radios()[2]);
+        check('…the second press is shown, and waits for the first answer', refuse.length === 1 && radios()[2].checked !== false && radios()[2].getAttribute('aria-checked') !== 'false', String(refuse.length));
+        // The second write is asked for once the first is refused.
         for (const no of refuse) { no(); await flush(); }
-        check('…the second press was made before the first answer', refuse.length === 2, String(refuse.length));
+        check('…and both were sent', refuse.length === 2, String(refuse.length));
         const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
         check('how a topic is proven: two refused presses end on what is stored', on === 0, String(on));
     });
-    // Both saved, and the first press is answered last.
-    const saved = [];
-    world({ api: { setSetting: () => new Promise((yes) => saved.push(yes)) } });
-    await mounted('Learning, answers out of order', h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), async (el) => {
+    // Both saved, on a server that takes longer over the first.
+    let kept = 'off', first = true;
+    world({ api: { setSetting: async (_key, value) => { const wait = first ? 40 : 0; first = false; await new Promise((r) => setTimeout(r, wait)); kept = value; } } });
+    await mounted('Learning, a slow first write', h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), async (el) => {
         const radios = () => [...el.querySelectorAll('input[type="radio"],[role="radio"]')];
         await press(radios()[1]);
         await press(radios()[2]);
-        for (const yes of saved.reverse()) { yes(); await flush(); }
+        await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
         const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
-        check('…and two saved ones on the last press, whichever is answered first', saved.length === 2 && on === 2, String(on));
+        check('…and two saved ones on the last press, on screen and on the server', on === 2 && kept === 'enforced', `${on} ${kept}`);
     });
 }
 for (const [name, method, values, go] of [

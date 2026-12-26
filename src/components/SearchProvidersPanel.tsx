@@ -145,8 +145,13 @@ export default function SearchProvidersPanel() {
                     // Shown from the answer: the list below may fail to load.
                     show(back);
                     if (!enabled) {
-                        await api.setSearchProviderEnabled(id, false);
-                        show({ ...back, enabled: false });
+                        try {
+                            await api.setSearchProviderEnabled(id, false);
+                            show({ ...back, enabled: false });
+                        } catch (e: any) {
+                            // The link is back; only its switch did not follow.
+                            addToast('error', t("Could not change that search provider"), e?.message);
+                        }
                     }
                 } catch (e: any) {
                     addToast('error', t("Couldn't undo that"), e?.message);
