@@ -63,7 +63,7 @@ const ok = (name, cond, detail = '') => check(name + (detail ? ` — ${detail}` 
 // of the suite still has something to say, and the summary stays honest. Memoized
 // so a file read twice reports its absence once.
 const REGEN = {
-    'CHANGELOG.md': 'write the section by hand — see "Releasing" in CONTRIBUTING.md',
+    'CHANGELOG.md': 'write the section by hand — see docs/RELEASING.md',
 };
 const generated = new Map();
 const readGenerated = (rel) => {
@@ -400,9 +400,9 @@ ok('config.yml offers somewhere to go for the things that are not issues',
 // private-advisory form is a dead end for everyone but the owner while private
 // vulnerability reporting is switched off on the repository, which it is, so
 // the gate follows the link to its heading rather than trusting a URL shape.
-const securityMd = readFileSync(join(repoRoot, 'SECURITY.md'), 'utf8');
+const securityMd = readFileSync(join(repoRoot, '.github', 'SECURITY.md'), 'utf8');
 ok('security reports are routed privately, not into the public tracker',
-    /SECURITY\.md#reporting-a-vulnerability/.test(cfg)
+    /\.github\/SECURITY\.md#reporting-a-vulnerability/.test(cfg)
     && /^## Reporting a vulnerability$/m.test(securityMd)
     && /Report privately[^\n]*@/.test(securityMd));
 
@@ -557,7 +557,7 @@ if (changelog) {
     check('changelog versions run newest first', ordered, true);
 
     // From 1.6.0 on, a release's notes open with a short list of highlights
-    // under the headline (CONTRIBUTING.md, "Releasing"). The one long line
+    // under the headline (docs/RELEASING.md). The one long line
     // names everything, and a reader skimming the release page, person or
     // search assistant, stops before the feature it came for.
     for (const v of documented.filter((d) => compareVersions(d, '1.6.0') >= 0)) {

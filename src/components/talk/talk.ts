@@ -16,6 +16,7 @@ import { holdReload } from '../../utils/freshness';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { reportFrameActivity } from '../../utils/frameActivity';
 import { keepScreenOn } from '../../utils/screenAwake';
+import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
 import type { TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
 
 /** A turn as it was said, until the conversation on screen holds its stored row. */
@@ -55,7 +56,7 @@ interface Talk {
     /** Turns that ended talks could not save: kept through a new start, until the learner puts them away.
      *  `sure`: the server said so; without it, its answer has not come (yet). */
     lost: (TalkTurn & { talk: string | null; sure: boolean })[];
-    /** The words of the turn being spoken. */
+    /** The words of the turn being spoken; the tutor's as far as they have been heard. */
     heard: string;
     said: string;
     next: string;
@@ -94,6 +95,16 @@ const VOICE_LEVEL = 0.015;
 const TURN_OVER_MS = 1200;
 /** No answer this long after that: it is waiting for the learner to go on, not thinking. */
 const THINKING_MS = 9000;
+/** The tutor's voice falls silent, and comes back, over this long: cut off dead it clicks. */
+const FADE_S = 0.12;
+const FADE_IN_S = 0.06;
+/** A voice that goes on begins again at the last gap between two words, at most this far back. */
+const REWIND_S = 0.5;
+/** How often the words are brought up to the voice. */
+const WORDS_MS = 60;
+
+/** A piece of the tutor's voice; `at`: its place in all of it, in ms, `from` and `to`: when it is heard, in the context's seconds. */
+interface Voice { src: AudioBufferSourceNode; buffer: AudioBuffer; at: number; from: number; to: number; steps: number[] }
 
 interface Run {
     id: string | null;
@@ -103,10 +114,22 @@ interface Run {
     mic: { stream: MediaStream; node: AudioWorkletNode; source: MediaStreamAudioSourceNode } | null;
     /** Moves on when the microphone closes: one still being asked for is dropped. */
     micGen: number;
-    voices: Set<AudioBufferSourceNode>;
+    /** The voice being played, and the last of what was. */
+    voices: Voice[];
+    /** What it plays through: faded as one. */
+    out: GainNode | null;
     playhead: number;
-    /** How loud each piece of the tutor's voice is, step by step from the moment it is heard. */
-    loud: { from: number; to: number; steps: number[] }[];
+    /** How much of the voice was heard, and how much has come, in ms. */
+    played: number;
+    came: number;
+    /** Somebody is heard over the tutor: the voice stands still at `at`, with what was not played yet. */
+    waiting: { at: number; voices: Voice[] } | null;
+    /** The learner cut the answer off here, and what the server sent before it knew is not played: the last such press, until the server answers it. */
+    deaf: object | null;
+    /** What the pause pressed here tells of how far the voice was heard. */
+    pausedAt: number | null;
+    /** What the tutor says, each piece with its place in the voice; `said` shows it as it is heard. */
+    script: SpokenPiece[];
     quiet: ReturnType<typeof setTimeout> | null;
     queue: { pcm: ArrayBuffer; epoch: number }[];
     sending: boolean;
@@ -121,6 +144,7 @@ interface Run {
     lastLoud: number;
     lastWords: number;
     beat: ReturnType<typeof setInterval>;
+    words: ReturnType<typeof setInterval>;
     letGo: (() => void)[];
     /** Lets the screen go dark again. */
     screen: (() => void) | null;
@@ -135,15 +159,14 @@ let turnKey = 0;
 /** How loud the learner is right now, 0 to 1: read on every frame by the microphone button, so not state. */
 export const micLevel = () => level;
 
-/** One step of `loud`, in seconds. */
+/** One step of a piece's `steps`, its loudness from the moment it is heard, in seconds. */
 const LOUD_STEP = 0.03;
 /** How loud the tutor is right now, 0 to 1: measured when the sound arrives, read when it is heard. */
 export function tutorLevel(): number {
     if (!run) return 0;
-    const { ctx, loud } = run;
-    const now = ctx.currentTime - (ctx.outputLatency || 0);
-    while (loud.length && loud[0].to <= now) loud.shift();
-    return loud.length && now >= loud[0].from ? loud[0].steps[Math.floor((now - loud[0].from) / LOUD_STEP)] ?? 0 : 0;
+    const now = heardNow(run);
+    const v = run.voices.find(one => now >= one.from && now < one.to);
+    return v ? v.steps[Math.floor((now - v.from) / LOUD_STEP)] ?? 0 : 0;
 }
 
 /** What the talk is doing, for the words (useTalkWords) and the picture (talkMotion) alike. */
@@ -180,26 +203,101 @@ export function askTalkOnce(): void {
 
 // ---- the tutor's voice ------------------------------------------------------
 
-function silence(r: Run): void {
-    for (const v of r.voices) { try { v.stop(); } catch { /* already ended */ } }
-    r.voices.clear();
-    r.loud = [];
+/** What comes out of the speaker now was played this long ago. */
+const heardNow = (r: Run) => r.ctx.currentTime - (r.ctx.outputLatency || 0);
+
+/** How much of the tutor's voice has been heard, in ms; null when nothing can be: the browser holds the sound back. */
+function playedMs(r: Run): number | null {
+    if (r.ctx.state !== 'running') return null;
+    if (r.waiting) return Math.round(r.waiting.at);
+    const now = heardNow(r);
+    for (const v of r.voices) if (v.from <= now) r.played = Math.max(r.played, v.at + (Math.min(now, v.to) - v.from) * 1000);
+    return Math.round(r.played);
+}
+
+/** The voice falls silent, softly. */
+function fadeOut(r: Run): void {
+    const now = r.ctx.currentTime;
+    if (r.out) {
+        r.out.gain.cancelScheduledValues(now);
+        r.out.gain.setValueAtTime(r.out.gain.value, now);
+        r.out.gain.linearRampToValueAtTime(0, now + FADE_S);
+    }
+    // What is played next comes through a way of its own.
+    r.out = null;
+    for (const v of r.voices) { v.src.onended = null; try { v.src.stop(now + FADE_S); } catch { /* already ended */ } }
+    r.voices = [];
     r.playhead = 0;
     if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
     set({ speaking: false });
 }
 
-function play(r: Run, data: string): void {
+/** Silent, and what was not heard of the voice never is. */
+function silence(r: Run): void {
+    fadeOut(r);
+    r.waiting = null;
+    r.played = r.came;
+}
+
+/** The voice stands still: somebody is heard over it. */
+function hold(r: Run): void {
+    if (r.waiting) return;
+    playedMs(r);
+    const { voices, played } = r;
+    fadeOut(r);
+    r.waiting = { at: played, voices };
+}
+
+/** It was no turn: the voice goes on, from the gap before the word it was held in. */
+function goOn(r: Run): void {
+    const { waiting } = r;
+    if (!waiting) return;
+    r.waiting = null;
+    const steps = waiting.voices.flatMap(v => v.steps.map((loud, i) => ({ loud, at: v.at + i * LOUD_STEP * 1000 })))
+        .filter(step => step.at <= waiting.at && step.at > waiting.at - REWIND_S * 1000);
+    const quietest = Math.min(...steps.map(step => step.loud));
+    const from = steps.filter(step => step.loud <= quietest + 0.02).pop()?.at ?? waiting.at;
+    r.played = from;
+    for (const v of waiting.voices) {
+        const skip = Math.max(0, (from - v.at) / 1000);
+        if (skip < v.buffer.duration) schedule(r, v.buffer, v.at, v.steps, skip);
+    }
+}
+
+/** Puts a piece of voice behind the ones before it. `skip`: how much of its beginning was heard already, in seconds. */
+function schedule(r: Run, buffer: AudioBuffer, at: number, steps: number[], skip = 0): void {
+    const { ctx } = r;
+    const start = Math.max(ctx.currentTime + 0.05, r.playhead);
+    if (!r.out) {
+        r.out = ctx.createGain();
+        r.out.connect(ctx.destination);
+        // From the middle of an answer it comes back as it went.
+        if (skip) { r.out.gain.setValueAtTime(0, start); r.out.gain.linearRampToValueAtTime(1, start + FADE_IN_S); }
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(r.out);
+    src.start(start, skip);
+    const v: Voice = { src, buffer, at, from: start - skip, to: start - skip + buffer.duration, steps };
+    r.playhead = v.to;
+    // What the voice may have to go back over is kept.
+    r.voices = [...r.voices.filter(one => one.to > ctx.currentTime - 2 * REWIND_S), v];
+    if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
+    src.onended = () => {
+        const over = () => run === r && r.voices[r.voices.length - 1] === v;
+        // A gap between two pieces of one answer is not the end of it.
+        if (over()) r.quiet = setTimeout(() => { if (over()) set({ speaking: false }); }, 300);
+    };
+    if (!get().speaking || get().thinking) set({ speaking: true, thinking: false, half: false, looking: null });
+}
+
+function play(r: Run, data: string, place: number): void {
     const samples = fromPcm16Base64(data);
     if (!samples.length) return;
     const buffer = r.ctx.createBuffer(1, samples.length, VOICE_RATE);
     buffer.copyToChannel(samples, 0);
-    const src = r.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(r.ctx.destination);
-    const at = Math.max(r.ctx.currentTime + 0.05, r.playhead);
-    src.start(at);
-    r.playhead = at + buffer.duration;
+    r.came = place + buffer.duration * 1000;
+    if (r.deaf) { r.played = r.came; return; }
     const size = Math.round(LOUD_STEP * VOICE_RATE);
     const steps: number[] = [];
     for (let i = 0; i < samples.length; i += size) {
@@ -208,15 +306,18 @@ function play(r: Run, data: string): void {
         for (let j = i; j < end; j++) sum += samples[j] * samples[j];
         steps.push(Math.min(1, Math.sqrt(sum / (end - i)) * 6));
     }
-    r.loud.push({ from: at, to: r.playhead, steps });
-    r.voices.add(src);
-    if (r.quiet) { clearTimeout(r.quiet); r.quiet = null; }
-    src.onended = () => {
-        r.voices.delete(src);
-        // A gap between two pieces of one answer is not the end of it.
-        if (!r.voices.size && run === r) r.quiet = setTimeout(() => { if (!r.voices.size && run === r) set({ speaking: false }); }, 300);
-    };
-    if (!get().speaking || get().thinking) set({ speaking: true, thinking: false, half: false, looking: null });
+    schedule(r, buffer, place, steps);
+}
+
+/** Shows the tutor's words as far as they have been heard. With the sound held back by the browser they are all there is, so all are shown. */
+function showWords(r: Run): void {
+    if (!r.script.length) return;
+    const all = r.script.map(piece => piece.text).join('');
+    const { said } = get();
+    if (said.length >= all.length) return;
+    const ms = playedMs(r);
+    const length = ms === null ? all.length : wordsHeard(r.script, ms);
+    if (length > said.length) set({ said: all.slice(0, length) });
 }
 
 // ---- the microphone ---------------------------------------------------------
@@ -246,7 +347,7 @@ async function pump(r: Run): Promise<void> {
         const one = new AbortController();
         const limit = setTimeout(() => one.abort(), SEND_MS);
         try {
-            const res = await api.talkAudio(r.id, chunk.pcm, chunk.epoch, one.signal);
+            const res = await api.talkAudio(r.id, chunk.pcm, chunk.epoch, one.signal, playedMs(r));
             // Answered after the End the learner pressed: nothing went wrong.
             if (res.status === 404) { if (r.held !== 'end') pageGone(r); break; }
         } catch {
@@ -269,10 +370,10 @@ function closeMic(r: Run): void {
     for (const track of m.stream.getTracks()) track.stop();
 }
 
-/** Whether opening the microphone will make the browser ask first. */
-async function micQuestionOpen(): Promise<boolean> {
-    try { return (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state === 'prompt'; }
-    catch { return false; /* the browser does not say */ }
+/** Whether the page may use the microphone, or the browser asks first (`prompt`). */
+async function micPermission(): Promise<PermissionState | null> {
+    try { return (await navigator.permissions.query({ name: 'microphone' as PermissionName })).state; }
+    catch { return null; /* the browser does not say */ }
 }
 
 /** Opens the microphone. The problem when it could not be. */
@@ -353,6 +454,7 @@ function takeState(r: Run, s: TalkSessionState & { conversationId?: number | nul
         silence(r);
         closeMic(r);
         screenOn(r, false);
+        r.script = [];
         set({ phase: 'paused', ...RUNNING });
     } else if (s.state === 'live' && r.held === 'no') {
         screenOn(r, true);
@@ -376,8 +478,14 @@ function onEvent(r: Run, e: TalkEvent): void {
     switch (e.type) {
         case 'state': takeState(r, e); return;
         // Listening and answering are time on the topic, as a video playing is.
-        case 'audio': if (r.held === 'no' && get().phase === 'live') { reportFrameActivity(); play(r, e.data); } return;
-        case 'said': set(s => ({ said: s.said + e.text })); return;
+        case 'audio': if (r.held === 'no' && get().phase === 'live') { reportFrameActivity(); play(r, e.data, e.at); } return;
+        case 'said': if (r.deaf) return; r.script.push({ at: e.at, text: e.text }); showWords(r); return;
+        case 'unsaid': {
+            let left = e.length;
+            r.script = r.script.map(piece => { const text = piece.text.slice(0, left); left -= text.length; return { ...piece, text }; }).filter(piece => piece.text);
+            set(s => ({ said: s.said.slice(0, e.length) }));
+            return;
+        }
         case 'heard':
             reportFrameActivity();
             r.lastWords = Date.now();
@@ -392,6 +500,7 @@ function onEvent(r: Run, e: TalkEvent): void {
                 }));
                 return;
             }
+            if (e.role === 'assistant') r.script = [];
             set(s => ({
                 turns: [...s.turns, { key: `talk-${++turnKey}`, n: e.n, id: e.id ?? null, role: e.role, text: `${e.text}${e.cut ? ' …' : ''}` }],
                 ...(e.role === 'user' ? { heard: '' } : { said: '' }),
@@ -400,9 +509,21 @@ function onEvent(r: Run, e: TalkEvent): void {
             }));
             return;
         // Read again: a turn stored meanwhile is not among them.
-        case 'words': set(s => ({ kept: s.kept + 1, turns: settled(s.turns, e.unsaved), heard: e.heard, said: e.said, next: e.next })); return;
-        case 'open': set({ heard: e.heard, next: '', said: '', half: false }); return;
-        case 'interrupted': silence(r); return;
+        case 'words': {
+            // The answer that was held may have ended while nothing was heard here.
+            const same = e.said !== '' && e.said.startsWith(get().said);
+            // What was said before is not timed any more: it is there at once.
+            r.script = e.said ? [{ at: -1e9, text: e.said }] : [];
+            set(s => ({ kept: s.kept + 1, turns: settled(s.turns, e.unsaved), heard: e.heard, said: e.said, next: e.next }));
+            if (r.waiting && !e.held) { if (same) goOn(r); else silence(r); }
+            return;
+        }
+        case 'open':
+            r.script = [];
+            set({ heard: e.heard, next: '', said: '', half: false }); return;
+        case 'interrupted': silence(r); r.deaf = null; return;
+        case 'hold': hold(r); return;
+        case 'go-on': goOn(r); return;
         case 'searching': set({ looking: e.query, thinking: true }); r.lastWords = Date.now(); return;
         case 'searched': set({ looking: null }); r.lastWords = Date.now(); return;
         case 'error': r.failed = e.kind; return;
@@ -473,9 +594,11 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     closeMic(r);
     run = null;
     clearInterval(r.beat);
+    clearInterval(r.words);
     r.events.abort();
     for (const f of r.letGo) f();
-    void r.ctx.close().catch(() => { });
+    // The voice fades out first.
+    setTimeout(() => void r.ctx.close().catch(() => { }), FADE_S * 2000);
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
         lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id, sure }))],
@@ -493,7 +616,7 @@ function goOnHere(): void {
 /** Whose turn it is, from what was heard and how quiet it is: the engine says nothing between the two. */
 function beat(r: Run): void {
     const s = get();
-    if (s.phase !== 'live' || s.speaking) return;
+    if (s.phase !== 'live' || s.speaking || r.waiting) return;
     const since = Date.now() - r.lastWords;
     const waiting = !s.half && r.lastWords > 0 && (s.heard !== '' || s.looking !== null || s.turns[s.turns.length - 1]?.role === 'user')
         && Date.now() - r.lastLoud > TURN_OVER_MS && (s.thinking || since > 300) && since < THINKING_MS;
@@ -516,32 +639,50 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
-        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: new Set(), playhead: 0, loud: [], quiet: null, queue: [], sending: false,
+        id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: null, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
         events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
-        beat: setInterval(() => beat(r), 200), letGo: [],
+        beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
     run = r;
     set({ begun: get().begun + 1, phase: 'starting', title: '', nodeId: null, conversationId, why: '', usd: 0, limitUsd: get().status?.limitUsd ?? 0, linkUp: true, mic: true, turns: [], draft: null, problem: null, over: null, ...RUNNING });
     r.letGo.push(holdReload('talk'), () => screenOn(r, false));
     screenOn(r, true);
     // The conversation is kept as it was said, so leaving the page ends the talk and loses nothing.
-    const gone = () => { if (r.id) void api.talkControl(r.id, 'end', true).catch(() => { }); };
+    const gone = () => { if (r.id) void api.talkControl(r.id, 'end', true, playedMs(r)).catch(() => { }); };
     document.addEventListener('visibilitychange', pauseIfAway);
     window.addEventListener('pagehide', gone);
     r.letGo.push(() => { document.removeEventListener('visibilitychange', pauseIfAway); window.removeEventListener('pagehide', gone); });
 
-    // Asked for before the engine: a refusal costs nothing.
-    void micQuestionOpen().then(open => { if (open && run === r && !r.mic) set({ askingMic: true }); });
-    let problem: TalkProblem | null;
-    try { problem = await openMic(r); } catch { problem = { kind: 'mic-missing' }; }
+    const permission = micPermission();
+    void permission.then(state => { if (state === 'prompt' && run === r && !r.mic) set({ askingMic: true }); });
+    const opening = openMic(r).catch((): TalkProblem => ({ kind: 'mic-missing' }));
+    // Where the page may use the microphone, the engine is asked for while it opens. Otherwise after it: a refusal
+    // costs nothing. So too with something to do `first`: another talk is not ended for one that cannot listen.
+    const starting = (async () => {
+        if ((first || await permission !== 'granted') && await opening) return null;
+        if (run !== r) return null;
+        await first?.();
+        if (run !== r) return null;
+        const s = await api.talkStart(about, conversationId, r.events.signal);
+        if (run === r) return s;
+        void api.talkControl(s.id, 'end').catch(() => { });
+        return null;
+    })();
+    // Told below, once the microphone has had its say.
+    starting.catch(() => { });
+    const problem = await opening;
     if (run !== r) return;
     set({ askingMic: false });
-    if (problem) { finish(r, null); set({ problem }); return; }
+    if (problem) {
+        // The server may have begun already.
+        void starting.then(s => s && api.talkControl(s.id, 'end')).catch(() => { });
+        finish(r, null);
+        set({ problem });
+        return;
+    }
     try {
-        await first?.();
-        if (run !== r) return;
-        const s = await api.talkStart(about, conversationId, r.events.signal);
-        if (run !== r) { void api.talkControl(s.id, 'end').catch(() => { }); return; }
+        const s = await starting;
+        if (!s || run !== r) return;
         r.id = lastTalk = s.id;
         set({ title: s.title, nodeId: s.nodeId });
         takeState(r, s);
@@ -582,9 +723,11 @@ export async function pauseTalk(): Promise<void> {
     if (!r?.id || get().phase !== 'live') return;
     // Held from the press on, whether or not the server hears it at once.
     r.held = 'pause';
+    r.pausedAt = playedMs(r);
     silence(r);
     closeMic(r);
     screenOn(r, false);
+    r.script = [];
     set({ phase: 'paused', why: 'learner', ...RUNNING });
     await sendPause(r);
 }
@@ -597,7 +740,7 @@ function sendPause(r: Run): Promise<void> {
 
 async function tryPause(r: Run): Promise<void> {
     for (let tries = 0; tries < 3 && run === r && r.held === 'pause' && !r.goingOn; tries++) {
-        try { const s = await api.talkControl(r.id!, 'pause'); if (r.held === 'pause') takeState(r, s); return; }
+        try { const s = await api.talkControl(r.id!, 'pause', false, r.pausedAt); if (r.held === 'pause') takeState(r, s); return; }
         catch (err) {
             if ((err as { status?: number } | null)?.status === 404) return pageGone(r);
             if (!r.goingOn) await new Promise(res => setTimeout(res, 2000));
@@ -642,11 +785,12 @@ export async function endTalk(): Promise<void> {
     if (!r) return;
     // Nothing more is captured or played from the press on.
     r.held = 'end';
+    const heard = playedMs(r);
     silence(r);
     closeMic(r);
     if (!r.id) return finish(r, null);
     try {
-        const s = await api.talkControl(r.id, 'end');
+        const s = await api.talkControl(r.id, 'end', false, heard);
         // Ended by itself while the answer was on its way: the answer still names what was lost.
         if (run !== r) return settleLost(r.id, s);
         // Its last words may have made the conversation.
@@ -692,11 +836,21 @@ function settleLost(id: string, s: TalkShown): void {
     if (lastTalk === id) goOnHere();
 }
 
+/** Cuts the answer off here at once, and tells how far it was heard: `send` takes that to the server. */
+function cutOff<T>(r: Run, send: (heard: number | null) => Promise<T>): Promise<T> {
+    const heard = playedMs(r);
+    silence(r);
+    const mine = r.deaf = {};
+    const sending = send(heard);
+    const over = () => { if (r.deaf === mine) r.deaf = null; };
+    void sending.then(over, over);
+    return sending;
+}
+
 /** The tutor falls silent; the talk goes on. */
 export function hushTalk(): void {
-    if (!run?.id) return;
-    silence(run);
-    void api.talkStop(run.id).catch(() => { });
+    const r = run;
+    if (r?.id) void cutOff(r, heard => api.talkStop(r.id!, heard)).catch(() => { });
 }
 
 export function switchMic(on: boolean): void {
@@ -717,9 +871,8 @@ const onTheWay = new Set<{ talk: string; text: string; said: Promise<boolean> }>
 export async function sayInTalk(text: string): Promise<boolean> {
     const r = run;
     if (!r?.id || !text.trim()) return false;
-    silence(r);
     const typed = get().draft;
-    const sending = api.talkSay(r.id, text);
+    const sending = cutOff(r, heard => api.talkSay(r.id!, text, heard));
     if (typed?.trim() === text.trim()) {
         const mine = { talk: r.id, text: text.trim(), said: sending.then(() => true, () => false) };
         onTheWay.add(mine);
@@ -730,7 +883,10 @@ export async function sayInTalk(text: string): Promise<boolean> {
     r.lastWords = Date.now();
     r.lastLoud = 0;
     // Anything changed in the field meanwhile stays, down to a space.
-    if (run === r) set(s => ({ problem: null, draft: s.draft === typed && typed?.trim() === text.trim() ? null : s.draft }));
+    const left = (s: Talk) => ({ draft: s.draft === typed && typed?.trim() === text.trim() ? null : s.draft });
+    if (run === r) set(s => ({ problem: null, ...left(s) }));
+    // The talk ended meanwhile and its field is not read yet: the tutor has these words already.
+    else if (run === null && lastTalk === r.id) set(left);
     return true;
 }
 

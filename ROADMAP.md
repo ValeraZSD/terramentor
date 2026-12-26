@@ -39,10 +39,10 @@ corrections and new editions when you ask it to.
 
 - **Requiring an account to learn.** The app runs on your computer and your library is a file on
   your disk. Syncing between devices will be optional.
-- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](SECURITY.md)
+- **Tracking how you use it.** No telemetry, analytics or crash reporting. [SECURITY.md](docs/SECURITY.md)
   shows how to check this yourself with a packet capture.
 - **Gamification.** No streaks, points or leaderboards. The measure is whether you can prove you
-  know the material ([CoreIdea.md](CoreIdea.md)).
+  know the material ([CoreIdea.md](docs/CoreIdea.md)).
 - **Rationing learning.** No daily lesson limit, no locked topics, no feature held back to sell
   an upgrade.
 - **Lock-in.** Courses export as files, decks as Anki packages, and the database opens in any

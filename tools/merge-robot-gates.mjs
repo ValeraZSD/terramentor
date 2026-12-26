@@ -142,6 +142,7 @@ only('a blocked merge waits', (f) => { f.pull.mergeable_state = 'blocked'; }, 'm
 
 // What the required checks run is merged by hand.
 only('a change to package.json (its scripts run the checks) is merged by hand', (f) => { f.mainMoved = { known: true, before: 'b'.repeat(40), commits: [], files: [] }; addFile(f, 'package.json'); }, 'by-hand');
+only('a change to .npmrc (it decides what every install runs) is merged by hand', (f) => addFile(f, '.npmrc'), 'by-hand');
 only('a change to the gate runner is merged by hand', (f) => addFile(f, 'tools/run-gates.mjs'), 'by-hand');
 only('a change to the CI shard list is merged by hand', (f) => addFile(f, 'tools/ci-shard-gates.mjs'), 'by-hand');
 only('removing a gate suite is merged by hand', (f) => addFile(f, 'tools/slow-log-gates.mjs', { status: 'removed' }), 'by-hand');

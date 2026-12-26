@@ -1,0 +1,56 @@
+/**
+ * Every word and number of the finished picture, chosen once: the screen and the
+ * saved picture both read this and neither decides anything.
+ */
+import type { CompletionScene, ProjectCompletion } from '../../../types';
+import { uiLocale } from '../../../utils/locale';
+import { completionEyebrow, completionFootnote, completionStats, completionStory, withYears, type SummaryStat, type SummaryText } from '../summary';
+import type { Built } from './build';
+import { ringOf, type Ring } from './ring';
+import { explain } from './words';
+
+export interface Tale {
+    eyebrow: string;
+    name: string;
+    finishedOn: string;
+    /** The ring's own dates do not already say when it was finished. */
+    undatedRing: boolean;
+    stats: SummaryStat[];
+    story: string;
+    footnote: string;
+    /** What the picture shows, a line for the land and one for the ring. */
+    lines: string[];
+    ring: Ring;
+    /** The ring's two ends; empty when it is one closed bar. */
+    from: string;
+    to: string;
+    /** The same two, with the year: a picture is looked at years later. */
+    kept: [string, string];
+}
+
+/** Scripts whose marks above and below the letters need a taller line. */
+export const tallScript = (text: string) => /[\u0900-\u0eff\u1000-\u109f\u1780-\u17ff]/.test(text);
+
+/** A day beside the ring, with its year when that is not plain. */
+function ringDay(day: string, years: boolean): string {
+    return new Intl.DateTimeFormat(uiLocale(), {
+        day: 'numeric', month: 'short', ...(years && { year: 'numeric' }), timeZone: 'UTC',
+    }).format(new Date(`${day}T00:00:00Z`));
+}
+
+export function taleOf(data: ProjectCompletion, scene: CompletionScene, { walk, plan }: Built, text: SummaryText): Tale {
+    const ring = ringOf(scene);
+    const years = withYears(ring.from, ring.to);
+    const end = (v: string, year: boolean) => (ring.bars.length < 2 ? '' : ringDay(v, year));
+    return {
+        eyebrow: completionEyebrow(data, text),
+        name: data.project.name,
+        finishedOn: data.span ? text.date(data.span.lastDay) : '',
+        undatedRing: ring.bars.length < 2,
+        stats: completionStats(data, text),
+        story: completionStory(data, text),
+        footnote: completionFootnote(data, text),
+        lines: explain(plan, walk, ring, text),
+        ring, from: end(ring.from, years), to: end(ring.to, years), kept: [end(ring.from, true), end(ring.to, true)],
+    };
+}

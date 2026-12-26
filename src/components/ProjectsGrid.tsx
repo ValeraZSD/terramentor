@@ -43,6 +43,7 @@ import { cx } from './ui/vocabulary';
 import { RecordCard } from './projects/RecordCard';
 import { COMPACT_GRID, FEW_CARDS } from './projects/CompactCard';
 import { BehindLine } from './projects/BehindLine';
+import LivingWater from './welcome/LivingWater';
 import { behindCourses } from './projects/behind';
 import { ReorderList } from './projects/ReorderList';
 import { Project, ScheduleOverviewRow } from '../types';
@@ -108,6 +109,7 @@ export default function ProjectsGrid() {
     const loadProjects = useStore(s => s.loadProjects);
     const addToast = useStore(s => s.addToast);
     const showConfirm = useStore(s => s.showConfirm);
+    const confirming = useStore(s => s.confirmDialog.isOpen);
 
     const [showCreate, setShowCreate] = useState(false);
     const [draft, setDraft] = useState<CreationInput | null>(null);
@@ -174,9 +176,9 @@ export default function ProjectsGrid() {
     const dragA11y = useDragA11y(projectName, { positions: true });
     const sayMoved = useMovedSay();
 
-    // The end of the welcome ("Continue" or "Create your first course") and the Getting
-    // started card's "New course" arrive asking for the creation dialog, not
-    // the list it sits behind. The request is cleared as it is taken, so Back
+    // The Getting started card's "New course" and the assistant's and the
+    // Atlas's arrive asking for the creation dialog, not the list it sits
+    // behind. The request is cleared as it is taken, so Back
     // and a reload show the list.
     const location = useLocation();
     const navigate = useAppNavigate();
@@ -580,7 +582,8 @@ export default function ProjectsGrid() {
                             <p className="text-slate-500 dark:text-slate-400 mt-1">
                                 {t("Create your first course to get started")}
                             </p>
-                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                            <Button variant="primary" size="lg" block={phoneNav} className="mt-5 relative isolate" icon={<Plus className="w-4 h-4" aria-hidden="true" />} onClick={() => setShowCreate(true)}>
+                                <LivingWater paused={showCreate || linkPage !== null || confirming} />
                                 {t("New course")}
                             </Button>
                         </div>

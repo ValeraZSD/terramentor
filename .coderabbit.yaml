@@ -66,7 +66,7 @@ reviews:
         a space, so due rows read as not due. In `database.js` the migration
         block must stay LAST. Never `db.prepare` inside a loop; hoist and
         memoise. Every outbound fetch goes through `netSafety.js`, and a new
-        outbound call requires a `SECURITY.md` edit in the same pull request.
+        outbound call requires a `docs/SECURITY.md` edit in the same pull request.
     - path: 'src/locales/en.json'
       instructions: >-
         A plural is a `count` key with the categories the language actually has;

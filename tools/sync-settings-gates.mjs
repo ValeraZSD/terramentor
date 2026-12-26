@@ -182,7 +182,7 @@ if (bundle) {
         check('it is named "Sync with my account"', /Sync with my account/.test(s.text()));
         check('it is marked early access', /Early access/.test(s.text()));
         check('it says where the library goes', s.text().includes(`Your library online at ${HOST}`), s.text());
-        check('it says who can read it there', s.text().includes('Your online copy is on our server in Germany. We can read it, but open it only to fix a problem you report, when you ask us to, or when the law requires it.'), s.text());
+        check('it says where the copy is and when it is opened', s.text().includes('Your online copy is kept on our server in Germany. We never open it unless you ask us for help or the law requires it.'), s.text());
         check('it says a backup comes first', /a backup of this library is saved on this computer/.test(s.text()));
         // A browser that opened by itself alarmed a reader who was not told it would.
         check('it says turning it on opens the browser', /Turning it on opens your browser, to sign in or create an account\./.test(s.text()), s.text());
@@ -218,17 +218,17 @@ if (bundle) {
     section('a default server that is not ours: the line does not say we run it');
     {
         const s = await show('sync', { [STATE]: { ...base, defaultMaster: 'https://sync.example.org' } });
-        check('it says whoever runs that server can read it', s.text().includes('Your online copy is on sync.example.org, and whoever runs that server can read it.'), s.text());
-        check('…and not that we run it', !/our server|We can read/.test(s.text()), s.text());
+        check('it says whoever runs that server keeps it', s.text().includes('Your online copy is kept on sync.example.org, by whoever runs that server.'), s.text());
+        check('…and not that we run it', !/our server|We never open/.test(s.text()), s.text());
         const input = s.q('input[type="url"]')[0];
         if (input) await s.type(input, HOST);
-        check('our own address typed there: our line', s.text().includes('Your online copy is on our server in Germany.'), s.text());
+        check('our own address typed there: our line', s.text().includes('Your online copy is kept on our server in Germany.'), s.text());
         s.close();
     }
     {
         // Only the https site is ours: the same name over http gets the plain line.
         const s = await show('sync', { [STATE]: { ...base, defaultMaster: `http://${HOST}` } });
-        check('our name over http does not get our site\'s promise', s.text().includes(`Your online copy is on ${HOST}, and whoever runs that server can read it.`), s.text());
+        check('our name over http does not get our site\'s promise', s.text().includes(`Your online copy is kept on ${HOST}, by whoever runs that server.`), s.text());
         s.close();
     }
 
@@ -240,7 +240,7 @@ if (bundle) {
         check('an address field is there', !!input);
         if (input) await s.type(input, 'learn.example.org');
         check('the line above names the typed server', s.text().includes('Your library online at learn.example.org'), s.text());
-        check('…and so does the line on who can read it', s.text().includes('Your online copy is on learn.example.org, and whoever runs that server can read it.'), s.text());
+        check('…and so does the line on where the copy is', s.text().includes('Your online copy is kept on learn.example.org, by whoever runs that server.'), s.text());
         await s.press(s.sw());
         const sent = s.sent('POST', '/api/sync-client/connect');
         check('the typed address is sent', sent[0]?.body?.address === 'learn.example.org', JSON.stringify(sent));
@@ -253,10 +253,10 @@ if (bundle) {
         s.close();
     }
 
-    section('an address that cannot be read: no server is named as the one that can read the copy');
+    section('an address that cannot be read: no server is named as the one that keeps the copy');
     {
         const s = await show('sync', { [STATE]: { ...base }, 'POST /api/sync-client/connect': { refused: 'bad_address' } });
-        const line = /Your online copy is on/;
+        const line = /Your online copy is kept on/;
         const type = async (v) => { const input = s.q('input[type="url"]')[0]; if (input) await s.type(input, v); };
         check('with no address the line is there', line.test(s.text()), s.text());
         await type('https://[');
@@ -268,9 +268,9 @@ if (bundle) {
             check(`nor for ${other}, which is not a web address`, s.q('input[type="url"]')[0]?.value === other && !line.test(s.text()), s.text());
         }
         await type('https://learn.example.org');
-        check('corrected: the typed server is named', s.text().includes('Your online copy is on learn.example.org, and whoever runs that server can read it.'), s.text());
+        check('corrected: the typed server is named', s.text().includes('Your online copy is kept on learn.example.org, by whoever runs that server.'), s.text());
         await type('  ');
-        check('emptied: our server again', s.text().includes('Your online copy is on our server in Germany.'), s.text());
+        check('emptied: our server again', s.text().includes('Your online copy is kept on our server in Germany.'), s.text());
         s.close();
     }
 

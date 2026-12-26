@@ -10,6 +10,7 @@ import { act as domAct } from 'react';
 import TaskDock from '../../src/components/TaskDock';
 import ConfirmDialog from '../../src/components/ConfirmDialog';
 import { useStore } from '../../src/store';
+import { useCreationRuns } from '../../src/components/creation/creationRuns';
 import { taskPlace, placeRoute, taskEta, durationParts } from '../../src/utils/taskPlace';
 import { mergeTaskList, taskStateKey } from '../../src/utils/taskList';
 
@@ -17,6 +18,7 @@ const act: any = (React as any).act || domAct;
 
 (globalThis as any).__act = (fn: () => void) => act(fn);
 (globalThis as any).__store = useStore;
+(globalThis as any).__runs = useCreationRuns;
 // The place table and the time-left arithmetic, as modules: where a chip goes
 // is data, and an estimate that is wrong is worse than no estimate, so both are
 // measured directly as well as through the dock.

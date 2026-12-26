@@ -12,6 +12,10 @@
 //   - the clock and the cost, counted from the engine's own token counts, and
 //     the limit: a talk that reaches it pauses, and only the learner's press
 //     goes on past it;
+//   - who is speaking. The engine falls silent for any word said over it, a
+//     "mm-hm" as much as a question. The page holds the voice at once; what was
+//     said then decides whether the answer ends there, with the words heard so
+//     far, or goes on from the same place;
 //   - nothing runs on the learner's key unattended: a page gone past
 //     `orphanMs` ends the talk, nobody heard for `quietMs` pauses it, and a
 //     paused talk holds no connection, so nothing is billed;
@@ -22,9 +26,11 @@
 
 import { randomBytes } from 'node:crypto';
 import { TALK_TOOLS, readTalkCall } from './tools.js';
-import { CUT_SHORT, OPENING, REOPENING, talkInstructions, unheard } from './instructions.js';
+import { CUT_SHORT, OPENING, REOPENING, SAY_AGAIN, goOnFrom, heardUpTo, talkInstructions, unheard } from './instructions.js';
+import { isListening } from './listening.js';
 import { restsOn } from './rests.js';
 import { LIVE_1_PRICE, addUsage, emptyUsage } from '../live/price.js';
+import { joinSpoken, wordsHeard } from '../../src/utils/spokenWords.ts';
 
 /** The engine's own memory of the sound: past `triggerTokens` it forgets the oldest until
  *  `targetTokens` are left (a minute of speech is about 1,500). What it still remembers is cached and
@@ -35,6 +41,24 @@ export const TALK_VOICE = Object.freeze({ triggerTokens: 24000, targetTokens: 80
 
 /** Google counts 25 tokens for a second of voice, which comes as 24 kHz, 16 bits. */
 const VOICE_BYTES_PER_TOKEN = 24_000 * 2 / 25;
+const VOICE_BYTES_PER_MS = 24 * 2;
+/** An answer with less voice than this has nothing in it to go on with or to time its words by. */
+const TIMED_MS = 100;
+/** From a piece of voice leaving here to its first sound on the page, when the page has not said. */
+const PLAY_LAG_MS = 80;
+/** This much of an answer or less still to be played: it counts as heard. */
+const HEARD_OUT_MS = 400;
+/** The engine stopped for a sound and wrote no words down for it within this long: it was no word. It
+ *  writes them 1.4 to 2.1 seconds after it stopped, or as the voice ends. */
+const WORDS_MS = 2500;
+/** After words that only say "I follow", others may come. */
+const MORE_WORDS_MS = 400;
+/** A voice the engine never says has ended is not waited on for ever. */
+const WORDS_MAX_MS = 60_000;
+/** The page never goes back further than this in what it has played: a word from it that says so was sent earlier and came late. */
+const LATE_REPORT_MS = 1000;
+/** Let go on, the engine takes its sentence up by itself in about half a second. */
+const GO_ON_MS = 2500;
 /** How long after a turn the engine may take to begin the answer to a search that is still owed. */
 const DUE_MS = 8000;
 
@@ -143,11 +167,13 @@ function isVoice(pcm) {
  *   orphanMs?: number,
  *   quietMs?: number,
  *   holdMs?: number,
+ *   wordsMs?: number,
+ *   goOnMs?: number,
  * }} opts
  */
 export function createTalkSession({
     startEngine, topic, passages: first = [], earlier = [], find, limitUsd, onTurn, forgotten, onUsage, onEnd,
-    now = Date.now, orphanMs = 30_000, quietMs = 180_000, holdMs = HOLD_MS,
+    now = Date.now, orphanMs = 30_000, quietMs = 180_000, holdMs = HOLD_MS, wordsMs = WORDS_MS, goOnMs = GO_ON_MS,
 }) {
     const id = randomBytes(12).toString('hex');
     /** @type {'connecting' | 'live' | 'paused' | 'ended'} */
@@ -234,6 +260,32 @@ export function createTalkSession({
     let voicedApart = 0;
     /** The engine said an answer was broken into. It also closes that answer, a moment later: no turn of its own. */
     let brokenInto = false;
+    /** Voice sent to the page in this talk, in ms, and where in it this turn's answer began. */
+    let sentMs = 0;
+    let answerFrom = 0;
+    /** `said`, piece by piece, each with its place in the voice. @type {import('../../src/utils/spokenWords.ts').SpokenPiece[]} */
+    let pieces = [];
+    /** How far the page had played it at `at`: as it told, or reckoned from when it was sent. It stands still while the voice is held. */
+    let played = { ms: 0, at: 0 };
+    /** The furthest the page has said it was. */
+    let told = 0;
+    /** The engine hears a voice right now. */
+    let voiceOn = false;
+    /** The tutor was broken into: the page holds its voice until the words say whether it goes on.
+     *  @type {{ since: number, words: string, timer: ReturnType<typeof setTimeout> } | null} */
+    let wait = null;
+    /** The engine is done with an answer the page is still playing: the turn is over when it has been heard,
+     *  and what the engine sends meanwhile waits. `cited` and `searched` are that answer's, `lost`: one that had
+     *  begun behind it was given up, `voiceAt`: how many events waited when a voice was last heard over it.
+     *  @type {{ events: any[], until: number, timer: ReturnType<typeof setTimeout>, cited: Set<number>, searched: typeof searched, lost: boolean, voiceAt: number } | null} */
+    let tail = null;
+    /** That lost answer is asked for again, unless the engine gives it by itself first. @type {ReturnType<typeof setTimeout> | null} */
+    let again = null;
+    /** The answer goes on after a sound that was no turn, and the engine has not taken it up yet.
+     *  @type {{ asked: boolean, timer: ReturnType<typeof setTimeout> } | null} */
+    let goingOn = null;
+    /** What it says next is written on behind the words before it. */
+    let joins = false;
     /** Tool calls being answered; one the engine cancels is dropped. */
     const running = new Set();
 
@@ -304,6 +356,145 @@ export function createTalkSession({
         return more;
     }
 
+    /** @param {() => void} f @param {number} ms */
+    const later = (f, ms) => { const timer = setTimeout(f, ms); timer.unref?.(); return timer; };
+
+    /** How much of the voice the learner has heard, in ms. */
+    const heardMs = () => Math.min(sentMs, played.ms + Math.max(0, now() - played.at));
+    /** The page says how far it is. @param {number | null} [ms] */
+    function heardTo(ms) {
+        if (typeof ms !== 'number' || !(ms >= 0) || ms < told - LATE_REPORT_MS) return;
+        told = Math.max(told, ms);
+        played = { ms: Math.min(ms, sentMs), at: wait ? Infinity : now() };
+    }
+    /** The words heard so far. */
+    const heardWords = () => (sentMs - answerFrom < TIMED_MS ? said : said.slice(0, wordsHeard(pieces, heardMs())));
+    /** The tutor has asked, or is in the middle of its question, so "yes" is an answer. */
+    function asksNow() {
+        const heard = heardWords();
+        if (!tidy(heard)) return false;
+        if (/[?？؟]["'”’»)\]]*\s*$/.test(heard)) return true;
+        if (FINISHED.test(tidy(heard))) return false;
+        const end = said.slice(heard.length).search(/[.!?。！？؟।]/);
+        return end >= 0 && /[?？؟]/.test(said[heard.length + end]);
+    }
+    /** The sources named in the first `length` characters of the words: one named only in what was not heard is not shown for what was. @param {number} length */
+    const namedIn = (length) => spokenOf(length < said.length ? written.slice(0, Math.ceil(written.length * length / said.length)) : written, true, isPassage).named;
+
+    /** The page's voice stands still until `judge` has decided. */
+    function breakIn() {
+        if (goingOn) { clearTimeout(goingOn.timer); goingOn = null; }
+        if (tail) clearTimeout(tail.timer);
+        played = { ms: heardMs(), at: Infinity };
+        wait = { since: now(), words: '', timer: later(noWords, wordsMs) };
+        send({ type: 'hold' });
+    }
+
+    /** The time for words is up, unless the voice still goes on. */
+    function noWords() {
+        if (!wait) return;
+        const since = now() - wait.since;
+        if ((voiceOn && since < WORDS_MAX_MS) || (now() - lastLoud < LOUD_MS && since < HOLD_MAX_MS)) wait.timer = later(noWords, LOUD_MS);
+        else judge(true);
+    }
+
+    /** Real words end the answer at once; a sound, or "mm-hm", lets it go on once nothing more can follow (`sure`). @param {boolean} sure */
+    function judge(sure) {
+        if (!wait) return;
+        const words = tidy(wait.words);
+        if (words && (asksNow() || !isListening(words))) {
+            over += wait.words;
+            counts.spoke++;
+            // The engine may answer before their words are written down.
+            const answer = tail ? tail.events.slice(tail.voiceAt) : [];
+            stopSpeaking();
+            // Somebody was heard, whether or not their words could be written down.
+            owed = true;
+            for (const e of answer) onEvent(e);
+        } else if (sure) goOn();
+    }
+
+    /** The answer ends where the page has got to, and the engine is told where that was. */
+    function stopSpeaking() {
+        counts.interrupted++;
+        const all = tidy(said), heard = finishTurn(true, heardMs());
+        send({ type: 'interrupted' });
+        if (heard && heard !== all) engine.note?.(heardUpTo(heard));
+    }
+
+    /** What stopped the tutor was no turn: its voice goes on where it was held. */
+    function goOn() {
+        if (!wait) return;
+        clearTimeout(wait.timer);
+        wait = null;
+        played = { ms: played.ms, at: now() + PLAY_LAG_MS };
+        send({ type: 'go-on' });
+        if (tail) { tail.until = now() + sentMs - played.ms + WORDS_MS; tail.timer = later(heardOut, sentMs - played.ms); return; }
+        // The engine lets go of what it had not sent yet, and may have written some of that down already.
+        const length = wordsHeard(pieces, sentMs);
+        for (const n of namedIn(length)) cited.add(n);
+        if (length < said.length) {
+            let left = length;
+            pieces = pieces.map(p => { const text = p.text.slice(0, left); left -= text.length; return { at: p.at, text }; }).filter(p => p.text);
+            said = said.slice(0, length);
+            send({ type: 'unsaid', length });
+        }
+        written = said;
+        joins = true;
+        goingOn = { asked: false, timer: later(takeUp, goOnMs) };
+    }
+
+    /** The engine did not take its sentence up by itself: it is asked to, once. */
+    function takeUp() {
+        if (!goingOn || state !== 'live') return;
+        clearTimeout(goingOn.timer);
+        if (voiceOn) { goingOn.timer = later(takeUp, LOUD_MS); return; }
+        if (goingOn.asked) { finishTurn(true, sentMs); send({ type: 'turn' }); return; }
+        goingOn = { asked: true, timer: later(takeUp, goOnMs * 2) };
+        prompt(goOnFrom(tidy(said)));
+    }
+
+    /** The page has played the answer to its end. */
+    function heardOut() {
+        if (!tail || wait) return;
+        const left = sentMs - heardMs();
+        if (left > HEARD_OUT_MS / 2 && now() < tail.until) { tail.timer = later(heardOut, Math.max(50, Math.min(left, 1000))); return; }
+        endTail();
+    }
+
+    function endTail() {
+        if (!tail) return;
+        const { events, lost } = tail;
+        finishTurn(false);
+        send({ type: 'turn' });
+        for (const e of events) onEvent(e);
+        if (!lost) return;
+        // One that was whole is played first.
+        if (tail) { tail.lost = true; return; }
+        owed = true;
+        again = later(askAgain, goOnMs);
+    }
+
+    /** The engine did not begin the lost answer again by itself. */
+    function askAgain() {
+        if (voiceOn || wait) { again = later(askAgain, LOUD_MS); return; }
+        again = null;
+        if (state === 'live') prompt(SAY_AGAIN);
+    }
+
+    /** The engine gave up the answer it was in the middle of, while the page still plays the one before. */
+    function dropNext() {
+        if (!tail) return;
+        const whole = tail.events.map(e => e.type).lastIndexOf('turn') + 1;
+        if (whole === tail.events.length) return;
+        tail.events.length = whole;
+        tail.lost = true;
+        if (!whole) { cited = new Set(); searched = searched.filter(s => s.running); }
+    }
+
+    /** Nothing is left to ask for again: it came, or the learner said something else. */
+    function letAgainGo() { if (again) { clearTimeout(again); again = null; } }
+
     const shownTurn = (/** @type {{ n: number, turn: Turn }} */ { n, turn }) =>
         ({ n, role: turn.role, text: turn.text, cut: turn.cut, ...(turn.typed ? { typed: true } : {}) });
     const sayKept = (/** @type {{ n: number, turn: Turn }} */ mine, /** @type {Record<string, unknown>} */ more) =>
@@ -333,8 +524,21 @@ export function createTalkSession({
         sayKept(mine, { unsaved: true });
     }
 
-    /** The turn is over: the learner's words, then the tutor's, are kept. @param {boolean} cut */
-    function finishTurn(cut) {
+    /**
+     * The turn is over: the learner's words, then the tutor's, are kept. Returns the tutor's.
+     * @param {boolean} cut
+     * @param {number} [upTo] How much of the voice was heard, in ms: of an answer cut off, the words up to there are kept.
+     */
+    function finishTurn(cut, upTo = Infinity) {
+        for (const one of [wait, tail, goingOn]) if (one) clearTimeout(one.timer);
+        // The engine had finished, so an answer heard to its end was not cut off.
+        const closed = tail, whole = !cut;
+        // What was named and looked up since the engine closed it is the next answer's.
+        const mine = closed ?? { cited, searched };
+        letAgainGo();
+        wait = tail = goingOn = null;
+        joins = false;
+        if (played.at === Infinity) played = { ms: played.ms, at: now() };
         let next = '';
         if (over) {
             if (!cut && !typed && !tidy(asked)) asked = over;
@@ -342,32 +546,44 @@ export function createTalkSession({
             over = '';
         }
         // Of an answer cut off, what was still waiting to be shown is left out.
-        const spoken = spokenOf(written, cut, isPassage);
-        for (const n of spoken.named) cited.add(n);
+        let spoken = spokenOf(written, cut, isPassage);
+        if (cut && sentMs - answerFrom >= TIMED_MS) {
+            const length = wordsHeard(pieces, upTo);
+            if (length < said.length) {
+                spoken = { text: said.slice(0, length), named: namedIn(length) };
+            } else if (closed) cut = false;
+        }
+        for (const n of spoken.named) mine.cited.add(n);
         const question = tidy(asked), answer = tidy(spoken.text);
-        for (const n of restsOn(answer, passages)) cited.add(n);
+        for (const n of restsOn(answer, passages)) mine.cited.add(n);
         if (question) keep({ role: 'user', text: question, cited: [], searched: [], cut: false });
         if (answer) {
             // Called while a sentence was still being written down: it stands after that sentence.
-            const after = (/** @type {number} */ at) => { if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
-            const done = searched.filter(s => !s.running).map(({ query, found, at }) => ({ query, found, at: after(at) }));
-            keep({ role: 'assistant', text: answer, cited: [...cited], searched: done, cut });
+            const after = (/** @type {number} */ from) => { const at = Math.min(from, answer.length); if (!at || /[.!?。！？؟।]\s*$/.test(answer.slice(0, at))) return at; const end = answer.slice(at).search(/[.!?。！？؟।](?:\s|$)/); return end < 0 ? answer.length : at + end + 1; };
+            const done = mine.searched.filter(s => !s.running).map(({ query, found, at }) => ({ query, found, at: after(at) }));
+            keep({ role: 'assistant', text: answer, cited: [...mine.cited], searched: done, cut });
         }
         asked = next;
         said = '';
         written = '';
+        pieces = [];
+        answerFrom = sentMs;
         if (answer) voicedMs = 0;
         speaking = false;
         typed = false;
         heldOut = false;
         broken = false;
         if (due) { due--; dueUntil = now() + DUE_MS; }
-        cited = new Set();
         // A search that is not done, or whose answer has not begun, belongs to the turn that comes of it.
-        searched = searched.filter(s => s.running || (!answer && !cut)).map(s => Object.assign(s, { at: 0 }));
+        const goesOn = (/** @type {typeof searched} */ all) => all.filter(s => s.running || (!answer && !cut)).map(s => Object.assign(s, { at: 0 }));
+        if (closed && whole) searched = [...goesOn(closed.searched), ...searched];
+        else { cited = new Set(); searched = goesOn(searched); }
         // The learner's words still waiting for their turn to end.
         send({ type: 'open', heard: asked });
+        // The page drops what it had not played of an answer cut off.
+        if (cut) played = { ms: sentMs, at: now() };
         recap();
+        return answer;
     }
 
     /** Tells the engine as text what it has forgotten as sound. New instructions empty its cache, so
@@ -381,12 +597,13 @@ export function createTalkSession({
     /** The tutor falls silent now, from a press or a typed turn; the engine is told nothing, so what it
      *  still sends of this answer is dropped. */
     function cutOff() {
+        letAgainGo();
         if (held) { dropping = dropHeld(); return; }
         if (!speaking) return;
-        counts.interrupted++;
-        finishTurn(true);
-        dropping = true;
-        send({ type: 'interrupted' });
+        // Held, or all sent: nothing more of it comes. Of an answer that waited behind it, the rest does.
+        const more = tail ? tail.events.length > 0 && tail.events[tail.events.length - 1].type !== 'turn' : !wait && !goingOn;
+        stopSpeaking();
+        dropping = more;
     }
 
     /** @param {{ id: string, name: string, args: unknown }} call */
@@ -410,7 +627,7 @@ export function createTalkSession({
         if (++inARow > SEARCHES_IN_A_ROW) return refuse('that is enough searching for one question: answer from what you have, or say that you did not find it', inARow > SEARCHES_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
         if ('error' in call) return refuse(call.error);
         counts.searches++;
-        const looked = { query: call.query, found: /** @type {number | null} */ (null), at: tidy(spokenOf(written, true, isPassage).text).length, running: true };
+        const looked = { query: call.query, found: /** @type {number | null} */ (null), at: tidy(spokenOf(tail ? tail.events.map(e => (e.type === 'said' ? String(e.text ?? '') : '')).join('') : written, true, isPassage).text).length, running: true };
         searched.push(looked);
         send({ type: 'searching', query: call.query });
         running.add(callId);
@@ -454,6 +671,16 @@ export function createTalkSession({
         // Words of a new answer: the one broken into is behind it.
         if (e.type === 'audio' || e.type === 'said') brokenInto = false;
         if (state === 'live' && !dropping) {
+            const speech = e.type === 'audio' || e.type === 'said' || (e.type === 'turn' && !brokenInto);
+            // It speaks again: whatever it was that it stopped for is over.
+            if (wait && speech) judge(true);
+            if (tail && speech) { tail.lost = false; tail.events.push(e); return; }
+            if (speech) letAgainGo();
+            if (goingOn && speech) {
+                if (e.type === 'turn') { takeUp(); return; }
+                clearTimeout(goingOn.timer);
+                goingOn = null;
+            }
             if (held && (e.type === 'audio' || e.type === 'said' || e.type === 'turn')) {
                 if (e.type === 'turn') held.over = true;
                 held.events.push(e);
@@ -471,12 +698,18 @@ export function createTalkSession({
                 if (!e.up && linkUpAt !== null) {
                     liveMs += now() - linkUpAt;
                     linkUpAt = null;
+                    voiceOn = false;
                     // The cut-off answer died with the link: nothing more of it comes.
                     dropping = false;
                     brokenInto = false;
                     voicedApart = 0;
                     if (state === 'live') {
                         if (!e.planned) counts.reconnects++;
+                        // All of that answer is here: the page plays it to its end, and what waited behind it follows.
+                        // No words can come any more for a sound it was held for.
+                        if (tail && wait) judge(true);
+                        while (tail && !wait) endTail();
+                        dropping = false;
                         // So did one still being given: it is kept as far as it was heard, or the next
                         // answer would be written on behind it. One waiting unheard is asked for again,
                         // unless all of it is here already: then it waits on.
@@ -484,13 +717,18 @@ export function createTalkSession({
                             // Asked for by name, so what comes is not kept back a second time.
                             if (!held.over) { dropHeld(); heldOut = true; resay = unheard(tidy(asked)); }
                         } else if (speaking || written) {
-                            finishTurn(true);
+                            const waited = wait !== null;
+                            // The page plays what it has, unless it was holding it.
+                            finishTurn(true, waited ? heardMs() : sentMs);
+                            if (waited) send({ type: 'interrupted' });
                             // What they said over that answer is the question now.
                             resay = !asked ? CUT_SHORT : FINISHED.test(tidy(asked)) ? unheard(tidy(asked)) : '';
                         }
                         // A question that was over and had no answer yet: the next link may not know of it.
                         else if (typed) resay = unheard(lastTyped);
                         else if (FINISHED.test(tidy(asked))) resay = unheard(tidy(asked));
+                        else if (again) resay = SAY_AGAIN;
+                        letAgainGo();
                         // A search still running answers on the next link by itself.
                         if (running.size) resay = '';
                     }
@@ -502,16 +740,23 @@ export function createTalkSession({
                 if (state !== 'live' || dropping) return;
                 lastSound = now();
                 if (!speaking) { speaking = true; speakingSince = now(); unprompted = !typed && !tidy(asked) && voicedMs < VOICED_MS; counts.replies++; }
-                return send({ type: 'audio', data: e.data });
+                {
+                    // The page has nothing left to play: this is heard as soon as it gets there.
+                    if (heardMs() >= sentMs) played = { ms: sentMs, at: now() + PLAY_LAG_MS };
+                    const at = sentMs;
+                    sentMs += Buffer.byteLength(String(e.data ?? ''), 'base64') / VOICE_BYTES_PER_MS;
+                    return send({ type: 'audio', data: e.data, at });
+                }
             case 'said':
                 if (state !== 'live' || dropping) return;
                 {
                     const more = String(e.text ?? '');
-                    written += called && /[.!?]$/.test(written) && /^\p{L}/u.test(more) ? ` ${more}` : more;
+                    if (joins) { joins = false; written = joinSpoken(written, more); }
+                    else written += called && /[.!?]$/.test(written) && /^\p{L}/u.test(more) ? ` ${more}` : more;
                     called = false;
                     const all = spokenOf(written, true, isPassage).text, fresh = all.slice(said.length);
                     said = all;
-                    if (fresh) send({ type: 'said', text: fresh });
+                    if (fresh) { pieces.push({ at: sentMs, text: fresh }); send({ type: 'said', text: fresh, at: sentMs }); }
                     return;
                 }
             case 'heard': {
@@ -520,6 +765,15 @@ export function createTalkSession({
                 lastSound = now();
                 inARow = 0;
                 resay = '';
+                letAgainGo();
+                // Said while the page still plays an answer the engine is done with, or has not taken up again: it says nothing of a break.
+                if (!wait && (goingOn || (tail && now() - speakingSince > LATE_WORDS_MS))) breakIn();
+                if (wait) {
+                    wait.words += text;
+                    judge(false);
+                    if (wait) { clearTimeout(wait.timer); wait.timer = later(noWords, MORE_WORDS_MS); }
+                    return;
+                }
                 // The whole answer was waiting and the learner went on: the engine answers again.
                 if (held?.over) dropHeld();
                 if (broken) { misses = 0; broken = false; heldOut = false; text = ` … ${text.replace(/^[\s.…]+/, '')}`; }
@@ -541,13 +795,34 @@ export function createTalkSession({
                 if (brokenInto) { brokenInto = false; return; }
                 // Closed without a word from the tutor in the middle of a sentence: the rest belongs to it.
                 if (!speaking && !written && isHalf()) { broken = true; return; }
+                if (speaking && sentMs - heardMs() > HEARD_OUT_MS) {
+                    const left = sentMs - heardMs();
+                    tail = { events: [], until: now() + left + WORDS_MS, timer: later(heardOut, left), cited, searched: searched.filter(s => !s.running), lost: false, voiceAt: Infinity };
+                    cited = new Set();
+                    searched = searched.filter(s => s.running).map(s => Object.assign(s, { at: 0 }));
+                    return;
+                }
                 finishTurn(false);
                 return send({ type: 'turn' });
+            case 'voice':
+                voiceOn = !!e.on;
+                if (voiceOn) {
+                    if (tail) tail.voiceAt = tail.events.length;
+                    if ((tail || goingOn) && !wait) breakIn();
+                }
+                // Its words are written down as it ends, or not at all.
+                else if (again) { clearTimeout(again); again = later(askAgain, wordsMs); }
+                else if (wait) { clearTimeout(wait.timer); wait.timer = later(noWords, MORE_WORDS_MS); }
+                return;
             case 'interrupted':
                 brokenInto = true;
                 if (dropping) { dropping = false; return; }
+                if (wait) { dropNext(); return; }
                 // Nobody heard the answer they went on over.
                 if (held) { dropHeld(); return; }
+                // An answer that waited behind this one is given up; this one is held.
+                if (tail) { dropNext(); return breakIn(); }
+                if (speaking && sentMs - answerFrom >= TIMED_MS) return breakIn();
                 counts.interrupted++;
                 // Heard within `LATE_WORDS_MS`, but over a tutor that began by itself: they broke in, so
                 // their words come after its own.
@@ -602,7 +877,8 @@ export function createTalkSession({
         brokenInto = false;
         resay = '';
         engine.pause();
-        finishTurn(true);
+        voiceOn = false;
+        finishTurn(true, heardMs());
         sayState();
     }
 
@@ -611,7 +887,7 @@ export function createTalkSession({
         if (state === 'ended') return;
         countCut();
         dropHeld();
-        finishTurn(speaking);
+        finishTurn(speaking, heardMs());
         // Words that were waiting for a turn of their own.
         if (asked) finishTurn(false);
         // The last chance for what the library did not take before.
@@ -659,13 +935,14 @@ export function createTalkSession({
             pages.add(write);
             try {
                 write({ type: 'state', ...snapshot() });
-                write({ type: 'words', unsaved: unsaved(), heard: asked, said, next: over });
+                write({ type: 'words', unsaved: unsaved(), heard: asked, said, next: over, held: wait !== null });
             } catch { }
             return () => {
                 pages.delete(write);
                 if (!pages.size) pageGoneSince = now();
             };
         },
+        heardTo,
         /** Microphone sound captured in epoch `at`; false when it is from before the newest pause. @param {Buffer} pcm @param {number} at */
         audio(pcm, at) {
             if (at !== epoch) return false;
@@ -707,7 +984,10 @@ export function createTalkSession({
         hush() {
             if (state !== 'live') return;
             lastSound = now();
+            const spoke = speaking;
             cutOff();
+            // Asked to go on after a sound, it may not have begun yet.
+            if (spoke && !dropping) owed = false;
         },
         pause,
         /** Goes on after a pause. Past the limit, the learner's press allows the same amount again. */

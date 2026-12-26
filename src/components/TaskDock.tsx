@@ -5,6 +5,7 @@ import { AITaskSummary } from '../types';
 import { X, Check, AlertTriangle, BookOpen, ChevronUp, CircleStop, Hourglass, Loader2, Square } from 'lucide-react';
 import TaskFailureModal from './TaskFailureModal';
 import TaskDetailModal from './TaskDetailModal';
+import { useCreationRuns } from './creation/creationRuns';
 import { useTyping } from './PhoneNavBar';
 import { KIND_LABEL, taskPlace, taskStateKey, taskTitle } from '../utils/taskPlace';
 import { useTranslation } from 'react-i18next';
@@ -141,12 +142,18 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
+/** The one that is being worked on; a course being written before all else, it
+ *  is what the learner is waiting for. */
+const runningOf = (sorted: AITaskSummary[]) =>
+    sorted.find(t => t.status === 'running' && t.kind === 'create_project') ?? sorted.find(t => t.status === 'running');
+
 /** The one task the closed row of several speaks for: a failure (a result that
- *  landed after it must not hide it), else what just landed (news for the few
- *  seconds it stays), else what is running, else what is next. One the last run
- *  of the app left behind is not news; it waits for its ✕. */
+ *  landed after it must not hide it), else what is running ("Finished" over
+ *  work that goes on reads as all of it finished), else what just landed, else
+ *  what is next. One the last run of the app left behind waits for its ✕. */
 function leadOf(sorted: AITaskSummary[]): AITaskSummary {
     return sorted.find(t => t.status === 'error' && !t.failure?.interrupted)
+        ?? runningOf(sorted)
         ?? sorted.find(t => t.status === 'done')
         ?? sorted[0];
 }
@@ -439,8 +446,8 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
     );
 }
 
-/** Several tasks, as one row: how many, how the first of them is going, and,
- *  when that one is over, how far the work that is still going has got. */
+/** Several tasks, as one row: how many, how the one that matters most is going,
+ *  and, when that one is over, how far the work that is still going has got. */
 function SummaryRow({ lead, running, ready, here, count, phone, expanded, onToggle, onStudy, onHold }: {
     lead: AITaskSummary; running: AITaskSummary | undefined; ready: CourseReady | null; count: number; phone: boolean; expanded: boolean; onToggle: () => void;
     /** To the lesson, while the course can be studied: the words go there then, and only the arrow opens the list. */
@@ -520,6 +527,7 @@ export default function TaskDock() {
     const isHere = usePlaceIsHere();
     const courseHere = useCourseHere();
     const { ready, calm } = useCourseReady(aiTasks);
+    const rising = useCreationRuns(s => s.rising);
     const barRef = useRef<HTMLDivElement | null>(null);
     const [expanded, setExpanded] = useState(false);
     // Where the bar does speak on the pages of a course just written (below), it
@@ -689,7 +697,7 @@ export default function TaskDock() {
             title: tr("Stop this task?"),
             message: tr("{{label}} stops and will not finish. You can start it again later.", { label: taskTitle(task, tr) }),
             confirmLabel: tr("Stop"),
-            cancelLabel: tr("Continue"),
+            cancelLabel: tr("Keep going"),
             variant: 'warning',
         });
         setAsking(was => (was === task.id ? null : was));
@@ -847,7 +855,7 @@ export default function TaskDock() {
     );
     const foot = tasks.length > 1 || folded
         ? <RowExit leaving={parting}>
-            <SummaryRow lead={leadOf(tasks)} running={tasks.find(t => t.status === 'running')} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onStudy={onStudy}
+            <SummaryRow lead={leadOf(tasks)} running={runningOf(tasks)} ready={ready} here={speaksHere} onHold={held => { summaryRef.current = held; }} count={tasks.length} phone={phone} expanded={expanded} onStudy={onStudy}
                 onToggle={() => (tasks.length > 1 ? setExpanded(v => !v) : setReading({ id: tasks[0].id, what: 'record' }))} />
         </RowExit>
         : row(tasks[0], !phone, true);
@@ -866,7 +874,7 @@ export default function TaskDock() {
                 // The full-screen map covers the phone's row, and what it
                 // covers must not take a Tab press. The card, and an open
                 // list, stand over the map.
-                inert={mapFullscreen && phone && !expanded}
+                inert={(mapFullscreen && phone && !expanded) || (rising && !phone)}
                 onFocusCapture={e => { focusInRef.current = true; onStudyRef.current = e.target.hasAttribute('data-task-study'); }}
                 onBlurCapture={() => { focusInRef.current = false; }}
                 onClickCapture={e => { if (!(e.target as Element).closest('[data-task-study]')) studyAsked.current = null; }}
@@ -887,8 +895,10 @@ export default function TaskDock() {
                         ? { insetInlineEnd: 'calc(0.75rem + var(--assistant-w, 0px) + max(var(--safe-left), var(--safe-right)))' }
                         : { transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))' }),
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
-                    // The last row takes the card with it, not an empty frame.
-                    opacity: allLeaving ? 0 : 1,
+                    // The last row takes the card with it, not an empty frame. And a
+                    // course just asked for is shown by its own screen: the card
+                    // would come up under the form for the blink before that covers it.
+                    opacity: allLeaving || rising ? 0 : 1,
                     transition: motionReduced() ? 'none' : `opacity ${EXIT_COLLAPSE_MS}ms ease`,
                 }}
             >

@@ -9,7 +9,7 @@ is worse than no reference. Constants are named here so you can find them;
 their current values live in the code.
 
 For the shape of the system and the reasoning behind it, read
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) first.
+[docs/ARCHITECTURE.md](ARCHITECTURE.md) first.
 
 ---
 
@@ -111,7 +111,7 @@ sign-in for the same account. `tools/secrets-gates.mjs` proves all of it in a se
 **Dual identity.** `projects`, `nodes`, `resources` and `flashcards` carry an integer
 `AUTOINCREMENT` PK *and* a `uuid TEXT UNIQUE`. The integer stays the internal key
 for every FK, join and URL; the uuid is for boundaries only (why:
-[ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
+[ARCHITECTURE §4](ARCHITECTURE.md#4-data-model)).
 A per-table `AFTER INSERT` trigger fills any NULL uuid, so every insert path is
 covered without editing call sites. **Never make uuid a FK or a join key.**
 
@@ -349,7 +349,7 @@ After a removal the desktop asks for the account's storage at once and again
 as both sides do and checks no named file went with them.
 
 **Leaf definition.** A leaf is a **non-note node with no non-note children**
-(why notes do not count: [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model)).
+(why notes do not count: [ARCHITECTURE §4](ARCHITECTURE.md#4-data-model)).
 Two mirrors must agree: `LEAF_NODE` / `OPEN_LEAF` in `server/today.js` and `isLeafNode` /
 `structuralChildren` in `src/utils/tree.ts`. Guard: `tools/leaf-invariant.mjs`.
 
@@ -365,7 +365,7 @@ in `src/utils/tree.ts`. `LEAF_NODE` stays the structural test.
 CHECK, so a new enumerated value would force a table rebuild. New enumerated
 values belong in an exported constant validated at the single write path.
 
-**Dates** follow the UTC-midnight rule in [ARCHITECTURE §4](docs/ARCHITECTURE.md#4-data-model);
+**Dates** follow the UTC-midnight rule in [ARCHITECTURE §4](ARCHITECTURE.md#4-data-model);
 the date helpers are in `src/utils/tree.ts`.
 
 **Vector tables are not FK-reachable.** `vec_chunks` and `vec_nodes` are swept
@@ -451,7 +451,7 @@ never fitted: it is each format's `guess` in the answer-format registry
 a tuning: true/false 0.5, multiple choice 0.25, code 0.02, and 0.05 for short answer,
 fill-in, numeric, sequence and assemble. It is read from the stored row rather than from the client, because it
 decides mastery, so it cannot be caller-supplied. Why it is per format:
-[ARCHITECTURE §5](docs/ARCHITECTURE.md#5-the-gate-how-a-topic-closes).
+[ARCHITECTURE §5](ARCHITECTURE.md#5-the-gate-how-a-topic-closes).
 
 `updateMasteryFromAttempt(nodeId, score, total, evidenceType, metadata)` is the
 **single write path** for all evidence. `VALID_EVIDENCE_TYPES` is validated here,
@@ -806,13 +806,13 @@ only, never "as you just learned", no pre-empting the later topics, never
 writing about order, dates or progress. Question, mastery-check and card
 authoring stay pinned to their topic.
 
-`feed_items` is a **cache** ([ARCHITECTURE §7](docs/ARCHITECTURE.md#7-the-quality-layer)):
+`feed_items` is a **cache** ([ARCHITECTURE §7](ARCHITECTURE.md#7-the-quality-layer)):
 the generator only fills gaps, so re-author with `tools/feed-regen.mjs`.
 
 ### 5.3 Quality gates (`feedQuality.js`)
 
 The five gates, what each does and why they fail closed are in
-[ARCHITECTURE §7](docs/ARCHITECTURE.md#7-the-quality-layer). Where each lives:
+[ARCHITECTURE §7](ARCHITECTURE.md#7-the-quality-layer). Where each lives:
 
 | Gate | Entry points |
 |---|---|
@@ -1174,7 +1174,7 @@ order when asked to judge it.
 
 One vector per non-note node, over `parent title › title` + Overview, with
 curriculum numbering stripped (`server/curriculumLabel.js`). The project name is
-deliberately excluded ([ARCHITECTURE §6](docs/ARCHITECTURE.md#6-the-semantic-layer)
+deliberately excluded ([ARCHITECTURE §6](ARCHITECTURE.md#6-the-semantic-layer)
 says why).
 
 Vectors are **unit-normalised on write and query**, so vec0's L2 distance
@@ -1484,7 +1484,7 @@ calls. `npm test` discovers them by filename, so this list cannot go stale.
 ```bash
 npm test                       # every guard suite
 npm run test:quick             # the same, without the jsdom harnesses and the browser suites
-npm run check                  # types: the frontend, then tsconfig.server.json's modules
+npm run check                  # types: the frontend, then the server
 node --check server/app.js     # and each server file you touched
 npm run i18n:audit             # translation coverage, report only
 

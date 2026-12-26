@@ -48,9 +48,15 @@ export interface TalkStatus {
 export type TalkEvent =
     | ({ type: 'state'; conversationId?: number | null } & TalkSessionState)
     /** The words as they stand, told to a page that starts listening: it may have missed some. */
-    | { type: 'words'; unsaved: TalkUnsaved[]; heard: string; said: string; next: string }
-    | { type: 'audio'; data: string }
-    | { type: 'said'; text: string }
+    | { type: 'words'; unsaved: TalkUnsaved[]; heard: string; said: string; next: string; held?: boolean }
+    /** `at`: how much of the tutor's voice was sent before this, in ms; the page says by it how far it has played. */
+    | { type: 'audio'; data: string; at: number }
+    /** Comes ahead of the voice: `at` is its place in it. */
+    | { type: 'said'; text: string; at: number }
+    /** Of the words of this answer only the first `length` characters stand: the rest was written down and never said. */
+    | { type: 'unsaid'; length: number }
+    /** Somebody is heard over the tutor: the voice stands still, until `go-on` (it was no turn) or `interrupted`. */
+    | { type: 'hold' } | { type: 'go-on' }
     /** `next`: said over the tutor, so it opens the next turn. `half`: it stops in the middle of a sentence, so the tutor waits. */
     | { type: 'heard'; text: string; next?: boolean; half?: boolean }
     /** A finished turn, as it was stored. `unsaved`: it could not be yet, and comes again under the same `n` once it is. */

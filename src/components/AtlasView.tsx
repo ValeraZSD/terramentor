@@ -22,6 +22,7 @@ import { TextInput } from './ui/Field';
 import { scrollIntoViewWithin } from '../utils/scrollWithin';
 import { Globe2, Loader2, Map as MapIcon, RefreshCw, Search, Settings as SettingsIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router-dom';
 import { useAppNavigate } from '../hooks/useAppNavigate';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useElementHeight, useElementWidth } from '../hooks/useElementWidth';
@@ -78,6 +79,8 @@ import TalkWay from './talk/TalkWay';
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
+/** Which request is the newest, counted across visits like the map it fills: an older one that answers late is dropped. */
+let lastAsked = 0;
 
 /**
  * Below this page width the index stops being a column beside the map and
@@ -198,13 +201,21 @@ export default function AtlasView() {
 
     const [data, setData] = useState<AtlasData | null>(lastAtlas);
     const [loading, setLoading] = useState(false);
+    /** The topic a link asked for, in the address (the effect that follows it is below). */
+    const [params] = useSearchParams();
+    const linked = params.get('topic');
+    /** The link the server's last answer was asked for: `data` is newer than its press. */
+    const [answeredFor, setAnsweredFor] = useState<string | null>(null);
     /** The failed first load, for `LoadFailed` to read its reason from. */
     const [error, setError] = useState<unknown>(null);
     const [selectedId, setSelectedId] = useState<number | null>(null);
     // A rebuild numbers the regions afresh, so the same id can name another
     // region: carry the selection over by signature, and drop it once its
     // region is gone (else Escape spends a press on a layer nobody can see).
+    // A region that gained or lost a topic has a new signature too: with the
+    // topic a link opened it on, it is found by that.
     const regionsSeen = useRef(data?.regions ?? null);
+    const linkedTopic = useRef<number | null>(null);
     useLayoutEffect(() => {
         const was = regionsSeen.current;
         const now = data?.regions ?? null;
@@ -212,8 +223,9 @@ export default function AtlasView() {
         if (!was || !now || was === now) return;
         setSelectedId(id => {
             if (id == null) return id;
-            const signature = was.find(r => r.id === id)?.signature;
-            return now.find(r => r.signature === signature)?.id ?? null;
+            const old = was.find(r => r.id === id);
+            const holds = (r?: AtlasRegion) => !!r?.topics.some(t => t.id === linkedTopic.current);
+            return (now.find(r => r.signature === old?.signature) ?? (holds(old) ? now.find(holds) : undefined))?.id ?? null;
         });
     }, [data?.regions]);
     const [query, setQuery] = useState('');
@@ -289,13 +301,19 @@ export default function AtlasView() {
     const stageRef = useRef<AtlasStage | null>(null);
 
     const load = async (refresh = false) => {
+        const turn = ++lastAsked;
         setLoading(true);
         setError(null);
         try {
             const next = await api.getAtlas({ refresh });
+            if (turn !== lastAsked) return;
             lastAtlas = next;
             setData(next);
+            setAnsweredFor(linked);
         } catch (e: any) {
+            if (turn !== lastAsked) return;
+            // No newer map is coming: a link waiting for one opens the drawn map plain.
+            if (lastAtlas) setAnsweredFor(linked);
             // A revalidation that fails behind an already-drawn map is not an
             // error the reader can act on — the map on screen is still true.
             if (!lastAtlas) setError(e ?? new Error(''));
@@ -303,11 +321,19 @@ export default function AtlasView() {
             // it did not happen, or the press reads as nothing changed.
             else if (refresh) addToast('error', tr("Could not load this view"), failureText(e, ''));
         } finally {
-            setLoading(false);
+            if (turn === lastAsked) setLoading(false);
         }
     };
 
-    useEffect(() => { void load(); }, []);
+    // Once when the page opens, and again for a link pressed over an open Atlas:
+    // the map drawn there is from before the pass that filled the topic in.
+    const opened = useRef(false);
+    useEffect(() => {
+        if (opened.current && linked == null) return;
+        opened.current = true;
+        void load();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linked]);
     // A first load the computer never answered comes back by itself with it.
     useReloadOnReturn(!!error, () => load());
 
@@ -459,7 +485,8 @@ export default function AtlasView() {
         stageRef.current?.flyTo(id);
     };
 
-    const selectFromMap = (id: number | null) => {
+    /** `topic`: the place in its region of the topic whose row is asked for too. */
+    const selectFromMap = (id: number | null, topic?: number) => {
         setSelectedId(id);
         if (id == null) return;
         // The answer to a tap on a region is its row, so the index shows the
@@ -472,10 +499,44 @@ export default function AtlasView() {
         requestAnimationFrame(() => {
             const row = listRef.current?.querySelector<HTMLElement>('[aria-expanded="true"]');
             scrollIntoViewWithin(row, {
-                boundary: listRef.current, block: 'start', behavior: 'smooth',
+                boundary: listRef.current, block: 'start', behavior: topic == null ? 'smooth' : 'auto',
             });
+            if (topic == null) return;
+            scrollIntoViewWithin(row?.parentElement?.querySelectorAll<HTMLElement>(':scope li [data-row]')[topic] ?? null, { boundary: listRef.current });
         });
     };
+
+    /**
+     * `/atlas?topic=ID` opens the map on that topic: its region faces the
+     * reader and is open in the list. A finished mastery check links here.
+     *
+     * Used once and taken out of the address, so Back and a reload open the
+     * map plain. A topic with no place on the map changes nothing on it (a
+     * region the reader has open stays open), but only once the server has
+     * answered: the copy kept from the last visit can be older than the
+     * topic's place.
+     */
+    const followed = useRef<string | null>(null);
+    useEffect(() => {
+        if (linked == null) {
+            followed.current = null;
+            setAnsweredFor(null);
+            return;
+        }
+        if (!data || followed.current === linked) return;
+        const id = Number(linked);
+        const region = data.available ? data.regions.find(r => r.topics.some(t => t.id === id)) : undefined;
+        if (!region && answeredFor !== linked) return;
+        followed.current = linked;
+        void navigate('/atlas', { replace: true });
+        if (!region) return;
+        linkedTopic.current = id;
+        setQuery('');
+        selectFromMap(region.id, region.topics.findIndex(t => t.id === id));
+        stageRef.current?.flyTo(region.id);
+        // The three things the link waits for; the rest is this render's own.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [linked, data, answeredFor]);
 
     const traceCourseById = (id: number | null, narrow: boolean) => {
         setTraceId(id);
