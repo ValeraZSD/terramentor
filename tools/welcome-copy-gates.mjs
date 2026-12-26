@@ -90,8 +90,10 @@ const bundle = (await esbuild.build({
             };
             const Way = () => {
                 const at = useShownLocation().pathname, done = useStore((s) => s.welcome) === 'done';
+                const locked = useStore((s) => s.authEnabled && !s.authenticated);
                 if (done && at !== '/projects') window.__today = true;
-                return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
+                // as App.tsx: the welcome is there, at any address, until it has ended
+                return locked ? null : !done ? h(WelcomeFlow) : at === '/projects' ? h(Courses) : null;
             };
             window.__gate = { entry, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
@@ -662,8 +664,11 @@ const LANDS = 1, TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave
  *  what one frame costs the graphics card. */
 const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list = () => [] } = {}) => {
     let asked = 0, clock = 0, frames = [];
+    const kept = {};
     const said = (body) => (body === null ? null : body.then ? body.then(said) : { status: 200, body });
-    const w = page((url) => {
+    const w = page((url, init) => {
+        if (init?.method === 'PUT') kept[url.split('/').pop()] = JSON.parse(init.body).value;
+        else if (url.includes('/api/settings')) return said({ ...kept });
         if (url.includes('/api/ai/status')) return said(status(++asked));
         if (/\/api\/projects$/.test(url)) return said(list());
         return said({});
@@ -795,6 +800,34 @@ for (const [why, how, leaves] of [
     await p.act(async () => { p.w.__gate.useStore.getState().lockApp(); await settle(); });
     const e = p.key('a');
     check('the lock screen takes the page: the water is gone, the first key is not eaten, and Courses is not opened', !p.over() && !e.defaultPrevented && p.path() === '/', JSON.stringify([!!p.over(), e.defaultPrevented, p.path()]));
+    p.close();
+}
+{
+    // the lock comes while About you still waits for the status
+    let tell = () => { };
+    const late = new Promise((r) => { tell = r; });
+    const p = await wayIn({ status: (n) => (n === 1 ? late : FIXED) });
+    await p.press();
+    await p.act(async () => { p.w.__gate.useStore.getState().lockApp(); await settle(); });
+    await p.act(async () => { tell(FIXED); await settle(); });
+    await p.to(1);
+    check('an answer that comes under the lock screen opens nothing, and the welcome is still to be finished', !p.over() && p.path() === '/' && p.w.__gate.useStore.getState().welcome !== 'done' && p.w.sessionStorage.getItem('terramentor-welcome-step') === '1',
+        JSON.stringify([!!p.over(), p.path(), p.w.__gate.useStore.getState().welcome, p.w.sessionStorage.getItem('terramentor-welcome-step')]));
+    p.close();
+}
+{
+    // locked and opened again before the page the welcome leads to is there
+    const p = await wayIn({ reduced: true }), later = p.w.setTimeout, { useStore } = p.w.__gate;
+    let locks = 0;
+    p.w.setTimeout = function (f, ms, ...a) {
+        if (ms === 500 && !locks++) queueMicrotask(() => useStore.getState().lockApp());
+        return later.call(this, f, ms, ...a);
+    };
+    await p.press();
+    await p.act(async () => { useStore.setState({ authenticated: true }); await settle(); });
+    await p.act(async () => { await new Promise(r => setTimeout(r, 600)); await settle(); });
+    check('locked and opened again as it leaves: the welcome is still to be finished, on its step', locks > 0 && !p.home() && useStore.getState().welcome !== 'done' && p.w.sessionStorage.getItem('terramentor-welcome-step') === '1',
+        JSON.stringify([locks, !!p.home(), useStore.getState().welcome, p.w.sessionStorage.getItem('terramentor-welcome-step')]));
     p.close();
 }
 for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphics card too slow for it', { frameMs: 40 }]]) {

@@ -152,7 +152,8 @@ const sameAddress = (a, b) => {
     return normalizeOpenAIBaseUrl(a) === normalizeOpenAIBaseUrl(b);
 };
 function matches(row, ident) {
-    if (!row || row.kind !== ident.kind) return false;
+    // A service saved as "another server" is that service's (`reconcile` files it so).
+    if (!row || (row.kind === 'custom' ? kindOfHost(row.base_url) : row.kind) !== ident.kind) return false;
     if (row.kind === 'chatgpt') return true;
     return row.kind === 'ollama' ? String(row.base_url).replace(/\/+$/, '') === String(ident.base).replace(/\/+$/, '') : sameAddress(row.base_url, ident.base);
 }
@@ -282,6 +283,21 @@ export function reconcile() {
     }
     if (savedId !== row.id) writeSetting('ai_active_connection', String(row.id));
     return row.id;
+}
+
+/**
+ * The saved connection the active rows describe, as `reconcile()` would find
+ * it, or null. Writes nothing: for a read that is polled. Between the writes
+ * of a new address and its key the rows describe no whole connection, and
+ * filing them then costs the connection at that address the key it has.
+ */
+export function connectionInUse() {
+    const rows = activeRows();
+    const ident = identityOf(rows);
+    const saved = getRow(Number(rows.ai_active_connection) || null);
+    if (matches(saved, ident)) return saved.id;
+    if (!ident.configured || ident.kind === 'chatgpt') return null;
+    return allRows().find(r => matches(r, ident))?.id ?? null;
 }
 
 /**

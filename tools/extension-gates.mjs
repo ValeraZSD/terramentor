@@ -511,10 +511,11 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
     // A spent allowance: the job has a model, and the module refuses every call
     // for now. An invitation to start a course asks for the second.
     {
-        const open = aiJobs.jobOpen('courses', true);
+        const up = { available: true, models: [{ name: aiJobs.firstChoice('courses')?.model }] };
+        const open = aiJobs.jobOpen('courses', up);
         globalThis.__chainFinal = 'courses';
         let spent, shut;
-        try { spent = await call('/api/ai/status'); shut = aiJobs.jobOpen('courses', true); } finally { globalThis.__chainFinal = false; }
+        try { spent = await call('/api/ai/status'); shut = aiJobs.jobOpen('courses', up); } finally { globalThis.__chainFinal = false; }
         ok('a course can be started now with a model that answers, and not while the module refuses them all', open === true && shut === false && spent.status === 200 && spent.json?.coursesReady === true && spent.json?.coursesNow === false,
             JSON.stringify([open, shut, spent.json?.coursesReady, spent.json?.coursesNow]));
     }
