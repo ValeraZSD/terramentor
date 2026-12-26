@@ -83,7 +83,7 @@ export const CONFIG = {
     // What runs the required checks is merged by a person too: a pull request could otherwise
     // weaken the gates it is judged by and pass its own CI.
     byHand: ['.github/**', 'tools/merge-robot.mjs', 'tools/ai-review.mjs', '.coderabbit.yaml', '.gitattributes', 'package-lock.json',
-        'package.json', 'tools/run-gates.mjs', 'tools/ci-shard-gates.mjs'],
+        'package.json', '.npmrc', 'tools/run-gates.mjs', 'tools/ci-shard-gates.mjs'],
     // A gate suite: removing one, or renaming it so it is no longer found, is merged by hand.
     gateSuite: 'tools/*-gates.mjs',
     // The paths the review leaves out (.coderabbit.yaml `path_filters`; a gate holds the two
