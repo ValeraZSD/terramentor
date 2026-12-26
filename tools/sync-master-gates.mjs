@@ -553,7 +553,7 @@ console.log('--- a topic moved out of a section that is then removed for good --
         w.close();
     }
 
-    // A change the master puts off (a full plan) does not hold the removal: it is kept and the section goes.
+    // A new row the master puts off and says it does not have (an `over_plan` answer, made up here) does not hold the removal.
     {
         const { w, d1, d2, Y } = await filled();
         w.later(); const T = newSection(d2, uuidOf(d2, 'projects', '1 = 1')); move(d2, T, Y);
