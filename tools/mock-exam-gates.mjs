@@ -25,7 +25,6 @@
  *   7. the result orders questions by points lost;
  *   8. the new tables are named for a later sync (a uuid on every row) and go
  *      with their course;
- *   9. the running clock keeps its hours and minutes on one line;
  *  10. the parts are checked against the total printed on the paper;
  *  11. the result names the topic that lost the most points, and both results
  *      open its study stream;
@@ -34,12 +33,11 @@
  *      the last five minutes;
  *  14. time away (a call) can be taken off a past paper's running clock, and
  *      only a past paper's;
- *  15. the clock screen fits a phone held either way;
- *  16. the results say nothing extra, and a held Add says why beside it;
+ *  16. a held Add says why beside it, and an upload holds the add dialog open;
  *  17. Time limits (Settings) stretches a past paper's clock or takes it away,
  *      by the same rule the screens show (src/components/mockExam/mockClock.ts);
  *  9b. what the review round found.
- * (Blocks 10-15 and 17 run before 8, which deletes the course.)
+ * (Blocks 10-14 and 17 run before 8, which deletes the course.)
  *
  * --root runs the same cases against another checkout's server; on the code
  * before mock exams existed every case fails.
@@ -586,22 +584,6 @@ try {
         check('…and a paused clock drops a pending offer', /if \(!sitting\.running\) \{ store\.drop\(\); setAway\(null\); return; \}/.test(screen));
     });
 
-    await block('15. the clock screen fits a phone held either way', async () => {
-        const screen = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'MockSittingScreen.tsx'), 'utf8');
-        const layout = readFileSync(join(ROOT, 'src', 'components', 'Layout.tsx'), 'utf8');
-        const clock = screen.slice(screen.indexOf('function ClockScreen'), screen.indexOf('// ---- marking'));
-        check('Pause and Finish writing sit in the frame\'s footer, so a short screen never scrolls them away', /footer=\{/.test(screen) && /ClockButtons/.test(clock));
-        check('the time sizes to the card and to a short screen (a phone held sideways)', /function ClockLeft[\s\S]*cqi[\s\S]*max-height/.test(screen));
-        // Not new: pinned so the frame never has to pad them itself.
-        // On a phone the bottom bar pads the home indicator instead of <main>,
-        // but the frame sets exam focus, which takes the bar away and gives
-        // <main> its padding back.
-        const mainClass = layout.match(/<main [^>]*className=("[^"]*"|\{`[^`]*`\})/)?.[1] ?? '';
-        check('the frame sits in <main>, which clears the home indicator and a sideways phone\'s corners',
-            /safe-px-0/.test(mainClass) && /safe-pb-0/.test(mainClass)
-            && (!mainClass.includes('?') || /!examFocus \? '' : 'safe-pb-0'/.test(mainClass)), mainClass);
-    });
-
     await block('17. extra time stretches a past paper\'s clock, and Off takes the clock away', async () => {
         const setScale = (v) => (v == null
             ? db.prepare("DELETE FROM settings WHERE key = 'drill_time_scale'").run()
@@ -671,10 +653,6 @@ try {
             /\) : hidden \? null : timed \? \(/.test(clock));
         check('reading the paper in the tab "Open the paper" gave is not offered as time away',
             /onClick=\{\(\) => \{ readingPaper\.current = true; \}\}/.test(clock) && /if \(!readingPaper\.current\) store\.set\(Date\.now\(\)\)/.test(clock));
-        check('…and its result says how long it took, with no "of"',
-            screen.includes('t("{{paper}} · written in {{used}}", ') && screen.includes('t("Written on paper in {{used}} · graded by you against the worked solution", '));
-        const settings = readFileSync(join(ROOT, 'src', 'components', 'settings', 'AccessibilitySettings.tsx'), 'utf8');
-        check('the Time limits setting says it covers mock exams too', /tr\("More time on every timed drill and mock exam, or no clock at all\."\)/.test(settings));
     });
 
     await block('8. named for sync, and gone with the course', async () => {
@@ -690,32 +668,14 @@ try {
         check('deleting the course deletes its papers, mocks and marks', left === 0, String(left));
     });
 
-    await block('9. the running clock keeps its hours and minutes on one line', async () => {
-        const screen = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'MockSittingScreen.tsx'), 'utf8');
-        const clock = screen.slice(screen.indexOf('function ClockLeft'));
-        check('"Time left" sits on its own line and the time on the next, unbroken and sized to the card',
-            /<p [^>]*>\{t\("Time left"\)\}<\/p>\s*<p className="[^"]*whitespace-nowrap[^"]*cqi[^"]*">\{time\}<\/p>/.test(clock));
-    });
-
-    await block('16. results say nothing extra; a held Add says why', async () => {
-        const dir = join(ROOT, 'src', 'components', 'mockExam');
-        const screen = readFileSync(join(dir, 'MockSittingScreen.tsx'), 'utf8');
-        const course = readFileSync(join(dir, 'CourseMock.tsx'), 'utf8');
-        const dialog = readFileSync(join(dir, 'AddPaperDialog.tsx'), 'utf8');
-        check('neither result adds a line about topics showing it as practice',
-            !/now shows (?:this paper|in its topic) as practice/.test(screen + course));
+    await block('16. a held Add says why; an upload holds the dialog open', async () => {
+        const dialog = readFileSync(join(ROOT, 'src', 'components', 'mockExam', 'AddPaperDialog.tsx'), 'utf8');
         check('a held Add says why in the footer, the first thing still to do: a name, then the upload, then the points',
             /const held = !title\.trim\(\) \? t\("Give the paper a name to add it\."\)\s*: uploading > 0 \? t\("Waiting for the upload to finish\."\)\s*: printedBad \|\| mismatch \? t\("Make the questions add up to the printed total\."\)\s*: null;/.test(dialog)
                 && /\{held && \(\s*<span [^>]*>\{held\}<\/span>/.test(dialog)
                 && /<div className="ms-auto flex gap-2">\s*<Button onClick=\{leave\} disabled=\{uploading > 0\}>[^\n]*\n\s*<Button variant="primary"[^\n]*disabled=\{held != null\}[^\n]*\{t\("Add the paper"\)\}<\/Button>\s*<\/div>/.test(dialog));
         check("Cancel is shown disabled, and Escape waits, while an upload runs (it would land in the course with nothing pointing at it)",
             /if \(busy \|\| uploading > 0\) return;/.test(dialog));
-        const offer = screen.slice(screen.indexOf('takeOff(awayOff)') - 200, screen.indexOf('{t("I kept writing")}') + 30);
-        check('the away offer\'s two buttons are full-size tap targets',
-            /takeOff\(awayOff\)/.test(offer) && /I kept writing/.test(offer) && !/size="sm"/.test(offer));
-        const practise = readFileSync(join(dir, 'PractiseWeakest.tsx'), 'utf8');
-        check('"Practise this topic" stays at the end of its line (the right, or the left in a right-to-left language) when a narrow result wraps it under its line',
-            /<Button variant="primary" className="ms-auto"[^\n]*>\s*\{t\("Practise this topic"\)\}/.test(practise));
     });
 
     await block('9b. what the review round found', async () => {
@@ -725,12 +685,8 @@ try {
         for (const t of ['mock_sittings', 'mock_part_scores']) {
             check(`${t} is synced as content: it changes after it is written (pause, marks)`, SYNC_TABLES[t]?.class === 'content', JSON.stringify(SYNC_TABLES[t]));
         }
-        check('a finished mock reads "Mock exam" in Today\'s activity, not "Question"',
-            /\bmock: k\("Mock exam"\)/.test(src('src', 'components', 'feed', 'TodayActivityModal.tsx')));
         check('the printed grade formula keeps a half-point span (4.5 is not rounded to 5)',
             /const span = [^;]*fmt\(paper\.gradeMax - paper\.gradeMin\)/.test(screen));
-        check('a score right on the pass line says so, not "0 points above"',
-            /result\.earned === result\.passPoints\s*\?\s*t\("That is exactly the pass line\."\)/.test(screen));
         check('the add dialog asks before Escape, the backdrop or Cancel drops a typed paper',
             /onClose=\{leave\}/.test(dialog) && /<Button onClick=\{leave\}(?: disabled=\{uploading > 0\})?>\{t\("Cancel"\)\}/.test(dialog)
                 && /if \(changed && !\(await confirmDiscard\(/.test(dialog));

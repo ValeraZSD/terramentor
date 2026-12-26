@@ -354,15 +354,6 @@ h.close();
 console.log('\n--- issue forms ---');
 
 const tplDir = join(repoRoot, '.github', 'ISSUE_TEMPLATE');
-const reportSrc = readFileSync(join(repoRoot, 'src', 'utils', 'report.ts'), 'utf8');
-
-// Every filename report.ts names must exist. A typo here is a 404 for a user who
-// pressed "Report a problem" and has no idea what went wrong.
-const named = [...reportSrc.matchAll(/'([a-z_]+\.yml)'/g)].map(m => m[1]);
-ok('report.ts names three templates', named.length === 3, named.join(', '));
-for (const f of named) {
-    ok(`the form ${f} exists`, existsSync(join(tplDir, f)));
-}
 
 const forms = readdirSync(tplDir).filter(f => f.endsWith('.yml') && f !== 'config.yml');
 for (const f of forms) {
@@ -382,10 +373,6 @@ for (const f of prefilled) {
     ok(`${f} still has the id "environment" the app pre-fills`,
         /^\s+id:\s*environment\s*$/m.test(readFileSync(join(tplDir, f), 'utf8')));
 }
-// Since 2026-09-28 every field is pre-filled by its form id from REPORT_FORMS;
-// tools/report-gates.mjs holds the whole registry to the templates.
-ok('report.ts pre-fills a parameter named "environment"',
-    /id: 'environment'/.test(reportSrc) || /params\.set\('environment'/.test(reportSrc));
 // An idea is not about a build; sending a machine report with a feature request
 // is noise, and its form has no such field.
 ok('the idea form deliberately has no environment field',
