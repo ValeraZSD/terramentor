@@ -20,6 +20,9 @@ Tests kept: <!-- the checks this adds to `npm test` and the regression each catc
 "none": a fix's proof can stay in this description. For a check this removes, the suite that
 still catches its bug, or "dropped for good" (CONTRIBUTING.md, "Which tests stay") -->
 
+<!-- Only when the gate suites grow: a line that starts with "Test growth:", names the suite and
+says which bug it catches. CI refuses net growth without it, and more than 150 net lines. -->
+
 ## Checklist
 
 - [ ] I have signed the CLA through the CLA Assistant bot's one-click link

@@ -216,7 +216,7 @@ jobs:
   # which branch protection would read as passing.
   linux-result:
     name: Node 24 on ubuntu-latest
-    needs: linux
+    needs: [linux, test-growth]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -227,6 +227,13 @@ jobs:
         run: |
           echo "Linux shards: $RESULT"
           test "$RESULT" = success
+      # Skipped on main and a release branch, where there is no pull request.
+      - name: The gate suites did not grow without a reason
+        env:
+          GROWTH: ${{ needs.test-growth.result }}
+        run: |
+          echo "Test growth: $GROWTH"
+          test "$GROWTH" = success || test "$GROWTH" = skipped
 
   windows-result:
     name: Node 24 on windows-latest
@@ -262,17 +269,21 @@ jobs:
           bash tools/first-visit-smoke.sh http://127.0.0.1:3001 "docker logs smoke"
           docker rm -f smoke
 
-  # Report only: how much a pull request grows the gate suites
-  # (tools/test-growth.mjs). Past 150 net lines, or with a new gate file, it
-  # leaves a notice on the run and a note on its summary page that points at
-  # the keep bar in CONTRIBUTING.md ("Which tests stay"). It installs nothing,
-  # holds this file's read-only token and is no check a merge needs; when it
-  # cannot count, it warns and passes.
+  # The gate suites do not grow without a reason (tools/test-growth.mjs): a
+  # pull request that adds net gate lines says why on a `Test growth:` line of
+  # its description, adds at most 150, and stays under the ceiling in
+  # tools/test-growth.json. The check `Node 24 on ubuntu-latest` waits for this
+  # job, so a refusal stops the merge. The description is read when the job
+  # runs, not from the event: after adding the line, re-run the failed jobs.
+  # It installs nothing, and its token only reads.
   test-growth:
     name: Test growth
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -286,5 +297,9 @@ jobs:
       # The checkout is the pull request's merge commit; its first parent is
       # the base it was merged onto, so the range holds this change alone.
       - name: Gate lines this pull request adds
-        run: node tools/test-growth.mjs --base HEAD^1 --summary "$GITHUB_STEP_SUMMARY" || echo "::warning title=Test growth::the gate lines could not be counted"
-
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$RUNNER_TEMP/body.md"
+          node tools/test-growth.mjs --base HEAD^1 --pr "$PR" --body "$RUNNER_TEMP/body.md" --summary "$GITHUB_STEP_SUMMARY"

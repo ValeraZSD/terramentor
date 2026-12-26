@@ -1,30 +1,39 @@
 #!/usr/bin/env node
 /**
- * tools/test-growth.mjs — what a pull request adds to the gate suites. It reports; it never fails.
+ * tools/test-growth.mjs — the gate suites do not grow without a reason a person can read.
  *
- *   node tools/test-growth.mjs --base <rev> [--head <rev>] [--summary <file>]
+ *   node tools/test-growth.mjs --base <rev> [--head <rev>] [--pr <n>] [--body <file>] [--summary <file>]
  *
  * Counts the lines added and removed under the gate paths in git's
  * `<base>...<head>` (head defaults to HEAD): from the merge base to the head,
  * which on a pull request's merge checkout is exactly what the pull request
  * changes. The gate paths are every `tools/*-gates.mjs` but the runner, every
  * `tools/*harness/` folder (together, the suites `tools/run-gates.mjs` finds)
- * and `tools/fixtures/`.
+ * and `tools/fixtures/`. A picture or another binary file counts no lines.
  *
- * When the net is more than NOTE_LINES, or the change adds a gate file (new
- * under the gate paths, or renamed into them from elsewhere or from a fixture;
- * a fixture counts its lines but is no gate file), it prints a
- * GitHub notice and a note that names the files and points at the keep bar in
- * CONTRIBUTING.md; otherwise one line with what it counted. The text goes to
- * stdout and, with --summary, is appended to that file (the job summary).
+ * A change that adds no net gate line and leaves the ceiling alone or lowers
+ * it passes. One that adds some passes
+ * only when all three hold:
  *
- * Exit 1 only when git cannot read the range. The Gates step turns that into a
- * warning, so this never turns a check red.
+ *   1. its description (--body) has a line that says why, naming a gate file
+ *      it changes: `Test growth: tools/x-gates.mjs catches <the bug>`;
+ *   2. it adds at most LIMIT net lines: a larger one takes out as many lines
+ *      as it adds beyond that, in this change;
+ *   3. the suites stay under the ceiling in tools/test-growth.json.
+ *
+ * The ceiling only goes down: a change that raises it is refused. So the total
+ * is bounded, not only each step, and lines a trim takes out are what a new
+ * check is written with. A pull request numbered below `fromPr` in that file
+ * was open before the rule and is only reported on.
+ *
+ * Exit 1 when the change is refused, 2 when it could not be judged.
  */
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 
-const NOTE_LINES = 150;
+/** The most net lines one change may add, with its reason. */
+const LIMIT = 150;
+const CONFIG = 'tools/test-growth.json';
 const MAX_ROWS = 20;
 
 /** Is this repo-relative path part of the gate suites? */
@@ -42,7 +51,7 @@ function args(argv) {
     const out = { head: 'HEAD' };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
-        if (a === '--base' || a === '--head' || a === '--summary') out[a.slice(2)] = argv[++i];
+        if (['--base', '--head', '--pr', '--body', '--summary'].includes(a)) out[a.slice(2)] = argv[++i];
         else throw new Error(`unknown argument ${a}`);
     }
     if (!out.base) throw new Error('--base <rev> is required');
@@ -94,7 +103,7 @@ function gateChanges(base, head) {
         const st = status.get(to) || { code: 'M' };
         if (from && toGate && !fromGate) {
             // Renamed in from elsewhere: every line of it is new to the suites.
-            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, isNew: !isFixture(to), isGone: false });
+            rows.push({ path: to, from, added: binary ? 0 : linesAt(head, to), removed: 0, binary, isNew: !isFixture(to), isGone: false });
         } else if (from && fromGate && !toGate) {
             rows.push({ path: from, to, added: 0, removed: binary ? 0 : linesAt(mergeBase, from), isNew: false, isGone: !isFixture(from) });
         } else {
@@ -103,10 +112,85 @@ function gateChanges(base, head) {
             const fileBefore = st.code !== 'A' && !isFixture(from ?? to);
             const fileAfter = st.code !== 'D' && !isFixture(to);
             const isGone = fileBefore && !fileAfter;
-            rows.push({ path: isGone && from ? from : to, from, added, removed, isNew: fileAfter && !fileBefore, isGone });
+            rows.push({ path: isGone && from ? from : to, from, added, removed, binary, isNew: fileAfter && !fileBefore, isGone });
         }
     }
     return rows;
+}
+
+/**
+ * Every line under the gate paths at a revision; git counts a binary file as
+ * none. Attributes come from the base, as in gateChanges.
+ */
+function totalLines(rev, attrsFrom) {
+    // `<rev>:<path>\0<count>\n` per text file that has a line.
+    const rows = git(`--attr-source=${attrsFrom}`, 'grep', '-I', '-c', '-z', '-e', '', rev, '--', 'tools').split('\n').filter(Boolean);
+    return rows.reduce((sum, row) => {
+        const [name, count] = row.split('\0');
+        return isGatePath(name.slice(rev.length + 1)) ? sum + Number(count) : sum;
+    }, 0);
+}
+
+/** The names of the suites at a revision. */
+const suitesAt = (rev) => git('ls-tree', '--name-only', rev, 'tools/').split('\n').filter(isGatePath).map((p) => p.split('/').at(-1));
+
+/** tools/test-growth.json at a revision, or null where the file does not exist yet. */
+function configAt(rev) {
+    if (!git('ls-tree', '--name-only', rev, '--', CONFIG).trim()) return null;
+    const config = JSON.parse(git('show', `${rev}:${CONFIG}`));
+    for (const key of ['ceiling', 'fromPr']) {
+        if (!Number.isInteger(config[key])) throw new Error(`${CONFIG}: ${key} is not a whole number`);
+    }
+    return config;
+}
+
+/** The description as GitHub shows it: no comments, and one nobody closed hides the rest. */
+function shownText(body) {
+    // `<!--` inside a code span is text, not a comment.
+    const src = body.replace(/\r\n/g, '\n').replace(/`[^`\n]*`/g, (span) => span.split('<!--').join(''));
+    let text = '';
+    for (let at = 0; ;) {
+        const open = src.indexOf('<!--', at);
+        if (open < 0) return text + src.slice(at);
+        text += src.slice(at, open);
+        const close = src.indexOf('-->', open + 4);
+        if (close < 0) return text;
+        at = close + 3;
+    }
+}
+
+/**
+ * The description's reason, as { reason } or { problem }: a paragraph that
+ * starts with `Test growth:`, names a gate file the change touches and says
+ * more than the name. When a fixture or a harness file grew, any suite may be
+ * named: the one that reads it need not have changed.
+ */
+function reasonIn(body, rows, suites) {
+    const text = shownText(body);
+    const reasons = [...text.matchAll(/^[^\w\n]*Test growth\W*:\W*(.+(?:\n.*\S.*)*)/gim)].map((m) => m[1].replace(/\s+/g, ' ').trim());
+    if (!reasons.length) return { problem: 'the description does not say why' };
+    const names = rows.filter((r) => !r.isGone).map((r) => r.path.split('/').at(-1));
+    if (rows.some((r) => r.added > r.removed && !r.path.endsWith('-gates.mjs'))) names.push(...suites);
+    const words = (reason) => reason.split(/[^\w.-]+/).map((w) => w.replace(/\.$/, ''));
+    const named = reasons.map((reason) => ({ reason, name: names.find((n) => words(reason).includes(n)) })).filter((r) => r.name);
+    if (!named.length) return { problem: 'its "Test growth:" line names no gate file this pull request changes' };
+    const told = named.find((r) => (r.reason.replace(r.name, '').replace('tools/', '').match(/[\p{L}\p{N}-]+/gu) ?? []).length >= 4);
+    return told ? { reason: told.reason } : { problem: 'its "Test growth:" line does not say which bug the test catches' };
+}
+
+/** Why the change is refused, one sentence each; empty when it passes. */
+function refusals({ rows, net, total, before, now, problem }) {
+    const out = [];
+    if (now.ceiling > before.ceiling) out.push(`It raises the ceiling in ${CONFIG} from ${before.ceiling} to ${now.ceiling}; the ceiling only goes down.`);
+    // git counts no lines in a file with a NUL byte, so code with one would hide its size.
+    const uncounted = rows.filter((r) => r.binary && /\.(?:[cm]?[jt]sx?|json)$/.test(r.path)).map((r) => r.path);
+    if (uncounted.length) out.push(`git reads ${uncounted.join(', ')} as binary, so its lines cannot be counted. Take the NUL byte out.`);
+    if (net <= 0) return out;
+    if (problem) out.push(`It adds ${net} net lines and ${problem}. Add a line such as "Test growth: tools/<suite>-gates.mjs catches <the bug, and where it was seen>", then re-run the failed jobs or push a commit.`);
+    if (net > LIMIT) out.push(`It adds ${net} net lines; one pull request may add ${LIMIT}. Take ${net - LIMIT} lines out in this change: a check that only reads one component's source as text is the first to go.`);
+    const ceiling = Math.min(before.ceiling, now.ceiling);
+    if (total > ceiling) out.push(`The suites would hold ${total} lines and the ceiling is ${ceiling}. Take out as many lines as it adds.`);
+    return out;
 }
 
 const signed = (n) => (n > 0 ? `+${n}` : String(n));
@@ -127,21 +211,14 @@ const code = (p) => {
 /** A GitHub workflow command's message: these three characters would end or break it. */
 const escapeCommand = (s) => s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
 
-/** { note, markdown }: note is the one-line notice, or null when the change stays under the bar. */
-function render(rows, keepBarUrl) {
-    const added = rows.reduce((s, r) => s + r.added, 0);
-    const removed = rows.reduce((s, r) => s + r.removed, 0);
-    const net = added - removed;
+/** The change's counts as markdown, for the log and the run's summary page. */
+function render(rows, { added, removed, net }, keepBarUrl) {
     const fresh = rows.filter((r) => r.isNew);
     const gone = rows.filter((r) => r.isGone);
     const heading = '### Test growth\n\n';
-    if (net <= NOTE_LINES && fresh.length === 0) {
+    if (net <= 0 && fresh.length === 0) {
         const files = gone.length ? `, ${gone.length} gate file${gone.length === 1 ? '' : 's'} removed` : ', no new gate file';
-        return {
-            note: null,
-            markdown: `${heading}Gate suites: +${added} / -${removed} lines (net ${signed(net)})${files}. `
-                + `A note appears above ${NOTE_LINES} net lines or with a new gate file.\n`,
-        };
+        return `${heading}Gate suites: +${added} / -${removed} lines (net ${signed(net)})${files}.\n`;
     }
     const newFiles = fresh.length ? ` and adds ${fresh.length} gate file${fresh.length === 1 ? '' : 's'}` : '';
     const lines = [
@@ -160,22 +237,37 @@ function render(rows, keepBarUrl) {
         + 'it catches a realistic regression that the types and the other suites miss, in an area where a bug costs the learner '
         + '(the keep bar lists them). "Tests kept: none" is a normal answer.',
     );
-    // The notice is all the run page shows: it names the new files, or else the ones that grew most.
-    const named = fresh.length ? fresh : sorted.filter((r) => r.added > r.removed);
-    const names = named.slice(0, 5).map((r) => r.path).join(', ') + (named.length > 5 ? `, and ${named.length - 5} more` : '');
-    const note = `This pull request changes the gate suites by ${signed(net)} lines${newFiles}${named.length ? ` (${names})` : ''}. `
-        + 'Keep bar: CONTRIBUTING.md, "Which tests stay".';
-    return { note, markdown: `${lines.join('\n')}\n` };
+    return `${lines.join('\n')}\n`;
 }
 
-function main() {
-    const opts = args(process.argv.slice(2));
+function main(opts) {
     const server = process.env.GITHUB_SERVER_URL, repo = process.env.GITHUB_REPOSITORY;
     const keepBarUrl = server && repo ? `${server}/${repo}/blob/main/CONTRIBUTING.md#which-tests-stay` : 'CONTRIBUTING.md#which-tests-stay';
-    const { note, markdown } = render(gateChanges(opts.base, opts.head), keepBarUrl);
+    const rows = gateChanges(opts.base, opts.head);
+    const added = rows.reduce((s, r) => s + r.added, 0);
+    const removed = rows.reduce((s, r) => s + r.removed, 0);
+    const net = added - removed;
+    const now = configAt(opts.head);
+    if (!now) throw new Error(`${CONFIG} is missing`);
+    const before = configAt(opts.base) ?? now;
+    const total = totalLines(opts.head, git('merge-base', opts.base, opts.head).trim());
+    const { reason, problem } = reasonIn(opts.body ? readFileSync(opts.body, 'utf8') : '', rows, suitesAt(opts.head));
+    const refused = refusals({ rows, net, total, before, now, problem });
+    // The base's number decides: a change cannot move itself out of the rule.
+    const reportOnly = Number(opts.pr ?? Infinity) < before.fromPr;
+
+    let markdown = render(rows, { added, removed, net }, keepBarUrl);
+    markdown += `\nAll gate suites: ${total} lines, ceiling ${Math.min(before.ceiling, now.ceiling)}.\n`;
+    if (net > 0 && reason) markdown += `\nReason given: ${code(reason)}\n`;
+    if (refused.length) {
+        markdown += `\n${reportOnly ? 'Not refused, because this pull request was open before the rule. It would be:' : '**Refused.**'}\n\n`
+            + `${refused.map((r) => `- ${r}`).join('\n')}\n`;
+    }
     process.stdout.write(markdown);
-    if (note) console.log(`::notice title=Test growth::${escapeCommand(note)}`);
     if (opts.summary) appendFileSync(opts.summary, `${markdown}\n`);
+    if (!refused.length) return 0;
+    console.log(`::${reportOnly ? 'notice' : 'error'} title=Test growth::${escapeCommand(refused.join(' '))}`);
+    return reportOnly ? 0 : 1;
 }
 
-try { main(); } catch (e) { console.error(`test-growth: ${e.message}`); process.exit(1); }
+try { process.exitCode = main(args(process.argv.slice(2))); } catch (e) { console.error(`test-growth: ${e.message}`); process.exitCode = 2; }

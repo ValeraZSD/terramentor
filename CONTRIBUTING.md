@@ -251,8 +251,20 @@ none (test the module itself). Add to an existing suite before starting a file.
 "Tests kept: none" is a normal answer. A fix in one of the areas above keeps its check, in an
 existing suite where one fits, unless the types or a suite that stays already catch its bug. A
 pull request that removes a check names the suite that still fails when that bug comes back, or
-says the check is dropped for good. The **Test growth** job in CI says when a pull request grows
-the gate suites by more than 150 net lines (added minus removed) or adds a gate file.
+says the check is dropped for good.
+
+**The suites do not grow by themselves.** The **Test growth** job in CI counts the lines a pull
+request adds to and removes from the gate suites and their fixtures. A pull request
+that adds no net lines passes, unless it raises the ceiling. One that adds some needs all three:
+
+- a line in its description that names a suite it changes (or, for a fixture, the suite that reads it) and the bug the test catches:
+  `Test growth: tools/srs-gates.mjs catches a card rated twice after Undo (#123)`. After adding the
+  line, re-run the failed jobs or push a commit;
+- at most 150 net lines. For more, take lines out in the same pull request: checks that only read
+  one component's source as text go first, never a check of behaviour, safety, data or grades;
+- room under the ceiling in `tools/test-growth.json`. The ceiling only goes down.
+
+A revert that brings back more than 150 lines is merged by the maintainer.
 
 ### Type-checked server files
 
