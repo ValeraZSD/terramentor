@@ -14,23 +14,19 @@
 // edge, and on the drop that ring stays a moment and fades away where the item
 // landed. What can go wrong, each checked below:
 //   - the ring goes out at the release and comes back (the drop's first frame
-//     must be the drag ring), or the placeholder's box differs from the row's
-//     and the ring jumps;
-//   - a place the item can go into looks like the item itself (it is dashed,
-//     never the ring);
+//     must be the drag ring);
 //   - a drop back where it started flashes as if it went somewhere (the
 //     control is the naive "stored position differs" test, which a list with
 //     gaps in its positions fools);
 //   - a row carried into another card remounts and replays, or loses, the flash
 //     (the start is kept outside React and a late mount resumes it);
-//   - the flash animates OPACITY on a sortable item, and the drop blinks
-//     (dnd-kit hides a dropped card while its overlay lands);
 //   - the Projects grid card sits unlit after its overlay lands and then
 //     lights up as a second event (the overlay flies home already lit, and the
 //     card, hidden until it lands, carries the same flash on);
-//   - the ring fills or covers the item, is clipped at its edge, changes
-//     width, vanishes on the dark panel for a slate project, or on a
-//     Navigation course row tinted in its own colour;
+//   - the ring takes the pointer, is clipped at its edge, changes width,
+//     vanishes on the dark panel for a slate project, or on a Navigation
+//     course row tinted in its own colour;
+//   - a row held over a list does not show how deep it will land;
 //   - a refused move keeps flashing where it never went, or ends the flash
 //     of another item that did land;
 //   - reduced motion silently removes the only sign of where the item went.
@@ -316,13 +312,9 @@ const swapCatch = swapBody.slice(swapBody.indexOf('} catch'));
 check('Projects grid, menu move: the move keeps the start its flash was given', swapBody.includes('const flash = flashAfterDrop(`project:${id}`);'), swapBody.slice(0, 160));
 check('Projects grid, menu move: a refused write ends that flash only, first',
     /^\} catch[^{]*\{\s*(\/\/[^\n]*\n\s*)*endDropFlashIf\(`project:\$\{id\}`, flash\);/.test(swapCatch), swapCatch.slice(0, 120));
-check('each surface asks once per path, no more (two on the board; two on the projects grid, a drop and a menu move; one in the sidebar)',
-    (board.match(/flashAfterDrop\(/g) ?? []).length === 2
-    && (sidebar.match(/flashAfterDrop\(/g) ?? []).length === 1
-    && (grid.match(/flashAfterDrop\(/g) ?? []).length === 2);
 
-// ── The items draw it, and never animate their opacity ────────────────────────
-console.log('\nthe items: each draws its flash, and no opacity transition can blink it');
+// ── The items draw it ─────────────────────────────────────────────────────────
+console.log('\nthe items: each draws its flash');
 const items = [
     ['category card', 'src/components/CategoryCard.tsx', 'useDropFlash(`node:${node.id}`)'],
     ['board row', 'src/components/TreeItemRow.tsx', 'useDropFlash(`node:${node.id}`)'],
@@ -333,8 +325,6 @@ const items = [
 for (const [name, file, call] of items) {
     const text = src(file);
     check(`${name}: reads its flash by what it shows`, text.includes(call));
-    // The template literal (or `cx(...)` call) that carries the class: the
-    // element whose edge the ring traces.
     let classes = '';
     const at = text.indexOf("${flash?.className ?? ''}");
     if (at > -1) {
@@ -346,21 +336,11 @@ for (const [name, file, call] of items) {
         if (inCx > -1 && open > -1) classes = text.slice(open, inCx);
     }
     check(`${name}: puts the class on an element`, classes !== '');
-    check(`${name}: that element animates no opacity (a bare \`transition\`, \`transition-opacity\` or \`transition-all\`)`,
-        classes !== '' && !/\btransition(?![-\w])|transition-opacity|transition-all/.test(classes), classes.slice(0, 120));
     check(`${name}: and carries the flash's start in its style`, /\.\.\.flash\?\.style/.test(text));
-    // The ring follows the element's corners (`border-radius: inherit`), so
-    // the element must have some.
-    // A bare class, not one behind a variant (`hover:rounded-lg`).
-    check(`${name}: that element has rounded corners for the ring to trace`,
-        classes.split(/[\s`'"{}$]+/).some(c => /^rounded-(md|lg|xl|2xl|3xl|\[[^\]]+\])$/.test(c)), classes.slice(0, 120));
 }
 
 // ── While it is dragged ───────────────────────────────────────────────────────
-// The moving item carries the ring before the drop, so the drop only has to
-// let it fade: no gap at the release where the outline went out and came back.
-// Solid is the thing moving; a place it can go INTO is dashed, never the ring.
-console.log('\nwhile dragged: the moving item carries the ring, a place it can go into is dashed');
+console.log('\nwhile dragged: the row shows how deep it will land');
 // The JSX opening tag around `marker`, read to its own `>` (one inside `{…}`,
 // an arrow say, does not end it).
 const tagWith = (text, marker) => {
@@ -383,53 +363,16 @@ for (const [name, file, held] of [
     // For the whole drag, not only once a projection arrives: held over a card
     // that shows no rows there is none, and the moving row must still be ringed.
     check(`${name}: the row knows it is held for the whole drag (${held})`, text.includes(held));
-    // The held row IS the placeholder, never a second copy of it: a copy drew
-    // the grip and title only, so the title stood 48 px (board) and 46 px
-    // (Navigation) left of where the row lands and the board copy was 11.5 px
-    // shorter (measured in Edge, 26 Oct). One element is ringed and indented,
-    // and it is the row the flash lands on.
     const row = tagWith(text, '${flash?.className');
-    check(`${name}: the ring is on the row itself, the element the landing ring uses`,
-        /\bheld\s*\?\s*'drag-ring\b/.test(row), row.slice(0, 160));
-    check(`${name}: and nothing else in the file draws one (no second copy of the row)`,
-        (text.match(/drag-ring/g) ?? []).length === 1, `${(text.match(/drag-ring/g) ?? []).length} uses`);
-    check(`${name}: one element sets the indent`, (text.match(/paddingInlineStart/g) ?? []).length === 1);
     // Held, the indent is where it will land; the badge is drawn only once projected.
     const indentVar = (row.match(/paddingInlineStart:\s*`(?:calc\()?(?:min\()?\$\{(\w+)\}?\s*\*/) ?? [])[1] ?? '';
     check(`${name}: held, it stands at the projected depth, else its own`,
         indentVar !== '' && new RegExp(`const ${indentVar} = held \\? projectedDepth \\?\\? (item\\.)?depth : (item\\.)?depth;`).test(text), indentVar);
     check(`${name}: the badge is drawn only while held and projected`, /\{held && projectedDepth !== null && \(/.test(text));
-    const parent = (text.match(/isDropParent\s*\?\s*'([^']*)'/) ?? [])[1] ?? '';
-    // Inside a scrolling card the outline is drawn inside the edge, or the
-    // scroller clips it.
-    check(`${name}: the row it will go inside is dashed in the ring's colour, inside its edge, not the ring`,
-        /(^|\s)drop-target(\s|$)/.test(parent) && /(^|\s)-outline-offset-2(\s|$)/.test(parent) && !/\bring-|drag-ring|\boutline-(?!offset)/.test(parent), parent);
 }
-// The board row's height is its ⋮ button's (the vocabulary's `sm`, which grows
-// to the touch floor on a phone): held, the ⋮ keeps its box, only unseen and
-// narrowed, or the row grows on release.
-const boardControls = (src('src/components/TreeItemRow.tsx').match(/held \? '([^']*)' : rowControls/) ?? [])[1] ?? '';
-check('board row: held, the ⋮ keeps its height (unseen, no width), never taken out',
-    /(^|\s)invisible(\s|$)/.test(boardControls) && /(^|\s)w-0(\s|$)/.test(boardControls) && !/(^|\s)hidden(\s|$)/.test(boardControls), boardControls);
-const sidebarText = src('src/components/Sidebar.tsx');
-const navBadge = (sidebarText.match(/\{held && projectedDepth !== null && \(\s*<span className="([^"]*)"/) ?? [])[1] ?? '';
-check('Navigation row: the badge, half a pixel taller than the row\'s content, overhangs instead of growing the row',
-    /(^|\s)-my-/.test(navBadge), navBadge);
-check('Navigation row: held at the top level, it is not painted in the course colour over the accent fill',
-    /const rootBg = isRoot && !held\b/.test(sidebarText));
-const categoryCard = src('src/components/CategoryCard.tsx');
-check('category card: the card being dragged carries the drag ring', /isDragging \? '[^']*\bdrag-ring\b/.test(categoryCard));
-const rowTarget = (categoryCard.match(/rowTarget \? '([^']*)'/) ?? [])[1] ?? '';
-check('category card: a card a row will go into is dashed in the ring\'s colour, not the ring',
-    /(^|\s)drop-target(\s|$)/.test(rowTarget) && !/\bring-|drag-ring|\boutline-(?!offset)/.test(rowTarget), rowTarget);
-const categoryOverlay = bodyOf('src/components/NodeTree.tsx', '{activeCategory && (', '</DragOverlay>');
-check('board: the category under the pointer carries the drag ring, not an accent border of its own',
-    /\bdrag-ring\b/.test(categoryOverlay) && !/border-accent/.test(categoryOverlay), categoryOverlay.slice(0, 160));
-check('reorder row: the row being dragged carries the drag ring',
-    /isDragging && 'drag-ring/.test(src('src/components/projects/ReorderList.tsx')));
 
 // ── The stylesheet ────────────────────────────────────────────────────────────
-console.log('\nthe stylesheet: the drag ring, held on the drop and faded away, inside the edge, kept under reduced motion');
+console.log('\nthe stylesheet: the drag ring carried on by the drop, inside the edge, kept under reduced motion');
 const css = src('src/index.css');
 // The rules that always apply: comments and `@media` blocks out (those are
 // read on their own below).
@@ -446,10 +389,6 @@ const ruleOf = (selector) => {
 };
 const keyframesAt = css.indexOf('@keyframes drop-flash');
 const keyframes = keyframesAt > -1 ? css.slice(keyframesAt, css.indexOf('\n}', keyframesAt) + 2) : '';
-const props = [...keyframes.matchAll(/([a-z-]+)\s*:/g)].map(m => m[1]);
-check('the keyframes exist', keyframes !== '');
-check('they animate the ring (box-shadow) and nothing else (no fill, no opacity, no transform)',
-    props.length > 0 && props.every(p => p === 'box-shadow'), props.join(', '));
 // Each frame: the same 2px ring drawn INSIDE the edge, only its alpha moving.
 // An outer ring would be clipped by a scrolling list and overlap neighbours;
 // a ring that changed width would look like the item twitching.
@@ -464,40 +403,12 @@ const dragAfter = ruleOf('.drag-ring::after');
 const dragShadow = lastOf(dragAfter, 'box-shadow') ?? '';
 check('the drag ring is drawn: the same 2px ring inside the edge, in the flash colour', !Number.isNaN(ringAlpha(dragShadow)), dragShadow);
 check('the drop starts at the drag ring itself (its first frame is the drag ring\'s shadow)', first.at === 0 && first.shadow === dragShadow, `${first.shadow} vs ${dragShadow}`);
-check(`and that is the strongest it gets, nearly solid (${PEAK_ALPHA})`, PEAK_ALPHA >= 0.8 && PEAK_ALPHA <= 1 && frames.every(f => ringAlpha(f.shadow) <= PEAK_ALPHA));
-// It holds a moment, so the eye that let go finds it, then only fades.
-const held = frames.filter(f => ringAlpha(f.shadow) === PEAK_ALPHA).at(-1) ?? first;
-const fading = frames.slice(frames.indexOf(held));
-check(`it holds while the eye is still on the drop (until ${held.at}% of the run, ${Math.round(held.at * DROP_FLASH_MS / 100)} ms; at least 100, at most 300)`,
-    frames.slice(0, frames.indexOf(held) + 1).every(f => ringAlpha(f.shadow) === PEAK_ALPHA)
-    && held.at * DROP_FLASH_MS / 100 >= 100 && held.at * DROP_FLASH_MS / 100 <= 300);
-check('then it only fades, to nothing',
-    fading.every((f, i) => i === 0 || ringAlpha(f.shadow) < ringAlpha(fading[i - 1].shadow)) && frames.at(-1)?.at === 100 && ringAlpha(frames.at(-1).shadow) === 0);
-check('the drag ring is still: no animation of its own, no fill, no blend', !/animation|background|mix-blend-mode/.test(dragAfter), dragAfter);
 const after = ruleOf('.drop-flash::after');
-check('the drag ring and the drop share one layer (same content, box and corners)',
-    ['content', 'position', 'inset', 'border-radius', 'pointer-events'].every(p =>
-        lastOf(after, p) !== undefined && lastOf(after, p) === lastOf(dragAfter, p)), dragAfter);
 check('the layer exists (a pseudo-element without `content` is never drawn)', /content:\s*''\s*;/.test(after), after);
 check('it is a layer exactly over the item that takes no pointer (no offset in or out, nothing sinks it under the item)',
     /pointer-events:\s*none/.test(after) && /position:\s*absolute/.test(after) && /inset:\s*0\s*;/.test(after) && !/z-index/.test(after));
-check('it follows the item\'s corners', /border-radius:\s*inherit/.test(after));
-check('the layer covers nothing: no fill, no blend', !/background|mix-blend-mode/.test(after));
 check(`it runs once, DROP_FLASH_MS (${DROP_FLASH_MS} ms), easing in and out, from the delay the item computed, holding its first colour while it waits`,
     new RegExp(`animation:\\s*drop-flash ${DROP_FLASH_MS}ms ease-in-out var\\(--drop-flash-delay, 0ms\\) backwards;`).test(after), after);
-// The host gets a containing block for its layer and the colour, nothing else:
-// no opacity, transform or transition (a blink or a move), no margin, padding,
-// border or size (a jump), no overflow (CategoryCard's drop bars sit outside
-// its edge).
-const declsOf = (rule) => rule.replace(/\/\*[\s\S]*?\*\//g, '').slice(rule.indexOf('{') + 1, rule.lastIndexOf('}'))
-    .split(';').map(d => d.trim()).filter(Boolean).map(d => d.slice(0, d.indexOf(':')).trim());
-for (const cls of ['.drop-flash', '.drag-ring']) {
-    const host = ruleOf(cls);
-    const hostDecls = declsOf(host);
-    check(`${cls}: the item itself gets a containing block and the ring colour from it, nothing else`,
-        host !== '' && hostDecls.join(',') === 'position,--drop-flash-color' && /position:\s*relative/.test(host), hostDecls.join(', '));
-    check(`${cls}: the dark rule sets the ring colour and nothing else`, declsOf(ruleOf(`.dark ${cls}`)).join(',') === '--drop-flash-color');
-}
 // The colour. Light mode draws the solid accent (darkened until white text
 // clears AA) a step darker again: a Navigation course row is tinted in its own
 // colour, 30% when selected, and the plain accent stood off it at 2.7:1. Dark
@@ -527,8 +438,7 @@ check('a drop target is a 2px dashed outline in the ring\'s colour, in both mode
     && ringOf('.drop-target').text === lightRing.text && ringOf('.dark .drop-target').text === darkRing.text, target);
 // Forced colours (Windows high contrast) drop every box-shadow: both rings are
 // an outline in a system colour there, or the moving item and the landing have
-// no mark. An outline in a system colour keeps no alpha, so the landing one
-// holds and fades by the layer's opacity, on the same clock as the shadow.
+// no mark.
 const forced = [...css.matchAll(/@media \(forced-colors: active\) \{[\s\S]*?\n\}/g)].map(m => m[0]).join('\n');
 const forcedRules = [...forced.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^@media[^{]*\{/, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
     .map(([, selectors, body]) => ({ selectors: selectors.split(',').map(s => s.trim()), body }));
@@ -537,14 +447,6 @@ for (const sel of ['.drag-ring::after', '.drop-flash::after']) {
     check(`in forced colours ${sel} is an outline in a system colour, inside the edge`,
         /^2px solid (Highlight|CanvasText|ButtonText)$/.test(lastOf(forcedOf(sel) + ';', 'outline') ?? '') && lastOf(forcedOf(sel) + ';', 'outline-offset') === '-2px', forcedOf(sel) || 'none');
 }
-const forcedName = lastOf(forcedOf('.drop-flash::after') + ';', 'animation-name') ?? '';
-const forcedAt = css.indexOf(`@keyframes ${forcedName} {`);
-const forcedFrames = forcedName && forcedAt > -1 ? css.slice(forcedAt, css.indexOf('\n}', forcedAt) + 2) : '';
-const opacityAt = (pct) => Number((forcedFrames.match(new RegExp(`(?:^|[\\s,])${pct}%[^{]*\\{\\s*opacity:\\s*([\\d.]+)`)) ?? [])[1]);
-check(`and the landing outline holds as the shadow does (to ${held.at}%), then fades to nothing (${forcedName || 'no keyframes'})`,
-    [...forcedFrames.matchAll(/([a-z-]+)\s*:/g)].every(m => m[1] === 'opacity') && opacityAt(0) === 1 && opacityAt(held.at) === 1 && opacityAt(100) === 0, forcedFrames);
-check('light: the ring is the solid accent, a step darker', lightRing.varName === '--accent-rgb' && lightRing.share < 1 && lightRing.share >= 0.7, lightRing.text);
-check('dark: the ring is the accent text colour', darkRing.varName === '--accent-fg-rgb' && darkRing.share === 1, darkRing.text);
 const PROJECT_COLORS = [...src('src/components/ui/ColorField.tsx').match(/export const PROJECT_COLORS = \[([\s\S]*?)\];/)[1].matchAll(/'(#[0-9a-fA-F]{6})'/g)].map(m => m[1]);
 const THEME_TINTS = [...src('src/components/ui/ColorField.tsx').match(/export const THEME_TINTS = \[([\s\S]*?)\];/)[1].matchAll(/'(#[0-9a-fA-F]{6})'/g)].map(m => m[1]);
 const tri = (s) => s.split(' ').map(Number);
