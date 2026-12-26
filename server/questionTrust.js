@@ -255,7 +255,7 @@ export function bankHoldsUnverified({ quizId = null, nodeId = null } = {}) {
  * nothing in one that holds any.
  * `total` may reach 0: the caller writes no evidence then.
  *
- * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array}}
+ * @returns {{score: number, total: number, removed: number, ghostResults: Array, items?: Array, counted?: number[]}}
  */
 export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, asked = null, score, total, ghostResults = null }) {
     const named = [...(nodeId == null ? [] : [nodeId]), ...(Array.isArray(nodeIds) ? nodeIds : [])].map(Number);
@@ -285,7 +285,9 @@ export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, as
     // evidence row, so a question the learner reports later can be taken out
     // of the sitting it was part of (server/itemReports.js).
     const items = [];
-    for (const a of asked) {
+    // Where in `asked` the counted ones stand, for the screen that shows them.
+    const counted = [];
+    for (const [k, a] of asked.entries()) {
         const qid = Number(a?.quizId ?? quizId);
         const row = Number.isInteger(qid) ? rowOf(qid) : null;
         const own = row && (owners == null || owners.has(Number(row.nodeId)));
@@ -314,11 +316,12 @@ export function provenSitting({ quizId = null, nodeId = null, nodeIds = null, as
         seen.add(id);
         t++;
         s += correct;
+        counted.push(k);
         if (q.uuid) items.push({ u: q.uuid, c: correct });
     }
     const cappedTotal = Math.max(0, Math.min(t, Number(total) || 0));
     const cappedScore = Math.max(0, Math.min(s, Number(score) || 0, cappedTotal));
-    return { score: cappedScore, total: cappedTotal, removed, ghostResults: ghosts, items };
+    return { score: cappedScore, total: cappedTotal, removed, ghostResults: ghosts, items, counted };
 }
 
 /**

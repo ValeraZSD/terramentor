@@ -1448,6 +1448,8 @@ interface AppState {
 
     /** The finished-project summary, when one is on screen. */
     completion: ProjectCompletion | null;
+    /** It was opened from the course's menu, so it opens on the finished picture. */
+    completionKept: boolean;
     /** A project that finished at a bad moment (mid review session, mid stream).
      *  `useFinishedProjects` retries until the moment is right. */
     completionPending: number | null;
@@ -1936,6 +1938,7 @@ export const useStore = create<AppState>((set, get) => ({
     },
 
     completion: null,
+    completionKept: false,
     completionPending: null,
     completionWaiting: [],
 
@@ -1980,7 +1983,7 @@ export const useStore = create<AppState>((set, get) => ({
             if (open?.project.id === projectId) { leaveTheLine(); return; }
             if (open || !canReloadNow()) { waitItsTurn(); return; }
             leaveTheLine();
-            set({ completion: data });
+            set({ completion: data, completionKept: false });
         } catch (e) {
             if (outdated()) return;
             // Not worth a toast. An error with a status is the server's answer,
@@ -1997,7 +2000,7 @@ export const useStore = create<AppState>((set, get) => ({
             // On the screen now, so a check that is still out changes nothing
             // and its place in the line is used up.
             completionAsked.set(projectId, (completionAsked.get(projectId) ?? 0) + 1);
-            set(s => ({ completion: data, ...lineWithout(projectId, s) }));
+            set(s => ({ completion: data, completionKept: true, ...lineWithout(projectId, s) }));
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not open the summary'), e.message);
         }
