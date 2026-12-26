@@ -142,6 +142,12 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         return u.kind === 'question' ? `${localParentOf(u.parentRef) ?? ''}/${u.uuid}` : u.uuid;
     };
 
+    /** A picture of the file. One written by hand may name no set: its cards of one drawing on one picture are one then. */
+    const fileSet = (u) => {
+        const covers = u.kind === 'card' ? u.source?.covers : null;
+        return covers && (covers.set ?? JSON.stringify([covers.picture, u.fields.media, covers.shapes?.map(({ n, at }) => [n, at])]));
+    };
+
     for (const kind of KINDS) {
         const mine = ups.filter(e => e.kind === kind);
         for (const u of mine) {
@@ -200,6 +206,13 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             pairParts((u, l) => heading(u, l) && !!u.source.covers.picture && !onOtherPicture(u.source.covers, l.held)
                 && (installedName(u, l) || onOnePlace(u.fields.covers, l.fields.covers)));
             pairParts((u, l) => heading(u, l) && installedName(u, l));
+            // Renamed and moved at once: it is that part where another of the same drawing still has its name.
+            const together = new Set(left.filter(u => u.source?.covers && matched.has(u.ref)).flatMap((u) => {
+                const l = matched.get(u.ref);
+                return l.held?.set && (matchText(u.fields.back) === matchText(l.fields.back) || baseOfCard(l) && installedName(u, l)) && matchText(u.fields.back)
+                    ? [`${l.held.set} ${fileSet(u)}`] : [];
+            }));
+            if (together.size) pairParts((u, l) => heading(u, l) && !onOtherPicture(u.source.covers, l.held) && together.has(`${l.held.set} ${fileSet(u)}`));
         }
     }
 
@@ -232,20 +245,13 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             || !!l.held && !!u.source?.covers && onOtherPicture(u.source.covers, l.held));
     /** The parts of a picture whose cards the learner deleted, by set: the file's drawing holds them still. */
     const partsLeftOut = new Map();
-    /**
-     * The set here of a picture of the file: the one of its cards that are here. A file can name another,
-     * or none (written by hand): its cards of one drawing on one picture are one set then.
-     */
-    const fileSet = (u) => {
-        const covers = u.kind === 'card' ? u.source?.covers : null;
-        return covers && (covers.set ?? JSON.stringify([covers.picture, u.fields.media, covers.shapes?.map(({ n, at }) => [n, at])]));
-    };
     const setsHere = new Map(), cardOfSet = new Map();
     for (const l of local.entities) if (l.held?.set && !cardOfSet.has(l.held.set)) cardOfSet.set(l.held.set, l);
     for (const [ref, l] of matched) {
         const set = fileSet(upByRef.get(ref));
         if (set && l.held?.set && !setsHere.has(set)) setsHere.set(set, l.held.set);
     }
+    /** The set here of a picture of the file: the one of its cards that are here. A file can name another. */
     const setHere = (u) => {
         const set = fileSet(u);
         return setsHere.get(set) ?? (cardOfSet.has(set) ? set : null);

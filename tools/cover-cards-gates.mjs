@@ -779,6 +779,29 @@ section('a course file');
         const renamedToo = await course(), [old] = renamedToo.cards();
         renamedToo.renewed({ change: (theirs) => { for (const c of theirs) { delete c.uuid; if (c.covers.ask === parseCovers(old.covers).ask) c.back = 'Renamed'; } } });
         same('…also where its picture is another one now', [renamedToo.state(), renamedToo.cards().find(c => c.id === old.id)?.back], [[3, 1, true], 'Renamed']);
+        const update = (c, change) => {
+            const e = structuredClone(c.had), theirs = cardsIn(e.nodes).filter(x => x.front === 'Whole');
+            for (const f of theirs) { delete f.uuid; withPicture(f, pictureOf(c.cards()[0])); }
+            change(theirs, e);
+            applyCourseUpdate(c.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: true }), local: readInstalledCourse(c.id), base: readBase(c.id) }), { mediaByName: new Map([[pictureOf(c.cards()[0]), c.known]]) });
+        };
+        const both = await course(), [part] = both.cards(), its = parseCovers(part.covers).ask;
+        db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(part.id);
+        update(both, (theirs) => { for (const c of theirs) {
+            delete c.covers.set;
+            if (c.covers.ask === its) c.back = 'Moved and renamed';
+            c.covers.shapes = c.covers.shapes.map(s => (s.n === its ? { ...s, name: 'Moved and renamed', at: [0.7, 0.8, 0.8, 0.9] } : s));
+        } });
+        same('…and one the file renames and moves at once', [both.cards().map(c => c.back), both.cards()[0].review_count], [['Moved and renamed', 'Q', 'R'], 3]);
+        const mineNamed = await course(), [own] = mineNamed.cards();
+        await call('PUT', `/api/ai/flashcards/${own.id}`, { back: 'My own word' });
+        mineNamed.renewed({ sets: false, change: (theirs) => { for (const c of theirs) delete c.uuid; } });
+        same('…and one the learner renamed, where the file has another picture', mineNamed.cards().map(c => c.back).sort(), ['My own word', 'Q', 'R']);
+        const joined = await course();
+        await joined.save(page => [...page.shapes, box(page.highest + 1, 0.8, 'Mine')]);
+        const mineN = parseCovers(joined.cards().find(c => c.back === 'Mine').covers).ask;
+        update(joined, (theirs, e) => { e.nodes[0].flashcards = [...(e.nodes[0].flashcards ?? []), { ...structuredClone(theirs[0]), back: 'Theirs', covers: { ...structuredClone(theirs[0].covers), ask: mineN, shapes: [...theirs[0].covers.shapes, box(mineN, 0.65, 'Theirs')] } }]; });
+        same('…while a part the learner added is not taken for the file\'s new one', joined.cards().filter(c => c.back === 'Mine').length, 1);
         const redrawn = await course();
         db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(redrawn.cards()[0].id);
         const elsewhere = structuredClone(redrawn.had);
