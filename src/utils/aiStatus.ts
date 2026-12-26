@@ -66,6 +66,14 @@ export function offersSampleCourse(status: AIStatus | null): boolean {
     return !!status && (!isAIUsable(status) || status.coursesReady === false);
 }
 
+// A course can be started this minute: the course job has a model, and nothing
+// refuses it for now (a spent allowance). What invites the learner to start one
+// asks this; unknown is a no. The server's answer is about the course job's own
+// model, so the main one being down does not decide it.
+export function canStartCourse(status: AIStatus | null): boolean {
+    return !!status && status.enabled && (status.coursesNow ?? isAIUsable(status));
+}
+
 /**
  * Four states, four colours — the vocabulary of the status dot next to a model
  * name. Deliberately distinguishes "off" from "broken": a grey dot because the

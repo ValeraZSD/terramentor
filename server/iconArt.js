@@ -65,6 +65,7 @@ export const ART = {
     spine: '<line x1="186.51" y1="8.09" x2="186.51" y2="371.11"/>',
 };
 
+/** @param {number} n */
 const f = (n) => (Math.round(n * 1000) / 1000).toString();
 
 /**
@@ -74,6 +75,7 @@ const f = (n) => (Math.round(n * 1000) / 1000).toString();
  *
  * `<clipPath>`, NOT `<mask>`: in `@napi-rs/canvas` a masked group renders as
  * NOTHING AT ALL, while `clip-rule="evenodd"` holes are honoured.
+ * @param {unknown[]} parts
  */
 const cullId = (parts) => {
     let h = 0x811c9dc5;
@@ -104,14 +106,20 @@ const PAGE_POINTS = {
 const BOOK_CX = 186.51;
 const BOOK_CY = (8.09 + 280.36) / 2;
 
-/** One point of the exported book, placed where the mark actually wants it. */
+/**
+ * One point of the exported book, placed where the mark actually wants it.
+ * @param {number[]} point
+ */
 const place = ([x, y]) => [
     BOOK_CX + (x - BOOK_CX) * BOOK.scale,
     BOOK.cy + (y - BOOK_CY) * BOOK.scale,
 ];
 
+/** @param {keyof typeof PAGE_POINTS} key */
 const placedPage = (key) => PAGE_POINTS[key].map(place);
+/** @param {number[][]} pts */
 const pointsAttr = (pts) => pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(' ');
+/** @param {number[][]} pts */
 const pathOf = (pts) => `M${pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(' L')} Z`;
 
 /** The pages as drawn, and the same two shapes as holes punched in a clip. */
@@ -157,11 +165,15 @@ export function markArt({ d = 46, stroke = 2.2, paper = '#ffffff', ink = '#00000
         + '</g>';
 }
 
+/** @param {string} body */
 export const svgDoc = (body, size = 64, title = 'Terramentor') =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="${size}" height="${size}"`
     + ` role="img" aria-label="${title}">${body}</svg>`;
 
-/** `#abc` and `#AABBCC` are one colour; anything else is not a colour at all. */
+/**
+ * `#abc` and `#AABBCC` are one colour; anything else is not a colour at all.
+ * @param {unknown} input
+ */
 export function normalizeHex(input) {
     if (typeof input !== 'string') return null;
     const s = input.trim().toLowerCase();
@@ -171,6 +183,7 @@ export function normalizeHex(input) {
     return m ? `#${m[1]}` : null;
 }
 
+/** @param {unknown} value */
 export function clampRadius(value) {
     // `Number(null)` and `Number('')` are 0, not NaN, so an ABSENT row would read
     // as a square tile. An unset setting is the default; only something that reads
@@ -182,21 +195,30 @@ export function clampRadius(value) {
 }
 
 /**
+ * What a caller hands over as an icon: anything, each field read on its own.
+ * @typedef {{ style?: unknown, background?: unknown, radius?: unknown } | null | undefined} RawIcon
+ */
+
+/**
  * Whatever is in the settings table, turned into something drawable.
  *
  * Every field falls back rather than throwing. The colour lands inside
  * `fill="…"`, so a hex pattern is the whole validation.
+ * @param {RawIcon} raw
  */
 export function normalizeAppIcon(raw) {
     const r = raw || {};
     return {
-        style: ICON_STYLES.includes(r.style) ? r.style : DEFAULT_STYLE,
+        style: ICON_STYLES.find((style) => style === r.style) ?? DEFAULT_STYLE,
         background: normalizeHex(r.background) || DEFAULT_BACKGROUND,
         radius: clampRadius(r.radius),
     };
 }
 
-/** Read the three settings rows into one icon. `settings` is the kv dump. */
+/**
+ * Read the three settings rows into one icon. `settings` is the kv dump.
+ * @param {Record<string, unknown> | null | undefined} settings
+ */
 export function appIconFromSettings(settings) {
     const s = settings || {};
     return normalizeAppIcon({
@@ -206,7 +228,10 @@ export function appIconFromSettings(settings) {
     });
 }
 
-/** WCAG relative luminance of a `#rrggbb`. */
+/**
+ * WCAG relative luminance of a `#rrggbb`.
+ * @param {unknown} hex
+ */
 export function luminance(hex) {
     const h = normalizeHex(hex) || '#000000';
     const ch = [1, 3, 5].map((i) => {
@@ -216,6 +241,7 @@ export function luminance(hex) {
     return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
 }
 
+/** @param {unknown} a @param {unknown} b */
 export function contrastRatio(a, b) {
     const la = luminance(a), lb = luminance(b);
     return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
@@ -227,13 +253,17 @@ export function contrastRatio(a, b) {
  * Not a setting: its only correct answers are the two this function picks
  * between. Two near-extreme inks, so the worst case is a mid-grey tile;
  * `iconContrast` is what the UI warns on for a typed-in one.
+ * @param {unknown} background
  */
 export function inkFor(background) {
     const bg = normalizeHex(background) || DEFAULT_BACKGROUND;
     return contrastRatio(bg, INK_LIGHT) >= contrastRatio(bg, INK_DARK) ? INK_LIGHT : INK_DARK;
 }
 
-/** How legible the mark is on that tile, so a caller can say so out loud. */
+/**
+ * How legible the mark is on that tile, so a caller can say so out loud.
+ * @param {unknown} background
+ */
 export function iconContrast(background) {
     return contrastRatio(normalizeHex(background) || DEFAULT_BACKGROUND, inkFor(background));
 }
@@ -247,6 +277,7 @@ export function iconContrast(background) {
  * choices must change the URL too. `markArt()` stands for the art data, the
  * book's placement and the rounding; the variants' geometry, the two inks and the
  * no-grid line weight are the other inputs.
+ * @param {RawIcon} icon
  */
 export function appIconHash(icon) {
     const { style, background, radius } = normalizeAppIcon(icon);
@@ -276,6 +307,7 @@ export const ICON_VARIANTS = ['favicon', 'tile', 'maskable'];
 /** The line gets this much heavier when the grid is dropped. */
 const NO_GRID_STROKE = 1.2;
 
+/** @type {Record<string, { inset: number, d: number, stroke: number, gridFloor: number, rounded: boolean }>} */
 const VARIANT_GEOMETRY = {
     favicon: { inset: 0, d: 44, stroke: 3.4, gridFloor: 20, rounded: true },
     tile: { inset: 3.5, d: 35, stroke: 2, gridFloor: 0, rounded: true },
@@ -290,6 +322,7 @@ const VARIANT_GEOMETRY = {
  * "Detailed / Simple" would change nothing in the tab. The floor is a SIZE, so
  * only the 16px raster (`favicon-16.png`) gives the choice up; the tab's own SVG
  * is rasterised by the browser and follows it.
+ * @param {RawIcon} icon
  */
 export function appIconSvg(icon, variant = 'tile', size = 64) {
     const { style, background, radius } = normalizeAppIcon(icon);

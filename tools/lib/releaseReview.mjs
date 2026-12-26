@@ -152,12 +152,12 @@ export function gatherReview({ git, gitOk, gitTry, built, version, tags }) {
 export const REVIEW_AREAS = Object.freeze([
     ['Boundaries: who may call what, and what may leave the machine', [
         /^server\/(originGuard|netSafety|secrets|settingsSchema|auth|devices|urlSafety|curriculumSchema|runnerFrame|extension|signInHold|liveMedia|app)\.js$/,
-        /^server\/routes\//, /^SECURITY\.md$/,
+        /^server\/routes\//, /^(docs|\.github)\/SECURITY\.md$/,
     ]],
     ['Updater, desktop and install', [/^desktop\//, /^server\/(version|updates?[A-Za-z]*)\.js$/, /^installer\//]],
     ['The library: schema, migrations, files on disk', [/^server\/(database|db[A-Za-z]*|paths|vault[A-Za-z]*|backup[A-Za-z]*)\.js$/, /^server\/migrations\//]],
     ['Release pipeline and CI', [/^\.github\//, /^tools\/(release|build-|sign|npm-audit)/, /^tools\/lib\/release/, /^Dockerfile$/, /^docker-compose/]],
-    ['Dependencies', [/^package(-lock)?\.json$/]],
+    ['Dependencies', [/^package(-lock)?\.json$/, /^\.npmrc$/]],
     ['Server, other', [/^server\//, /^mcp\//]],
     ['Screens', [/^src\/(?!locales\/)/, /^public\//, /^index\.html$/]],
     ['Tests, docs, translations and the rest', [/./]],
