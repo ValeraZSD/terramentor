@@ -292,11 +292,12 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
 /**
  * Whether a call for `job` started now would be given a model. `jobReady` asks
  * no extension, so it stays true for one that refuses every model for now (a
- * spent allowance); this asks it, as the call would. `mainAnswers` is the check
+ * spent allowance); this asks it, as the call would. `health` is the check
  * of the main model's connection: a no decides only for a list with no other
- * connection on it, since another one is not checked here.
+ * connection on it, since another one is not checked here. A run on one Ollama
+ * model that is not installed is refused before it starts (createProject.js).
  */
-export function jobOpen(job, mainAnswers) {
+export function jobOpen(job, health) {
     if (!jobReady(job)) return false;
     try {
         // The saved connection the rows describe now, as the list below reads it:
@@ -307,7 +308,8 @@ export function jobOpen(job, mainAnswers) {
         // one is compared where both have it; an extension's entry may not.
         const other = (s) => (s.connectionId && main.connectionId ? s.connectionId !== main.connectionId : server(s) !== server(main));
         const chain = chainFor(job, { quiet: true });
-        return !!chain[0].model && (mainAnswers || chain.some(other));
+        const gone = chain.length === 1 && chain[0].provider === 'ollama' && !health.models?.some(m => m.name === chain[0].model);
+        return !!chain[0].model && ((health.available && !gone) || chain.some(other));
     } catch {
         return false;
     }

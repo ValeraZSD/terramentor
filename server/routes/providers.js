@@ -94,7 +94,7 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         chatModel: chatModelIdentity(() => firstChoice('conversation', { quiet: true })),
         chatReady: jobReady('conversation'), coursesReady: jobReady('courses'),
         // ...and whether one started now would be let through (a spent allowance, a main model that is down).
-        coursesNow: jobOpen('courses', health.available),
+        coursesNow: jobOpen('courses', health),
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
     });

@@ -152,7 +152,8 @@ const sameAddress = (a, b) => {
     return normalizeOpenAIBaseUrl(a) === normalizeOpenAIBaseUrl(b);
 };
 function matches(row, ident) {
-    if (!row || row.kind !== ident.kind) return false;
+    // A service saved as "another server" is that service's (`reconcile` files it so).
+    if (!row || (row.kind === 'custom' ? kindOfHost(row.base_url) : row.kind) !== ident.kind) return false;
     if (row.kind === 'chatgpt') return true;
     return row.kind === 'ollama' ? String(row.base_url).replace(/\/+$/, '') === String(ident.base).replace(/\/+$/, '') : sameAddress(row.base_url, ident.base);
 }
