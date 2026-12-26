@@ -107,7 +107,8 @@ function film(): ReloadFilm {
     let coming: AbortController | null = null;
     let leaving: Promise<void> | null = null, gone: () => void = () => { };
 
-    const now = () => (clock() - kept!.zero) / 1000;
+    /** The second of the film. Nothing drawn yet: where the next page takes it up (`resume`). */
+    const now = () => (kept!.zero ? (clock() - kept!.zero) / 1000 : COVERED);
     const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, Math.max(0, ms)));
 
     // --- the record ---------------------------------------------------------------
@@ -400,7 +401,8 @@ function film(): ReloadFilm {
                     watchTheTime();
                     covered();
                 }, ms);
-                const never = setTimeout(() => { lost(mine, 'no first picture'); over(0); }, FIRST_MS);
+                const plain = (why: string) => { clearTimeout(never); mine.hear = () => { }; lost(mine, why); over(0); };
+                const never = setTimeout(() => plain('no first picture'), FIRST_MS);
                 mine.hear = (news) => {
                     if ('drawn' in news) {
                         clearTimeout(never);
@@ -408,7 +410,8 @@ function film(): ReloadFilm {
                         kept.zero = news.drawn;
                         label.style.opacity = '0';
                         over(COVERED * 1000 - (clock() - news.drawn));
-                    } else heard(mine, news);
+                    } else if ('lost' in news && !kept?.zero) plain(news.lost);
+                    else heard(mine, news);
                 };
                 mine.send({ go: from, look: seen });
             });
@@ -519,7 +522,11 @@ function film(): ReloadFilm {
                     if ('drawn' in news) {
                         clearTimeout(never);
                         // both show the same water: the page's own goes once this one is surely on view
-                        setTimeout(() => { sheets = sheets.filter((s) => s !== own); own.end(); own.canvas.remove(); done(); }, 200);
+                        // (unless it was lost meanwhile: then the page's own stays)
+                        setTimeout(() => {
+                            if (sheets.includes(beside)) { sheets = sheets.filter((s) => s !== own); own.end(); own.canvas.remove(); }
+                            done();
+                        }, 200);
                     } else { if ('lost' in news) { clearTimeout(never); done(); } heard(beside, news); }
                 };
                 own.canvas.after(beside.canvas);

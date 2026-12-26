@@ -297,7 +297,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             useStore.setState({ aiWebSearch: enabled });
             addToast('success', tr("Saved"), enabled
                 ? tr("The assistant will look things up when it judges it is needed. Each answer says what it searched for.")
-                : tr("Answers stay local. Nothing is sent to a search engine."));
+                : tr("The assistant will answer without searching the web."));
         } catch (e: any) {
             setWebSearch(previous);
             addToast('error', tr("Failed to save"), e.message);
@@ -410,7 +410,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
                                     it: that one, opened inside this opened row, was
                                     a block inside a block. */}
                                 <p className="mb-4 max-w-prose text-sm text-muted">
-                                    {tr("A key joins that engine to every search, on top of the built-in ones — stored in your database, sent only to its own service.")}
+                                    {tr("A key joins that engine to every search, on top of the built-in ones. It is stored on this computer, outside your library, and sent only to its own service.")}
                                 </p>
                                 {/* THREE CARDS ACROSS, not three stacked rows. They
                                     are the same control three times over — one

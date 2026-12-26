@@ -132,7 +132,7 @@ const KEY = 'terramentor:reload-water';
 const LINES = { still: 'Still updating', long: 'Taking longer.', again: 'Try again', label: 'Loading the new version' };
 const T0 = Date.UTC(2026, 0, 5, 9);
 /** A page with the film's script run in it. `kept`: what the page before left in this tab. */
-function page({ kept = null, at = T0, globals = {} } = {}) {
+function page({ kept = null, at = T0, globals = {}, first = () => { } } = {}) {
     const loads = [], quiet = new VirtualConsole();
     // jsdom loads no page: that it was asked to is what it reports
     quiet.on('jsdomError', (e) => { if (/navigation/.test(e.message)) loads.push(e.message); });
@@ -144,6 +144,7 @@ function page({ kept = null, at = T0, globals = {} } = {}) {
     Object.defineProperty(w.performance, 'timeOrigin', { value: at, configurable: true });
     Object.defineProperty(w.performance, 'now', { value: () => clock.now() - at, configurable: true });
     if (kept) w.sessionStorage.setItem(KEY, typeof kept === 'string' ? kept : JSON.stringify(kept));
+    first(w);
     w.eval(FILM);
     const doc = w.document, film = w.terramentorReload, over = () => doc.querySelector('[data-reload-water]');
     const shown = (el) => !!el && !el.hidden && el.style.opacity === '1';
@@ -324,6 +325,61 @@ for (const [why, globals] of [['without WebGL', { __noWebGL: true }], ['on a gra
     void p.film.leave();
     await p.since(4, () => !p.film.active);
     ok('...which still goes', !p.film.active && !p.over());
+    p.close();
+}
+
+{
+    // the shader never gets ready after the press, and the server is there
+    const p = page();
+    p.film.ready(true, true);
+    await p.to(.2);
+    p.w.__lost = true;
+    let covered = 0;
+    void p.film.start({ button: p.doc.getElementById('reload'), lines: LINES, again() { }, stop() { } }).then(() => { covered = p.clock.now(); });
+    await p.to(5.5);
+    check('no first picture: the page is covered by the plain sea all the same, and says what it does', [covered - T0 - 200, p.line(), !!p.over().querySelector('canvas')], [1500, LINES.still, false]);
+    await Promise.all([p.film.carry(), p.to(6)]);
+    const kept = p.record();
+    ok('...and the record of it counts from the press, not from 1970', kept.pace.t < 10 && kept.pace.flow < 10 && kept.said.t < 10, JSON.stringify([kept.pace, kept.said]));
+    p.close();
+    const after = page({ kept, at: T0 + 6200 });
+    await after.to(1);
+    const m = after.w.__drawn, end = m.at(-1);
+    ok('...so the next page has water that drifts, dark behind the words', m[0].flow < 10 && end.flow > m[0].flow && end.said > .5, JSON.stringify([m[0], end]));
+    after.close();
+}
+{
+    // the graphics go between the press and the first picture
+    const p = page();
+    p.film.ready(true, true);
+    await p.to(.2);
+    let asked = 0, warned = 0, covered = 0;
+    Object.defineProperty(p.w, '__lost', { get: () => asked++ > 0 });
+    p.w.console.warn = () => { warned++; };
+    void p.film.start({ button: p.doc.getElementById('reload'), lines: LINES, again() { }, stop() { } }).then(() => { covered = p.clock.now(); });
+    await p.to(3);
+    ok('water lost before its first picture is not waited for', covered > 0 && covered - T0 - 200 < 200, String(covered - T0 - 200));
+    check('...it is lost once, and the words of the button go with it', [warned, p.over().querySelectorAll('[aria-hidden]').length], [1, 0]);
+    p.close();
+}
+for (const [why, losesIt] of [['a worker that draws takes over from the page', false], ['a worker that stops as it takes over leaves the page its own water', true]]) {
+    const { after, kept, at } = await loadedAfter(1.1), workers = [];
+    after.close();
+    const p = page({
+        kept, at: at + 150, first: (w) => {
+            w.OffscreenCanvas = class { getContext() { return { getExtension: () => null }; } };
+            w.HTMLCanvasElement.prototype.transferControlToOffscreen = function () { this.dataset.worker = ''; return {}; };
+            w.Worker = class { constructor() { workers.push(this); } postMessage() { } terminate() { } };
+        },
+    });
+    const canvases = () => [...p.over().querySelectorAll('canvas')].map((c) => ('worker' in c.dataset ? 'worker' : 'page'));
+    await p.to(.3);
+    workers[0].onmessage({ data: { drawn: kept.zero } });
+    await p.to(.4);
+    const both = canvases();
+    if (losesIt) workers[0].onmessage({ data: { lost: 'the graphics were taken away' } });
+    await p.to(1);
+    check(why, [workers.length, both, canvases()], [1, ['page', 'worker'], [losesIt ? 'page' : 'worker']]);
     p.close();
 }
 

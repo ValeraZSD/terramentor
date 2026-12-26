@@ -66,11 +66,12 @@ export function offersSampleCourse(status: AIStatus | null): boolean {
     return !!status && (!isAIUsable(status) || status.coursesReady === false);
 }
 
-// A course can be started this minute: a model answers, the course job has one,
-// and nothing refuses it for now (a spent allowance). What invites the learner
-// to start one asks this; unknown is a no.
+// A course can be started this minute: the course job has a model, and nothing
+// refuses it for now (a spent allowance). What invites the learner to start one
+// asks this; unknown is a no. The server's answer is about the course job's own
+// model, so the main one being down does not decide it.
 export function canStartCourse(status: AIStatus | null): boolean {
-    return isAIUsable(status) && status?.coursesReady !== false && status?.coursesNow !== false;
+    return !!status && status.enabled && (status.coursesNow ?? isAIUsable(status));
 }
 
 /**

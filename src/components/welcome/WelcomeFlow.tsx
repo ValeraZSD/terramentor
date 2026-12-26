@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { flushSync } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { screenOf } from '../../hooks/useShownLocation';
 import { moveAtOnce } from '../../utils/screenSwap';
 import { ArrowLeft } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -109,7 +110,8 @@ export default function WelcomeFlow() {
         else await new Promise<void>((done) => {
             arrived.current = done;
             setTimeout(done, ARRIVE_MS);
-            moveAtOnce();
+            // `/projects/` is Courses already: no swap would use it up
+            if (screenOf(pathname) !== screenOf(to)) moveAtOnce();
             navigate(to);
         });
         await finishWelcome(!!savedAbout.current);

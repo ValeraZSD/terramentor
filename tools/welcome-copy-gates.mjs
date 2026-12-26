@@ -73,7 +73,6 @@ const bundle = (await esbuild.build({
             import AboutYouCard from './src/components/feed/AboutYouCard';
             import * as entry from './src/components/welcome/entryWater';
             import LivingWater from './src/components/welcome/LivingWater';
-            import * as landing from './src/components/welcome/water/landing';
             import { api } from './src/api';
             import { useShownLocation } from './src/hooks/useShownLocation';
             import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -94,7 +93,7 @@ const bundle = (await esbuild.build({
                 if (done && at !== '/projects') window.__today = true;
                 return at === '/projects' ? h(Courses) : done ? null : h(WelcomeFlow);
             };
-            window.__gate = { entry, landing, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
+            window.__gate = { entry, mountWay: mounted(Way), useStore, mount: mounted(WelcomeFlow), mountCard: mounted(AboutYouCard), act };`,
         resolveDir: root, loader: 'tsx',
     },
     bundle: true, write: false, format: 'iife', platform: 'browser', logLevel: 'silent', jsx: 'automatic',
@@ -663,7 +662,7 @@ const LANDS = 1, TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave
  *  what one frame costs the graphics card. */
 const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list = () => [] } = {}) => {
     let asked = 0, clock = 0, frames = [];
-    const said = (body) => (body === null ? null : { status: 200, body });
+    const said = (body) => (body === null ? null : body.then ? body.then(said) : { status: 200, body });
     const w = page((url) => {
         if (url.includes('/api/ai/status')) return said(status(++asked));
         if (/\/api\/projects$/.test(url)) return said(list());
@@ -695,6 +694,8 @@ const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list 
     return {
         w, act, home, over, asked: () => asked, path: () => w.__at?.pathname, state: () => w.__at?.state ?? null,
         press: () => act(async () => { [...doc.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip for now').click(); await settle(); }),
+        /** In another tab until `t`: the time goes by and no frame is drawn. */
+        away: (t, then) => act(async () => { clock = t; then(); await settle(); }),
         /** Every frame up to `t` seconds after the press. */
         to: async (t) => {
             while (clock < t - 1e-9) {
@@ -767,6 +768,35 @@ for (const [why, how, leaves] of [
     check('...where the next press counts', pressed === 1);
     p.close();
 }
+{
+    let answer;
+    const p = await wayIn({ status: (n) => (n === 1 ? FIXED : new Promise(r => { answer = r; })) });
+    await p.press();
+    await p.to(COVERED + .2);
+    await p.away(LIMIT + 1, () => answer(FIXED));
+    await p.to(LIMIT + 1.1);
+    check('answered in a hidden tab, come back to after the 3 s: it leaves without a word', !p.asks() && p.last().gone >= 0 && p.seen(), JSON.stringify(p.last()));
+    p.close();
+}
+{
+    const p = await wayIn({ status: (n) => (n === 1 ? FIXED : { ...FIXED, available: false, coursesNow: true }) });
+    await p.press();
+    await p.to(COVERED + .1);
+    check('the main model is down and the course job has its own: it asks', p.asks());
+    p.w.document.documentElement.setAttribute('data-motion', 'reduce');
+    await p.to(COVERED + .2);
+    check('motion switched off while it runs ends it on the finished page', !p.over() && p.seen() && p.path() === '/projects');
+    p.close();
+}
+{
+    const p = await wayIn();
+    await p.press();
+    await p.to(.4);
+    await p.act(async () => { p.w.__gate.useStore.getState().lockApp(); await settle(); });
+    const e = p.key('a');
+    check('the lock screen takes the page: the water is gone, the first key is not eaten, and Courses is not opened', !p.over() && !e.defaultPrevented && p.path() === '/', JSON.stringify([!!p.over(), e.defaultPrevented, p.path()]));
+    p.close();
+}
 for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphics card too slow for it', { frameMs: 40 }]]) {
     const p = await wayIn(how);
     await p.press();
@@ -775,14 +805,14 @@ for (const [why, how] of [['motion switched off', { reduced: true }], ['a graphi
 }
 {
     // y up, in page heights: 0 is the page's lower edge
-    const w = page(), { shape, still } = w.__gate.landing, asp = 844 / 390;
+    const code = (await esbuild.build({ entryPoints: [resolve(root, 'src/components/welcome/water/landing.ts')], bundle: true, write: false, format: 'esm', logLevel: 'silent' })).outputFiles[0].text;
+    const { shape, still } = await import(`data:text/javascript,${encodeURIComponent(code)}`), asp = 844 / 390;
     const foot = (bottom, j) => { const f = still(), h = .06; shape(f, { x: 0, y: bottom + h, w: .2, h, r: .02 }, j, asp); return f.B[1] - f.E[3]; };
     for (const [where, bottom] of [['in view', .3], ['on the lower edge', -.06], ['under the fold', -.7]]) {
         check(`New course ${where}: let go, the water still covers the page down to its lower edge`, foot(bottom, 0) < -.1, String(foot(bottom, 0)));
         const way = Array.from({ length: 33 }, (_, i) => foot(bottom, i / 41));
         check('...and its lower edge rises to the button without turning back', way.every((y, i) => !i || y >= way[i - 1] - 1e-9), way.map(y => y.toFixed(2)).join(' '));
     }
-    w.close();
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
