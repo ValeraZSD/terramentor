@@ -480,7 +480,7 @@ console.log('\n--- a course was just written, and the app goes on by itself ----
         await show([task]);
         check(`${what} is all that is left: the words name the course they go to`, [said(), await pressStudy()], ['You can study nowMusic theory', ['/project/7/study', 1]]);
     }
-    check('...and a screen reader hears that line too', study().getAttribute('aria-description'), 'Music theory');
+    check('...and a screen reader hears that line too', document.getElementById(study().getAttribute('aria-describedby'))?.textContent, 'Music theory');
     await show([lessons, map]);
     for (const [why, gone] of [['its lesson is being written again', () => firstLessons.delete(7)], ['the course is gone', () => noAnswer.add(7)]]) {
         gone();

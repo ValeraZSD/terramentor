@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useId } from 'react';
 import { api } from '../api';
 import { useStore } from '../store';
 import { AITaskSummary } from '../types';
@@ -269,11 +269,13 @@ function ReadyIcon({ ready }: { ready: CourseReady }) {
 }
 
 /** The two lines, in both kinds of row. */
-function RowText({ phone, title, ownTitle, state, ownState = false, about, own, wraps = false }: {
+function RowText({ phone, title, ownTitle, state, ownState = false, about, own, wraps = false, stateId }: {
     phone: boolean; title: string; ownTitle: boolean; state: string; ownState?: boolean; about: string; own: boolean;
     /** The second line is why it failed: what to do about it is at its end, so
      *  it is read whole (up to three lines), never cut. */
     wraps?: boolean;
+    /** The second line describes a button that has its own name. */
+    stateId?: string;
 }) {
     return (
         <span className="flex min-w-0 flex-1 flex-col items-stretch py-1.5 text-start">
@@ -282,11 +284,11 @@ function RowText({ phone, title, ownTitle, state, ownState = false, about, own, 
             </span>
             {wraps ? (
                 <span className={cx('line-clamp-3 break-words text-secondary', phone ? 'text-help' : 'text-caption')}>{about ? `${state} · ${about}` : state}</span>
-            ) : <span className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
+            ) : <span id={stateId} className={cx('flex min-w-0 text-secondary tabular-nums', phone ? 'text-help' : 'text-caption')}>
                 {/* The state keeps its whole width; what gives is what follows it. */}
                 <span className={cx(about ? 'max-w-[85%] shrink-0 truncate' : 'min-w-0 truncate')}>{ownState ? <OwnLine>{state}</OwnLine> : state}</span>
                 {about && <>
-                    <span className="shrink-0 whitespace-pre" aria-hidden="true">{' · '}</span>
+                    <span className="shrink-0 whitespace-pre" aria-hidden={stateId ? undefined : true}>{' · '}</span>
                     <span className="min-w-0 truncate">{own ? <OwnLine>{about}</OwnLine> : about}</span>
                 </>}
             </span>}
@@ -312,19 +314,20 @@ const rowBox = (phone: boolean, first: boolean) => cx('relative flex items-cente
 const PRESS = `flex min-w-0 flex-1 items-center gap-3 self-stretch ps-4 pe-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 /** The arrow at its end while its words go elsewhere: the same press, and the arrow where it stood. */
-const ARROW = `flex shrink-0 items-center self-stretch border-s border-hairline px-2 transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
+const ARROW = `flex shrink-0 items-center self-stretch border-s border-hairline transition-colors can-hover:hover:bg-hover ${FOCUS_RING} focus-visible:ring-inset forced-colors:[&:not(:focus-visible)]:!-outline-offset-1`;
 
 /** The icon and the words of a course that can be studied: the way to its lesson. */
 function StudyPress({ ready, words, phone, onStudy }: {
     ready: CourseReady; words: NonNullable<ReturnType<typeof useReadyWords>>; phone: boolean; onStudy: () => void;
 }) {
     const { t: tr } = useTranslation();
+    const stateId = useId();
     const act = ready.projectName ? tr("Start studying {{name}}", { name: ready.projectName }) : tr("Start Studying");
     return (
         <button data-dock type="button" data-task-study="" onClick={onStudy} className={PRESS}
-            aria-label={`${words.title}: ${act}`} aria-description={words.about ? `${words.state} · ${words.about}` : words.state}>
+            aria-label={`${words.title}: ${act}`} aria-describedby={stateId}>
             <ReadyIcon ready={ready} />
-            <RowText phone={phone} ownTitle={false} {...words} />
+            <RowText phone={phone} ownTitle={false} stateId={stateId} {...words} />
         </button>
     );
 }
@@ -404,7 +407,7 @@ function TaskRow({ task, phone, first, canOpen, ready = null, onStudy = null, on
                     ? tr("Why the {{kindLabel}} \"{{label}}\" failed", { kindLabel: kindLabel.toLowerCase(), label: title })
                     : tr("Open {{kindLabel}} task: {{label}} ({{detail}})", { kindLabel: kindLabel.toLowerCase(), label: title, detail: interrupted ? state : progressText(task) })}
             >
-                {split ? <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
+                {split ? <span className={cx('mx-2 flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
                     <ChevronUp className="h-5 w-5 text-secondary" aria-hidden="true" />
                 </span> : ready && readyWords ? <>
                     <ReadyIcon ready={ready} />
@@ -494,7 +497,7 @@ function SummaryRow({ lead, running, ready, here, count, phone, expanded, onTogg
                 )}
                 </>}
                 {/* In a box of the rows' own button, so it stands in their column. */}
-                <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size])}>
+                <span className={cx('flex shrink-0 items-center justify-center', CONTROL_SIZE_ICON[size], split && 'mx-2')}>
                     {(split || count > 1) && <ChevronUp className={cx('h-5 w-5 text-secondary transition-transform motion-off:transition-none', expanded && 'rotate-180')} aria-hidden="true" />}
                 </span>
             </button>
