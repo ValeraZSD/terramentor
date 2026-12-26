@@ -602,10 +602,8 @@ export default function AtlasView() {
             setSheetOpen(false);
             return;
         }
-        // Recomputed rather than read off `trace`, which is memoised on state
-        // this call has not committed yet.
-        const next = traceCourse(data.regions, id);
-        if (next) stageRef.current?.frameOnCourse(next);
+        // The map only knows where the course is once it has been drawn with it.
+        if (traceCourse(data.regions, id)) frameSoon(id);
     };
 
     // The second half of a pick made in the open sheet. Focus first: the row
