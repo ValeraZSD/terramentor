@@ -5802,6 +5802,7 @@
   "What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.": "Отправлено больше, чем модель может прочитать за один раз. Отправьте меньше (меньше файлов или файлы покороче, разговор покороче) или выберите в Настройки → ИИ и модели модель, которая читает больше.",
   "What was written before it stopped is saved.": "Всё, что было написано до остановки, сохранено.",
   "What went wrong": "Что пошло не так",
+  "What will you learn first?": "Что вы будете изучать первым?",
   "What you already know": "Что вы уже знаете",
   "What you already know (sets the floor)": "Что вы уже знаете (устанавливает нижнюю границу)",
   "What you can do": "Что можно сделать",
