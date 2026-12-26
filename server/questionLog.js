@@ -240,6 +240,30 @@ export function drawFromNode(nodeId, size, opts = {}) {
 }
 
 /**
+ * How many of a check's `size` questions come from the topic's own bank: all of
+ * them, or for a comparison topic its share beside what the compared topics
+ * have to ask (`drawForCheck` mixes them the same way). Its own questions still
+ * waiting for a verdict count, as they do in `neverAsked`: the next check has them.
+ */
+export function ownShare(nodeId, size) {
+    const lists = checkNodeIds(nodeId).map((id, i) => bankOf(id).filter(b => i === 0 || !isUnverified(b.question)).map(() => i === 0));
+    return interleave(lists, size).filter(Boolean).length;
+}
+
+const CHECK_OPEN_MS = 60 * 60 * 1000;
+const checksOpen = new Map(); // quizId -> until
+/** How long yet a drawn check may still be open on a screen with this bank's questions, in ms; 0 for a bank no check drew. */
+export function checkOpenFor(quizId) {
+    const left = (checksOpen.get(quizId) ?? 0) - Date.now();
+    if (left <= 0) checksOpen.delete(quizId);
+    return Math.max(0, left);
+}
+function openCheck(draw) {
+    for (const b of draw.questions) checksOpen.set(b.quizId, Date.now() + CHECK_OPEN_MS);
+    return draw;
+}
+
+/**
  * Draw a topic's mastery check: its own bank, or for a comparison topic
  * (comparisonTopics.js) its own bank plus each compared topic's, interleaved.
  * Counts cover every bank drawn from. A comparison topic with no bank of its
@@ -251,13 +275,13 @@ export function drawForCheck(nodeId, size, opts = {}) {
     const checkedBefore = checkedStems(nodeId);
     const own = drawFromNode(nodeId, size, { ...opts, checkedBefore });
     if (checkedBefore.size) noteRetake(nodeId);
-    if (ids.length === 1 || (own.bankSize === 0 && own.unverified === 0)) return own;
+    if (ids.length === 1 || (own.bankSize === 0 && own.unverified === 0)) return openCheck(own);
     const draws = [own, ...ids.slice(1).map(id => drawFromNode(id, size, opts))];
-    return {
+    return openCheck({
         bankSize: draws.reduce((n, d) => n + d.bankSize, 0),
         unverified: draws.reduce((n, d) => n + d.unverified, 0),
         questions: interleave(draws.map(d => d.questions), size),
-    };
+    });
 }
 
 /** Draw `size` questions from one quiz row (`practice: true` for a practice sitting). */

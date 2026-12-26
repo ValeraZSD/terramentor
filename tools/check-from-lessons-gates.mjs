@@ -135,7 +135,7 @@ const { default: db } = await import(B + 'database.js');
 const { AI_PROMPTS, buildNodeContext } = await import(B + 'ai.js');
 const studyMaterial = await import(B + 'studyMaterial.js');
 const { buildQuizPrompt, generateMaterial } = studyMaterial;
-const { drawFromNode } = await import(B + 'questionLog.js');
+const { drawFromNode, drawForCheck } = await import(B + 'questionLog.js');
 const feed = await import(B + 'feedGen.js');
 
 let pass = 0, fail = 0;
@@ -367,7 +367,7 @@ check('...nor after a sitting', !dueCheck(undated('Series circuits (undated bank
     (t) => db.prepare('INSERT INTO quiz_attempts (quiz_id, score, total, answers) VALUES (?, 4, 6, ?)').run(t.quizId, '{}'))));
 check('...nor when a course file installed it', !dueCheck(undated('Series circuits (undated bank from a course file)', (t) => {
     const { uuid } = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(t.quizId).questions)[0];
-    db.prepare("INSERT INTO course_base (project_id, kind, uuid, field, base_hash) VALUES (?, 'question', ?, 'content', 'x')").run(activePid, uuid);
+    db.prepare("INSERT INTO course_base (project_id, kind, uuid, field, base_hash) VALUES (?, 'question', ?, 'content', 'x')").run(activePid, `${db.prepare('SELECT uuid FROM nodes WHERE id = ?').pluck().get(t.id)}/${uuid}`);
 })));
 check('...nor once a copy of its question was answered on another topic', !dueCheck(undated('Series circuits (undated bank, a copy answered)', (t) => {
     const { uuid } = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(t.quizId).questions)[0];
@@ -415,6 +415,16 @@ check('a person\'s bank is still drawn', drawFromNode(person.id, 20).questions.l
 
 // A bank from the lessons too small to hold a check by itself replaces nothing,
 // and is not asked for again.
+// A check open on a screen is answered from the bank it drew.
+const onScreen = fullyPlanned('Series circuits (its check is open)', APP);
+check('fixture: the open check asks the older bank', drawForCheck(onScreen.id, 6).questions.every(b => b.quizId === onScreen.quizId));
+await runFeedFor(onScreen.id);
+check('a bank whose check is open is not taken away under it', !quizRow(onScreen.quizId)?.deleted_at && questionsOf(onScreen.id).some(r => originOf(r.id) === 'lesson'));
+const realNow = Date.now;
+Date.now = () => realNow() + 61 * 60 * 1000;
+check('...and is replaced once that check was left unanswered', studyMaterial.retireOutlineBanks(onScreen.id) === 1 && !!quizRow(onScreen.quizId)?.deleted_at);
+Date.now = realNow;
+
 const small = fullyPlanned('Series circuits (lesson bank too small)', APP);
 writerTag = 'SHORT';
 const ranSmall = await runFeedFor(small.id);

@@ -28,7 +28,7 @@ import { getLanguage, getNodeLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 import { parseJsonOrNull } from './jsonRepair.js';
-import { bankOf } from './questionLog.js';
+import { bankOf, checkOpenFor } from './questionLog.js';
 import { sameWords } from './reask.js';
 
 /**
@@ -90,7 +90,7 @@ const BANKS_NAME_THEIR_MODEL_SINCE = '2026-09-14';
  * (`generateMaterial`). A bank with an answer stays, and so does a person's
  * bank (no `generated_by`).
  * A bank older than the `generated_by` column counts as the app's too, unless
- * a course file installed it (`course_base`). It is also older than
+ * a course file put a question in it (`course_base`, as `topic/question`). It is also older than
  * `question_log`, so any check or quiz evidence on its topic keeps it.
  */
 export function unansweredOutlineBanks(nodeId) {
@@ -102,7 +102,8 @@ export function unansweredOutlineBanks(nodeId) {
               AND NOT EXISTS (SELECT 1 FROM mastery_evidence e WHERE e.node_id = q.node_id AND e.evidence_type IN ('mastery_check', 'quiz'))
               AND NOT EXISTS (
                   SELECT 1 FROM json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) je
-                  JOIN course_base b ON b.kind = 'question' AND b.uuid = json_extract(je.value, '$.uuid'))
+                  JOIN live_nodes n ON n.id = q.node_id
+                  JOIN course_base b ON b.kind = 'question' AND b.uuid = n.uuid || '/' || json_extract(je.value, '$.uuid'))
           ))
           AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
           AND NOT EXISTS (
@@ -128,6 +129,8 @@ export function checkWantsLessons(nodeId) {
     return unansweredOutlineBanks(nodeId).length > 0 && !!checkLessons(nodeId);
 }
 
+const retireLater = new Map(); // nodeId -> timer
+
 /**
  * Withdraw a taught topic's `unansweredOutlineBanks` once its banks from the
  * lessons can hold a check by themselves: at least MIN_GATE_QUESTIONS
@@ -137,6 +140,8 @@ export function checkWantsLessons(nodeId) {
  * way (soft delete, BY_APP, never offered for Restore), with the feed plan's
  * placement of their questions by part (`bankParts`), so the stream places the
  * bank it asks now. A bank answered meanwhile is no longer named and stays.
+ * A bank whose check may be open on a screen waits until it is answered or an
+ * hour has gone by: withdrawn in between, those answers would prove nothing.
  * No model call. Returns how many banks went.
  */
 export function retireOutlineBanks(nodeId) {
@@ -145,7 +150,14 @@ export function retireOutlineBanks(nodeId) {
         return n + (Array.isArray(qs) ? qs.filter(q => q && !q.isGhost && !isUnverified(q)).length : 0);
     }, 0);
     if (proven < MIN_GATE_QUESTIONS || !checkLessons(nodeId)) return 0;
-    const old = unansweredOutlineBanks(nodeId);
+    const all = unansweredOutlineBanks(nodeId);
+    const old = all.filter(id => !checkOpenFor(id));
+    if (old.length < all.length && !retireLater.has(nodeId)) {
+        retireLater.set(nodeId, setTimeout(() => {
+            retireLater.delete(nodeId);
+            try { retireOutlineBanks(nodeId); } catch (err) { console.warn('[StudyMaterial] An older bank was not replaced:', err?.message); }
+        }, Math.max(...all.map(checkOpenFor)) + 1000).unref());
+    }
     if (!old.length) return 0;
     let retired = 0;
     db.transaction(() => {
@@ -296,9 +308,20 @@ export function readQuizQuestion(text, nodeId, { questionType = null } = {}) {
     } catch { return null; }
 }
 
-/** Does one question ask what the other asked: the same task, or its words again with the same answer? */
-const asksAgain = (a, b) => askedKey(a) === askedKey(b)
-    || (String(a?.correct_answer ?? '').trim().toLowerCase() === String(b?.correct_answer ?? '').trim().toLowerCase() && sameWords(a, b));
+/** A key without what only typesets the whole of it: "$0.5$" is "0.5". */
+const plainKey = (q) => (typeof q?.correct_answer === 'string'
+    ? q.correct_answer.replace(/^\s*(?:(\$+|`+|\*\*)([^$`]+)\1|\\\((.+)\\\))\s*$/su, '$2$3').trim() : JSON.stringify(q?.correct_answer ?? null));
+const numbersIn = (text) => (text.match(/\p{Nd}+(?:[.,]\p{Nd}+)*/gu) ?? []).sort().join(' ');
+
+/** The same words with the same answer. */
+const sameTask = (a, b) => stemOf(a) === stemOf(b) && JSON.stringify(a?.template ?? null) === JSON.stringify(b?.template ?? null) && plainKey(a) === plainKey(b);
+
+/** Does one question ask what the other asked: the same task, or nearly its words again with the same numbers and answer? */
+function asksAgain(a, b) {
+    if (sameTask(a, b)) return true;
+    const [x, y] = [a, b].map(q => ({ question: `${q?.question ?? ''} ${typeof q?.template === 'string' ? q.template : JSON.stringify(q?.template ?? '')}` }));
+    return plainKey(a).toLowerCase() === plainKey(b).toLowerCase() && numbersIn(x.question) === numbersIn(y.question) && sameWords(x, y);
+}
 
 /**
  * Parse the model's whole reply into normalized questions; throws when none can
@@ -315,14 +338,12 @@ export function shapeQuizReply(nodeId, aiResponse, { questionType = null, known 
     const allow = formatsFor(questionType);
     let gateDropped = false;
     const questions = [];
-    const seen = new Set();
     for (const raw of written) {
         const { question, defects } = shapeQuestion(raw, nodeId, allow);
         if (question) {
             if (known.some(k => asksAgain(k, question))) continue;
             // The same question twice in one reply would be asked twice.
-            if (!seen.has(askedKey(question))) questions.push(question);
-            seen.add(askedKey(question));
+            if (!questions.some(q => sameTask(q, question))) questions.push(question);
         }
         else if (defects) {
             console.warn(`[Quiz] Dropped a question for node ${nodeId}: ${defects.join('; ')}`);

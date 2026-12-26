@@ -28,8 +28,7 @@ import { findDrills, parseDrillBody } from './drillCheck.js';
 import { learnerFaultForSlot, rewriteAskedFor, setRewrite, settleSlotRewrites } from './itemReports.js';
 import { askNewVersion, lessonReading, newVersionPending, replaceLessonPart } from './savedLessons.js';
 import { topicSourceHash } from './topicSource.js';
-import { onRetake, onUnverifiedHeldBack, bankOf, bankPartLookup, neverAsked } from './questionLog.js';
-import { checkNodeIds } from './comparisonTopics.js';
+import { onRetake, onUnverifiedHeldBack, bankOf, bankPartLookup, neverAsked, ownShare } from './questionLog.js';
 import { getGateConfig } from './settingsStore.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
@@ -487,8 +486,7 @@ export function needsFreshCheck(nodeId) {
     if (retakeRests.get(nodeId) > Date.now()) return false;
     const owned = ownedQuestions(nodeId);
     if (owned < MIN_GATE_QUESTIONS || owned >= MAX_CHECK_BANK) return false;
-    const drawn = Math.ceil(getGateConfig().checkSize / checkNodeIds(nodeId).length);
-    return neverAsked(nodeId) * 2 < drawn;
+    return neverAsked(nodeId) * 2 < ownShare(nodeId, getGateConfig().checkSize);
 }
 
 /**

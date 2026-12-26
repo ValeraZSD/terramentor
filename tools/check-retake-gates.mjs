@@ -99,7 +99,9 @@ process.env.AI_API_KEY = 'stub-key';
 const { default: db } = await import(B + 'database.js');
 const { drawForCheck } = await import(B + 'questionLog.js');
 const { recordMasteryCheck } = await import(B + 'masteryCheck.js');
-await import(B + 'feedGen.js');
+const { needsFreshCheck } = await import(B + 'feedGen.js');
+const { shapeQuizReply } = await import(B + 'studyMaterial.js');
+const { saveComparison } = await import(B + 'comparisonTopics.js').catch(() => ({}));
 
 let pass = 0, fail = 0;
 const check = (name, ok, detail = '') => {
@@ -236,6 +238,32 @@ check('questions nobody could check are kept', await waitFor(() => ownOf(unjudge
 check('...but not asked', !stems(draw(unjudged)).some(isNew));
 await settle();
 check('...and no second set is written while they wait', asksFor(unjudged) === 1, String(asksFor(unjudged)));
+
+// ---------------------------------------------------------------------------
+console.log('\n--- 5. which question is a repeat, and whose share runs out ---');
+// ---------------------------------------------------------------------------
+const kept = (known, written) => {
+    try { return shapeQuizReply(untouched.id, JSON.stringify(written), { known }).map(q => q.question); } catch { return []; }
+};
+const sum = (stem, key, ...wrong) => ({ question: stem, type: 'multiple_choice', options: [key, ...wrong], correct_answer: key, explanation: `It is ${key}.` });
+const HALF = sum('What is one half as a decimal?', '0.5', '0.2', '0.25', '2');
+const HALF_TEX = sum('What is one half as a decimal?', '$0.5$', '$0.2$', '$0.25$', '$2$');
+check('a key set in maths signs is the same key', kept([HALF], [HALF_TEX, NEW[0]]).join() === NEW[0].question, kept([HALF], [HALF_TEX, NEW[0]]).join(' | '));
+check('...within one reply too', kept([], [HALF, HALF_TEX]).length === 1);
+const CO = sum('Which of these is it?', 'Co', 'CO2', 'C', 'O');
+check('...but keys that differ in a capital or a sign are two questions', kept([], [CO, sum('Which of these is it?', 'CO', 'CO2', 'C', 'O')]).length === 2
+    && kept([], [sum('Which sign fits?', ',', '!', '?', ':'), sum('Which sign fits?', ';', '!', '?', ':')]).length === 2);
+const FIVE = sum('What is 2 + 3?', '5', '6', '7', '8');
+const FIVE_AGAIN = sum('What is 4 + 1?', '5', '6', '7', '8');
+check('the same sentence with other numbers is another case', kept([FIVE], [FIVE_AGAIN]).length === 1);
+check('...and with the same numbers it is a repeat', kept([FIVE], [{ ...FIVE, question: '2 + 3 is what?' }, NEW[0]]).join() === NEW[0].question);
+if (saveComparison) {
+    // Two of its own ten questions were never asked and the topics it compares hold none.
+    const mixed = topic('Compares two topics without questions');
+    saveComparison(mixed.id, [topic('Compared, no questions', []).id, topic('Compared too, no questions', []).id]);
+    sit(mixed, { questions: draw(mixed).questions.slice(0, 8) }, 8);
+    check('a comparison topic whose compared topics have no questions counts its whole draw', needsFreshCheck(mixed.id) === true);
+}
 
 stub.close();
 db.close?.();
