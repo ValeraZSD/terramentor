@@ -71,7 +71,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b))));
 
 const P = await load('src/components/atlas/globeProjection.ts',
-    ['flatXY', 'flatLonLat', 'viewOfLonLat', 'rotate', 'unrotate', 'FLAT_HALF_W', 'FLAT_HALF_H', 'FLAT_DX_DLON', 'flatScale', 'flatScaleMax', 'flatCosLat']);
+    ['flatXY', 'flatLonLat', 'viewOfLonLat', 'rotate', 'unrotate', 'FLAT_HALF_W', 'FLAT_HALF_H', 'FLAT_DX_DLON', 'flatScale', 'flatScaleMax', 'flatCosLat', 'sameGround']);
 
 // ---- the flat map keeps its shape --------------------------------------------
 console.log('\n--- the flat map');
@@ -176,6 +176,29 @@ if (P) {
     }
     check('a click on the flat map finds the place under it, at any camera', worstPick < 1e-6,
         `worst ${Number.isFinite(worstPick) ? worstPick.toExponential(2) : 'off the sheet'}`);
+
+    // A course let go on the Map: the player gives its room back and a phone's list grows, so the
+    // sheet's middle moves on screen. The ground the reader was looking at must not.
+    {
+        const spots = [], turned = [];
+        for (const c of [{ w: 390, h: 564, lift: 61, to: 431, R: 161 }, { w: 928, h: 745, lift: 48, to: 745, R: 420 }, { w: 928, h: 745, lift: 48, to: 745, R: 900 }]) {
+            const was = { cx: c.w / 2, cy: c.h / 2 - c.lift }, now = { cx: c.w / 2, cy: c.to / 2 };
+            for (const yaw of [-2.9, 0.4, 9.1]) {
+                const cam = { yaw, pitch: 0.15 }, to = P.sameGround(cam, c.R, was, now);
+                if (!to) { spots.push(Infinity); continue; }
+                turned.push(Math.abs(to.yaw - yaw));
+                for (const [dx, dy] of [[0, 0], [90, 0], [-90, 40], [0, -90]]) {
+                    const x = now.cx + dx, y = now.cy + dy;
+                    const ll = P.flatLonLat((x - was.cx) / c.R, (was.cy - y) / c.R);
+                    const v = P.rotate(P.unrotate(P.viewOfLonLat(...ll), cam.yaw, cam.pitch), to.yaw, to.pitch, true);
+                    spots.push(Math.hypot(now.cx + v[0] * c.R - x, now.cy - v[1] * c.R - y));
+                }
+            }
+        }
+        check('letting a course go leaves the ground where it was on screen (within 6 px)', Math.max(...spots) < 6, `worst ${Math.max(...spots).toFixed(1)} px`);
+        check('...and does not spin the sheet round to do it', Math.max(...turned) < 0.1, `turned ${Math.max(...turned).toFixed(3)}`);
+        check('ground that is off the sheet is not held', P.sameGround({ yaw: 0, pitch: 0 }, 100, { cx: 0, cy: 0 }, { cx: 0, cy: 900 }) === null);
+    }
 
     // One renderer, two projections, and nothing global between them: the
     // video stage mounts a second map beside the one on screen.

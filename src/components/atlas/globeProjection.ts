@@ -281,6 +281,20 @@ export function faceOn(u: Vec3): { yaw: number; pitch: number } {
     return { yaw: Math.atan2(u[0], u[1]), pitch: Math.atan2(u[2], h) };
 }
 
+/**
+ * Where the sheet's camera has to point for the ground to stay under the reader's eye when the
+ * sheet's middle moves on screen, at an unchanged scale `R`: what stood at the new middle is
+ * turned to face it. Null where that is off the sheet.
+ */
+export function sameGround(
+    cam: { yaw: number; pitch: number }, R: number, was: { cx: number; cy: number }, now: { cx: number; cy: number },
+): { yaw: number; pitch: number } | null {
+    const at = flatLonLat((now.cx - was.cx) / R, (was.cy - now.cy) / R);
+    if (!at) return null;
+    const { yaw, pitch } = faceOn(unrotate(viewOfLonLat(at[0], at[1]), cam.yaw, cam.pitch));
+    return { yaw: yaw + Math.round((cam.yaw - yaw) / (Math.PI * 2)) * Math.PI * 2, pitch };
+}
+
 export interface CapEllipse {
     /** Centre of the projected circle — NOT the projection of the cap's centre:
      *  the circle's own plane sits `cos ρ` of the way out. */
