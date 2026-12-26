@@ -1033,7 +1033,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
     // `alone`: one card checked on its own (a reported card written again). A
     // pool of its one answer hands the checker the key, so it gets ONE cold
     // pass, and a cold answer to a long key is not skipped but goes to the
-    // second look, as the assistant's card check does (assistantChecks.js).
+    // second look (feed_drill_arbiter).
     // A word list's batch of one is not `alone`: it keeps both passes.
     const single = alone && items.length === 1;
     const passes = single ? 1 : ITEM_CHECK_PASSES;

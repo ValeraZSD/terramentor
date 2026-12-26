@@ -8,8 +8,11 @@
  *   - a CARD is answered cold by a second call that never sees its back
  *     (`feed_drill_check`, the free pass the feed's own drills and cards go
  *     through), and a cold answer that differs gets one more look with both
- *     shown side by side and unlabelled (`feed_drill_arbiter`). Only a back
- *     that look rejects is DISPUTED — a different wording is not a wrong one.
+ *     shown side by side and unlabelled (`card_arbiter`). A front the cold
+ *     pass calls ambiguous is read once more WITH its back (`card_open_check`):
+ *     most such questions only have answers of different depth. Only what that
+ *     look rejects is DISPUTED — a back that is wrong, or a question with other
+ *     answers as right as it; a different wording is not a wrong one.
  *     Like every verifier here it catches a slip and not a misconception the
  *     two calls share.
  *   - a LINK is opened once, when Save is pressed (`safeFetch`: every address
@@ -47,8 +50,9 @@ const LINK_READ_BYTES = 64 * 1024;
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 // Which card check a stored verdict came from: 2 reads the topic's material,
-// lessons and files. A verdict from the earlier title-only check is not reused.
-const CARD_CHECK_GENERATION = 2;
+// lessons and files, 3 reads a front called ambiguous once more with its back.
+// A verdict from an earlier check is not reused.
+const CARD_CHECK_GENERATION = 3;
 // `reading`: a stamp of what the check reads (cardReadingStamp), so a verdict
 // is reused only while the topic's text, lessons, language and the course's
 // files are as they were when it was given.
@@ -196,21 +200,105 @@ async function cardCheckReading(nodeId, group) {
     };
 }
 
+/** A word of a verdict, without the full stop or the bold some models give it. */
+const wordOf = (v) => String(v ?? '').toLowerCase().replace(/^[\s*_"'`]+|[\s*_"'`.!]+$/g, '');
+
+/** What the look at a front with its back says, as a verdict. */
+const OPEN_VERDICT = {
+    one: { verdict: 'ok', reason: null },
+    many: { verdict: 'disputed', reason: 'the question has other right answers besides the one on the back' },
+    wrong: { verdict: 'disputed', reason: 'a second AI checked the answer on the back and found it wrong' },
+};
+
+/**
+ * The cold pass's word for a front with no single answer. In capitals, as it is
+ * told to write it, it is always that. In other letters it may come with a full
+ * stop, in bold or with its reason behind it; "Ambiguous grammar" is an answer.
+ * The word alone may be either, so the look with the back settles it.
+ */
+const AS_TOLD = /^[\s*_"'`]*AMBIGUOUS(?![A-Za-z])/;
+const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
+const calledOpen = (answer) => AS_TOLD.test(answer) || NO_SINGLE_ANSWER.test(answer);
+
+/** Lines as they stand, less what nobody sees: how a line starts can be the answer (code, or what it prints). */
+function asLines(s) {
+    const lines = String(s ?? '').replace(/\r\n?/g, '\n').split('\n').map(l => l.trimEnd());
+    const from = lines.findIndex(Boolean);
+    return from < 0 ? '' : lines.slice(from, lines.findLastIndex(Boolean) + 1).join('\n');
+}
+/** What stands in quotes, whole. */
+const QUOTED = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`)/;
+const IN_MARKS = /^`([^`]+)`$/;
+/**
+ * One line of code: anything in code marks, a call, a flag, a comparison or a
+ * value in quotes. Neither a formula in dollar signs, whose spaces mean nothing, nor
+ * "copper(II)" is one.
+ */
+function isCode(line) {
+    if (IN_MARKS.test(line.trim())) return true;
+    const bare = line.split(QUOTED).filter((_, i) => i % 2 === 0).join('""');
+    if (bare.trim() === '""') return true;
+    if (/\$(?!\s)[^$]*(?<!\s)\$(?![A-Za-z_{])/.test(bare)) return false;
+    return /(?<!\w)[A-Za-z_]\w+\((?!(?:[IVX]+|s|es|innen)\))/.test(bare) || /(?:^|\s)--?[A-Za-z]/.test(bare) || /[=!<>]=|=\s*""/.test(bare);
+}
+/** Code less the spaces outside quotes beside a round or curly bracket, a comma or a semicolon, and a full stop behind a call. */
+const asCode = (line) => line.trim().replace(IN_MARKS, '$1').replace(/\)\.$/, ')').split(QUOTED)
+    .map((part, i) => (i % 2 ? part : part.replace(/\s+/g, ' ').replace(/ ?([(){},;]) ?/g, '$1'))).join('');
+/**
+ * The two say the same. Where either has several lines, only the same lines do,
+ * and code only in the same letters: the comparisons drop every space and the
+ * case. What differs is not refused, it goes to the closer look.
+ */
+const matches = (answer, back) => {
+    const [a, b] = [asLines(answer), asLines(back)];
+    if (a.includes('\n') || b.includes('\n')) return a === b;
+    if (isCode(a) || isCode(b)) return asCode(a) === asCode(b);
+    return sameOption(answer, back) || sameAnswer(answer, back);
+};
+
+/**
+ * A reply's entries by their number, 1 to `count`; null when the numbers do not
+ * say whose each is: from 0, one twice, or some without. Entries with no number
+ * at all go by their order, when there is one for each. More than `count` is
+ * only an extra once every card has its own.
+ */
+function byNumber(list, count, value) {
+    const numbers = list.map(x => (/^\d+$/.test(String(x?.n ?? '')) ? Number(x.n) : null));
+    if (list.every(x => x?.n == null)) return list.length === count ? new Map(list.map((x, k) => [k + 1, value(x)])) : null;
+    const out = new Map();
+    for (const [k, n] of numbers.entries()) {
+        if (n === null || n < 1 || out.has(n)) return null;
+        out.set(n, value(list[k]));
+    }
+    const extra = [...out.keys()].filter(n => n > count);
+    if (extra.length && out.size - extra.length < count) return null;
+    for (const n of extra) out.delete(n);
+    return out;
+}
+
+/**
+ * What the side-by-side look says of a card; '' when its word does not follow
+ * from how it judged the two. A word that lets the back through needs the back
+ * (`key`, 'a' or 'b') judged right in so many letters; one that refuses it
+ * stands also when a judgement was left out or cannot be read.
+ */
+function pairWord(x, key) {
+    const word = wordOf(x?.correct), a = wordOf(x?.A), b = wordOf(x?.B);
+    if ((word === 'both' || word === key) && (key === 'a' ? a : b) !== 'right') return '';
+    if (word === 'both' && (a !== 'right' || b !== 'right')) return '';
+    const against = { a: ['wrong', 'right'], b: ['right', 'wrong'], both: ['wrong', 'wrong'], different: ['wrong', 'wrong'], neither: ['right', 'right'] }[word];
+    return against && (a === against[0] || b === against[1]) ? '' : word;
+}
+
 async function checkTopicCards(title, group, { signal, source = '', language = '' }) {
     const set = { title: `${title} — flashcards`, items: group.map(c => ({ prompt: c.front, answer: c.back, distractors: [] })) };
     let cold = null;
     try {
-        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { source, language });
+        const { system, user } = AI_PROMPTS.feed_drill_check(title, set, null, { cards: true, source, language });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card' });
-        const answers = parseObjectOrNull(resp, 'answers')?.answers;
-        if (Array.isArray(answers)) {
-            cold = new Map();
-            answers.forEach((a, k) => {
-                const n = Number.isInteger(a?.n) ? a.n : k + 1;
-                const answer = a?.answer == null ? '' : String(a.answer).trim();
-                if (n >= 1 && n <= group.length && answer) cold.set(n - 1, answer);
-            });
-        }
+        // With its line breaks: an answer can be code, or what it prints.
+        const answers = parseObjectOrNull(resp, 'answers', { lineBreaks: true })?.answers;
+        if (Array.isArray(answers)) cold = byNumber(answers, group.length, a => (a?.answer == null || !String(a.answer).trim() ? '' : asLines(a.answer)));
     } catch (err) {
         if (err?.name === 'AbortError') throw err;
         return group.map(() => ({ verdict: 'unchecked', reason: `the checking model could not be asked (${String(err?.message || err).slice(0, 120)})` }));
@@ -218,41 +306,65 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
     if (!cold || cold.size === 0) return group.map(() => ({ verdict: 'unchecked', reason: 'the checking model gave no usable answer' }));
 
     const verdicts = group.map((c, i) => {
-        if (!cold.has(i)) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
-        const theirs = cold.get(i);
-        if (/^ambiguous$/i.test(theirs)) return { verdict: 'disputed', reason: 'the question has more than one right answer, so the card cannot be checked against one back' };
-        if (sameOption(theirs, c.back) || sameAnswer(theirs, c.back)) return { verdict: 'ok', reason: null };
+        let theirs = cold.get(i + 1);
+        // The reader of a reply keeps a tab as its two letters, for TeX (\text).
+        if (theirs && c.back.includes('\t') && !c.back.includes('\\t')) theirs = theirs.replaceAll('\\t', '\t');
+        if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
+        if (calledOpen(theirs)) return { verdict: 'open', theirs };
+        if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };
         return { verdict: 'contested', theirs };
     });
-    const contested = verdicts.map((v, i) => ({ v, i })).filter(x => x.v.verdict === 'contested');
-    if (!contested.length) return verdicts;
-
-    // Side by side, unlabelled: a cold answer that differs is weak evidence on
-    // its own (another spelling, a shorter form of the same answer).
-    const rows = contested.map(({ v, i }, k) => {
-        const keyFirst = k % 2 === 0;
-        return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
-            a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
-    });
-    let looks = null;
-    try {
-        const { system, user } = AI_PROMPTS.feed_drill_arbiter(title, set, rows, { source, language });
-        const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' });
-        const list = parseObjectOrNull(resp, 'verdicts')?.verdicts;
-        if (Array.isArray(list)) looks = new Map(list.map((x, k) => [Number.isInteger(x?.n) ? x.n : k + 1, String(x?.correct || '').trim().toLowerCase()]));
-    } catch (err) {
-        if (err?.name === 'AbortError') throw err;
-    }
-    for (const r of rows) {
-        const look = looks?.get(r.n);
-        if (!['a', 'b', 'both', 'neither'].includes(look)) {
-            verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
-        } else if (look === 'both' || look === r.keyLabel) {
-            verdicts[r.i] = { verdict: 'ok', reason: null };
-        } else {
-            verdicts[r.i] = { verdict: 'disputed', reason: `a second model answered “${r.theirs.slice(0, 120)}”, and a closer look sided with it`, detail: { answer: r.theirs.slice(0, 200) } };
+    /** One more look at `count` cards, as `n` → its word; null when it could not be had. */
+    async function look(reply, count, said) {
+        try {
+            const list = parseObjectOrNull(await reply, 'verdicts')?.verdicts;
+            return Array.isArray(list) ? byNumber(list, count, said) : null;
+        } catch (err) {
+            if (err?.name === 'AbortError') throw err;
+            return null;
         }
     }
+
+    async function withTheBack(open) {
+        if (!open.length) return;
+        const { system, user } = AI_PROMPTS.card_open_check(title, open.map(({ i }) => group[i]), { source, language });
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_open' }), open.length, x => wordOf(x?.verdict));
+        open.forEach(({ i }, k) => {
+            const word = words?.get(k + 1);
+            verdicts[i] = Object.hasOwn(OPEN_VERDICT, word ?? '') ? OPEN_VERDICT[word] : { verdict: 'unchecked', reason: 'a second look could not be had' };
+        });
+    }
+
+    async function sideBySide(contested) {
+        if (!contested.length) return;
+        // Side by side, unlabelled: a cold answer that differs is weak evidence on
+        // its own (another spelling, a shorter form of the same answer).
+        const rows = contested.map(({ v, i }, k) => {
+            const keyFirst = k % 2 === 0;
+            return { i, theirs: v.theirs, keyLabel: keyFirst ? 'a' : 'b', n: k + 1, prompt: group[i].front,
+                a: keyFirst ? group[i].back : v.theirs, b: keyFirst ? v.theirs : group[i].back };
+        });
+        const { system, user } = AI_PROMPTS.card_arbiter(title, rows, { source, language });
+        const words = await look(generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'assistant_check', callId: 'verify.card_arbiter' }), rows.length, x => x);
+        for (const r of rows) {
+            const word = pairWord(words?.get(r.n), r.keyLabel);
+            if (!['a', 'b', 'both', 'different', 'neither'].includes(word)) {
+                verdicts[r.i] = { verdict: 'unchecked', reason: 'a second look could not be had' };
+            } else if (word === 'both' || word === r.keyLabel) {
+                verdicts[r.i] = { verdict: 'ok', reason: null };
+            } else if (word === 'different') {
+                verdicts[r.i] = OPEN_VERDICT.many;
+            } else if (word === 'neither') {
+                // It sided with nobody: the other answer is not shown as the right one.
+                verdicts[r.i] = OPEN_VERDICT.wrong;
+            } else {
+                verdicts[r.i] = { verdict: 'disputed', reason: `a second model answered “${r.theirs.slice(0, 120)}”, and a closer look sided with it`, detail: { answer: r.theirs.slice(0, 200) } };
+            }
+        }
+    }
+
+    const of = (kind) => verdicts.map((v, i) => ({ v, i })).filter(x => x.v.verdict === kind);
+    await Promise.all([sideBySide(of('contested')), withTheBack(of('open'))]);
     return verdicts;
 }
 
