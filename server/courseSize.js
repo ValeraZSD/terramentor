@@ -7,9 +7,13 @@
 // sections at or under BATCH_MAX, so a phase's topics are written by the batched
 // call, which also sees every sibling.
 
+/** @typedef {'small' | 'standard' | 'full' | 'medium'} CourseSize */
+/** @typedef {{ phases: number[], sections: number[], topics: number[] }} SizeRanges  each [fewest, most] */
+
 /**
  * Each size's range per level: [fewest asked for, most kept]. `small`, not
  * 'short': a short course is the one with no phases (SHORT_TOPICS).
+ * @type {Readonly<Record<CourseSize, Readonly<SizeRanges>>>}
  */
 export const COURSE_SIZES = Object.freeze({
     small: Object.freeze({ phases: [2, 4], sections: [2, 4], topics: [3, 5] }),
@@ -28,7 +32,10 @@ export const COURSE_SIZES = Object.freeze({
  */
 export const SHORT_TOPICS = Object.freeze([3, topicRange('medium')[0]]);
 
-/** The sizes the phase plan chooses between; `medium` is the learner's alone. */
+/**
+ * The sizes the phase plan chooses between; `medium` is the learner's alone.
+ * @type {readonly CourseSize[]}
+ */
 export const PLAN_SIZES = Object.freeze(['small', 'standard', 'full']);
 
 /** A plan that names no size, or one we do not know, is a standard course. */
@@ -37,11 +44,13 @@ export const DEFAULT_COURSE_SIZE = 'standard';
 /**
  * The size a reply named, or the default. 'short' reads as `small`: a model
  * answering it judged the course small, and the default would make it larger.
+ * @param {unknown} value
+ * @returns {CourseSize}
  */
 export function readCourseSize(value) {
     const key = String(value ?? '').trim().toLowerCase();
     if (key === 'short') return 'small';
-    return PLAN_SIZES.includes(key) ? key : DEFAULT_COURSE_SIZE;
+    return PLAN_SIZES.find(size => size === key) ?? DEFAULT_COURSE_SIZE;
 }
 
 /**
@@ -50,6 +59,7 @@ export function readCourseSize(value) {
  */
 export const SIZE_CHOICES = Object.freeze(['auto', 'short', 'medium', 'full']);
 
+/** @param {unknown} value */
 export function readSizeChoice(value) {
     const key = String(value ?? '').trim().toLowerCase();
     return SIZE_CHOICES.includes(key) ? key : 'auto';
@@ -61,6 +71,8 @@ export function readSizeChoice(value) {
  * plan's own "small" is raised to standard; Short reaches the phases only when
  * its material was too long for one level (or the short answer failed), and
  * is then the smallest phased size; Auto keeps the plan's call.
+ * @param {string} choice @param {CourseSize} planned
+ * @returns {CourseSize}
  */
 export function sizeFromChoice(choice, planned) {
     if (choice === 'medium') return 'medium';
@@ -69,7 +81,10 @@ export function sizeFromChoice(choice, planned) {
     return planned;
 }
 
-/** Fewest and most topics a phased size can come to. */
+/**
+ * Fewest and most topics a phased size can come to.
+ * @param {CourseSize} size
+ */
 export function topicRange(size) {
     const s = COURSE_SIZES[size];
     return [s.phases[0] * s.sections[0] * s.topics[0], s.phases[1] * s.sections[1] * s.topics[1]];
@@ -79,6 +94,7 @@ export function topicRange(size) {
  * The size of a course whose phases already exist (a continued creation): the
  * smallest whose phase range holds them. The size is not stored; the phase
  * count is.
+ * @param {number} n
  */
 export function sizeForPhaseCount(n) {
     for (const key of PLAN_SIZES) {
@@ -87,7 +103,10 @@ export function sizeForPhaseCount(n) {
     return 'full';
 }
 
-/** "2 to 4": a level's range as a prompt states it. */
+/**
+ * "2 to 4": a level's range as a prompt states it.
+ * @param {readonly number[]} range
+ */
 export const rangeText = ([lo, hi]) => `${lo} to ${hi}`;
 
 // Sentence punctuation a model adds or drops at the ends of a title. Only
@@ -99,6 +118,7 @@ const END_PUNCTUATION = /^[\s.,;:!?…'"«»“”„‘’()[\]]+|[\s.,;:!?…'
  * A key for 'the same title': case, spacing, composed form and end punctuation
  * do not count; every letter, mark, digit and symbol does, in any script (a
  * mark separates two Devanagari or Thai words).
+ * @param {unknown} title
  */
 export function titleKey(title) {
     return String(title ?? '').normalize('NFKC').toLowerCase()
@@ -111,6 +131,7 @@ export function titleKey(title) {
  * "Vocabulary") may rightly head a part in every unit, and dropping one of
  * those would lose a part the course needs. A script written without spaces
  * reads as one word, so its titles are only compared between siblings.
+ * @param {string} key
  */
 function specific(key) {
     return (key.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) || []).length >= 3;
@@ -121,6 +142,9 @@ function specific(key) {
  * in `items`, or a specific title already in `seen`. Kept titles are added to
  * `seen`. A list where every item repeats is kept whole: an empty level is
  * reported as a failure, a repeated part is the smaller harm.
+ * @template {{ title?: unknown }} T
+ * @param {T[]} items @param {Set<string>} seen @param {number} max
+ * @returns {T[]}
  */
 export function keepNew(items, seen, max) {
     const fresh = [];

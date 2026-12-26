@@ -3,7 +3,7 @@
 Terramentor runs as a desktop program on Windows, macOS and Linux: download a
 zip, unpack it, double-click (on a Mac, drag the app into Applications first).
 On Windows an installer is the other way in. The app carries its own runtime,
-so your machine needs nothing else, and there is no account.
+so your machine needs nothing else, and you need no account.
 
 This page is for two readers: someone running it, and someone changing how it
 is built. The first half is for the first reader.
@@ -11,7 +11,7 @@ is built. The first half is for the first reader.
 ## Running it
 
 Get the zip for your system from the
-[releases page](https://github.com/ValeraZSD/terramentor/releases) and unpack it
+[latest release](https://github.com/ValeraZSD/terramentor/releases/latest) and unpack it
 into a folder where it can stay: `C:\Apps`, `~/Applications`, a USB stick. Updates
 replace the app inside that folder, so keep it out of folders you clear out from
 time to time, such as Downloads.
@@ -305,7 +305,7 @@ the field holds a password, so if the strip does not say it, pause before you
 type anything private. It needs Windows 10
 version 2004 or later; on an older Windows, and on macOS and Linux, it watches a
 window you share through the browser and marks a copy of it in the app. What it
-reads and sends: [SECURITY.md](../SECURITY.md), "The screen teacher".
+reads and sends: [SECURITY.md](SECURITY.md), "The screen teacher".
 
 ### Something is wrong
 

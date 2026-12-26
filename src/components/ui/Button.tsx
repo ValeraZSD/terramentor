@@ -87,6 +87,8 @@ interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'block
     icon: ReactNode;
     /** Show the label as a tooltip too (default on — the icon is rarely obvious). */
     tooltip?: boolean;
+    /** A circle: only for a control that is also a light saying whether something is on (a microphone). */
+    round?: boolean;
 }
 
 /**
@@ -95,7 +97,7 @@ interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'trailing' | 'block
  * mystery to everyone, not only to a screen reader.
  */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-    { variant = 'quiet', size = 'md', label, icon, tooltip = true, busy, className, disabled, type = 'button', ...rest }, ref,
+    { variant = 'quiet', size = 'md', label, icon, tooltip = true, round, busy, className, disabled, type = 'button', ...rest }, ref,
 ) {
     return (
         <button
@@ -105,7 +107,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
             title={tooltip ? label : undefined}
             disabled={disabled || busy}
             aria-busy={busy || undefined}
-            className={cx(CONTROL_BASE, CONTROL_SIZE_ICON[size], CONTROL_VARIANT[variant], 'shrink-0', className)}
+            className={cx(CONTROL_BASE, CONTROL_SIZE_ICON[size], CONTROL_VARIANT[variant], 'shrink-0', round && '!rounded-full', className)}
             {...rest}
         >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : icon}

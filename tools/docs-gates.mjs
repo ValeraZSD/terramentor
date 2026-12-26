@@ -52,7 +52,7 @@ const en = JSON.parse(readFileSync(join(ROOT, 'src', 'locales', 'en.json'), 'utf
 const LABELS = new Set(Object.values(en).filter((v) => typeof v === 'string').map((v) => v.trim()));
 
 /** The shipped documents a reader follows: the README, the guides in docs/, contributing and security. */
-const DOCS = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md',
+const DOCS = ['README.md', 'CONTRIBUTING.md', '.github/SECURITY.md',
     ...readdirSync(join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).map((f) => `docs/${f}`)];
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 

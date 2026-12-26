@@ -296,7 +296,7 @@ export default {
         if (globalThis.__chainBroken) throw new TypeError('chain hook broke');
         if (globalThis.__chainAnswer !== undefined) return globalThis.__chainAnswer;
         if (globalThis.__passThrough) return chain;
-        if (job === 'conversation' && globalThis.__chainFinal) {
+        if ((job === 'conversation' && globalThis.__chainFinal) || globalThis.__chainFinal === job) {
             throw Object.assign(new Error('Paused until June'), { final: true, messageKey: 'Paused until {{when}}', params: { when: 'June' } });
         }
         if (job === 'vision') throw Object.assign(new Error('no vision now'), { unavailable: true });
@@ -507,6 +507,18 @@ function call(path, { method = 'GET', headers = {}, body } = {}) {
         try { aiJobs.firstChoice('conversation'); } catch (e) { probe = e; }
     } finally { globalThis.__chainBroken = false; }
     ok('a chain hook that breaks costs the status only the name of the chat model', probe instanceof TypeError && chainThrew.status === 200 && chainThrew.json?.chatModel === null, `${probe} ${chainThrew.status} ${JSON.stringify(chainThrew.json?.chatModel)}`);
+
+    // A spent allowance: the job has a model, and the module refuses every call
+    // for now. An invitation to start a course asks for the second.
+    {
+        const up = { available: true, models: [{ name: aiJobs.firstChoice('courses')?.model }] };
+        const open = aiJobs.jobOpen('courses', up);
+        globalThis.__chainFinal = 'courses';
+        let spent, shut;
+        try { spent = await call('/api/ai/status'); shut = aiJobs.jobOpen('courses', up); } finally { globalThis.__chainFinal = false; }
+        ok('a course can be started now with a model that answers, and not while the module refuses them all', open === true && shut === false && spent.status === 200 && spent.json?.coursesReady === true && spent.json?.coursesNow === false,
+            JSON.stringify([open, shut, spent.json?.coursesReady, spent.json?.coursesNow]));
+    }
 
     // A chat turn the module refuses reaches no model: the question, asked
     // again word for word, keeps the one it was really sent to.

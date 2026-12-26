@@ -17,7 +17,11 @@ export const MAX_STRETCHES = 40;
 export const KEEP_DAYS = 366;
 export const MAX_STORED = KEEP_DAYS + MAX_STRETCHES;
 
-/** Is this the list `days_off` holds? */
+/**
+ * Is this the list `days_off` holds?
+ * @param {unknown} list
+ * @returns {list is DaysOff[]}
+ */
 export function isDaysOffList(list) {
     return Array.isArray(list) && list.length <= MAX_STORED && new Set(list.map(b => b?.id)).size === list.length
         && list.every(b => b && typeof b === 'object' && Number.isSafeInteger(b.id) && b.id > 0
@@ -33,6 +37,7 @@ export function isDaysOffList(list) {
  * @returns {OffRange[]}
  */
 export function offRanges(list) {
+    /** @type {OffRange[]} */
     const parts = [];
     for (const { first, last, study_day: study } of list) {
         if (!study) { parts.push({ first, last }); continue; }
@@ -40,6 +45,7 @@ export function offRanges(list) {
         if (study < last) parts.push({ first: addDays(study, 1), last });
     }
     parts.sort((a, b) => (a.first < b.first ? -1 : 1));
+    /** @type {OffRange[]} */
     const out = [];
     for (const p of parts) {
         const before = out.at(-1);
@@ -74,7 +80,11 @@ export const HORIZON = 366;
  * for on one day, `done` once no card was left.
  * @typedef {{ gap: string, from: string, perDay: number | null, chosen?: boolean, more?: { day: string, shares: number }, done?: boolean }} CatchUpPlan
  */
-/** Is this the plan `catch_up` holds? */
+/**
+ * Is this the plan `catch_up` holds?
+ * @param {any} p
+ * @returns {p is CatchUpPlan}
+ */
 export function isCatchUpPlan(p) {
     return !!p && typeof p === 'object' && !Array.isArray(p) && isScheduleDate(p.gap) && isScheduleDate(p.from) && p.gap < p.from
         && (p.perDay === null || (Number.isSafeInteger(p.perDay) && p.perDay > 0 && p.perDay <= 1_000_000))
@@ -83,10 +93,16 @@ export function isCatchUpPlan(p) {
         && Object.keys(p).every(key => ['gap', 'from', 'perDay', 'chosen', 'more', 'done'].includes(key));
 }
 
-/** Is this pile more than one sitting for a learner who does `usual` reviews a day? */
+/**
+ * Is this pile more than one sitting for a learner who does `usual` reviews a day?
+ * @param {number} cards @param {number} usual
+ */
 export const isPile = (cards, usual) => cards > Math.max(SMALL_PILE, usual * PILE_SHARE);
 
-/** How many days a pile is best shared over: about twice the usual day's reviews, two days to two weeks. */
+/**
+ * How many days a pile is best shared over: about twice the usual day's reviews, two days to two weeks.
+ * @param {number} cards @param {number} usual
+ */
 export const suggestedDays = (cards, usual) => Math.min(LONGEST_SUGGESTED, Math.max(2, Math.ceil(cards / (2 * Math.max(LEAST_USUAL, usual)))));
 
 /**
@@ -109,14 +125,20 @@ export function lastDay(perDay, owed, coming, off = () => false, today = perDay)
     return null;
 }
 
-/** The days from today that hold `studyDays` days of study: longer than that when days off are in between. */
+/**
+ * The days from today that hold `studyDays` days of study: longer than that when days off are in between.
+ * @param {number} studyDays @param {(k: number) => boolean} [off]
+ */
 export function spanOf(studyDays, off = () => false) {
     let left = studyDays;
     for (let k = 0; k < HORIZON; k++) if (!off(k) && --left <= 0) return k + 1;
     return HORIZON;
 }
 
-/** The days of study in the first `days` days. */
+/**
+ * The days of study in the first `days` days.
+ * @param {number} days @param {(k: number) => boolean} [off]
+ */
 export function studyDaysIn(days, off = () => false) {
     let n = 0;
     for (let k = 0; k < days; k++) if (!off(k)) n++;
@@ -128,6 +150,7 @@ export function studyDaysIn(days, off = () => false) {
  * off among them. The exact fewest: asking again for the length a choice really
  * takes gives that same choice back. `done`: how many of `owed` were reviewed
  * today already; beyond a share, they leave less for the days after.
+ * @param {number} days @param {number} owed @param {number[]} coming @param {(k: number) => boolean} [off] @param {number} [done]
  */
 export function perDayFor(days, owed, coming, off = () => false, done = 0) {
     let total = owed;
@@ -150,10 +173,12 @@ export function perDayFor(days, owed, coming, off = () => false, done = 0) {
  * `current` (cards a day) is among them, unless days off keep it from ending
  * within `HORIZON`: then `current` is null in the answer.
  * `done`: reviewed today already. `shares`: how many days' worth today asks for.
+ * @param {{ owed: number, coming: number[], usual: number, current?: number | null, off?: (k: number) => boolean, done?: number, shares?: number }} input
  */
 export function speeds({ owed, coming, usual, current = null, off = () => false, done = 0, shares = 1 }) {
     const suggest = suggestedDays(owed, usual);
     const all = { days: 1, perDay: owed, last: 0 };
+    /** @param {number} perDay @param {number} [n] */
     const at = (perDay, n = 1) => {
         const last = lastDay(perDay, owed, coming, off, Math.max(perDay * n, done));
         return last == null ? null : { days: last + 1, perDay, last };

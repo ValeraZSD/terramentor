@@ -2529,6 +2529,10 @@ export interface AIStatus {
     chatReady?: boolean;
     /** The same for writing a course (the `courses` job). */
     coursesReady?: boolean;
+    /** False when a course started now would be refused: no model for it, none
+     *  that answers (`available` is the main model's alone), or an extension
+     *  holds every model back for now (a spent allowance). */
+    coursesNow?: boolean;
     /** The server sets the model itself and refuses a change to it (an
      *  extension's `settingRefusal` on the provider), so no screen offers one. */
     modelFixed?: boolean;
@@ -3092,6 +3096,8 @@ export interface ProjectCompletion {
     complete: boolean;
     /** Already seen and dismissed. Stops the screen opening itself twice. */
     celebrated: boolean;
+    /** Opened up again after an earlier ending: this one gets the short film. */
+    again: boolean;
     project: {
         id: number;
         name: string;
@@ -3145,6 +3151,33 @@ export interface ProjectCompletion {
         /** Something was done here before the clock started: the total is real but not the whole. */
         partial: boolean;
     } | null;
+}
+
+/**
+ * The walk through a finished course (`GET /api/projects/:id/completion/scene`),
+ * for the globe that ends it. Nothing in it is estimated: what nobody dated or
+ * timed is null.
+ */
+export interface CompletionScene {
+    /** In the order they were finished, the undated last. `order` is the place in the outline. */
+    topics: {
+        id: number;
+        title: string;
+        section: string | null;
+        sectionId: number | null;
+        order: number;
+        day: string | null;
+        ms: number | null;
+        skipped: boolean;
+    }[];
+    /** Section headings: they have land on the map but are not topics. */
+    headings: number[];
+    /** A deck's cards by the day they were first met, the undated first. Null for a course of topics. */
+    cards: { day: string | null; n: number }[] | null;
+    /** What a day's value counts: milliseconds studied, or things done. */
+    measure: 'time' | 'count';
+    /** Every calendar day from the first to the last, the days off with 0. */
+    days: { day: string; value: number }[];
 }
 
 /** One row of Recently deleted (GET /api/deleted, server/softDelete.js `listDeleted`). */
