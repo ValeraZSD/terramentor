@@ -985,7 +985,12 @@ export function takeTalkDraft(): { text: string; said: Promise<boolean> | null }
 const speaksOf = (s: Talk) => (b: PreparedBox) => s.phase === 'idle' || b.in === s.conversationId;
 /** How many prepared changes the learner has yet to see. */
 export const preparedCount = (s: Talk): number => s.prepared.filter(speaksOf(s)).reduce((n, b) => n + b.n, 0);
-const dropPrepared = (gone: (b: PreparedBox) => boolean) => { if (get().prepared.some(gone)) set(s => ({ prepared: s.prepared.filter(b => !gone(b)) })); };
+const dropPrepared = (gone: (b: PreparedBox) => boolean) => {
+    if (!get().prepared.some(gone)) return;
+    const prepared = get().prepared.filter(b => !gone(b));
+    // With none left, a press for them is over too: it would open the next one by itself.
+    set(prepared.length ? { prepared } : { prepared, showPrepared: false });
+};
 /** The learner put the line away. What it spoke of stays in its conversation. */
 export const clearPrepared = () => { dropPrepared(speaksOf(get())); set({ showPrepared: false }); };
 /** The learner has these answers in view, or they are no longer there. */

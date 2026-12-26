@@ -2395,8 +2395,9 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         for (const id of preparedHere) missedRef.current.delete(id);
         if (missed !== undefined) setBoxShown({ in: conversationId!, row: missed });
         // Scrolled up in what was said, the reader is left where they are.
-        else if (newest !== followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
-        followedRef.current = newest;
+        else if (newest > followedRef.current && followTalkRef.current) setBoxShown({ in: conversationId!, row: null });
+        // The newest left may be an older one, once the last was seen.
+        followedRef.current = Math.max(followedRef.current, newest);
     }, [open, covered, inSight, streaming, prepared, preparedHere, bringPrepared, conversationId, showList, loadingHistory, talking]);
     useEffect(() => {
         if (!boxShown) return;
@@ -2404,6 +2405,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         if (!open || streaming || showList || boxShown.in !== conversationId) { setBoxShown(null); return; }
         return scroll.holdBottom(boxShown.row === null ? undefined : `[data-message-id="${boxShown.row}"]`);
     }, [boxShown, open, streaming, showList, conversationId, scroll]);
+    // Closed again before it could go there: a later opening is for something else.
+    const wasOpenRef = useRef(open);
+    useEffect(() => {
+        if (wasOpenRef.current && !open) useTalk.setState({ showPrepared: false });
+        wasOpenRef.current = open;
+    }, [open]);
     // Seen is what stands in the view to its foot, where its button is.
     useEffect(() => {
         const log = scroll.ref.current;
@@ -2416,11 +2423,12 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                 return row && row.bottom >= view.top && row.bottom <= view.bottom + 8;
             }));
         };
-        look();
+        // From the next frame: by then the log stands where it is brought or was left, and a page in the background draws none.
+        const first = requestAnimationFrame(look);
         log.addEventListener('scroll', look, { passive: true });
         const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(look);
         watch?.observe(content);
-        return () => { log.removeEventListener('scroll', look); watch?.disconnect(); };
+        return () => { cancelAnimationFrame(first); log.removeEventListener('scroll', look); watch?.disconnect(); };
     }, [inSight, loadingHistory, preparedHere, messages, boxShown, docked, scroll]);
     // The conversation on screen was read before they were stored, or could not be read since: once more, and what
     // is still not in it was deleted.
@@ -2431,8 +2439,14 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const lacking = preparedHere.filter(id => !heldIds.has(id) && !soughtRef.current.has(id));
         if (!lacking.length) return;
         for (const id of lacking) soughtRef.current.add(id);
-        loadHistory(conversationId)
-            .then(rows => { if (rows) preparedSeen(lacking.filter(id => !rows.some(m => m.id === id))); })
+        const reading = loadHistory(conversationId);
+        const seq = loadSeqRef.current;
+        reading
+            .then(rows => {
+                if (rows && loadSeqRef.current === seq) preparedSeen(lacking.filter(id => !rows.some(m => m.id === id)));
+                // A question went out or it was read again meanwhile: these rows may be older, so it is looked up again.
+                else for (const id of lacking) soughtRef.current.delete(id);
+            })
             .catch(() => { /* read again when the assistant is next opened */ });
     }, [inSight, loadingHistory, streaming, talking, preparedHere, heldIds, conversationId, loadHistory]);
 

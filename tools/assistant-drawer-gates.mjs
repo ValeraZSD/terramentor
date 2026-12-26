@@ -1801,13 +1801,15 @@ section('a change the tutor prepared, with the assistant closed');
     const B7 = [{ id: 41, in: 7, n: 1 }];
     const watched = new Map();
     p.w.ResizeObserver = class { constructor(f) { this.f = f; } observe(el) { watched.set(this, [...(watched.get(this) ?? []), el]); } unobserve() { } disconnect() { watched.delete(this); } };
-    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
+    /** What is in view is looked at from the next frame. */
+    const frame = () => p.act(async () => { await new Promise(r => setTimeout(r, 40)); await settle(); });
+    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); await frame(); };
     const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
     const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
     const press = (name, at) => [...line(at).querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
     const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
     const card = 'It is on your screen.\n\n```card\ntopic: 1:12\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
-    const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); };
+    const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); await frame(); };
     await p.mount();
     await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
     await read();
@@ -1833,6 +1835,7 @@ section('a change the tutor prepared, with the assistant closed');
     await open(true); await read();
     check('...and an assistant open under the review has not shown it', !!line(cover) && useTalk.getState().prepared.length === 1);
     await p.act(async () => { review.unmount(); await settle(); });
+    await frame();
     check('seen in the open assistant, it is not said any more', !line() && useTalk.getState().prepared.length === 0 && p.text().includes('It is on your screen.'), p.text().slice(-300));
 
     // The talk is over, and the reader is in another conversation when the line is pressed.
@@ -1991,6 +1994,63 @@ section('a change the tutor prepared, with the assistant closed');
     await p.answer(/\/ai\/conversations\/9\/messages$/, json(NINE)); await nine({ 61: 400, 64: 1500 });
     await scrollTo(1500);
     check('a change that is no longer in its conversation is let go', left() === '', left());
+
+    // Two came while something lay over the open conversation, its reader at the end of the talk: the first is
+    // brought up, also when the second stood in view at the log's end before that.
+    const TWO = [{ id: 61, in: 9, n: 1 }, { id: 64, in: 9, n: 1 }];
+    const under9 = async (then) => {
+        let lid = null;
+        await p.act(async () => { lid = mountTalk(cover, p.w.__gate.Review); await settle(); });
+        await then();
+        await p.act(async () => { lid.unmount(); await settle(); });
+        await frame();
+    };
+    await set({ phase: 'live', conversationId: 9, title: 'Waves', begun: 2, turns: [] });
+    await nine({ 61: 400, 64: 1500 });
+    await set({ phase: 'idle', over: null });
+    await nine({ 61: 400, 64: 1500 });
+    await grow(2000);
+    await under9(async () => { await set({ prepared: TWO }); log.scrollTop = 1500; });
+    await grow(2050);
+    check('of two that waited under a card review the first is brought up, and the second still waits', log.scrollTop === 400 && left() === '64', [log.scrollTop, left()]);
+
+    // A page that is not looked at draws no frames: what comes then has not been seen.
+    await set({ prepared: [] });
+    await scrollTo(1500);
+    const draws = p.w.requestAnimationFrame;
+    const waiting = [];
+    p.w.requestAnimationFrame = (f) => waiting.push(f);
+    await set({ prepared: [{ id: 64, in: 9, n: 1 }] });
+    const hidden = left();
+    p.w.requestAnimationFrame = draws;
+    await p.act(async () => { for (const f of waiting) f(0); await settle(); });
+    check('a change that comes while the page is in the background waits until the page is looked at', hidden === '64' && left() === '', [hidden, left()]);
+
+    // Asked again for a conversation that lacked it, and a question goes out before the answer: what is on screen says nothing about it.
+    await open(false);
+    await set({ prepared: [{ id: 65, in: 9, n: 1 }] });
+    await open(true);
+    await frame();
+    const asked = p.requests.some(q => !q.answered && /\/ai\/conversations\/9\/messages$/.test(q.url));
+    await p.type('And then?');
+    await p.answer(/\/ai\/conversations\/9\/messages$/, json([...NINE, msg(65, 'assistant', card)]));
+    check('an older reading of the conversation does not take a change for deleted', asked && left() === '65', [asked, left()]);
+    const reply = p.stream();
+    await p.answer(/\/ai\/assistant\/stream$/, reply.response);
+    await reply.frame({ taskId: 't9' });
+    await reply.frame({ conversationId: 9 });
+    await reply.frame({ done: true, content: 'Next.', assistantMessageId: 67 });
+    await nine({ 61: 400, 64: 1500 });
+
+    // A press the assistant could not follow yet is over with what it was for, and with the assistant closed again.
+    await set({ prepared: B7, showPrepared: true });
+    await p.act(async () => { p.w.__gate.talk.preparedSeen([41]); await settle(); });
+    check('a press for a change that was seen meanwhile is over', useTalk.getState().showPrepared === false);
+    await under9(async () => {
+        await set({ prepared: B7, showPrepared: true });
+        await open(false);
+        check('...as is one whose assistant was closed again', useTalk.getState().showPrepared === false && left() === '41', left());
+    });
 
     // Pressed while an answer is still being written in another conversation: the line stays until the assistant can go there.
     await open(false);
