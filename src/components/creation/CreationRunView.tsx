@@ -61,6 +61,12 @@ import {
 /** Only for who picks it: the library's globe is a good deal of code. */
 const CreationGlobe = lazy(() => import('./CreationGlobe'));
 
+/** Whether this computer gives topics their places by meaning, as it last said. The switch between the
+ *  pictures takes room beside the buttons: known before the screen opens, the first picture leaves it free. */
+let givesPlaces: boolean | null = null;
+export const askForPlaces = () => api.getEmbeddingStatus({ probe: false }).then(
+    s => { givesPlaces = s.config.enabled && s.config.vecAvailable; }, () => { });
+
 /** `pressed`: the words have begun to go and the page under it is still the old
  *  one. From `waiting` on it is no dialog any more: the next page is opened. */
 type Going = 'open' | 'pressed' | 'waiting' | 'ebbing' | 'fading';
@@ -161,13 +167,13 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [picked, setPicked] = useState(() => useStore.getState().creationView);
     const pick = useStore(s => s.setCreationView);
     const pageTint = useStore(s => s.pageTint);
-    /** This computer gives topics their places by meaning; null while that is being asked. */
-    const [mapped, setMapped] = useState<boolean | null>(null);
+    /** Null while it is being asked. */
+    const [mapped, setMapped] = useState(givesPlaces);
+    /** The globe said there is no map after all. */
+    const unmapped = useRef(false);
     useEffect(() => {
         let gone = false;
-        api.getEmbeddingStatus({ probe: false }).then(
-            s => { if (!gone) setMapped(was => was ?? (s.config.enabled && s.config.vecAvailable)); },
-            () => { if (!gone) setMapped(was => was ?? false); });
+        void askForPlaces().then(() => { if (!gone && !unmapped.current) setMapped(givesPlaces ?? false); });
         return () => { gone = true; };
     }, []);
     const globe = picked === 'globe' && mapped !== false;
@@ -187,7 +193,7 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envOf = (ofGlobe: boolean) => [ofGlobe && `globe ${pageTint}`, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envOf = (ofGlobe: boolean) => [ofGlobe && `globe ${pageTint}`, !!mapped, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
     const envKey = envOf(globe);
     const accentRgb = useMemo(() => {
         const own = String(accent?.['--accent-rgb' as keyof CSSProperties] ?? '').trim();
@@ -546,11 +552,12 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         <CreationGlobe
                                             {...its}
                                             projectId={run.projectId ?? null}
-                                            onNone={() => {
+                                            onNone={ever => {
                                                 if (!now) return;
-                                                setMapped(false);
+                                                if (ever) { unmapped.current = true; setMapped(false); }
+                                                setPicked('islands');
                                                 change(false);
-                                                if (pressed.current) addToast('info', t("The globe cannot be drawn right now, so the islands are back."));
+                                                if (pressed.current) addToast('info', t("The globe cannot be drawn right now."));
                                             }}
                                         />
                                     </Suspense>

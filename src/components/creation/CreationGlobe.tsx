@@ -43,6 +43,10 @@ const STOP_OMEGA = 3.2;
 const CITIES_MS = 4000;
 /** A part that has no place yet is asked for again after this. */
 const AGAIN_MS = 1500;
+/** After an answer that failed the wait grows: a model that starts needs seconds, one that is away minutes. */
+const FAILED_MS = [AGAIN_MS, 10_000, 30_000];
+/** A globe that is not there yet is waited for this many times after an answer that failed. */
+const TRIES = 1;
 /** A course that is on the map already is waited for this long before the planet comes in without it. */
 const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
@@ -91,8 +95,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     onDrawn: () => void;
     onFrame: (frame: SceneFrame) => void;
     onLeft: () => void;
-    /** There is no map: this computer makes no vectors, or the model does not answer. */
-    onNone: () => void;
+    /** There is no globe to show: `ever` when this computer makes no map at all, else only now. */
+    onNone: (ever: boolean) => void;
     onNoRoom: () => void;
 }) {
     const themeTint = useStore(s => s.pageTint);
@@ -221,6 +225,9 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             } else free();
         };
 
+        let failed = 0;
+        const later = () => pause(FAILED_MS[Math.min(failed, FAILED_MS.length) - 1]);
+
         const run = async () => {
             const course = projectId;
             // Opened over a course that is on the map: the planet comes in with it, not without it and then turning.
@@ -234,36 +241,46 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 if (gone) return;
                 if (first) { nodes.current = first.nodes; setRegions(regionsRef.current = first.atlas.regions ?? NONE); }
             }
-            if (regionsRef.current === null) {
+            while (regionsRef.current === null) {
                 try {
                     const atlas = await api.getAtlas({ names: false }); // The writer has the model.
                     if (gone) return;
-                    if (atlas.off) { live.current.onNone(); return; }
-                    if (regionsRef.current === null) setRegions(atlas.regions ?? NONE);
-                } catch { if (!gone) live.current.onNone(); return; }
+                    if (atlas.off) { live.current.onNone(true); return; }
+                    setRegions(regionsRef.current = atlas.regions ?? NONE);
+                    failed = 0;
+                } catch {
+                    if (gone) return;
+                    if (++failed > TRIES) { live.current.onNone(false); return; }
+                    await later();
+                    if (gone) return;
+                }
             }
             if (course == null) return;
             const has = (id: string) => places.current.has(id);
-            let failed = 0, asked = NOT_ASKED;
+            let asked = NOT_ASKED;
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
                 const missing = wanted.filter(id => !has(id)), end = m && m.end !== null ? `${m.end}|${m.endedAt}|${wanted.length}` : '';
                 if (askDue(wanted, has, end, asked)) {
+                    // The globe that stands stays, with the places it has: what is written since gets its own when the model is back.
+                    let got: AtlasArrivals | null = null;
                     try {
                         // One that is on its way already is not asked for a second time.
                         const ask = early ?? api.mapArrivals(course);
                         early = null;
-                        const got = await ask;
-                        if (gone) return;
-                        if (!got.ready || got.atlas.off) {
-                            if (++failed > 2) { live.current.onNone(); return; }
-                        } else {
-                            failed = 0;
-                            await show(got);
-                            asked = answered(wanted, has, end, missing.length);
-                        }
-                    } catch { if (gone) return; if (++failed > 2) { live.current.onNone(); return; } }
+                        got = await ask;
+                    } catch { /* As an answer that is not ready. */ }
+                    if (gone) return;
+                    if (got?.atlas.off) { live.current.onNone(true); return; }
+                    if (!got?.ready) {
+                        failed++;
+                        await later();
+                        continue;
+                    }
+                    failed = 0;
+                    await show(got);
+                    asked = answered(wanted, has, end, missing.length);
                 }
                 // Never over: a run that ended can be continued on this same screen.
                 await pause(missing.length ? AGAIN_MS : 400);

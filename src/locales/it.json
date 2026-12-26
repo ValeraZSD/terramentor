@@ -4767,7 +4767,7 @@
   "The full record is updater.log in the logs folder beside your library.": "Il registro completo è in updater.log, nella cartella dei log accanto alla tua biblioteca.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "La chiave Gemini ha esaurito la quota o il credito. Attendi un minuto e riprova, oppure aggiungi credito in Google AI Studio.",
   "The generation stopped when the server restarted.": "La generazione si è interrotta al riavvio del server.",
-  "The globe cannot be drawn right now, so the islands are back.": "Al momento non è possibile disegnare il mappamondo, quindi tornano le isole.",
+  "The globe cannot be drawn right now.": "Al momento non è possibile disegnare il mappamondo.",
   "The highest grade must be a number from 0 to {{max}}": "Il voto massimo deve essere un numero da 0 a {{max}}",
   "The highest grade must be above the lowest": "Il voto massimo deve essere superiore a quello minimo",
   "The import could not be completed.": "Non è stato possibile completare l'importazione.",

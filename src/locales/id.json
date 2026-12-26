@@ -4219,7 +4219,7 @@
   "The full record is updater.log in the logs folder beside your library.": "Catatan lengkapnya ada di updater.log pada folder log di samping perpustakaan Anda.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Kunci Gemini kehabisan kuota atau kredit. Tunggu satu menit lalu coba lagi, atau tambahkan kredit di Google AI Studio.",
   "The generation stopped when the server restarted.": "Pembuatan dihentikan saat server dimulai ulang.",
-  "The globe cannot be drawn right now, so the islands are back.": "Bola dunia tidak dapat digambar saat ini, jadi pulau-pulau ditampilkan lagi.",
+  "The globe cannot be drawn right now.": "Bola dunia tidak dapat digambar saat ini.",
   "The highest grade must be a number from 0 to {{max}}": "Nilai tertinggi harus berupa angka dari 0 sampai {{max}}",
   "The highest grade must be above the lowest": "Nilai tertinggi harus lebih besar dari nilai terendah",
   "The import could not be completed.": "Impor tidak dapat diselesaikan.",

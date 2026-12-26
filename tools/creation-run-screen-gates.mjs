@@ -698,7 +698,7 @@ if (!HEAD) {
     await globeDrawn();
     await elapse(400);
     scene.made = 0;
-    await act(async () => globalThis.__globe.onNone());
+    await act(async () => globalThis.__globe.onNone(true));
     await elapse(400);
     globalThis.__globe = null;
     await patchRun({ phase: 'gone' });
@@ -708,9 +708,16 @@ if (!HEAD) {
     await show({});
     scene.made = 0;
     await choose('Globe');
-    await act(async () => globalThis.__globe.onNone());
+    await act(async () => globalThis.__globe.onNone(false));
     await elapse(400);
-    check('a globe that cannot be drawn leaves the islands, with a word about it', scene.made === 0 && !!sea() && !sea().closest('.pointer-events-none') && !word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now, so the islands are back.', globalThis.__toasts.join());
+    globalThis.__globe = null;
+    await patchRun({ phase: 'not now' });
+    check('a globe that cannot come now leaves the islands, with a word about it, and can be asked for again', scene.made === 0 && !!sea() && !sea().closest('.pointer-events-none') && !globalThis.__globe && word('Islands')?.getAttribute('aria-checked') === 'true' && !!word('Globe') && globalThis.__toasts.join() === 'The globe cannot be drawn right now.', globalThis.__toasts.join());
+    await choose('Globe');
+    check('...with one press', !!globalThis.__globe);
+    await act(async () => globalThis.__globe.onNone(true));
+    await elapse(400);
+    check('a computer that makes no map has no switch from then on', !!sea() && !word('Globe'));
     for (const [label, rest, how] of [['the course opened while one picture goes over the other: the page fades with both', 0, 'fading'], ['a globe that stands alone leaves by itself', 400, 'ebbing']]) {
         Object.assign(store, { creationView: 'islands', currentProjectId: 7, loading: false, dashboardLoading: false });
         await show({ status: 'complete', tree: course(4) }, { landed: 4 });

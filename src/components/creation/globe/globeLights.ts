@@ -74,7 +74,9 @@ export function placeAt(p: Place, now: number): Vec3 {
 
 /** When a topic's light begins: it needs to be written AND to have a place. */
 export function litFrom(topic: SceneTopic, place: Place): number {
-    return Math.max(topic.doneAt ?? Infinity, place.at + (place.at > 0 ? 0.35 : 0));
+    const doneAt = topic.doneAt ?? Infinity;
+    // Known since the picture began: what was written before that is lit already, without a flight.
+    return place.at > 0 ? Math.max(doneAt, place.at + 0.35) : doneAt;
 }
 
 /** How many topics the picture shows as written. One without a place counts too: the page's number is the run's. */

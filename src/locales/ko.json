@@ -4219,7 +4219,7 @@
   "The full record is updater.log in the logs folder beside your library.": "전체 기록은 라이브러리 옆 로그 폴더의 updater.log에 있어요.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "Gemini 키의 할당량이나 크레딧이 소진됐어요. 1분 정도 기다렸다가 다시 시도하거나, Google AI Studio에서 크레딧을 추가해 주세요.",
   "The generation stopped when the server restarted.": "서버가 다시 시작되면서 생성이 중단되었어요.",
-  "The globe cannot be drawn right now, so the islands are back.": "지금은 지구본을 그릴 수 없어 다시 섬으로 표시합니다.",
+  "The globe cannot be drawn right now.": "지금은 지구본을 그릴 수 없습니다.",
   "The highest grade must be a number from 0 to {{max}}": "최고 점수는 0에서 {{max}} 사이의 숫자여야 해요",
   "The highest grade must be above the lowest": "최고 점수는 최저 점수보다 커야 해요",
   "The import could not be completed.": "가져오기를 완료하지 못했어요.",

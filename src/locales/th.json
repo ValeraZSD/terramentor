@@ -4219,7 +4219,7 @@
   "The full record is updater.log in the logs folder beside your library.": "บันทึกฉบับเต็มอยู่ในไฟล์ updater.log ในโฟลเดอร์บันทึกข้างห้องสมุดของคุณ",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "คีย์ Gemini ใช้โควตาหรือเครดิตหมดแล้ว รอสักครู่แล้วลองอีกครั้ง หรือเติมเครดิตใน Google AI Studio",
   "The generation stopped when the server restarted.": "การสร้างหยุดลงเมื่อเซิร์ฟเวอร์รีสตาร์ต",
-  "The globe cannot be drawn right now, so the islands are back.": "ตอนนี้วาดลูกโลกไม่ได้ จึงกลับมาแสดงหมู่เกาะ",
+  "The globe cannot be drawn right now.": "ตอนนี้วาดลูกโลกไม่ได้",
   "The highest grade must be a number from 0 to {{max}}": "เกรดสูงสุดต้องเป็นตัวเลขตั้งแต่ 0 ถึง {{max}}",
   "The highest grade must be above the lowest": "เกรดสูงสุดต้องสูงกว่าเกรดต่ำสุด",
   "The import could not be completed.": "ไม่สามารถนำเข้าให้เสร็จสมบูรณ์ได้",

@@ -47,12 +47,41 @@ export function creationPaths(projectId) {
     return paths;
 }
 
+/** @typedef {{ atlas: Awaited<ReturnType<typeof buildAtlas>>, nodes: { id: number, path: string }[], ready: boolean }} Arrivals */
+
+/** @type {Map<number, { now: Promise<Arrivals>, next: Promise<Arrivals> | null }>} */
+const asks = new Map();
+
 /**
  * The map with everything the course has so far, and its nodes by path.
  *
+ * One at a time per course, and at most one waiting: vectors are made behind whatever
+ * else is being embedded, and a page that gave up on its request asks again. The one
+ * that waits begins after the first, so it has what was saved while that one ran.
+ *
  * @param {number} projectId
+ * @returns {Promise<Arrivals>}
  */
-export async function mapArrivals(projectId) {
+export function mapArrivals(projectId) {
+    const known = asks.get(projectId);
+    if (known) return known.next ??= known.now.then(() => begin(projectId), () => begin(projectId));
+    return begin(projectId);
+}
+
+/** @param {number} projectId */
+function begin(projectId) {
+    const mine = { now: arrivalsNow(projectId), next: /** @type {Promise<Arrivals> | null} */ (null) };
+    asks.set(projectId, mine);
+    const over = () => { if (asks.get(projectId) === mine && !mine.next) asks.delete(projectId); };
+    mine.now.then(over, over);
+    return mine.now;
+}
+
+/**
+ * @param {number} projectId
+ * @returns {Promise<Arrivals>}
+ */
+async function arrivalsNow(projectId) {
     // A sweep that failed altogether gives nothing back.
     const sweep = /** @type {{ status?: string | null, skipped?: unknown } | undefined} */ (await syncNodeEmbeddings());
     // Naming regions is a model call each: it waits for the run's own model to be free.

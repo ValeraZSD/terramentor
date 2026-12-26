@@ -4493,7 +4493,7 @@
   "The full record is updater.log in the logs folder beside your library.": "Het volledige logboek is updater.log in de map logs naast je bibliotheek.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "De Gemini-sleutel heeft geen quotum of tegoed meer. Wacht een minuut en probeer het opnieuw, of voeg tegoed toe in Google AI Studio.",
   "The generation stopped when the server restarted.": "Het genereren stopte toen de server opnieuw startte.",
-  "The globe cannot be drawn right now, so the islands are back.": "De wereldbol kan nu niet worden getekend, dus de eilanden zijn terug.",
+  "The globe cannot be drawn right now.": "De wereldbol kan nu niet worden getekend.",
   "The highest grade must be a number from 0 to {{max}}": "Het hoogste cijfer moet een getal van 0 tot {{max}} zijn",
   "The highest grade must be above the lowest": "Het hoogste cijfer moet boven het laagste liggen",
   "The import could not be completed.": "De import kon niet worden voltooid.",

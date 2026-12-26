@@ -5589,7 +5589,7 @@
   "The full record is updater.log in the logs folder beside your library.": "السجل الكامل هو updater.log في مجلد السجلات بجانب مكتبتك.",
   "The Gemini key has run out of quota or credit. Wait a minute and try again, or add credit to it in Google AI Studio.": "نفدت حصة مفتاح Gemini أو رصيده. انتظر دقيقة ثم أعد المحاولة، أو أضف رصيدًا إليه في Google AI Studio.",
   "The generation stopped when the server restarted.": "توقف التوليد عند إعادة تشغيل الخادم.",
-  "The globe cannot be drawn right now, so the islands are back.": "لا يمكن رسم الكرة الأرضية الآن، لذلك عادت الجزر.",
+  "The globe cannot be drawn right now.": "لا يمكن رسم الكرة الأرضية الآن.",
   "The highest grade must be a number from 0 to {{max}}": "يجب أن تكون أعلى درجة رقما من 0 إلى {{max}}",
   "The highest grade must be above the lowest": "يجب أن تكون أعلى درجة أكبر من أدنى درجة",
   "The import could not be completed.": "تعذر إكمال الاستيراد.",

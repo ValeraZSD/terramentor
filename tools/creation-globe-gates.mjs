@@ -13,7 +13,7 @@
 
 import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -134,6 +134,14 @@ else {
     const later = placesOf(second.atlas);
     check('the next part joins, and the first one is still there', more.every(id => later.has(id)) && topics.every(id => later.has(id)));
 
+    // A page that gave up on its request asks again.
+    const asks = [mapArrivals(course)], late = addNode(course, phase, 'Coins saved meanwhile', 8);
+    asks.push(mapArrivals(course), mapArrivals(course));
+    check('asked again while it works, one more waits, and no third', asks[0] !== asks[1] && asks[1] === asks[2]);
+    await asks[0];
+    const has = placesOf((await asks[1]).atlas).has(late), fresh = mapArrivals(course);
+    check('...which has what was saved since, and what is asked later is a question of its own', has && fresh !== asks[1] && (await fresh).ready);
+
     addNode(course, phase, 'Coins of a model that is away', 9);
     down = true;
     const without = await mapArrivals(course);
@@ -183,6 +191,7 @@ console.log('\n--- the lights ---');
     check('a topic that is not written stays dark', L.litFrom(b, at(2)) === Infinity);
     check('one that is written is lit when it is written', L.litFrom(a, at(2)) === a.doneAt);
     check('...or as soon as it has a place, when that comes later', L.litFrom(a, at(20)) > 20 && L.litFrom(a, at(20)) < 21);
+    check('...and what was written before the picture began is lit in its first frame, without a flight', L.litFrom({ ...a, doneAt: -1000 }, at(0)) === -1000 && L.litFrom({ ...a, doneAt: null }, at(0)) === Infinity);
     check('it is counted when its spark lands, not before',
         L.landedAt(L.sceneAt(m, a.doneAt + L.LANDED_S - 0.05)) === 0 && L.landedAt(L.sceneAt(m, a.doneAt + L.LANDED_S + 0.05)) === 1);
     check('a spark is counted before it is out of the air', L.LANDED_S <= L.FLIGHT_S);
@@ -281,33 +290,224 @@ console.log('\n--- the lights ---');
         check('...and continued, what it writes then is', L.askDue([...wanted, 'p1'], has, '', asked) && L.askDue([...wanted, 'p1'], has, 'done|9', asked));
         check('...and continued to an end with nothing new in it, once more again', !L.askDue(wanted, has, '', asked) && L.askDue(wanted, has, 'done|14', asked));
     }
-    const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
-    check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',
-        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.includes('holding.current = true') && src.indexOf('holding.current = true') < src.indexOf('globe.current?.atRest(REST_PX), by - performance.now()')
-        && /const ends = \(\) => \{ veil\.remove\(\); free\(\); \};/.test(src));
-    check('...nor before its longest turn is over', Number(/const REST_MS = (\d+)/.exec(src)?.[1]) >= 8000);
-    check('a run continued on this screen gets its new places: the asking does not end with the run',
-        /while \(!gone\) \{[\s\S]*?await pause\(missing\.length \? AGAIN_MS : 400\);\n\s*\}/.test(src.replace(/\r/g, '')) && !/m\?\.end[^\n]*\) return;/.test(src));
-    check('a planet the learner takes does not start to turn again', /onTake: \(\) => \{ taken\.current = true; setDrift\(false\); \}/.test(src) && /if \(!taken\.current\) setDrift\(true\)/.test(src) && src.match(/setDrift\(true\)/g).length === 1);
-    check('new land has no names while the still lies over it, and has them as the still goes',
-        /veiled\.current = !!veil;\r?\n\s*nodes\.current = next\.nodes;\r?\n\s*setRegions/.test(src) && src.indexOf('veiled.current = false;') < src.indexOf('veil.animate(') && /veiled: \(\) => veiled\.current/.test(src));
-    check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = veiled\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
-    const inOrder = (...parts) => { let at = -1; return parts.every(p => (at = src.indexOf(p, at + 1)) >= 0); };
-    check('the planet is not seen or taken before its entrance: its first frame is drawn before that starts',
-        /style=\{entered \? undefined : \{ opacity: 0, pointerEvents: 'none' \}\}/.test(src) && src.indexOf('setEntered(true)') > src.indexOf('if (began.current === null) {') && src.indexOf('setEntered(true)') < src.indexOf('if (el) el.animate(still.current'));
-    check('opened over a course that is on the map, it comes in facing it: the places are read first, and it does not turn',
-        /const first = await Promise\.race\(\[\s*early\.then\(/.test(src) && /setRegions\(regionsRef\.current = first\.atlas\.regions/.test(src) && /const ask = early \?\? api\.mapArrivals\(course\);\s*early = null;/.test(src) && inOrder('began.current = performance.now();', 'readPlaces(false);', 'opening.current = places.current.size > 0', 'faceNow.current(m);', 'if (opening.current) { opening.current = false; return; }')
-        && /instant: env\.still \|\| opening\.current/.test(src));
-    check('...and it does not wait long for that, nor for an answer that failed', /\(\) => null\),\s*new Promise<null>\(done => \{ window\.setTimeout\(done, PATIENCE_MS, null\); \}\)/.test(src) && Number(/const PATIENCE_MS = (\d+)/.exec(src)?.[1]) <= 1500);
-    check('only the newest land lets the planet go again', src.includes('const mine = ++shows;') && /const free = \(\) => \{ if \(gone \|\| mine !== shows\) return;/.test(src));
-    check('closed before its entrance it goes at once, and during it from what is seen then', src.includes('if (!el || began.current === null) { live.current.onLeft(); return; }') && src.includes("el.animate(still.current ? { opacity: 0 } : { opacity: 0, transform: 'scale(1.06)' },"));
-    // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
-    check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
-        /canvas\.after\(veil\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
-
     const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
     const mid = L.placeAt(glide, 5.35);
     check('a light on land that moved glides with it', L.placeAt(glide, 5)[1] > 0.999 && L.placeAt(glide, 9)[0] === 1 && Math.abs(Math.hypot(...mid) - 1) < 1e-6 && mid[0] > 0.3 && mid[1] > 0.3);
+}
+
+// ---- the globe on the page --------------------------------------------------
+console.log('\n--- the globe on the page ---');
+{
+    // The real component on a clock the cases move. The planet is a stand-in that says where it is told to look.
+    const require = createRequire(import.meta.url);
+    const { JSDOM } = require('jsdom');
+    const { window } = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true, url: 'http://localhost/' });
+    const doc = window.document;
+    let clock = 1000, waiting = [], ids = 0;
+    const later = (fn, ms, ...rest) => { waiting.push({ id: ++ids, at: clock + ms, fn: (t) => fn(...(rest.length ? rest : [t])) }); return ids; };
+    const drop = (id) => { waiting = waiting.filter(w => w.id !== id); };
+    Object.defineProperty(performance, 'now', { value: () => clock, configurable: true });
+    window.setTimeout = (fn, ms = 0, ...rest) => later(fn, ms, ...rest);
+    window.AnimationEvent = class extends window.Event { };
+    window.HTMLCanvasElement.prototype.getContext = () => null;
+    const after = (ms) => new Promise(r => { later(r, ms); });
+    const G = globalThis.__globe = { rest: true, faced: [] };
+    let fades = [];
+    window.Element.prototype.animate = function (frames, how) {
+        const one = { el: this, frames, how, cancelled: false };
+        fades.push(one);
+        return { finished: after(how.duration), cancel() { one.cancelled = true; } };
+    };
+    for (const [name, value] of Object.entries({
+        window, document: doc, navigator: window.navigator, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node,
+        requestAnimationFrame: (fn) => later(fn, 16), cancelAnimationFrame: drop, IS_REACT_ACT_ENVIRONMENT: true,
+    })) Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+    const stubs = {
+        api: 'export const api = { getAtlas: () => globalThis.__globe.atlas(), mapArrivals: (id) => globalThis.__globe.arrivals(id) };',
+        store: "const s = { pageTint: null, accentColor: '#3366cc' }; export const useStore = (sel) => sel(s); export const DEFAULT_THEME_TINT = '#fff';",
+        themeSurfaces: "export const atlasSurfaces = () => ({ ink: [0, 0, 0], ring: [0, 0, 0] });",
+        GlobeMap: `import { createElement, forwardRef, useImperativeHandle, useRef } from 'react';
+            export default forwardRef(function GlobeMap(props, ref) {
+                const G = globalThis.__globe, land = useRef(null);
+                G.props = props;
+                useImperativeHandle(ref, () => ({
+                    canvas: () => land.current, atRest: () => G.rest, citiesSettled: () => true, redraw() {},
+                    view: () => ({ cx: 500, cy: 400, R: 300, k: 1, spot: () => ({ x: 0, y: 0, front: 1 }) }),
+                    face: (middle, k, how) => { G.faced.push({ ...how, still: G.still() }); },
+                    placeOf: (id) => (G.props.regions.some(r => r.topics.includes(id)) ? [Math.sin(id), Math.cos(id), 0] : null),
+                }), []);
+                return createElement('div', { 'data-planet': '' }, createElement('canvas', { ref: land, 'data-land': '' }));
+            });`,
+    };
+    const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
+    await require('esbuild').build({
+        stdin: { contents: "export { default as CreationGlobe } from './src/components/creation/CreationGlobe';\nexport { foldScene } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'tsx' },
+        bundle: true, format: 'cjs', platform: 'node', outfile: join(dir, 'globe.cjs'), jsx: 'automatic', packages: 'external', logLevel: 'silent',
+        plugins: [{ name: 'globe-stubs', setup(b) {
+            b.onResolve({ filter: /^\.\.?\/.*(\/api|\/store|themeSurfaces|GlobeMap)$/ }, (a) => (a.importer.endsWith('CreationGlobe.tsx') ? { path: a.path.split('/').pop(), namespace: 'stub' } : undefined));
+            b.onLoad({ filter: /.*/, namespace: 'stub' }, (a) => ({ contents: stubs[a.path], loader: 'js', resolveDir: root }));
+        } }],
+    });
+    const React = require('react'), { createRoot } = require('react-dom/client');
+    const { CreationGlobe, foldScene } = require(join(dir, 'globe.cjs'));
+    rmSync(dir, { recursive: true, force: true });
+
+    const elapse = async (ms) => {
+        for (const end = clock + ms; clock < end;) {
+            clock += 16;
+            const due = waiting.filter(w => w.at <= clock);
+            waiting = waiting.filter(w => w.at > clock);
+            await React.act(async () => { for (const w of due) w.fn(clock); });
+        }
+    };
+    const leaf = (s, i) => ({ key: `T${i}`, title: `T${i}`, status: s, children: [] });
+    const run = (statuses, over = {}) => ({
+        name: 'Course', status: 'running', shape: 'full', attempt: 1, startedAt: 1, track: null,
+        tree: [{ key: 'p', title: 'Phase', status: 'generating', children: [{ key: 's', title: 'Section', status: 'generating', children: statuses.map(leaf) }] }], ...over,
+    });
+    const PATHS = ['p0', 'p0s0t0', 'p0s0t1', 'p0s0t2', 'p0s0t3', 'p0s0t4'];
+    const land = (topics) => [{ projects: [], topics }];
+    /** The map with the first `n` of those parts on it. */
+    const with_ = (n) => ({ ready: true, atlas: { regions: land(PATHS.slice(0, n).map((_, i) => i + 1)) }, nodes: PATHS.slice(0, n).map((path, i) => ({ id: i + 1, path })) });
+    const still = () => [...doc.querySelectorAll('[data-planet] canvas')].find(c => !c.hasAttribute('data-land')) ?? null;
+    G.still = () => !!still();
+    let page = null;
+    const LOOK = { w: 1000, h: 800, dark: false, phone: false, still: false, em: 1, font: 'x', accent: [0, 0, 1], beside: false, quiet: { x: 0, y: 600, w: 1000, h: 200 }, field: { x: 0, y: 60, w: 1000, h: 540 }, buttons: 60, edge: [100, 100] };
+    const open = async (statuses, { atlas = async () => ({ regions: land([99]) }), arrivals, props = {}, over } = {}) => {
+        await close();
+        waiting = []; fades = [];
+        const said = { none: [], drawn: 0, left: 0, atlas: 0, asked: [] };
+        Object.assign(G, { rest: true, faced: [], atlas: () => { said.atlas++; return atlas(said.atlas); }, arrivals: () => { said.asked.push(clock); return arrivals(said.asked.length); } });
+        const memory = { current: foldScene(null, run(statuses, over), 0, 'create') };
+        const root = createRoot(doc.body.appendChild(doc.createElement('div')));
+        const given = { memory, openedAt: { current: clock }, projectId: 7, look: () => LOOK, envKey: 'a', width: 1000, height: 800, resumed: false, replaces: false, leaving: false,
+            onDrawn: () => { said.drawn++; }, onFrame: () => { }, onLeft: () => { said.left++; }, onNone: (ever) => { said.none.push(ever); }, onNoRoom: () => { }, ...props };
+        const show = (more = {}) => React.act(async () => root.render(React.createElement(CreationGlobe, Object.assign(given, more))));
+        page = { said, memory, show, root, says: (s, o) => { memory.current = foldScene(memory.current, run(s, o), (clock - 1000) / 1000); } };
+        await show();
+        return page;
+    };
+    const close = async () => { if (page) { const { root } = page; page = null; await React.act(async () => root.unmount()); } };
+    const host = () => doc.querySelector('[data-creation-globe]');
+
+    // How often the server is asked.
+    let p = await open(['created', 'generating', 'pending'], { arrivals: async () => with_(3) });
+    await elapse(20_000);
+    const settled = p.said.asked.length;
+    await elapse(60_000);
+    check('a part that never gets a place is not asked for as long as the screen is open', settled >= 1 && settled <= 3 && p.said.asked.length === settled, `${settled}, then ${p.said.asked.length}`);
+    G.arrivals = () => { p.said.asked.push(clock); return Promise.resolve(with_(5)); };
+    p.says(['created', 'created', 'created', 'generating']);
+    await elapse(12_000);
+    check('...and what is planned since is', p.said.asked.length > settled);
+    p.says(['created', 'created', 'created', 'created'], { status: 'complete' });
+    await elapse(12_000);
+    const ended = p.said.asked.length;
+    await elapse(30_000);
+    check('...once more at the end, and then no more', p.said.asked.length === ended);
+    G.arrivals = () => { p.said.asked.push(clock); return Promise.resolve(with_(6)); };
+    p.says(['created', 'created', 'created', 'created', 'generating']);
+    await elapse(12_000);
+    check('a run continued on this screen gets its new places', p.said.asked.length > ended && p.said.none.length === 0);
+
+    // Answers that fail.
+    let away = true;
+    p = await open(['created', 'generating'], { arrivals: async (n) => { if (!away) return with_(3); if (n % 2) throw new Error('gone'); return { ...with_(3), ready: false }; } });
+    await elapse(80_000);
+    const gaps = p.said.asked.slice(1).map((t, i) => (t - p.said.asked[i]) / 1000);
+    check('a model that does not answer is asked again less and less often, and the globe stays', p.said.none.length === 0 && !!host() && gaps.length === 4 && gaps[0] < 3 && gaps[1] >= 10 && gaps[2] >= 30 && gaps[3] >= 30, gaps.map(g => g.toFixed(1)).join(' '));
+    away = false;
+    await elapse(45_000);
+    check('...and its answer is taken when it is back', G.props.regions[0].topics.includes(3) && p.said.none.length === 0);
+    p = await open(['created', 'generating'], { arrivals: async () => ({ ready: true, atlas: { off: true }, nodes: [] }) });
+    await elapse(5000);
+    check('a computer that makes no map after all is said once, for good', p.said.none.join() === 'true', p.said.none.join());
+    p = await open(['pending'], { arrivals: async () => with_(1), atlas: async () => ({ off: true }) });
+    await elapse(5000);
+    check('...also by the library\'s own map', p.said.none.join() === 'true' && p.said.asked.length === 0, p.said.none.join());
+    p = await open(['pending'], { arrivals: async () => with_(1), atlas: async (n) => { if (n === 1) throw new Error('gone'); return { regions: land([99]) }; } });
+    await elapse(6000);
+    check('a library map that fails once is asked for again', p.said.none.length === 0 && p.said.drawn === 1 && p.said.atlas === 2);
+    p = await open(['pending'], { arrivals: async () => with_(1), atlas: async () => { throw new Error('gone'); } });
+    await elapse(6000);
+    check('...and twice, there is no globe for now, which is not for good', p.said.none.join() === 'false' && p.said.atlas === 2, `${p.said.none.join()}, asked ${p.said.atlas}`);
+
+    // The first picture.
+    let give;
+    p = await open(['pending'], { arrivals: async () => with_(1), atlas: () => new Promise(r => { give = r; }) });
+    await React.act(async () => give({ regions: land([99]) }));
+    check('the planet is not seen or taken before its entrance', host()?.style.opacity === '0' && host().style.pointerEvents === 'none' && p.said.drawn === 0, host()?.outerHTML.slice(0, 120));
+    await elapse(48);
+    check('...and comes in by itself where nothing stood', host().style.opacity === '' && p.said.drawn === 1 && fades.filter(f => f.el === host()).length === 1);
+    const [names, over] = [...host().firstChild.children].filter(c => c.tagName === 'CANVAS');
+    check('the countries\' names lie over the land on a canvas of their own, and the lights over them', G.props.stage.names() === names && !!over && names.previousElementSibling.hasAttribute('data-planet'));
+    p = await open(['pending'], { arrivals: async () => with_(1), props: { replaces: true, resumed: true } });
+    await elapse(64);
+    check('over another picture it comes in by that one\'s going', p.said.drawn === 1 && fades.length === 0);
+    p = await open(['created', 'generating'], { arrivals: () => after(480).then(() => with_(3)), props: { resumed: true } });
+    await elapse(640);
+    check('opened over a course that is on the map, it comes in facing it, with one question', p.said.atlas === 0 && p.said.asked.length === 1 && p.said.drawn === 1 && G.faced[0]?.instant === true && G.props.stage.drift === false, JSON.stringify([p.said, G.faced]));
+    p = await open(['created', 'generating'], { arrivals: () => after(4000).then(() => with_(3)), props: { resumed: true } });
+    await elapse(1100);
+    const early = p.said.drawn;
+    await elapse(700);
+    check('...and does not wait long for it: the planet comes, and the same question is waited for', early === 0 && p.said.drawn === 1 && p.said.atlas === 1 && p.said.asked.length === 1, JSON.stringify(p.said));
+
+    // New land.
+    let planet = 2;
+    p = await open(['created', 'generating', 'pending'], { arrivals: async () => with_(planet) });
+    await elapse(1000);
+    G.rest = false; planet = 4;
+    p.says(['created', 'created', 'generating']);
+    await elapse(8200);
+    const waits = still() === null && !G.props.regions[0].topics.includes(4);
+    G.rest = true;
+    const facedBefore = G.faced.length;
+    for (let i = 0; i < 40 && !still(); i++) await elapse(16);
+    check('new land waits for the planet to come to rest, also for its longest turn', waits && !!still());
+    const veil = still(), hides = G.props.stage.veiled();
+    p.says(['created', 'created', 'created']);
+    await elapse(32);
+    check('...comes in under a still of the old one, without its names', hides && veil.previousElementSibling?.hasAttribute('data-land') && G.props.stage.drift === false);
+    while (!fades.some(f => f.el === veil)) await elapse(16);
+    check('...which have their names as the still goes', G.props.stage.veiled() === false && still() === veil);
+    await elapse(1200);
+    check('...and the planet is not turned while it lies there', G.faced.length > facedBefore && !G.faced.slice(facedBefore).some(f => f.still) && still() === null, G.faced.length - facedBefore);
+    // In the learner's hand.
+    await React.act(async () => G.props.stage.onTake());
+    planet = 6; fades = [];
+    const turns = G.faced.length;
+    p.says(['created', 'created', 'created', 'generating', 'pending']);
+    await elapse(12_000);
+    check('a planet the learner takes is not turned again, and does not drift, when more land comes', G.props.regions[0].topics.includes(6) && G.faced.length === turns && G.props.stage.drift === false);
+    // Another course under it: nothing of the old one is left.
+    planet = 2;
+    p = await open(['created', 'generating', 'pending'], { arrivals: async () => with_(planet) });
+    await elapse(1000); planet = 4;
+    p.says(['created', 'created', 'generating']);
+    for (let i = 0; i < 400 && !still(); i++) await elapse(16);
+    const had = !!still();
+    await p.show({ projectId: 8 });
+    check('a picture that is given up takes its still with it', had && still() === null && G.props.stage.veiled() === false);
+
+    // Leaving.
+    p = await open(['pending'], { arrivals: async () => with_(1), atlas: () => new Promise(() => { }) });
+    await p.show({ leaving: true });
+    check('closed before its entrance it goes at once', p.said.left === 1);
+    p = await open(['pending'], { arrivals: async () => with_(1) });
+    await elapse(160);
+    await p.show({ leaving: true });
+    const out = fades.at(-1);
+    check('closed while it comes in, it goes from what is seen then', p.said.left === 0 && !Array.isArray(out.frames) && out.frames.opacity === 0);
+    await elapse(600);
+    check('...and says so when it is gone', p.said.left === 1);
+    p = await open(['pending'], { arrivals: async () => with_(1) });
+    await elapse(160);
+    await p.show({ leaving: true });
+    const { said } = p;
+    await close();
+    await elapse(600);
+    check('...but closes no page opened since', said.left === 0);
 }
 
 await new Promise(r => stub.close(r));
