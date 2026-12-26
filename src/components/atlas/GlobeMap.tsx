@@ -1250,7 +1250,9 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             camVelRef.current = {
                 yaw: (cam.yaw - wasAt.yaw) / dt,
                 pitch: (cam.pitch - wasAt.pitch) / dt,
-                lk: Math.log(cam.k / wasAt.k) / dt,
+                // A press of + or - keeps its own speed: a flight that took it over would first
+                // zoom on the way the press was going.
+                lk: pressed ? 0 : Math.log(cam.k / wasAt.k) / dt,
             };
         }
         // Zooming the sheet out straightens it: the tip a close view allowed is
@@ -3225,11 +3227,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // One key press moves the land as far as a short drag would, on either
         // surface: `pan` already knows how far a pixel turns each.
         const step = Math.max(radius(), 1) * 0.12;
+        // The zoom a press of + asked for goes on while an arrow moves the map.
+        const nudge = (dx: number, dy: number) => { const going = stepRef.current; takeCamera(); stepRef.current = going; pan(dx, dy); };
         const acts: Record<GlobeKeyAction, () => void> = {
-            left: () => { takeCamera(); pan(step, 0); },
-            right: () => { takeCamera(); pan(-step, 0); },
-            up: () => { takeCamera(); pan(0, step); },
-            down: () => { takeCamera(); pan(0, -step); },
+            left: () => nudge(step, 0),
+            right: () => nudge(-step, 0),
+            up: () => nudge(0, step),
+            down: () => nudge(0, -step),
             zoomIn: () => zoomBy(1.3),
             zoomOut: () => zoomBy(1 / 1.3),
             reset: () => reset(),
