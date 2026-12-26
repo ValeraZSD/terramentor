@@ -69,6 +69,8 @@ interface Talk {
     kept: number;
     /** The conversation in which a change the tutor prepared waits, until the learner has it on screen. It outlives the talk. */
     prepared: number | null;
+    /** How many wait there. */
+    preparedCount: number;
     /** The learner asked to see that change: the assistant goes to its conversation. */
     showPrepared: boolean;
     problem: TalkProblem | null;
@@ -80,7 +82,7 @@ const RUNNING = { speaking: false, thinking: false, half: false, looking: null, 
 
 export const useTalk = create<Talk>(() => ({
     status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
-    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: null, showPrepared: false, problem: null, over: null, ...RUNNING,
+    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: null, preparedCount: 0, showPrepared: false, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
@@ -452,6 +454,16 @@ function screenOn(r: Run, on: boolean): void {
     else { r.screen?.(); r.screen = null; }
 }
 
+/** How many prepared changes of the last talk this page has been told of. */
+let toldPrepared = 0;
+/** Said with a stored turn and with every state, so one that was missed is told by the next. */
+function takePrepared(count: number | undefined, conversationId: number | null | undefined): void {
+    if (!count || !conversationId || count <= toldPrepared) return;
+    const more = count - toldPrepared;
+    toldPrepared = count;
+    set(s => ({ prepared: conversationId, preparedCount: more + (s.prepared === conversationId ? s.preparedCount : 0) }));
+}
+
 function takeState(r: Run, s: TalkSessionState & { conversationId?: number | null }): boolean {
     // An answer that comes after the talk ended would bring it back.
     if (run !== r) return false;
@@ -461,6 +473,7 @@ function takeState(r: Run, s: TalkSessionState & { conversationId?: number | nul
     set({ usd: s.usd, limitUsd: s.limitUsd, moreUsd: s.moreUsd, linkUp: s.link, why: s.why });
     // Made while this page heard nothing.
     if (s.conversationId != null && s.conversationId !== get().conversationId) set(p => ({ conversationId: s.conversationId, kept: p.kept + 1 }));
+    takePrepared(s.prepared, s.conversationId);
     // Saved while this page heard nothing: the conversation holds them, under numbers it was not told.
     // A turn that ended after the server said this is not among them.
     const saved = (turn: TalkTurn) => turn.id === null && turn.n <= s.turns;
@@ -508,7 +521,7 @@ function onEvent(r: Run, e: TalkEvent): void {
             return;
         case 'kept':
             // Not before it is stored: until then there is nothing to press.
-            if (e.prepared && e.id && e.conversationId) set({ prepared: e.conversationId });
+            if (e.id) takePrepared(e.prepared, e.conversationId);
             // Shown already, and saved only now.
             if (get().turns.some(turn => turn.n === e.n)) {
                 set(s => ({
@@ -678,6 +691,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     if (run) return;
     lastStart = { about, conversationId };
     lastTalk = null;
+    toldPrepared = 0;
     // Made inside the press: a context made later may not be allowed to play.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
     const r: Run = {
@@ -842,6 +856,7 @@ export async function endTalk(): Promise<void> {
         if (run !== r) return settleLost(r.id, s);
         // Its last words may have made the conversation.
         if (s.conversationId !== null) set({ conversationId: s.conversationId });
+        takePrepared(s.prepared, s.conversationId);
         finish(r, { why: 'learner', liveMs: s.liveMs, usd: s.usd, unsaved: s.unsaved, lost: s.lost });
     } catch {
         finish(r, { why: 'learner' });
@@ -872,6 +887,7 @@ const putAway = new Set<string | null>();
 function settleLost(id: string, s: TalkShown): void {
     const before = get();
     const names = s.lost ?? [];
+    if (lastTalk === id) takePrepared(s.prepared, s.conversationId);
     const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim()).map(turn => ({ ...turn, talk: id, sure: true }));
     set({
         lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
@@ -957,7 +973,9 @@ export function takeTalkDraft(): { text: string; said: Promise<boolean> | null }
 }
 
 /** The learner has the prepared change on screen, or put its line away. It stays in its conversation. */
-export const clearPrepared = () => set({ prepared: null, showPrepared: false });
+export const clearPrepared = () => set({ prepared: null, preparedCount: 0, showPrepared: false });
+/** Its conversation is gone, and the change with it. */
+export const forgetPreparedIn = (conversationId: number) => { if (get().prepared === conversationId) clearPrepared(); };
 export const showPrepared = () => set({ showPrepared: true });
 
 export const clearTalkNotice = () => set({ problem: null, over: null });

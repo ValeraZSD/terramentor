@@ -608,6 +608,31 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     talk.clearPrepared();
     ok('put away, it is gone', now().prepared === null, now().prepared);
 
+    // The turn that said so never reached this page: whatever it hears next does.
+    const missed = await begin();
+    await missed.push({ type: 'state', ...state(), prepared: 2, conversationId: 21 });
+    ok('changes prepared while nothing was heard are told by the next state', now().prepared === 21 && now().preparedCount === 2, [now().prepared, now().preparedCount]);
+    talk.clearPrepared();
+    await missed.push({ type: 'state', ...state(), prepared: 2, conversationId: 21 });
+    ok('...once: seen, they are not told again', now().prepared === null, now().prepared);
+    await missed.push({ type: 'kept', n: 3, role: 'assistant', text: 'One more.', cut: false, prepared: 3, id: 62, conversationId: 21 });
+    ok('...and one more is one', now().prepared === 21 && now().preparedCount === 1, now().preparedCount);
+    talk.clearPrepared();
+    const ending = talk.endTalk(); await settle();
+    waiting('end')[0].res({ ...ended([]), prepared: 4, conversationId: 21 }); await ending; await settle();
+    ok('a change stored as the talk ended is told by the answer to End', now().prepared === 21, now().prepared);
+    talk.forgetPreparedIn(22);
+    const kept = now().prepared;
+    talk.forgetPreparedIn(21);
+    ok('it goes with its conversation, and with no other', kept === 21 && now().prepared === null, [kept, now().prepared]);
+    const broke = await begin();
+    void broke;
+    const gone = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await gone; await settle();
+    waiting('end')[1].res({ ...ended([]), prepared: 1, conversationId: 23 }); await settle();
+    ok('...or by the one that comes late', now().prepared === 23, now().prepared);
+    talk.clearPrepared();
+
     // A turn that is only a prepared change has no words to lose.
     const s = await begin();
     await s.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, prepared: 1, unsaved: true });

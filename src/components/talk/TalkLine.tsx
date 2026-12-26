@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { ListChecks, MessageSquare, X } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
 import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
@@ -58,21 +59,31 @@ export default function TalkLine() {
  */
 function Said() {
     const { t } = useTranslation();
-    const mode = useTalk(talkMode);
-    const idle = useTalk(s => s.phase === 'idle');
     const covered = useAssistantCovered();
     const prepared = useTalk(s => s.prepared !== null);
     const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
-    const { head } = useTalkWords();
-    const end = useTalkEnd();
-    const goesOn = t("The talk goes on.");
-    const news = idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : goesOn;
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? `${waits}${news === goesOn ? '' : ` ${news}`}` : news}</p>, document.body);
+    const news = useTalkNews();
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? [waits, news].filter(Boolean).join(' ') : news || t("The talk goes on.")}</p>, document.body);
 }
 
-/** Whatever and however many it prepared: the assistant names each. */
-const usePreparedWords = () => useTranslation().t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
+/** How many it prepared; the assistant shows what each is. */
+function usePreparedWords(): string {
+    const { t } = useTranslation();
+    const fmt = useNumberFormat();
+    const waiting = useTalk(s => s.preparedCount);
+    return waiting > 1 ? t("Changes the tutor prepared for you: {{n}}. Nothing changes until you confirm them in the assistant.", { n: fmt(waiting) })
+        : t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
+}
+
+/** That the talk paused, lost its microphone or its link, or ended by itself; nothing while it simply goes on. */
+function useTalkNews(): string {
+    const mode = useTalk(talkMode);
+    const idle = useTalk(s => s.phase === 'idle');
+    const { head } = useTalkWords();
+    const end = useTalkEnd();
+    return idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : '';
+}
 
 /** With the assistant closed: a change that waits for a press, until it was seen, and, after the talk, what was lost, until it is put away. */
 function Line({ canOpen = true }: { canOpen?: boolean }) {
@@ -82,6 +93,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
     // While another talk runs, the assistant stays on that one.
     const prepared = useTalk(s => s.prepared !== null && (s.phase === 'idle' || s.prepared === s.conversationId));
     const waits = usePreparedWords();
+    const news = useTalkNews();
     const panelOpen = useStore(s => s.assistantOpen);
     const examFocus = useStore(s => s.examFocus);
     const openAssistant = useStore(s => s.openAssistant);
@@ -97,7 +109,7 @@ function Line({ canOpen = true }: { canOpen?: boolean }) {
                 <div className="safe-px-3 flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-help text-normal">
                     <div className="flex min-w-0 flex-1 basis-64 items-center gap-2">
                         <ListChecks className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
-                        <p className="min-w-0 flex-1 break-words">{waits}</p>
+                        <p className="min-w-0 flex-1 break-words">{[news, waits].filter(Boolean).join(' ')}</p>
                     </div>
                     <div className="ms-auto flex shrink-0 items-center gap-1">
                         {canOpen && <Button size="sm" variant="neutral" onClick={() => { showPrepared(); openAssistant(); }}>{t("Show")}</Button>}
