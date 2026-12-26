@@ -133,6 +133,7 @@ export const CONTRACT = Object.freeze({
     'verify.items_arbiter': row('VERIFY', 'feedQuality.js checkItemKeys', 16384, { pieces: { lessons: null, drills: null } }),
     'verify.card': row('VERIFY', 'assistantChecks.js', 16384),
     'verify.card_arbiter': row('VERIFY', 'assistantChecks.js', 16384),
+    'verify.card_open': row('VERIFY', 'assistantChecks.js', 16384),
 
     'material.check': row('WRITE-TEST', 'studyMaterial.js', 16384, { context: 5000, verifiedBy: 'verify.question', pieces: { profile: false } }),
     // Cards from the outline: written only while no part of the lesson is
