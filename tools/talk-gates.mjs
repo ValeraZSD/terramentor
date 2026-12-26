@@ -1014,7 +1014,7 @@ try {
             t.s.end('learner');
         }
         // A question begun while a lost answer waits to be asked for: its words are waited for.
-        t = await makeTalk({ wordsMs: 1200, goOnMs: 200 });
+        t = await makeTalk({ wordsMs: 1200, goOnMs: 600 });
         tells(t.f, 'One moment.'); t.f.emit({ type: 'turn' }); tells(t.f, 'Your notes say');
         breaks(t.f); heard(t.f, 'Mm-hmm.'); quiet(t.f); await wait(500);
         t.clock += 9000; await wait(1050);
