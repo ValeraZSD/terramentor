@@ -26,6 +26,46 @@ export function viewAbove(w: number, h: number, inset: number): { w: number; h: 
     return { w, h: h - b, lift: b / 2 };
 }
 
+/** The Map | Terra switch, in CSS pixels of the map: its two sides and its lower edge. */
+export interface SwitchBox { x0: number; x1: number; y1: number }
+/** Clear space kept between a framed course and the switch, and the map's own edges. */
+const SEAT_GAP = 12;
+
+/**
+ * How far a framed course has to move to stand in the free part of the sheet: `dx` to the middle
+ * of the width, `dy` (never up) down from under the switch and the map's top edge.
+ *
+ * The camera cannot do it alone. Far out the sheet does not tip (`sheetPitch`), so a course in the
+ * north stands as high on the frame as it does on the world, which on a phone is behind the
+ * switch. `main` is the land that is mostly the course's own and `rest` what else it reaches, as
+ * points on the frame; `bottom` is where the player's strip begins. All of it comes down while
+ * there is room under it; the main land is clear of the switch either way, unless it is taller
+ * than the map and moving it would clear nothing.
+ */
+export function seatOf(main: { x: number; y: number }[], rest: { x: number; y: number }[], w: number, bottom: number, sw: SwitchBox | null): { dx: number; dy: number } {
+    const all = [...main, ...rest];
+    if (!all.length) return { dx: 0, dy: 0 };
+    let x0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const wide = (of: { x: number }[]) => { x0 = Infinity; x1 = -Infinity; for (const p of of) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); } };
+    wide(all);
+    if (main.length && x1 - x0 > w - 2 * SEAT_GAP) wide(main);
+    const dx = w / 2 - (x0 + x1) / 2;
+    for (const p of all) y1 = Math.max(y1, p.y);
+    const down = (of: { x: number; y: number }[]) => {
+        let need = 0;
+        for (const p of of) {
+            const x = p.x + dx;
+            if (x < 0 || x > w) continue;
+            const top = sw && x > sw.x0 - SEAT_GAP && x < sw.x1 + SEAT_GAP ? sw.y1 + SEAT_GAP : SEAT_GAP;
+            need = Math.max(need, top - p.y);
+        }
+        return need;
+    };
+    // Never by more than the switch's own row: a course as tall as the world has no place to go.
+    const most = (sw?.y1 ?? 0) + SEAT_GAP, first = down(main);
+    return { dx, dy: Math.min(most, Math.max(first <= most ? first : 0, Math.min(down(all), Math.max(0, bottom - SEAT_GAP - y1)))) };
+}
+
 /** The planet's disc (or, on the Map, the sheet's middle): its centre and the
  *  side its radius is a share of, for a given lift (eased toward
  *  `viewAbove(…).lift` while a course is traced). */

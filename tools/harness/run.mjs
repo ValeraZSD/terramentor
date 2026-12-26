@@ -1804,6 +1804,43 @@ console.log('\n--- a course let go leaves the land where it is ---');
     else delete proto.offsetParent;
 }
 
+console.log('\n--- a framed course stands clear of the surface switch ---');
+// Far out the sheet does not tip, so a northern course stands high on a phone's map, where the
+// Map | Terra switch is. The switch is put over the top of the course's own land, wherever this
+// library has it: the course has to come down from under it, and nothing may change its size.
+{
+    const proto = window.HTMLElement.prototype;
+    const was = Object.getOwnPropertyDescriptor(proto, 'offsetParent');
+    Object.defineProperty(proto, 'offsetParent', { configurable: true, get() { return this.parentElement; } });
+    const boxOf = window.Element.prototype.getBoundingClientRect;
+    let sw = { x: 0, w: 0, bottom: 0 };
+    window.Element.prototype.getBoundingClientRect = function () {
+        return this.id === 'a-switch' ? { x: sw.x, y: 0, left: sw.x, right: sw.x + sw.w, top: 0, bottom: sw.bottom, width: sw.w, height: sw.bottom, toJSON() { } } : boxOf.call(this);
+    };
+    const children = globalThis.__h('div', { id: 'a-switch' }, 'switch');
+    /** The course's lands: the ones at full strength. */
+    const its = () => { const all = landColours(frameCourse()); const most = Math.max(...all.map(f => f.a)); return all.filter(f => f.a > most - 0.01).flatMap(f => f.pts); };
+    resizeTo(390, 564);
+    home();
+    renderWith({ trace, journeyStep: null, children });
+    const free = its(), high = free.reduce((a, b) => (b.y < a.y ? b : a));
+    const span = (pts) => Math.max(...pts.map(p => p.y)) - Math.min(...pts.map(p => p.y));
+    check('its land is seen, in the middle of the width', free.length > 8 && Math.abs(Math.min(...free.map(p => p.x)) + Math.max(...free.map(p => p.x)) - 390) < 4,
+        `${free.length} points, ${Math.min(...free.map(p => p.x)).toFixed(1)} to ${Math.max(...free.map(p => p.x)).toFixed(1)} of 390`);
+    sw = { x: high.x - 60, w: 120, bottom: high.y + 20 };
+    renderWith({ trace: null, journeyStep: null, children });
+    resizeTo(390, 565); resizeTo(390, 564); home();
+    renderWith({ trace, journeyStep: null, children });
+    const clear = its();
+    const behind = (pts) => pts.filter(p => p.x > sw.x && p.x < sw.x + sw.w && p.y < sw.bottom).length;
+    check('land behind the switch comes down from under it', behind(free) > 0 && behind(clear) === 0, `${behind(free)} points behind it, then ${behind(clear)}`);
+    check('…at the same size', Math.abs(span(clear) / span(free) - 1) < 0.02, `${span(free).toFixed(1)} px tall, then ${span(clear).toFixed(1)}`);
+    window.Element.prototype.getBoundingClientRect = boxOf;
+    if (was) Object.defineProperty(proto, 'offsetParent', was);
+    else delete proto.offsetParent;
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+}
+
 console.log('\n--- two fingers ---');
 // The pinch. Every fault here is a FEEL rather than an error: the map lurches,
 // or slides out from under the fingers holding it, and nothing throws. Two that

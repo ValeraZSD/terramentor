@@ -2036,7 +2036,7 @@ if (viewer) {
 // whole box, a course ran under it: on a 390px phone the replayed path went
 // under the player and the zoom row (s-phone-light-paper-map-2replay, round 2).
 const framing = await bundleTs('src/components/atlas/framing.ts', scratch,
-    { what: 'course framing', needs: ['viewAbove', 'discView', 'liftAt', 'liftLeft', 'MAX_INSET_SHARE'] });
+    { what: 'course framing', needs: ['viewAbove', 'discView', 'liftAt', 'liftLeft', 'seatOf', 'MAX_INSET_SHARE'] });
 if (framing) {
     console.log('\n--- a framed course stays above the player ---');
     const { viewAbove, discView, MAX_INSET_SHARE } = framing;
@@ -2059,7 +2059,7 @@ if (framing) {
     const globeSrc = readFileSync(new URL('../src/components/atlas/GlobeMap.tsx', import.meta.url), 'utf8');
     const overlaySrc = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
     check('the map lifts its middle while a course is traced, and draws and picks from it',
-        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
+        /const liftGoal = tracing \? viewAbove\(w, h, insetRef\.current\)\.lift - seated : heldRef\.current \? liftRef\.current : 0;/.test(globeSrc)
         && /const \{ cx, cy \} = discView\(w, h, liftRef\.current\);/.test(globeSrc)
         && /discView\(w, h, liftRef\.current\)\.side \* BASE_FILL/.test(globeSrc)
         && !/project\(v, w \/ 2, h \/ 2, R\)/.test(globeSrc) && !/\(px - w \/ 2\) \/ R/.test(globeSrc));
@@ -2079,6 +2079,26 @@ if (framing) {
         check('…zooming in as well, and never the other way', framing.liftLeft(1, 300, 600, 300, 200) === 0 && framing.liftLeft(0.4, 250, 300, 300, 200) <= 0.4);
         const jump = 1 - framing.liftLeft(1, 201, 200, 201, 200);
         check('…with no jump from just above there', jump > 0 && jump < 0.05, jump.toFixed(3));
+    }
+    // On a phone the switch is over the right half of the map's top, and far out the sheet does
+    // not tip: a course in the north opened with its top behind it.
+    {
+        const { seatOf } = framing, sw = { x0: 228, x1: 378, y1: 59 };
+        const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y1 }];
+        const seat = (main, rest = [], s = sw, bottom = 440) => seatOf(main, rest, 390, bottom, s);
+        const north = seat(box(110, 40, 340, 300));
+        check('a course behind the switch comes down until it is clear of it', north.dy >= 59 - 40 && north.dy < 40, JSON.stringify(north));
+        check('…and stands in the middle of the width', Math.abs(north.dx + 30) < 1e-9);
+        check('one that is clear of everything keeps its height', seat(box(110, 120, 340, 300)).dy === 0);
+        check('…also beside the switch, on its row', seat(box(60, 40, 190, 300), [], { ...sw, x0: 300 }).dy === 0);
+        check('with no switch it only keeps off the edge', seat(box(110, 40, 340, 300), [], null).dy === 0 && seat(box(110, 4, 340, 300), [], null).dy > 0);
+        check('land it merely reaches comes down with it only while there is room below',
+            seat(box(110, 200, 340, 420), box(300, 30, 340, 60)).dy < 10 && seat(box(110, 200, 340, 300), box(300, 30, 340, 60)).dy > 28);
+        check('…and never keeps the main land behind the switch', seat(box(110, 40, 340, 470)).dy >= 19);
+        check('…unless it is taller than the map, where a move would clear nothing', seat(box(110, -200, 340, 600)).dy === 0);
+        check('a course wider than the map is centred on its main land', Math.abs(seat(box(100, 120, 300, 300), box(-60, 120, 380, 300)).dx + 5) < 1e-9);
+        check('…and the map measures the switch, and frames by it',
+            /onSwitch=\{onSwitch\}/.test(globeSrc) && /seatOf\(main, rest, w, h - 2 \* above\.lift, switchRef\.current\)/.test(globeSrc));
     }
     check('the map hears the strip\'s height',
         (globeSrc.match(/<MapOverlay [^>]*onInset=\{onInset\}/g) || []).length === 1
