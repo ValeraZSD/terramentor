@@ -24,6 +24,7 @@ import type { EmbeddingStatusHandle } from './useEmbeddingStatus';
 import { settingTargetId } from '../../utils/settingTarget';
 import { switchSaver, valueSaver } from '../../utils/switchSaver';
 import { serverText } from '../../utils/serverText';
+import { announce } from '../../utils/a11y';
 
 // How to recover math from PDFs whose text layer drops formulas. One UI control
 // over two backend settings (pdf_math_recovery + pdf_recovery_vision).
@@ -638,9 +639,13 @@ export default function ModelJobsSection({ active, snapshot, models, modelsLoadi
                                                     setEmbReindexing(true);
                                                     try {
                                                         await api.reindexEmbeddings();
+                                                        announce(tr("Re-indexing started"));
                                                         // Read at once: the count starts over, which is the answer to
                                                         // the press, and the reads above follow it from here.
                                                         await loadEmbStatus({ probe: false });
+                                                        // With the model gone every file is skipped and none
+                                                        // fails, so only asking it again says why nothing moves.
+                                                        void loadEmbStatus({ force: true, only: 'probe' });
                                                     } catch (e: any) {
                                                         addToast('error', tr("Re-index failed"), e?.message);
                                                     } finally {

@@ -2679,6 +2679,8 @@ export const useStore = create<AppState>((set, get) => ({
     removeSearchProvider: async (id) => {
         try {
             await api.removeSearchProvider(id);
+            // It is gone whether or not the list below can be read.
+            set({ searchProviders: get().searchProviders.filter(p => p.id !== id) });
             await get().loadSearchProviders();
         } catch (e: any) {
             get().addToast('error', i18n.t('Could not remove that search provider'), e.message);

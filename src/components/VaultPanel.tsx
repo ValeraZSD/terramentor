@@ -49,12 +49,15 @@ function humanChars(n?: number | null): string {
 }
 
 // A short human label for how a PDF's dropped math was recovered, from the
-// recovery_meta JSON ({ method, recovered, reason, cancelled, … }).
-function recoveryDetail(meta?: string | null): { method: string; recovered: number; reason: string; cancelled: boolean } {
+// recovery_meta JSON ({ method, recovered, degradedPages, reason, cancelled, … }).
+// `whole`: every page that had lost formulas was read back.
+function recoveryDetail(meta?: string | null): { method: string; recovered: number; reason: string; cancelled: boolean; whole: boolean } {
     try {
         const m = JSON.parse(meta || '{}');
-        return { method: m.method || 'ocr', recovered: m.recovered || 0, reason: m.reason || '', cancelled: !!m.cancelled };
-    } catch { return { method: 'ocr', recovered: 0, reason: '', cancelled: false }; }
+        const recovered = m.recovered || 0;
+        const whole = !m.cancelled && recovered >= (m.degradedPages?.length ?? 0);
+        return { method: m.method || 'ocr', recovered, reason: m.reason || '', cancelled: !!m.cancelled, whole };
+    } catch { return { method: 'ocr', recovered: 0, reason: '', cancelled: false, whole: true }; }
 }
 
 // Why a recovery attempt produced nothing, in words the user can act on. The
@@ -331,7 +334,9 @@ export default function VaultPanel({
         setJustAdded(added);
         if (!onScreen.current) openVaults.forEach(again => again());
         if (rows.length > BULK_UNDO_THRESHOLD) {
-            addToast('info', landed, undefined, { label: tr("Undo"), run: () => takeBack(rows) });
+            // With nothing added the files that failed were named above, and
+            // each is on its own row: only what was added needs taking back.
+            if (added.length) addToast('info', landed, undefined, { label: tr("Undo"), run: () => takeBack(rows) });
         } else if (added.length && !(onScreen.current && read)) {
             // The list cannot show it: its page was left, or it was not read again.
             addToast('success', landed);
@@ -491,10 +496,10 @@ export default function VaultPanel({
                                                             ? <span className="text-slate-500 dark:text-slate-400" title={tr("Queued for math recovery — one file is processed at a time")}> {tr("· math queued")}</span>
                                                         : doc.recovery_status === 'recovered'
                                                             ? (() => {
-                                                                const { method, recovered, cancelled } = recoveryDetail(doc.recovery_meta);
+                                                                const { method, recovered, cancelled, whole } = recoveryDetail(doc.recovery_meta);
                                                                 // Read back in full: the text is as it should be.
-                                                                if (method === 'vision' && !cancelled) return null;
-                                                                return <span className="text-emerald-500" title={`${tr("Recovered formulas on {{count}} pages via {{method}}", { count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' })}${cancelled ? tr(" — stopped early, some pages were not re-read") : ''}`}> {tr("· math recovered")}{method === 'ocr' ? ` ${tr("(OCR)")}` : ''}{cancelled ? ` ${tr("(partial)")}` : ''}</span>;
+                                                                if (method === 'vision' && whole) return null;
+                                                                return <span className="text-emerald-500" title={`${tr("Recovered formulas on {{count}} pages via {{method}}", { count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' })}${cancelled ? tr(" — stopped early, some pages were not re-read") : ''}`}> {tr("· math recovered")}{method === 'ocr' ? ` ${tr("(OCR)")}` : ''}{!whole ? ` ${tr("(partial)")}` : ''}</span>;
                                                             })()
                                                         : doc.recovery_status === 'failed'
                                                             ? (() => {

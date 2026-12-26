@@ -188,6 +188,7 @@ world({ api: { getDocuments: async () => [
     file(10, { file_type: 'pdf', recovery_status: 'failed', recovery_meta: JSON.stringify({ reason: 'no-gain' }) }),
     file(11, { status: 'failed', error: 'No text in it' }),
     file(12, { embedding_status: 'error' }),
+    file(13, { file_type: 'pdf', recovery_status: 'recovered', recovery_meta: JSON.stringify({ method: 'vision', recovered: 1, degradedPages: [2, 3, 4] }) }),
 ] } });
 await mounted('VaultPanel rows', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
     const row = (id) => [...el.querySelectorAll('li')].find((li) => li.textContent.includes(`File ${id}.md`))?.textContent ?? '';
@@ -203,6 +204,7 @@ await mounted('VaultPanel rows', h(bundled.VaultPanel, { projectId: 1 }), async 
     check('formulas read back cleanly are not announced', row(7) && !/math/i.test(row(7)), row(7));
     check('formulas read by OCR are: a vision model would do better', /math recovered/i.test(row(8)) && /OCR/.test(row(8)), row(8));
     check('a recovery that stopped early is said', /partial/i.test(row(9)), row(9));
+    check('…and so is one that left pages unread', /partial/i.test(row(13)), row(13));
     check('a recovery that failed is said', /recovery failed/i.test(row(10)), row(10));
     check('a file that could not be read is said, with its reason', /Failed: /.test(row(11)), row(11));
 });
@@ -295,6 +297,14 @@ function vaultServer({ refuses = () => false, holds = () => false, rowForRefused
         await act(async () => { await screen?.action.run(); });
         await flush();
         check('Undo takes the failed rows too, on whichever vault is open by then', before === 13 && el.querySelectorAll('li').length === 1, `${before} then ${el.querySelectorAll('li').length} rows`);
+    });
+}
+{
+    const server = vaultServer({ refuses: () => true, rowForRefused: true });
+    world({ api: server.api });
+    await mounted('VaultPanel, 12 files nobody can read', h(bundled.VaultPanel, { projectId: 1 }), async (el) => {
+        await choose(el, pick(12));
+        check('a drop that added nothing does not say "Added 0"', !toasts.some((x) => /Added/.test(x.message)) && bad().length > 0, said());
     });
 }
 {
@@ -400,6 +410,17 @@ const theirs = { ...own, id: 'google', name: 'Google', label: 'Search Google', b
         await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
         check('an Undo that fails is said', bad().length === 1, said());
     });
+    const sent = [];
+    world({
+        api: { addSearchProvider: async (m) => { sent.push(m.id); return m; }, setSearchProviderEnabled: async (id) => { sent.push(`off ${id}`); } },
+        state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__setState({ searchProviders: [] }); } },
+    });
+    await mounted('SearchProvidersPanel, the name taken again', h(bundled.SearchProvidersPanel), async (el) => {
+        await press(byName(el, 'Remove PubChem'));
+        await act(async () => { globalThis.__setState({ searchProviders: [{ ...own, urlTemplate: 'https://example.org/?q={query}' }] }); });
+        await act(async () => { await toasts.find((x) => x.action)?.action.run(); });
+        check('Undo stands beside a new link of the same name, never over it', sent.length === 2 && !sent.includes('pubchem') && sent[1] === `off ${sent[0]}`, sent.join());
+    });
     world({ state: { searchProviders: [own], removeSearchProvider: async () => { globalThis.__st.state.addToast('error', 'Could not remove that search provider', 'disk full'); } } });
     await mounted('SearchProvidersPanel, removal refused', h(bundled.SearchProvidersPanel), async (el) => {
         await press(byName(el, 'Remove PubChem'));
@@ -443,6 +464,35 @@ await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSet
     const on = [...el.querySelectorAll('input[type="radio"],[role="radio"]')].findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
     check(`how a topic is proven: ${answer}, and the choice shows what is stored`, on === (answer === 'saved' ? 2 : 0), String(on));
 });
+{
+    // Two presses before the first answer, both refused.
+    const refuse = [];
+    world({ api: { setSetting: () => new Promise((_, no) => refuse.push(() => no(new Error('disk full')))) } });
+    await mounted('Learning, two refused presses', h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), async (el) => {
+        const radios = () => [...el.querySelectorAll('input[type="radio"],[role="radio"]')];
+        await press(radios()[1]);
+        await press(radios()[2]);
+        for (const no of refuse) { no(); await flush(); }
+        check('…the second press was made before the first answer', refuse.length === 2, String(refuse.length));
+        const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
+        check('how a topic is proven: two refused presses end on what is stored', on === 0, String(on));
+    });
+}
+for (const [name, method, values, go] of [
+    ['saved', 'setSearchKey', {}, async (el) => {
+        const box = el.querySelector('input[type="password"]');
+        await act(async () => box.focus());
+        await type(box, 'key-1');
+        await act(async () => box.blur());
+    }],
+    ['removed', 'clearSearchKey', {}, async (el) => { await press(byName(el, 'Clear')); }],
+]) {
+    world({ api: { [method]: async () => ({}), getSearchKeys: async () => ({ tavily: name === 'removed' }), testSearchKey: async () => ({ ok: true, configured: true }) } });
+    await mounted(`Web answers, a key ${name}`, h(bundled.WebAnswersSection, { active: true, snapshot: snapshot({ ai_web_search: 'on', ...values }) }), async (el) => {
+        await go(el);
+        check(`a search key ${name}: heard, not popped up`, toasts.length === 0 && new RegExp(`Search key ${name}`).test(await heard()), `${said()} / ${await heard()}`);
+    });
+}
 await pressBoth('Learning', 'the learner profile', () => h(bundled.LearningSettings, { active: true, snapshot: snapshot({}) }), {}, async (el) => {
     const box = el.querySelector('textarea');
     await act(async () => box.focus());
@@ -476,7 +526,7 @@ section('a job started from Settings is watched there, so no notice says it star
         await openRow(el, 'Advanced');
         const files = () => /(\d+)\s*\/ 8 files indexed/.exec(el.textContent)?.[1];
         await press(byName(el, 'Re-index all'));
-        check('Re-index all starts without a notice', toasts.length === 0, said());
+        check('Re-index all starts without a notice, and is heard', toasts.length === 0 && /Re-indexing started/.test(await heard()), `${said()} / ${await heard()}`);
         const start = files();
         await flush(2100);
         const middle = files();
@@ -490,6 +540,43 @@ section('a job started from Settings is watched there, so no notice says it star
         await act(async () => { handle.setEmbModelInput('nomic-em'); });
         await act(async () => { await handle.loadEmbStatus({ probe: false }); });
         check('a model name being typed is not overwritten by the count', handle.embModelInput === 'nomic-em', handle.embModelInput);
+    });
+}
+
+{
+    // The model went away after Settings opened: every file is skipped, none fails.
+    let up = true, waits = 0;
+    const status = (opts = {}) => ({
+        config: { enabled: true, vecAvailable: true, model: 'embed', provider: 'ollama' },
+        probe: opts.probe === false ? null : up ? { ok: true, dim: 768 } : { ok: false, reason: 'connection refused' },
+        stats: { indexed: up ? 8 : 0, pending: waits, unavailable: up ? 0 : 8 - waits, error: 0, total: 8, vectors: 0 },
+    });
+    let handle;
+    function Host() {
+        handle = bundled.useEmbeddingStatus();
+        React.useEffect(() => { void handle.loadEmbStatus(); }, []);
+        return h(bundled.ModelJobsSection, { active: true, snapshot: snapshot({}), currentModel: 'm', models: [], visionModels: [], emb: handle });
+    }
+    world({ api: {
+        getEmbeddingStatus: async (opts) => {
+            const answer = status(opts);
+            // A model that is gone answers late, after the count was read.
+            if (opts?.probe !== false && !up) { await new Promise((r) => setTimeout(r, 40)); }
+            else if (waits) waits = 0;
+            return answer;
+        },
+        reindexEmbeddings: async () => { up = false; waits = 8; return { queued: 8 }; },
+        getEmbeddingModels: async () => ({ provider: 'ollama', available: true, models: ['embed'] }),
+    } });
+    await mounted('Model jobs, re-index with no model', h(Host), async (el) => {
+        await flush();
+        await openRow(el, 'Vault semantic search');
+        await openRow(el, 'Advanced');
+        await press(byName(el, 'Re-index all'));
+        await act(async () => { handle.setEmbModelInput('nomic-em'); });
+        await flush(80);
+        check('Re-index all against a model that is gone says so', /No embedding model reachable/.test(el.textContent) && !/connected/.test(el.textContent), el.textContent.slice(-300));
+        check('…and leaves a model name being typed', handle.embModelInput === 'nomic-em', handle.embModelInput);
     });
 }
 

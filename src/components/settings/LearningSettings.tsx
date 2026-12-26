@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingTargetId } from '../../utils/settingTarget';
+import { valueSaver } from '../../utils/switchSaver';
 import { useStore } from '../../store';
 import { api } from '../../api';
 import { Lock } from 'lucide-react';
@@ -112,13 +113,11 @@ export default function LearningSettings({ active, snapshot }: { active: boolean
         }
     };
 
+    const gateSaver = useRef(valueSaver<'off' | 'advisory' | 'enforced'>()).current;
     const saveGateMode = async (mode: 'off' | 'advisory' | 'enforced') => {
-        const before = gateMode;
-        setGateMode(mode);
         try {
-            await api.setSetting('mastery_gate_mode', mode);
+            await gateSaver(mode, gateMode, setGateMode, () => api.setSetting('mastery_gate_mode', mode));
         } catch (e: any) {
-            setGateMode(before);
             addToast('error', tr("Failed to save"), e.message);
         }
     };

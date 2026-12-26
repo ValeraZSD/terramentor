@@ -135,9 +135,13 @@ export default function SearchProvidersPanel() {
         addToast('info', t("Removed \"{{name}}\"", { name: providerName(provider) }), undefined, {
             label: t("Undo"),
             run: async () => {
+                // A link added since under the same name has its id now, and
+                // adding that id again would overwrite it.
+                const ids = useStore.getState().searchProviders.map(p => p.id);
+                const id = ids.includes(manifest.id) ? providerIdFor(provider.name, ids) : manifest.id;
                 try {
-                    await api.addSearchProvider(manifest);
-                    if (!enabled) await api.setSearchProviderEnabled(provider.id, false);
+                    await api.addSearchProvider({ ...manifest, id });
+                    if (!enabled) await api.setSearchProviderEnabled(id, false);
                 } catch (e: any) {
                     addToast('error', t("Couldn't undo that"), e?.message);
                 }

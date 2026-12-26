@@ -13,6 +13,7 @@ import { StatusDot } from './SettingsParts';
 import { SettingGroup, SettingRow } from '../ui/SettingRow';
 import type { SettingsSnapshot } from './settingsSnapshot';
 import { serverText } from '../../utils/serverText';
+import { announce } from '../../utils/a11y';
 
 // The hosted search backends. Their keys are write-only — Settings types a
 // replacement and never reads the stored value back.
@@ -184,6 +185,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             await api.setSearchKey(p, value);
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: value };
             setSearchKeySaved(s => ({ ...s, [p]: true }));
+            announce(tr("Search key saved"));
             // Saving is the moment the answer is wanted, and a key is typed
             // once — so the one request a test costs is spent here rather than
             // leaving a green-looking row that has never been asked anything.
@@ -216,6 +218,7 @@ export default function WebAnswersSection({ active, snapshot }: { active: boolea
             savedSearchKeysRef.current = { ...savedSearchKeysRef.current, [p]: '' };
             setSearchKeyInputs(s => ({ ...s, [p]: '' }));
             setSearchKeySaved(s => ({ ...s, [p]: false }));
+            announce(tr("Search key removed"));
             setSearchKeyStatus(s => ({ ...s, [p]: { state: 'none' } }));
         } catch (e: any) {
             addToast('error', tr("Failed to remove search key"), e?.message);

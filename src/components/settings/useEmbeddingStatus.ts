@@ -8,9 +8,15 @@ export function useEmbeddingStatus() {
     const [embStatus, setEmbStatus] = useState<import('../../types').EmbeddingStatus | null>(null);
     const [embModelInput, setEmbModelInput] = useState('');
 
-    const loadEmbStatus = async (opts: { force?: boolean; probe?: boolean } = {}) => {
+    const loadEmbStatus = async ({ only, ...opts }: { force?: boolean; probe?: boolean; only?: 'probe' } = {}) => {
         try {
             const s = await api.getEmbeddingStatus(opts);
+            // The model's answer can come long after the counts that were read
+            // meanwhile: it says whether the model is there and nothing else.
+            if (only === 'probe') {
+                setEmbStatus(prev => (prev ? { ...prev, probe: s.probe } : s));
+                return;
+            }
             // A read that skips the probe answers `probe: null`, which means
             // "not asked", not "no longer connected": the last answer stands,
             // and so does a model name being typed while the count is watched.
