@@ -11,7 +11,9 @@
 //   - an End that does not reach the server is sent again, since the engine is
 //     billed until it does;
 //   - words that could not be saved are shown once, and are matched when they are;
-//   - ending the talk of another page names the talk that page was told of.
+//   - ending the talk of another page names the talk that page was told of;
+//   - the tutor is told the page the learner is on, once per move, and a change it
+//     prepared is announced until it was seen.
 import { createRequire } from 'node:module';
 import { mock } from 'node:test';
 import path from 'node:path';
@@ -33,7 +35,7 @@ let events = null;
 let sound = async () => ({ status: 204 });
 const holds = globalThis.__holds = [];
 globalThis.__api = {
-    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what, ...more) => asks(what)(id, ...more), talkEndRunning: asks('endRunning'),
+    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what, ...more) => asks(what)(id, ...more), talkEndRunning: asks('endRunning'), talkPage: asks('page'),
     talkSay: asks('say'), talkStop: asks('stop'), talkAudio: (...args) => sound(...args),
     talkEvents: (id, signal, hooks) => events(id, signal, hooks),
 };
@@ -73,6 +75,8 @@ const { outputFiles } = await esbuild.build({
 });
 // CommonJS inside (React under zustand) asks for `require`.
 globalThis.require = createRequire(import.meta.url);
+const stored = new Map();
+globalThis.sessionStorage = { getItem: k => stored.get(k) ?? null, setItem: (k, v) => { stored.set(k, String(v)); }, removeItem: k => { stored.delete(k); } };
 const talk = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 const now = () => talk.useTalk.getState();
 
@@ -563,6 +567,167 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     await finish();
     ok('...nor one that has already come', talk.takeTalkDraft().said === null);
     talk.clearLostWords();
+}
+{
+    // Where the learner is: told with the start, and again after each move.
+    let page = { view: 'workspace', nodeId: 5 };
+    talk.tellTalkPage(() => page);
+    const go = async (to, ms = 500) => { page = to; talk.talkPageMoved(); mock.timers.tick(ms); await settle(); };
+    talks++; calls.length = 0;
+    const started = talk.startTalk({ nodeId: 5 }); await settle();
+    ok('a talk starts with the page the learner is on', JSON.stringify(waiting('start')[0].args[3]) === '{"view":"workspace","nodeId":5}', waiting('start')[0].args);
+    await go({ view: 'today' });
+    ok('a move made while it starts waits for the talk', waiting('page').length === 0);
+    waiting('start')[0].res(state()); await started; await settle(); mock.timers.tick(500); await settle();
+    ok('...and is told then', waiting('page').length === 1 && waiting('page')[0].args[0] === `t${talks}` && waiting('page')[0].args[1].view === 'today', waiting('page').map(c => c.args));
+    waiting('page')[0].res({ ok: true }); await settle();
+    await go({ view: 'today' });
+    ok('a change that moves nobody is not told', waiting('page').length === 1, waiting('page').length);
+    await go({ view: 'projects' }, 100); await go({ view: 'settings' }, 100); await go({ view: 'atlas' });
+    ok('of several moves in a row only the last is told', waiting('page').length === 2 && waiting('page')[1].args[1].view === 'atlas', waiting('page').map(c => c.args[1]));
+    await go({ view: 'workspace', nodeId: 6 });
+    ok('a move made while one is being told waits, so they cannot arrive in the wrong order', waiting('page').length === 2, waiting('page').length);
+    waiting('page')[1].rej(new Error('offline')); await settle(); mock.timers.tick(3000); await settle();
+    ok('...and goes out after one that failed, as it is by then', waiting('page').length === 3 && waiting('page')[2].args[1].nodeId === 6, waiting('page').map(c => c.args[1]));
+    waiting('page')[2].rej(new Error('offline')); await settle(); mock.timers.tick(3000); await settle();
+    ok('a move that did not get there is told again', waiting('page').length === 4 && waiting('page')[3].args[1].nodeId === 6, waiting('page').length);
+    waiting('page')[3].res({ ok: true }); await settle();
+    // The answer was lost on its way back: the server may have it, so going back is a move of its own.
+    await go({ view: 'atlas' });
+    waiting('page')[4].rej(new Error('offline')); await settle();
+    page = { view: 'workspace', nodeId: 6 }; mock.timers.tick(3000); await settle();
+    ok('back on the page before one whose answer was lost, the tutor is told', waiting('page').length === 6 && waiting('page')[5].args[1].nodeId === 6, waiting('page').map(c => c.args[1]));
+    waiting('page')[5].res({ ok: true }); await settle();
+    page = { view: 'today' }; talk.talkPageMoved();
+    await finish(); mock.timers.tick(5000); await settle();
+    ok('nothing is told once the talk is over', waiting('page').length === 6, waiting('page').length);
+    talk.tellTalkPage(() => null);
+}
+{
+    // A change it prepared: said until it was seen, also after the talk.
+    const box = (id, inside = 21, n = 1) => ({ id, in: inside, n });
+    const count = () => talk.preparedCount(now()), ids = () => now().prepared.map(b => b.id).join();
+    const t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'It is on your screen.', cut: false, prepared: [], unsaved: true });
+    ok('a prepared change that is not saved is not offered yet', count() === 0, now().prepared);
+    await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'It is on your screen.', cut: false, prepared: [box(60)], id: 60, conversationId: 21 });
+    ok('...and once it is, the page knows which answer holds it', ids() === '60' && now().prepared[0].in === 21 && count() === 1, now().prepared);
+    await t.push({ type: 'kept', n: 2, role: 'assistant', text: 'Next question?', cut: false, id: 61, conversationId: 21 });
+    await finish();
+    ok('it outlives the next answer and the talk', count() === 1, now().prepared);
+    talk.clearPrepared();
+    ok('put away, it is gone', count() === 0, now().prepared);
+
+    // The turn that said so never reached this page: whatever it hears next does.
+    const missed = await begin();
+    await missed.push({ type: 'state', ...state(), prepared: [box(70), box(72, 21, 2)], conversationId: 21 });
+    ok('changes prepared while nothing was heard are told by the next state', ids() === '70,72' && count() === 3, now().prepared);
+    talk.preparedSeen([70]);
+    ok('the one that was seen is not counted any more', ids() === '72' && count() === 2, now().prepared);
+    talk.preparedSeen([72]);
+    await missed.push({ type: 'state', ...state(), prepared: [box(70), box(72, 21, 2)], conversationId: 21 });
+    ok('...nor told again', count() === 0, now().prepared);
+    await missed.push({ type: 'kept', n: 3, role: 'assistant', text: 'One more.', cut: false, prepared: [box(70), box(72, 21, 2), box(74)], id: 74, conversationId: 21 });
+    ok('...and one more is one', ids() === '74' && count() === 1, now().prepared);
+    talk.clearPrepared();
+    const ending = talk.endTalk(); await settle();
+    waiting('end')[0].res({ ...ended([]), prepared: [box(74), box(76)], conversationId: 21 }); await ending; await settle();
+    ok('a change stored as the talk ended is told by the answer to End', ids() === '76', now().prepared);
+    talk.forgetPreparedIn(22);
+    const kept = count();
+    talk.forgetPreparedIn(21);
+    ok('it goes with its conversation, and with no other', kept === 1 && count() === 0, [kept, now().prepared]);
+    const broke = await begin();
+    void broke;
+    const gone = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await gone; await settle();
+    waiting('end')[1].res({ ...ended([]), prepared: [box(80, 23)], conversationId: 23 }); await settle();
+    ok('...or by the one that comes late', ids() === '80', now().prepared);
+
+    // Another talk, in another conversation: the assistant stays on that one, so nothing speaks of the first until it is over.
+    const other = await begin();
+    await other.push({ type: 'state', ...state(), conversationId: 24 });
+    const during = count();
+    await other.push({ type: 'kept', n: 1, role: 'assistant', text: 'A second one.', cut: false, prepared: [box(90, 24)], id: 90, conversationId: 24 });
+    const own = count();
+    talk.clearPrepared();
+    const away = count();
+    await finish();
+    ok('what waits from an earlier talk is not spoken of in another one', during === 0 && own === 1 && away === 0, [during, own, away]);
+    ok('...and is still there when that one is over', count() === 1 && ids() === '80', now().prepared);
+
+    // The page is loaded again in the same tab.
+    const again = async () => (await import(`data:text/javascript;base64,${Buffer.from(`${outputFiles[0].text}\n// ${Math.random()}`).toString('base64')}`)).useTalk.getState().prepared;
+    ok('a reload keeps what was not seen', JSON.stringify(await again()) === JSON.stringify([box(80, 23)]), await again());
+    sessionStorage.setItem('terramentor-talk-prepared', '[null,{"id":"x"},7]');
+    ok('...and takes nothing it cannot read', (await again()).length === 0, await again());
+    sessionStorage.setItem('terramentor-talk-prepared', '{');
+    ok('...nor stops at it', (await again()).length === 0, await again());
+    talk.clearPrepared();
+
+    // A turn that is only a prepared change has no words to lose.
+    const s = await begin();
+    await s.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, prepared: [], unsaved: true });
+    const over = talk.endTalk(); await settle();
+    waiting('end')[0].res(ended([[1, 'assistant', '']])); await over; await settle();
+    ok('an answer without words is not called lost words', now().lost.length === 0, now().lost);
+    const u = await begin();
+    await u.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, prepared: [], unsaved: true });
+    const late = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await late; await settle();
+    const before = now().lost.length;
+    waiting('end')[1].res(ended([[1, 'assistant', '']])); await settle();
+    ok('...nor when the End is answered late', before === 0 && now().lost.length === 0, [before, now().lost]);
+    {
+        // The link was gone for minutes, and with it the word of a change the server kept.
+        const c = await begin();
+        const end = talk.endTalk(); await settle();
+        waiting('end')[0].rej(new Error('offline')); await end; await settle();
+        for (let i = 1; i < 9; i++) { waiting('end')[i]?.rej(new Error('offline')); await settle(); mock.timers.tick(30_000); await settle(); }
+        waiting('end')[9]?.res(ended([], { prepared: [{ id: 990, in: 30, n: 1 }] })); await settle();
+        ok('a change kept while the link was gone for minutes is told of after it', now().prepared.some(b => b.id === 990), [c.id, waiting('end').length, now().prepared]);
+        talk.clearPrepared();
+    }
+    {
+        // Words put away while a change still waits for its word: that it was lost is said all the same.
+        const c = await begin();
+        await c.push({ type: 'kept', n: 1, role: 'user', text: 'A card.', cut: false, unsaved: true });
+        await c.push({ type: 'kept', n: 2, role: 'assistant', text: '', cut: false, changes: 1, unsaved: true });
+        const end = talk.endTalk(); await settle();
+        waiting('end')[0].rej(new Error('offline')); await end; await settle();
+        const both = now().lost.length;
+        talk.clearLostWords();
+        const answer = ended([[1, 'user', 'A card.'], [2, 'assistant', '']]);
+        answer.lost[1].changes = 1;
+        waiting('end')[1].res(answer); await settle();
+        ok('words put away do not put away a change that turns out lost', both === 2 && now().lost.length === 1 && now().lost[0].changes === 1 && now().lost[0].sure, [both, now().lost]);
+        talk.clearLostWords();
+    }
+    // One that is only a change: said once the server says it is lost, however long that takes.
+    for (const [then, left] of [[() => ended([]), 0], [() => ({ ...ended([[1, 'assistant', '']]), lost: [{ n: 1, role: 'assistant', text: '', cut: false, changes: 1 }] }), 1], [null, 1]]) {
+        const c = await begin();
+        await c.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, changes: 1, unsaved: true });
+        const end = talk.endTalk(); await settle();
+        waiting('end')[0].rej(new Error('offline')); await end; await settle();
+        const shown = now().lost.filter(talk.lostShown).length;
+        for (let i = 1; i < 8; i++) { waiting('end')[i]?.rej(new Error('offline')); await settle(); mock.timers.tick(30_000); await settle(); }
+        const asked = waiting('end').length;
+        if (then) waiting('end')[8]?.res(then()); else waiting('end')[8]?.rej(Object.assign(new Error('gone'), { status: 404 }));
+        await settle();
+        ok(`a change alone waits unseen for the server's word (${then ? left ? 'lost' : 'saved' : 'forgotten'})`, shown === 0 && asked === 9 && now().lost.length === left && now().lost.every(x => x.sure === !!then && talk.lostShown(x) && x.changes === 1), [shown, asked, now().lost]);
+        talk.clearLostWords();
+    }
+    talk.clearLostWords();
+}
+{
+    // What it looks in is said with the look-up.
+    const t = await begin();
+    await t.push({ type: 'searching', query: 'tides', tool: 'search_web' });
+    const web = now().looking;
+    await t.push({ type: 'searched', query: 'tides', found: 2 });
+    await t.push({ type: 'searching', query: 'tides' });
+    ok('a look-up names its tool, and a search of the files needs none', JSON.stringify([web, now().looking]) === '[{"tool":"search_web","query":"tides"},{"tool":"","query":"tides"}]', [web, now().looking]);
+    await finish(); talk.clearLostWords();
 }
 {
     // The answer to a press was made before the turn the stream has told of since.

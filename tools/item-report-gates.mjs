@@ -952,7 +952,8 @@ const otherRoutes = readdirSync(join(ROOT, 'server/routes')).filter(f => f.endsW
     .filter(f => /fileReport|undoReport|INTO item_reports/.test(readFileSync(join(ROOT, 'server/routes', f), 'utf8')));
 ok('no other route files or undoes a report: one endpoint, two callers', otherRoutes.length === 0, otherRoutes.join(', '));
 const drawer = readFileSync(join(ROOT, 'src/components/AssistantDrawer.tsx'), 'utf8');
-ok('the drawer sends the items on screen with its context', /items:\s*screenItems/.test(drawer) || /items: [a-zA-Z.]*screenItems/.test(drawer));
+ok('the drawer sends the items on screen with its context', /context: learnerPage\(\)/.test(drawer)
+    && /items: screenItems\(\)/.test(readFileSync(join(ROOT, 'src/utils/learnerPage.ts'), 'utf8')));
 
 // ---- 11. one control on every surface ------------------------------------------------------------------
 section('11. one shared control on every surface that tests the learner');

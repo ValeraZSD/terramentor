@@ -176,7 +176,7 @@ console.log('\n--- an edited chat message is announced on the feed every device 
     check('a send outdates the loads in flight and reads the conversation again after',
         /const outdated = loadsInFlightRef\.current > 0;\s+shownLoadRef\.current = \+\+loadSeqRef\.current;\s+(?:\/\/[^\n]*\s+)?const askedWith = chatModelRef\.current;\s+if \(asksAgain\) setMessages\(prev => prev\.map\([^\n]*\n\s+else setMessages\(prev => \[\.\.\.prev, \{\s+id: userId/.test(drawer)
         && /if \(outdated && !dropped\) loadHistory\(\)/.test(drawer)
-        && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,300}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
+        && /loadsInFlightRef\.current\+\+;\s+try \{\s+rows = await api\.getConversationMessages\(id\);[\s\S]{0,500}?finally \{\s+loadsInFlightRef\.current--;/.test(drawer));
     // A reload for a change that failed must not mark the change read.
     check('a failed reload for a change leaves it unread',
         /chatChange\.at\[shown\] \?\? 0\) <= since\) return;\s+loadHistory\(\)\.catch\(\(\) => \{\s+handledChatChangeRef\.current = Math\.min\(handledChatChangeRef\.current, since\);/.test(drawer));

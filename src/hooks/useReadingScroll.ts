@@ -132,6 +132,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     const anchorRef = useRef<{ id: string; offset: number } | null>(null);
     /** Where the reader was, for a scroller rebuilt when the panel docks or undocks. */
     const readerRef = useRef({ top: 0, pastAnchor: 0 });
+    /** Lets go of the log's end, or of the row, that is held in sight (`holdBottom`). */
+    const letGoRef = useRef<() => void>(() => { });
     /** Whether a scroller was attached before this one (a rebuild, not an opening). */
     const attachedRef = useRef(false);
 
@@ -179,6 +181,37 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
         const el = ref.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [release]);
+
+    /**
+     * Go to the newest message and stay there while it grows, until the reader touches the log or presses "More below".
+     * Returns the way to stop.
+     * With `of`, the last row matching it stays whole in sight instead, however much is written under it; of one taller
+     * than the view, its foot.
+     */
+    const holdBottom = useCallback((of?: string) => {
+        const go = () => {
+            toBottom();
+            const el = ref.current;
+            const rows = of ? contentRef.current?.querySelectorAll<HTMLElement>(of) : undefined;
+            const row = rows?.[rows.length - 1]?.getBoundingClientRect();
+            if (!el || !row?.height) return;
+            const pad = padding(el);
+            const top = scrollTargetFor(row.top, el.getBoundingClientRect().top, el.scrollTop, pad.top);
+            const over = row.height - (el.clientHeight - pad.top - pad.bottom);
+            el.scrollTop = Math.min(el.scrollTop, top + Math.max(0, over));
+        };
+        go();
+        const el = ref.current;
+        const content = contentRef.current;
+        if (!el || !content || typeof ResizeObserver === 'undefined') return () => { };
+        const watch = new ResizeObserver(go);
+        watch.observe(content);
+        const touches = ['pointerdown', 'wheel', 'keydown'] as const;
+        const stop = () => { watch.disconnect(); for (const name of touches) el.removeEventListener(name, stop); };
+        for (const name of touches) el.addEventListener(name, stop, { passive: true });
+        letGoRef.current = stop;
+        return stop;
+    }, [toBottom]);
 
     /** Back to the top: the conversation list, a new empty chat. */
     const toTop = useCallback(() => {
@@ -286,6 +319,7 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     const nextPage = useCallback((event?: { currentTarget: EventTarget | null }) => {
         const el = ref.current;
         if (!el) return;
+        letGoRef.current();
         const pad = padding(el);
         const button = event?.currentTarget instanceof Element ? event.currentTarget : null;
         const textBottom = el.getBoundingClientRect().bottom - pad.bottom;
@@ -356,8 +390,8 @@ export function useReadingScroll<T extends HTMLElement, C extends HTMLElement = 
     // One identity for the life of the panel: `below` is NOT in it (see above).
     // `ref` reads the scroller now (to focus it); `scrollerRef` is what attaches it.
     const scroll = useMemo(
-        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage }),
-        [scrollerRef, anchor, retarget, toBottom, toTop, toRow, release, measure, nextPage],
+        () => ({ ref, scrollerRef, contentRef, anchor, retarget, toBottom, holdBottom, toTop, toRow, release, measure, nextPage }),
+        [scrollerRef, anchor, retarget, toBottom, holdBottom, toTop, toRow, release, measure, nextPage],
     );
     return [scroll, below] as const;
 }
