@@ -9,7 +9,7 @@
 export interface Asked {
     /** The parts still without a place after an answer that brought none of them. */
     without: string;
-    /** The size of the course at the end that was answered for. */
+    /** The end that was answered for: a run continued to the same size ends anew. */
     end: string;
 }
 
@@ -17,13 +17,14 @@ export const NOT_ASKED: Asked = { without: '', end: '' };
 
 const missing = (wanted: string[], has: (id: string) => boolean) => wanted.filter(id => !has(id));
 
-export function askDue(wanted: string[], has: (id: string) => boolean, ended: boolean, asked: Asked): boolean {
+/** `end` names the end the run has come to, and is empty while it goes on. */
+export function askDue(wanted: string[], has: (id: string) => boolean, end: string, asked: Asked): boolean {
     const left = missing(wanted, has).join();
-    return (left !== '' && left !== asked.without) || (ended && asked.end !== `${wanted.length}`);
+    return (left !== '' && left !== asked.without) || (end !== '' && asked.end !== end);
 }
 
-/** After an answer: `before` parts of `wanted` had no place when it was asked for. */
-export function answered(wanted: string[], has: (id: string) => boolean, ended: boolean, before: number): Asked {
+/** After an answer to what was asked at `end`: `before` parts of `wanted` had no place when it was asked for. */
+export function answered(wanted: string[], has: (id: string) => boolean, end: string, before: number): Asked {
     const left = missing(wanted, has);
-    return { without: left.length === before ? left.join() : '', end: ended ? `${wanted.length}` : '' };
+    return { without: left.length === before ? left.join() : '', end };
 }

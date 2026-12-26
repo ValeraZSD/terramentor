@@ -158,6 +158,8 @@ export interface GlobeStage {
     covered: () => Box[];
     /** The countries' names go on a canvas of the page's, over whatever it lays on the land. */
     names: () => HTMLCanvasElement | null;
+    /** The page still shows the old land over this one: a country that is new has no name before its land is seen. */
+    veiled: () => boolean;
     /** Called at the end of every frame the planet draws. */
     onPaint: () => void;
     /** The reader took the planet in hand. */
@@ -2338,7 +2340,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the one place the reader pointed at.
         const countryNames = countryNamesRef.current;
         const holding = !cityMap && !capture && citiesRef.current.pending && !countryNames.size && now - (namesHeldRef.current || now) < NAMES_HOLD * 1000;
-        const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed;
+        const veiled = !!stageRef.current?.veiled();
+        const firstNames = !countryNames.size && !namesHeldRef.current && !citiesStillNamed && !veiled;
         if (holding) { namesHeldRef.current ||= now; nameSoon = true; }
         const comingIn: Box[] = [], stackGap = labelPx(LABEL_GAP_Y);
         // What was searched for, and where the picked course went: a country's name
@@ -2437,7 +2440,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 // frame's finds, and the name would come and go for ever.
                 && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
             name.room = fits ? name.room || now : 0;
-            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
+            const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && !veiled && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
             if (name.at !== +name.on) nameFading = true;
             if (fits && !name.on) nameSoon = true;
@@ -3196,6 +3199,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
     }, [requestDraw, pitchAt, reachK, radius]);
 
     const reset = useCallback(() => {
+        // On a page's stage the way home is the reader's own move, like any other.
+        if (stageRef.current) takeCamera();
         // The opening view is a place on the planet, not a number of turns
         // away from one. Yaw accumulates — the idle drift alone adds a full
         // turn every eighty seconds — so easing to a literal 0 spins the globe
@@ -3440,7 +3445,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         >
             <canvas
                 ref={canvasRef}
-                tabIndex={0}
+                tabIndex={stage ? -1 : 0}
                 role="application"
                 aria-label={flat
                     ? tr("Topic map. Drag to move, scroll or pinch to zoom, arrow keys to pan, plus and minus to zoom, 0 to fit, f for full screen. The atlas index carries the same information as text.")

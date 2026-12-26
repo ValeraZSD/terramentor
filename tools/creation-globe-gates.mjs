@@ -270,15 +270,16 @@ console.log('\n--- the lights ---');
     {
         const wanted = ['p0', 'p0s0t0', 'p0s0t1'], here = new Set(), has = (id) => here.has(id);
         let asked = L.NOT_ASKED;
-        check('parts without a place are asked for', L.askDue(wanted, has, false, asked) && !L.askDue([], has, false, asked));
-        here.add('p0'); asked = L.answered(wanted, has, false, 3);
-        check('...again while answers bring some of them', L.askDue(wanted, has, false, asked));
-        asked = L.answered(wanted, has, false, 2);
-        check('...and not again for the same ones after an answer that brought none', !L.askDue(wanted, has, false, asked) && L.askDue([...wanted, 'p1'], has, false, asked));
-        check('at the end they are asked for once more', L.askDue(wanted, has, true, asked));
-        asked = L.answered(wanted, has, true, 2);
-        check('a run that is over with a part that never gets a place is not asked about for ever', !L.askDue(wanted, has, true, asked));
-        check('...and continued, what it writes then is', L.askDue([...wanted, 'p1'], has, false, asked) && L.askDue([...wanted, 'p1'], has, true, asked));
+        check('parts without a place are asked for', L.askDue(wanted, has, '', asked) && !L.askDue([], has, '', asked));
+        here.add('p0'); asked = L.answered(wanted, has, '', 3);
+        check('...again while answers bring some of them', L.askDue(wanted, has, '', asked));
+        asked = L.answered(wanted, has, '', 2);
+        check('...and not again for the same ones after an answer that brought none', !L.askDue(wanted, has, '', asked) && L.askDue([...wanted, 'p1'], has, '', asked));
+        check('at the end they are asked for once more', L.askDue(wanted, has, 'done|9', asked));
+        asked = L.answered(wanted, has, 'done|9', 2);
+        check('a run that is over with a part that never gets a place is not asked about for ever', !L.askDue(wanted, has, 'done|9', asked));
+        check('...and continued, what it writes then is', L.askDue([...wanted, 'p1'], has, '', asked) && L.askDue([...wanted, 'p1'], has, 'done|9', asked));
+        check('...and continued to an end with nothing new in it, once more again', !L.askDue(wanted, has, '', asked) && L.askDue(wanted, has, 'done|14', asked));
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
     check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',
@@ -288,7 +289,9 @@ console.log('\n--- the lights ---');
     check('a run continued on this screen gets its new places: the asking does not end with the run',
         /while \(!gone\) \{[\s\S]*?await pause\(missing\.length \? AGAIN_MS : 400\);\n\s*\}/.test(src.replace(/\r/g, '')) && !/m\?\.end[^\n]*\) return;/.test(src));
     check('a planet the learner takes does not start to turn again', /onTake: \(\) => \{ taken\.current = true; setDrift\(false\); \}/.test(src) && /if \(!taken\.current\) setDrift\(true\)/.test(src) && src.match(/setDrift\(true\)/g).length === 1);
-    check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
+    check('new land has no names while the still lies over it, and has them as the still goes',
+        /veiled\.current = !!veil;\r?\n\s*nodes\.current = next\.nodes;\r?\n\s*setRegions/.test(src) && src.indexOf('veiled.current = false;') < src.indexOf('veil.animate(') && /veiled: \(\) => veiled\.current/.test(src));
+    check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = veiled\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
     // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
     check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
         /canvas\.after\(veil\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));

@@ -2356,6 +2356,42 @@ console.log('\n--- the planet draws what shows ---');
     el4.remove();
 }
 
+// A page can lay a still of the old land over the planet while new land is built under it. A name lies
+// over both: one that came with its country then would stand on the sea of the still.
+console.log('\n--- new land under a still of the old ---');
+{
+    const el7 = window.document.createElement('div');
+    window.document.body.appendChild(el7);
+    let veiled = false;
+    const layer = window.document.createElement('canvas');
+    const stage = { inset: 0, drift: false, lights: () => [], covered: () => [], names: () => layer, veiled: () => veiled, onPaint() { }, onTake() { } };
+    const props = (regions) => ({ ...sheetProps, regions, controls: false, stage, hues: courseHueMap });
+    const g = globalThis.__mountGlobe(el7, props([]));
+    const shown = async (regions) => {
+        if (regions) globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props(regions), ref: g.ref })));
+        const seen = new Set();
+        for (let i = 0; i < 24; i++) {
+            globalThis.__act(() => g.ref.current.redraw());
+            reset(); flush(4);
+            for (const t of snapshot().texts) if (t.weight >= 700 && t.a > 0.02) seen.add(t.t);
+            await new Promise(r => setTimeout(r, 5));
+        }
+        return seen;
+    };
+    await shown();
+    veiled = true;
+    const under = await shown(atlas.regions);
+    check('a new country has no name while the old land still lies over it', under.size === 0, [...under].join(', '));
+    veiled = false;
+    const after = await shown();
+    check('…and has it once its land is seen', after.size > 2, `${after.size} lines`);
+    veiled = true;
+    const kept = await shown(atlas.regions.slice(0, -1));
+    check('…and the names that were there stay meanwhile', kept.size > 2 && [...kept].every(t => after.has(t)), `${kept.size} of ${after.size} lines`);
+    globalThis.__act(() => g.root.unmount());
+    el7.remove();
+}
+
 // The cities are built beside the map and can fail; until they are there the
 // circles and names still say which topics a country holds. One country fewer is
 // an atlas nobody has built cities for, and nothing here waits, so none land.

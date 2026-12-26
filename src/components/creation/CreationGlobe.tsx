@@ -106,6 +106,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const [aimed, setAimed] = useState(false);
     /** The still of the old land is up: a planet that moved under it would be seen twice. */
     const holding = useRef(false);
+    /** It covers land that has come since. */
+    const veiled = useRef(false);
     const taken = useRef(false);
     const began = useRef<number | null>(null);
     const still = useRef(false);
@@ -170,6 +172,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             let veil: HTMLCanvasElement | null = null;
             if (!first) {
                 await pause(Math.max(0, changedAt.current + APART_MS - performance.now()));
+                if (gone) return;
                 setDrift(false);
                 holding.current = true;
                 await until(() => taken.current || !!globe.current?.atRest(REST_PX), REST_MS);
@@ -181,6 +184,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 veil.className = 'pointer-events-none absolute inset-0 h-full w-full';
                 canvas.after(veil);
             }
+            veiled.current = !!veil;
             nodes.current = next.nodes;
             setRegions(next.atlas.regions ?? NONE);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
@@ -190,6 +194,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (gone) return;
             changedAt.current = performance.now();
             readPlaces(!first || next.nodes.some(n => !known.has(n.id)));
+            veiled.current = false;
             const free = () => { if (gone) return; holding.current = false; if (!taken.current) setDrift(true); };
             if (veil) {
                 const ends = () => { veil.remove(); free(); };
@@ -213,8 +218,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
-                const missing = wanted.filter(id => !has(id)), ended = m != null && m.end !== null;
-                if (askDue(wanted, has, ended, asked)) {
+                const missing = wanted.filter(id => !has(id)), end = m && m.end !== null ? `${m.end}|${m.endedAt}|${wanted.length}` : '';
+                if (askDue(wanted, has, end, asked)) {
                     try {
                         const got = await api.mapArrivals(course);
                         if (gone) return;
@@ -223,7 +228,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         } else {
                             failed = 0;
                             await show(got);
-                            asked = answered(wanted, has, ended, missing.length);
+                            asked = answered(wanted, has, end, missing.length);
                         }
                     } catch { if (gone) return; if (++failed > 2) { live.current.onNone(); return; } }
                 }
@@ -232,7 +237,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
         };
         void run();
-        return () => { gone = true; holding.current = false; old?.remove(); };
+        return () => { gone = true; holding.current = veiled.current = false; old?.remove(); };
     }, [projectId, memory, readPlaces]);
     const regionsRef = useRef(regions);
     regionsRef.current = regions;
@@ -369,6 +374,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         inset, drift: drift && !aimed && !leaving,
         covered: () => { const t = titled.current?.title(); return t ? [...covered, t] : covered; },
         names: () => names.current,
+        veiled: () => veiled.current,
         lights: () => [...places.current.values()].map(p => p.u),
         onPaint: () => { turn.current.painted = turn.current.frame; painter.current(); },
         onTake: () => { taken.current = true; setDrift(false); },
