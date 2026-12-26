@@ -71,6 +71,9 @@ function queue(size) {
  * The finder of ways over one sea. `grid`: the chart's cells (`w` by `h`, `size`
  * pixels wide) and `at(x, z)`, the place of a ground point on the screen; `deep`
  * is how much longer a way into the picture is than it looks.
+ *
+ * It looks in small parts, so that no frame waits for it: after each it tells how
+ * much of the most it would look at is done, and in the end it returns the way.
  */
 export function chartRoute({ grid, ship, deep }) {
     const { w, h, size, at } = grid,
@@ -121,8 +124,9 @@ export function chartRoute({ grid, ship, deep }) {
     }
 
     /** From `p` ({x, z, a, v}) to `goal` ([x, z]): points a tenth of a boat apart. */
-    return function route(C, p, goal) {
+    return function* route(C, p, goal) {
         distances(C, goal);
+        yield 0;
         const [g0, g1] = at(goal[0], goal[1]),
             [s0, s1] = at(p.x, p.z),
             unit = Math.max(20, hyp(at(p.x + ship, p.z)[0] - s0, 0)), // the boat's length on the screen, about
@@ -156,6 +160,7 @@ export function chartRoute({ grid, ship, deep }) {
             if (done[n]) continue;
             done[n] = 1;
             tried++;
+            if (tried % 64 === 0) yield tried / MOST;
             const x = X[n],
                 z = Z[n],
                 b = n % BINS,
@@ -372,6 +377,15 @@ export function createHelm({ ship, x, z, a, v = 0, t }) {
                     }
                 });
             }
+        },
+        /** Where it will be in `s` seconds if nothing else is said to it. */
+        soon(s) {
+            const now = { ...b, wake: [...b.wake] },
+                n = Math.round(s * 60);
+            for (let i = 0; i < n; i++) one(s / n);
+            const { x, z, a, v } = b;
+            Object.assign(b, now);
+            return { x, z, a, v };
         },
         /** Lies still: no way on, and none to go. */
         lies: () => b.v === 0 && (!b.way || b.hold || (!b.way.ring && b.far < 0.6)),

@@ -2152,12 +2152,12 @@ export function createIslands(canvas, env) {
     // before there is a plan it sails slow rounds on the side of the sea where nothing rises yet: the one island of a short course comes up in the middle, the first of several where reading begins
     const rounds = (() => {
         const r = Math.min(field.w * 0.36, field.h * 0.42),
-            wide = Math.min(tall ? r * 1.3 : r * 2.1, field.w / 2 - 0.5 * BS * U - 12),
+            wide = Math.max(20, Math.min(tall ? r * 1.3 : r * 2.1, field.w / 2 - 0.5 * BS * U - 12)),
             to = flip ? 1 : -1,
             x = field.x + field.w / 2 + to * wide * (tall ? 0.64 : 0.74),
             y = field.y + field.h * (tall ? 0.86 : 0.5),
             rx = wide * (tall ? 0.36 : 0.26),
-            ry = Math.min((r * 0.74 + (tall ? 40 : 34)) * 0.72, (floor - (tall ? 20 : 34) - y) / 2),
+            ry = Math.max(8, Math.min((r * 0.74 + (tall ? 40 : 34)) * 0.72, (floor - (tall ? 20 : 34) - y) / 2)),
             // it comes in where the water stays open whatever rises: between two rows of islands, on a narrow page off the last of them. It heads for the ground that rises first, turns down before it and goes round
             P = Array.from({ length: 24 }, (_, i) => {
                 const a = -Math.PI / 2 - (i / 24) * 6.28318;
@@ -2360,7 +2360,9 @@ export function createIslands(canvas, env) {
     }
     let helm = null, // the boat under way
         goal = null, // the berth it is on its way to, or lies at
-        plotting = 0; // frames since there is somewhere to go
+        plotting = 0, // frames since there is somewhere to go
+        search = null; // the way that is being looked for, a part of it in each frame
+    const PLOT = 0.4; // seconds that takes: the boat sails on meanwhile, and the new way begins where it will be then
     const costAt = (C, p) => C[cellOf(...scr(p))];
     // a boat that is simply there lies with its side to us, its bow to open water
     const lying = (C, p) => {
@@ -2418,9 +2420,12 @@ export function createIslands(canvas, env) {
                 goal = { i, id: ph[i].id, si, n, p, key: names.key, at: now, looks };
                 return p;
             },
-            go = (p) => helm.to(chartWay(C, b, p)),
+            go = (p) => {
+                const s = env.boat && fresh < 9 ? 0 : PLOT; // in a picture made anew it has no way to sail on by
+                search = { looks: chartWay(C, helm.soon(s), p), way: null, from: now, s };
+            },
             off = (p) => hyp(p[0] - b.x, p[1] - b.z) / SHIP;
-        if (C && !over && fresh > 2) {
+        if (C && !over && !search && fresh > 2) {
             if (goal?.i !== i) {
                 // written faster than it sails: the newest island is where it goes, twice a second at most
                 if (!goal || now - goal.at > 0.5) go(sent(-1, 0));
@@ -2445,6 +2450,19 @@ export function createIslands(canvas, env) {
                     const p = sent(j, S.length);
                     if (off(p) > 1.8) go(p);
                 }
+            }
+        }
+        if (over) search = null;
+        if (search) {
+            const part = search.s ? (now - search.from) / search.s : 1;
+            while (!search.way) {
+                const { done, value } = search.looks.next();
+                if (done) search.way = value;
+                else if (part < 1 && value >= part) break;
+            }
+            if (part >= 1) {
+                helm.to(search.way);
+                search = null;
             }
         }
         helm.step(now, over);
@@ -3028,7 +3046,7 @@ export function createIslands(canvas, env) {
         draw.last = -9;
         names.key = '';
         ways.clear();
-        helm = goal = null;
+        helm = goal = search = null;
         sea = { key: null, C: null };
         plotting = 0;
         gardens.clear();

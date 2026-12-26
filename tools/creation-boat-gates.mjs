@@ -136,6 +136,7 @@ const RUNS = {
     'a phase a second': { course: course(FIVE, [1.5, 0.12, 0.06, 0.04]) },
     'all at once': { course: course(FIVE, [1.2, 0.02, 0.01, 0.003]) },
     'one short course': { course: course([6], [9, 0, 0, 2.5]) },
+    'one topic': { course: course([1], [9, 0, 0, 2.5]) },
     'a long course': { course: course(EIGHT, [6, 1.2, 0.8, 0.3]) },
     'right to left': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), env: { rtl: true } },
     'opened while it is written': { course: course(FIVE, [4, 1.5, 0.8, 0.45]), openAt: 31 },
