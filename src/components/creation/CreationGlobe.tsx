@@ -385,7 +385,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         if (!el || began.current === null) { live.current.onLeft(); return; }
         let gone = false;
         const done = () => { if (!gone) live.current.onLeft(); };
-        const out = el.animate(still.current ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.06)' }],
+        // From what is seen now: closed while it still comes in, it does not light up first.
+        const out = el.animate(still.current ? { opacity: 0 } : { opacity: 0, transform: 'scale(1.06)' },
             { duration: still.current ? 200 : LEAVE_MS, easing: 'ease-in', fill: 'forwards' });
         out.finished.then(done, done);
         // Closed meanwhile: a page opened since is not this one's to close.
@@ -418,7 +419,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     if (!env || !box || regions === null) return null;
     return (
-        <div ref={host} data-creation-globe className="absolute inset-0 isolate" style={entered ? undefined : { opacity: 0 }} aria-hidden="true">
+        <div ref={host} data-creation-globe className="absolute inset-0 isolate" style={entered ? undefined : { opacity: 0, pointerEvents: 'none' }} aria-hidden="true">
             {/* The page's words stand on the planet's lower part: it goes out there by itself. A sheet of the page's
                 colour laid over it left faint lines across the page. */}
             <div className="absolute inset-y-0" style={env.beside ? box : { ...box, maskImage: `linear-gradient(to top, transparent ${Math.round(inset * 0.78)}px, #000 ${Math.round(inset) + FADE_PX}px)` }}>

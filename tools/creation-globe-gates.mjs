@@ -292,11 +292,15 @@ console.log('\n--- the lights ---');
     check('new land has no names while the still lies over it, and has them as the still goes',
         /veiled\.current = !!veil;\r?\n\s*nodes\.current = next\.nodes;\r?\n\s*setRegions/.test(src) && src.indexOf('veiled.current = false;') < src.indexOf('veil.animate(') && /veiled: \(\) => veiled\.current/.test(src));
     check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = veiled\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
-    check('the planet is not seen before its entrance: its first frame is drawn before that starts',
-        /style=\{entered \? undefined : \{ opacity: 0 \}\}/.test(src) && src.indexOf('setEntered(true)') > src.indexOf('if (began.current === null) {') && src.indexOf('setEntered(true)') < src.indexOf('if (el) el.animate(still.current'));
+    const inOrder = (...parts) => { let at = -1; return parts.every(p => (at = src.indexOf(p, at + 1)) >= 0); };
+    check('the planet is not seen or taken before its entrance: its first frame is drawn before that starts',
+        /style=\{entered \? undefined : \{ opacity: 0, pointerEvents: 'none' \}\}/.test(src) && src.indexOf('setEntered(true)') > src.indexOf('if (began.current === null) {') && src.indexOf('setEntered(true)') < src.indexOf('if (el) el.animate(still.current'));
     check('opened over a course that is on the map, it comes in facing it: the places are read first, and it does not turn',
-        /const first = await Promise\.race\(\[\s*early\.then\(/.test(src) && /setRegions\(regionsRef\.current = first\.atlas\.regions/.test(src) && /const ask = early \?\? api\.mapArrivals\(course\);\s*early = null;/.test(src) && src.indexOf('readPlaces(false);') < src.indexOf('opening.current = places.current.size > 0')
-        && /instant: env\.still \|\| opening\.current/.test(src) && /if \(opening\.current\) \{ opening\.current = false; return; \}/.test(src));
+        /const first = await Promise\.race\(\[\s*early\.then\(/.test(src) && /setRegions\(regionsRef\.current = first\.atlas\.regions/.test(src) && /const ask = early \?\? api\.mapArrivals\(course\);\s*early = null;/.test(src) && inOrder('began.current = performance.now();', 'readPlaces(false);', 'opening.current = places.current.size > 0', 'faceNow.current(m);', 'if (opening.current) { opening.current = false; return; }')
+        && /instant: env\.still \|\| opening\.current/.test(src));
+    check('...and it does not wait long for that, nor for an answer that failed', /\(\) => null\),\s*new Promise<null>\(done => \{ window\.setTimeout\(done, PATIENCE_MS, null\); \}\)/.test(src) && Number(/const PATIENCE_MS = (\d+)/.exec(src)?.[1]) <= 1500);
+    check('only the newest land lets the planet go again', src.includes('const mine = ++shows;') && /const free = \(\) => \{ if \(gone \|\| mine !== shows\) return;/.test(src));
+    check('closed before its entrance it goes at once, and during it from what is seen then', src.includes('if (!el || began.current === null) { live.current.onLeft(); return; }') && src.includes("el.animate(still.current ? { opacity: 0 } : { opacity: 0, transform: 'scale(1.06)' },"));
     // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
     check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
         /canvas\.after\(veil\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
