@@ -5119,7 +5119,7 @@
   "You're using your ChatGPT plan": "ChatGPT のプランを使用中です",
   "You've covered this before": "以前に学習済みです",
   "Young": "定着中",
-  "Your {{who}} account is out of credit. Add credit there, then try again.": "{{who}}のアカウントのクレジットが残っていません。{{who}}でクレジットを追加してから、もう一度お試しください。",
+  "Your {{who}} account is out of credit. Add credit there, then try again.": "{{who}}のアカウントのクレジットが残っていません。そちらでクレジットを追加してから、もう一度お試しください。",
   "Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site.": "AIプロバイダーのアカウントのクレジットが残っていないか、このモデルがプランに含まれていません。プロバイダーのサイトで確認してください。",
   "Your account at the AI provider is out of credit. Add credit there, then try again.": "AIプロバイダーのアカウントのクレジットが残っていません。プロバイダー側でクレジットを追加してから、もう一度お試しください。",
   "Your account is full. New files stay on this computer; your courses and study progress keep syncing.": "アカウントがいっぱいです。新しいファイルはこのコンピューターに残ります。コースと学習の進み具合は引き続き同期されます。",

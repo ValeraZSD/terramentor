@@ -14,7 +14,9 @@ const MODEL_REFUSAL = /^(?:Chat|Vision) request to (\S+) failed \((\d{3})\)/;
 function modelRefusal(text: string): string | null {
     const line = MODEL_REFUSAL.exec(text);
     const cause = line && plainCause({ message: text, endpoint: line[1], httpStatus: Number(line[2]) });
-    return cause ? serverText({ error: cause.messageKey, ...cause }) ?? null : null;
+    if (!cause) return null;
+    const english = cause.messageKey.replace(/\{\{(\w+)\}\}/g, (_, name) => String(cause.params?.[name] ?? ''));
+    return serverText({ error: english, ...cause }) ?? null;
 }
 
 /** A status line the api client (`api.ts`) writes when a reply had no body it
@@ -67,7 +69,7 @@ const TECHNICAL = [
     /failed \(\d{3}\)|\bHTTP \d{3}\b|\bstatus (code )?\d{3}\b|^\w+ \d{3}: /i,
     /\{\s*"|"\s*:\s*[{"[]|\[object \w+\]|<(?!path>)\/?[a-z][^>]*>/i,
     /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|EAI_AGAIN|EACCES|EPERM|ENOENT|ENOSPC|EBUSY|EPIPE|ERR_[A-Z_]+|SQLITE_[A-Z]+)\b/,
-    /\b(\w*Error|Exception): |\bis not (a function|defined|iterable|an object)\b|cannot read propert|constraint failed|unexpected (token|end of)|" is not valid JSON|\[native code\]/i,
+    /\b(\w*Error|Exception): |\bis not (a function|defined|iterable|an object)\b|cannot read propert|constraint failed|^(database is locked|disk i\/o error|database disk image)|unexpected (token|end of)|" is not valid JSON|\[native code\]/i,
     /\bundefined\b/,
 ];
 export const isTechnicalText = (text: string): boolean => TECHNICAL.some(r => r.test(text));

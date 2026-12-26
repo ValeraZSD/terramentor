@@ -1158,6 +1158,8 @@ export interface FeedRevisitCard extends FeedCardCommon {
     writing: boolean;
     /** The last try at writing it failed; the press is offered again. */
     failed?: boolean;
+    /** Why it failed, when the writer still holds it. */
+    write?: LessonWrite | null;
     /** The topic's Overview or Material was edited after its lesson was written. */
     changed?: boolean;
 }

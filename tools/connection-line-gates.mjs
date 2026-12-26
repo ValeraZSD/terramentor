@@ -640,7 +640,7 @@ console.log('--- the mastery check ---');
     };
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    check('...a later save the server refuses says so, not "not checked"', /were not saved/.test(m.host.textContent) && !UNCHECKED.test(m.host.textContent),
+    check('...a later save the server refuses says so, not "not checked", and not in the database\'s words', /weren't saved/.test(m.host.textContent) && !/database/.test(m.host.textContent) && !UNCHECKED.test(m.host.textContent),
         m.host.textContent.slice(0, 300));
     m.done();
 }
@@ -796,7 +796,7 @@ for (const [how, broken] of [
     if (box) act(() => typeInto(box, RIGHT));
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
-    check('fixture: the refused save says so', /were not saved/.test(m.host.textContent) && checks === 1, `checks=${checks}; ${m.host.textContent.slice(0, 200)}`);
+    check('fixture: the refused save says so', /weren't saved/.test(m.host.textContent) && checks === 1, `checks=${checks}; ${m.host.textContent.slice(0, 200)}`);
     refuse = false;
     await act(async () => { buttons(m.host, 'Submit mastery check')[0]?.click(); });
     await settle();
@@ -1043,7 +1043,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         return { ...g, w, el: w.document.getElementById('root'), flush, toasts: () => g.useStore.getState().toasts.map(t => t.message), close: () => w.close() };
     };
     const gone = () => { throw new TypeError('Failed to fetch'); };
-    const broken = (path) => path === '/api/build' ? json({ build: 'x' }) : json({ error: 'database is locked' }, 500);
+    const broken = (path) => path === '/api/build' ? json({ build: 'x' }) : json({ error: 'The library is being restored' }, 500);
 
     {
         const p = storePage(gone);
@@ -1066,7 +1066,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         const p = storePage(broken);
         await p.act(async () => { await p.useStore.getState().loadProjects(); });
         await p.flush();
-        check('a course-list load the server refused still says so', p.toasts().includes('Failed to load courses'), p.toasts().join(' | ') || 'no toast');
+        check('a course-list load the server refused still says so', p.toasts().includes("Couldn't load your courses"), p.toasts().join(' | ') || 'no toast');
         p.close();
     }
     {
@@ -1098,7 +1098,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         await p.flush();
         const failed = p.el.querySelector('[data-load-failed]');
         check('a course list the server refused, Projects page open: said once on the page with its reason, no toast',
-            !!failed && /database is locked/.test(failed.textContent) && !/loads by itself/.test(failed.textContent) && p.toasts().length === 0,
+            !!failed && /The library is being restored/.test(failed.textContent) && !/loads by itself/.test(failed.textContent) && p.toasts().length === 0,
             `${failed ? failed.textContent : 'no state'}; toasts: ${p.toasts().join(' | ') || 'none'}`);
         p.close();
     }
@@ -1164,7 +1164,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
     {
         // A refusal from the server is never held.
         const p = storePage(broken);
-        p.useStore.getState().addToast('error', 'Could not clear the log', 'database is locked');
+        p.useStore.getState().addToast('error', 'Could not clear the log', 'The library is being restored');
         check('control: a server refusal toasts at once', p.toasts().includes('Could not clear the log'), p.toasts().join(' | ') || 'none');
         p.close();
     }
@@ -1178,9 +1178,9 @@ console.log('--- loads and the Projects page with the computer gone ---');
             p.show(el, p.createElement(p.LoadFailed, { title: "Couldn't load the atlas", waiting: 'Waiting for the atlas', error, onRetry: () => { }, ...extra }));
             return el;
         };
-        const refused = at(Object.assign(new Error('database is locked'), { status: 500 }));
+        const refused = at(Object.assign(new Error('The library is being restored'), { status: 500 }));
         check('LoadFailed, server refused: the heading and the server\'s reason, one Try again',
-            /Couldn't load the atlas/.test(refused.textContent) && /database is locked/.test(refused.textContent)
+            /Couldn't load the atlas/.test(refused.textContent) && /The library is being restored/.test(refused.textContent)
             && [...refused.querySelectorAll('button')].filter(b => /Try again/.test(b.textContent)).length === 1, refused.textContent);
         const raw = at(new TypeError('Failed to fetch'));
         check('LoadFailed never shows the browser\'s own words', !/Failed to fetch/.test(raw.textContent), raw.textContent);
@@ -1284,7 +1284,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let presses = 0;
         p.show(p.el, p.createElement(p.StrictMode, null, p.createElement(p.LoadFailed, {
             title: "Couldn't load the atlas", waiting: 'Waiting for the atlas',
-            error: Object.assign(new Error('database is locked'), { status: 500 }), onRetry: async () => { presses++; },
+            error: Object.assign(new Error('The library is being restored'), { status: 500 }), onRetry: async () => { presses++; },
         })));
         const button = () => [...p.el.querySelectorAll('button')].find(b => /Try again/.test(b.textContent));
         await p.act(async () => { button()?.click(); });
@@ -1369,7 +1369,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let back = false;
         const p = storePage((path) => {
             if (!back) gone();
-            if (path === '/api/projects') return how === 'is refused' ? json({ error: 'database is locked' }, 500) : new Promise(() => { });
+            if (path === '/api/projects') return how === 'is refused' ? json({ error: 'The library is being restored' }, 500) : new Promise(() => { });
             return json({});
         });
         p.useStore.setState({ projects: [], _navigate: () => { } });
@@ -1392,7 +1392,7 @@ console.log('--- loads and the Projects page with the computer gone ---');
         let lists = 0;
         const p = storePage((path) => {
             if (!back) gone();
-            if (path === '/api/projects') return ++lists === 1 ? json([COURSE]) : json({ error: 'database is locked' }, 500);
+            if (path === '/api/projects') return ++lists === 1 ? json([COURSE]) : json({ error: 'The library is being restored' }, 500);
             return json({});
         });
         p.useStore.setState({ projects: [], _navigate: () => { } });

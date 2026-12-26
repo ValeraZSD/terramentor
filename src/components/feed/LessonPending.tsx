@@ -31,9 +31,10 @@ export function LessonBeingWritten({ title }: { title?: string }) {
  * Add credits when the account is empty, or Set up AI when the cause is a key,
  * a model or a connection. That one is then the primary; `filled` false draws
  * both outlined, for a line in the stream. Nothing while AI is paused: a press
- * changes nothing, and the writer goes on by itself.
+ * changes nothing, and the writer goes on by itself. Without `onRetry` the
+ * press to try again is already on the page, so only the fix is drawn.
  */
-export function LessonFailureActions({ write, onRetry, filled = true }: { write: LessonWrite; onRetry: () => Promise<void>; filled?: boolean }) {
+export function LessonFailureActions({ write, onRetry, filled = true }: { write: LessonWrite; onRetry?: () => Promise<void>; filled?: boolean }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
     const [busy, setBusy] = useState(false);
@@ -43,12 +44,12 @@ export function LessonFailureActions({ write, onRetry, filled = true }: { write:
     const size = filled ? undefined : 'sm';
     const retry = async () => {
         setBusy(true);
-        try { await onRetry(); } finally { setBusy(false); }
+        try { await onRetry?.(); } finally { setBusy(false); }
     };
     if (fix === 'wait') return null;
     return (
         <>
-            <Button size={size} variant={filled && fix === 'again' ? 'primary' : 'neutral'} onClick={retry} busy={busy}>{t("Try again")}</Button>
+            {onRetry && <Button size={size} variant={filled && fix === 'again' ? 'primary' : 'neutral'} onClick={retry} busy={busy}>{t("Try again")}</Button>}
             {creditUrl && <ButtonLink size={size} variant={filled ? 'primary' : 'neutral'} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>}
             {fix === 'settings' && <Button size={size} variant={filled ? 'primary' : 'neutral'} onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>}
         </>

@@ -115,7 +115,7 @@ for (const second of ['refused', 'slow']) {
     says = second === 'refused' ? () => json({ error: 'Card not found' }, 404) : () => new Promise((ok) => { free = () => ok(json({ ok: true, stats: STATS })); });
     await p.click(p.buttons(c.host, '3')[0]);
     await p.wait(300);
-    if (second === 'refused') check('...served again, and that answer refused: it does not look saved, and can be sent again', p.toasts().includes('Failed to save your progress') && !SAVED.test(c.host.textContent) && p.buttons(c.host, 'Continue').length === 1, c.host.textContent.slice(-200));
+    if (second === 'refused') check('...served again, and that answer refused: it does not look saved, and can be sent again', p.toasts().includes("Your progress wasn't saved") && !SAVED.test(c.host.textContent) && p.buttons(c.host, 'Continue').length === 1, c.host.textContent.slice(-200));
     else {
         check('...served again, and that answer still on its way: it is not called saved', p.kept().length === 1 && !SAVED.test(c.host.textContent), c.host.textContent.slice(-200));
         await p.wait(2_600);
@@ -187,7 +187,7 @@ for (const second of ['refused', 'slow']) {
     await p.click(p.buttons(c.host, '4')[0]);
     await p.wait(300);
     check('control: a save the server refuses toasts, offers Continue, and says nothing about later',
-        p.toasts().includes('Failed to save your progress') && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
+        p.toasts().includes("Your progress wasn't saved") && p.buttons(c.host, 'Continue').length === 1 && !KEPT.test(c.host.textContent) && p.kept().length === 0,
         `${p.toasts().join(' | ')} :: ${c.host.textContent.slice(0, 160)}`);
     p.close();
 }
@@ -287,7 +287,7 @@ const keptFeed = (id, key) => ({ kind: 'feed', id, key, payload: { key, kind: 'q
     const p = page({ storage, routes: { [CONSUME]: () => json({ error: 'Card not found' }, 404) } });
     await p.wait(300);
     check('a kept answer the server refuses (its card is gone) is said, and stays here with the reason',
-        p.toasts().includes('Failed to save your progress') && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
+        p.toasts().includes("Your progress wasn't saved") && p.kept().length === 1 && p.kept()[0].refused === 'Card not found',
         `${JSON.stringify(p.kept().map(a => a.refused))}; ${p.toasts().join(' | ')}`);
     for (let i = 0; i < 4; i++) await p.comeBack(60);
     check('...it is not sent again on every occasion, nor said twice', p.sent(CONSUME).length === 1 && p.toasts().length === 1,
@@ -698,14 +698,14 @@ console.log('--- greyed out while the computer is gone ---');
 {
     // The server refused the course stream: no cards, and the store toasts
     // nothing with none on screen, so the page must say it.
-    const p = page({ routes: { '/api/feed': () => json({ error: 'database is locked' }, 500) } });
+    const p = page({ routes: { '/api/feed': () => json({ error: 'The library is being restored' }, 500) } });
     p.g.useStore.setState({ feedCards: [], feedLoading: false, feedHeader: { stats: STATS }, feedScope: { kind: 'project', id: 1 }, projects: [{ id: 1, name: 'Dutch', color: '#3b82f6', kind: 'curriculum', status: 'active' }], currentProjectId: 1 });
     await p.g.act(async () => { await p.g.useStore.getState().loadFeed({ kind: 'project', id: 1 }); });
     const f = p.mount(p.h(p.g.M.FeedView, { studyProjectId: 1 }));
     await p.wait();
     check('a course stream the server refused says it could not load, with the reason, not "Nothing to study"',
         !/Nothing to study/.test(f.host.textContent) && /Couldn't load your feed/.test(f.host.textContent)
-        && /database is locked/.test(f.host.textContent), f.host.textContent.slice(0, 200));
+        && /The library is being restored/.test(f.host.textContent), f.host.textContent.slice(0, 200));
     f.done();
     p.close();
 }

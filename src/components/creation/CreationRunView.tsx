@@ -38,7 +38,7 @@ import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { isRtl } from '../../utils/direction';
-import { addCreditUrl, failureFix, failureIsCalm } from '../../utils/failureCause';
+import { addCreditUrl, failureFix, tooLong, failureIsCalm } from '../../utils/failureCause';
 import { Button, ButtonLink, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
@@ -417,8 +417,10 @@ function RunScreen({ run }: { run: CreationRun }) {
         <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
     ) : fix === 'wait' ? null : again('primary');
     // Paid or set up, the reader comes back to this screen and goes on from it.
-    // With no model at all and nothing made yet, Back keeps what was typed.
-    const thenAgain = creditUrl || (fix === 'settings' && !(foot === 'setup' && run.failure?.noModel)) ? again('plain') : null;
+    // With nothing made yet, no model at all or too much material goes Back to
+    // the form instead, still holding what was typed and the files to thin out.
+    const toForm = foot === 'setup' && !!run.failure && (!!run.failure.noModel || tooLong(run.failure));
+    const thenAgain = creditUrl || (fix === 'settings' && !toForm) ? again('plain') : null;
     const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
 
     const press = open && 'pointer-events-auto';

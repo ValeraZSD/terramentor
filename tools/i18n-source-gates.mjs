@@ -668,6 +668,7 @@ console.log('--- what a screen says when something failed ---');
             ["a model refused for a cause the app knows: the cause, as the task bar says it", new Error('Chat request to https://openrouter.ai/api/v1 failed (402): {"error":{"message":"Insufficient credits"}}'), 'Your OpenRouter account is out of credit. Add credit there, then try again.'],
             ["a model refused for a cause the app does not know", new Error('Chat request to https://openrouter.ai/api/v1 failed (418): {"error":{"message":"teapot"}}'), 'FALLBACK'],
             ["the database's own words", new Error('SQLITE_BUSY: database is locked'), 'FALLBACK'],
+            ["the database's own words, without its code", new Error('database is locked'), 'FALLBACK'],
             ['a system error code', new Error('connect ECONNREFUSED 127.0.0.1:11434'), 'FALLBACK'],
             ['a request that timed out (TimeoutError)', named('TimeoutError', 'The operation timed out.'), 'FALLBACK'],
             ['a refusal of ours with its path removed, kept', new Error('The folder <path> could not be read.'), 'The folder <path> could not be read.'],

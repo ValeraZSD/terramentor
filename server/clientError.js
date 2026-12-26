@@ -45,7 +45,7 @@
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { signsStay } from './signs.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 
 // A thrown value is typed `any` throughout: it is usually an Error carrying
 // some of `code`, `status`, `httpStatus`, `expose`, `messageKey`, `params`,
@@ -250,6 +250,7 @@ export function learnerError(key, params) {
 /** @type {Record<number, string>} */
 const AI_ANSWERED = {
     401: k("The AI provider didn't accept your key. Check it in Settings → AI & Models."),
+    402: k("Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site."),
     403: k("The AI provider didn't accept your key. Check it in Settings → AI & Models."),
     404: k("The AI model wasn't found. Pick another one in Settings → AI & Models."),
     429: k("The provider is limiting requests right now. Wait a moment and try again."),
@@ -257,6 +258,7 @@ const AI_ANSWERED = {
 // Whatever the status (a 403, 429 or 400 by provider): a limit the learner set
 // is spent, so neither "check the key" nor "try again in a moment" helps.
 const AI_LIMIT = k("The spending limit you set at your AI provider is used up. Raise it on the provider's site to go on.");
+const AI_NO_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
 const AI_FAILED = k("The AI model had a problem on its side. Try again in a moment.");
 const AI_OTHER = k("The AI model didn't answer. Try again, or pick another one in Settings → AI & Models.");
 
@@ -270,8 +272,9 @@ export function aiSentence(err) {
     const status = Number(err.httpStatus);
     if (!Number.isInteger(status)) return null;
     referenced(err);
-    const limit = SPEND_LIMIT_RE.test(String(err.responseBody ?? '').slice(0, 4000));
-    return keyed(limit ? AI_LIMIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
+    const body = String(err.responseBody ?? '').slice(0, 4000);
+    if (SPEND_LIMIT_RE.test(body)) return keyed(AI_LIMIT);
+    return keyed(NO_BALANCE_RE.test(body) ? AI_NO_CREDIT : AI_ANSWERED[status] || (status >= 500 ? AI_FAILED : AI_OTHER));
 }
 
 /**

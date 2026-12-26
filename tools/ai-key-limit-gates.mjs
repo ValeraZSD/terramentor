@@ -226,12 +226,15 @@ try {
         // card once printed the request line and the JSON body for it.
         const { addCreditUrl, providerWords } = await loadTs('src/utils/failureCause.ts');
         const OR_CREDITS = '{"error":{"message":"Insufficient credits. Add more using https://openrouter.ai/settings/credits","code":402,"source":"openrouter_credits"}}';
+        const OR_SMALL = '{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 4096 tokens, but can only afford 1200.","code":402}}';
         const OAI_QUOTA = '{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}';
         const ANTH_LOW = '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}';
         const atOR = (status, body) => ({ ...inUse(status, body), endpoint: 'https://openrouter.ai/api/v1' });
-        for (const [name, status, body] of [['OpenRouter 402', 402, OR_CREDITS], ['OpenAI 429 insufficient_quota', 429, OAI_QUOTA], ['Anthropic 400', 400, ANTH_LOW]]) {
+        for (const [name, status, body] of [['OpenRouter 402', 402, OR_CREDITS], ['OpenRouter 402, a balance too small for the call', 402, OR_SMALL], ['OpenAI 429 insufficient_quota', 429, OAI_QUOTA], ['Anthropic 400', 400, ANTH_LOW]]) {
             const cause = plainCause(inUse(status, body))?.messageKey ?? '';
             check(`${name}: says the account is out of credit`, /out of credit/.test(cause), cause);
+            const told = clientError.aiSentence({ httpStatus: status, responseBody: body })?.error ?? '';
+            check(`${name}: …in the server's own answers too`, /out of credit/.test(told), told);
             check(`${name}: …and does not lead with Try again`, failureFix(inUse(status, body)) !== 'again');
         }
         check('OpenRouter out of credit links its own credits page', addCreditUrl(atOR(402, OR_CREDITS)) === 'https://openrouter.ai/settings/credits', addCreditUrl(atOR(402, OR_CREDITS)));
@@ -239,6 +242,8 @@ try {
         check('…nor does OpenRouter refusing for another reason', addCreditUrl(atOR(429, '{"error":{"message":"Rate limit exceeded"}}')) === null);
         const GEMINI_RATE = '{"error":{"code":429,"message":"You exceeded your current quota, please check your plan and billing details. Please retry in 31s.","status":"RESOURCE_EXHAUSTED"}}';
         check('Gemini\'s free-tier rate limit is not read as an empty account', !/out of credit/.test(plainCause(inUse(429, GEMINI_RATE))?.messageKey ?? '') && failureFix(inUse(429, GEMINI_RATE)) === 'again', plainCause(inUse(429, GEMINI_RATE))?.messageKey);
+        const PACE = { ...inUse(429, '{"error":{"message":"Too many tokens per minute"}}') };
+        check('a pace of tokens a minute is a wait, not a request too long', /limiting requests/.test(plainCause(PACE)?.messageKey ?? '') && failureFix(PACE) === 'again', plainCause(PACE)?.messageKey);
         check('a spent limit is still a limit, not no credit', /spending limit/.test(plainCause(inUse(403, OR_KEY_LIMIT))?.messageKey ?? ''));
         // A refusal the app has no words for keeps what the provider said,
         // without the request line and the JSON around it.

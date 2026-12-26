@@ -328,6 +328,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     check('a pause has nothing to press, and a final refusal without a sentence can be tried again',
         failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'AI is paused.', final: true, messageKey: 'AI is paused.' })) === 'wait'
         && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
+    const ended = { nodeId: 1, state: 'failed', reason: 'The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.' };
+    check('a sign-in that ended leads to Settings', failureFix(lessonFailureFacts(ended)) === 'settings');
     check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
         && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply))?.messageKey || ''));
     check('a reply out of shape says what to do, and points at no raw reply',

@@ -31,6 +31,8 @@ import { topicSourceHash } from './topicSource.js';
 import { onUnverifiedHeldBack, bankOf, bankPartLookup } from './questionLog.js';
 import { holdReask, pendingReask, sameWords, storeReask } from './reask.js';
 import * as tasks from './tasks.js';
+import { keyOf } from './clientError.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { httpStatusOf, rejected } from './failureFacts.js';
 import { parseJsonText } from './jsonRepair.js';
 
@@ -293,6 +295,13 @@ let backoffUntil = 0;
 // Why the last burst stopped and on which topic, for the page waiting on a
 // lesson it was writing: the facts `plainCause` reads on the client.
 let lastFailure = null;
+// The message as the page reads it: its start, and the provider's mark of a
+// spent limit or an empty account when that stands further down its reply.
+const failureLine = (err) => {
+    const line = String(err?.message || err).slice(0, 200);
+    const mark = [SPEND_LIMIT_RE, NO_BALANCE_RE].map(re => re.exec(String(err?.responseBody ?? ''))?.[0]).find(Boolean);
+    return mark && !line.includes(mark) ? `${line} … ${mark}` : line;
+};
 // One pending kick for when the backoff ends, while a topic page waits on its
 // lesson. Armed from every burst that finds the backoff running, not only the
 // failing one: otherwise a topic opened inside the backoff waits with no writer
@@ -330,10 +339,16 @@ export function newVersionState(nodeId) {
 export function lessonWriteState(nodeId) {
     if (!(requested.get(nodeId) >= Date.now()) || !firstLessonMissing(nodeId)) return null;
     if (Date.now() < backoffUntil && lastFailure?.nodeId === nodeId) {
-        const { nodeId: _, message, ...facts } = lastFailure;
-        return { nodeId, state: 'failed', reason: message, ...facts };
+        return failedWrite(nodeId);
     }
     return { nodeId, state: 'writing' };
+}
+
+/** The last burst's failure on this topic, as a page is told it; null when it was another's. */
+export function failedWrite(nodeId) {
+    if (lastFailure?.nodeId !== nodeId) return null;
+    const { nodeId: _, message, ...facts } = lastFailure;
+    return { nodeId, state: 'failed', reason: message, ...facts };
 }
 
 /**
@@ -2401,12 +2416,13 @@ async function runBurst() {
         backOffLessons(Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** (consecutiveFailures - 1)));
         lastFailure = {
             nodeId: onTopic,
-            message: String(err?.message || err).slice(0, 200),
+            message: failureLine(err),
             // The Ollama client says it as `status_code` (as server/ai.js reads it).
             httpStatus: err?.httpStatus ?? err?.status_code ?? null,
             model: err?.model ?? null,
             // Whose account is empty, so the page can link its credits page.
-            ...(err?.httpStatus === 402 ? { endpoint: err?.endpoint ?? null } : {}),
+            // Or which address did not answer at all.
+            ...(err?.httpStatus === 402 || err?.message === 'fetch failed' ? { endpoint: err?.endpoint ?? null } : {}),
             // The rest of what `plainCause` and `failureFix` read, as a
             // task's failure record carries it (server/tasks.js).
             attempts: err?.attempts ?? null,
@@ -2414,6 +2430,8 @@ async function runBurst() {
             emptyReply: err?.emptyReply === true ? true : null,
             reasoningTokens: err?.reasoningTokens ?? null,
             thinkingChars: err?.thinkingChars ?? null,
+            // The app's own sentence (a sign-in that ended, a connection removed).
+            ...keyOf(err),
             ...tasks.finalSentence(err),
         };
         // A topic page still waits on its lesson: retry when the backoff ends,

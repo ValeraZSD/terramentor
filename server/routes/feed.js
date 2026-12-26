@@ -83,6 +83,8 @@ app.get('/api/feed', (req, res) => {
             newVersionOf: feedGen.newVersionState,
         });
         const header = buildFeedHeader({ capacity });
+        // A new version that could not be written: why, for the card that asked for it.
+        for (const item of items) if (item.kind === 'revisit' && item.failed) item.write = feedGen.failedWrite(item.nodeId);
         res.json({
             date: header.date, header, items, exhausted, topics, transfers, placements, lessonWrite, lessonWrites, courseNext,
             nodeId: scopedNode, projectId: scopedProject,

@@ -9,6 +9,8 @@ export type FailureFacts = Pick<AITaskFailure, 'message'> & Partial<AITaskFailur
 /** A request longer than the model's context. Read from the message, not the
  *  status: providers send it as a 400, a 413 or a 500, each in its own words. */
 const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )?too long|too many tokens|input token count/i;
+/** Not a 429: "too many tokens per minute" is a pace, and it lifts by itself. */
+export const tooLong = (f: FailureFacts): boolean => f.httpStatus !== 429 && TOO_LONG.test(f.message || '');
 
 /** A spending limit the learner set at the provider is used up. Each provider
  *  sends it with another status (OpenRouter 403 or 402, OpenAI 429, Anthropic
@@ -29,7 +31,7 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
  *  Not OpenAI's wording "exceeded your current quota": Gemini's free-tier
  *  rate limit says it too, and that one lifts in a minute; OpenAI's own
  *  empty account carries `insufficient_quota` beside it. */
-const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
+const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|requires more credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the
@@ -129,7 +131,7 @@ export function plainCause(f: FailureFacts): { messageKey: string; params?: Reco
     if (f.httpStatus === 404) {
         return { messageKey: k("The AI model wasn't found. Pick another one in Settings → AI & Models.") };
     }
-    if (TOO_LONG.test(msg)) {
+    if (tooLong(f)) {
         return { messageKey: k('What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.') };
     }
     if (f.httpStatus === 429) {
@@ -215,8 +217,8 @@ export function failureReason(f: FailureFacts, t: (key: string, params?: Record<
 export const isPause = (f: FailureFacts): boolean => !!f.final && !f.noModel && !!f.messageKey;
 
 /** The app's own refusals that only Settings can lift: no model chosen, one
- *  that is not installed, a job's connection removed, a wrong address. */
-const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose another under settings|check the address and the key/i;
+ *  that is not installed, a job's connection removed, a wrong address, a ChatGPT sign-in that ended. */
+const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose another under settings|check the address and the key|sign in (again )?under settings/i;
 
 /**
  * What the reader can do about it, for the one button that matters:
@@ -233,7 +235,7 @@ export function failureFix(f: FailureFacts): FailureFix {
     if (f.noModel) return 'settings';
     if (isPause(f)) return 'wait';
     if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
-    if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || TOO_LONG.test(f.message || '')) return 'settings';
+    if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
     if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
     return 'again';
 }
