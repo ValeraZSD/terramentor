@@ -641,6 +641,30 @@ scenario('what the phone showed is read again when the computer is back', async 
     c.check('back, and nobody on the page: all of it is read again', await until(async () => { const now = await cards(); return now.includes(fresh) && !now.includes(shown[0]); }, 15_000), await cards());
 });
 
+scenario('an outline keeps what was answered while the answers are on their way', async (c) => {
+    const g = await c.device();
+    const tab = await c.open(g, 'store');
+    const mine = course(3);
+    await tab.run(inPage.keep, mine.id);
+    await c.off(g, tab);
+    for (const card of mine.cards.slice(0, 2)) c.expect((await tab.run(inPage.rate, mine.node, card, 'easy')).name);
+    await tab.run((id) => t.useStore.getState().openProject(id), mine.id);
+    const seen = () => tab.run(() => t.useStore.getState().nodes[0]?.seen);
+    c.check('without the computer it counts them', await until(async () => (await seen()) === 2, 15_000), await seen());
+    await tab.run(() => { globalThis.shown = []; t.useStore.subscribe((s, was) => { if (s.nodes !== was.nodes) globalThis.shown.push(s.nodes[0]?.seen); }); });
+    let arrive;
+    const sent = new Promise((ok) => { arrive = ok; });
+    await c.back(g, tab, (r) => (isCopy(r) ? 'cut' : r.id ? { hold: sent } : 'pass'));
+    await until(() => g.log.some((r) => r.id && r.name));
+    await sleep(1_500);
+    const early = await tab.run(() => globalThis.shown);
+    arrive();
+    db.prepare('UPDATE nodes SET title = ? WHERE id = ?').run('Renamed there', mine.node);
+    c.check('back, and they are sent: it is read again from the computer', await until(() => tab.run(() => t.useStore.getState().nodes[0]?.title === 'Renamed there'), 15_000), await tab.run(() => t.useStore.getState().nodes[0]?.title));
+    const all = await tab.run(() => globalThis.shown);
+    c.check('…and at no moment it counted fewer', all.every((n) => n === 2), [early, all]);
+});
+
 scenario('an answer the computer refuses no longer counts on the phone', async (c) => {
     const g = await c.device();
     const tab = await c.open(g);

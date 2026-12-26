@@ -4237,7 +4237,10 @@ onServerReachChange(() => { if (authUnknown && !serverDown()) void useStore.getS
 // Projects page until a reload.
 let reachLost = false;
 const askForCourses = () => useStore.getState().loadProjects({ silent: true });
-onWaitingSent(() => void askForCourses());
+onWaitingSent(() => {
+    void askForCourses();
+    void useStore.getState().refreshNodes().catch(() => { /* gone again: so it is asked at the next return */ });
+});
 onServerReachChange(() => {
     if (serverDown()) { reachLost = true; return; }
     if (!reachLost) return;
@@ -4258,7 +4261,8 @@ async function readAgain(): Promise<void> {
     if (fromHere.settings) void getState().loadSettings();
     // The open topic's text is read again with the outline (`outlineReread`).
     void (async () => {
-        if (fromHere.nodes) await getState().refreshNodes();
+        // It counts answers too: while some wait it stays, and is read once they are sent, above.
+        if (fromHere.nodes && !answersToSend()) await getState().refreshNodes();
         const open = getState().selectedNodeId;
         if (open != null && fromDevice(getState().resources)) await getState().loadResources(open);
     })().catch(() => { /* the same */ });
