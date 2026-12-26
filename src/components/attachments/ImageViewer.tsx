@@ -81,6 +81,8 @@ export interface ViewerPicture {
     marks?: ImageMark[] | null;
     /** A lesson photo's marks, drawn over it (`PhotoMarks`). */
     photoMarks?: PhotoMark[] | null;
+    /** A card's covered parts (a drawn `CoverLayer`), as the card shows them now. */
+    covers?: ReactNode;
     /** The picture's text for a screen reader; else its name. */
     alt?: string;
 }
@@ -798,6 +800,7 @@ function Viewer({ items, start, albumLabel, onClose }: {
                                                     height={a.height}
                                                     marks={a.marks}
                                                     photoMarks={marksShown ? a.photoMarks : null}
+                                                    covers={a.covers}
                                                     maxWidth="calc(100vw - 2rem - 2 * var(--side) - var(--safe-left) - var(--safe-right))"
                                                     maxHeight={maxHeight}
                                                     className="rounded-lg select-none"

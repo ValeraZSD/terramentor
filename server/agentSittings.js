@@ -485,9 +485,9 @@ function reviewScope(project) {
         if (!found) throw new SittingError(404, `There is no project matching "${ref.slice(0, 120)}". Use project_state for the learner's projects.`);
         scope = found;
     }
-    // Photo cards (server/photoCards.js) stay in the app: their only words are
-    // the answer, the topic. Left out before new cards are counted, so they
-    // never displace the course's own.
+    // Cards that ask with a picture stay in the app: the view draws none, and a
+    // photo card's only words are its answer (server/photoCards.js). Left out
+    // before new cards are counted, so they never displace the course's own.
     const { reviews, fresh } = scope ? studyQueue(scope.id, { photoCards: false }) : globalStudyQueue({ photoCards: false });
     const queue = [...reviews, ...fresh].slice(0, MAX_SESSION_CARDS).map(c => c.id);
     return { scope, queue, where: { projectId: scope?.id ?? null, projectName: scope?.name ?? null } };

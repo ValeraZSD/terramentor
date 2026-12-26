@@ -14,7 +14,7 @@ import ScrollShade from '../ui/ScrollShade';
 import { cx } from '../ui/vocabulary';
 import { RATING_STYLES } from './ratingStyles';
 
-type ListedCard = Pick<Flashcard, 'id' | 'front' | 'back' | 'extra' | 'extra_front' | 'media' | 'say' | 'photo_uuid'> & { project_id?: number };
+export type ListedCard = Pick<Flashcard, 'id' | 'front' | 'back' | 'extra' | 'extra_front' | 'media' | 'say' | 'photo_uuid' | 'covers'> & { project_id?: number };
 
 /**
  * The cards behind one count of the finish screen: each question with its
@@ -25,15 +25,18 @@ type ListedCard = Pick<Flashcard, 'id' | 'front' | 'back' | 'extra' | 'extra_fro
  * opens or closes: the question was answered a minute ago, so what is looked up
  * here is the answer, and one tap a card is a tap too many.
  */
-export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }: {
+export default function AnsweredCardsDialog({ rating, rows, projectId, goodSays, onClose }: {
     rating: ReviewRating;
     rows: { card: ListedCard; ratings: ReviewRating[] }[];
     /** The course the cards are from, when a card does not name its own. */
     projectId?: number;
+    /** The Good button's own words in this run, when they were others. */
+    goodSays?: string;
     onClose: () => void;
 }) {
     const { t } = useTranslation();
-    const { label, icon: Icon, tint, color } = RATING_STYLES[rating];
+    const { icon: Icon, tint, color } = RATING_STYLES[rating];
+    const says = (r: ReviewRating) => (r === 'good' && goodSays) || t(RATING_STYLES[r].label);
     // The list takes the keyboard, so the arrow keys scroll it at once.
     const listRef = useRef<HTMLUListElement>(null);
     useEffect(() => { listRef.current?.parentElement?.focus({ preventScroll: true }); }, []);
@@ -43,7 +46,7 @@ export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }
             onClose={onClose}
             maxWidth="max-w-xl"
             fill
-            title={t(label)}
+            title={says(rating)}
             note={t("{{count}} cards", { count: rows.length })}
             icon={<span className={cx('flex h-10 w-10 items-center justify-center rounded-xl', tint, color)}><Icon className="h-5 w-5" /></span>}
         >
@@ -53,7 +56,7 @@ export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }
                 className="min-h-0 flex-1 overscroll-contain rounded-b-2xl px-6 py-4 outline-none"
                 tabIndex={0}
                 role="region"
-                aria-label={t(label)}
+                aria-label={says(rating)}
             >
                 <ul ref={listRef} className="divide-y divide-hairline">
                     {rows.map(({ card, ratings }) => (
@@ -66,7 +69,7 @@ export default function AnsweredCardsDialog({ rating, rows, projectId, onClose }
                                     <ContentLang projectId={card.project_id ?? projectId}>
                                         <ListedCardFace card={card} />
                                     </ContentLang>
-                                    {ratings.length > 1 && <AnswersGiven ratings={ratings} dir={contentDirection(card.front || card.back)} />}
+                                    {ratings.length > 1 && <AnswersGiven ratings={ratings} says={says} dir={contentDirection(card.front || card.back)} />}
                                 </div>
                                 <ReportItem itemRef={flashcardRef(card)} surface="review" listed className="-me-2 -my-1 touch:-my-2.5 larger-ui:-my-2.5 has-[[role=status]]:m-0" />
                             </div>
@@ -86,7 +89,7 @@ function ListedCardFace({ card }: { card: ListedCard }) {
         const twin = (m: CardMediaRef, side: CardMediaRef[]) => side.find(o => o.hash === m.hash);
         return { front: front.map(m => ({ ...m, credit: m.credit ?? twin(m, back)?.credit })), back: back.filter(m => !twin(m, front)) };
     }, [card.media]);
-    return <CardFace front={card.front} back={card.back} extra={card.extra} extraFront={card.extra_front} say={card.say} media={media} flipped size="feed" inList />;
+    return <CardFace front={card.front} back={card.back} extra={card.extra} extraFront={card.extra_front} say={card.say} covers={card.covers} media={media} flipped size="feed" inList />;
 }
 
 /**
@@ -95,15 +98,14 @@ function ListedCardFace({ card }: { card: ListedCard }) {
  * them read in the interface's direction, because the built stylesheet mirrors
  * an arrow by the page's language and never by the line it stands in.
  */
-function AnswersGiven({ ratings, dir }: { ratings: ReviewRating[]; dir?: 'ltr' | 'rtl' }) {
-    const { t } = useTranslation();
+function AnswersGiven({ ratings, says, dir }: { ratings: ReviewRating[]; says: (r: ReviewRating) => string; dir?: 'ltr' | 'rtl' }) {
     return (
         <p dir={dir} className="mt-2 flex text-caption font-semibold">
             <span dir={isRtl() ? 'rtl' : 'ltr'} className="flex flex-wrap items-center gap-x-1.5">
                 {ratings.map((r, i) => (
                     <span key={i} className="flex items-center gap-1.5">
                         {i > 0 && <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden="true" />}
-                        <span className={RATING_STYLES[r].color}>{t(RATING_STYLES[r].label)}</span>
+                        <span className={RATING_STYLES[r].color}>{says(r)}</span>
                     </span>
                 ))}
             </span>

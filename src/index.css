@@ -199,6 +199,11 @@ html[data-page-pattern][data-contrast="more"] .page-canvas {
   --photo-mark: 250 204 21;
   --photo-mark-dark: 15 23 42;
   --photo-mark-text: 255 255 255;
+  /* A covered part of a card's picture (covers/CoverLayer.tsx), and its edge. */
+  --cover: 203 213 225;
+  --cover-edge: 100 116 139;
+  /* The page under a picture that may have a clear background: diagrams are drawn for white, in every theme. */
+  --picture-page: 255 255 255;
 }
 
 /* THE SCREEN'S COVERED EDGES. `index.html` asks for the whole screen

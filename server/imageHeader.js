@@ -2,11 +2,32 @@
 // anything decodes it: its format, its width and height, and whether it moves.
 // A decoder is asked to draw a picture only after its size is known to fit.
 
+/**
+ * A GIF's sides: the canvas its header names or, where the first frame reaches
+ * past it, that frame. Browsers and decoders make room for the frame, so the
+ * header alone would let a picture of any size through a limit.
+ */
+function gifSize(buf) {
+    let width = buf.readUInt16LE(6), height = buf.readUInt16LE(8);
+    let p = 13 + (buf[10] & 0x80 ? 3 * 2 ** ((buf[10] & 7) + 1) : 0);
+    // Extensions (0x21) stand before the frame (0x2c): a label, then blocks up to an empty one.
+    while (buf[p] === 0x21) {
+        p += 2;
+        while (buf[p]) p += buf[p] + 1;
+        p++;
+    }
+    if (buf[p] === 0x2c && p + 9 <= buf.length) {
+        width = Math.max(width, buf.readUInt16LE(p + 1) + buf.readUInt16LE(p + 5));
+        height = Math.max(height, buf.readUInt16LE(p + 3) + buf.readUInt16LE(p + 7));
+    }
+    return { width, height };
+}
+
 /** Width and height read off a picture's header, or nulls. */
 export function imageSize(buf) {
     try {
         if (buf[0] === 0x89 && buf[1] === 0x50) return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
-        if (buf.slice(0, 3).toString('latin1') === 'GIF') return { width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+        if (buf.slice(0, 3).toString('latin1') === 'GIF') return gifSize(buf);
         if (buf.slice(0, 4).toString('latin1') === 'RIFF' && buf.slice(8, 12).toString('latin1') === 'WEBP') {
             const fmt = buf.slice(12, 16).toString('latin1');
             if (fmt === 'VP8 ') return { width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };

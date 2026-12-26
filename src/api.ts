@@ -17,9 +17,10 @@ import { noteTopic } from './offline/topicNames';
 import { answeredByServer, markUnreached, noteAnswered, noteNoAnswer, unreachedError } from './utils/serverReach';
 import { clientExtension } from './clientExtension';
 import { noteCancelledRefusal } from './cancelledRefusal';
+import type { Cover, NewPicture } from './utils/covers';
 import { trackRead } from './utils/screenSwap';
 import type { ShortCourseCreate, ShortRead } from './components/shortCourses/shortCourseTypes';
-import type { EmptiedRow, ExplainMarking, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
+import type { EmptiedRow, ExplainMarking, PhotoCreditFields, LessonSummary, LessonWrite, LookBackOffer, NodeText, NodeTitle, NodeUpdate, PhotoPracticeState, PhotoRoundItem, PhotoVerdict, ProjectUpdate, QuizQuestion, RetentionForecast, TopicPhotos } from './types';
 import type { CourseMockDetail, ExamPaper, ExamPaperInput, MockDetail, MockExamList, MockSitting, RealExam } from './components/mockExam/mockExamTypes';
 import { Project, Node, Resource, ExportData, ImportResult, ChatMessage, ChatConversation, ChatConversationHit, ChatAttachment, ChatPhoto, AttachmentRefusal, AiAction, AssistantChange, Quiz, Flashcard, Document, CitedDocument, UploadedDocument, StagedDocument, AIStatus, ScheduleConfig, ScheduleResult, PaceData, DashboardData, ProjectFlashcard, SearchResults, SearchSuggestion, FeedResponse, GlobalDueFlashcard, TodayActivity, AITaskSummary, AITaskFailure, EmbeddingStatus, EmbeddingConfig, PaperRubricPoint, PaperGradeResponse, BulkCandidate, BulkJobStatus, BulkKind, ScheduleOverview, AtlasData, AtlasNamingStats, PlacementStatus, PlacementProbe, PlacementAnswerResult, PlacementSummary, AnkiPreview, AnkiImportResult, DeckData, OutlineBriefFields, AuthoringPhases, MaterialBrief, MaterialMergeResult, AppVersion, UpdateStatus, UpdateChannel, ActivityEvent, ActivityStats, ProjectCompletion, CompletionScene, FeedScope, FeedPractice, FeedReadPart, FeedCheckpointCard, DrawnQuestion, AskedQuestion, DrillScore, SittingReview, SittingReviewItem, EvidenceTrail, AssistantCheck, AssistantEditKind, AssistantEditResult, AssistantEditRecord, ConnectedDevice, AuthTailscaleHint, PairingOffer, SyncState, SyncBeginRefusal, SyncComputers, SyncKeptItem, SyncRestoreResult, DeletedItem, CourseUpdatePreview, CourseUpdateSummary, OutlinePlan, OutlineStep } from './types';
 import type { OutlineOp } from './utils/assistantWrites';
@@ -202,7 +203,7 @@ async function sendRequest<T>(url: string, options?: RequestOptions, reauthAsked
  * answer given beside it shows without reopening the topic. A placement
  * probe's finish applies its seeds and a DELETE of the placement withdraws them.
  */
-const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
+const EVIDENCE_WRITE = /^\/(ai\/quizzes\/\d+\/attempt|nodes\/\d+\/mastery\/drill|ai\/flashcards\/\d+|covered-pictures\/\d+|projects\/\d+\/mastery\/mastery-check|feed\/consume|paper\/|placement\/(probe\/\d+\/(answer|finish)|\d+$)|item-reports)/;
 export const EVIDENCE_CHANGED = 'terramentor:evidence-changed';
 
 /** After a successful write: tell the evidence readers if it was evidence. */
@@ -927,6 +928,35 @@ function noteCardTopics<C extends ProjectFlashcard>(cards: C[]): C[] {
 /** This window's name on the task feed: a message it rewrote comes back
  *  announced with it, and `streamTaskList` drops that echo here. */
 const WINDOW_ID = newAttemptId();
+
+/** What the cover editor saves: the drawing, and what every card of the picture shares. */
+export interface CoverSetEdit { shapes: Cover[]; hide: 'all' | 'one'; heading: string; note: string; /** The one the edit was made on: a save on an older one is refused. */ revision?: string }
+/** A picture with covered parts and the card each part has. */
+export interface CoverSet extends CoverSetEdit {
+    set: string;
+    cardId: number;
+    nodeId: number;
+    projectId: number;
+    picture: { hash: string; name: string | null; w: number | null; h: number | null; credit?: PhotoCreditFields | null };
+    cards: { id: number; n: number; name: string; reviews: number }[];
+    /** The highest number the picture ever gave a part, removed ones included. */
+    highest: number;
+}
+
+/** A picture an archive has for a learner's words, held by the server for an hour (server/pictureSources.js). */
+export interface FoundPicture {
+    id: string;
+    name: string;
+    width: number;
+    height: number;
+    /** The archive's name. */
+    source: string;
+    credit: PhotoCreditFields;
+    /** False when it only mentions the words that were searched for. */
+    close: boolean;
+    /** The topic has cards from it already. */
+    used: boolean;
+}
 
 export const api = {
     /** Selectable study languages. Served from server/language.js so the catalog
@@ -2286,6 +2316,33 @@ export const api = {
     resetMasteryParams: () => request<{ ok: boolean }>('/mastery/params', { method: 'DELETE' }),
 
     deleteFlashcard: (id: number) => request<{ success: boolean }>(`/ai/flashcards/${id}`, { method: 'DELETE' }),
+
+    // The cards of one picture with covered parts (server/coverCards.js), named by any one of them.
+    /** `attempt` names the picture on the page, so a save sent again makes no second set. */
+    createCoverSet: async (nodeId: number, picture: NewPicture, data: CoverSetEdit & { attempt: string }): Promise<CoverSet & { rows: Flashcard[]; added: number; removedIds?: number[] }> => {
+        const form = new FormData();
+        form.append('data', JSON.stringify({ ...data, credit: picture.credit }));
+        form.append('picture', picture.blob, picture.name);
+        const res = await apiFetch(`${BASE}/nodes/${nodeId}/covered-pictures`, { method: 'POST', body: form });
+        if (!res.ok) {
+            let msg = `Upload failed: ${res.status}`;
+            try { const d = await res.json(); msg = serverText(d) ?? msg; } catch { /* non-JSON */ }
+            throw Object.assign(new Error(msg), { status: res.status });
+        }
+        return res.json();
+    },
+    findPictures: (nodeId: number, words: string, signal?: AbortSignal) =>
+        request<{ pictures: FoundPicture[] }>('/covered-pictures/find', { method: 'POST', body: JSON.stringify({ nodeId, words }), signal, timeout: 90_000 }),
+    foundPictureUrl: (id: string) => `${BASE}/covered-pictures/found/${id}`,
+    foundPicture: async (id: string): Promise<Blob> => {
+        const res = await apiFetch(`${BASE}/covered-pictures/found/${id}`);
+        if (!res.ok) throw new Error(serverText(await res.json().catch(() => null)) ?? `Loading failed: ${res.status}`);
+        return res.blob();
+    },
+    getCoverSet: (cardId: number) => request<CoverSet>(`/covered-pictures/${cardId}`),
+    updateCoverSet: (cardId: number, data: CoverSetEdit) =>
+        request<CoverSet & { rows: Flashcard[]; added: number; removed: number; removedIds?: number[] }>(`/covered-pictures/${cardId}`, { method: 'PUT', body: JSON.stringify(data) }),
+    deleteCoverSet: (cardId: number) => request<{ removed: number; ids: number[] }>(`/covered-pictures/${cardId}`, { method: 'DELETE' }),
 
     // Documents
     uploadDocument: (data: { nodeId?: number; projectId?: number; title: string; content: string; fileType?: string }) =>

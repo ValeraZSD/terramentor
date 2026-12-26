@@ -9,6 +9,7 @@ import { CheckpointCard, FlashcardFeedCard, LessonCard, MockSittingScreen, Pract
 import BuildingFeed from './BuildingFeed';
 import RevisitCard from './RevisitCard';
 import NoticeCard from './NoticeCard';
+import { useTopicCardsRun, type TopicCardsRun } from './topicCardsRun';
 import LookBackCard from './LookBackCard';
 import StreamRoundHeader from './StreamRoundHeader';
 import LessonsEnd from './LessonsEnd';
@@ -24,7 +25,7 @@ import StartHereCard from './StartHereCard';
 import { isRunLive, useCreationRuns } from '../creation/creationRuns';
 import { LessonBeingWritten, LessonWriteFailed } from './LessonPending';
 import { READER_AT_END, feedGenSignal, lessonPending, streamWait } from '../../utils/feedPlacement';
-import { ArrowLeft, FolderOpen, History, Loader2, ListTree } from 'lucide-react';
+import { ArrowLeft, FolderOpen, History, Layers, Loader2, ListTree } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../ui/Button';
 import { findNode, getNodePath } from '../../utils/tree';
@@ -66,11 +67,22 @@ import { LoadFailedPage } from '../LoadFailed';
  * header naming what is being studied and the way back, drops the first-run
  * cards, and ends by saying what was finished instead of "come back later".
  */
-export default function FeedView({ studyNodeId = null, studyProjectId = null, breaks }: {
+export default function FeedView(props: {
     studyNodeId?: number | null;
     studyProjectId?: number | null;
     /** The learner's days off and the plan for coming back, for Today. */
     breaks: ReturnType<typeof useBreaks>;
+}) {
+    const topicCards = useStore(s => s.feedTopicCards);
+    const { offer, run } = useTopicCardsRun(props.studyNodeId != null || props.studyProjectId != null ? topicCards : null);
+    return <><FeedPage {...props} cardsRun={offer} />{run}</>;
+}
+
+function FeedPage({ studyNodeId = null, studyProjectId = null, breaks, cardsRun }: {
+    studyNodeId?: number | null;
+    studyProjectId?: number | null;
+    breaks: ReturnType<typeof useBreaks>;
+    cardsRun: TopicCardsRun | null;
 }) {
     const { t: tr } = useTranslation();
     const studying = studyNodeId != null;
@@ -379,6 +391,8 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
     // and back, say).
     const aiConfigRev = useStore(s => s.aiConfigRev);
     const courseNext = useStore(s => s.feedCourseNext);
+    const topicCards = useStore(s => s.feedTopicCards);
+    const waiting = topicCards?.waiting ?? 0;
     const waitingOnWrite = useRef(false);
     waitingOnWrite.current = lessonWrite != null || Object.keys(lessonWrites).length > 0
         || Object.values(courseNext).some(n => n.state === 'writing' || n.state === 'failed');
@@ -539,6 +553,36 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                 {leadWrite.state === 'failed'
                     ? <LessonWriteFailed write={leadWrite} title={leadCard.nodeTitle} onRetry={() => retryStreamLessonWrite(leadWrite.nodeId)} />
                     : <LessonBeingWritten title={leadCard.nodeTitle} />}
+            </div>
+        );
+    }
+
+    const missedButton = cardsRun?.missed && (
+        <Button busy={cardsRun.busy} onClick={() => void cardsRun.missed?.()}>{tr("Practise the {{count}} you missed", { count: topicCards?.missed.length })}</Button>
+    );
+    // A topic with cards and nothing due is not an empty topic, and a course
+    // whose only news is a notice still has the cards the day's limits hold.
+    if (cardsRun && (studying ? feedCards.length === 0 : feedExhausted && !generating && feedCards.every(c => c.kind === 'notice'))) {
+        return (
+            <div className="h-full flex flex-col page-canvas">
+                {studyHeader}
+                <div className="flex-1 flex items-center justify-center">
+                    <div className="text-center max-w-sm px-6">
+                        <Layers className="w-12 h-12 mx-auto mb-3 text-muted" aria-hidden="true" />
+                        <p className="text-balance text-lg font-medium text-strong">
+                            {!waiting ? tr("No card of this topic is due today")
+                                : studying ? tr("{{count}} cards of this topic wait for another day", { count: waiting })
+                                    : tr("{{count}} cards of “{{topic}}” wait for another day", { count: waiting, topic: topicCards?.title })}
+                        </p>
+                        <p className="text-body text-secondary mt-1 mb-4">
+                            {waiting ? tr("A few cards come each day, so they do not all fall due together. You can also study these now.") : tr("Each card comes back on its own day.")}
+                        </p>
+                        <div className="flex flex-wrap justify-center gap-2">
+                            <Button variant="primary" busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>
+                            {missedButton}
+                        </div>
+                    </div>
+                </div>
             </div>
         );
     }
@@ -814,26 +858,27 @@ export default function FeedView({ studyNodeId = null, studyProjectId = null, br
                                 <p className="text-sm text-slate-600 dark:text-slate-300">
                                     {/* How it is finished is the end card's to say. */}
                                     {studying
-                                        ? tr("That's all of this topic.")
-                                        : tr("That's everything this course has ready right now.")}
+                                        ? waiting ? tr("{{count}} more cards of this topic wait for another day.", { count: waiting }) : tr("That's all of this topic.")
+                                        : waiting ? tr("{{count}} more cards of “{{topic}}” wait for another day.", { count: waiting, topic: topicCards?.title })
+                                            : tr("That's everything this course has ready right now.")}
                                 </p>
                             )}
+                            {/* Two at most: the cards of this page come before the ways out of it. */}
                             <div className="flex flex-wrap justify-center gap-2">
-                                {studying && currentProjectId != null && (
-                                    <Button variant={endCardOpen ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
+                                {cardsRun && <Button variant={waiting && !endCardOpen ? 'primary' : 'neutral'} busy={cardsRun.busy} onClick={() => void cardsRun.open()}>{cardsRun.label}</Button>}
+                                {missedButton}
+                                {studying && !missedButton && currentProjectId != null && (
+                                    <Button variant={endCardOpen || waiting ? 'neutral' : 'primary'} onClick={() => studyProjectFeed(currentProjectId)}>
                                         {tr("Keep studying this course")}
                                     </Button>
                                 )}
-                                <Button
-                                    onClick={() => studying
-                                        ? openProjectNode(currentProjectId ?? 0, studyNodeId)
-                                        : setWorkspaceView('tree')}
-                                >
-                                    {studying ? tr("Open topic details") : tr("See every topic in this course")}
-                                </Button>
-                                <Button onClick={() => setView('today')}>
-                                    {tr("Back to the feed")}
-                                </Button>
+                                {/* A topic's details are one press away in its header. */}
+                                {!studying && !missedButton && <Button onClick={() => setWorkspaceView('tree')}>{tr("See every topic in this course")}</Button>}
+                                {!cardsRun && (
+                                    <Button onClick={() => setView('today')}>
+                                        {tr("Back to the feed")}
+                                    </Button>
+                                )}
                             </div>
                         </div>
                     ) : (

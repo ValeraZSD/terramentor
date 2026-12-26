@@ -16,11 +16,16 @@ import { whyRatingStays } from './flashcards/ratingStays';
 import { gapInWords } from '../utils/comesBack';
 import { rateCard, stillWaiting, unrateCard, useRatingsWait, useRefusedMeanwhile, type GivenRating } from '../offline/ratings';
 import { useProjectRetention } from '../utils/projectRetention';
+import { ContentLang } from '../utils/contentLang';
 import { useTranslation } from 'react-i18next';
 import { dayLabel } from '../utils/locale';
 import { RATING_ORDER } from './flashcards/ratingStyles';
 import { RatingButton } from './flashcards/RatingButton';
+import { RunPlace } from './flashcards/ComingBack';
+import SessionAnswers from './flashcards/SessionAnswers';
+import { answeredCards, type SessionAnswer } from './flashcards/answeredCards';
 import { useConfirmPress } from '../hooks/useConfirmPress';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { KeptNote } from './ConnectionLine';
 
 interface Props {
@@ -28,15 +33,27 @@ interface Props {
     /** `seen`: the cards this run rated, took back or edited, as it leaves them. */
     onClose: (seen: Record<number, Flashcard>) => void;
     onDelete: (id: number) => void;
+    /** The same as `seen`, as it changes: for a caller that can close the run itself. */
+    onSeen?: (seen: Record<number, Flashcard>) => void;
 }
 
-export default function FlashcardView({ flashcards: given, onClose: close, onDelete }: Props) {
+export default function FlashcardView({ flashcards: given, onClose: close, onDelete, onSeen }: Props) {
     // The run's cards, fixed as it opens: the queue counts by position, and the
     // caller takes a deleted card out of its own list, which would move every
     // card after it up one and skip the next.
     const [flashcards, setFlashcards] = useState(given);
-    /** Deleted on the way, or their rating refused: they stay in the run's list and are not counted as reviewed. */
+    /** Deleted on the way: they stay in the run's list, by place, and are not in the number to do. */
+    const [removed, setRemoved] = useState<number[]>([]);
+    /** Deleted on the way, or every rating of theirs refused: not counted as reviewed. */
     const [uncounted, setUncounted] = useState<number[]>([]);
+    /** Every answer given that counts, for the counts and lists the run ends on. */
+    const [answers, setAnswers] = useState<SessionAnswer[]>([]);
+    const nextKept = useRef(0);
+    /** One rating that moves the run on: `id` is its name, or one of its own when nothing was written. */
+    const answered = (rating: ReviewRating, id: string, keptDate = false) => {
+        setAnswers(all => [...all, { id, index: queue.index, rating, keptDate }]);
+        setUncounted(prev => prev.filter(x => x !== currentCard.id));
+    };
     const { t } = useTranslation();
     const queue = useReviewQueue(flashcards.length);
     /**
@@ -49,7 +66,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
      */
     // `given: null` = a rating that wrote nothing (a card you knew before its
     // day), so undoing it only steps back.
-    const undoSteps = useRef<{ index: number; given: GivenRating | null; refused?: boolean; uncounted?: boolean }[]>([]);
+    const undoSteps = useRef<{ index: number; id: string; given: GivenRating | null; refused?: boolean; uncounted?: boolean }[]>([]);
     const [undoing, setUndoing] = useState(false);
     const addToast = useStore(s => s.addToast);
     /**
@@ -63,15 +80,21 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
     const [ratingsGiven, setRatingsGiven] = useState<string[]>([]);
     const waits = useRatingsWait(ratingsGiven);
     const [editing, setEditing] = useState(false);
+    /** The cards of one answer are listed over the end: that list does not change under the learner. */
+    const [listing, setListing] = useState(false);
     const [edits, setEdits] = useState<Record<number, Flashcard>>({});
     const onClose = () => close(edits);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- told of the cards, not of a new callback
+    useEffect(() => { onSeen?.(edits); }, [edits]);
     const stored = flashcards[queue.index];
     // A card edited in this session is shown as edited without a reload —
     // `flashcards` is owned by the caller and only refetched when the session
     // closes, so the local override is what keeps the card on screen honest.
     const currentCard = stored ? { ...stored, ...(edits[stored.id] ?? {}) } : stored;
-    // A topic's cards belong to the course open in the panel.
-    const retention = useProjectRetention(useStore(s => s.currentProjectId));
+    // A topic's cards belong to the course open in the panel; those of a session over several name theirs.
+    const openProject = useStore(s => s.currentProjectId);
+    const projectId = currentCard?.project_id ?? openProject;
+    const retention = useProjectRetention(projectId);
     const media = parseCardMedia(currentCard?.media);
     const confirmRate = useConfirmPress<ReviewRating>(`${currentCard?.id}:${queue.flipped}`);
     // A card not due yet offers two outcomes, not four: Hard, Good and Easy
@@ -94,22 +117,28 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
      * one rated twice while the computer was away is refused twice.
      */
     const dropped = useRef(new Set<number>());
-    const dropCard = (index: number) => {
-        const { id } = flashcards[index];
-        if (dropped.current.has(id)) return;
-        dropped.current.add(id);
-        onDelete(id);
-        setUncounted(prev => [...prev.filter(other => other !== id), id]);
-        undoSteps.current = undoSteps.current.filter(s => s.index !== index);
-        queue.drop(index);
+    const dropCard = (...places: number[]) => {
+        const cards = places.filter(i => !dropped.current.has(flashcards[i].id));
+        if (!cards.length) return;
+        for (const i of cards) {
+            dropped.current.add(flashcards[i].id);
+            onDelete(flashcards[i].id);
+        }
+        const ids = cards.map(i => flashcards[i].id);
+        setRemoved(prev => [...prev, ...cards]);
+        setUncounted(prev => [...prev.filter(id => !ids.includes(id)), ...ids]);
+        undoSteps.current = undoSteps.current.filter(s => !cards.includes(s.index));
+        queue.drop(...cards);
     };
-    useRefusedMeanwhile(saving || undoing || editing, ({ cardId, name, gone }) => {
+    useRefusedMeanwhile(saving || undoing || editing || listing, ({ cardId, name, gone }) => {
         const index = flashcards.findIndex(c => c.id === cardId);
         if (gone && index >= 0) return dropCard(index);
+        // That answer counts nowhere.
+        setAnswers(all => all.filter(a => a.id !== name));
         const ofCard = undoSteps.current.filter(s => s.index === index);
         for (const step of ofCard) if (step.given?.name === name) step.uncounted = true;
-        // Another answer of the card may count.
-        if (ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
+        // Another answer of the card may count. One of a run before this one is no card of this.
+        if (index >= 0 && ratingsGiven.includes(name) && ofCard.every(s => s.uncounted)) setUncounted(prev => [...prev.filter(id => id !== cardId), cardId]);
     });
 
     const handleRate = async (rating: ReviewRating) => {
@@ -118,8 +147,9 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         // the flip and the press, and a due card is reviewed and written, so
         // its "Knew it" is then a Good like any other.
         if (keepsItsDate(currentCard, rating)) {
-            undoSteps.current.push({ index: queue.index, given: null });
-            setUncounted(prev => prev.filter(id => id !== currentCard.id));
+            const id = `kept:${nextKept.current++}`;
+            undoSteps.current.push({ index: queue.index, id, given: null });
+            answered(rating, id, true);
             queue.advance(null);
             return;
         }
@@ -134,11 +164,11 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
             // `edits` is already the local-override layer `currentCard` reads.
             setEdits(prev => ({ ...prev, [currentCard.id]: rated.card }));
             setRatingsGiven(prev => [...prev, rated.given.name]);
-            setUncounted(prev => prev.filter(id => id !== currentCard.id));
             // A rating the server refuses throws above and does not move the
             // session, or it could end "all reviewed" over ratings that count
             // nowhere; the card stays on screen, as in the full session.
-            undoSteps.current.push({ index: queue.index, given: rated.given });
+            undoSteps.current.push({ index: queue.index, id: rated.given.name, given: rated.given });
+            answered(rating, rated.given.name);
             queue.advance(rated.backAt);
         } catch (e: any) {
             // Deleted in another window or on another device since this run
@@ -169,6 +199,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                 setEdits(prev => ({ ...prev, [card.id]: { ...card, ...(prev[card.id] ?? {}), ...restored } }));
             }
             undoSteps.current.pop();
+            setAnswers(all => all.filter(a => a.id !== step.id));
             queue.back();
         } catch (e: any) {
             const stays = whyRatingStays(e);
@@ -211,7 +242,19 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         else if (lost || ratingsRef.current?.contains(active)) revealRef.current?.focus();
     }, [queue.flipped, currentCard?.id]);
 
+    // Closed, the editor gives focus back to Edit, where Space would open it again: the run goes on from its own control.
+    const wasEditing = useRef(false);
+    useEffect(() => {
+        if (wasEditing.current && !editing) (queue.flipped ? ratingsRef : revealRef).current?.focus();
+        wasEditing.current = editing;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- only as the editor closes
+    }, [editing]);
+
+    /** A phone on its side: the card takes the height, and the controls stand in one row above it and one below. */
+    const low = useMediaQuery('(max-height: 30rem)');
+    const runRef = useRef<HTMLDivElement>(null);
     useFlashcardKeys({
+        within: runRef,
         enabled: !editing,
         flipped: queue.flipped,
         // The Complete screen still holds the last card, unseen: Space and 1-4
@@ -224,11 +267,29 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
         onUndo: () => void handleUndo(),
     });
 
+    // The run's own cards: the caller's list can grow meanwhile, when more are being made.
+    // One deleted on the way is counted neither as done nor in the number to do.
+    const total = flashcards.length - removed.length;
+
     if (queue.isComplete) {
-        // The run's own cards: the caller's list can grow meanwhile, when more are being made.
         const reviewed = flashcards.length - uncounted.length;
+        const list = answeredCards(answers, removed);
+        const goods = answers.filter(a => a.rating === 'good' && !removed.includes(a.index));
+        const missed = list.filter(c => c.ratings.includes('again'));
+        // A deleted card stays out of it: the caller's list may still hold it.
+        const next = missed.length ? missed.map(c => flashcards[c.index]) : given.filter(c => !dropped.current.has(c.id));
+        /** Another run of these cards, as they were saved: one rated in this run is not due again yet. */
+        const again = (cards: Flashcard[]) => {
+            undoSteps.current = [];
+            setFlashcards(cards.map(c => ({ ...c, ...edits[c.id] })));
+            setRemoved([]);
+            setUncounted([]);
+            setAnswers([]);
+            setRatingsGiven(stillWaiting);
+            queue.reset();
+        };
         return (
-            <div className="p-4 space-y-6">
+            <div ref={runRef} className="p-4 space-y-6">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
                     {t("Back")}
                 </Button>
@@ -242,12 +303,18 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                         <p className="text-slate-500 dark:text-slate-400 mt-2">{t("You reviewed all {{length}} flashcards", { count: reviewed, length: reviewed })}</p>
                     )}
                     {waits && <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred className="mt-3" />}
+                    <div className="mt-6">
+                        <SessionAnswers answered={list} cardAt={i => ({ ...flashcards[i], ...edits[flashcards[i].id] })} onListing={setListing}
+                            projectId={projectId ?? undefined} goodSays={goods.length && goods.every(a => a.keptDate) ? t("Knew it") : undefined} held={() => writing.current} />
+                    </div>
 
                     <div className="flex gap-3 mt-8 justify-center">
                         {/* An undo landing in the new run would open it on the old card. */}
-                        <Button disabled={undoing} onClick={() => { dropped.current.clear(); undoSteps.current = []; setFlashcards(given); setUncounted([]); setRatingsGiven(stillWaiting); queue.reset(); }}>
-                            {t("Study again")}
-                        </Button>
+                        {next.length > 0 && (
+                            <Button disabled={undoing} onClick={() => again(next)}>
+                                {missed.length ? t("Practise the {{count}} you missed", { count: missed.length }) : t("Study again")}
+                            </Button>
+                        )}
                         <Button variant="primary" onClick={onClose}>
                             {t("Done")}
                         </Button>
@@ -259,13 +326,23 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
 
     if (!currentCard) return null;
 
+    // Fix it where you met it: editing and deleting are the same door, because
+    // a card you want gone and a card you want corrected are noticed at the
+    // same moment and by the same glance.
+    const edit = (
+        <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className={low ? '' : 'self-center'}>
+            {t("Edit this card")}
+        </Button>
+    );
+
     return (
-        <div className="p-4 space-y-4 h-full flex flex-col">
+        <div ref={runRef} className="p-4 space-y-4 h-full flex flex-col [@media(max-height:44rem)]:space-y-2 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:space-y-1 [@media(max-height:30rem)]:py-1">
             <div className="flex items-center justify-between">
                 <Button size="sm" variant="quiet" onClick={onClose} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />} className="-ms-2.5">
                     {t("Exit")}
                 </Button>
                 <div className="flex items-center gap-3">
+                    {low && edit}
                     {queue.canGoBack && (
                         <Button
                             size="sm"
@@ -279,16 +356,20 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                             {t("Undo")}
                         </Button>
                     )}
-                    <span className="text-sm text-slate-500 dark:text-slate-400">
-                        {t("{{min}} of {{length}}", { min: Math.min(queue.reviewedCount + 1, flashcards.length), length: flashcards.length })}
-                    </span>
+                    {/* The place stands at the edge, so it stays put as the words beside it come and go. */}
+                    <div className="flex flex-row-reverse items-center gap-3">
+                        <RunPlace queue={queue}>
+                            <span className="text-sm text-muted">
+                                {t("{{min}} of {{length}}", { min: Math.max(1, queue.place - removed.length), length: total })}
+                            </span>
+                        </RunPlace>
+                    </div>
                 </div>
             </div>
 
-            {/* Progress reflects cards actually reviewed, not the current card's
-                position — otherwise the bar reads as already-full before the
-                last card is rated. */}
-            <ProgressBar value={queue.reviewedCount} max={flashcards.length} decorative />
+            {/* Every answer moves it, and it is full only when no card is left
+                to come back. */}
+            <ProgressBar value={queue.progress - removed.length} max={total} decorative />
 
             {/* Card. CONTENT, not a button, as in the review session: a
                 button's children are read as one name, the card's own audio
@@ -300,7 +381,7 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
             <div
                 data-card-plate
                 onClick={() => queue.setFlipped(f => !f)}
-                className="flex-1 min-h-[12.5rem] cursor-pointer select-none rounded-2xl"
+                className="flex-1 min-h-[12.5rem] [@media(max-height:30rem)]:min-h-[10rem] cursor-pointer select-none rounded-2xl"
             >
                 {/* One surface in the theme's colour on both sides — accent is
                     for the answer line and the controls, not for the plate. */}
@@ -308,12 +389,12 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     the full review session. `min-h-full` centres a short card
                     and simply stops applying once the card is taller than the
                     plate, instead of overflowing out of both ends. */}
-                <div data-card-scroll className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
+                <div data-card-scroll className={`h-full overflow-y-auto overscroll-contain p-4 sm:p-6 [@media(max-height:44rem)]:py-2 [@media(max-height:30rem)]:!py-1 rounded-2xl border-2 transition-colors duration-300 bg-white dark:bg-slate-800 ${queue.flipped
                     ? 'border-accent/40'
                     : 'border-slate-200 dark:border-slate-600'
                     }`}>
                     <div className="flex flex-col items-center justify-center min-h-full text-center">
-                        <span className="text-xs text-slate-500 dark:text-slate-400 mb-4">
+                        <span className="text-xs text-slate-500 dark:text-slate-400 mb-4 [@media(max-height:44rem)]:mb-1 [@media(max-height:30rem)]:mb-0">
                             {queue.flipped ? t("Answer") : t("Question")}
                         </span>
                         {/* A dedicated review session is the one place Anki's
@@ -322,17 +403,20 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                             region reads each new card, and its answer on the
                             flip, once. */}
                         <div aria-live="polite" className="w-full">
+                            <ContentLang projectId={projectId}>
                             <CardFace
                                 front={currentCard.front}
                                 back={currentCard.back}
                                 extra={currentCard.extra}
                                 extraFront={currentCard.extra_front}
                                 say={currentCard.say}
+                                covers={currentCard.covers}
                                 flipped={queue.flipped}
                                 media={media}
                                 autoPlay
                                 size="review"
                             />
+                            </ContentLang>
                         </div>
                     </div>
                 </div>
@@ -342,13 +426,14 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                 plate above is content) and covers the row the ratings will
                 fill, as in the review session: the card keeps its height when
                 it turns, and the ratings land where the button was. */}
-            <div className="space-y-3">
+            <div className="mx-auto w-full max-w-2xl space-y-3 [@media(max-height:30rem)]:space-y-1">
                     {/* Before the flip the line only holds its height. While
                         ratings of this run wait to be sent it says so, on both
                         sides of the card; what one not due yet needs said
-                        comes first. */}
+                        comes first. A phone on its side has no height for
+                        it: the ratings' own words say the same. */}
                     {waits && !notDueYet ? <KeptNote saved={waits === 'saved'} many={waits !== 'undo'} centred /> : (
-                        <p className="text-center text-sm text-slate-500 dark:text-slate-400" aria-hidden={!queue.flipped}>
+                        <p className="text-center text-sm text-slate-500 dark:text-slate-400 [@media(max-height:30rem)]:hidden" aria-hidden={!queue.flipped}>
                             {!queue.flipped ? ' ' : notDueYet
                                 ? t("Not due yet: if you knew it, it keeps its date.")
                                 : t("How well did you know this?")}
@@ -390,19 +475,22 @@ export default function FlashcardView({ flashcards: given, onClose: close, onDel
                     </div>
             </div>
 
-            {/* Fix it where you met it — editing and deleting are the same
-                door, because a card you want gone and a card you want corrected
-                are noticed at the same moment and by the same glance. */}
-            <Button size="sm" variant="quiet" onClick={() => { if (!writing.current) setEditing(true); }} icon={<Pencil className="w-4 h-4" aria-hidden="true" />} className="self-center">
-                {t("Edit this card")}
-            </Button>
+            {!low && edit}
 
             {editing && currentCard && (
                 <FlashcardEditor
                     card={currentCard}
                     onClose={() => setEditing(false)}
                     onSaved={saved => setEdits(prev => ({ ...prev, [saved.id]: saved }))}
-                    onDeleted={() => dropCard(queue.index)}
+                    onDeleted={(ids) => {
+                        // The picture's other cards need not be in this run, but may be in the next one.
+                        for (const id of ids) {
+                            if (dropped.current.has(id) || flashcards.some(c => c.id === id)) continue;
+                            dropped.current.add(id);
+                            onDelete(id);
+                        }
+                        dropCard(...ids.map(id => flashcards.findIndex(c => c.id === id)).filter(i => i >= 0));
+                    }}
                 />
             )}
         </div>

@@ -10,8 +10,11 @@ import type { TFunction } from 'i18next';
 import { ArrowRight, Minus, Pencil, Plus, CircleHelp, ShieldCheck, Unlink, type LucideIcon } from 'lucide-react';
 import type { CourseUpdateConflict, CourseUpdateItem, CourseUpdatePreview, CourseUpdateSummary } from '../types';
 import { diffWords, type WordPart } from '../utils/wordDiff';
+import { coverParts, parseCovers } from '../utils/covers';
+import CoverLayer from './covers/CoverLayer';
 import Radio from './ui/Radio';
 import { Button } from './ui/Button';
+import { useNumberFormat } from '../hooks/useNumberFormat';
 
 type Items = NonNullable<CourseUpdatePreview['items']>;
 type ChangeKind = 'changed' | 'added' | 'moved' | 'removed' | 'kept' | 'unmatched';
@@ -47,6 +50,7 @@ export function fieldName(t: TFunction, field: string): string {
         case 'extra_front': return t("Extra on the front");
         case 'media': return t("Pictures and audio");
         case 'say': return t("Spoken lines");
+        case 'covers': return t("Covered parts");
         case 'url': return t("Link");
         case 'type': return t("Kind of link");
         case 'name': return t("Course name");
@@ -113,6 +117,20 @@ const Empty = () => {
     return <span className={`italic ${MUTED}`}>{t("(empty)")}</span>;
 };
 
+/** A card's covers without the picture: where each stood says more than its numbers would. */
+function Drawing({ json }: { json: string }) {
+    const num = useNumberFormat();
+    const covers = useMemo(() => parseCovers(json), [json]);
+    if (!covers) return <Empty />;
+    return (
+        <span role="img" aria-label={coverParts(covers.shapes).map((p, i) => p.name || num(i + 1)).join(', ')} dir="ltr"
+            className="relative mt-1 block w-full max-w-60 rounded-md border border-line bg-[rgb(var(--picture-page))]"
+            style={{ aspectRatio: covers.w && covers.h ? `${covers.w} / ${covers.h}` : '4 / 3' }}>
+            <CoverLayer covers={covers} flipped={false} />
+        </span>
+    );
+}
+
 const DEL = 'bg-red-300/70 text-red-950 dark:bg-red-700/80 dark:text-white';
 const INS = 'bg-emerald-300/70 text-emerald-950 dark:bg-emerald-600/80 dark:text-white';
 
@@ -130,6 +148,7 @@ function FieldDiff({ field, from, to }: { field: string; from: string | null; to
                 <p className="mt-0.5 whitespace-pre-wrap break-words text-slate-800 dark:text-slate-100">
                     {text == null || text === ''
                         ? <Empty />
+                        : field === 'covers' ? <Drawing json={text} />
                         : which === 'now'
                             ? <Words parts={d.before} mark={DEL} Tag="del" />
                             : <Words parts={d.after} mark={INS} Tag="ins" />}
@@ -284,8 +303,8 @@ function ConflictChoice({ c, choice, onChoose, index }: {
                     </>
                 ) : (
                     <>
-                        {option('mine', t("Keep yours"), <ChoiceValue parts={d!.before} text={c.mine} />)}
-                        {option('file', t("Use the new edition's"), <ChoiceValue parts={d!.after} text={c.file} />)}
+                        {option('mine', t("Keep yours"), c.field === 'covers' && c.mine ? <Drawing json={c.mine} /> : <ChoiceValue parts={d!.before} text={c.mine} />)}
+                        {option('file', t("Use the new edition's"), c.field === 'covers' && c.file ? <Drawing json={c.file} /> : <ChoiceValue parts={d!.after} text={c.file} />)}
                     </>
                 )}
             </div>

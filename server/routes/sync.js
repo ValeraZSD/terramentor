@@ -52,6 +52,8 @@ import { backupName, emptyLibrary, libraryBytes, librarySummary, savedLibraryRea
 import { cleanName, createOffers, returnAddressOk } from '../syncConnect.js';
 import { CONNECTION_SECRET, createSyncDriver } from '../syncDriver.js';
 import { restoreHooks } from '../restoreHooks.js';
+import { settleCoverSets } from '../coverSets.js';
+import { rejoinCoverSet } from '../coverCards.js';
 import { isUuid } from '../syncWire.js';
 
 const app = routeTable('sync');
@@ -434,6 +436,15 @@ export function openInBrowser(url) {
     });
 }
 
+/** A covered part put back also comes back on the drawing of the picture's other cards. */
+export const syncRestoreHooks = {
+    ...restoreHooks,
+    written(edit) {
+        restoreHooks.written(edit);
+        if (edit.table === 'flashcards' && edit.made) rejoinCoverSet([edit.id]);
+    },
+};
+
 /**
  * Once the server listens: the news file for a master, and the desktop's sync
  * for a copy that may connect. `port` is the loopback port the browser comes
@@ -462,7 +473,8 @@ export function startSync({ port = null, proto = 'http' } = {}) {
         backupDir: dirname(DB_PATH),
         computerName: hostname(),
         log: (line) => console.log(line),
-        restoreHooks,
+        restoreHooks: syncRestoreHooks,
+        afterRows: () => settleCoverSets(),
     });
     driver.start();
     return driver;

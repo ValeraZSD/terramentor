@@ -5,13 +5,15 @@ import { splitWordReading, hasRichCardText, contextSentence, stripCardMarkup } f
 /** A line with markup, readings and spacing removed, for telling twins apart. */
 const bareLine = (s: string) => stripCardMarkup(s).replace(/\s+/g, ' ').trim().toLowerCase();
 import CardExtra from './CardExtra';
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import CardMedia, { CardMediaSides, CardAudioProvider, LineClipsButton, SpeakLineButton, useHasLocalVoice, type CardMediaRef } from './CardMedia';
 import { useContentLang, useCourseLanguages } from '../utils/contentLang';
 import { contentDirection } from '../utils/direction';
 import { spokenLine } from '../utils/pronunciation';
 import { lineKey, parseSpeechMarks } from '../../server/speechMarks.js';
 import { isPhotoPromptCard } from '../utils/photoCard';
+import { parseCovers } from '../utils/covers';
+import CoverFace from './covers/CoverFace';
 
 interface Props {
     front: string;
@@ -25,6 +27,8 @@ interface Props {
     media: CardMediaSides;
     /** The card's speech marks (`flashcards.say`), as stored. See below. */
     say?: string | null;
+    /** The drawing of a card that asks for a covered part of its picture (`flashcards.covers`), as stored. */
+    covers?: string | null;
     /** Play this side's clips as soon as it is shown. See CardMedia. */
     autoPlay?: boolean;
     /** The question side never spoke by itself here (the feed), so the flip
@@ -75,7 +79,15 @@ interface Props {
  * The three review surfaces (session, node panel, feed) all render through here
  * so they cannot drift apart; only the type scale differs.
  */
-export default function CardFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review', inList = false }: Props) {
+export default function CardFace({ covers, ...props }: Props) {
+    const drawing = useMemo(() => parseCovers(covers), [covers]);
+    const picture = drawing && props.media.front.find(m => m.kind === 'image');
+    if (!drawing || !picture) return <WordsFace {...props} />;
+    return <CoverFace covers={drawing} picture={picture} heading={props.front} name={props.back} note={props.extra} flipped={props.flipped} size={props.size ?? 'review'} inList={props.inList} />;
+}
+
+/** A card of words, with whatever pictures and recordings go with them. */
+function WordsFace({ front, back, extra, extraFront, flipped, media, say, autoPlay = false, sayQuestion = false, size = 'review', inList = false }: Omit<Props, 'covers'>) {
     const review = size === 'review';
     const lang = useContentLang();
     // A review session is read at arm's length for an hour at a time, and

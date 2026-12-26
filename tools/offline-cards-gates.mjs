@@ -155,7 +155,10 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
     for (const away of [false, true]) {
         let says = 200;
         const p = page({ routes: { '/api/ai/flashcards/9': () => (says === 200 ? json(FC) : json({ error: 'Card not found' }, says)) } });
-        p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD] }));
+        // The topic's end lists what was answered Again today. `away`: it was already, before this rating.
+        const before = away ? [FC.id] : [];
+        p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD], feedTopicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed: before } }));
+        const missed = () => p.g.useStore.getState().feedTopicCards.missed.join();
         const card = () => p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
         let c = card();
         await p.wait();
@@ -166,12 +169,14 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         await p.wait(200);
         const stream = () => p.g.useStore.getState().feedCards.length;
         check(`fixture: a card rated Again${away ? ', and scrolled away' : ''}: it waits, and comes back further down`, p.kept().length === 1 && stream() === 2, `${p.kept().length} kept, ${stream()} in the stream`);
+        check('...and its topic offers it to practise again, once', missed() === `${FC.id}`, missed());
         if (away) c.done();
         says = 404;
         await p.comeBack();
         if (away) { c = card(); await p.wait(); }
         check('a rating refused in the end is said, once', p.toasts().filter(m => /failed to save/i.test(m)).length === 1, p.toasts().join(' | '));
         check('...and its card has no tick', !ticked(c.host) && !p.g.useStore.getState().feedDone[FCARD.key]);
+        check(`...and it is ${away ? 'still one to practise again, for the time before' : 'not one to practise again'}`, missed() === before.join(), missed());
         if (!away) {
             check('...no word on when it comes back, and nothing to undo', !/coming back|next review/i.test(c.host.textContent) && p.buttons(c.host, 'Undo').length === 0, c.host.textContent.slice(-200));
             check('...it can be rated again', ratingButtons(c.host).length === 4 && ratingButtons(c.host).every(b => !b.disabled));
@@ -179,6 +184,84 @@ const ratingButtons = (host) => [...host.querySelectorAll('button[data-rating]')
         }
         p.close();
     }
+}
+for (const [asks, ask] of [['the stream read again', s => s.loadFeed(s.feedScope)], ['the next page', s => s.extendFeed()], ['new teaching', s => s.pullFeedUpdates({ force: true })]]) {
+    // A page of the stream asked for before a rating, or before one was taken back, comes after it.
+    let bring;
+    const p = page({ routes: { '/api/feed': () => new Promise(ok => { bring = missed => ok(json({ date: '2026-12-02', header: { stats: STATS }, items: [], exhausted: true, topicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed } })); }) } });
+    const s = () => p.g.useStore.getState();
+    const again = { ...FCARD, key: 'flashcard:9-again1' };
+    const fresh = () => p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD, again], feedExhausted: false, feedLoading: false, feedTopicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed: [] } }));
+    const during = async (does, server) => {
+        fresh();
+        let done;
+        await p.g.act(async () => { done = ask(s()); });
+        await p.wait(30);
+        p.g.act(does);
+        await p.g.act(async () => { bring(server); await done; });
+        return s().feedTopicCards?.missed.join();
+    };
+    check(`${asks}: a card missed meanwhile stays among those to practise again`, await during(() => s().feedCardRated(FCARD.key, 'r1', 'again'), []) === '9', s().feedTopicCards?.missed.join());
+    check('...and one whose rating was taken back meanwhile does not come back', await during(() => s().feedRatingGone('r1'), [9]) === '', s().feedTopicCards?.missed.join());
+    check('...what the page says of what happened before it was asked for stands', await during(() => { }, [9]) === '9', s().feedTopicCards?.missed.join());
+    {
+        // Rated with the computer gone: a page that comes before the rating was sent cannot know of it.
+        const q = page({ routes: p.net.routes });
+        const t = () => q.g.useStore.getState();
+        q.g.act(() => q.g.useStore.setState({ feedCards: [FCARD], feedExhausted: false, feedLoading: false, feedTopicCards: { nodeIds: [FC.node_id], total: 3, waiting: 0, missed: [] } }));
+        q.net.routes[`/api/ai/flashcards/${FC.id}`] = () => new Promise(() => { });
+        const c = q.mount(q.h(feedCard(q, q.g.M.FlashcardFeedCard, FCARD)));
+        await q.wait();
+        await q.goAway();
+        await q.click(c.host.querySelector('[data-card-plate]'));
+        await q.wait();
+        await q.click(ratingButtons(c.host)[0]);
+        await q.wait(200);
+        const was = t().feedTopicCards.missed.join();
+        q.net.mode = 'up';
+        let done;
+        await q.g.act(async () => { done = ask(t()); });
+        await q.wait(30);
+        await q.g.act(async () => { bring([]); await done; });
+        check('...and one missed before it was asked for, whose rating still waits, stays too', was === '9' && q.kept().length === 1 && t().feedTopicCards?.missed.join() === '9', `${was} | ${q.kept().length} | ${t().feedTopicCards?.missed.join()}`);
+        // The Again of an earlier time has arrived. The rating that waits is another one.
+        q.g.act(() => q.g.useStore.setState(st => ({ feedCards: [FCARD], feedExhausted: false, feedLoading: false, feedTopicCards: { ...st.feedTopicCards, missed: [] } })));
+        q.g.act(() => t().feedCardRated(FCARD.key, 'arrived', 'again'));
+        await q.g.act(async () => { done = ask(t()); });
+        await q.wait(30);
+        await q.g.act(async () => { bring([]); await done; });
+        check('...but not for another rating of the card that waits', q.kept().length === 1 && t().feedTopicCards?.missed.join() === '', `${q.kept().length} | ${t().feedTopicCards?.missed.join()}`);
+        q.close();
+    }
+    if (asks === 'the next page') {
+        // One card stands in the stream twice, and both are answered Again.
+        fresh();
+        const list = () => s().feedTopicCards.missed.join();
+        p.g.act(() => { s().feedCardRated(FCARD.key, 'r2', 'again'); s().feedCardRated(again.key, 'r3', 'again'); });
+        p.g.act(() => s().feedRatingGone('r2'));
+        const one = list();
+        p.g.act(() => s().feedRatingGone('r3'));
+        check('a card answered Again twice leaves the list with the second one taken back, not the first', one === '9' && list() === '', `${one} | ${list()}`);
+    }
+    p.close();
+}
+{
+    // One card stands in the stream twice, and its words are corrected on the first, reported before.
+    const report = { id: 1, ref: 'card:9', kind: 'card', nodeId: 5, projectId: 1, reason: 'wrong', note: null, surface: 'review', createdAt: '2026-12-01T00:00:00.000Z', undoneAt: null, item: null, editable: true, canRewrite: false, rewrite: null };
+    const copy = { ...FCARD, key: 'flashcard:9-again1', card: { ...FC, stability: 1, state: 3, review_count: 4 } };
+    const p = page({ routes: { '/api/ai/flashcards/9': (_, body) => json({ ...FC, ...body }), '/api/item-reports': () => json({ reports: [report], written: {} }) } });
+    p.g.act(() => p.g.useStore.setState({ feedCards: [FCARD, copy] }));
+    const c = p.mount(p.h(feedCard(p, p.g.M.FlashcardFeedCard, FCARD)));
+    await p.wait(300);
+    await p.click(p.buttons(c.host, 'Edit card')[0]);
+    await p.wait();
+    const fields = [...p.w.document.querySelectorAll('[role="dialog"] textarea')];
+    p.typeInto(fields[0], 'het rijwiel');
+    await p.click(p.buttons(p.w.document.querySelector('[role="dialog"]'), 'Save')[0]);
+    await p.wait(200);
+    const now = p.g.useStore.getState().feedCards[1].card;
+    check('a card corrected in the stream is corrected where it stands again, with the schedule it has there', now.front === 'het rijwiel' && now.stability === 1 && now.state === 3 && now.review_count === 4, JSON.stringify(now));
+    p.close();
 }
 {
     // The same, told by another tab of the app: it sent this rating, was
@@ -480,6 +563,116 @@ for (const [view, surface] of [['full-screen', 'GlobalFlashcardReview'], ['topic
     await p.comeBack(600);
     check('...which is refused: this round has reviewed no card', p.toasts().some(t => /failed to save/i.test(t)) && /Session complete/.test(m.host.textContent) && !/You reviewed/.test(m.host.textContent), `${p.toasts().join(' | ')}; ${m.host.textContent.slice(-200)}`);
     p.close();
+}
+{
+    // Two cards rated with the computer gone, one of them missed. The run through the missed one is of
+    // that card alone when the other's rating is refused at last.
+    const two = [9, 10].map(id => ({ ...FC, id, front: `card ${id}` }));
+    const p = page({ routes: { '/api/ai/flashcards/9': () => json({ error: 'This card is reported.', conflict: 'reported' }, 409), '/api/ai/flashcards/10': () => json(two[1]) } });
+    const m = p.mount(p.h(p.g.M.FlashcardView, { flashcards: two, onClose() { }, onDelete() { } }));
+    await p.wait(300);
+    const press = async (which) => { await p.click(p.buttons(m.host, 'Reveal answer')[0]); await p.wait(); await p.click(ratingButtons(m.host).at(which)); await p.wait(200); };
+    await p.goAway();
+    await press(-1);
+    await press(0);
+    for (let i = 0; i < 4 && !/Session complete/.test(m.host.textContent); i++) await press(-1);
+    await p.click(p.buttons(m.host, 'Practise the 1 card you missed')[0]);
+    await p.wait();
+    const alone = /1 of 1/.test(m.host.textContent) && p.kept().length > 1;
+    await p.comeBack(600);
+    const refused = p.toasts().some(t => /failed to save/i.test(t));
+    for (let i = 0; i < 4 && !/Session complete/.test(m.host.textContent); i++) await press(-1);
+    check('a rating of the run before, refused in this one: this run still counts its own card', alone && refused && /You reviewed (all )?1 flashcard/.test(m.host.textContent), `${alone} ${refused}; ${m.host.textContent.slice(-200)}`);
+    p.close();
+}
+{
+    // A picture's cards are saved together: the course beside the panel is counted once for them.
+    const covers = n => JSON.stringify({ ask: n, hide: 'all', w: 800, h: 600, shapes: [1, 2, 3].map(k => ({ n: k, kind: 'box', at: [k / 5, 0.1, k / 5 + 0.1, 0.2], name: `part ${k}` })) });
+    const cards = [1, 2, 3].map(n => ({ ...FC, id: 20 + n, front: '', back: `part ${n}`, covers: covers(n), cover_set: 's', media: JSON.stringify({ front: [{ hash: 'a'.repeat(64), kind: 'image' }], back: [] }) }));
+    const set = { cardId: 21, nodeId: 5, picture: { hash: 'a'.repeat(64), w: 800, h: 600 }, hide: 'all', heading: '', note: '', revision: 'r1', highest: 3, shapes: JSON.parse(covers(1)).shapes, cards: [1, 2, 3].map(n => ({ id: 20 + n, n, name: `part ${n}` })) };
+    const p = page({ routes: {
+        '/api/ai/flashcards/5': () => json(cards), '/api/ai/quizzes/5': () => json([]),
+        '/api/covered-pictures/21': (_, body) => json(body ? { ...set, ...body, rows: cards.map(c => ({ ...c, front: body.heading })), added: 0, removed: 0 } : set),
+    } });
+    let counted = 0;
+    p.g.act(() => p.g.useStore.setState({ currentProjectId: 1, dashboardData: {}, loadDashboard: async () => { counted++; } }));
+    const m = p.mount(p.h(p.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+    await p.wait(300);
+    await p.click(m.host.querySelector('[data-row]'));
+    await p.wait(200);
+    const dialog = p.w.document.querySelector('[role="dialog"]');
+    p.typeInto(dialog.querySelector('input:not([type])') ?? dialog.querySelector('input'), 'The bicycle');
+    await p.click(p.buttons(dialog, 'Save')[0]);
+    await p.wait(200);
+    check('the three cards of a picture saved together count the course once', p.sent('/api/covered-pictures/21', 'PUT').length === 1 && /The bicycle/.test(m.host.textContent) && counted === 1, `${p.sent('/api/covered-pictures/21', 'PUT').length} saves, ${counted} counts; ${m.host.textContent.slice(0, 200)}`);
+    p.close();
+
+    // Edited in a run that is closed with Escape while the list cannot be read again, then a card
+    // of the picture deleted from a run of another one alone.
+    {
+        let now = cards, lists = true;
+        const r = page({ routes: {
+            '/api/ai/flashcards/5': () => (lists ? json(now) : json({ error: 'busy' }, 500)), '/api/ai/quizzes/5': () => json([]),
+            ...Object.fromEntries(cards.map(c => [`/api/ai/flashcards/${c.id}`, (_, body) => json({ ...now.find(x => x.id === c.id), ...body, review_count: 1, state: 2 })])),
+            ...Object.fromEntries(cards.map(c => [`/api/covered-pictures/${c.id}`, (_, body) => {
+                if (!body) return json({ ...set, cardId: c.id, heading: now[0].front, cards: set.cards.filter(x => now.some(y => y.id === x.id)) });
+                now = now.filter(x => body.shapes.some(s => s.n === x.id - 20)).map(x => ({ ...x, front: body.heading }));
+                return json({ ...set, ...body, cardId: c.id, cards: set.cards.filter(x => now.some(y => y.id === x.id)), rows: now, added: 0, removed: 0 });
+            }])),
+        } });
+        const doc = r.w.document, dialogs = () => [...doc.querySelectorAll('[role="dialog"]')];
+        const s = r.mount(r.h(r.g.M.StudyTools, { nodeId: 5, topicTitle: 'Words' }));
+        await r.wait(300);
+        const start = async () => { await r.click(r.buttons(s.host, 'Practise all')[0]); await r.wait(200); };
+        const editCard = async (does) => {
+            await r.click(r.buttons(doc.body, 'Edit this card')[0]);
+            await r.wait(200);
+            await does(dialogs().at(-1));
+            await r.click(r.buttons(dialogs().at(-1), 'Save')[0]);
+            await r.wait(200);
+        };
+        await start();
+        await editCard(d => r.typeInto(d.querySelector('input:not([type])') ?? d.querySelector('input'), 'The bicycle'));
+        lists = false;
+        r.g.act(() => { (doc.activeElement ?? doc.body).dispatchEvent(new r.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+        await r.wait(300);
+        check('a run closed with Escape leaves its edited cards in the list, which cannot be read again', dialogs().length === 0 && /The bicycle/.test(s.host.textContent), `${dialogs().length} dialogs; ${s.host.textContent.slice(0, 200)}`);
+        lists = true;
+        await start();
+        const rate = async (last) => { await r.click(r.buttons(doc.body, 'Reveal answer')[0]); await r.wait(); const all = ratingButtons(doc.body); await r.click(last ? all.at(-1) : all[0]); await r.wait(200); };
+        await rate(false);
+        for (let i = 0; i < 6 && !/Session complete/.test(doc.body.textContent); i++) await rate(true);
+        await r.click(r.buttons(doc.body, 'Practise the 1 card you missed')[0]);
+        await r.wait(200);
+        const alone = /1 of 1/.test(doc.body.textContent);
+        await editCard(async (d) => { await r.click(d.querySelector('[data-cover-part="2"] button')); });
+        await rate(true);
+        const ended = /Session complete/.test(doc.body.textContent);
+        await r.click(r.buttons(doc.body, 'Study again')[0]);
+        await r.wait(200);
+        check('a card deleted from a run it was not in stays out of the next run too', alone && ended && now.length === 2 && /1 of 2/.test(doc.body.textContent), `${alone} ${ended} ${now.length}; ${doc.body.textContent.slice(-300)}`);
+        r.close();
+    }
+
+    // The same in the stream, where another card of the picture was rated since: its schedule there stands.
+    const report = { id: 1, ref: 'card:21', kind: 'card', nodeId: 5, projectId: 1, reason: 'wrong', note: null, surface: 'review', createdAt: '2026-12-01T00:00:00.000Z', undoneAt: null, item: null, editable: true, canRewrite: false, rewrite: null };
+    const q = page({ routes: {
+        '/api/covered-pictures/21': (_, body) => json(body ? { ...set, ...body, rows: cards.map(c => ({ ...c, front: body.heading, stability: 30, review_count: 9 })), added: 0, removed: 0 } : set),
+        '/api/item-reports': () => json({ reports: [report], written: {} }),
+    } });
+    const stream = cards.map(c => ({ ...FCARD, key: `flashcard:${c.id}`, card: { ...c, stability: 4, review_count: 3 } }));
+    q.g.act(() => q.g.useStore.setState({ feedCards: stream }));
+    const f = q.mount(q.h(feedCard(q, q.g.M.FlashcardFeedCard, stream[0])));
+    await q.wait(300);
+    await q.click(q.buttons(f.host, 'Edit card')[0]);
+    await q.wait(200);
+    const editor = q.w.document.querySelector('[role="dialog"]');
+    q.typeInto(editor.querySelector('input:not([type])') ?? editor.querySelector('input'), 'The bicycle');
+    await q.click(q.buttons(editor, 'Save')[0]);
+    await q.wait(200);
+    const others = q.g.useStore.getState().feedCards.slice(1).map(c => [c.card.front, c.card.stability, c.card.review_count]);
+    check('the other cards of a picture saved in the stream take its words and keep the schedule they have there', JSON.stringify(others) === JSON.stringify([['The bicycle', 4, 3], ['The bicycle', 4, 3]]), JSON.stringify(others));
+    q.close();
 }
 {
     // A topic's cards practised with the computer gone, and practised again. The

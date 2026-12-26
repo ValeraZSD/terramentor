@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useStore } from '../store';
-import { api } from '../api';
+import { api, EVIDENCE_CHANGED } from '../api';
 import { Quiz, Flashcard } from '../types';
 import FlashcardView from './FlashcardView';
 import FlashcardEditor from './FlashcardEditor';
+import CoverEditor from './covers/CoverEditor';
+import PictureRun from './covers/PictureRun';
 import Modal from './Modal';
 import MathText from './MathText';
 import { parseCardMedia } from './CardMedia';
@@ -13,12 +15,15 @@ import { Button, IconButton } from './ui/Button';
 import QuestionsProgress, { questionsStep, useStepTitle, type QuestionsStep } from './QuestionsProgress';
 import { LoadFailed, useReloadOnReturn } from './LoadFailed';
 import { Field, TextInput, Select } from './ui/Field';
-import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye } from 'lucide-react';
+import { MenuItem, MenuPopover, menuTriggerKeys } from './ui/Popover';
+import { Plus, Loader2, Trash2, RotateCcw, Pencil, Eye, Image as ImageIcon, Layers } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNumberFormat } from '../hooks/useNumberFormat';
 import { isReportedCard } from '../utils/srs';
+import { cardRows } from '../utils/covers';
 import { cardsAsRated } from '../offline/ratings';
 import { uiLocale } from '../utils/locale';
+import { cx, FOCUS_RING } from './ui/vocabulary';
 
 interface Props {
     nodeId: number;
@@ -78,6 +83,30 @@ function CardRowText({ card }: { card: Flashcard }) {
 }
 
 /**
+ * The cards of one picture with covered parts, as one row: they are edited
+ * together, and nineteen rows under one picture would bury the topic's others.
+ */
+function PictureRowText({ cards }: { cards: Flashcard[] }) {
+    const { t } = useTranslation();
+    const picture = parseCardMedia(cards[0].media).front.find(m => m.kind === 'image');
+    const names = cards.map(c => c.back.trim()).filter(Boolean).join(', ');
+    const count = t("{{count}} cards from a picture", { count: cards.length });
+    return (
+        <div className="flex items-center gap-3">
+            {picture && (
+                <img src={`/api/media/${picture.hash}`} alt="" loading="lazy" decoding="async"
+                    className="h-12 w-16 shrink-0 rounded-lg bg-[rgb(var(--picture-page))] object-contain" />
+            )}
+            <div className="min-w-0">
+                <p dir="auto" className="line-clamp-2 break-words text-help font-medium text-strong">{cards[0].front.trim() || count}</p>
+                {cards[0].front.trim() && <p className="mt-1 text-help text-muted">{t("{{count}} cards", { count: cards.length })}</p>}
+                {names && <p dir="auto" className="mt-1 line-clamp-1 break-words text-help text-muted">{names}</p>}
+            </div>
+        </div>
+    );
+}
+
+/**
  * A topic's questions and cards, in one tab: see them, edit them, make more.
  *
  * There is no quiz to take here and no score. The topic's Study (the panel
@@ -107,7 +136,8 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const [progressChars, setProgressChars] = useState(0);
     const [step, setStep] = useState<QuestionsStep | null>(null);
     const stepTitle = useStepTitle();
-    const [practising, setPractising] = useState(false);
+    /** A run is open: in the panel, or over the page when its cards ask about pictures. */
+    const [practising, setPractising] = useState<false | 'panel' | 'page'>(false);
 
     // Question generation options
     const [showQuizOptions, setShowQuizOptions] = useState(false);
@@ -119,6 +149,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
 
     // Flashcard edit modal
     const [editingFlashcard, setEditingFlashcard] = useState<Flashcard | null>(null);
+
+    // "More cards": the two ways to get them, and the picture one's dialog.
+    const [cardMenu, setCardMenu] = useState(false);
+    const cardMenuRef = useRef<HTMLButtonElement>(null);
+    const [fromPicture, setFromPicture] = useState(false);
 
     // Abort controller for an in-flight question/card generation stream.
     // Generation is a *background task* (it keeps running server-side and shows
@@ -152,7 +187,9 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
     const writes = useRef<Record<ListKind, number>>({ questions: 0, cards: 0 });
     /** Each list's failure, for its reason; null while the list is good. */
     const [failed, setFailed] = useState<Record<ListKind, unknown>>({ questions: null, cards: null });
-    const readList = async (kind: ListKind) => {
+    /** A list that was read once: a later read that is `quiet` leaves it as it is when it fails. */
+    const listed = useRef<Record<ListKind, boolean>>({ questions: false, cards: false });
+    const readList = async (kind: ListKind, { quiet = false } = {}) => {
         for (let attempt = 0; attempt < 3; attempt++) {
             const read = ++latestRead.current[kind];
             const revision = writes.current[kind];
@@ -162,10 +199,11 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 if (writes.current[kind] !== revision) continue;
                 if (kind === 'questions') setQuizzes(data as Quiz[]);
                 else setFlashcards(data as Flashcard[]);
+                listed.current[kind] = true;
                 setFailed(prev => ({ ...prev, [kind]: null }));
                 return;
             } catch (error) {
-                if (latestRead.current[kind] !== read) return;
+                if (latestRead.current[kind] !== read || (quiet && listed.current[kind])) return;
                 console.error(`Failed to load the topic's ${kind}:`, error);
                 setFailed(prev => ({ ...prev, [kind]: error ?? new Error('') }));
                 return;
@@ -173,14 +211,29 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
         // Every attempt was voided by a write made while it was out: the list
         // on screen may be stale, so offer the retry rather than leave it.
-        setFailed(prev => ({ ...prev, [kind]: new Error('') }));
+        if (!quiet || !listed.current[kind]) setFailed(prev => ({ ...prev, [kind]: new Error('') }));
     };
-    const noteWrite = (kind: ListKind) => { writes.current[kind]++; };
+    // The dashboard can stand beside this panel, with its own count of the course's cards.
+    // Once for a whole save: the cards of one picture come here one by one.
+    const recounting = useRef(false);
+    const recountCourse = () => {
+        if (recounting.current) return;
+        recounting.current = true;
+        queueMicrotask(() => {
+            recounting.current = false;
+            const s = useStore.getState();
+            if (s.currentProjectId != null && s.dashboardData) void s.loadDashboard(s.currentProjectId);
+        });
+    };
+    const noteWrite = (kind: ListKind) => {
+        writes.current[kind]++;
+        recountCourse();
+    };
 
     // The first read shows a spinner; a refresh keeps the lists on screen.
     const loadData = async (only?: ListKind) => {
         const kinds: ListKind[] = only ? [only] : ['questions', 'cards'];
-        await Promise.all(kinds.map(readList));
+        await Promise.all(kinds.map(kind => readList(kind)));
     };
     // A list the computer never answered for comes back by itself with it.
     useReloadOnReturn(failed.questions != null || failed.cards != null, () => loadData());
@@ -189,6 +242,21 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         await loadData();
         setLoading(false);
     };
+    // The cards are rated and edited in other places while this panel stays open: a session over it,
+    // the feed beside it, a phone. A run or an edit from the old list would undo that. Not during a
+    // run of its own, which reads the list as it closes. Once per burst; a failed read keeps the list.
+    const running = useRef(false);
+    running.current = !!practising;
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const changed = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { if (!running.current) void readList('cards', { quiet: true }); }, 250);
+        };
+        window.addEventListener(EVIDENCE_CHANGED, changed);
+        window.addEventListener('focus', changed);
+        return () => { clearTimeout(timer); window.removeEventListener(EVIDENCE_CHANGED, changed); window.removeEventListener('focus', changed); };
+    }, [nodeId]);
 
     /** Writes a set, or with `join` follows the one already being written for this topic. */
     const generateQuestions = async (join = false) => {
@@ -336,10 +404,46 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         }
     };
 
-    /** The row is already gone from the server — stop counting it here. */
-    const forgetFlashcard = (id: number) => {
+    const bringPictureBack = async (node: number, ids: number[]) => {
+        try {
+            // One of them brings the whole picture back (server/softDelete.js).
+            await api.restoreDeleted('flashcards', ids[0]);
+            const back = (await api.getFlashcards(node)).filter(c => ids.includes(c.id));
+            keepFlashcards(back);
+        } catch (error: any) {
+            addToast('error', t("Couldn't undo that"), error.message);
+        }
+    };
+
+    const handleDeletePicture = async (cards: Flashcard[]) => {
+        const ok = await showConfirm({
+            title: t("Delete the {{count}} cards of this picture?", { count: cards.length }),
+            message: t("You can bring them back, with their review history, from Recently deleted in Settings."),
+            confirmLabel: t("Delete"),
+            variant: 'danger',
+        });
+        if (!ok) return;
+        try {
+            const { ids } = await api.deleteCoverSet(cards[0].id);
+            forgetFlashcards(ids);
+            addToast('success', t("Cards deleted"), undefined, { label: t("Undo"), run: () => bringPictureBack(cards[0].node_id, ids) });
+        } catch (error: any) {
+            addToast('error', t("Could not delete the cards"), error.message);
+        }
+    };
+
+    /** Rows already gone from the server — stop counting them here. */
+    const forgetFlashcards = (ids: number[]) => {
         noteWrite('cards');
-        setFlashcards(prev => prev.filter(f => f.id !== id));
+        setFlashcards(prev => prev.filter(f => !ids.includes(f.id)));
+    };
+    /** A saved card takes its row's place; one that is new goes last. */
+    const keepFlashcards = (saved: Flashcard[]) => {
+        noteWrite('cards');
+        setFlashcards(prev => [
+            ...prev.map(f => saved.find(s => s.id === f.id) ?? f),
+            ...saved.filter(s => !prev.some(f => f.id === s.id)),
+        ]);
     };
     // The run ends with its last card: left on, it would reopen by itself the
     // moment "More cards" wrote new ones.
@@ -350,20 +454,26 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
         if (runnable.length === 0) setPractising(false);
     }, [runnable.length]);
 
-    if (practising && runnable.length > 0) {
-        return (
-            <FlashcardView
-                flashcards={runnable}
-                onClose={(seen) => {
-                    setPractising(false);
-                    // What the run left, for a computer that cannot be asked now.
-                    setFlashcards(prev => prev.map(c => ({ ...c, ...seen[c.id] })));
-                    loadData();
-                }}
-                onDelete={forgetFlashcard}
-            />
-        );
-    }
+    /** The run's cards as they are now. */
+    const seen = useRef<Record<number, Flashcard>>({});
+    /** Finished or stopped half way, by its own button or the dialog's: the cards rated in it are saved. */
+    const endRun = () => {
+        // What the run left, for a computer that cannot be asked now.
+        const left = seen.current;
+        setFlashcards(prev => prev.map(c => ({ ...c, ...left[c.id] })));
+        setPractising(false);
+        void loadData();
+        recountCourse();
+    };
+    const run = practising && runnable.length > 0 && (
+        <FlashcardView
+            flashcards={runnable}
+            onSeen={now => { seen.current = now; }}
+            onClose={endRun}
+            onDelete={id => forgetFlashcards([id])}
+        />
+    );
+    if (run && practising === 'panel') return run;
 
     if (loading) {
         return (
@@ -529,21 +639,31 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                 size="sm"
                                 variant="neutral"
                                 icon={<RotateCcw className="w-4 h-4" />}
-                                onClick={() => setPractising(true)}
+                                onClick={() => setPractising(runnable.some(c => c.covers) ? 'page' : 'panel')}
                             >
                                 {t("Practise all")}
                             </Button>
                         )}
                         <Button
+                            ref={cardMenuRef}
                             size="sm"
                             variant="neutral"
                             busy={generating === 'cards'}
-                            disabled={generating === 'questions'}
-                            onClick={handleGenerateFlashcards}
+                            onClick={() => setCardMenu(o => !o)}
+                            onKeyDown={menuTriggerKeys(() => setCardMenu(true))}
+                            aria-haspopup="menu"
+                            aria-expanded={cardMenu}
                             icon={<Plus className="w-4 h-4" />}
                         >
                             {t("More cards")}
                         </Button>
+                        <MenuPopover open={cardMenu} onClose={() => setCardMenu(false)} anchorRef={cardMenuRef} label={t("More cards")} align="end">
+                            {/* While questions are written the model is busy with them; a picture needs no model. */}
+                            {generating === null && (
+                                <MenuItem icon={<Layers className="w-4 h-4" />} onSelect={() => { setCardMenu(false); void handleGenerateFlashcards(); }}>{t("Write cards about this topic")}</MenuItem>
+                            )}
+                            <MenuItem icon={<ImageIcon className="w-4 h-4" />} onSelect={() => { setCardMenu(false); setFromPicture(true); }}>{t("Make cards from a picture")}</MenuItem>
+                        </MenuPopover>
                     </>
                 ), runnable.length > 0
                     ? t("Study shows each card on the day it is due. Practise all goes through every one now.")
@@ -563,7 +683,7 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                     // One scroll region per screen — this list is content,
                     // and the panel scrolls it.
                     <ul className="space-y-2">
-                        {flashcards.map(card => (
+                        {cardRows(flashcards).map(({ card, picture }) => (
                             <li
                                 key={card.id}
                                 className="p-3 bg-slate-50 dark:bg-slate-900/40 rounded-xl group"
@@ -578,11 +698,15 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                                         ones cut off, so the list could not be
                                         used to find a card. */}
                                     <div className="min-w-0 flex-1 overflow-hidden">
-                                        <CardRowText card={card} />
+                                        {picture ? (
+                                            <button type="button" data-row title={t("Edit")} onClick={() => setEditingFlashcard(card)} className={cx('block w-full rounded-lg text-start', FOCUS_RING)}>
+                                                <PictureRowText cards={picture} />
+                                            </button>
+                                        ) : <CardRowText card={card} />}
                                     </div>
                                     <div className="flex items-center gap-1 flex-shrink-0 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 can-hover:focus-within:opacity-100">
                                         <IconButton size="sm" onClick={() => setEditingFlashcard(card)} label={t("Edit")} icon={<Pencil className="w-4 h-4" />} />
-                                        <IconButton size="sm" onClick={() => handleDeleteFlashcard(card.id)} label={t("Delete")} icon={<Trash2 className="w-4 h-4" />} />
+                                        <IconButton size="sm" onClick={() => (picture ? handleDeletePicture(picture) : handleDeleteFlashcard(card.id))} label={t("Delete")} icon={<Trash2 className="w-4 h-4" />} />
                                     </div>
                                 </div>
                             </li>
@@ -645,13 +769,12 @@ export default function StudyTools({ nodeId, topicTitle }: Props) {
                 <FlashcardEditor
                     card={editingFlashcard}
                     onClose={() => setEditingFlashcard(null)}
-                    onSaved={updated => {
-                        noteWrite('cards');
-                        setFlashcards(prev => prev.map(f => (f.id === updated.id ? updated : f)));
-                    }}
-                    onDeleted={forgetFlashcard}
+                    onSaved={saved => keepFlashcards([saved])}
+                    onDeleted={forgetFlashcards}
                 />
             )}
+            {run && <PictureRun onClose={endRun}>{run}</PictureRun>}
+            {fromPicture && <CoverEditor nodeId={nodeId} topicTitle={topicTitle} onClose={() => setFromPicture(false)} onSaved={keepFlashcards} />}
         </div>
     );
 }

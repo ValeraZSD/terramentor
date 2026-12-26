@@ -7,6 +7,8 @@ export interface SessionAnswer {
     id: string;
     index: number;
     rating: ReviewRating;
+    /** "Knew it" on a card not due yet: a Good that kept the card's date. */
+    keptDate?: boolean;
 }
 
 /** A card and the answers it got, in the order given. */

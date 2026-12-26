@@ -12,6 +12,8 @@ import { PHOTO_BYTES, PHOTO_MIMES } from './topicPhotos.js';
 import { syncPhotoCards } from './photoCards.js';
 import { parseSpeechMarks, speechMarksColumn } from './speechMarks.js';
 import { lazyStatement } from './statements.js';
+import { coveredPicture, coversColumn, coversForFile } from './pictureCovers.js';
+import { setInFile } from './coverSets.js';
 
 /**
  * The model id out of a stored `generated_by` (`{"provider","model"}` or
@@ -42,7 +44,7 @@ const provenanceModel = (stored) => {
 const quizzesOfNode = lazyStatement('SELECT questions, generated_by FROM live_quizzes quizzes WHERE node_id = ? ORDER BY id');
 // A card made from a photo stays home: the photo travels, and the importing
 // library makes its card again (server/photoCards.js).
-const cardsOfNode = lazyStatement('SELECT uuid, front, back, extra, extra_front, media, say, generated_by FROM live_flashcards flashcards WHERE node_id = ? AND photo_uuid IS NULL ORDER BY id');
+const cardsOfNode = lazyStatement('SELECT uuid, front, back, extra, extra_front, media, say, covers, cover_set, generated_by FROM live_flashcards flashcards WHERE node_id = ? AND photo_uuid IS NULL ORDER BY id');
 const resourcesOfNode = lazyStatement('SELECT uuid, title, url, type, completed FROM live_resources resources WHERE node_id = ? ORDER BY position');
 const cardMediaOfProject = lazyStatement(`SELECT f.media FROM live_flashcards f JOIN live_nodes n ON n.id = f.node_id
     WHERE n.project_id = ? AND f.media IS NOT NULL`);
@@ -118,6 +120,10 @@ const exportedFlashcards = (nodeId, mediaNames = null) => {
         // "nothing to say" is a mark, not an absence).
         const say = r.say == null ? null : parseSpeechMarks(r.say);
         if (say) card.say = say;
+        // The plain file writes them too, without the picture: a newer edition
+        // can then tell a covered card from one its author took out.
+        const covers = r.covers ? coversForFile(r) : null;
+        if (covers) card.covers = covers;
         if (mediaNames && r.media) {
             let parsed = null;
             try { parsed = JSON.parse(r.media); } catch { parsed = null; }
@@ -228,8 +234,8 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     // built from the file's names through the bundle importer's map; a name
     // that resolved to nothing is dropped and counted.
     const insertCard = db.prepare(`
-        INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say, covers, cover_set)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const declaredBy = (model) => (model ? JSON.stringify({ model, via: 'import' }) : null);
     // A topic's photos (server/topicPhotos.js): one whose file the bundle
@@ -250,6 +256,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     const photoAlt = (subject, shows) => (shows ? `${subject}. ${shows}` : subject).slice(0, 1000);
     let cardCount = 0;
     let unresolvedMedia = 0;
+    let withoutPicture = 0;
     const resolveMedia = (media) => {
         if (!media) return null;
         const out = {};
@@ -288,8 +295,16 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
             insertQuiz.run(newNodeId, node.title, JSON.stringify(node.questions.map(q => importedQuestion(q))));
         }
         for (const card of node.flashcards || []) {
-            insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, resolveMedia(card.media),
-                declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say));
+            let media = resolveMedia(card.media);
+            if (card.covers) {
+                // Without its picture the card would ask nothing.
+                const picture = coveredPicture(media, card.covers);
+                if (!picture) { withoutPicture++; continue; }
+                media = JSON.stringify(picture);
+            }
+            insertCard.run(newNodeId, card.front, card.back, card.extra, card.extra_front, media,
+                declaredBy(card.generated_by), claimUuid('flashcards', card.uuid), speechMarksColumn(card.say),
+                card.covers ? coversColumn(card.covers) : null, card.covers ? setInFile(newProjectId, card.covers, media) : null);
             cardCount++;
         }
         const markModel = (model) => (model ? { model, via: 'import' } : null);
@@ -313,7 +328,7 @@ function insertImportedTree(newProjectId, nodes, onNode, { mediaByName = null } 
     nodes.forEach((node, idx) => walk(node, null, idx, []));
     // The photos it brought get their cards, like photos found here.
     syncPhotoCards(newProjectId);
-    return { cardCount, unresolvedMedia };
+    return { cardCount, unresolvedMedia, withoutPicture };
 }
 
 /**

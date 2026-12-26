@@ -13,7 +13,7 @@
  * `julianday(col)`, serves the compare as it is written.
  *
  * Two things pinned here:
- *   1. every statement built from IN_DAY that /api/today, /api/feed and the
+ *   1. every statement built from IN_DAY that /api/today, /api/feed (a topic's own page too) and the
  *      deck counts prepare SEARCHes the table holding the counted column and
  *      never SCANs it (EXPLAIN QUERY PLAN), and every IN_DAY call site in
  *      server/ is among them; the pace's earliest card, MIN(julianday(
@@ -55,7 +55,8 @@ const dayOf = (sql) => {
     return m ? m[1] : null;
 };
 // Keyed by the server line that prepared it, so two call sites with the same
-// text are two.
+// text are two. One given to a statement cache (server/statements.js) is keyed
+// by the line that gave it.
 const prepared = new Map();
 let earliestCard = null;
 const realPrepare = db.prepare.bind(db);
@@ -115,7 +116,7 @@ const SEED = {
 
 server = createServer(createApp());
 const port = await new Promise(ok => server.listen(0, '127.0.0.1', () => ok(server.address().port)));
-for (const path of ['/api/today', '/api/today/activity', '/api/feed']) {
+for (const path of ['/api/today', '/api/today/activity', '/api/feed', `/api/feed?nodeId=${topic}`]) {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, { headers: { 'X-Time-Zone': 'America/New_York' } });
     await res.arrayBuffer();
     check(`GET ${path} answers`, res.ok, `status ${res.status}`);
@@ -129,7 +130,7 @@ deckForecast(deck);
 setSettingValue('catch_up', '');
 
 // Each IN_DAY call site in server/, as the line of the prepare() it sits in,
-// so a new counter has to be driven here too. `stmt()` is a prepare() that is
+// so a new counter has to be driven here too. `stmt()` and a `…Stmt()` are a prepare() that is
 // kept, and a fragment (`const x = () => ...`) counts wherever it is put in.
 const sites = [];
 for (const dir of ['server', 'server/routes']) {
@@ -140,7 +141,7 @@ for (const dir of ['server', 'server/routes']) {
         lines.forEach((line, i) => {
             if (isFragment(line) || !(/\$\{IN_DAY\(/.test(line) || fragments.some(x => line.includes(`\${${x}()}`)))) return;
             let j = i;
-            while (j >= 0 && !/\b(?:prepare|stmt)\(/.test(lines[j])) j--;
+            while (j >= 0 && !/\b(?:prepare|stmt|\w+Stmt)\(/.test(lines[j])) j--;
             sites.push(`${dir}/${f}:${j + 1}`);
         });
     }

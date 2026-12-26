@@ -1,0 +1,456 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { ArrowLeft, Loader2, Trash2, X } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { api, newAttemptId, type CoverSet, type FoundPicture } from '../../api';
+import { useStore } from '../../store';
+import type { Flashcard } from '../../types';
+import { useDialogFocus } from '../../hooks/useDialogFocus';
+import { usePortalAccent } from '../../hooks/usePortalAccent';
+import { useStudyClock } from '../../hooks/useStudyClock';
+import { useElementWidth } from '../../hooks/useElementWidth';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useRootFontSize } from '../../hooks/useRootFontSize';
+import { useNumberFormat } from '../../hooks/useNumberFormat';
+import { useTapGuard } from '../../hooks/useTapGuard';
+import { Button, IconButton } from '../ui/Button';
+import { DialogFooter, FILL_OVERLAY, FILL_PANEL } from '../ui/Dialog';
+import { Field, GrowingInput, TextArea, TextInput } from '../ui/Field';
+import { LoadFailed } from '../LoadFailed';
+import Switch from '../ui/Switch';
+import { cx } from '../ui/vocabulary';
+import { cardChange, COVER_NAME_MAX, coverParts, nameThere, nextCoverNumber, stepBack, takeIn, type Box, type Cover, type CoverStep, type NewPicture } from '../../utils/covers';
+import { shortcutLetter } from '../../utils/escapeKey';
+import { hasPhysicalKeyboard } from '../../utils/platform';
+import { openFound } from '../../utils/openPicture';
+import { scrollIntoViewWithin } from '../../utils/scrollWithin';
+import CoverPictureStep from './CoverPictureStep';
+import type { PictureSearch } from './FindPictures';
+import CoverStage from './CoverStage';
+import { PhotoCredit } from '../TopicPhoto';
+
+/** From this width the list stands beside the picture, in rem. */
+const SIDE_REM = 46;
+
+/**
+ * Cards from a picture: choose it, cover its parts, name them. Each covered
+ * part is one card. The same dialog edits them later, from any card of the
+ * picture: `card` instead of `nodeId`. Several pictures found at once are
+ * covered one after another, each saved before the next opens.
+ *
+ * Saving an edit keeps every card whose part still stands, with its reviews;
+ * the line above the buttons says how many cards the save adds and deletes.
+ */
+export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, onSaved, onDeleted }: {
+    /** The topic new cards go to. */
+    nodeId?: number;
+    /** Its title, which the picture search starts from. */
+    topicTitle?: string;
+    /** A card of the picture to edit. */
+    card?: Flashcard;
+    onClose: () => void;
+    /** The picture's cards as they are now saved, new ones too. */
+    onSaved: (cards: Flashcard[]) => void;
+    onDeleted?: (ids: number[]) => void;
+}) {
+    const { t } = useTranslation();
+    const num = useNumberFormat();
+    const addToast = useStore(s => s.addToast);
+    const showConfirm = useStore(s => s.showConfirm);
+
+    const [set, setSet] = useState<CoverSet | null>(null);
+    const [loadError, setLoadError] = useState<unknown>(null);
+    const [picture, setPicture] = useState<NewPicture | null>(null);
+    const [search, setSearch] = useState<PictureSearch>(() => ({ words: `${topicTitle} diagram`.trim(), state: 'idle', kept: [], pictures: [], picked: [] }));
+    /** The found pictures to cover, and the one on screen. */
+    const [queue, setQueue] = useState<FoundPicture[]>([]);
+    const [at, setAt] = useState(0);
+    const [openError, setOpenError] = useState<unknown>(null);
+    /** Counts "Try again" on a found picture that did not open. */
+    const [tries, setTries] = useState(0);
+    const [shapes, setShapes] = useState<Cover[]>([]);
+    const [chosen, setChosen] = useState<number | null>(null);
+    const [heading, setHeading] = useState('');
+    const [note, setNote] = useState('');
+    const [hideOthers, setHideOthers] = useState(true);
+    const [past, setPast] = useState<CoverStep[]>([]);
+    const [busy, setBusy] = useState(false);
+    const [saveError, setSaveError] = useState<{ text: string; stale: boolean } | null>(null);
+    /** Names this picture's cards until they are made: Save pressed again after a lost answer makes no second set. */
+    const attempt = useRef(newAttemptId());
+    const fields = useRef(new Map<number, HTMLTextAreaElement>());
+    /** The part whose name field takes focus once its row is drawn. */
+    const [typeIn, setTypeIn] = useState<number | null>(null);
+
+    const cardId = card?.id;
+    const load = useCallback(async () => {
+        if (cardId == null) return;
+        setLoadError(null);
+        try {
+            const found = await api.getCoverSet(cardId);
+            setSet(found);
+            setShapes(found.shapes);
+            setHeading(found.heading);
+            setNote(found.note);
+            setHideOthers(found.hide === 'all');
+            const own = found.cards.find(c => c.id === cardId)?.n;
+            setChosen(found.shapes.findIndex(s => s.n === own));
+            // "Edit" on a card is most often about its words. On a touch screen the keyboard would cover the picture.
+            if (own != null && hasPhysicalKeyboard()) setTypeIn(own);
+        } catch (e) { setLoadError(e); }
+    }, [cardId]);
+    useEffect(() => { void load(); }, [load]);
+    useEffect(() => () => { if (picture) URL.revokeObjectURL(picture.src); }, [picture]);
+
+    const found = queue[at];
+    const more = at + 1 < queue.length;
+    useEffect(() => {
+        if (!found) return;
+        let here = true;
+        setOpenError(null);
+        void openFound(found).then(
+            ready => { if (here) setPicture(ready); else URL.revokeObjectURL(ready.src); },
+            e => { if (here) setOpenError(e); },
+        );
+        return () => { here = false; };
+    }, [found, tries]);
+
+    const parts = useMemo(() => coverParts(shapes), [shapes]);
+    const change = useMemo(() => cardChange(shapes, set), [set, shapes]);
+    const dirty = set
+        ? heading !== set.heading || note !== set.note || hideOthers !== (set.hide === 'all') || JSON.stringify(shapes) !== JSON.stringify(set.shapes)
+        : shapes.length > 0;
+
+    const close = async () => {
+        if (busy) return;
+        if (dirty && !(await showConfirm(set
+            ? { title: t("Close without saving?"), message: t("Your changes to this picture will be lost."), confirmLabel: t("Close without saving"), cancelLabel: t("Keep editing"), variant: 'danger' }
+            : { title: t("Close without adding the cards?"), message: t("The parts you covered will be lost."), confirmLabel: t("Close without adding"), cancelLabel: t("Keep editing"), variant: 'danger' }))) return;
+        onClose();
+    };
+    const clear = () => {
+        attempt.current = newAttemptId();
+        setPicture(null);
+        setOpenError(null);
+        setSaveError(null);
+        setShapes([]);
+        setPast([]);
+        setChosen(null);
+        setHeading('');
+        setNote('');
+    };
+    const otherPicture = async () => {
+        if (shapes.length && !(await showConfirm({
+            title: t("Choose another picture?"), message: t("The parts you covered will be lost."), confirmLabel: t("Choose another"), cancelLabel: t("Keep editing"), variant: 'danger',
+        }))) return;
+        clear();
+        setQueue([]);
+        setAt(0);
+    };
+    /** The next found picture, or the end after the last. */
+    const goOn = () => {
+        // Its cards are made or not wanted: going back to the search does not offer it again.
+        if (found) setSearch(was => ({ ...was, picked: was.picked.filter(id => id !== found.id), kept: was.kept.filter(p => p.id !== found.id) }));
+        if (!more) return onClose();
+        clear();
+        setAt(at + 1);
+    };
+    const skip = async () => {
+        if (shapes.length && !(await showConfirm({
+            title: t("Skip this picture?"), message: t("The parts you covered will be lost."), confirmLabel: t("Skip"), cancelLabel: t("Keep editing"), variant: 'danger',
+        }))) return;
+        goOn();
+    };
+    const canGoBack = !set && (!!picture || !!found) && !busy;
+
+    const dialogRef = useRef<HTMLDivElement>(null);
+    const titleId = useId();
+    useDialogFocus(true, dialogRef, { onEscape: () => void close(), onBack: () => void (canGoBack ? otherPicture() : close()) });
+    const { anchor, accent } = usePortalAccent(true);
+    const backdrop = useTapGuard(() => void close(), true);
+    // Making cards is not studying them: no minutes are counted here.
+    useStudyClock(null, { enabled: true, layer: 'dialog' });
+    const rem = useRootFontSize();
+    const side = useElementWidth(dialogRef) >= SIDE_REM * rem;
+    /** A phone on its side: the picture takes the height, and the buttons stand under the list. */
+    const low = useMediaQuery('(max-height: 30rem)') && side;
+
+    /** The numbers that have a card, with its reviews. */
+    const saved = useMemo(() => new Set(set?.cards.map(c => c.n)), [set]);
+    const remember = () => setPast(p => [...p.slice(-99), { shapes }]);
+    const remembered = (joined: number) => setPast(p => p.map((step, i) => (i === p.length - 1 ? { ...step, joined } : step)));
+    /** The drawings before this one, the latest first: a part covered again takes its name from them. */
+    const earlier = () => [...past.map(step => step.shapes).reverse(), set?.shapes ?? []];
+    const undo = () => {
+        const back = stepBack(past, shapes);
+        setPast(back.past);
+        if (!back.shapes) return;
+        setShapes(back.shapes);
+        setChosen(null);
+    };
+    /** `drawn`: by hand, so it takes in the covers under it. The button's box lands wherever the middle is. */
+    const add = (at: Box, typing: boolean, drawn: boolean) => {
+        remember();
+        const joined = drawn ? takeIn(shapes, at, null, saved) : null;
+        if (joined) {
+            remembered(joined.shapes[joined.place].n);
+            setShapes(joined.shapes);
+            setChosen(joined.place);
+            if (typing) setTypeIn(joined.shapes[joined.place].n);
+            return;
+        }
+        const n = nextCoverNumber(shapes, [set?.highest ?? 0, ...past.flatMap(step => step.shapes.map(s => s.n))]);
+        const name = drawn ? nameThere(at, shapes, earlier()) : '';
+        setShapes([...shapes, { n, kind: 'box', at, ...(name ? { name } : {}) }]);
+        setChosen(shapes.length);
+        if (typing && !name) setTypeIn(n);
+    };
+    const stretched = (i: number) => {
+        const joined = shapes[i] && takeIn(shapes, shapes[i].at, i, saved);
+        if (!joined) return null;
+        remembered(joined.shapes[joined.place].n);
+        setShapes(joined.shapes);
+        setChosen(joined.place);
+        return joined.place;
+    };
+    const removePart = (n: number) => {
+        remember();
+        setShapes(shapes.filter(s => s.n !== n));
+        setChosen(null);
+    };
+    const name = (n: number, value: string) => setShapes(all => all.map(s => (s.n === n ? { ...s, name: value } : s)));
+
+    /** At once, not after the next render: the key being pressed on a cover is typed into the field. */
+    const typeName = (n: number) => {
+        const field = fields.current.get(n);
+        field?.focus();
+        field?.select();
+    };
+    const chosenN = chosen != null ? shapes[chosen]?.n : undefined;
+    useEffect(() => {
+        if (typeIn == null) return;
+        typeName(typeIn);
+        setTypeIn(null);
+    }, [typeIn]);
+    // A cover pressed or drawn on the picture brings its row into sight; typing in a row never moves
+    // the list. With the cursor still in another name (a finger's keyboard stays open), it moves along.
+    useEffect(() => {
+        const field = chosenN != null ? fields.current.get(chosenN) : undefined;
+        if (!field || document.activeElement === field) return;
+        if ([...fields.current.values()].some(f => f === document.activeElement)) field.focus();
+        else scrollIntoViewWithin(field.closest('li'), { boundary: dialogRef.current });
+    }, [chosenN]);
+
+    // A cover taken away, or the last step undone, takes the focused control with it: the
+    // dialog has focus then, or Ctrl+Z would go nowhere.
+    useEffect(() => {
+        const at = document.activeElement;
+        if (!at || at === document.body || (at as HTMLButtonElement).disabled) dialogRef.current?.focus({ preventScroll: true });
+    }, [past, shapes]);
+
+    const canSave = !busy && parts.length > 0 && (!set || dirty) && !saveError?.stale;
+    const onKeyDown = (e: KeyboardEvent) => {
+        const typing = (e.target as HTMLElement).matches('input, textarea');
+        if (!typing && !busy && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && shortcutLetter(e) === 'z') { e.preventDefault(); undo(); }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+            // Never a press of the focused button as well: Ctrl+Enter on Cancel would close.
+            e.preventDefault();
+            if (canSave) void save();
+        }
+    };
+    /** Enter in a name goes on to the next part's; with Ctrl or Cmd it saves. */
+    const nextField = (i: number) => (e: KeyboardEvent) => {
+        if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        const next = parts[i + 1];
+        if (next) fields.current.get(next.n)?.focus();
+    };
+
+    /** Where the cursor was as Save was pressed: nothing can be typed or drawn until the answer comes, which is about what was sent. */
+    const cameFrom = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        const on = document.activeElement;
+        if (busy) {
+            if (!(on instanceof HTMLElement) || !on.closest('[data-while-saving]')) return;
+            cameFrom.current = on;
+            dialogRef.current?.focus();
+        } else {
+            if (cameFrom.current?.isConnected && on === dialogRef.current) cameFrom.current.focus();
+            cameFrom.current = null;
+        }
+    }, [busy]);
+    const save = async () => {
+        setBusy(true);
+        setSaveError(null);
+        try {
+            const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
+            const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, { ...data, attempt: attempt.current });
+            const ids = new Set(now.cards.map(c => c.id));
+            // A part can have two cards, and the page lists one.
+            const gone = set ? [...new Set([...set.cards.map(c => c.id), ...(now.removedIds ?? [])])].filter(id => !ids.has(id)) : [];
+            onSaved(now.rows);
+            if (gone.length) onDeleted?.(gone);
+            addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));
+            if (found) setSearch(was => ({ ...was, pictures: was.pictures.map(p => (p.id === found.id ? { ...p, used: true } : p)) }));
+            goOn();
+        } catch (e: any) {
+            setSaveError({ text: e.message, stale: e.status === 409 });
+        } finally { setBusy(false); }
+    };
+    const shown = set ? { src: `/api/media/${set.picture.hash}`, w: set.picture.w || 4, h: set.picture.h || 3 } : picture;
+
+    const credit = set ? set.picture.credit : picture?.credit;
+    const list = (
+        <div className="space-y-4 p-4">
+            {parts.length === 0 ? (
+                <p className="text-body text-secondary">
+                    {t("Drag across a part of the picture to cover it. Each covered part becomes one card.")}
+                </p>
+            ) : (
+                <ul className="space-y-2">
+                    {parts.map((p, i) => (
+                        <li key={p.n} className="flex scroll-mb-14 scroll-mt-3 items-center gap-2" data-cover-part={p.n}>
+                            <span aria-hidden="true" className={cx('grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1 text-help font-semibold tabular-nums', p.n === chosenN ? 'bg-accent text-on-accent' : 'bg-fill text-secondary')}>
+                                {num(i + 1)}
+                            </span>
+                            <GrowingInput
+                                ref={el => { if (el) fields.current.set(p.n, el); else fields.current.delete(p.n); }}
+                                value={p.name}
+                                maxLength={COVER_NAME_MAX}
+                                dir="auto"
+                                enterKeyHint={i < parts.length - 1 ? 'next' : 'done'}
+                                aria-label={t("Name of part {{number}}", { number: num(i + 1) })}
+                                placeholder={t("What is under it?")}
+                                onFocus={() => setChosen(shapes.findIndex(s => s.n === p.n))}
+                                onKeyDown={nextField(i)}
+                                onChange={e => name(p.n, e.target.value)}
+                                className="flex-1"
+                            />
+                            <IconButton label={t("Remove part {{number}}", { number: num(i + 1) })} icon={<Trash2 className="h-4 w-4" />} onClick={() => removePart(p.n)} />
+                        </li>
+                    ))}
+                </ul>
+            )}
+            {parts.length > 0 && (
+                <div className="space-y-4 border-t border-line pt-4">
+                    <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                            <p className="text-body font-medium text-strong">{t("Cover the other parts too")}</p>
+                            <p id={`${titleId}-hide`} className="text-help text-muted">{t("A card then hides all the parts you covered, not only the one it asks for.")}</p>
+                        </div>
+                        <Switch checked={hideOthers} onChange={setHideOthers} label={t("Cover the other parts too")} describedBy={`${titleId}-hide`} />
+                    </div>
+                    <Field label={t("Title")} hint={t("Shown with the picture on every card.")}>
+                        {id => <TextInput id={id} value={heading} maxLength={300} dir="auto" onChange={e => setHeading(e.target.value)} />}
+                    </Field>
+                    <Field label={t("Note")} hint={t("Shown with every answer.")}>
+                        {id => <TextArea id={id} rows={3} value={note} maxLength={2000} dir="auto" onChange={e => setNote(e.target.value)} />}
+                    </Field>
+                </div>
+            )}
+            {credit && <div className="break-words border-t border-line pt-3 text-help text-muted" dir="auto"><PhotoCredit photo={credit} onPage /></div>}
+        </div>
+    );
+
+    const foot = (
+        <DialogFooter inset="px-6" className={low ? '!px-4 !py-2' : 'max-sm:!px-4'}>
+            {queue.length > 1
+                ? <Button disabled={busy} onClick={() => void skip()}>{t("Skip")}</Button>
+                : <Button variant="quiet" disabled={busy} onClick={() => void close()}>{t("Cancel")}</Button>}
+            <Button variant="primary" busy={busy} disabled={!busy && !canSave} onClick={() => void save()}>
+                {set ? t("Save") : parts.length ? t("Add {{count}} cards", { count: parts.length }) : t("Add cards")}
+            </Button>
+        </DialogFooter>
+    );
+
+    return (
+        <>
+            <span ref={anchor} className="hidden" aria-hidden="true" />
+            {createPortal((
+                <div className={cx('fixed inset-0 z-50 flex items-stretch justify-center sm:items-center', FILL_OVERLAY)} style={accent}>
+                    <div className="absolute inset-0 bg-scrim" {...backdrop} aria-hidden="true" />
+                    {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Undo's shortcut belongs to the whole dialog */}
+                    <div
+                        ref={dialogRef}
+                        tabIndex={-1}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby={titleId}
+                        onKeyDown={onKeyDown}
+                        className={cx('board-frame relative flex w-full flex-col overflow-hidden bg-surface shadow-xl outline-none sm:max-w-6xl sm:rounded-2xl', FILL_PANEL)}
+                    >
+                        <div className="flex shrink-0 items-center gap-2 border-b border-line px-4 py-3 sm:px-6 [@media(max-height:30rem)]:py-1">
+                            {canGoBack && <IconButton size="sm" label={t("Choose another picture")} icon={<ArrowLeft className="h-5 w-5 rtl:-scale-x-100" />} onClick={() => void otherPicture()} className="-ms-1.5" />}
+                            <h2 id={titleId} className="min-w-0 flex-1 truncate text-heading text-strong">{card ? t("Edit cards from a picture") : queue.length > 1 ? t("Picture {{number}} of {{total}}", { number: num(at + 1), total: num(queue.length) }) : t("Cards from a picture")}</h2>
+                            <IconButton size="sm" label={t("Close dialog")} tooltip={false} icon={<X className="h-5 w-5" />} onClick={() => void close()} className="-me-1.5" />
+                        </div>
+
+                        {loadError ? (
+                            <div className="min-h-0 flex-1 p-6"><LoadFailed compact title={t("Couldn't load this picture")} waiting={t("Waiting for this picture")} error={loadError} onRetry={() => void load()} /></div>
+                        ) : card && !set ? (
+                            <p role="status" className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body text-secondary"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />{t("Loading...")}</p>
+                        ) : !shown && found ? (
+                            openError ? (
+                                <>
+                                    <div className="min-h-0 flex-1 p-6"><LoadFailed compact title={t("Couldn't load this picture")} waiting={t("Waiting for this picture")} error={openError} onRetry={() => setTries(n => n + 1)} /></div>
+                                    {more && <DialogFooter inset="px-6" className="max-sm:!px-4"><Button onClick={() => void skip()}>{t("Skip")}</Button></DialogFooter>}
+                                </>
+                            ) : <p role="status" className="flex min-h-0 flex-1 items-center justify-center gap-2 text-body text-secondary"><Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />{t("Opening the picture…")}</p>
+                        ) : !shown ? (
+                            <CoverPictureStep
+                                nodeId={nodeId!}
+                                search={search}
+                                onSearch={setSearch}
+                                onPicture={setPicture}
+                                onFound={() => setQueue(search.picked.flatMap(id => [...search.kept, ...search.pictures].find(p => p.id === id) ?? []))}
+                            />
+                        ) : (
+                            <>
+                                <div className={cx('flex min-h-0 flex-1', side ? 'flex-row' : 'flex-col')}>
+                                    <CoverStage
+                                        key={shown.src}
+                                        still={busy}
+                                        {...shown}
+                                        shapes={shapes}
+                                        chosen={chosen}
+                                        canUndo={past.length > 0}
+                                        onChoose={setChosen}
+                                        onAdd={add}
+                                        onStart={remember}
+                                        onShape={(i, s) => setShapes(all => all.map((x, k) => (k === i ? s : x)))}
+                                        onShaped={stretched}
+                                        onRemove={i => removePart(shapes[i].n)}
+                                        onUndo={undo}
+                                        onName={i => typeName(shapes[i].n)}
+                                        className={side ? 'flex-1' : 'basis-[56%] grow'}
+                                    />
+                                    <div className={cx('flex min-h-0 flex-col', side ? 'w-[22rem] shrink-0 border-s border-line' : 'basis-[44%] border-t border-line')}>
+                                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                                        <div data-while-saving inert={busy}>{list}</div>
+                                        {/* Over the list's end, not in the frame: a line that took its own height moved the picture. */}
+                                        {saveError ? (
+                                            <div role="alert" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-body text-danger">
+                                                <p className="font-medium">{t("Could not save the cards")}</p>
+                                                <p>{saveError.text}</p>
+                                            </div>
+                                        ) : set && (change.added > 0 || change.removed > 0) && (
+                                            <p role="status" className="sticky bottom-0 border-t border-line bg-surface px-4 py-2 text-help text-secondary">
+                                                {[
+                                                    change.added > 0 && t("Saving adds {{count}} cards.", { count: change.added }),
+                                                    change.removed > 0 && t("Saving deletes {{count}} cards.", { count: change.removed }),
+                                                ].filter(Boolean).join(' ')}
+                                            </p>
+                                        )}
+                                      </div>
+                                      {low && foot}
+                                    </div>
+                                </div>
+                                {!low && foot}
+                            </>
+                        )}
+                    </div>
+                </div>
+            ), document.body)}
+        </>
+    );
+}
