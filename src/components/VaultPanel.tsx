@@ -72,9 +72,10 @@ const RECOVERY_FAIL_REASONS: Record<string, string> = {
 // few are removed on their own rows, a whole folder dropped by mistake is not.
 const BULK_UNDO_THRESHOLD = 10;
 
-// The vaults on the screen, each by its own quiet re-read. An upload or an Undo
-// can end after its panel was closed and another one opened.
-const openVaults = new Set<() => void>();
+// The vaults on the screen, each by its own quiet re-read, which takes the files
+// just removed: their rows go even if the list cannot be read. An upload or an
+// Undo can end after its panel was closed and another one opened.
+const openVaults = new Set<(removed?: number[]) => void>();
 
 // The vault list should read like a file explorer, not upload order: natural,
 // case-insensitive, numeric-aware so "…B 2" sorts before "…B 10" (a plain
@@ -247,7 +248,10 @@ export default function VaultPanel({
     reread.current = () => { void refresh(true); };
     const onScreen = useRef(false);
     useEffect(() => {
-        const read = () => reread.current();
+        const read = (removed: number[] = []) => {
+            if (removed.length) setDocs(prev => prev.filter(d => !removed.includes(d.id)));
+            reread.current();
+        };
         onScreen.current = true;
         openVaults.add(read);
         return () => { onScreen.current = false; openVaults.delete(read); };
@@ -344,15 +348,17 @@ export default function VaultPanel({
     /** Undo of a big batch. A file that will not go is said and stays listed. */
     const takeBack = async (ids: number[]) => {
         let refused = '';
+        const gone: number[] = [];
         for (const id of ids) {
-            try { await api.deleteDocument(id); }
+            try { await api.deleteDocument(id); gone.push(id); }
             catch (e: any) {
                 // Already removed on its own row: gone is what was asked.
-                if (e?.status !== 404) refused = e?.message || tr("Something went wrong");
+                if (e?.status === 404) gone.push(id);
+                else refused = e?.message || tr("Something went wrong");
             }
         }
         // Whichever vault is open now, this one or the one opened since.
-        openVaults.forEach(again => again());
+        openVaults.forEach(again => again(gone));
         if (refused) addToast('error', tr("Couldn't undo that"), refused);
     };
 
