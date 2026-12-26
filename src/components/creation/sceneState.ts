@@ -20,7 +20,7 @@ import type { LiveNode } from './liveTree';
 
 /** The stamp of what was there before the screen opened: it never arrives. */
 export const LONG_AGO = -1000;
-/** An outline read from the database this soon after opening was already there. */
+/** An outline that comes this long after a run ended was there all along. */
 const READ_S = 3;
 /** How long one arrival takes, in seconds; a crowd of them goes faster. */
 const CALM_S = 2.2;
@@ -77,6 +77,10 @@ export interface SceneMemory {
     wasShort: { from: number; to: number } | null;
     /** The topic in work, or the one a stopped run stopped in. */
     active: SceneTopic | null;
+    /** The phase the run is at, or stopped in, by its place; null while none is marked. */
+    front: number | null;
+    /** The outline this run already had is still being read from the database. */
+    unread: boolean;
     /** Topics written: the ones the islands show as written. */
     done: number;
     /** How many it will be: exact once every phase has its topics. */
@@ -95,7 +99,7 @@ export interface SceneMoment extends SceneMemory {
 }
 
 /** The parts of a run the scene reads. */
-export type SceneRun = Pick<CreationRun, 'name' | 'status' | 'shape' | 'attempt' | 'startedAt' | 'tree' | 'track'>;
+export type SceneRun = Pick<CreationRun, 'name' | 'status' | 'shape' | 'attempt' | 'startedAt' | 'tree' | 'track'> & Partial<Pick<CreationRun, 'outlineRead'>>;
 
 /** Does the scene open out of the button that started this run, or on what is already there? */
 export function openingOf(run: SceneRun, nowMs: number): Opening {
@@ -106,6 +110,9 @@ export function openingOf(run: SceneRun, nowMs: number): Opening {
 const endOf = (status: CreationRun['status']): SceneEnd | null =>
     status === 'complete' || status === 'cancelled' || status === 'error' ? status : null;
 
+/** Is the run at this node or under it, or did it stop there? */
+const marked = (n: LiveNode): boolean => n.status === 'generating' || n.status === 'cancelled' || n.status === 'error' || n.children.some(marked);
+
 export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, open: Opening = prev?.open ?? 'return'): SceneMemory {
     const end = endOf(run.status);
     const endedAt = end === null ? -1 : prev === null ? LONG_AGO : prev.end === end ? prev.endedAt : t;
@@ -113,10 +120,10 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     // read after opening, one a continued run starts from, or a late read of a
     // run that ended before.
     const met = prev === null || (prev.tree.length === 0
-        && ((prev.open === 'return' && t < READ_S) || run.attempt > 0 || (prev.end !== null && end !== null && t - endedAt > READ_S)));
+        && (prev.unread || run.attempt > 0 || (prev.end !== null && end !== null && t - endedAt > READ_S)));
     const stamp = met ? LONG_AGO : t;
 
-    const known = new Map<string, { at: number; atDur: number; doneAt?: number | null; doneDur?: number }>();
+    const known = new Map<string, { title: string; at: number; atDur: number; doneAt?: number | null; doneDur?: number }>();
     for (const p of prev?.tree ?? []) {
         known.set(p.id, p);
         for (const s of p.sections) {
@@ -143,10 +150,16 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     // What comes together comes faster, or a crowd would still be landing when
     // the next one arrives.
     const written = (n: LiveNode) => n.status === 'created';
+    // Written once is written: a run read again from the database marks the topic
+    // whose links it looks for as in work, and that is no news of its text.
+    const doneOf = (id: string, x: LiveNode) => {
+        const was = known.get(id);
+        return was && (written(x) || was.title === x.title) ? was.doneAt ?? null : null;
+    };
     let landing = 0;
     let lastDone = LONG_AGO;
     outline.forEach((p, pi) => p.sections.forEach(({ si, ...s }) => s.topics.forEach((x, ti) => {
-        const was = known.get(`p${pi}s${si}t${ti}`)?.doneAt ?? null;
+        const was = doneOf(`p${pi}s${si}t${ti}`, x);
         if (was !== null) lastDone = Math.max(lastDone, was);
         else if (written(x)) landing++;
     })));
@@ -163,12 +176,11 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
             ...arrive(`p${pi}s${si}`), i, title: s.title,
             topics: s.topics.map((x, ti) => {
                 const id = `p${pi}s${si}t${ti}`;
-                const was = known.get(id);
-                const before = was?.doneAt ?? null;
+                const before = doneOf(id, x);
                 return {
                     ...arrive(id), i: ti, n: n++, title: x.title,
-                    doneAt: !written(x) ? null : before ?? stamp,
-                    doneDur: before === null ? doneDur : was?.doneDur ?? doneDur,
+                    doneAt: before ?? (written(x) ? stamp : null),
+                    doneDur: before === null ? doneDur : known.get(id)?.doneDur ?? doneDur,
                 };
             }),
         })),
@@ -190,6 +202,9 @@ export function foldScene(prev: SceneMemory | null, run: SceneRun, t: number, op
     return {
         open, tree, short, sizedAt: prev && prev.short === short ? prev.sizedAt : t, wasShort, done: done.length, total, end, endedAt, readyAt,
         active: topics.find(x => x.doneAt === null) ?? null,
+        // The last one marked: a phase left with a gap keeps its mark while the run goes on.
+        front: plain ? null : run.tree.reduce<number | null>((at, p, i) => marked(p) ? i : at, null),
+        unread: run.outlineRead === false,
     };
 }
 
@@ -221,10 +236,14 @@ export function phaseStands(memory: SceneMemory): PhaseStand[] {
         const n = topics.filter(x => x.doneAt !== null).length;
         return { p, n, of: planned ? topics.length : 0, some: topics.length > 0, done: planned && n === topics.length };
     });
-    const now = memory.end === 'complete' ? -1 : rows.findIndex(r => !r.done);
+    // The first one not whole, but for a gap the run left behind it; and never
+    // past the phase the run is at, whose links may still be looked for.
+    const { front } = memory;
+    const first = rows.findIndex((r, i) => !r.done && !(front !== null && i < front && !r.of));
+    const now = memory.end === 'complete' ? -1 : front !== null && (first < 0 || first > front) ? front : first;
     const stopped = memory.end !== null && memory.end !== 'complete';
     return rows.map(({ p, n, of, some, done }, i) => ({
         id: p.id, title: p.title, plain: p.plain, n, of, current: i === now,
-        state: done ? 'done' : i === now && stopped ? 'stopped' : n > 0 ? 'some' : i !== now ? 'none' : some ? 'writing' : 'planning',
+        state: i === now && stopped ? 'stopped' : done ? 'done' : n > 0 ? 'some' : i !== now ? 'none' : some ? 'writing' : 'planning',
     }));
 }

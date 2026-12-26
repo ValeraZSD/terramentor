@@ -163,18 +163,19 @@ console.log('\n--- the time left a person sees ---');
  * A creation of 4 phases of 3 sections, `perSection(phase)` topics each, its link
  * hunts taking `seconds(n)`. Read once a second: what is shown, and the truth.
  */
-function watch({ seconds, perSection = () => 5, seeds = {}, pollEvery = 0 }) {
+function watch({ seconds, perSection = () => 5, seeds = {}, pollEvery = 0, others = 0 }) {
     const run = createCreationTracker({ seeds, curate: true });
     const seen = [];
     let at = 1_000_000, track = null, n = 0;
-    const look = () => { track = run.snapshot(at); };
+    const look = (asked) => { track = run.snapshot(at, asked); };
     const call = (kind, sec, after) => {
         run.begin(kind, at);
         look();
         for (let i = 1; i <= sec; i++) {
             at += 1000;
             if (i === sec) { run.end(kind, at); after?.(); look(); }
-            else if (pollEvery && i % pollEvery === 0) look();
+            else if (others && i % others === 0) run.snapshot(at, { commit: false });
+            else if (pollEvery && i % pollEvery === 0) look({ commit: false });
             seen.push({ at, left: leftAt(track.left, at), note: noteAt(track.left, at), late: lateAt(track.left, at), about: track.topicsAbout, share: track.share ?? 0, done: track.topicsDone, total: track.topicsTotal });
         }
     };
@@ -208,6 +209,8 @@ const uneven = n => [9, 16, 12, 21, 8, 15, 30, 11][n % 8];
 }
 {
     const seen = watch({ seconds: n => (n < 20 ? 14 : 42) });
+    const beside = watch({ seconds: n => (n < 20 ? 14 : 42), others: 2 });
+    check('a second page that asks how the run is changes nothing on the first', JSON.stringify(beside) === JSON.stringify(seen));
     check('the model becomes much slower: the number rises once or twice, with the reason', rises(seen).length > 0 && rises(seen).every(r => r.note === 'slower') && notes(seen).length <= 2, JSON.stringify(notes(seen)));
 }
 {

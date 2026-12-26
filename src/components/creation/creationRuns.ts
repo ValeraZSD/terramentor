@@ -117,6 +117,8 @@ export interface CreationRun {
     /** Is `input` what the run was started from? A run picked up after a reload
      *  knows only its name, so "Try again" would start a different course. */
     inputKnown: boolean;
+    /** False from a reload until the outline this run already had is read. */
+    outlineRead: boolean;
 }
 
 interface RunsState {
@@ -206,7 +208,7 @@ function newRun(key: string, input: CreationInput, over: Partial<CreationRun> = 
         queuePosition: null, track: null, trackAt: Date.now(),
         tree: [], shape: null, shapeBy: null, sizeChoice: null, topicsWritten: null, log: [], model: '', summary: '', thinking: '', totalResources: 0,
         error: null, errorKey: null, errorParams: null, failure: null, startedAt: Date.now(), finishedAt: null,
-        attempt: 0, inputKnown: true,
+        attempt: 0, inputKnown: true, outlineRead: true,
         ...over,
     };
 }
@@ -700,6 +702,8 @@ function applySnapshot(key: string, g: Snapshot) {
         sizeChoice: g.sizeChoice ?? run.sizeChoice,
         topicsWritten: g.topicsWritten ?? run.topicsWritten,
         log: reconcileShapeLog(run.log, g),
+        // No course yet: nothing to read, and what the plan brings is new.
+        outlineRead: run.outlineRead || !(g.projectId ?? run.projectId),
     }));
     if (thinkingVersion.get(key) !== g.thinkingVersion) {
         thinkingVersion.set(key, g.thinkingVersion);
@@ -720,7 +724,7 @@ function applySnapshot(key: string, g: Snapshot) {
                     : g.currentCategoryIndex == null ? resumeTreeFromDB(nodes, g.resourceCounts) : buildLiveTreeFromDB(nodes, g);
                 // A short course's top-level rows are topics, drawn as on its stream.
                 const tree = g.shape === 'short' ? built.map(node => ({ ...node, depth: 1 })) : built;
-                patch(key, () => ({ tree: g.outcome === 'complete' ? markAllCreated(tree) : tree }));
+                patch(key, () => ({ tree: g.outcome === 'complete' ? markAllCreated(tree) : tree, outlineRead: true }));
             }).catch(() => {
                 // Asked again on its own: a settled run has no next tick. Out of
                 // tries, a live run's next tick may ask once more.
@@ -800,7 +804,7 @@ export async function reattachCreationRuns() {
         const input: CreationInput = { name: g.name, description: '', color: '', icon: '', language: '', documents: [] };
         useCreationRuns.setState(s => ({
             runs: { ...s.runs, [key]: newRun(key, input, {
-                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false,
+                runId: g.runId, status: 'reattached', log: mine?.log ?? [], inputKnown: false, outlineRead: false,
                 startedAt: g.startedAt || Date.now(),
             }) },
             order: [...s.order, key],

@@ -348,7 +348,7 @@ check('Escape closes the list', [chips().length, summary()?.getAttribute('aria-e
 // is what the row says, a course being written first; then what just landed.
 globalThis.__pushTasks([...queue, done('d9', 'Fresh result', 500)]);
 check('a result that lands while something runs does not take the row', summary()?.textContent, '5 AI tasks40% · Running now');
-const writing = task({ id: 'c1', kind: 'create_project', label: 'Ancient Rome', status: 'running', createdAt: ago(1), finishedAt: null, progress: { percent: 29, content: 0, thinking: 0, phase: '', message: '' } });
+const writing = task({ id: 'c1', kind: 'create_project', label: 'Ancient Rome', status: 'running', createdAt: '2026-09-09T21:13:00.000Z', finishedAt: null, progress: { percent: 29, content: 0, thinking: 0, phase: '', message: '' } });
 globalThis.__pushTasks([...queue, done('d9', 'Fresh result', 500), writing]);
 check('a course being written is named before any other work', summary()?.textContent, '6 AI tasks29% · Ancient Rome');
 globalThis.__pushTasks([queue[0], done('d9', 'Fresh result', 500)]);

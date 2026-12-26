@@ -126,6 +126,8 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
     const lost = useRef(0);
     /** Pictures of an earlier layout, held until the next one is drawn. */
     const standing = useRef<Drawn[]>([]);
+    /** Where the boat was in the last picture: it sails on from there in the next. */
+    const boat = useRef<ReturnType<Islands['boat']>>(null);
     const sized = width > 0 && height > 0;
     /** The size the picture was made for. In a window of another shape (a phone
      *  turned) its names would lie across the page's words: it is only colours,
@@ -172,7 +174,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             canvas.addEventListener('click', onPress);
             canvas.addEventListener('pointermove', onMove);
             try {
-                scene = createIslands(canvas, { ...env, gl: got.gl, dpr });
+                scene = createIslands(canvas, { ...env, gl: got.gl, dpr, boat: boat.current });
             } catch (e) { giveUp(e); return; }
             empty = null;
             // Its second 0 is its first frame, not the press: making it took a moment.
@@ -245,6 +247,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
         const onMove = (e: PointerEvent) => { if (canvas && e.pointerType === 'mouse') canvas.style.cursor = under(e) ? 'pointer' : ''; };
         const onLost = (e: Event) => {
             e.preventDefault();
+            boat.current = scene?.boat() ?? boat.current;
             stop();
             again();
         };
@@ -259,6 +262,7 @@ export default function CreationScene({ memory, openedAt, look, envKey, width, h
             canvas.removeEventListener('webglcontextlost', onLost);
             canvas.style.zIndex = '1';
             canvas.style.pointerEvents = 'none';
+            boat.current = scene.boat() ?? boat.current;
             standing.current.push({ canvas, scene });
         };
     }, [envKey, sized, memory, openedAt]);
