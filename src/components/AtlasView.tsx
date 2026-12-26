@@ -326,7 +326,7 @@ export default function AtlasView() {
             const next = await api.getAtlas({ refresh });
             if (turn !== lastAsked) return;
             // Asked again rather than dropped: a link may be waiting for the answer.
-            if (before !== redrawn) return void load();
+            if (before !== redrawn) return void load(refresh);
             lastAtlas = next;
             setData(next);
             setAnsweredFor(linked);
