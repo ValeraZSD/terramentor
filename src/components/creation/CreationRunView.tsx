@@ -331,7 +331,7 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     // ---- the words
     const stands = phaseStands(m);
-    const inWork = stands.find(p => p.current);
+    const inWork = stands.find(p => p.current && p.state !== 'done');
     const { current, label, timeLeft, why, short, buildCount } = progress;
     const count = (): string | null => {
         if (!m.total) return buildCount();
@@ -587,7 +587,7 @@ function Phases({ stands, words, shown }: { stands: PhaseStand[]; words: () => I
     const { t } = useTranslation();
     const w = words();
     const says = (p: PhaseStand) => p.state === 'done' ? w.all(p.of)
-        : p.state === 'stopped' ? (p.n && p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
+        : p.state === 'stopped' ? (p.n && p.n < p.of ? w.stoppedAt(p.n, p.of) : w.stopped)
             : p.state === 'some' ? w.some(p.n, p.of)
                 : p.state === 'writing' ? w.writing : p.state === 'planning' ? w.planning : w.none;
     if (!stands.length) return null;

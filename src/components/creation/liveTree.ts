@@ -392,9 +392,11 @@ export function resumeTreeFromDB(rows: Parameters<typeof buildLiveTreeFromDB>[0]
 
 /**
  * The outline of a run that ended while this page was away, or only polled it:
- * what is in the database is written, and the place the run had reached, where
- * that is still missing something, is where it stopped. The snapshot of such a
- * run names no phase of the build any more, only the front it ended on.
+ * what is in the database is written, and the place the run had reached is where
+ * it stopped. A topic that is there stays written, also when the run stopped while
+ * it looked for its links: then its section and its phase carry the mark. The
+ * snapshot of such a run names no phase of the build any more, only the front it
+ * ended on.
  */
 export function stoppedTreeFromDB(
     rows: Parameters<typeof buildLiveTreeFromDB>[0],
@@ -403,7 +405,7 @@ export function stoppedTreeFromDB(
 ): LiveNode[] {
     const join = (kept: LiveNode, front: LiveNode): LiveNode => ({
         ...kept,
-        status: kept.status !== 'created' && front.status === 'generating' ? as : kept.status,
+        status: front.status === 'generating' && (kept.status !== 'created' || kept.children.length > 0) ? as : kept.status,
         children: kept.children.map((c, i) => join(c, front.children[i])),
     });
     const front = buildLiveTreeFromDB(rows, status);

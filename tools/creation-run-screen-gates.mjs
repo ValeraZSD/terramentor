@@ -276,6 +276,8 @@ section('a run met after a reload keeps what is written, while the model thinks 
     for (const outcome of ['error', 'cancelled']) {
         const ended = await read(`ended-${outcome}`, { outcome, phase: outcome, error: outcome === 'error' ? 'It broke' : undefined });
         check(`${outcome}: the topics in the database stay written`, ended.done === 4 && ended.run.status === outcome, JSON.stringify([ended.done, ended.run.status]));
+        // It stopped while links were looked for: that phase is whole, the next has no topics.
+        check(`${outcome}: ...and the place it stopped in is still named, not the first unfinished one`, ended.at === 'A2' && ended.states.join() === 'stopped,none', JSON.stringify([ended.at, ended.states]));
         const planning = await read(`plan-${outcome}`, { outcome, phase: outcome, currentCategoryIndex: 1, currentElementIndex: 1, currentSubElementIndex: null });
         check(`${outcome}: the place it stopped in carries the mark`, planning.at === 'B2' && planning.states.join() === 'done,stopped', JSON.stringify([planning.at, planning.states]));
     }
@@ -390,11 +392,24 @@ section('the islands show the run the page counts: one tree, one moment');
     check('the total is what the run expects, and never less than what is there',
         early.total?.n === 18 && early.total.exact === false && fold(null, run({ tree: course(1), track: about(3, true, 1) }), 0, 'return').total?.n === 4);
     check('what was there when the screen opened does not arrive again', topicsOf(early).every(x => x.at < -900) && topicsOf(early)[0].doneAt < -900);
-    let late = fold(null, run({ status: 'reattached', phase: 'resources_saved' }), 0, 'return');
+    let late = fold(null, run({ status: 'reattached', phase: 'resources_saved', outlineRead: false }), 0, 'return');
     late = fold(late, run({ status: 'reattached', tree: course(2) }), 1.2);
     check('...nor when its outline is read a moment after', topicsOf(late).length === 4 && topicsOf(late).every(x => x.at < -900));
     late = fold(late, run({ status: 'reattached', tree: course(3) }), 9);
     check('...but a topic written after that does', topicsOf(late)[2].doneAt === 9 && late.done === 3);
+    const met = (o) => run({ status: 'reattached', ...o });
+    let slow = fold(null, met({ outlineRead: false }), 0, 'return');
+    slow = fold(fold(slow, met({ outlineRead: false }), 6), met({ outlineRead: true, tree: course(2) }), 8);
+    check('...however long that first read took', topicsOf(slow).length === 4 && topicsOf(slow).every(x => x.at < -900) && slow.done === 2, JSON.stringify(topicsOf(slow).map(x => x.at)));
+    slow = fold(fold(null, met({ outlineRead: false }), 0, 'return'), met({ outlineRead: true }), 1);
+    check('...while a plan made after a read that found nothing arrives', topicsOf(fold(slow, met({ outlineRead: true, tree: course(0) }), 2))[0].at === 2);
+
+    // A reload looks for the links of topics that were written before it.
+    const whole = fold(null, run({ tree: course(4) }), 0, 'return');
+    const links = course(4);
+    links[0].children[1].children.forEach((x, i) => { x.status = i ? 'pending' : 'generating'; });
+    const linking = fold(whole, met({ tree: links }), 5);
+    check('a topic once written stays written while its links are looked for', linking.done === 4 && topicsOf(linking).every(x => x.doneAt < -900), String(linking.done));
 
     // Stopped inside a topic, then carried on.
     const stopped = fold(m, run({ status: 'cancelled', tree: course(2, 'cancelled') }), 100);
@@ -429,6 +444,10 @@ section('the islands show the run the page counts: one tree, one moment');
 
     // The same phases in words, beside the picture and in its place.
     const said = (memory) => (client.phaseStands?.(memory) ?? []).map(p => `${p.title}: ${p.state} ${p.n}/${p.of}${p.current ? ' *' : ''}`).join(', ');
+    const leftOut = (at) => [
+        node('cat-0', 'Rhythm', 0, at, [node('cat-0-el-0', 'Pulse', 1, at)]),
+        node('cat-1', 'Melody', 0, at, [node('cat-1-el-0', 'Steps', 1, at, [node('a', 'Up', 2, 'created'), node('b', 'Down', 2, at)])]),
+    ];
     const states = [
         ['planned, no topic there yet', fold(null, run({ tree: [node('cat-0', 'Rhythm', 0, 'generating'), node('cat-1', 'Melody', 0, 'pending')] }), 0), 'Rhythm: planning 0/0 *, Melody: none 0/0'],
         ['its first topic in work', fold(null, run({ tree: course(0) }), 0), 'Rhythm: writing 0/4 *, Melody: none 0/0'],
@@ -436,6 +455,8 @@ section('the islands show the run the page counts: one tree, one moment');
         ['one phase whole, the next in work', fold(null, run({ tree: course(4) }), 0), 'Rhythm: done 4/4, Melody: planning 0/0 *'],
         ['stopped inside a phase', stopped, 'Rhythm: stopped 2/4 *, Melody: none 0/0'],
         ['finished', fold(null, run({ status: 'complete', tree: course(4).slice(0, 1) }), 0), 'Rhythm: done 4/4'],
+        ['a phase left without topics, the next in work', fold(null, run({ tree: leftOut('generating') }), 0), 'Rhythm: none 0/0, Melody: some 1/2 *'],
+        ['...and stopped there', fold(null, run({ status: 'cancelled', tree: leftOut('cancelled') }), 0), 'Rhythm: none 0/0, Melody: stopped 1/2 *'],
     ];
     for (const [label, memory, want] of states) check(`the list of phases, ${label}: ${want}`, said(memory) === want, said(memory));
 }
@@ -491,7 +512,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; return { draw(moment) { if (g.__throws) throw new Error('no picture'); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw new Error('no picture'); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -720,7 +741,7 @@ if (!HEAD) {
     doc.documentElement.setAttribute('data-motion', 'reduce');
     await patchRun({ summary: 'A course' });
     await elapse(500);
-    check('motion turned off while the screen is open: the picture is made again, still', scene.made === 2, `${scene.made} scene(s)`);
+    check('motion turned off while the screen is open: the picture is made again, still', scene.made === 2 && scene.still === true, `${scene.made} scene(s), still: ${scene.still}`);
     await elapse(4000);
     let before = scene.draws;
     await elapse(200);

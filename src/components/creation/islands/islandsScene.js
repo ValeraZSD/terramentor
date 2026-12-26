@@ -1379,8 +1379,10 @@ export function createIslands(canvas, env) {
                     S.length > 0 &&
                     S.length === p.sections.length &&
                     p.sections.every((s) => s.topics.length && s.topics.every((x) => x.at <= v)),
-                full = known && n === all.length;
-            if (cur < 0 && !full) cur = i;
+                full = known && n === all.length,
+                // a phase the run left without topics on its way to the one it is at now
+                left = i < st.front && !(p.sections.length && p.sections.every((s) => s.topics.length));
+            if (cur < 0 && !full && !left) cur = i;
             return {
                 n,
                 N: known ? all.length : 0,
@@ -1388,6 +1390,8 @@ export function createIslands(canvas, env) {
                 up: full && (still || all.every((x) => st.now >= va[x.id] + 0.75 * paceOf(x, solo))),
             };
         });
+        // written to its end, and its links still looked for: that is where the work is, or where it stopped
+        if (st.front != null && st.end !== 'complete' && (cur < 0 || cur > st.front)) cur = st.front;
         if (cur < 0 && list.length && !over && !(st.end === 'complete' && (st.said ?? st.endAge >= 0.3))) cur = list.length - 1;
         return { list, cur, over };
     }
@@ -1575,7 +1579,7 @@ export function createIslands(canvas, env) {
                 sn = Math.sin(f.axis);
             // what is not begun lies deeper than the place in work
             const awake = solo ? 1 : go && t > go.t ? q9(ss(0, 1, (t - go.t) / soft(go.d * 1.2) + haste)) : 0;
-            put('p' + p.id, f.x + '', [q9(a * (mix(0.6, 0.84, awake) + 0.28 * Math.min(awake, upOf(p))))], () => [
+            put('p' + p.id, [f.x, f.z, f.rx, f.rz, f.axis].join(), [q9(a * (mix(0.6, 0.84, awake) + 0.28 * Math.min(awake, upOf(p))))], () => [
                 [hill(f.x, f.z, f.rx * 1.2, f.rz * 1.2, cx, sn, 1, 0.9), aP, 0, 1],
             ]);
             // when the last topic of a phase is written its landmark goes up: each phase has its own, and its own colour of roof. Its place is kept from the start, and its hill grows with every topic
@@ -1969,7 +1973,7 @@ export function createIslands(canvas, env) {
     // what a phase says about itself: not begun; the one in work: planning, writing, how many of how many; all of them, with a tick
     const says = ({ n, N, some, up }, now, over) =>
         now && over
-            ? { row: 2, text: n && N ? say.stoppedAt(n, N) : say.stopped }
+            ? { row: 2, text: n && n < N ? say.stoppedAt(n, N) : say.stopped }
             : now
               ? { row: 2, text: !n && !N ? (some ? say.writing : say.planning) : say.some(n, N) }
               : N && n >= N && up
