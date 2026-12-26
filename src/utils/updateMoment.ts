@@ -18,6 +18,7 @@
 
 import i18n from '../i18n';
 import { ownBuildId } from './freshness';
+import { loadPage } from './loadPage';
 import { takeOverNow } from '../sw-register';
 import { pingNow } from '../hooks/useDesktop';
 import type { UpdateResult } from '../types';
@@ -48,6 +49,8 @@ const STUCK_MS = 180_000;
 /** The longest the new version's files are waited for before the page loads
  *  anyway and fetches the rest itself. */
 const FETCH_MS = 20_000;
+/** A page asked for that long ago and still not here is not coming. */
+const COME_MS = 30_000;
 /** The film is never shorter than this: a restart can take two seconds, and a
  *  picture that comes and goes at once reads as a glitch. */
 const LEAST_MS = 3_200;
@@ -64,8 +67,8 @@ const looking = () => new Promise<void>((r) => {
     document.addEventListener('visibilitychange', seen);
     seen();
 });
-const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
+export const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+export const within = <T>(ms: number, work: Promise<T>): Promise<T | null> =>
     Promise.race([work.catch(() => null), pause(ms).then(() => null)]);
 
 let loading: Promise<UpdateFilm | null> | null = null;
@@ -97,21 +100,30 @@ let running = false;
 let gaveUp = false;
 const waiting = new Set<() => void>();
 
-/** Run `then` once no update is being installed in this page: at once, usually. */
+/** Run `then` once no update is being installed in this page, and it is not
+ *  behind the water of a reload (utils/reloadWater.ts): at once, usually. */
 export function afterUpdateMoment(then: () => void): void {
-    if (running || window.terramentorMoment?.active) waiting.add(then);
+    if (running || window.terramentorMoment?.active || window.terramentorReload?.active) waiting.add(then);
     else then();
 }
 function over(): void {
     running = false;
+    runWaiting();
+}
+/** What came in meanwhile, now. */
+export function runWaiting(): void {
     const all = [...waiting];
-    waiting.clear();
+    dropWaiting();
     all.forEach((then) => then());
 }
 
+/** What came in meanwhile is not wanted any more. */
+export const dropWaiting = (): void => waiting.clear();
+
 type Answer = 'away' | 'locked' | { version: string };
 
-async function ask(path: string): Promise<Response | null> {
+/** An answer, or null when there is no server to give one. */
+export async function ask(path: string): Promise<Response | null> {
     try {
         const res = await fetch(path, { cache: 'no-store', credentials: 'include', signal: AbortSignal.timeout(ANSWER_MS) });
         // A 5xx is a proxy in front answering for a server that is not there.
@@ -189,7 +201,7 @@ function stuckLine(): string {
 }
 
 /** Everything the new version's first screen needs, fetched behind the film. */
-async function fetchNewVersion(): Promise<void> {
+export async function fetchNewVersion(): Promise<void> {
     if (await takeOverNow(FETCH_MS)) return;
     // No service worker here (plain http on the network, or switched off): the
     // files go into the browser's own cache, where the page finds them.
@@ -202,15 +214,24 @@ async function fetchNewVersion(): Promise<void> {
     })());
 }
 
-/** Load the page on the new version, once. Never resolves: the page ends. */
+/** Load the page on the new version. Never resolves: the page ends. */
 async function goToNewVersion(): Promise<never> {
     pingNow();
     const film = window.terramentorMoment;
     if (film?.active) film.say(i18n.t("Almost there."));
     await fetchNewVersion();
     if (film?.active) film.carry();
-    window.location.reload();
-    return new Promise<never>(() => { });
+    for (;;) {
+        const waiting = new AbortController();
+        loadPage(waiting.signal);
+        // The page ends here. One that is still up was never answered: it asks
+        // again, and only a server that is there, or it would end on the
+        // browser's own error page.
+        await pause(COME_MS);
+        waiting.abort();
+        window.terramentorMoment?.say(stuckLine());
+        while (!await ask('/api/version')) await pause(ASK_MS);
+    }
 }
 
 /**

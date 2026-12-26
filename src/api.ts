@@ -1,3 +1,4 @@
+import type { TimeLeft } from '../server/timeLeft.js';
 import type { BreaksData, CatchUpChoice, DaysOffPreview } from './components/breaks/breakData';
 import { SearchProvider } from './utils/searchProviders';
 import type { RepairProgress } from './components/visuals/repairProgress';
@@ -614,13 +615,20 @@ export interface CreationTrack {
     topicsTotal: number | null;
     topicsExact: boolean;
     linksOn: boolean;
-    /** Milliseconds left, or null while the run cannot yet say (never a guess). */
+    /** The number of topics to say: rounded and calm until it is exact. */
+    topicsAbout: { n: number; exact: boolean } | null;
+    /** The raw estimate, or null while the run cannot yet say (never a guess). It jumps; show `left`. */
     etaMs: number | null;
     /** What is left after the call in flight — a countdown never dips under it. */
     etaFloorMs: number | null;
+    /** What a person is shown: read with `leftAt`, `noteAt`, `lateAt` (server/timeLeft.js). Null while estimating. */
+    left: TimeLeft | null;
     etaMeasured: boolean;
-    fraction: number | null;
+    /** The part of the topics written, for the bar; never goes back. */
+    share: number | null;
     activeMs: number;
+    /** The run finishes a course an earlier one began, so `activeMs` is only its own part. */
+    carriedOn?: boolean;
     at: number;
 }
 

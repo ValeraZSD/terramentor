@@ -86,10 +86,11 @@ export function tiles(): { water: Uint8Array; lace: Uint8Array } {
     return { water: new Uint8Array(water.buffer), lace: new Uint8Array(lace.buffer) };
 }
 
+/** In a worker there is no document, and it paints on a canvas of its own. */
 function surface(w: number, h: number): CanvasRenderingContext2D {
-    const canvas = document.createElement('canvas');
+    const canvas = typeof document === 'undefined' ? new OffscreenCanvas(w, h) : document.createElement('canvas');
     canvas.width = w; canvas.height = h;
-    const x = canvas.getContext('2d', { willReadFrequently: true })!;
+    const x = canvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
     x.fillRect(0, 0, w, h);
     return x;
 }

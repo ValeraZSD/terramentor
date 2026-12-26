@@ -7,14 +7,17 @@
  * nothing else; when what happens is decided in `entryWater.ts`, and the water
  * at rest in the button is kept going by `LivingWater.tsx`. One scene does
  * both: at the end its canvas moves into the button. The way into the button
- * is in `landing.ts`.
+ * is in `landing.ts`. A page that reloads is covered by the same water
+ * (`src/reloadWater`), whose way in and out is in `pour.ts`.
  */
 import { FRAGMENT } from './shader';
 import { clamp, ease } from './ease';
 import { LABEL, OWN, rock, shape, still, type Vessel } from './landing';
+import { pourIn, pourOut } from './pour';
 import { TILE, WORDS_H, WORDS_W, mark, palette, tiles, toLinear, words, type Rgb } from './textures';
 
 const { cos, exp, max, min, pow, sin } = Math;
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 
 /** Seconds: over the page; until the line may come; to read it; into the button; off the page without one. */
 export const TIMES = { enter: .82, rise: .12, read: 1.55, gather: 1.8, leave: 1.6 };
@@ -28,17 +31,19 @@ export interface Look {
     accent: Rgb;
     /** The line in the water and how it is set; without it only the water in a button is drawn. */
     line?: { text: string; font: string; lang: string; rtl: boolean; detailedMark: boolean };
+    /** The water a reload is done behind (pour.ts): the mark in it, and dark room for words the page lays over it. */
+    pours?: { detailedMark: boolean };
 }
 export interface Moment {
     /** Seconds since the press. */
     t: number;
+    /** The time the water itself is at, where that is not `t`: how far it has drifted. */
+    flow?: number;
     /** Seconds since the water was let go; -1 before. */
     gone: number;
     /** Seconds since the line may be read; -1 before. */
     said: number;
     from: Box;
-    /** The pressed button is not in the accent, so the water comes from under it. */
-    plain?: boolean;
     /** The button it runs into; without one it runs off over the lower edge. */
     home: Box | null;
 }
@@ -68,11 +73,12 @@ export class Water {
         return new Water(canvas, gl, program, look);
     }
 
-    /** Whether a frame can be drawn now. Asks without waiting where the browser can say; false for good when it failed. */
-    ready(): boolean {
+    /** Whether a frame can be drawn now. Asks without waiting where the browser can say; false for good when it failed.
+     *  `wait`: hold everything until it is made, for a picture that has to be there now. */
+    ready(wait = false): boolean {
         if (this.built) return !this.gl.isContextLost();
         const { gl, program } = this, async = gl.getExtension('KHR_parallel_shader_compile');
-        if (async && !gl.getProgramParameter(program, async.COMPLETION_STATUS_KHR)) return false;
+        if (async && !wait && !gl.getProgramParameter(program, async.COMPLETION_STATUS_KHR)) return false;
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
         this.build();
         this.built = true;
@@ -100,39 +106,43 @@ export class Water {
     }
 
     private build() {
-        const { gl, program, look } = this, { page, line } = look, none = new Uint8Array(4);
-        this.asp = page.w / page.h;
+        const { gl, program, look } = this, { line, pours } = look, none = new Uint8Array(4);
         gl.useProgram(program);
         gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         const { water, lace } = tiles();
         this.picture('W', 0, water, TILE, TILE); this.picture('L', 1, lace, TILE, TILE);
+        const { page } = look, detailed = (line ?? pours)?.detailedMark;
+        this.picture('M', 2, detailed === undefined ? none : mark(512, detailed), detailed === undefined ? 2 : 512, detailed === undefined ? 2 : 512);
         if (line) {
             const set = words(line.text, { ...line, page: page.w, size: page.w < 340 ? 23 : page.w < 700 ? 25 : 32 });
             this.words = { w: set.room / 2 / page.h, h: set.room / 2 / page.h * WORDS_H / WORDS_W, below: set.below / page.h };
-            this.markSize = min(.1, this.asp * .2);
-            this.picture('M', 2, mark(512, line.detailedMark), 512, 512); this.picture('T', 3, set.picture, WORDS_W, WORDS_H);
-        } else { this.picture('M', 2, none, 2, 2); this.picture('T', 3, none, 2, 2); }
+            this.picture('T', 3, set.picture, WORDS_W, WORDS_H);
+        } else this.picture('T', 3, none, 2, 2);
         this.colours(look.accent, look.dark);
-        this.set('sz', this.markSize); this.set('up', .22);
+        this.set('up', .22);
         this.shape();
     }
 
     private shape() {
-        this.set('cp', 1 / this.look.page.h); this.set('wd', clamp(1.9 - .9 * this.asp, 1, 1.7));
+        const { page, pours } = this.look;
+        this.asp = page.w / page.h; this.markSize = min(.1, this.asp * .2);
+        // the page's own words lie there: one line, two at the most
+        if (pours) this.words = { w: min(page.w * .86, 620) / 2 / page.h, h: 64 / page.h, below: 0 };
+        this.set('sz', this.markSize); this.set('cp', 1 / page.h); this.set('wd', clamp(1.9 - .9 * this.asp, 1, 1.7));
     }
 
-    /** The window became taller or lower (a phone's address bar); the width is the same. */
-    resize(h: number) {
+    /** The window became taller or lower (a phone's address bar). With words in it the width is the same. */
+    resize(h: number, w = this.look.page.w) {
         const { page } = this.look, k = page.h / h;
-        this.look = { ...this.look, page: { w: page.w, h } }; this.asp = page.w / h;
+        this.look = { ...this.look, page: { w, h } };
         this.words = { w: this.words.w * k, h: this.words.h * k, below: this.words.below * k };
         this.shape();
     }
 
     /** The page changed its theme or its accent. */
     colours(accent: Rgb, dark: boolean) {
-        this.gl.useProgram(this.program);
+        this.gl.useProgram(this.program); this.look = { ...this.look, accent, dark };
         palette(accent, dark).forEach((c, i) => this.set('c' + ['Deep', 'Mid', 'Dark', 'Sky', 'Sun', 'Glow', 'Mark'][i], ...c));
         this.set('cBtn', ...toLinear(accent)); this.set('lt', dark ? 0 : 1);
     }
@@ -150,24 +160,28 @@ export class Water {
         return { x: (x + w / 2 - page.w / 2) / page.h, y: 1 - (y + h / 2) / page.h, w: w / 2 / page.h, h: h / 2 / page.h, r: r / page.h };
     }
 
-    /** On a wide page the button is small, and the body that wells out of it stands alone for longer: it foams from the first moment. */
+    /** On a wide page the button is small, and the body that wells out of it stands alone for longer. */
     private get wide() { return this.asp > .8; }
 
     /** Seconds from letting go until the button has its water, which is when its label may show. */
     landsAfter(): number { return LABEL * TIMES.gather; }
 
-    /** It wells up in the button first, then runs, and is still running when it passes the corners. */
-    private arrive(t: number, b: Vessel, plain: boolean) {
+    /** It breaks out of the button, uneven and foaming from the first moment, then runs, and is still running when it passes the corners. */
+    private arrive(t: number, b: Vessel) {
         const f = still(), { asp } = this;
         // how far it has to go from here; it runs on past an edge that is near
         const reach = [b.x + asp / 2, asp / 2 - b.x, b.y, 1 - b.y], big = max(...reach);
         f.E = reach.map((v) => max(v, big * .72)) as typeof f.E;
-        const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4, i = t / TIMES.enter, run = i * i * 1.22 / (i + .22);
-        f.B = [b.x, b.y]; f.size = 1.5 * mean * min(run, 1.4); f.deep = 1.6 * ease(.75, 1.7, i); f.stand = .012 * ease(0, .1, t);
-        // a button that is not in the accent does not turn into water: it wells up from under the finger
-        if (plain) { f.stand = -1; f.size += .02 * ease(0, .12, t); }
+        const mean = (f.E[0] + f.E[1] + f.E[2] + f.E[3]) / 4, i = t / TIMES.enter, run = i * i * 1.22 / (i + .22), { wide } = this;
+        // the page under it changes at i = 1: between a phone and a wide page its corners are further away, and high waves would still leave one bare
+        const calm = mix(.2, .62, ease(.47, .72, asp));
+        f.sd = .35; f.wo = wide ? mix(.46, .34, ease(.1, .45, i)) : mix(.46, .32, ease(.1, .7, i)) * (1 - calm * ease(.5, .8, i));
+        f.B = [b.x, b.y]; f.size = 1.5 * mean * min(run, 1.4) + .03 * ease(0, .1, t); f.deep = 1.6 * ease(.75, 1.7, i); f.stand = -1;
+        // short waves in its edge, small as it is at first, that run up with it, and foam on its upper side.
+        // on a wide page it soon runs to every side, and foams on all of them: there short waves would stand out of it like thumbs
+        f.K = [0, .7 * (wide ? 1 - ease(.12, .45, i) : 1), 1 - .8 * i, max(1, pow((wide ? .6 : .85) / (f.size + .04), .55))];
         f.squeeze = 1 + 2.4 * pow(max(0, 1 - i), 2);
-        f.fa = ease(0, .12, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * (this.wide ? ease(0, .22, i) : ease(.16, .55, i)); f.li = .34 * ease(.55, 1.2, i); f.dp = 1 - ease(.55, 1.25, i);
+        f.fa = ease(0, .05, t) * (1 - ease(1, 1.5, i)); f.ff = f.fa * (1 + 1.4 * (1 - ease(.1, .6, i))); f.li = .34 * ease(.55, 1.2, i); f.dp = 1 - ease(.55, 1.25, i);
         f.far = ease(.05, .9, f.size / mean);
         return f;
     }
@@ -198,21 +212,21 @@ export class Water {
         return f;
     }
 
-    draw({ t, gone, said, from, plain = false, home }: Moment) {
-        const { page } = this.look, { w, h } = page, go = gone >= 0;
+    draw({ t, flow = t, gone, said, from, home }: Moment) {
+        const { page, pours, dark } = this.look, { w, h } = page, go = gone >= 0;
         const b = this.vessel(!go ? from : home ?? { x: -w, y: h * 1.12, w: 3 * w, h: h * .1, r: 0 });
-        const f = !go ? this.arrive(t, b, plain) : home ? this.gather(gone, b) : this.leave(gone, b);
-        const dw = max(said < 0 ? 1 : 1 - ease(0, .55, said), go ? f.dw : 0), set = this.set.bind(this);
+        const f = pours ? (go ? pourOut(gone, !dark) : pourIn(t, b, this.asp)) : !go ? this.arrive(t, b) : home ? this.gather(gone, b) : this.leave(gone, b);
+        const dw = max(said < 0 ? 1 : 1 - ease(0, .55, said), go && !pours ? f.dw : 0), set = this.set.bind(this);
         set('G', b.x, b.y, b.w, b.h); set('H', b.r, f.stand, f.squeeze); set('B', ...f.B); set('E', ...f.E); set('D', ...f.D);
-        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); set('V', f.V);
-        set('deep', f.deep); set('pu', f.pu); set('gs', f.gs); set('re', f.re); set('sd', go ? 1 : .35);
-        set('t', t); set('dn', .12 * t); set('lg', .88 - f.dim + .05 * sin(t * 1.3)); set('li', f.li); set('fa', f.fa); set('ff', f.ff);
-        set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(.16, (go ? f.wo : .34) * max(f.size, 0)));
+        set('O', f.size, f.neck, f.film); set('S', ...f.S); set('K', ...f.K); f.J.forEach((v, n) => set(`J[${n}]`, ...v)); set('V', f.V);
+        set('deep', f.deep); set('pu', f.pu); set('gs', f.gs); set('re', f.re); set('sd', f.sd); set('sk', .3 * f.sd * f.shade * (dark ? 1 : .2));
+        set('t', flow); set('dn', .12 * flow); set('lg', .88 - f.dim + .05 * sin(flow * 1.3)); set('li', f.li); set('fa', f.fa); set('ff', f.ff);
+        set('fw', go && !home ? .056 : .016 + .04 * f.far); set('wo', min(go || (this.wide && !pours) ? .16 : .24, f.wo * max(f.size, 0)));
         set('dp', f.dp); set('dw', dw);
         set('uFade', ...[12, 8, 7].map((n) => exp(-pow(f.dp, 3) * n))); set('uFadeW', ...[10, 6, 5].map((n) => exp(-dw * dw * n)));
-        const lean = .05 * sin(t * 1.4), up = go ? 0 : 1;
-        set('Q', .008 * sin(t * 1.5), .06 + .008 * sin(t * 2.1) + f.sink - .25 * up * f.dp, sin(lean), cos(lean));
-        set('X', 0, .56 - this.markSize - .06 - .012 / this.asp - this.words.below + f.sink + .004 * sin(t * 1.9 + 1) - .05 * up * dw, this.words.w, this.words.h);
+        const lean = .05 * sin(flow * 1.4), up = go ? 0 : 1;
+        set('Q', .008 * sin(flow * 1.5), .06 + .008 * sin(flow * 2.1) + f.sink - .25 * up * f.dp, sin(lean), cos(lean));
+        set('X', 0, .56 - this.markSize - .06 - .012 / this.asp - this.words.below + f.sink + .004 * sin(flow * 1.9 + 1) - .05 * up * dw, this.words.w, this.words.h);
         this.gl.drawArrays(this.gl.TRIANGLES, 0, 3);
     }
 
@@ -225,5 +239,6 @@ export class Water {
         return performance.now() - began;
     }
 
-    dispose() { this.canvas.remove(); this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
+    /** A worker's canvas (src/reloadWater) is not on a page to be taken off. */
+    dispose() { this.canvas.remove?.(); this.gl.getExtension('WEBGL_lose_context')?.loseContext(); }
 }
