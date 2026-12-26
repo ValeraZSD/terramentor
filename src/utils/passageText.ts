@@ -97,7 +97,9 @@ function cellsOf(line: string, ruled = false, above: Row[] = []): Cell[] | null 
     if (/^(?:\t| {2,})\S/.test(line)) return null;
     // A bracket opened before the bar and closed after it: the bar is the sentence's.
     if (cut(cells[0].text) && !cut(line)) return null;
-    return (above.length > 1 && joins(2)) || cells.every(c => c.text.length <= CELL_MAX && !cut(c.text)) ? cells : null;
+    // A long meaning stands beside its short name; a paragraph with a bar near its end does not.
+    return (above.length > 1 && joins(2) && cells[0].text.length <= CELL_MAX)
+        || cells.every(c => c.text.length <= CELL_MAX && c.text.split('(').length <= c.text.split(')').length) ? cells : null;
 }
 
 /** The tables of a text: two or more rows in a row, blank lines between them or not. */
@@ -140,7 +142,7 @@ function tablesOf(text: string): Row[][] {
             if (blank && rows.some(r => r.rule) && isRule(lines[i + 1] ?? '') && !isLeftOut(lines[i + 1])) close();
             const rule = rows.length < 2 && !last?.rule && isRule(line) && !isLeftOut(line, last);
             // Across a blank line it joins only rows that have blank lines between them too, or one row of headings.
-            const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : rows[rows.length - 1].from > rows[rows.length - 2].to + 1;
+            const apart = rows.length < 2 ? (last?.cells.length ?? 0) > 2 : rows.some((r, k) => k > 0 && r.from > rows[k - 1].to + 1);
             const above = blank && !apart ? [] : rows;
             let cells = rule ? [] : cellsOf(line, rows.slice(0, 2).some(r => r.rule), above);
             // A row with only its first cell filled names the rows under it.

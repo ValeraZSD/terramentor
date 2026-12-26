@@ -621,6 +621,9 @@ const kinds = (bs) => bs.map(b => b.kind).join();
         check('...while a long meaning in a Word table is', shape(`Word | Meaning\n\nA | first\n\nB | ${'long '.repeat(60)}`, 'first') === 'table 3');
         check('a formula joins under a group, and with its last cell empty',
             shape('Formula | Meaning | Unit\nI | current | A\nMechanics\nF = ma | force | N', 'current') === 'table 4' && shape('Formula | Meaning | Unit\nF = ma | force |\nI | current | A', 'current') === 'table 3');
+        check('a table of keys or signs keeps its bracket cells', shape('Key | Action\n[ | zoom out\n] | zoom in', 'zoom in') === 'table 3' && shape('Token | Meaning\n{ | start\n} | end', 'end') === 'table 3');
+        check('a long paragraph after a Word table is no row of it', tableOf(`Term | Meaning\n\nA | first\n\nB | second\n\n${'A long paragraph. '.repeat(14)}| Chapter 4.`, 'second')[0].rows?.length === 3);
+        check('a Word table goes on after a group and a formula', shape('Formula | Meaning | Unit\n\nI | current | A\n\nMechanics\nF = ma | force | N\n\np = mv | momentum | Ns\n\nW = Fs | work | J', 'work') === 'table 6');
         const word = 'Term | Meaning\n\nA | an event\n\nB | another\n\n';
         check('a chance or a choice in a sentence after a table stays in its sentence',
             ['The conditional probability P(A | B) is the chance of A.', 'Choose one (yes | no) before you go on.'].every(said => {
