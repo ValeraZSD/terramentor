@@ -1,16 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { useAppNavigate } from '../../hooks/useAppNavigate';
-import type { CourseNext, LessonWrite } from '../../types';
-import { lessonFailureFacts, plainCause, retryMayHelp } from '../../utils/failureCause';
+import type { CourseNext } from '../../types';
+import { lessonFailureFacts, failureReason } from '../../utils/failureCause';
 import { todayStr } from '../../utils/tree';
 import { oneStop, shortDay } from '../plan/verdict';
 import { Button } from '../ui/Button';
+import { LessonFailureActions } from './LessonPending';
 import { useStreamHeading } from './streamCourse';
-
-/** A next part whose write failed, with its topic's title. */
-type FailedNext = LessonWrite & { title: string };
 
 /**
  * Where a course's written lessons end on the home or course stream and its
@@ -19,7 +16,7 @@ type FailedNext = LessonWrite & { title: string };
  * lessons stop here and what comes next (`courseNext`):
  * - the next lesson part is being written: it lands just ahead of the reader
  *   when it is ready (`deliverAhead`), the cards meanwhile;
- * - it could not be written: why, with Try again (and Set up AI);
+ * - it could not be written: why, and what helps (`LessonFailureActions`);
  * - nothing is being written: no more lessons today, the next topic and
  *   the day it is planned for, and Start it now, which opens that topic.
  * A rule across the stream like the recall round's foot, not a card: it is a
@@ -55,9 +52,8 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
             ? t("Next: {{topic}}, part {{part}}.", { topic: next.title, part: next.part })
             : t("Next: {{topic}}.", { topic: next.title });
         // Why, in plain words where the cause is known (as `LessonWriteFailed`).
-        const cause = next.reason ? plainCause(lessonFailureFacts(next), { rawShown: false }) : null;
-        why = cause ? t(cause.messageKey, cause.params) : next.reason || null;
-        actions = <FailureActions next={next} onRetry={onRetry} />;
+        why = next.reason ? failureReason(lessonFailureFacts(next), t) : null;
+        actions = <LessonFailureActions write={next} onRetry={onRetry} filled={false} />;
     } else {
         mark = <CheckCircle2 className={icon} aria-hidden="true" />;
         // "No more", not "done": a mastery check may still wait above this line.
@@ -83,19 +79,4 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
             {actions && <div className="mt-3 flex flex-wrap justify-center gap-2">{actions}</div>}
         </div>
     );
-}
-
-/** Try again and Set up AI; whichever the cause points at goes last, as the primary would. */
-function FailureActions({ next, onRetry }: { next: FailedNext; onRetry: () => Promise<void> }) {
-    const { t } = useTranslation();
-    const navigate = useAppNavigate();
-    const [busy, setBusy] = useState(false);
-    const retryFirst = retryMayHelp(lessonFailureFacts(next));
-    const retry = async () => {
-        setBusy(true);
-        try { await onRetry(); } finally { setBusy(false); }
-    };
-    const tryAgain = <Button key="retry" size="sm" onClick={retry} busy={busy}>{t("Try again")}</Button>;
-    const setUpAI = <Button key="ai" size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>;
-    return <>{retryFirst ? [setUpAI, tryAgain] : [tryAgain, setUpAI]}</>;
 }

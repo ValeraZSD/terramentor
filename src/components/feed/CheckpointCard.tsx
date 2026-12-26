@@ -210,7 +210,7 @@ export default function CheckpointCard({ card: composed, done, onDone }: Props) 
                 const drawn = DRAWN.get(composed);
                 if (drawn) drawn.facts = { ...live, eligible: false };
             } else {
-                addToast('error', t("Failed to complete topic"), e.message);
+                addToast('error', t("Your progress wasn't saved"), e.message);
             }
         } finally {
             setSaving(false);

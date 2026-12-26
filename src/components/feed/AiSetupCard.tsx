@@ -5,6 +5,7 @@ import { api } from '../../api';
 import type { AIStatus } from '../../types';
 import { describeAIUnavailable, isAIUsable } from '../../utils/aiStatus';
 import { Button, IconButton } from '../ui/Button';
+import AIUnavailableNotice from '../AIUnavailableNotice';
 import ConnectAIActions from '../ConnectAIActions';
 import { useTranslation } from 'react-i18next';
 
@@ -66,6 +67,8 @@ export default function AiSetupCard() {
     // The words and the way in come from the one status rule the assistant
     // reads too, so the two never describe the same library differently.
     const info = describeAIUnavailable(status);
+    // Paused by the site or the account: nothing to set up here.
+    if (info.paused) return <AIUnavailableNotice status={status} />;
 
     const dismiss = async () => {
         setDismissed(true);
@@ -112,12 +115,6 @@ export default function AiSetupCard() {
                     <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
                         {t("Until then you can still study what is already saved: lessons, questions and flashcards.")}
                     </p>
-
-                    {info.steps.length > 0 && (
-                        <ol className="mt-3 text-sm text-slate-700 dark:text-slate-200 space-y-1 list-decimal ps-5">
-                            {info.steps.map(step => <li key={step}>{step}</li>)}
-                        </ol>
-                    )}
 
                     {/* The text column's own left edge, so the buttons line up
                         with the heading rather than with the icon. */}
