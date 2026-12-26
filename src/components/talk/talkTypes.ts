@@ -59,12 +59,14 @@ export type TalkEvent =
     | { type: 'hold' } | { type: 'go-on' }
     /** `next`: said over the tutor, so it opens the next turn. `half`: it stops in the middle of a sentence, so the tutor waits. */
     | { type: 'heard'; text: string; next?: boolean; half?: boolean }
-    /** A finished turn, as it was stored. `unsaved`: it could not be yet, and comes again under the same `n` once it is. */
-    | { type: 'kept'; n: number; unsaved?: boolean; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string }
+    /** A finished turn, as it was stored. `unsaved`: it could not be yet, and comes again under the same `n` once it is.
+     *  `prepared`: how many changes wait in it for the learner's press; such a turn may have no words. */
+    | { type: 'kept'; n: number; unsaved?: boolean; role: 'user' | 'assistant'; text: string; cut: boolean; typed?: boolean; id?: number; conversationId?: number; content?: string; prepared?: number }
     /** The learner's words still waiting for their turn to end, after one ended. */
     | { type: 'open'; heard: string }
     | { type: 'turn' } | { type: 'interrupted' }
-    | { type: 'searching'; query: string }
+    /** `tool`: the look-up of the typed assistant it runs; without one it searches the files of the course. */
+    | { type: 'searching'; query: string; tool?: string }
     | { type: 'searched'; query: string; found: number | null }
     | { type: 'error'; kind: string }
     | { type: 'ended'; summary: { liveMs: number; why: string; usd: number; unsaved: number } };

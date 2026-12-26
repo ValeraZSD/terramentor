@@ -2,16 +2,19 @@ import { useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { useTranslation } from 'react-i18next';
-import { MessageSquare } from 'lucide-react';
-import { IconButton } from '../ui/Button';
+import { ListChecks, MessageSquare, X } from 'lucide-react';
+import { Button, IconButton } from '../ui/Button';
 import { useStudyClock } from '../../hooks/useStudyClock';
 import { useStore } from '../../store';
-import { pauseTalk, talkMode, useTalk } from './talk';
+import { learnerPage, onLearnerMove } from '../../utils/learnerPage';
+import { clearPrepared, pauseTalk, showPrepared, talkMode, talkPageMoved, tellTalkPage, useTalk } from './talk';
 import LostWords from './LostWords';
 import { useTalkEnd, useTalkWords } from './useTalkWords';
 
 /** Full-window screens drawing the line themselves: the page under them leaves it out. `whole`: those that cover the assistant too. */
 const useCovered = create<{ by: number; whole: number }>(() => ({ by: 0, whole: 0 }));
+/** A screen lies over the assistant: what it shows is not seen. */
+export const useAssistantCovered = () => useCovered(s => s.whole > 0);
 
 /**
  * The line itself, for a screen that covers the page and its header (a phone's
@@ -30,9 +33,11 @@ export function TalkLineOverPage({ canOpen = true }: { canOpen?: boolean }) {
 /**
  * What a talk needs on every page while the assistant is closed. Its picture is
  * on the assistant's own button (TalkOrb); here are its words for a screen
- * reader, and the line under the header with words that could not be saved.
+ * reader, and the line under the header with words that could not be saved, or
+ * with a change that waits for the learner's press.
  * An exam or a check of what you know has no tutor in it: starting one pauses
- * the talk. Always mounted, so it also claims the study clock for the topic talked about.
+ * the talk. Always mounted, so it also claims the study clock for the topic talked about,
+ * and tells the tutor of each page the learner goes to.
  */
 export default function TalkLine() {
     const phase = useTalk(s => s.phase);
@@ -42,6 +47,7 @@ export default function TalkLine() {
 
     useStudyClock(nodeId === null ? null : { nodeId, activity: 'questions' }, { enabled: phase === 'live' && nodeId !== null, layer: 'session' });
     useEffect(() => { if (tested && phase === 'live') void pauseTalk(); }, [tested, phase]);
+    useEffect(() => { tellTalkPage(learnerPage); return onLearnerMove(() => talkPageMoved()); }, []);
     return <><Said />{!covered && <Line />}</>;
 }
 
@@ -54,28 +60,50 @@ function Said() {
     const { t } = useTranslation();
     const mode = useTalk(talkMode);
     const idle = useTalk(s => s.phase === 'idle');
-    const covered = useCovered(s => s.whole > 0);
+    const covered = useAssistantCovered();
+    const prepared = useTalk(s => s.prepared !== null);
+    const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen) && !covered;
     const { head } = useTalkWords();
     const end = useTalkEnd();
     const news = idle ? end : mode === 'paused' || mode === 'mic-off' || mode === 'reconnecting' ? head : t("The talk goes on.");
-    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : news}</p>, document.body);
+    return createPortal(<p role="status" data-talk-said="" className="sr-only">{panelOpen ? '' : prepared ? waits : news}</p>, document.body);
 }
 
-/** Ended with the assistant closed: what was lost is said here too, until it is put away. */
+/** Whatever and however many it prepared: the assistant names each. */
+const usePreparedWords = () => useTranslation().t("The tutor prepared a change for you. Nothing changes until you confirm it in the assistant.");
+
+/** With the assistant closed: a change that waits for a press, until it was seen, and, after the talk, what was lost, until it is put away. */
 function Line({ canOpen = true }: { canOpen?: boolean }) {
     const { t } = useTranslation();
     const idle = useTalk(s => s.phase === 'idle');
-    const lost = useTalk(s => s.lost.length > 0);
+    const lost = useTalk(s => s.lost.length > 0) && idle;
+    // While another talk runs, the assistant stays on that one.
+    const prepared = useTalk(s => s.prepared !== null && (s.phase === 'idle' || s.prepared === s.conversationId));
+    const waits = usePreparedWords();
     const panelOpen = useStore(s => s.assistantOpen);
     const examFocus = useStore(s => s.examFocus);
     const openAssistant = useStore(s => s.openAssistant);
-    if (!idle || !lost || (panelOpen && canOpen) || examFocus) return null;
-    return (
-        <div data-talk-line="lost" className="shrink-0 border-b border-line">
+    if ((!lost && !prepared) || (panelOpen && canOpen) || examFocus) return null;
+    return (<>
+        {lost && <div data-talk-line="lost" className="shrink-0 border-b border-line">
             <LostWords className="safe-px-3">
                 {canOpen && <IconButton size="sm" variant="quiet" onClick={() => openAssistant()} label={t("Open the talk")} icon={<MessageSquare className="h-4 w-4" aria-hidden="true" />} />}
             </LostWords>
-        </div>
-    );
+        </div>}
+        {prepared && (
+            <div data-talk-line="prepared" className="shrink-0 border-b border-line bg-surface">
+                <div className="safe-px-3 flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-help text-normal">
+                    <div className="flex min-w-0 flex-1 basis-64 items-center gap-2">
+                        <ListChecks className="h-4 w-4 shrink-0 text-accent" aria-hidden="true" />
+                        <p className="min-w-0 flex-1 break-words">{waits}</p>
+                    </div>
+                    <div className="ms-auto flex shrink-0 items-center gap-1">
+                        {canOpen && <Button size="sm" variant="neutral" onClick={() => { showPrepared(); openAssistant(); }}>{t("Show")}</Button>}
+                        <IconButton size="sm" variant="quiet" onClick={clearPrepared} label={t("Dismiss")} icon={<X className="h-4 w-4" aria-hidden="true" />} />
+                    </div>
+                </div>
+            </div>
+        )}
+    </>);
 }

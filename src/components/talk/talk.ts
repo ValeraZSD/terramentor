@@ -15,6 +15,7 @@ import { fromPcm16Base64, takesOver, toPcm16 } from '../../utils/liveCapture';
 import { holdReload } from '../../utils/freshness';
 import { hasPhysicalKeyboard } from '../../utils/platform';
 import { reportFrameActivity } from '../../utils/frameActivity';
+import type { LearnerPage } from '../../utils/learnerPage';
 import { keepScreenOn } from '../../utils/screenAwake';
 import { wordsHeard, type SpokenPiece } from '../../utils/spokenWords';
 import type { TalkEvent, TalkSessionState, TalkShown, TalkStatus, TalkUnsaved } from './talkTypes';
@@ -50,8 +51,8 @@ interface Talk {
     thinking: boolean;
     /** The learner stopped in the middle of a sentence, and the tutor waits for the rest. */
     half: boolean;
-    /** What the tutor is looking up in the files right now. */
-    looking: string | null;
+    /** What the tutor is looking up right now, and with which of the assistant's look-ups ('' for the course's own files). */
+    looking: { tool: string; query: string } | null;
     turns: TalkTurn[];
     /** Turns that ended talks could not save: kept through a new start, until the learner puts them away.
      *  `sure`: the server said so; without it, its answer has not come (yet). */
@@ -66,6 +67,10 @@ interface Talk {
     begun: number;
     /** Moves on when a turn was stored, so a screen showing the conversation reads it again. */
     kept: number;
+    /** The conversation in which a change the tutor prepared waits, until the learner has it on screen. It outlives the talk. */
+    prepared: number | null;
+    /** The learner asked to see that change: the assistant goes to its conversation. */
+    showPrepared: boolean;
     problem: TalkProblem | null;
     /** The talk that just ended, until the learner does something else. */
     over: { why: string; liveMs: number; usd: number } | null;
@@ -75,7 +80,7 @@ const RUNNING = { speaking: false, thinking: false, half: false, looking: null, 
 
 export const useTalk = create<Talk>(() => ({
     status: null, phase: 'idle', askingMic: false, title: '', nodeId: null, conversationId: null, why: '', usd: 0, limitUsd: 0, moreUsd: 0, linkUp: true,
-    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, problem: null, over: null, ...RUNNING,
+    mic: true, turns: [], lost: [], draft: null, begun: 0, kept: 0, prepared: null, showPrepared: false, problem: null, over: null, ...RUNNING,
 }));
 const set = useTalk.setState;
 const get = useTalk.getState;
@@ -102,6 +107,9 @@ const FADE_IN_S = 0.06;
 const REWIND_S = 0.5;
 /** How often the words are brought up to the voice. */
 const WORDS_MS = 60;
+/** Somebody leafing through pages is told of once, where they stop. */
+const PAGE_MS = 500;
+const PAGE_AGAIN_MS = 3000;
 
 /** A piece of the tutor's voice; `at`: its place in all of it, in ms, `from` and `to`: when it is heard, in the context's seconds. */
 interface Voice { src: AudioBufferSourceNode; buffer: AudioBuffer; at: number; from: number; to: number; steps: number[] }
@@ -146,6 +154,10 @@ interface Run {
     beat: ReturnType<typeof setInterval>;
     words: ReturnType<typeof setInterval>;
     letGo: (() => void)[];
+    /** The page the tutor knows of, as it was sent; and one that is on its way or waits to go. */
+    page: string;
+    telling: boolean;
+    moved: ReturnType<typeof setTimeout> | null;
     /** Lets the screen go dark again. */
     screen: (() => void) | null;
     /** Why the engine gave up, as it named it. */
@@ -154,6 +166,9 @@ interface Run {
 let run: Run | null = null;
 /** The talk `turns` came from: it stays the last one after its end. */
 let lastTalk: string | null = null;
+/** How to read the page the learner is on: the app says so once (TalkLine), as this store knows of no other. */
+let readPage: () => LearnerPage | null = () => null;
+export const tellTalkPage = (read: () => LearnerPage | null) => { readPage = read; };
 let level = 0;
 let turnKey = 0;
 /** How loud the learner is right now, 0 to 1: read on every frame by the microphone button, so not state. */
@@ -492,6 +507,8 @@ function onEvent(r: Run, e: TalkEvent): void {
             set(s => (e.next ? { next: s.next + e.text } : { heard: s.heard + e.text, half: !!e.half }));
             return;
         case 'kept':
+            // Not before it is stored: until then there is nothing to press.
+            if (e.prepared && e.id && e.conversationId) set({ prepared: e.conversationId });
             // Shown already, and saved only now.
             if (get().turns.some(turn => turn.n === e.n)) {
                 set(s => ({
@@ -524,7 +541,7 @@ function onEvent(r: Run, e: TalkEvent): void {
         case 'interrupted': silence(r); r.deaf = null; return;
         case 'hold': hold(r); return;
         case 'go-on': goOn(r); return;
-        case 'searching': set({ looking: e.query, thinking: true }); r.lastWords = Date.now(); return;
+        case 'searching': set({ looking: { tool: e.tool ?? '', query: e.query }, thinking: true }); r.lastWords = Date.now(); return;
         case 'searched': set({ looking: null }); r.lastWords = Date.now(); return;
         case 'error': r.failed = e.kind; return;
         case 'ended':
@@ -534,6 +551,30 @@ function onEvent(r: Run, e: TalkEvent): void {
             set({ problem: { kind: 'server', text: '', reason: r.failed } });
             return;
     }
+}
+
+/** The learner moved: the tutor is told once they have stopped, one move after another, so the last one stands. */
+export function talkPageMoved(after = PAGE_MS): void {
+    const r = run;
+    if (!r?.id) return;
+    if (r.moved) clearTimeout(r.moved);
+    r.moved = setTimeout(() => {
+        r.moved = null;
+        void tellPage(r);
+    }, after);
+}
+
+async function tellPage(r: Run): Promise<void> {
+    const page = readPage();
+    const now = JSON.stringify(page);
+    if (run !== r || r.telling || !page || now === r.page) return;
+    r.telling = true;
+    let after = 0;
+    try { await api.talkPage(r.id!, page); r.page = now; }
+    catch { after = PAGE_AGAIN_MS; }
+    r.telling = false;
+    // Moved on meanwhile, or it did not get there.
+    if (run === r && !r.moved) talkPageMoved(after);
 }
 
 /** Follows the talk's events; a dropped stream is picked up again while the talk runs. */
@@ -595,13 +636,14 @@ function finish(r: Run, sum: { why: string; liveMs?: number; usd?: number; unsav
     run = null;
     clearInterval(r.beat);
     clearInterval(r.words);
+    if (r.moved) clearTimeout(r.moved);
     r.events.abort();
     for (const f of r.letGo) f();
     // The voice fades out first.
     setTimeout(() => void r.ctx.close().catch(() => { }), FADE_S * 2000);
     set(s => ({
         phase: 'idle', askingMic: false, ...RUNNING, kept: s.kept + 1,
-        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null).map(turn => ({ ...turn, talk: r.id, sure }))],
+        lost: [...s.lost, ...s.turns.filter(turn => turn.id === null && turn.text.trim()).map(turn => ({ ...turn, talk: r.id, sure }))],
         over: sum ? { why: sum.why, liveMs: sum.liveMs ?? 0, usd: sum.usd ?? s.usd } : null,
         status: s.status && { ...s.status, running: false },
     }));
@@ -641,6 +683,7 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
     const r: Run = {
         id: null, epoch: 0, ctx, mic: null, micGen: 0, voices: [], out: null, playhead: 0, played: 0, came: 0, waiting: null, deaf: null, pausedAt: null, script: [], quiet: null, queue: [], sending: false,
         events: new AbortController(), screen: null, failed: '', lastState: null, held: 'no', pausing: null, goingOn: false, lastLoud: 0, lastWords: 0,
+        page: '', telling: false, moved: null,
         beat: setInterval(() => beat(r), 200), words: setInterval(() => showWords(r), WORDS_MS), letGo: [],
     };
     run = r;
@@ -663,7 +706,9 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         if (run !== r) return null;
         await first?.();
         if (run !== r) return null;
-        const s = await api.talkStart(about, conversationId, r.events.signal);
+        const page = readPage();
+        r.page = JSON.stringify(page);
+        const s = await api.talkStart(about, conversationId, r.events.signal, page);
         if (run === r) return s;
         void api.talkControl(s.id, 'end').catch(() => { });
         return null;
@@ -687,6 +732,8 @@ export async function startTalk(about: TalkAbout, conversationId: number | null 
         set({ title: s.title, nodeId: s.nodeId });
         takeState(r, s);
         void follow(r);
+        // Gone to another page while it was starting.
+        talkPageMoved();
         // Put away while it was starting: nothing told the page since.
         pauseIfAway();
     } catch (err) {
@@ -825,7 +872,7 @@ const putAway = new Set<string | null>();
 function settleLost(id: string, s: TalkShown): void {
     const before = get();
     const names = s.lost ?? [];
-    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).map(turn => ({ ...turn, talk: id, sure: true }));
+    const lost = putAway.has(id) ? [] : settled(before.lost.filter(turn => turn.talk === id), names).filter(turn => turn.text.trim()).map(turn => ({ ...turn, talk: id, sure: true }));
     set({
         lost: [...before.lost.filter(turn => turn.talk !== id), ...lost],
         ...(lastTalk === id ? {
@@ -908,6 +955,10 @@ export function takeTalkDraft(): { text: string; said: Promise<boolean> | null }
     if (get().draft !== null) set({ draft: null });
     return { text, said: [...onTheWay].reverse().find(one => one.talk === lastTalk && one.text === text)?.said ?? null };
 }
+
+/** The learner has the prepared change on screen, or put its line away. It stays in its conversation. */
+export const clearPrepared = () => set({ prepared: null, showPrepared: false });
+export const showPrepared = () => set({ showPrepared: true });
 
 export const clearTalkNotice = () => set({ problem: null, over: null });
 

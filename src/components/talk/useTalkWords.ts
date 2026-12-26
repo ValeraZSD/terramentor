@@ -3,6 +3,27 @@ import { useNumberFormat } from '../../hooks/useNumberFormat';
 import { useUsd } from '../live/PastSessions';
 import { talkMode, useTalk, type TalkMode } from './talk';
 
+/** The settings the tutor changes only by preparing it (server/settingActions.js). */
+const PREPARES = new Set(['change_setting', 'add_search_link', 'switch_search_link', 'remove_search_link']);
+
+/** Where the tutor is looking, and for what: the words it looks for, never the numbers other look-ups are asked by. */
+export function useLookingWords(): { head: string; query: string } {
+    const { t } = useTranslation();
+    const looking = useTalk(s => s.looking);
+    const tool = looking?.tool ?? '', query = looking?.query ?? '';
+    switch (tool) {
+        case '': return { head: t("Looking in your files…"), query };
+        case 'search_web': return { head: t("Searching the web…"), query };
+        case 'find_in_library': return { head: t("Looking in your library…"), query };
+        case 'find_in_chats': return { head: t("Looking in your old chats…"), query };
+        case 'past_mistakes': return { head: t("Looking at your past answers…"), query: '' };
+        case 'calculate_exact': return { head: t("Calculating…"), query };
+        case 'project_state': case 'list_documents': case 'read_document': case 'read_topic': return { head: t("Looking in your courses…"), query: '' };
+        case 'find_setting': case 'read_settings': case 'open_setting': return { head: t("Looking in the settings…"), query: '' };
+    }
+    return { head: PREPARES.has(tool) ? t("Preparing a change…") : t("Looking it up…"), query: '' };
+}
+
 /**
  * The talk's state in words, for the bar in the assistant and the assistant's
  * button on every other screen: one place, so the two never say different things.
@@ -17,7 +38,7 @@ export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
     const limitUsd = useTalk(s => s.limitUsd);
     const mic = useTalk(s => s.mic);
     const half = useTalk(s => s.half);
-    const looking = useTalk(s => s.looking);
+    const looking = useLookingWords();
 
     switch (mode) {
         case 'starting': return askingMic
@@ -30,7 +51,7 @@ export function useTalkWords(): { mode: TalkMode; head: string; line: string } {
         };
         case 'reconnecting': return { mode, head: t("Reconnecting…"), line: t("Wait a moment before you speak.") };
         case 'speaking': return { mode, head: t("The tutor is speaking"), line: mic ? t("Talk over it to interrupt.") : t("Your microphone is off.") };
-        case 'looking': return { mode, head: t("Looking in your files…"), line: t("For “{{query}}”", { query: looking }) };
+        case 'looking': return { mode, head: looking.head, line: looking.query && t("For “{{query}}”", { query: looking.query }) };
         case 'thinking': return { mode, head: t("Thinking…"), line: t("Say more if you were not finished.") };
         case 'mic-off': return { mode, head: t("Your microphone is off"), line: t("You can type. The talk still costs.") };
         case 'listening': return { mode, head: t("Listening"), line: half ? t("Take your time.") : t("Answer out loud, or type.") };

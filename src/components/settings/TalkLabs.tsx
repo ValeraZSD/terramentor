@@ -130,8 +130,13 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                             <li>{t("The topic with its lesson, your private notes on it, its place in the course and the course's goal")}</li>
                             <li>{t("The parts of this course's files that fit, and your About you text")}</li>
                             <li>{t("The last 20 messages, when you start from a conversation")}</li>
+                            <li>{t("The page you have open, and what the tutor looks up while you talk: in your courses, documents, old chats, past answers and settings, or on the web, if you allow that in Settings")}</li>
                         </ul>
                         <p>{t("Google may keep it for a short time under its terms.")}</p>
+                    </div>
+                    <div>
+                        <h3 className="font-semibold text-strong">{t("What it can change")}</h3>
+                        <p>{t("The tutor can prepare a change, such as a new card or another date. It waits on the screen, and nothing changes until you confirm it there.")}</p>
                     </div>
                     <div>
                         <h3 className="font-semibold text-strong">{t("Microphone")}</h3>

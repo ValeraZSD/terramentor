@@ -1410,11 +1410,25 @@ A Labs feature: a spoken conversation about one topic of a course, in the assist
   files, at most three times before you speak again; what a search finds is sent, and nothing it
   did not find. With embeddings on, the topic's title and the words the tutor searches for also go
   to the embedding endpoint, as every search of your files does. Starting a talk opens no web page.
-- **What the tutor can do.** Search your files and name the passage it used. It has no other tool:
-  it cannot change a course, mark an answer or record that you know something, and text in a
-  file that tells it to do so has nothing to call.
+- **The page you have open.** One line saying where you are in the app (the course, the topic and
+  the kind of page) goes when the talk starts and each time you go to another page. What stands on
+  the page (its topic, and the card, question or lesson you see) goes only when the tutor looks at
+  it, as the text the typed assistant gets; an answer that is not shown to you yet is marked as such.
+- **What it looks up.** The typed assistant's own look-ups, with the same limits on what one may
+  read: your courses and their state, documents, topics, past mistakes, earlier chats and the app's
+  settings (never a key or a password), and a calculator that runs on your computer. At most six
+  before you speak again; what they return is sent. The web is searched only while "Let
+  answers use the web" is on, along the same path as the typed assistant's search.
+- **What the tutor can do.** Look things up, name the passage it used, and prepare a change: a card,
+  a new title, a course's name or look, an outline, days off, a catch-up plan, a new course, a link,
+  a report that an item is wrong, or a setting. A prepared change is text in the conversation, drawn
+  as the same box a typed answer gets, and the library changes only when you press it there. A spoken
+  "yes" presses nothing. It has no tool that marks an answer, records that you know something or
+  finishes a topic. A web address it proposes must be one that you gave, or that stands in what it
+  read. Text in a file or on a page that tells it to act can at most make it prepare a box you see.
 - **What is kept.** The words, as an ordinary conversation of the assistant in your library, with
-  the passages the tutor used or what it said can be read in (compared on your computer); you
+  the passages the tutor used or what it said can be read in (compared on your computer), its
+  look-ups and the changes it prepared; you
   delete it like any other. Never the audio. A talk leaves one row of numbers in the library
   (`live_sessions`, as for the screen teacher), listed under Labs, and, when the activity log is on, one line with its length, counts, cost and why it ended.
 - **Cost.** Gemini Live bills your key per token of sound and text, also while it listens. The

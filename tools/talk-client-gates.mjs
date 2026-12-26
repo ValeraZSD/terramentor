@@ -11,7 +11,9 @@
 //   - an End that does not reach the server is sent again, since the engine is
 //     billed until it does;
 //   - words that could not be saved are shown once, and are matched when they are;
-//   - ending the talk of another page names the talk that page was told of.
+//   - ending the talk of another page names the talk that page was told of;
+//   - the tutor is told the page the learner is on, once per move, and a change it
+//     prepared is announced until it was seen.
 import { createRequire } from 'node:module';
 import { mock } from 'node:test';
 import path from 'node:path';
@@ -33,7 +35,7 @@ let events = null;
 let sound = async () => ({ status: 204 });
 const holds = globalThis.__holds = [];
 globalThis.__api = {
-    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what, ...more) => asks(what)(id, ...more), talkEndRunning: asks('endRunning'),
+    talkStatus: asks('status'), talkStart: asks('start'), talkControl: (id, what, ...more) => asks(what)(id, ...more), talkEndRunning: asks('endRunning'), talkPage: asks('page'),
     talkSay: asks('say'), talkStop: asks('stop'), talkAudio: (...args) => sound(...args),
     talkEvents: (id, signal, hooks) => events(id, signal, hooks),
 };
@@ -563,6 +565,73 @@ for (const [arrives, how] of [[true, 'got there'], [false, 'did not get there']]
     await finish();
     ok('...nor one that has already come', talk.takeTalkDraft().said === null);
     talk.clearLostWords();
+}
+{
+    // Where the learner is: told with the start, and again after each move.
+    let page = { view: 'workspace', nodeId: 5 };
+    talk.tellTalkPage(() => page);
+    const go = async (to, ms = 500) => { page = to; talk.talkPageMoved(); mock.timers.tick(ms); await settle(); };
+    talks++; calls.length = 0;
+    const started = talk.startTalk({ nodeId: 5 }); await settle();
+    ok('a talk starts with the page the learner is on', JSON.stringify(waiting('start')[0].args[3]) === '{"view":"workspace","nodeId":5}', waiting('start')[0].args);
+    await go({ view: 'today' });
+    ok('a move made while it starts waits for the talk', waiting('page').length === 0);
+    waiting('start')[0].res(state()); await started; await settle(); mock.timers.tick(500); await settle();
+    ok('...and is told then', waiting('page').length === 1 && waiting('page')[0].args[0] === `t${talks}` && waiting('page')[0].args[1].view === 'today', waiting('page').map(c => c.args));
+    waiting('page')[0].res({ ok: true }); await settle();
+    await go({ view: 'today' });
+    ok('a change that moves nobody is not told', waiting('page').length === 1, waiting('page').length);
+    await go({ view: 'projects' }, 100); await go({ view: 'settings' }, 100); await go({ view: 'atlas' });
+    ok('of several moves in a row only the last is told', waiting('page').length === 2 && waiting('page')[1].args[1].view === 'atlas', waiting('page').map(c => c.args[1]));
+    await go({ view: 'workspace', nodeId: 6 });
+    ok('a move made while one is being told waits, so they cannot arrive in the wrong order', waiting('page').length === 2, waiting('page').length);
+    waiting('page')[1].rej(new Error('offline')); await settle(); mock.timers.tick(3000); await settle();
+    ok('...and goes out after one that failed, as it is by then', waiting('page').length === 3 && waiting('page')[2].args[1].nodeId === 6, waiting('page').map(c => c.args[1]));
+    waiting('page')[2].rej(new Error('offline')); await settle(); mock.timers.tick(3000); await settle();
+    ok('a move that did not get there is told again', waiting('page').length === 4 && waiting('page')[3].args[1].nodeId === 6, waiting('page').length);
+    waiting('page')[3].res({ ok: true }); await settle();
+    page = { view: 'today' }; talk.talkPageMoved();
+    await finish(); mock.timers.tick(5000); await settle();
+    ok('nothing is told once the talk is over', waiting('page').length === 4, waiting('page').length);
+    talk.tellTalkPage(() => null);
+}
+{
+    // A change it prepared: said until it was seen, also after the talk.
+    const t = await begin();
+    await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'It is on your screen.', cut: false, prepared: 1, unsaved: true });
+    ok('a prepared change that is not saved is not offered yet', now().prepared === null, now().prepared);
+    await t.push({ type: 'kept', n: 1, role: 'assistant', text: 'It is on your screen.', cut: false, prepared: 1, id: 60, conversationId: 21 });
+    ok('...and once it is, the page knows which conversation holds it', now().prepared === 21, now().prepared);
+    await t.push({ type: 'kept', n: 2, role: 'assistant', text: 'Next question?', cut: false, id: 61, conversationId: 21 });
+    await finish();
+    ok('it outlives the next answer and the talk', now().prepared === 21, now().prepared);
+    talk.clearPrepared();
+    ok('put away, it is gone', now().prepared === null, now().prepared);
+
+    // A turn that is only a prepared change has no words to lose.
+    const s = await begin();
+    await s.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, prepared: 1, unsaved: true });
+    const over = talk.endTalk(); await settle();
+    waiting('end')[0].res(ended([[1, 'assistant', '']])); await over; await settle();
+    ok('an answer without words is not called lost words', now().lost.length === 0, now().lost);
+    const u = await begin();
+    await u.push({ type: 'kept', n: 1, role: 'assistant', text: '', cut: false, prepared: 1, unsaved: true });
+    const late = talk.endTalk(); await settle();
+    waiting('end')[0].rej(new Error('offline')); await late; await settle();
+    const before = now().lost.length;
+    waiting('end')[1].res(ended([[1, 'assistant', '']])); await settle();
+    ok('...nor when the End is answered late', before === 0 && now().lost.length === 0, [before, now().lost]);
+    talk.clearLostWords();
+}
+{
+    // What it looks in is said with the look-up.
+    const t = await begin();
+    await t.push({ type: 'searching', query: 'tides', tool: 'search_web' });
+    const web = now().looking;
+    await t.push({ type: 'searched', query: 'tides', found: 2 });
+    await t.push({ type: 'searching', query: 'tides' });
+    ok('a look-up names its tool, and a search of the files needs none', JSON.stringify([web, now().looking]) === '[{"tool":"search_web","query":"tides"},{"tool":"","query":"tides"}]', [web, now().looking]);
+    await finish(); talk.clearLostWords();
 }
 {
     // The answer to a press was made before the turn the stream has told of since.

@@ -179,7 +179,7 @@ function nameAndAddress(line) {
  * opened in it.
  * @param {{ typed: () => string[], acceptLanguage?: string, signal?: AbortSignal, spoken?: boolean, opened?: Map<string, import('./settingsGuide.js').GuideEntry> }} turn
  *   `typed`: what the learner typed in this turn and just before it (server/askedFor.js `typedMessages`)
- *   `spoken`: a talk (server/talk/lookups.js), where nothing is typed and no marker is written: every change waits
+ *   `spoken`: a talk (server/talk/reach.js), where nothing is typed and no marker is written: every change waits
  *   for a press. `opened`: the entries read so far, for a caller whose turns belong together
  */
 export function settingActionTools({ typed, acceptLanguage = '', signal, spoken = false, opened = new Map() }) {

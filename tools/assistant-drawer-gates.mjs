@@ -24,6 +24,8 @@
 //      together with something they were still writing.
 //  10. what a talk could not save is said once it is over, in the panel or, with the panel
 //      closed, under the page's header, with a press that copies those words.
+//  11. a change the tutor prepared in a talk is said under the header while nobody has seen it,
+//      and its press opens the conversation that holds it.
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -1787,6 +1789,62 @@ section('the words a talk could not save');
     check('its Dismiss puts away the words and not the reason the talk ended', !line() && !panel() && notice()?.dataset.talkNotice === 'key', p.text());
     await set({ problem: null, over });
     check('...nor leaves them in the conversation, as if they were kept', !p.text().includes('Chlorophyll.'), p.text());
+    await p.act(async () => { root.unmount(); }); p.close();
+}
+
+section('a change the tutor prepared, with the assistant closed');
+{
+    const p = page();
+    const { useTalk, mountTalk } = p.w.__gate;
+    const set = (s) => p.act(async () => { useTalk.setState(s); await settle(); });
+    const open = async (yes) => { await p.act(async () => { p.useStore.setState({ assistantOpen: yes }); await settle(); }); await p.show(yes); };
+    const header = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    const line = (at = header) => at.querySelector('[data-talk-line="prepared"]');
+    const press = (name, at) => [...line(at).querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent) === name);
+    const said = () => p.w.document.querySelector('[data-talk-said]')?.textContent;
+    const card = 'It is on your screen.\n\n```card\nfront: Where is ATP made?\nback: In the thylakoid.\n```';
+    const read = async () => { for (let more = true; more;) more = await p.answer(/\/ai\/conversations\/7\/messages$/, json([msg(41, 'assistant', card)])) || await p.answer(/\/ai\/conversations\/9\/messages$/, json([msg(51, 'assistant', 'A wave carries energy.')])); };
+    await p.mount();
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await read();
+    let root = null;
+    await p.act(async () => { root = mountTalk(header); await settle(); });
+    await open(false);
+    await set({ phase: 'live', conversationId: 7, begun: 1, prepared: 7, kept: 1 });
+    check('it is said while the talk goes on, and that nothing changes by itself', /Nothing changes until you confirm it/.test(line()?.textContent ?? ''), line()?.textContent);
+    check('...and to a screen reader', /Nothing changes until you confirm it/.test(said()), said());
+    // A card review lies over the assistant too: opening it would show nothing.
+    const cover = p.w.document.body.appendChild(p.w.document.createElement('div'));
+    let review = null;
+    await p.act(async () => { review = mountTalk(cover, p.w.__gate.Review); await settle(); });
+    check('over a card review it is said without a press that would show nothing', !!line(cover) && !press('Show', cover) && !!press('Dismiss', cover), line(cover)?.textContent);
+    await open(true); await read();
+    check('...and an assistant open under the review has not shown it', !!line(cover) && useTalk.getState().prepared === 7);
+    await p.act(async () => { review.unmount(); await settle(); });
+    check('seen in the open assistant, it is not said any more', !line() && useTalk.getState().prepared === null && p.text().includes('It is on your screen.'), p.text().slice(-300));
+
+    // The talk is over, and the reader is in another conversation when the line is pressed.
+    await set({ phase: 'idle', over: null, turns: [] });
+    await p.fire(p.button(/^Conversations$/), 'click');
+    await p.answer(/\/ai\/conversations$/, json([conv(9, 'Waves'), conv(7, 'Leaves')]));
+    await p.fire(p.button(/Waves/), 'click');
+    await read();
+    await set({ prepared: 7 });
+    check('another conversation on screen is not the one that holds it', useTalk.getState().prepared === 7 && p.text().includes('A wave carries energy.'), p.text().slice(-300));
+    await open(false);
+    await p.fire(press('Show'), 'click');
+    await p.show(true); await read();
+    check('Show opens the conversation that holds it', p.useStore.getState().assistantOpen && p.text().includes('It is on your screen.') && useTalk.getState().prepared === null, p.text().slice(-300));
+
+    await open(false);
+    await set({ prepared: 7 });
+    await p.fire(press('Dismiss'), 'click');
+    check('Dismiss puts the line away', !line() && useTalk.getState().prepared === null);
+
+    // An answer that is only the change: no empty words around it, in the talk's log or above the next question.
+    await open(true);
+    await set({ phase: 'live', conversationId: 7, turns: [{ key: 'k1', n: 1, id: 77, role: 'assistant', text: '' }] });
+    check('an answer without words draws no empty paragraph', !p.w.document.querySelector('#root [data-talk-log] p'), p.w.document.querySelector('#root [data-talk-log]')?.outerHTML);
     await p.act(async () => { root.unmount(); }); p.close();
 }
 

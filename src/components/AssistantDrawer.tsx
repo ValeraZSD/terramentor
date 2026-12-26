@@ -18,7 +18,7 @@ import { CompareFootContext } from './CompareCard';
 import { compareTopicIds, type CompareCardProposal } from '../utils/compareBlocks';
 import { choicesLive, splitChoices } from '../utils/assistantChoices';
 import { ChoiceButtons } from './AssistantChoices';
-import { screenItems } from '../utils/itemReportStore';
+import { learnerPage } from '../utils/learnerPage';
 import AttachMenu from './attachments/AttachMenu';
 import AttachmentChips from './attachments/AttachmentChips';
 import MessageAttachments from './attachments/MessageAttachments';
@@ -80,7 +80,8 @@ import TalkButton from './talk/TalkButton';
 import TalkLog from './talk/TalkLog';
 import TalkNotice from './talk/TalkNotice';
 import LostWords from './talk/LostWords';
-import { askInTalk, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
+import { askInTalk, clearPrepared, clearTalkNotice, takeTalkDraft, useTalk } from './talk/talk';
+import { useAssistantCovered } from './talk/TalkLine';
 import { useServerDown } from '../hooks/useServerDown';
 import { isUnreached, serverDown } from '../utils/serverReach';
 
@@ -1804,7 +1805,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
         const talk = useTalk.getState();
         if (talk.over && talk.conversationId === conversationIdRef.current) {
             const held = new Set(messagesRef.current.map(m => m.id));
-            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
+            const said = talk.turns.flatMap(({ id, role, text: content }): ChatMessage[] => (id === null || held.has(id) || !content.trim() ? [] : [{ id, role, content, created_at: new Date().toISOString() }]));
             if (said.length) {
                 messagesRef.current = [...messagesRef.current, ...said];
                 setMessages(messagesRef.current);
@@ -1923,10 +1924,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             const stream = api.streamAssistant(message, {
                 conversationId: conversationIdRef.current,
                 // WHERE the learner is, as ids; the server reads what is there.
-                // The items are refs and what the screen showed of their
-                // answer: "this question is wrong" is checked against the key
-                // the server holds, never a copy the client sent.
-                context: { view, projectId: currentProjectId, nodeId: selectedNodeId, feedItemId: feedFocusItemId, items: screenItems() },
+                context: learnerPage(),
                 attachments: sentAttachments.map(a => a.id),
                 // A pressed answer: if the turn fails as a background task, its
                 // retry must leave the composer alone too.
@@ -2120,7 +2118,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             // stored a new question, so the log is read to show what it holds.
             else if (asksAgain && !dropped) loadHistory().catch(() => { });
         }
-    }, [streaming, view, currentProjectId, selectedNodeId, feedFocusItemId, loadHistory, trackActions, switchTo, refreshList, say, tr]);
+    }, [streaming, loadHistory, trackActions, switchTo, refreshList, say, tr]);
 
     // The model cannot answer, and the panel knows it before anything is
     // typed: AI turned off, or no model on the list a chat turn reads (the
@@ -2291,7 +2289,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
     }, [talking, open, inputRef]);
     const heldIds = useMemo(() => new Set(messages.map(m => m.id)), [messages]);
 
-    const openConversation = (c: ChatConversation, messageId?: number) => {
+    const openConversation = (c: Pick<ChatConversation, 'id'>, messageId?: number) => {
         if (streaming) return;
         // Only the talk itself brings the view to its newest words, not coming back to it later.
         if (!talking) followTalkRef.current = false;
@@ -2361,6 +2359,20 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
             })
             .finally(() => setLoadingHistory(false));
     };
+
+    // A change the tutor prepared in a talk: its line under the header goes once the
+    // conversation that holds it is on screen, and its press brings that one up.
+    const preparedIn = useTalk(s => s.prepared);
+    const bringPrepared = useTalk(s => s.showPrepared);
+    const covered = useAssistantCovered();
+    useEffect(() => {
+        if (!open || covered || streaming || preparedIn === null) return;
+        if (preparedIn === conversationId) { if (!showList && !loadingHistory) clearPrepared(); }
+        else if (bringPrepared && !talking && !loadingHistory) {
+            useTalk.setState({ showPrepared: false });
+            openConversation({ id: preparedIn });
+        }
+    }, [open, covered, streaming, preparedIn, bringPrepared, conversationId, showList, loadingHistory, talking]);
 
     /** True once it is gone. Asked already, in the row itself (ConversationDeleteAsk). */
     const removeConversation = async (c: ChatConversation): Promise<boolean> => {
