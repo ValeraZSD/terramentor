@@ -76,6 +76,8 @@ const PRESS_MS = 110;
 const LATE_MS = 400;
 /** The plain water stands after 0.2 s; a browser that never says so is not waited for. */
 const FLOOD_MS = 400;
+/** The picture that was there goes over the one that comes. */
+const SWITCH_MS = 300;
 /** Less open water than this holds no islands with their names: the list is shown. */
 const LEAST_SEA = 130;
 /** A window lower than this and at least this wide has the words beside the sea, not under it. */
@@ -88,6 +90,7 @@ const RESIZE_MS = 150;
 /** Stands in a phrase for the name, which is drawn as an element of its own. */
 const NAME = '\uFFFC';
 
+const nothing = () => {};
 const box = (r: DOMRect) => ({ x: r.left, y: r.top, w: r.width, h: r.height });
 
 /** Follows a value once it has rested for a moment. */
@@ -179,15 +182,27 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [{ extra }, setExtra] = useState({ extra: 0, for: '' });
     const sized = useSettledSize(width, height);
     const shape = [sized, phone, tight, beside, em, i18n.language].join('|');
-    const envKey = [globe, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envOf = (ofGlobe: boolean) => [ofGlobe, shape, extra, dark, accent?.['--accent-rgb' as keyof CSSProperties], motionReduced(), Math.min(window.devicePixelRatio || 1, 2)].join('|');
+    const envKey = envOf(globe);
     /** The layout that had no room for a picture; another one is asked again. */
     const [noRoom, setNoRoom] = useState<string | null>(null);
     const pictured = (globe || drawable) && !narrow && noRoom !== envKey;
     /** The plain water of a late picture has come in: before, the page shows through it. */
     const [flooded, setFlooded] = useState(false);
     const listed = useRef(false);
+    /** The picture chosen now, by number, and the one it takes the place of: that one stands until the
+     *  other is drawn, and then goes. Without it the page was empty in between. */
+    const [turn, setTurn] = useState(0);
+    const [before, setBefore] = useState<{ turn: number; globe: boolean; goes: boolean } | null>(null);
+    const goes = !!before?.goes;
+    useEffect(() => {
+        if (!goes) return;
+        const id = window.setTimeout(() => setBefore(null), SWITCH_MS);
+        return () => window.clearTimeout(id);
+    }, [goes]);
     useEffect(() => {
         if (pictured) return;
+        setBefore(null);
         // A picture that comes later takes up here: nothing arrives a second time.
         listed.current = true;
         // The list hides the page already: the water behind that picture does not fade in from it.
@@ -318,14 +333,30 @@ function RunScreen({ run }: { run: CreationRun }) {
     const [drawnInk, setDrawnInk] = useState(next);
     const sea = pictured ? drawnInk : next;
 
-    /** The other picture takes up where the run is, over the plain colour of this one. */
+    /** The picture that still stands is the chosen one again: the one that was to come had not come. */
+    const back = (to: { turn: number }) => { setTurn(to.turn); setBefore(null); standing.current = true; };
+    /** The other picture takes up where the run is, under this one until it is drawn. */
     const show = (view: typeof picked) => {
         listed.current = true;
-        standing.current = false;
         pressed.current = true;
         setFlooded(true);
+        if (before && !before.goes && before.globe === (view === 'globe')) back(before);
+        else {
+            if (standing.current) setBefore({ turn, globe, goes: false });
+            standing.current = false;
+            setTurn(turns.current += 1);
+        }
         void pick(view);
     };
+    const turns = useRef(0);
+    /** A picture for the page as it is now stands there. */
+    const stood = () => {
+        standing.current = true;
+        setDrawnInk(next);
+        setBefore(was => was && { ...was, goes: true });
+    };
+    /** What was once shown as written stays written: the pictures count a topic at moments of their own. */
+    const follow = (now: SceneFrame) => setFrame(was => ({ ...now, landed: Math.max(now.landed, Math.min(was.landed, memory.current!.done)) }));
 
     const look = (): Omit<IslandsEnv, 'gl' | 'dpr'> & { buttons: number } | null => {
         const el = root.current, text = words.current, a = starts.current?.getBoundingClientRect(), b = ends.current?.getBoundingClientRect();
@@ -450,49 +481,47 @@ function RunScreen({ run }: { run: CreationRun }) {
             style={accent}
         >
             {pictured && (late || frame.covers) && going !== 'ebbing' && <div data-plain-water className={cx('absolute -inset-1 transition-colors duration-300', !flooded && 'animate-fade-in')} style={{ background: sea.water }} onAnimationEnd={() => setFlooded(true)} />}
-            {pictured && globe && (
-                <Suspense fallback={null}>
-                    <CreationGlobe
-                        memory={memory}
-                        openedAt={openedAt}
-                        projectId={run.projectId ?? null}
-                        look={look}
-                        envKey={envKey}
-                        width={width}
-                        height={height}
-                        resumed={listed.current}
-                        leaving={going === 'ebbing'}
-                        onDrawn={() => { standing.current = true; setDrawnInk(next); }}
-                        onFrame={setFrame}
-                        onLeft={closeCreationView}
-                        onNone={() => {
-                            listed.current = true;
-                            standing.current = false;
-                            setMapped(false);
-                            if (pressed.current) addToast('info', t("The globe cannot be drawn right now, so the islands are back."));
-                        }}
-                        onNoRoom={() => setNoRoom(envKey)}
-                    />
-                </Suspense>
-            )}
-            {pictured && !globe && (
-                <CreationScene
-                    memory={memory}
-                    openedAt={openedAt}
-                    look={look}
-                    envKey={envKey}
-                    width={width}
-                    height={height}
-                    late={late}
-                    resumed={listed.current}
-                    leaving={going === 'ebbing'}
-                    onPhase={id => { if (open && covered) setDetails(id); }}
-                    onDrawn={() => { standing.current = true; setDrawnInk(next); }}
-                    onFrame={setFrame}
-                    onLeft={closeCreationView}
-                    onNone={() => setDrawable(false)}
-                    onNoRoom={() => setNoRoom(envKey)}
-                />
+            {pictured && (
+                <div className="absolute inset-0 isolate">
+                    {[{ turn, globe, goes: false }, ...(before ? [before] : [])].map(p => {
+                        const now = p.turn === turn;
+                        const its = {
+                            memory, openedAt, look, envKey: envOf(p.globe), width, height, resumed: listed.current,
+                            leaving: now && going === 'ebbing',
+                            onDrawn: now ? stood : nothing,
+                            onFrame: now ? follow : nothing,
+                            onLeft: closeCreationView,
+                            onNoRoom: now ? () => setNoRoom(envKey) : nothing,
+                        };
+                        return (
+                            <div key={p.turn} className={cx('absolute inset-0 transition-opacity duration-300', !now && 'pointer-events-none z-10', p.goes && 'opacity-0')}>
+                                {p.globe ? (
+                                    <Suspense fallback={null}>
+                                        <CreationGlobe
+                                            {...its}
+                                            projectId={run.projectId ?? null}
+                                            onNone={() => {
+                                                if (!now) return;
+                                                listed.current = true;
+                                                setMapped(false);
+                                                if (before && !before.goes) back(before);
+                                                else { standing.current = false; setTurn(turns.current += 1); }
+                                                if (pressed.current) addToast('info', t("The globe cannot be drawn right now, so the islands are back."));
+                                            }}
+                                        />
+                                    </Suspense>
+                                ) : (
+                                    <CreationScene
+                                        {...its}
+                                        late={late}
+                                        onPhase={id => { if (open && covered) setDetails(id); }}
+                                        onNone={() => { if (now) setDrawable(false); }}
+                                    />
+                                )}
+                            </div>
+                        );
+                    })}
+                </div>
             )}
 
             <div

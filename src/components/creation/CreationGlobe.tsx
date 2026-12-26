@@ -129,7 +129,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         if (!seen) { live.current.onNoRoom(); return; }
         still.current = seen.still;
         setEnv(seen);
-        live.current.onDrawn();
+        // The first time it is there with its entrance.
+        if (began.current !== null) live.current.onDrawn();
     }, [envKey, width, height]);
     // Beside the words the planet has their side of the window for itself; above them it has the whole width.
     const box = env && (env.beside ? { left: env.field.x, width: env.field.w } : { left: 0, width: env.w });
@@ -357,6 +358,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 readPlaces(false);
                 opening.current = places.current.size > 0;
                 setEntered(true);
+                live.current.onDrawn();
                 const el = host.current;
                 if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
