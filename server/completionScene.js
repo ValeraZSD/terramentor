@@ -16,16 +16,24 @@ import { hourDate } from './studyTime.js';
 
 const DAY_MS = 86_400_000;
 
+/** @typedef {{ id: number, parent_id: number | null, title: string, position: number }} NodeRow */
+/** @typedef {{ id: number, status: string, at: string | null }} TopicRow */
+/** @typedef {{ id: number, at: string | null }} CardRow */
+/** @typedef {ReturnType<typeof prepare>} Statements */
+
+/** @type {Statements | null} */
 let stmts = null;
-function statements() {
-    if (stmts) return stmts;
+const statements = () => (stmts ??= prepare());
+
+function prepare() {
+    /** @param {string} col */
     const stamp = (col) => `strftime('%Y-%m-%dT%H:%M:%f', ${col})`;
     // When a card was met here: its first review of all, if it was new to it. One
     // that came with a history was met somewhere else (the rule of `CARD_MET` in pace.js).
     const metHere = `CASE WHEN MIN(${stamp('rl.reviewed_at')})
         = MIN(CASE WHEN rl.source = 'app' AND COALESCE(rl.state_before, 0) = 0 THEN ${stamp('rl.reviewed_at')} END)
         THEN MIN(${stamp('rl.reviewed_at')}) END`;
-    stmts = {
+    return {
         nodes: db.prepare(`
             SELECT id, parent_id, title, position FROM live_nodes
             WHERE project_id = ? AND is_note = 0
@@ -64,47 +72,64 @@ function statements() {
             GROUP BY f.id
         `),
     };
-    return stmts;
 }
 
-/** Dated rows oldest first, then the undated ones in the order they came. */
+/**
+ * Dated rows oldest first, then the undated ones in the order they came.
+ * @param {TopicRow} a
+ * @param {TopicRow} b
+ */
 const byTime = (a, b) => (a.at === b.at ? 0 : a.at === null ? 1 : b.at === null ? -1 : a.at < b.at ? -1 : 1);
 
-/** Every node's place when the outline is read from top to bottom. */
+/**
+ * Every node's place when the outline is read from top to bottom.
+ * @param {NodeRow[]} nodes
+ * @returns {Map<number, number>}
+ */
 function outlineOrder(nodes) {
     const ids = new Set(nodes.map(n => n.id));
+    /** @type {Map<number | null, number[]>} */
     const children = new Map();
     for (const n of nodes) {
-        const parent = ids.has(n.parent_id) ? n.parent_id : null;
-        if (!children.has(parent)) children.set(parent, []);
-        children.get(parent).push(n.id);
+        const parent = n.parent_id !== null && ids.has(n.parent_id) ? n.parent_id : null;
+        const siblings = children.get(parent);
+        if (siblings) siblings.push(n.id);
+        else children.set(parent, [n.id]);
     }
     const order = new Map();
     const waiting = [...(children.get(null) || [])].reverse();
-    while (waiting.length) {
-        const id = waiting.pop();
+    for (let id = waiting.pop(); id !== undefined; id = waiting.pop()) {
         order.set(id, order.size);
         for (const child of [...(children.get(id) || [])].reverse()) waiting.push(child);
     }
     return order;
 }
 
+/**
+ * @param {Statements} s
+ * @param {number} id
+ * @param {boolean} timed  the study clock saw the whole course
+ */
 function finishedTopics(s, id, timed) {
-    const nodes = s.nodes.all(id);
+    const nodes = /** @type {NodeRow[]} */ (s.nodes.all(id));
     const byId = new Map(nodes.map(n => [n.id, n]));
+    /** @param {NodeRow | undefined} node */
+    const above = (node) => (node?.parent_id ? byId.get(node.parent_id) : undefined);
     const order = outlineOrder(nodes);
-    const spent = new Map(s.topicTime.all(id).map(r => [r.id, r.ms]));
+    /** @param {number} node */
+    const at = (node) => order.get(node) ?? 0;
+    const spent = new Map(/** @type {{ id: number, ms: number }[]} */ (s.topicTime.all(id)).map(r => [r.id, r.ms]));
     const dayOf = minuteDates();
-    const rows = s.topics.all(id).sort((a, b) => order.get(a.id) - order.get(b.id));
+    const rows = /** @type {TopicRow[]} */ (s.topics.all(id)).sort((a, b) => at(a.id) - at(b.id));
     const place = new Map(rows.map((r, i) => [r.id, i]));
     const headings = new Set();
     const topics = rows.sort(byTime).map(r => {
         const node = byId.get(r.id);
-        const section = byId.get(node.parent_id);
-        for (let up = section; up && !headings.has(up.id); up = byId.get(up.parent_id)) headings.add(up.id);
+        const section = above(node);
+        for (let up = section; up && !headings.has(up.id); up = above(up)) headings.add(up.id);
         return {
             id: r.id,
-            title: node.title,
+            title: node?.title ?? '',
             section: section?.title ?? null,
             sectionId: section?.id ?? null,
             order: place.get(r.id),
@@ -114,14 +139,18 @@ function finishedTopics(s, id, timed) {
             skipped: r.status === 'skipped',
         };
     });
-    return { topics, headings: [...headings].sort((a, b) => order.get(a) - order.get(b)) };
+    return { topics, headings: [...headings].sort((a, b) => at(a) - at(b)) };
 }
 
-/** A deck's met cards, counted by the day they were first met here; the ones met elsewhere come first, with no day. */
+/**
+ * A deck's met cards, counted by the day they were first met here; the ones met elsewhere come first, with no day.
+ * @param {Statements} s
+ * @param {number} id
+ */
 function metCards(s, id) {
     const dayOf = minuteDates();
     const perDay = new Map();
-    for (const card of s.cards.all(id)) {
+    for (const card of /** @type {CardRow[]} */ (s.cards.all(id))) {
         const day = card.at ? dayOf(card.at.slice(0, 16)) : null;
         perDay.set(day, (perDay.get(day) || 0) + 1);
     }
@@ -129,7 +158,13 @@ function metCards(s, id) {
         .sort((a, b) => (a.day === null ? -1 : b.day === null ? 1 : a.day < b.day ? -1 : 1));
 }
 
-/** Every calendar day from the first to the last, the days off with 0. */
+/**
+ * Every calendar day from the first to the last, the days off with 0.
+ * @param {{ minutes: { at: string, n: number }[], hours: { hour: string, ms: number }[] }} rows
+ * @param {{ firstDay: string, lastDay: string }} span
+ * @param {'time' | 'count'} measure
+ * @param {string} timeZone
+ */
 function everyDay({ minutes, hours }, span, measure, timeZone) {
     const dayOf = minuteDates(timeZone);
     const value = new Map();
@@ -155,6 +190,7 @@ function everyDay({ minutes, hours }, span, measure, timeZone) {
 /**
  * The walk through one course, or null for an unknown project. A course with
  * something still open (a topic added since the summary was read) has no walk.
+ * @param {number | string} projectId
  */
 export function completionScene(projectId) {
     const id = Number(projectId);
