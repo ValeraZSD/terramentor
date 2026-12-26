@@ -1208,12 +1208,14 @@ seats only what is new, by the closeness bar that was measured for the whole
 layout and is kept with it: a topic joins the region it is most like, three or
 more alike topics that fit nowhere found a region on free ground beside their
 nearest kin, a topic with no kin yet is a guest that is asked again whenever the
-map grows, a region grown too large is cut in two where it lies, and past the limit on
-regions the smallest joins the one it is most like. A region already there is
+map grows, and a region grown too large is cut in two where it lies. Past the limit on
+regions the smallest one that lies beside the region it is most like joins it; where no
+two alike lie side by side none does, and new topics stay guests. A region already there is
 nudged only when a neighbour needs the room, and its name stays with it. The
 whole layout runs again only when the learner presses *Redraw the map*
 (`POST /api/atlas/redraw`) or the embedding model changes, once at most a tenth
-of the library still waits for a vector. Guard: `tools/map-places-gates.mjs`.
+of the library still waits for a vector. A layout worked out from vectors that another
+model replaced meanwhile is never saved. Guard: `tools/map-places-gates.mjs`.
 
 The same regions are also placed on a **sphere** (`server/globe.js`, called
 from `atlas.js`): three principal components, each axis scaled to its own span,
