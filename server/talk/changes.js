@@ -43,6 +43,7 @@ export const MOST = Object.freeze({ card: 3, project: 2, topic: 3, outline: 1, l
 
 const text = (/** @type {string} */ description) => ({ type: 'string', description });
 const TOPIC = text('The nodeId of the topic. Leave it out for the topic of this talk.');
+const ABOUT = text('The nodeId of the topic the card is about, which may be another one than this talk is on: the page they have open, or a look-up, gives it. Leave it out only for the topic of this talk.');
 const COURSE = text('The projectId of the course. Leave it out for the course of this talk.');
 const PALETTE = PROJECT_PALETTE.map(c => c.name);
 /** Finishing a course is the learner's own step, so it is not among these. */
@@ -55,8 +56,8 @@ const tool = (name, description, properties, required = []) => ({ name, descript
 export function changeTools() {
     const catchUp = catchUpView();
     return [
-        tool('prepare_card', 'Prepare a flashcard when they ask for one, or ask you to remember something for them.', {
-            front: text('The question, short and answerable.'), back: text('The answer.'), topic: TOPIC,
+        tool('prepare_card', 'Prepare a flashcard when they ask for one, or ask you to remember something for them. One call for each card they asked for, never the same question in other words.', {
+            front: text('What they must answer or do, for someone who sees nothing but this: a question with one right answer that names what it is about ("Where in a chloroplast is ATP made?"), or an instruction and its item ("Translate into English: de baby"). Never a topic, a statement or a bare word.'), back: text('That answer alone. After a rule, one short example.'), topic: ABOUT,
         }, ['front', 'back']),
         tool('prepare_course_change', 'Prepare a change to a course: its name, icon, colour, description, how many new cards it brings a day, or putting it in the archive and back. Give only what changes.', {
             course: COURSE, name: text('The new name.'), icon: { type: 'string', enum: [...PROJECT_ICON_NAMES] }, colour: { type: 'string', enum: PALETTE },
@@ -386,7 +387,7 @@ export function prepareChange(name, args, around) {
 
 const WAITS = 'It stands on their screen with a button. In a talk nothing changes until they press it: a spoken yes does not do it, and you do not see whether they pressed.';
 /** What the tutor is told of a change that now waits, or stands under one that does more. @param {Prepared} change @param {boolean} [less] */
-export const preparedNote = (change, less = false) => `NOT CHANGED YET: ${change.say}. ${WAITS} Say in one short sentence what you prepared and that they confirm it on the screen${less ? ', in the last box: an earlier box there does more than this' : ''}. Never say it is done.`;
+export const preparedNote = (change, less = false) => `NOT CHANGED YET: ${change.say}. ${WAITS}${change.kind === 'card' ? ' The app checks it first, and may not offer it.' : ''} Say in one short sentence what you prepared and that ${change.kind === 'card' ? 'they can add it on the screen once the app has checked it' : 'they confirm it on the screen'}${less ? ', in the last box: an earlier box there does more than this' : ''}. Never say it is done.`;
 /** @param {Prepared} change */
 export const preparedAlready = (change) => `ALREADY PREPARED: ${change.say}. ${WAITS} Do not prepare it again.`;
 /** Of what waits, in the talk so far. @param {string[]} says */
