@@ -513,14 +513,18 @@ await pressBoth('Learning', 'how a topic is proven', () => h(bundled.LearningSet
         const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
         check('how a topic is proven: two refused presses end on what is stored', on === 0, String(on));
     });
-    // Both saved, on a server that takes longer over the first.
-    let kept = 'off', first = true;
-    world({ api: { setSetting: async (_key, value) => { const wait = first ? 40 : 0; first = false; await new Promise((r) => setTimeout(r, wait)); kept = value; } } });
+    // Both saved, on a server that stores the first after the second, when it has both.
+    let kept = 'off', first = true, second;
+    const both = new Promise((r) => { second = r; });
+    world({ api: { setSetting: async (_key, value) => {
+        if (first) { first = false; await Promise.race([both, new Promise((r) => setTimeout(r, 300))]); kept = value; }
+        else { kept = value; second(); }
+    } } });
     await mounted('Learning, a slow first write', h(bundled.LearningSettings, { active: true, snapshot: snapshot({ mastery_gate_mode: 'off' }) }), async (el) => {
         const radios = () => [...el.querySelectorAll('input[type="radio"],[role="radio"]')];
         await press(radios()[1]);
         await press(radios()[2]);
-        await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+        await act(async () => { await new Promise((r) => setTimeout(r, 600)); });
         const on = radios().findIndex((r) => r.checked || r.getAttribute('aria-checked') === 'true');
         check('…and two saved ones on the last press, on screen and on the server', on === 2 && kept === 'enforced', `${on} ${kept}`);
     });
