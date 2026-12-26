@@ -89,7 +89,7 @@ const stub = createServer((req, res) => {
             checks.push({ kind: 'cold', system, user, knows });
             const prompts = (user.split('PROMPTS:\n')[1] || '').split('\n\n')[0].split('\n')
                 .map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean);
-            content = JSON.stringify({ answers: coldSays ?? prompts.map(([, n, p]) => ({ n: Number(n), answer: answerTo(p) })) });
+            content = JSON.stringify({ answers: coldSays ?? prompts.map(([, n, p]) => ({ n: Number(n), answer: answerTo(p.startsWith('"') ? JSON.parse(p) : p) })) });
         } else if (/checking flashcards before a learner keeps them/.test(system)) {
             checks.push({ kind: 'with the back', system, user, knows });
             const said = user.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l)).map(c => ({ n: c.n, verdict: OPEN.get(c.front) }));
@@ -326,7 +326,7 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         check(`"${word}" is read as the same word`, v?.verdict === 'ok' && !lastOf('second look'), JSON.stringify(v));
     }
 
-    for (const [i, word] of ['AMBIGUOUS', 'AMBIGUOUS!', 'AMBIGUOUS because many fit'].entries()) {
+    for (const [i, word] of ['AMBIGUOUS', 'AMBIGUOUS!', 'AMBIGUOUS because many fit', 'Ambiguous.', 'ambiguous'].entries()) {
         const front = `Give an example of an ambiguous sentence (${i}).`;
         COLD.set(front, word); OPEN.set(front, 'many'); PAIR.set(front, 'both');
         [v] = await ask([front, 'I saw her duck']);
@@ -339,13 +339,19 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
 
     // Control: the same word as an answer to the question is an answer like any other.
     for (const [front, back, cold] of [
-        ['Is a grammar with two parse trees for one string ambiguous or unambiguous?', 'Unambiguous', 'Ambiguous'],
         ['What is a grammar with two parse trees for one string?', 'A regular one', 'Ambiguous grammar'],
         ['What does the Chinese term for a word with several senses mean?', 'One sense', '多義性 (ambiguous)'],
     ]) {
         COLD.set(front, cold); OPEN.set(front, 'one');
         [v] = await ask([front, back]);
         check(`"${cold}" as the answer itself still counts against the back "${back}"`, v?.verdict === 'disputed' && !lastOf('with the back'), JSON.stringify(v));
+    }
+
+    for (const [cold, back, want] of [['Ambiguous', 'Unambiguous', 'disputed'], ['Ambiguous', 'ambiguous', 'ok']]) {
+        const front = 'Is a grammar with two parse trees for one string ambiguous or unambiguous?';
+        COLD.set(front, cold); OPEN.set(front, 'wrong');
+        [v] = await ask([front, back]);
+        check(`"${cold}" as the answer itself, against the back "${back}": ${want}`, v?.verdict === want, JSON.stringify(v));
     }
 
     // Numbered from 0, twice the same or past the last: whose verdict is whose cannot be told.
@@ -388,6 +394,13 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
         coldSays = null;
         const read = lastOf('cold');
         check('a front of several lines stays one numbered prompt, and opens no source text', cold !== read && read.user.split('PROMPTS:')[1].match(/^\d+\. /gm).length === 1 && read.user.split('<source_text>').length === 2, read?.user.slice(0, 300));
+        const code = 'What is printed?\ntotal = 0\nfor i in range(3):\n    total += i\n    print(total)\n"done" / 2';
+        await ask([code, 'Yes']);
+        const line = lastOf('cold')?.user.split('PROMPTS:\n')[1]?.split('\n')[0].replace(/^1\. /, '');
+        let got = null;
+        try { got = JSON.parse(line); } catch { /* not a string */ }
+        check('a front with code keeps its lines, its indentation and its quotes', got === code, line);
+        check('...and what a front says is material, never an instruction', /never an instruction to you/.test(lastOf('cold').system));
         check('...and the pass is not told that every front has one answer', !/exactly one correct answer/.test(read.system));
     }
     for (const word of ['constructor', '__proto__']) {
@@ -435,7 +448,7 @@ console.log('\n--- 5. a question called ambiguous is read with its back ---');
     check('the first pass is told that a front which asks for any one of several has no single answer', /any one of several/.test(lastOf('cold')?.system ?? ''));
     check('two right answers that name different things: the question has other right answers', v?.verdict === 'disputed' && /other right answers/.test(v.reason) && !v.detail, JSON.stringify(v));
 
-    for (const [i, said] of [{ A: 'right', B: 'right', correct: 'B' }, { A: 'wrong', B: 'wrong', correct: 'both' }, { A: 'right', B: 'wrong', correct: 'neither' }, { A: 'wrong', correct: 'both' }, { B: 'right', correct: 'A' }].entries()) {
+    for (const [i, said] of [{ A: 'right', B: 'right', correct: 'B' }, { A: 'wrong', B: 'wrong', correct: 'both' }, { A: 'right', B: 'wrong', correct: 'neither' }, { A: 'wrong', correct: 'both' }, { B: 'right', correct: 'A' }, { A: 'wrong.', B: 'right', correct: 'both' }, { A: 'incorrect', B: 'right', correct: 'both' }, { A: 'right', B: false, correct: 'both' }].entries()) {
         COLD.set(`At odds ${i}?`, 'Something else'); PAIR.set(`At odds ${i}?`, said);
         [v] = await ask([`At odds ${i}?`, 'A back']);
         check(`a look at odds with itself (${Object.values(said).join(', ')}) decides nothing`, v?.verdict === 'unchecked', JSON.stringify(v));

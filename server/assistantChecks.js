@@ -211,12 +211,13 @@ const OPEN_VERDICT = {
  * The cold pass's word for a front with no single answer. In capitals, as it is
  * told to write it, it is always that. In other letters it may come with a full
  * stop, in bold or with its reason behind it; "Ambiguous grammar" is an answer,
- * and so is the word itself on a card about ambiguity.
+ * and so is the word itself where the back says the same.
  */
 const AS_TOLD = /^[\s*_"'`]*AMBIGUOUS(?![A-Za-z])/;
 const NO_SINGLE_ANSWER = /^[\s*_"'`]*ambiguous[\s*_"'`]*(?:$|[.:;,(—–]|-\s)/i;
+const matches = (answer, back) => sameOption(answer, back) || sameAnswer(answer, back);
 const calledOpen = (answer, card) => AS_TOLD.test(answer)
-    || (NO_SINGLE_ANSWER.test(answer) && !/ambig/i.test(`${card.front} ${card.back}`));
+    || (NO_SINGLE_ANSWER.test(answer) && !matches(answer, card.back));
 
 /**
  * A reply's entries by their number, 1 to `count`; null when the numbers do not
@@ -242,7 +243,8 @@ function byNumber(list, count, value) {
 function pairWord(x) {
     const of = (v) => String(v ?? '').trim().toLowerCase();
     const word = of(x?.correct), a = of(x?.A), b = of(x?.B);
-    // One it left out is no contradiction.
+    // One it left out is no contradiction; one that is neither word cannot be read.
+    if ([a, b].some(j => j && j !== 'right' && j !== 'wrong')) return '';
     const against = { a: ['wrong', 'right'], b: ['right', 'wrong'], both: ['wrong', 'wrong'], different: ['wrong', 'wrong'], neither: ['right', 'right'] }[word];
     return against && (a === against[0] || b === against[1]) ? '' : word;
 }
@@ -265,7 +267,7 @@ async function checkTopicCards(title, group, { signal, source = '', language = '
         const theirs = cold.get(i + 1);
         if (!theirs) return { verdict: 'unchecked', reason: 'the checking model skipped this card' };
         if (calledOpen(theirs, c)) return { verdict: 'open', theirs };
-        if (sameOption(theirs, c.back) || sameAnswer(theirs, c.back)) return { verdict: 'ok', reason: null };
+        if (matches(theirs, c.back)) return { verdict: 'ok', reason: null };
         return { verdict: 'contested', theirs };
     });
     /** One more look at `count` cards, as `n` → its word; null when it could not be had. */

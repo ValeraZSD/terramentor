@@ -153,7 +153,7 @@ const stub = createServer((req, res) => {
         let content = 'A stub answer.';
         if (/checking a practice drill/.test(sys)) {
             const prompts = user.split('PROMPTS:')[1]?.split('\n').map(l => l.match(/^(\d+)\. (.*)$/)).filter(Boolean) || [];
-            content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: COLD[m[2].trim()] ?? 'no idea' })) });
+            content = JSON.stringify({ answers: prompts.map(m => ({ n: Number(m[1]), answer: COLD[m[2].startsWith('"') ? JSON.parse(m[2]) : m[2].trim()] ?? 'no idea' })) });
         } else if (/settling disagreements/.test(sys)) {
             const rows = user.split('\n').filter(l => l.startsWith('{')).map(l => JSON.parse(l));
             content = JSON.stringify({ verdicts: rows.map(c => ({
