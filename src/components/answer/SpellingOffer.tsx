@@ -2,7 +2,8 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { QuizQuestion } from '../../types';
 import { useStore } from '../../store';
-import { cx, FOCUS_RING } from '../ui/vocabulary';
+import TextLink from '../ui/TextLink';
+import { cx } from '../ui/vocabulary';
 import { spellingSlipOf } from './formats';
 
 /**
@@ -55,14 +56,9 @@ export default function SpellingOffer({ question, answer, projectId, className =
     return (
         <p aria-live="polite" className={line} data-spelling-offer>
             {t("Only the spelling is off.")}{' '}
-            <button
-                type="button"
-                data-link="forgive-spelling"
-                onClick={() => { focusLine.current = true; setPressed(true); void setOn(true); }}
-                className={cx('-my-0.5 inline-block rounded py-0.5 font-medium text-accent-fg underline underline-offset-2 can-hover:hover:decoration-2 touch:-my-3 touch:py-3', FOCUS_RING)}
-            >
+            <TextLink name="forgive-spelling" onClick={() => { focusLine.current = true; setPressed(true); void setOn(true); }}>
                 {t("Forgive small spelling slips from now on")}
-            </button>
+            </TextLink>
         </p>
     );
 }
