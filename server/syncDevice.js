@@ -331,7 +331,7 @@ function forgetSameText(db, table, key, data) {
     }
 }
 
-/** Take one push's answers: clear what went, keep what lost, queue the master's rows; `held` takes the rows whose lines wait. */
+/** Take one push's answers: clear what went, keep what lost, queue the master's rows; `held` takes the rows whose lines wait and that the master says it does not have. */
 function takeAnswers(ctx, batch, res, tally, now, settingsKept, held) {
     const db = ctx.db;
     if (!Array.isArray(res?.answers) || res.answers.length !== batch.length) throw new Error('the master answered a push with the wrong number of answers');
@@ -356,7 +356,7 @@ function takeAnswers(ctx, batch, res, tally, now, settingsKept, held) {
                 if (a.row && wire.t === 'node_mastery') toInbox(db, wire.t, wire.k, a.seq, a.row);
                 return;
             }
-            if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; held.add(keyOf(wire.t, wire.k)); return; }
+            if (a.s === 'refused' && HELD_REASONS.includes(a.reason)) { tally.held++; if (a.gone) held.add(keyOf(wire.t, wire.k)); return; }
             // A setting the master keeps to itself (its hello names it): this computer
             // goes on with its own value or none. Nothing is sent again or listed as
             // kept, and the master's "not here" is no removal: in the inbox it would
@@ -447,7 +447,7 @@ function removeHere(db, t, k) {
 /**
  * Write the inbox, in one transaction that records nothing. Returns the rows
  * written, how many of them were removals, and the rows still waiting.
- * `held`: rows (`keyOf`) whose lines this round sent and the master put off.
+ * `held`: rows (`keyOf`) whose lines the master put off this round, saying it does not have them.
  * `fault` is for the simulator: called before the transaction commits.
  */
 function applyInbox(ctx, now, fault, held) {
@@ -501,9 +501,9 @@ function applyInbox(ctx, now, fault, held) {
         // Rows with a line here that a delete's cascade may take. One changed
         // since this round's push (a topic dragged in, an answer given while the
         // round ran) puts the removal off: the line goes up first. So does one
-        // the master holds and could not judge yet (a full library): it may hold
-        // the row elsewhere. A new one it has no room for goes, kept as a
-        // version, never lost unseen. False: put off.
+        // a full server could not judge: it may hold the row elsewhere. One the
+        // master put off and says it does not have goes, kept as a version,
+        // never lost unseen. False: put off.
         const removeWithCare = (e) => {
             const guarded = [];
             for (const [key, groups] of waiting) {
@@ -517,7 +517,7 @@ function applyInbox(ctx, now, fault, held) {
             try {
                 db.transaction(() => {
                     removeHere(db, e.tbl, e.row_key);
-                    if (guarded.some(g => (!held.has(keyOf(g.t, g.k)) || revOf(db, g.t, g.k) != null) && !present(db, g.t, g.k))) throw PUT_OFF;
+                    if (guarded.some(g => !held.has(keyOf(g.t, g.k)) && !present(db, g.t, g.k))) throw PUT_OFF;
                 })();
             } catch (err) {
                 if (err === PUT_OFF) return false;

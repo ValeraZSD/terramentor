@@ -282,8 +282,8 @@ Gravestones are taken after every row that can be written, so a topic moved out
 of a section leaves it before the section goes and keeps its cards, answers and
 time. One that would take along a row changed here since the round's push (a
 topic dragged into the section, an answer given there) stays in the inbox for
-the next round, until the master has judged that change; a new row the master
-has no room for does not hold it, and is kept as a version.
+the next round, until the master has judged that change; a row the master
+put off and says it does not have does not hold it, and is kept as a version.
 A round cut short anywhere is safe to run again. After a restored master the
 desktop forgets its numbers and sends its whole library (`queueWholeLibrary`,
 also the first connection of a library only one computer holds). Statements are

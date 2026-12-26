@@ -585,6 +585,18 @@ console.log('--- a topic moved out of a section that is then removed for good --
         check('a topic moved into a section removed elsewhere, while the server is full: it stays with all that hangs off it', [idOf(d2, 'nodes', X), under(d2, X)], [local, [1, 1, 1, 1, 1]]);
         check('...and once there is room the section goes, the topic stays, on every copy',
             [await w.settle(), idOf(d2, 'nodes', X), under(d2, X), idOf(d2, 'nodes', Y), w.same()], [true, local, [1, 1, 1, 1, 1], undefined, [0, 0]]);
+
+        // The same with a topic made here whose first answer was lost on the way: the server has it, this copy does not know.
+        w.later(); const S1 = newSection(d1, uuidOf(d1, 'projects', '1 = 1'));
+        await w.settle();
+        w.later(); const T = newSection(d2, uuidOf(d2, 'projects', '1 = 1'));
+        d2.stamp(() => S.answerHere(d2, idOf(d2, 'nodes', T), 1, 1));
+        try { await w.sync(d2, { fault: (at) => { if (at === 'pushed') throw new S.Fault(at); } }); } catch (e) { if (!(e instanceof S.Fault)) throw e; }
+        w.later(); removeForGood(d1, S1);
+        await w.sync(d1);
+        w.later(); move(d2, T, S1);
+        w.later(); await syncRound(d2.db, full, { now: d2.time(), pageRows: 5 });
+        check('...so does a topic made here that the server took without this copy hearing of it', [!!idOf(w.master, 'nodes', T), await w.settle(), !!idOf(d2, 'nodes', T), idOf(d2, 'nodes', S1), w.same()], [true, true, true, undefined, [0, 0]]);
         w.close();
     }
 }
