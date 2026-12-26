@@ -302,7 +302,7 @@ const itsChecks = author.match(/verifyQuestion\([^)]*\)/g) || [];
 check('feed, first check in the burst: its text comes from feedVerifySource, and both of its calls pass it',
     /const verifySource = feedVerifySource\(f\.nodeId, partTitle, missing\.lesson\.content, missing\.i\)/.test(feedText)
     && /authorQuestion\(\{[\s\S]*source: verifySource, signal,/.test(firstCheck)
-    && itsChecks.length === 2 && itsChecks.every(call => call.endsWith(', { signal, source })')));
+    && itsChecks.length === 2 && itsChecks.every(call => call.endsWith(', { signal, source, locale })')));
 // Drive the real re-check: a draw that holds back a stamped bank question
 // wakes the background chain, which re-checks every due question on the topic.
 const { drawFromNode } = await import(B + 'questionLog.js');
