@@ -12,6 +12,7 @@ import {
 } from './language.js';
 import { linearCombinationFaults } from './arithmetic.js';
 import { sameUpToFiller } from './answerTokens.js';
+import { numberKeyAgrees, sameQuantity } from './numberAnswers.js';
 import { isVisualBrief } from './visualAuthor.js';
 import { findDrills, parseDrillBody, drillDefects, answerPool, rewriteDrill, replaceDrill } from './drillCheck.js';
 
@@ -725,8 +726,9 @@ export function isStaticAnimation(kind, spec) {
 
 /**
  * Loose equality for two answers to the same question. Loose means tolerant of PACKAGING
- * (`$525$ Hz`, 'The answer is 525 Hz', a stray period) and nothing else: this boolean is
- * the whole verdict of the answer-key verifier.
+ * (`$525$ Hz`, 'The answer is 525 Hz', a stray period) and of how a number is written
+ * (`sameQuantity`), and nothing else: this boolean is the whole verdict of the answer-key
+ * verifier. It never marks a learner's answer.
  *
  * Tokenized on Unicode letters and numbers with sign and decimals intact, so '5 Hz' does
  * not match '525 Hz', 'x = 3' not 'x = -3', and non-Latin scripts work. The two must say
@@ -756,7 +758,12 @@ function unwrapped(s) {
     return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
-export function sameAnswer(a, b) {
+export function sameAnswer(a, b, { stem = '', options = null } = {}) {
+    // Two numbers with their units are compared by value (numberAnswers.js):
+    // "m = 0.75" is 0.75, "13 m" is not "13 cm". `stem` and `options` say
+    // where the way it is written is the answer.
+    const number = sameQuantity(a, b, { stem, options });
+    if (number !== null) return number;
     if (sameUpToFiller(a, b)) return true;
     return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
 }
@@ -866,7 +873,8 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
         // 'False', and containment would let 'it is not true' agree.
         const agrees = question.type === 'true_false'
             ? String(parsed.answer ?? '').trim().toLowerCase() === String(question.correct_answer).trim().toLowerCase()
-            : sameAnswer(parsed.answer, question.correct_answer);
+            : (question.type === 'numeric' ? numberKeyAgrees(parsed.answer, question) : null)
+                ?? sameAnswer(parsed.answer, question.correct_answer, { stem: question.question, options: question.options });
         if (!agrees) {
             return { ok: false, available: true, reason: `answer key disputed (verifier chose "${String(parsed.answer).slice(0, 80)}")`, eliminable };
         }
@@ -1064,7 +1072,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
             if (askFit && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
-            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer));
+            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer, { stem: it.prompt }));
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether

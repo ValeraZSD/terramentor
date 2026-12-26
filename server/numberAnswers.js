@@ -1,0 +1,458 @@
+/**
+ * Numbers in an answer key, compared by value.
+ *
+ * For the answer-key CROSS-CHECK only (feedQuality.js `sameAnswer` and
+ * `verifyQuestion`): a second solver writes "m = 0.75", "3.430" or "24/7 ≈
+ * 3.43" where the key says 0.75 or 3.43, and compared as text a right key was
+ * thrown away. A learner's own answer is never marked here (answerFormats.js
+ * `gradeLocally`, ai.js `checkAnswerWithAI`).
+ *
+ * The reader is narrow on purpose: one number, with the label before it and the
+ * unit after it, and nothing it does not understand. What it cannot read is
+ * `null`, and the caller compares the text as before. A different unit, a unit
+ * one side leaves out, another symbol's value or another rounding than the
+ * question asked for is a different answer.
+ */
+import { defaultTolerance, numericWindow, parseNumber, statedTolerance } from './answerFormats.js';
+
+/**
+ * One number as it was written. `decimals` is null where none were counted (a
+ * fraction), `grouped` the other reading of "1,234".
+ * @typedef {{ value: number, decimals: number | null, grouped?: number }} Digits
+ * @typedef {Digits & { notation: string, written: string, unit: string }} Value
+ * @typedef {{ label: string, values: Value[] }} Quantity
+ */
+
+// ---- units -------------------------------------------------------------------
+
+/** Unit names a solver writes out, to the symbol they stand for. */
+const UNIT_NAMES = new Map(Object.entries({
+    m: 'met(?:er|re)s?', km: 'kilomet(?:er|re)s?', cm: 'centimet(?:er|re)s?', mm: 'millimet(?:er|re)s?',
+    s: 'sec(?:ond(?:e[ns]?|s)?)?s?|sekunden?', min: 'min(?:ute[ns]?|uut|uten)?s?', h: 'hours?|hrs?|uur|uren|stunden?|heures?',
+    g: 'gram(?:me)?s?', kg: 'kilo(?:gram(?:me)?)?s?', mg: 'milligram(?:me)?s?',
+    N: 'newtons?', J: 'joules?', kJ: 'kilojoules?', W: 'watts?', kW: 'kilowatts?', V: 'volts?', A: 'amp(?:ere|ère)?s?',
+    Ω: 'ohms?', Hz: 'hertz', kHz: 'kilohertz', Pa: 'pascals?', kPa: 'kilopascals?', K: 'kelvins?', C: 'coulombs?', T: 'teslas?', F: 'farads?',
+    L: 'lit(?:er|re)s?', mL: 'millilit(?:er|re)s?', mol: 'moles?', rad: 'radians?|radialen',
+    '°': 'deg(?:ree)?s?|graden|graad|grad|degrés?', '%': 'percent|procent|prozent',
+    '€': 'euros?|eur', $: 'dollars?|usd', '₽': 'руб(?:л\\S*)?', 'km/h': 'kph|kmh',
+}).map(([symbol, names]) => [symbol, new RegExp(`^(?:${names})$`, 'iu')]));
+
+const SYMBOL = /^(?:(?:da|[QRYZEPTGMkhdcmµunpfazyrq])?(?:m|g|s|A|K|mol|cd|Hz|N|Pa|J|W|C|V|F|Ω|S|Wb|T|H|lm|lx|Bq|Gy|Sv|L|eV|bar|B|b|Wh|rad|M)|min|h|°|°C|°F|%|‰|€|£|¥|₽|\$)$/u;
+
+/**
+ * One factor of a unit as it is compared: its symbol, or the plain word without a plural s.
+ * @param {string} word
+ */
+function unitFactor(word) {
+    const w = word.replace(/^μ/, 'µ').replace(/^(m|c|d)?l$/, '$1L');
+    if (SYMBOL.test(w)) return w;
+    for (const [symbol, names] of UNIT_NAMES) if (names.test(w)) return symbol;
+    return /^\p{L}{3,}$/u.test(w) && !/\p{Ll}\p{Lu}/u.test(w) ? w.toLowerCase().replace(/(?<=\p{L}{2})s$/u, '') : w;
+}
+
+/** @type {Record<string, string>} */
+const SUPERSCRIPTS = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-', '⁺': '+' };
+
+/**
+ * A unit as its factors and their powers, sorted: "m/s²", "m s^-2" and "metres
+ * per second^2" are one unit, "mW" and "MW" are two. '' for none, null for
+ * text that is no unit.
+ * @param {unknown} raw @returns {string | null}
+ */
+export function canonicalUnit(raw) {
+    const u = cleaned(raw)
+        .replace(/\b(?:degrees?|graden|grad)\s+celsius\b|°\s*C\b|℃|\bcelsius\b/giu, '°C')
+        .replace(/\b(?:degrees?|graden|grad)\s+fahrenheit\b|°\s*F\b|℉/giu, '°F')
+        .replace(/(?<!\p{L})(square|cubic|vierkante|kubieke)\s+(\p{L}+)/giu, (_, power, name) => `${name}^${/^[sv]/i.test(power) ? 2 : 3}`)
+        .replace(/\bsquared\b/gi, '^2').replace(/\bcubed\b/gi, '^3')
+        .replace(/\s+(?:per|pro|par)\s+/giu, '/')
+        .replace(/\s*\^\s*/g, '^').replace(/\^\(([+-]?\d+)\)/g, '^$1')
+        .replace(/[().]+$/, '').trim();
+    if (!u) return '';
+    const powers = new Map();
+    let sign = 1;
+    let rest = u.replace(/\*/g, '·');
+    while (rest) {
+        const m = /^(\/)?[\s·()]*((?:°[CF]?)|[%‰€£¥₽$]|[\p{L}Ωµ]+)(?:\^?([+-]?\d))?[\s·)]*/u.exec(rest);
+        if (!m) return null;
+        if (m[1]) sign = -1;
+        const factor = unitFactor(m[2]);
+        if (factor === 'km/h') { powers.set('km', 1); powers.set('h', -1); }
+        else powers.set(factor, (powers.get(factor) || 0) + sign * (m[3] ? Number(m[3]) : 1));
+        rest = rest.slice(m[0].length);
+    }
+    if (powers.size > 4) return null;
+    return [...powers].filter(([, p]) => p).map(([f, p]) => `${f}^${p}`).sort().join(' ');
+}
+
+/** @param {string} unit */
+const factorsOf = (unit) => unit.split(' ').map(f => f.slice(0, f.lastIndexOf('^')));
+/** @param {string} unit */
+const isKnownUnit = (unit) => unit !== '' && factorsOf(unit).every(f => SYMBOL.test(f));
+
+// ---- one stated number ---------------------------------------------------------
+
+/**
+ * The text without what only typesets it: TeX, math delimiters, invisible characters, bold and ticks.
+ * @param {unknown} raw
+ */
+function cleaned(raw) {
+    let s = String(raw ?? '').normalize('NFC')
+        .replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/\u2064/g, '+').replace(/\p{Cf}/gu, '')
+        .replace(/[−‒–]/g, '-')
+        .replace(/^\s*(`+|\*\*)(.+)\1\s*$/su, '$2')
+        .replace(/\\\$/g, '＄');
+    // An odd number of "$" is money ("$5"), an even one is maths ("$5$").
+    s = (s.match(/\$/g) || []).length % 2 ? s : s.replace(/\$/g, '');
+    return s.replace(/＄/g, '$')
+        .replace(/\\(?:left|right|displaystyle)(?![A-Za-z])|\\[()[\]]/g, '')
+        .replace(/\\[,;:! ]|\\q?quad(?![A-Za-z])|~/g, ' ')
+        .replace(/\\(?:text|mathrm|textbf|mathbf|operatorname|boxed)\s*\{([^{}]*)\}/g, ' $1 ')
+        .replace(/(?:([+-])\s*)?\\[dt]?frac\s*\{\s*([+-]?)([\d.,]+)\s*\}\s*\{\s*([\d.,]+)\s*\}/g,
+            (_, a, b, n, d) => `${(a === '-') !== (b === '-') ? '-' : a === '+' ? '+' : ''}${n}/${d}`)
+        .replace(/\\approx(?![A-Za-z])/g, '≈').replace(/\\times(?![A-Za-z])/g, '×').replace(/\\cdot(?![A-Za-z])/g, '·')
+        .replace(/\\pm(?![A-Za-z])/g, '±').replace(/\\(?:Omega|ohm)(?![A-Za-z])/g, 'Ω').replace(/\\mu(?![A-Za-z])/g, 'µ')
+        .replace(/\^\s*\{?\s*\\circ\s*\}?|\\degree(?![A-Za-z])/g, '°').replace(/\\%/g, '%')
+        .replace(/\{,\}/g, ',').replace(/\^\s*\{\s*([+-]?\d+)\s*\}/g, '^$1')
+        .replace(/[⁰¹²³⁴-⁹⁻⁺]+/g, (x) => `^${[...x].map(c => SUPERSCRIPTS[c]).join('')}`)
+        .replace(/\s+/g, ' ').trim();
+}
+
+const DIGITS = String.raw`(?:\d{1,3}(?:[ '’]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*|[.,]\d+)`;
+const NUMBER = new RegExp(String.raw`^([+-]?)\s*(?:(\d+)\s+(\d+)\s*/\s*(\d+)(?![\d.,])|(${DIGITS})\s*/\s*(${DIGITS})|(${DIGITS})(?:\s*[×x*·]\s*10\s*(?:\^|\*\*)\s*\(?([+-]?\d+)\)?|[eE]([+-]?\d+)(?!\p{L}))?)`, 'u');
+
+/**
+ * Digits with their separators: the value, how many decimals are written, and the value when the separator could be grouping ("1,234").
+ * @param {string} raw @returns {Digits | null}
+ */
+function readDigits(raw) {
+    const s = raw.replace(/[ '’]/g, '');
+    const seps = s.match(/[.,]/g) || [];
+    if (!seps.length) return { value: Number(s), decimals: 0 };
+    if (seps.length === 1) {
+        const [whole, part] = s.split(/[.,]/);
+        const read = { value: Number(`${whole || 0}.${part}`), decimals: part.length };
+        return /^[1-9]\d{0,2}[.,]\d{3}$/.test(s) ? { ...read, grouped: Number(whole + part) } : read;
+    }
+    const last = seps.at(-1);
+    const grouping = seps[0];
+    const mixed = last !== grouping;
+    // Groups of three, or it is a version, a date or a list, not a number.
+    const whole = mixed ? s.slice(0, s.lastIndexOf(last ?? '')) : s;
+    if (seps.slice(0, mixed ? -1 : undefined).some(x => x !== grouping)) return null;
+    if (!/^\d{1,3}(?:[.,]\d{3})+$/.test(whole)) return null;
+    const part = mixed ? s.slice(s.lastIndexOf(last ?? '') + 1) : '';
+    return { value: Number(whole.replace(/[.,]/g, '') + (part ? `.${part}` : '')), decimals: part.length };
+}
+
+/**
+ * "13 cm", "-2.8", "24/7", "€5": `{ value, decimals, notation, unit }`, or null for anything else.
+ * @param {string} text @returns {Value | null}
+ */
+function readNumberWithUnit(text) {
+    let s = text.trim();
+    let currency = '';
+    const money = /^([+-]?)\s*([€£¥$])\s*(?=[\d.,])/.exec(s);
+    if (money) { currency = money[2]; s = money[1] + s.slice(money[0].length); }
+    const m = NUMBER.exec(s);
+    if (!m) return null;
+    const sign = m[1] === '-' ? -1 : 1;
+    /** @type {Omit<Value, 'unit'>} */
+    let read;
+    if (m[2] !== undefined) {
+        const [whole, top, bottom] = [m[2], m[3], m[4]].map(Number);
+        if (!bottom || top >= bottom) return null;
+        read = { value: whole + top / bottom, decimals: null, notation: 'mixed', written: `${whole} ${top}/${bottom}` };
+    } else if (m[5] !== undefined) {
+        const top = readDigits(m[5]);
+        const bottom = readDigits(m[6]);
+        if (!top || !bottom?.value) return null;
+        read = { value: top.value / bottom.value, decimals: null, notation: 'fraction', written: `${top.value}/${bottom.value}` };
+    } else {
+        const n = readDigits(m[7]);
+        if (!n) return null;
+        const power = m[8] ?? m[9];
+        read = power === undefined
+            ? { ...n, notation: 'decimal', written: m[7] }
+            // Its precision is the mantissa's, moved by the power.
+            : { value: Number(`${n.value}e${Number(power)}`), decimals: (n.decimals ?? 0) - Number(power), notation: 'power', written: `${m[7]}e${Number(power)}` };
+    }
+    const tail = s.slice(m[0].length);
+    // A power, a product or a second number is not a unit.
+    if (/^\s*(?:[\^+*×=,:]|[-/]\s*[\d(])/.test(tail)) return null;
+    const unit = currency && tail.trim() ? null : currency ? `${currency}^1` : canonicalUnit(tail);
+    if (unit === null || !Number.isFinite(read.value) || /decimal|digit|figure|place|cijfer|stelle|знак|цифр/iu.test(unit)) return null;
+    // Money has no third decimal: "€2.400" is two thousand four hundred.
+    if (read.grouped && /[€£¥₽$]/u.test(unit)) read = { ...read, value: read.grouped, decimals: 0, grouped: undefined };
+    return { ...read, value: sign * read.value, ...(read.grouped ? { grouped: sign * read.grouped } : {}), unit };
+}
+
+const ABOUT = /^(?:≈|(?:about|approximately|approx\.?|roughly|around|circa|ca\.|ongeveer|ungefähr|etwa|environ|aproximadamente|примерно|приблизительно|около|приблизно|близько|exactly|precisely|precies|genau|exactement|точно|ровно)(?=[\s\d.,-]))\s*/iu;
+/**
+ * Words that give a value, right before the number. "Is at least 13" and "is
+ * not 13" do not match: the number does not follow.
+ */
+const GIVES = new RegExp(String.raw`^(?:(?:(.*\S)\s+)?(?:(?:is|are|ist|sind|est|es|è)(?:\s+(?:equal to|gelijk aan|gleich|égale? à|igual a))?`
+    + '|equals|gives|takes|costs|weighs|has|have|gets?|needs|makes|contains|becomes|reads'
+    + '|bedraagt|wordt|duurt|kost|weegt|heeft|hebt|krijgt?|beträgt|dauert|kostet|wiegt|hat|hast|ergibt|vaut|fait|coûte|dure'
+    + '|равен|равна|равно|равны|составляет|составит|получится|получается|получим|будет|стоит|длится|весит|это|дорівнює|становить|буде|це'
+    + String.raw`)\s+|(.*\S)\s*:\s*)(.+)$`, 'iu');
+const NEGATED = /(?<!\p{L})(?:not|never|cannot|niet|nooit|geen|nicht|nie|kein\p{L}*|pas|jamais|не|нет|ні)(?!\p{L})|n['’]t(?!\p{L})/iu;
+/** Where the reason starts: after a colon, a semicolon, a sentence, or "because". */
+const REASON = /[:;]\s|\.\s+(?=\D)|\n|,?\s+(?=(?:because|since|omdat|want|weil|denn|car|parce|porque|потому|так как|бо|оскільки)\s)|\s+(?=\((?:rounded|afgerond|gerundet|exactly|approx))/giu;
+/** The reason takes the answer back or adds a second one. */
+const SECOND_THOUGHT = /^(?:or|and|also|of|en|oder|und|ou|et|o|y|или|и|або|і|та)\s|^\p{L}\s*=|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+/** What follows is the answer, and what came before it the working. */
+const CONCLUSION = /(?:^|[\s,;(])(?:so|thus|hence|therefore|i\.e\.|(?:which )?rounds to|rounded to|dus|oftewel|afgerond op|daher|somit|gerundet auf|donc|soit|значит|то есть|итак|поэтому|следовательно|отже|тобто)[\s,:]+/giu;
+const LETTER_LABEL = /(?:^|\s)(\p{L}(?:_?\{?[\p{L}\d]{1,3}\}?|\([^()]*\)|['′])?)$/u;
+
+/** @param {string} t */
+const bareNumber = (t) => readNumberWithUnit(t.trim().replace(ABOUT, '').replace(ABOUT, ''));
+
+/**
+ * One statement read whole: a number, "it is" a number, or a chain of "=" and "≈"; else null.
+ * @param {string} text @returns {Quantity | null}
+ */
+function readStatement(text) {
+    const s = text.trim().replace(/[.,!;)]+$/, (end) => (end.includes(')') && text.includes('(') ? end.replace(/[.,!;]+$/, '') : '')).trim();
+    const parts = s.split(/\s*[=≈]\s*/);
+    let label = '';
+    /** @type {Value[]} */
+    let values = [];
+    if (parts.length === 1) {
+        const whole = bareNumber(s);
+        if (whole) values = [whole];
+        else {
+            const m = GIVES.exec(s);
+            // A label that states a number itself says two things.
+            const subject = m?.[1] ?? m?.[2] ?? '';
+            if (!m || NEGATED.test(subject) || GIVES.test(subject) && /\d/.test(subject)) return null;
+            const value = bareNumber(m[3]);
+            if (!value) return null;
+            values = [value];
+            label = subject.trim();
+        }
+    } else {
+        const last = bareNumber(parts[parts.length - 1]);
+        if (!last || NEGATED.test(parts[0])) return null;
+        if (!bareNumber(parts[0])) label = parts[0].trim();
+        // "x = 1, y = 2" splits here.
+        if (/\d\s*,\s*\D|,\s*\p{L}/u.test(label) || parts.slice(1, -1).some(p => /,\s*\p{L}/u.test(p))) return null;
+        values = parts.map(bareNumber).filter(v => v !== null);
+        const unit = last.unit || values.find(v => v.unit)?.unit || '';
+        for (const v of values) if (!v.unit) v.unit = unit;
+        // Steps that contradict each other state no answer.
+        const slack = last.decimals === null ? 1e-9 * Math.max(1, Math.abs(last.value)) : 0.5 * 10 ** -last.decimals;
+        if (values.some(v => v.unit === last.unit && Math.abs(v.value - last.value) > numericWindow(slack))) return null;
+    }
+    const symbol = LETTER_LABEL.exec(label);
+    return { label: symbol && (symbol[1].length === label.length || parts.length > 1) ? symbol[1].replace(/[{}]/g, '') : '', values };
+}
+
+/**
+ * The one number an answer states, or null. `values` is every form it is given
+ * in ("c = -14/5 = -2.8" states two, equal to the precision of the later one);
+ * `label` is the symbol it is the value of.
+ *
+ * What a conclusion says ("…, so 9 cm") is the answer. Without one it is the
+ * first statement, whatever reason follows; working that states no value of its
+ * own ("Sorted: 3, 5, 8.") leaves it to the last sentence.
+ * @param {unknown} raw @returns {Quantity | null}
+ */
+export function readQuantity(raw) {
+    const s = cleaned(raw);
+    if (!s || /[<>≤≥≠±∓]|\?/.test(s) || /(?:^|\s)(?:wait|actually|correction)(?=\s|,|$)/iu.test(s)) return null;
+    for (const m of [...s.matchAll(CONCLUSION)].reverse()) {
+        const said = s.slice(m.index + m[0].length);
+        const read = readStatement(said);
+        if (read) return read;
+        // "(rounded to two decimals)" concludes nothing; "so 3 or 4" does.
+        if (!/round|afgerond|gerundet/i.test(m[0]) && /\d/.test(said)) return null;
+    }
+    for (const m of s.matchAll(REASON)) {
+        const before = s.slice(0, m.index);
+        if (!/\d/.test(before)) continue;
+        const after = s.slice(m.index + m[0].length).trim();
+        if (after && SECOND_THOUGHT.test(after)) return null;
+        // "2. Boil" is an item of a list.
+        if (/^\d{1,2}$/.test(before.trim()) && m[0].startsWith('.') && after) return null;
+        const first = readStatement(before);
+        if (first) return first;
+        const sentence = s.split(/[.\n]\s+(?=\D)/).at(-1);
+        return sentence === s ? null : readStatement(sentence ?? '');
+    }
+    return readStatement(s);
+}
+
+// ---- what the question asks for ------------------------------------------------
+
+const COUNTS = [
+    ['0', 'zero|no'], ['1', 'one|één|een|eine?r?|une?|один|одного|одной|одну|одного'], ['2', 'two|twee|zwei|deux|dos|два|двух|двох|дві'],
+    ['3', 'three|drie|drei|trois|tres|три|тр[её]х|трьох'], ['4', 'four|vier|quatre|cuatro|четыре|четыр[её]х|чотири|чотирьох'],
+];
+const COUNT = String.raw`(\d|${COUNTS.map(([, names]) => names).join('|')})`;
+const DECIMALS = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:decimals?(?:\s+places?)?|d\.?\s?p\b|places?\s+after|decimalen|cijfers?\s+achter|nachkommastellen?|stellen?\s+nach|décimales?|chiffres?\s+après|decimales|cifras\s+decimales|десятичн|десятков|знак\S*\s+(?:после|після)|цифр\S*\s+(?:после|після))`, 'iu');
+const FIGURES = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:significant|s\.?\s?f\b|significante|signifikante|chiffres?\s+significatifs?|cifras\s+significativas|значащ|значущ)`, 'iu');
+/** @type {[RegExp, number][]} */
+const PLACES = [
+    [/nearest\s+(?:whole|integer|unit)|whole\s+number|heel\s+getal|gehelen|ganze\s+zahl|(?:à l'|au\s+nombre\s+)entier|número\s+entero|до\s+цел|до\s+ціл/iu, 0],
+    [/nearest\s+tenth|tienden/iu, 1], [/nearest\s+(?:hundredth|cent)\b|honderdsten/iu, 2], [/nearest\s+thousandth|duizendsten/iu, 3],
+    [/nearest\s+ten\b|tientallen/iu, -1], [/nearest\s+hundred\b|honderdtallen/iu, -2], [/nearest\s+thousand\b|duizendtallen/iu, -3],
+];
+const ROUNDS = /\bround|\bnearest|\bapprox|\babout\b|\broughly|\bestimate|afgerond|\brond\s|ongeveer|\bschat|gerundet|\brunde|ungefähr|\betwa\b|arrondi|environ|redonde|aproxim|округл|приблиз|примерно|≈/iu;
+const EXACT = /\bexact|\bprecies|\bgenau|\bточн/iu;
+
+/** @param {string} word */
+const countOf = (word) => {
+    const w = word.toLowerCase();
+    return /^\d$/.test(w) ? Number(w) : Number(COUNTS.find(([, names]) => new RegExp(`^(?:${names})$`, 'iu').test(w))?.[0]);
+};
+
+/**
+ * The rounding a question asks for: `{ decimals }`, `{ figures }`, `{ some: true }` for one it only mentions, or null.
+ * @param {unknown} stem @returns {{ decimals?: number, figures?: number, some?: true } | null}
+ */
+export function askedRounding(stem) {
+    const s = String(stem ?? '');
+    const figures = FIGURES.exec(s);
+    if (figures && countOf(figures[1]) > 0) return { figures: countOf(figures[1]) };
+    const decimals = DECIMALS.exec(s);
+    if (decimals) return { decimals: countOf(decimals[1]) };
+    if (ROUNDS.test(s)) {
+        const place = PLACES.find(([words]) => words.test(s));
+        return place ? { decimals: place[1] } : { some: true };
+    }
+    return null;
+}
+
+/**
+ * Does the question itself name this unit, by symbol after a number or by name?
+ * @param {unknown} stem @param {string} unit
+ */
+function stemNames(stem, unit) {
+    const s = cleaned(stem);
+    const words = s.match(/[\p{L}Ωµ]+|°[CF]?|[%‰€£¥₽$]/gu) || [];
+    const named = new Set(words.filter(w => w.length > 2 || /\P{L}/u.test(w)).map(unitFactor));
+    // One and two letters are a unit only where one stands: after a number, a
+    // slash or an "in".
+    for (const m of s.matchAll(/(?:\d\s*|\/\s*|\bin\s+|·\s*)([\p{L}Ωµ]{1,2})(?![\p{L}])/gu)) named.add(unitFactor(m[1]));
+    return factorsOf(unit).every(f => named.has(f));
+}
+
+/** The value an answer ends on. @param {Quantity} q */
+const lastOf = (q) => q.values[q.values.length - 1];
+
+/** @param {number} a @param {number} b */
+const near = (a, b) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+
+/** "y = 3" is no answer where the question asks for x. */
+const ASKED_SYMBOL = /(?:what is|what's|find|solve for|value of|calculate|compute|determine|wat is|bereken|bepaal|waarde van|was ist|berechne|bestimme|quelle est|calcule[rz]?|чему равн\p{L}*|найд?ите|найди|знайд\p{L}+)\s+(?:the value of\s+|de waarde van\s+)?(\p{L}(?:_?[\p{L}\d]{1,3})?)(?=\s*(?:[?.,=]|$|if|when|als|wenn|si|если|якщо))/giu;
+/** @param {string} label @param {unknown} stem */
+function otherSymbol(label, stem) {
+    if (!label) return false;
+    const asked = [...cleaned(stem).matchAll(ASKED_SYMBOL)].map(m => m[1]);
+    return asked.length > 0 && !asked.includes(label);
+}
+
+/**
+ * Does the solver's `answer` name the key of a `numeric` question? True, false,
+ * or null when it states no number this can read.
+ *
+ * The box takes one number and shows the unit beside it, so an answer without a
+ * unit is in that unit, and one with a unit must name the same one (or, where
+ * the box shows none, one the question names). How close is what the question
+ * grants a learner (`tolerance`), held to the rounding it asks for: a key with
+ * more digits than asked would mark a rightly rounded answer wrong. Where the
+ * question never speaks of rounding and gives no wider tolerance, a key may
+ * still be rounded as its digits say, by a fortieth of itself at most: 14 for
+ * 14.29, never 2 for 2.4.
+ * @param {unknown} answer @param {{ question?: string, correct_answer?: string, unit?: string | null, tolerance?: unknown }} question
+ */
+export function numberKeyAgrees(answer, question) {
+    const said = readQuantity(answer);
+    const key = parseNumber(question?.correct_answer);
+    if (!said || key === null || otherSymbol(said.label, question.question)) return null;
+    const boxUnit = canonicalUnit(question.unit ?? '');
+    const v = lastOf(said);
+    if (v.unit && (boxUnit ? v.unit !== boxUnit : !stemNames(question.question, v.unit))) return false;
+    const asked = askedRounding(question.question);
+    const written = defaultTolerance(question.correct_answer);
+    const stated = statedTolerance(question.tolerance);
+    const tolerance = Number.isFinite(stated) && stated >= 0 ? stated : written;
+    const widened = tolerance > numericWindow(written);
+    const candidates = [v.value, ...(v.grouped !== undefined ? [v.grouped] : [])];
+    if (candidates.some(x => near(x, key))) return true;
+    if (asked && !asked.some) {
+        const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.abs(key) || 1));
+        const unit = 10 ** -places;
+        if (!near(Math.round(key / unit) * unit, key)) return false;
+        return candidates.some(x => Math.abs(x - key) <= numericWindow(widened ? tolerance : 0.5 * unit));
+    }
+    const slack = !asked && !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
+    return candidates.some(x => Math.abs(x - key) <= numericWindow(slack));
+}
+
+// Where two ways to write one value are two answers: a version, a chapter, a
+// time signature, a count of significant figures.
+const WRITTEN_FORM = /\bas an? (?:decimal|fraction|percentage|mixed number)|\bals (?:een )?(?:decimaal|kommagetal|breuk|dezimalzahl|bruch)|в виде|у вигляді|version|versie|верси|версі|\brelease|\bchapter|hoofdstuk|kapitel|chapitre|\bsection\b|paragraaf|time signature|maatsoort|taktart|significant|signifikant|значащ|значущ|\bnotation|notatie|\bdate\b|\bdatum|\bratio\b|\bscore\b/iu;
+
+/**
+ * Every value the question itself states.
+ * @param {unknown} stem
+ */
+function stemValues(stem) {
+    const s = cleaned(stem);
+    const out = [];
+    for (const m of s.matchAll(new RegExp(String.raw`(?<![\p{L}\d.,/])[+-]?(?:\d+\s+\d+\s*/\s*\d+|${DIGITS}\s*/\s*${DIGITS}|${DIGITS}(?:\s*[×x*·]\s*10\s*\^\s*[+-]?\d+)?)`, 'gu'))) {
+        const n = NUMBER.exec(m[0]) && readNumberWithUnit(m[0]);
+        if (n) out.push(n.value);
+    }
+    return out;
+}
+
+/**
+ * Do two written answers state the same number? True; false when they read alike
+ * as text and are two quantities ("5 MW", "5 mW"); null when this cannot tell,
+ * and the text decides.
+ *
+ * Exact, both ways: the same value, the same unit (none is not some), and no
+ * other symbol's. A value written another way ("0.5" for "1/2", "3.430" for
+ * "3.43") is the same answer unless the question is about how it is written: it
+ * states that value itself, asks for a rounding, or numbers something. For a
+ * choice, `options` must not hold another option that fits as well.
+ * @param {unknown} answer @param {unknown} key @param {{ stem?: string, options?: string[] | null }} [asked]
+ */
+export function sameQuantity(answer, key, { stem = '', options = null } = {}) {
+    const said = readQuantity(answer);
+    const kept = readQuantity(key);
+    if (!said || !kept) return null;
+    if (said.label && (kept.label ? said.label !== kept.label : otherSymbol(said.label, stem))) return null;
+    const k = lastOf(kept);
+    const units = lastOf(said);
+    if (units.unit !== k.unit) {
+        const twins = units.unit.toLowerCase() === k.unit.toLowerCase();
+        return twins && isKnownUnit(units.unit) && isKnownUnit(k.unit) ? false : null;
+    }
+    /** @param {Value} v */
+    const equal = (v) => v.unit === k.unit && (near(v.value, k.value)
+        || (v.grouped !== undefined && near(v.grouped, k.value)) || (k.grouped !== undefined && near(v.value, k.grouped)));
+    const match = said.values.filter(equal);
+    if (!match.length) return null;
+    /** @param {Value} v */
+    const plain = (v) => String(v.written).replace(',', '.').replace(/[ '’]/g, '');
+    if (!match.some(v => plain(v) === plain(k))) {
+        // 3/4 and 6/8 are two answers (a time signature, a fraction to simplify).
+        if (k.notation === 'fraction' && match.every(v => v.notation === 'fraction')) return null;
+        if (askedRounding(stem) || WRITTEN_FORM.test(stem) || stemValues(stem).some(x => near(x, k.value))) return null;
+    }
+    // "24/7 ≈ 3.43" is no agreement with 3.43 where the exact value is asked.
+    if (EXACT.test(stem) && said.values.some(v => !near(v.value, k.value))) return null;
+    if (Array.isArray(options)) {
+        const fits = options.filter(o => {
+            const other = readQuantity(o)?.values.at(-1);
+            return other && said.values.some(v => v.unit === other.unit && near(v.value, other.value));
+        });
+        if (fits.length > 1) return null;
+    }
+    return true;
+}
