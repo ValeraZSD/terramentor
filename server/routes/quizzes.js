@@ -143,7 +143,7 @@ app.post('/api/ai/quiz/stream', (req, res) => {
     const { nodeId, questionCount = 5, questionType = 'both', includeGhosts = false, masteryCheck = false, joinOnly = false } = req.body;
     if (!nodeId) return res.status(400).json(apiError('Missing required field: nodeId'));
     const info = nodeTaskInfo(Number(nodeId));
-    if (!info) return res.status(404).json(keyed('Node not found'));
+    if (!info) return res.status(404).json(keyed("This topic isn't here any more. Reload the page."));
     // The draw said a generation was running and it has ended since: the caller
     // draws again. Starting one here would write and bill a second bank.
     if (joinOnly && !tasks.findByDedupeKey(`quiz:${nodeId}`)) {

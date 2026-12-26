@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { AlertTriangle, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
+import { AlertTriangle, CirclePause, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, ButtonLink, IconButton } from './ui/Button';
-import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
+import { addCreditUrl, failureFix, isPause, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
 
 /**
  * A chat turn that failed, said where the learner is looking.
@@ -28,10 +28,16 @@ import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFac
  * `unreached`: the send got no answer because the computer cannot be reached.
  * That is no error of the assistant's and nothing alarming, so it takes the
  * connection line's own calm look (neutral strip, amber WifiOff) rather than
- * the red card, and is a status, not an alert. It shows only when the text
+ * the warning card, and is a status, not an alert. It shows only when the text
  * could not go back to the composer (a newer draft holds the box); a turn whose
  * text did go back gets no card at all, since the connection line says why and
  * Send stays greyed out until the computer answers.
+ *
+ * A pause (`isPause`: AI is held back on purpose) is the same calm
+ * strip with a pause mark and no retry: sending again changes nothing.
+ *
+ * A fix elsewhere stands beside the retry, as on every failure: "Add credits"
+ * for an empty account, "Set up AI" (`onSetUpAI`) for a key or a model.
  *
  * `action` takes the retry's place when sending again cannot work yet: with no
  * model connected the way on is to connect one, not to send the same question
@@ -45,7 +51,7 @@ import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFac
  * the JSON body for an empty OpenRouter balance. A cause it does not know
  * still shows what the provider said, in full, under one plain line.
  */
-export default function ChatTurnError({ message, failure, onRetry, onDismiss, retryDisabled = false, unreached = false, action }: {
+export default function ChatTurnError({ message, failure, onRetry, onDismiss, retryDisabled = false, unreached = false, action, onSetUpAI }: {
     /** Why it failed, as the server or the transport put it. */
     message: string;
     /** The failure record, when the server sent one (`AITaskFailure`). */
@@ -58,16 +64,21 @@ export default function ChatTurnError({ message, failure, onRetry, onDismiss, re
     unreached?: boolean;
     /** Shown instead of "Try again". */
     action?: ReactNode;
+    /** Goes to the AI settings, for a cause that is put right there. */
+    onSetUpAI?: () => void;
 }) {
     const { t } = useTranslation();
-    const cause = failure ? plainCause(failure, { rawShown: false }) : null;
+    const cause = failure ? plainCause(failure) : null;
     // An endpoint's answer the app has no words for: one line that says
     // whose answer it is, then the answer itself.
     const unknown = !cause && failure?.httpStatus != null;
     const heading = cause ? t(cause.messageKey, cause.params ?? {})
         : unknown ? t("The AI provider answered with an error ({{status}}).", { status: failure.httpStatus })
             : message;
-    const creditUrl = cause?.messageKey === OUT_OF_CREDIT ? addCreditUrl(failure) : null;
+    const paused = !unreached && !!failure && isPause(failure);
+    const calm = unreached || paused;
+    const fix = failure ? failureFix(failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(failure) : null;
     const retry = (
         <Button size="sm" onClick={onRetry} disabled={retryDisabled} icon={<RotateCcw className="w-4 h-4" aria-hidden="true" />}>
             {t("Try again")}
@@ -75,26 +86,32 @@ export default function ChatTurnError({ message, failure, onRetry, onDismiss, re
     );
     return (
         <div
-            role={unreached ? 'status' : 'alert'}
-            data-turn-error={unreached ? 'unreached' : 'failed'}
-            className={`flex items-start gap-2 px-3 py-2.5 rounded-xl border text-sm ${unreached
-                ? 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60'
-                : 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/25'}`}
+            role={calm ? 'status' : 'alert'}
+            data-turn-error={unreached ? 'unreached' : paused ? 'paused' : 'failed'}
+            className={`flex items-start gap-2 px-3 py-2.5 rounded-xl border text-sm ${calm
+                ? 'border-line bg-inset'
+                : 'border-warning-line bg-warning-soft'}`}
         >
             {unreached
                 ? <WifiOff className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-500" aria-hidden="true" />}
+                : paused
+                    ? <CirclePause className="w-4 h-4 shrink-0 mt-0.5 text-secondary" aria-hidden="true" />
+                    : <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-warning" aria-hidden="true" />}
             <div className="flex-1 min-w-0 space-y-1.5">
                 <p className="font-medium text-slate-900 dark:text-white break-words">{heading}</p>
                 {unknown && <p data-provider-words className="text-slate-700 dark:text-slate-300 break-words whitespace-pre-wrap">{providerWords(failure)}</p>}
-                {action ?? (creditUrl ? (
+                {action ?? (paused ? null : (
                     <div className="flex flex-wrap gap-2">
-                        <ButtonLink size="sm" href={creditUrl} target="_blank" rel="noopener noreferrer" icon={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>
-                            {t("Add credits")}
-                        </ButtonLink>
                         {retry}
+                        {creditUrl ? (
+                            <ButtonLink size="sm" variant="primary" href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>
+                                {t("Add credits")}
+                            </ButtonLink>
+                        ) : fix === 'settings' && onSetUpAI ? (
+                            <Button size="sm" variant="primary" onClick={onSetUpAI}>{t("Set up AI")}</Button>
+                        ) : null}
                     </div>
-                ) : retry)}
+                ))}
             </div>
             <IconButton size="sm" onClick={onDismiss} label={t("Dismiss")} tooltip={false} icon={<X className="w-4 h-4" />} className="-m-1.5" />
         </div>

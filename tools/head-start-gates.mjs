@@ -399,7 +399,7 @@ const modelNotice = noticeOf();
 setSetting('ai_enabled', 'false'); setSetting('ai_model', '');
 check('AI off: the feed says it is off', /AI is off/.test(offNotice?.message || ''), JSON.stringify(offNotice));
 check('AI on with no model chosen: no "being prepared" promise', !/being prepared/.test(noModelNotice?.message || ''), JSON.stringify(noModelNotice));
-check('...and a topic\'s own feed, which draws no setup card, says what to do', noModelNotice?.message === 'Choose a model in Settings → AI & Models.', JSON.stringify(noModelNotice));
+check('...and a topic\'s own feed, which draws no setup card, says what to do', noModelNotice?.message === 'New lessons need an AI model. Everything already here keeps working.', JSON.stringify(noModelNotice));
 check('AI on with a model chosen: the lessons are said to be on their way', /being prepared/.test(modelNotice?.message || ''), JSON.stringify(modelNotice));
 
 // ---- 7. a seed is not a memory ----------------------------------------------------------

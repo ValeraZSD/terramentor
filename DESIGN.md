@@ -191,6 +191,15 @@ Each file's header says why it looks the way it does.
   the pairs it is drawn on to `tools/design-system-gates.mjs` (or a
   `NOT_MEASURED` line saying why not): the gate fails a token that is neither,
   then measures its pairs in every theme.
+- Do say a failure in three parts: what did not happen ("Your course isn't
+  finished yet"), why in one plain sentence, and the one button that helps,
+  with "Try again" beside a fix made elsewhere
+  (`failureReason` and `failureFix` in `src/utils/failureCause.ts`). A failure
+  is amber; red is for deleting, and for the small dot of a connection that
+  does not answer. Paused, closed or offline is not a failure
+  and raises no alarm.
+- Don't put a status code, an address, a model's raw reply or `e.message` on a
+  screen (`failureText`): they wait under a closed "Technical details".
 - Don't use a status colour for decoration, or the accent for anything that is
   not the action, the choice or a link.
 - Don't hide a theme decision in a component: if it needs `dark:`, it needs a

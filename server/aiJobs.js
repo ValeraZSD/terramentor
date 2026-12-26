@@ -23,7 +23,7 @@
 import db, { NOW_ISO } from './database.js';
 import { aiEnvOverride, getAISettings, NO_BALANCE_RE, noModelError, nothingConnected, REASONING_EFFORTS, SPEND_LIMIT_RE } from './ai.js';
 import { connectionInUse, reconcile, settingsForConnection } from './aiConnections.js';
-import { KeyedError, statusError } from './clientError.js';
+import { aiSentence, KeyedError, statusError } from './clientError.js';
 import { extension } from './extension.js';
 
 /** Every job, in the order the settings screen lists them. */
@@ -287,6 +287,22 @@ export function firstChoice(job, { model = null, quiet = false } = {}) {
         if (err?.unavailable === true || err?.final === true) return { ...chainOf(job, { model, quiet }, true)[0], unavailable: true };
         throw err;
     }
+}
+
+/**
+ * The refusal every call would get now, when an extension holds all models back
+ * (a spent allowance): its sentence, for the status. Null when a call goes out.
+ */
+export function heldBack() {
+    let refusal = null;
+    for (const job of ['conversation', 'courses']) {
+        try { chainFor(job, { quiet: true }); return null; }
+        catch (err) {
+            if (err?.final !== true || err.noModel) return null;
+            refusal = err;
+        }
+    }
+    return refusal && aiSentence(refusal);
 }
 
 /**

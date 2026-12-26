@@ -38,6 +38,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
     const openMasteryGate = useStore(s => s.openMasteryGate);
     const [review, setReview] = useState<SittingReview | null>(null);
     const [failed, setFailed] = useState(false);
+    const [asked, setAsked] = useState(0);
     const projectName = useStore(s => (review ? s.projects.find(p => p.id === review.projectId)?.name : null) ?? null);
 
     useEffect(() => {
@@ -48,7 +49,7 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
             .then(r => { if (!cancelled) setReview(r); })
             .catch(() => { if (!cancelled) setFailed(true); });
         return () => { cancelled = true; };
-    }, [evidenceId]);
+    }, [evidenceId, asked]);
 
     const back = (
         <Button variant="quiet" size="sm" onClick={onBack} icon={<ArrowLeft className="w-4 h-4" aria-hidden="true" />}>
@@ -60,9 +61,10 @@ export default function SittingReviewView({ evidenceId, onBack, onLeave, backLab
         return (
             <div>
                 {back}
-                <p className="py-10 text-center text-sm text-slate-500 dark:text-slate-400">
-                    {t("The answers of this sitting could not be loaded.")}
-                </p>
+                <div role="status" className="py-10 text-center">
+                    <p className="text-normal">{t("Your answers couldn't be loaded.")}</p>
+                    <Button className="mt-3" onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
+                </div>
             </div>
         );
     }

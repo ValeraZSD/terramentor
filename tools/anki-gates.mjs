@@ -1398,8 +1398,10 @@ console.log('\n--- a hostile collection cannot stop the server ---');
             });
             child.once('exit', () => { clearTimeout(timer); resolve(null); });
         });
-        child.stderr.resume();
-        return { child, base: port ? `http://127.0.0.1:${port}` : null };
+        // The log: it keeps why a deck was refused.
+        const server = { child, log: '', base: port ? `http://127.0.0.1:${port}` : null };
+        child.stderr.on('data', (d) => { server.log += d; });
+        return server;
     })();
     check('the scratch server started', !!server.base);
 
@@ -1435,10 +1437,15 @@ console.log('\n--- a hostile collection cannot stop the server ---');
     // One missed check is a busy machine; a stopped server misses them all.
     const keptAnswering = (pings) => pings.filter(ms => ms === null).length <= 1 && pings.filter(ms => ms !== null).length >= 2;
     const unanswered = (pings) => `${pings.filter(ms => ms === null).length} of ${pings.length} health checks unanswered`;
+    // The learner reads what to do; the reason is in the log of this one upload.
+    let logRead = 0;
     const refusedCleanly = (label, r, why) => {
+        const logged = server.log.slice(logRead);
+        logRead = server.log.length;
         check(`${label}: refused with a 4xx`, typeof r.status === 'number' && r.status >= 400 && r.status < 500,
             `status ${r.status}`);
-        check(`${label}: the refusal says why`, why.test(r.error ?? ''), r.error);
+        check(`${label}: the refusal says what to do`, /^This deck file is damaged\. Export it from Anki again/.test(r.error ?? ''), r.error);
+        check(`${label}: …and the log says why`, why.test(logged), logged.slice(0, 300));
         check(`${label}: /api/health answered throughout`, keptAnswering(r.pings), unanswered(r.pings));
     };
 
@@ -1549,10 +1556,10 @@ console.log('\n--- a hostile collection cannot stop the server ---');
     // What comes back is decoded on the server's thread, so its size is capped
     // in the reader, before it is sent.
     const overReply = await parseApkg(bigApkg, { importMedia: false, limits: { replyMb: 1 } })
-        .then(() => 'read', (e) => (e.tooLarge && /more than 1 MB/.test(e.message) ? 'refused' : `other: ${e.message}`));
+        .then(() => 'read', (e) => (e.tooLarge && /too large to open safely/.test(e.message) && /more than 1 MB/.test(e.cause?.message) ? 'refused' : `other: ${e.message}`));
     check('cards that would come back larger than the reply cap are refused', overReply === 'refused', overReply);
     const overTime = await parseApkg(bigApkg, { importMedia: false, limits: { heapMb: 512, timeoutMs: 1 } })
-        .then(() => 'read', (e) => (e.tooLarge && /longer than/.test(e.message) ? 'refused' : `other: ${e.message}`));
+        .then(() => 'read', (e) => (e.tooLarge && /too large to open safely/.test(e.message) && /longer than/.test(e.cause?.message) ? 'refused' : `other: ${e.message}`));
     check('a collection that takes longer than the limit is refused', overTime === 'refused', overTime);
     // A control too: the large deck is honest, and the real limits read it.
     const honest = await parseApkg(bigApkg, { importMedia: false })

@@ -2992,6 +2992,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                         action={noModelCard
                             ? <ConnectAIActions returnTo={window.location.pathname} onLeave={() => { if (!docked) onClose(); }} />
                             : undefined}
+                        onSetUpAI={() => { navigate('/settings#ai'); if (!docked) onClose(); }}
                     />
                 )}
 
@@ -3057,7 +3058,7 @@ export default function AssistantDrawer({ open, onClose, docked, width, onResize
                     the conversation list hides that card, so the notice is
                     back while the list is open. Nor does it ask for a model
                     the chat job already has on its own list. */}
-                {status && !streaming && !isAIUsable(status) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
+                {status && !streaming && !isAIUsable(status) && !(status.paused && turnError?.failure?.final && !showList) && !(noModelCard && !showList) && !(isAINotConnected(status) && status.chatReady === true) && (
                     <AIUnavailableNotice
                         status={status}
                         connectHeadline={tr("Connect an AI model so the assistant can answer")}

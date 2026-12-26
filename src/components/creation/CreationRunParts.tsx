@@ -244,7 +244,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                     <li key={entry.id} className="flex gap-2.5 items-start">
                         <div className="shrink-0 mt-0.5">
                             {isError ? (
-                                <AlertCircle className="w-4 h-4 text-red-500" />
+                                <AlertCircle className="w-4 h-4 text-warning" />
                             ) : isWarning ? (
                                 <AlertCircle className="w-4 h-4 text-amber-500" />
                             ) : isRunning ? (
@@ -255,7 +255,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                         </div>
                         <div className="min-w-0">
                             <p className={`text-sm ${isError
-                                ? 'text-red-700 dark:text-red-300'
+                                ? 'text-strong'
                                 : isWarning
                                     ? 'text-amber-700 dark:text-amber-300'
                                     : isSuccess
@@ -265,7 +265,7 @@ export function ActivityLog({ entries }: { entries: LogEntry[] }) {
                                 {entry.message}
                             </p>
                             {isError && entry.error && (
-                                <p className="text-xs text-red-600 dark:text-red-400 mt-0.5 font-mono break-all">
+                                <p className="mt-0.5 break-words text-xs text-muted">
                                     {entry.error}
                                 </p>
                             )}

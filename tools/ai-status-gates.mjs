@@ -195,8 +195,12 @@ await api(`/api/ai/connections/${deadConn.id}/use`, { method: 'POST' });
 put('ai_openai_model', 'stub-model');
 s = await status();
 v = shown(s);
-check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /Nothing is listening/.test(v.detail), JSON.stringify(v));
+check('red, "can\'t reach", the server\'s own reason', s.connected === true && v.dot === 'error' && /^Can.t reach Local$/.test(v.headline) && /on this computer isn't running\. Open it/.test(v.detail) && !/127\.0|ECONN/.test(v.detail), JSON.stringify(v));
 check('…and no connect buttons: it is connected, it is down', v.connect === false);
+{
+    const held = shown({ ...s, available: false, paused: true, error: 'AI is paused for now.', messageKey: undefined });
+    check('AI held back on purpose is "Paused" with a grey dot, in its own words, with nothing to repair', held.dot === 'offline' && held.dotLabel === 'Paused' && held.headline === 'AI is paused for now.' && held.detail === '' && !held.connect && !held.usable, JSON.stringify(held));
+}
 
 console.log('\n--- every connection removed ---');
 for (const c of [deadConn, customConn, ollamaConn]) await api(`/api/ai/connections/${c.id}`, { method: 'DELETE' });

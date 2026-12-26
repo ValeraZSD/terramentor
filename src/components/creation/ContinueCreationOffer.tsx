@@ -1,6 +1,6 @@
 /**
  * "Continue creating" where a learner who reopens a course will see it: the
- * course page, and the "AI generation failed" note. The run screen's own
+ * course page, and the note a stopped run leaves. The run screen's own
  * Continue needs the run that stopped, which a reload, a restart or a closed
  * laptop takes away; the server answers from what the run wrote instead
  * (GET /api/ai/continue-creation/:id), and pressing opens that same screen
@@ -15,8 +15,10 @@ import { Button } from '../ui/Button';
 import { DashboardSection } from '../dashboard/DashboardSection';
 import { continueCreationForProject, isRunLive, useCreationRuns } from './creationRuns';
 
-/** The title the server gives a stopped run's note (routes/createProject.js NOTICE_TITLE). */
-export const CREATION_NOTICE_TITLE = 'AI generation failed';
+/** Is this the title of a stopped run's note? The one the server gives it now
+ *  (routes/createProject.js NOTICE_TITLE) and the one older versions gave. */
+export const isCreationNotice = (title: string): boolean =>
+    title === "This course isn't finished yet" || title === 'AI generation failed';
 
 // The runs whose end has already refreshed the open course: the card and the
 // note may both be mounted, and one reload is enough.
@@ -82,8 +84,9 @@ function useContinueOffer(projectId: number) {
     return { can, press };
 }
 
-/** The course page's card, above "Next up": nothing when there is nothing to carry on. */
-export default function ContinueCreationCard({ projectId }: { projectId: number }) {
+/** The course page's card, above "Next up": nothing when there is nothing to
+ *  carry on. `primary` when the course has no topic yet, so this is the page's one action. */
+export default function ContinueCreationCard({ projectId, primary = false }: { projectId: number; primary?: boolean }) {
     const { t } = useTranslation();
     const { can, press } = useContinueOffer(projectId);
     if (!can) return null;
@@ -93,7 +96,7 @@ export default function ContinueCreationCard({ projectId }: { projectId: number 
                 {t("Creating it stopped before every part was written. Continue creating writes only what is missing, and everything already here stays as it is.")}
             </p>
             <div className="mt-4">
-                <Button variant="neutral" size="sm" onClick={press}>
+                <Button variant={primary ? 'primary' : 'neutral'} size={primary ? 'md' : 'sm'} onClick={press}>
                     {t("Continue creating")}
                 </Button>
             </div>

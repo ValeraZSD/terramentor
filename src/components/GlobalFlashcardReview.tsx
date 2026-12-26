@@ -468,7 +468,7 @@ export default function GlobalFlashcardReview({ projectId, fetchCards, title, on
                 addToast('info', t("Flashcard deleted"));
                 return;
             }
-            addToast('error', t("Failed to update card"), e.message);
+            addToast('error', t("Your rating wasn't saved. Rate the card again."), e.message);
         } finally {
             writing.current = false;
             setSaving(false);

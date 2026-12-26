@@ -31,9 +31,9 @@ import { isSceneCode } from './scene3dCheck.js';
 import { API_FORMATS, LAB_RULES, wireOf, wireFetch, pickEffort, routesProviders, openRouterEffortsFor, warmOpenRouterCatalogue, addReasoningDetails, withoutReasoning, refusesReasoning } from './aiWire.js';
 import { usageFacts } from './usageFacts.js';
 import { ACTIVE_KEY, ACTIVE_KEY_ORIGIN, deleteSecrets, getSecret, setSecrets } from './secrets.js';
-import { endpointBody, k, keyed, KeyedError, learnerError, ownWords, publicBody } from './clientError.js';
+import { aiSentence, endpointBody, k, keyed, KeyedError, keyOf, learnerError, publicBody } from './clientError.js';
 import { offersRemembering } from './rememberOffers.js';
-import { SPEND_LIMIT_RE } from './spendLimit.js';
+import { NO_BALANCE_RE, SPEND_LIMIT_RE } from './spendLimit.js';
 import { CHOICE_LABEL_MAX, CHOICES_MAX, CHOICES_MIN } from './chatChoices.js';
 import { keywordPassages } from './passageSearch.js';
 
@@ -554,7 +554,11 @@ export function aiProvenanceFields(overrides = {}) {
  * would otherwise leave the model generating on the host (server/ollamaClient.js).
  */
 function createOllamaClient(settings = getAISettings(), signal = null) {
-    return new Ollama({ host: settings.ollamaUrl, ...(signal ? { signal } : {}) });
+    return new Ollama({
+        host: settings.ollamaUrl, ...(signal ? { signal } : {}),
+        // Where nothing answered, for the failure record.
+        fetch: (url, init) => fetch(url, init).catch(err => { throw err?.message === 'fetch failed' ? tagAIError(err, { endpoint: settings.ollamaUrl }) : err; }),
+    });
 }
 
 // OpenAI-compatible client (plain fetch — no SDK dependency)
@@ -719,12 +723,9 @@ function retryAfterMs(res) {
     return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
 }
 
-/** Some providers say "the balance is gone" with a 429 (OpenAI's
- *  insufficient_quota, Z.ai's 1113, Kimi's exceeded_current_quota_error). That
- *  will not change in seconds, so it is an answer, not a reason to wait. Read
- *  from a clone, so the caller still gets the body. */
-export const NO_BALANCE_RE = /insufficient_quota|insufficient (account )?balance|no resource package|exceeded_current_quota|package has expired|arrearage/i;
-export { SPEND_LIMIT_RE };
+export { NO_BALANCE_RE, SPEND_LIMIT_RE };
+/** An empty account or a spent limit will not change in seconds: an answer, not
+ *  a reason to wait. Read from a clone, so the caller still gets the body. */
 async function saysNoBalance(res) {
     try {
         const text = (await res.clone().text()).slice(0, 4000);
@@ -752,6 +753,8 @@ async function aiFetchWithRetry(url, init, { signal, label = 'request', fetchImp
         try {
             res = await fetchImpl(url, init);
         } catch (err) {
+            // Where nothing answered, for the failure record; a refused request names its own.
+            if (err?.message === 'fetch failed') tagAIError(err, { endpoint: url.replace(/\/chat\/completions$/, '') });
             // A cancel or a timeout is the answer, not a hiccup; so is an
             // address refused before anything was sent (`noRetry`), and so is an
             // extension's final refusal (server/extension.js).
@@ -1642,6 +1645,26 @@ export async function tinyReplyFor(settings, { signal } = {}) {
     return res.message?.content?.trim() || '';
 }
 
+/** Is this address the machine Terramentor runs on? */
+function onThisComputer(url) {
+    try { return /^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(new URL(url).hostname); }
+    catch { return false; }
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where it is. */
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
+
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
  *  choice, aiJobs.js). */
@@ -1659,17 +1682,21 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             if (LAB_RULES[wireOf(settings)] && [404, 405, 501].includes(error?.httpStatus)) return { available: true, models: [], listed: false };
             const code = error?.cause?.code;
             let body;
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('Connection timed out');
+            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
-                // and hides the reason in `cause`; a first-run card printing
-                // "fetch failed" tells a stranger nothing.
-                const url = normalizeOpenAIBaseUrl(settings.baseUrl);
-                body = code && code !== 'ECONNREFUSED'
-                    ? keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running? ({{code}})', { url, code })
-                    : keyed('Nothing is listening at {{url}}. Is the server (llama-swap / llama.cpp / LM Studio) running?', { url });
-            } else body = error?.message ? ownWords(error) : keyed('Cannot connect to the API endpoint');
-            return { available: false, ...body, httpStatus: error?.httpStatus ?? null };
+                // and hides the reason in `cause`. What to do differs by where the
+                // model is: an app to open here, or the connection to a service.
+                body = unreachable(settings.baseUrl);
+            } else {
+                // The app's own word (a ChatGPT sign-in that ended) is the reason, not an address out of reach.
+                const own = keyOf(error);
+                body = aiSentence(error) ?? (own.messageKey ? keyed(own.messageKey, own.params) : unreachable(settings.baseUrl));
+            }
+            // Held back on purpose (an extension's final refusal), not out of reach.
+            const paused = error?.final === true && !error.noModel;
+            return { available: false, ...(paused ? { paused } : {}), ...body, httpStatus: error?.httpStatus ?? null };
         }
     }
     // ollama.list() takes no signal, so enforce the timeout by racing it —
@@ -1689,17 +1716,14 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             models: models.models || []
         };
     } catch (error) {
-        const code = error.cause?.code;
-        let body = keyed('Cannot connect to Ollama');
-        if (error.name === 'AbortError') body = keyed('Connection timed out');
-        else if (code === 'ECONNREFUSED' || error.message === 'fetch failed') {
-            // undici's bare "fetch failed" is every transport failure at once;
-            // say what a person can act on and keep the code when there is one.
-            const url = settings.ollamaUrl || DEFAULT_OLLAMA_URL;
-            body = code && code !== 'ECONNREFUSED'
-                ? keyed('Ollama is not running at {{url}}. Please start Ollama first. ({{code}})', { url, code })
-                : keyed('Ollama is not running at {{url}}. Please start Ollama first.', { url });
-        } else if (error.message) body = ownWords(error);
+        // undici's bare "fetch failed" is every transport failure at once: say
+        // what a person can act on.
+        const body = error.name === 'AbortError'
+            ? keyed('The AI model took too long to answer. Try again.')
+            : error.status_code ? keyed(ANSWERED_WRONG)
+            : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
+                ? keyed("Ollama isn't running. Open it, then try again.")
+                : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: settings.ollamaUrl });
         return { available: false, ...body, httpStatus: error.status_code ?? null };
     } finally {
         clearTimeout(timeoutId);
@@ -1796,9 +1820,9 @@ export async function probeAiReachable({ timeoutMs = 4000, job = null } = {}) {
         if (chain.length > 1 && (await aiJobs()).fallsOver(error)) return { ok: true };
         let body = endpointBody(null, error);
         if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-            body = keyed('The AI server did not respond in time');
+            body = keyed('The AI model took too long to answer. Try again.');
         } else if (error?.cause?.code === 'ECONNREFUSED') {
-            body = keyed('Nothing is listening at the AI endpoint — is your model server (llama-swap / Ollama / LM Studio) running?');
+            body = unreachable(settings.provider === 'ollama' ? settings.ollamaUrl || DEFAULT_OLLAMA_URL : settings.baseUrl);
         }
         return { ok: false, ...body };
     }

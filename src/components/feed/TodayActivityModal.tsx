@@ -97,6 +97,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
         // Closed meanwhile, and perhaps opened again: that one is not ours to close.
         if (mounted.current) onClose();
     };
+    const [asked, setAsked] = useState(0);
     const mounted = useRef(true);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
@@ -123,7 +124,7 @@ export default function TodayActivityModal({ date, onClose }: Props) {
                 setError(day === date ? t("Could not load today’s activity.") : t("Could not load this day."));
             });
         return () => { cancelled = true; };
-    }, [day, date, t]);
+    }, [day, date, t, asked]);
 
     const dateLabel = parseDate(day).toLocaleDateString(uiLocale(), {
         weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC',
@@ -159,7 +160,10 @@ export default function TodayActivityModal({ date, onClose }: Props) {
 
             {reviewing == null && error && (
                 <>
-                    <p className="py-8 text-center text-sm text-red-600 dark:text-red-400">{error}</p>
+                    <div role="status" className="py-8 text-center">
+                        <p className="text-normal">{error}</p>
+                        <Button className="mt-3" onClick={() => setAsked(n => n + 1)}>{t("Try again")}</Button>
+                    </div>
                     {/* The week stays, so another day can be tried without
                         closing the dialog. */}
                     {week && <DayBars days={week} selected={day} onPick={setDay} weekdays />}

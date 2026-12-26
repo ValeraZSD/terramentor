@@ -126,7 +126,7 @@ export default function FlashcardFeedCard({ card, done: feedDone, onDone }: Prop
             feedCardRated(card.key, rated.given.name);
             onDone(card.key);
         } catch (e: any) {
-            addToast('error', t("Failed to save review"), e.message);
+            addToast('error', t("Your rating wasn't saved. Rate the card again."), e.message);
         } finally {
             writing.current = false;
             setSaving(false);

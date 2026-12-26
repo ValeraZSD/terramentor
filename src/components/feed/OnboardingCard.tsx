@@ -176,7 +176,7 @@ export default function OnboardingCard({ targets, onShow }: {
         try { await api.dismissOnboarding(); } catch {
             focusOnReturn.current = true;
             setHidden(false);
-            addToast('error', t("Could not save"));
+            addToast('error', t("That wasn't saved"));
             return;
         }
         addToast('info', t("Getting started is hidden."), undefined, {

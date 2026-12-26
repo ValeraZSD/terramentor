@@ -75,10 +75,11 @@ await esbuild.build({
     entryPoints: [join(srcDir, 'entry.ts')],
     bundle: true, format: 'esm', platform: 'node', outfile: bundle, logLevel: 'silent',
     plugins: [{ name: 'client-stubs', setup(b) {
-        b.onResolve({ filter: /^\.\.\/\.\.\/(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
+        b.onResolve({ filter: /^\.\.\/(\.\.\/)?(api|store|i18n)$/ }, (a) => ({ path: join(stubDir, `${a.path.split('/').pop()}.js`) }));
         // The real reader of a kept line (it imports i18next bare, which
         // resolves from the repo's node_modules).
         b.onResolve({ filter: /^\.\.\/\.\.\/utils\/serverText$/ }, () => ({ path: join(root, 'src', 'utils', 'serverText.ts') }));
+        b.onResolve({ filter: /^\.\.\/\.\.\/utils\/failureCause$/ }, () => ({ path: join(root, 'src', 'utils', 'failureCause.ts') }));
     } }],
 });
 const client = await import(pathToFileURL(bundle).href);
@@ -226,7 +227,7 @@ section('a page reloaded mid-fallback keeps no success for the short write it ga
     await c2.reattachCreationRuns();
     const run = c2.useCreationRuns.getState().runs.srv2;
     const row = (id) => run?.log.find(e => e.id === id);
-    check('the short write it gave up is a warning, not a success', row('short-topics')?.status === 'warning', JSON.stringify(row('short-topics')));
+    check('the short write it gave up says what happens instead, and no longer spins', row('short-topics')?.status === 'success' && row('short-topics').message === 'Writing it in phases instead', JSON.stringify(row('short-topics')));
     check('the size row says what the run became', !!row('size') && row('size').message !== 'A short course', JSON.stringify(row('size')));
     globalThis.__saved = null;
 }
@@ -574,7 +575,7 @@ if (!HEAD) {
     };
     const patchRun = (run) => act(async () => screen.useCreationRuns.setState(s => ({ runs: { k: { ...s.runs.k, ...run } }, order: ['k'] })));
     const dialog = () => doc.querySelector('[data-creation-screen]');
-    const names = () => [...dialog().querySelectorAll('button')].map(b => b.getAttribute('aria-label') || b.textContent);
+    const names = () => [...dialog().querySelectorAll('button, a[href]')].map(b => b.getAttribute('aria-label') || b.textContent);
     const button = (name) => [...doc.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') || b.textContent) === name);
     const click = (b) => act(async () => b.dispatchEvent(new window.MouseEvent('click', { bubbles: true })));
     const has = (text) => dialog().textContent.includes(text);
@@ -600,8 +601,12 @@ if (!HEAD) {
         ['finished, first lesson written', { status: 'complete', tree: course(4) }, true, ['Outline', 'Close', 'Go to Course', 'Start Studying']],
         ['stopped with a course', { status: 'cancelled', tree: course(2, 'cancelled') }, true, ['Outline', 'Close', 'Open Partial Course', 'Continue creating']],
         ['stopped before there was one', { status: 'cancelled', projectId: null, tree: [] }, false, ['Outline', 'Close']],
-        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Try again', 'Set up AI']],
+        ['no model', noModel, false, ['Outline', 'Close', 'Back', 'Set up AI']],
         ['no model, after a reload', { ...noModel, inputKnown: false }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+        ['a refused key, nothing made', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Try again', 'Set up AI']],
+        ['more material than the model can read', { status: 'error', projectId: null, tree: [], error: 'x', inputKnown: true, failure: { message: 'maximum context length is 8192', httpStatus: 400 } }, false, ['Outline', 'Close', 'Back', 'Set up AI']],
+        ['a refused key, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'x', httpStatus: 401 } }, false, ['Outline', 'Close', 'Continue creating', 'Set up AI']],
+        ['no credit left, half a course', { status: 'error', tree: course(2, 'cancelled'), error: 'x', failure: { message: 'Insufficient credits', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' } }, false, ['Outline', 'Close', 'Continue creating', 'Add credits']],
     ];
     for (const [label, run, lesson, want] of feet) {
         await show(run, { lesson, landed: 4 });

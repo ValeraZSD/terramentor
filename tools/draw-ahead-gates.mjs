@@ -642,7 +642,7 @@ check('an endpoint still down after the retry is thrown after that one retry, no
 check('…recording nothing, and nothing left listed', vb.buildFailure(hD) === null && drawingAhead(hD) === null);
 const downError = downFrames.find(f => f.error);
 check('a press joined to it gets an error, not a miss', !!downError && !downFrames.some(f => f.miss), JSON.stringify(downFrames));
-check('…saying the endpoint answered 503, without its address or its reply', /503/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
+check('…saying the model had a problem on its side, without its address or its reply', /problem on its side/.test(downError?.error || '') && !/127\.0\.0\.1|https?:|model is busy/.test(JSON.stringify(downError)), JSON.stringify(downError));
 
 // A 504 says nothing recordBuildFailure's own outage test knows ("504",
 // "upstream"), but the retry test calls it transient: still the endpoint's,
@@ -724,7 +724,7 @@ appServer.closeAllConnections?.();
 await new Promise(r => appServer.close(r));
 
 section('4. the feed\'s task names the build it is drawing');
-const handle = tasks.registerExternal({ kind: 'feed', label: 'Preparing feed lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
+const handle = tasks.registerExternal({ kind: 'feed', label: 'Your next lessons', origin: { surface: 'app', job: 'feed' }, cancel: () => { } });
 const chip = () => tasks.listTasks().find(t => t.id === handle.id);
 check('a feed task names no build by default', chip()?.buildKey === null, JSON.stringify(chip()?.buildKey));
 handle.building?.(`visual:${hA}`);

@@ -64,6 +64,7 @@ export function sceneWords() {
         turnMouse: i18n.t("Drag to turn"),
         turnTouch: i18n.t("Swipe sideways to turn"),
         play: i18n.t("Play"),
+        broken: i18n.t("This 3D model couldn't be drawn."),
     };
 }
 
@@ -185,7 +186,7 @@ export function buildSceneDoc(code: string, token: string, palette: VisualPalett
         if (stage && !document.getElementById('s3-error')) {
             var d = document.createElement('div');
             d.id = 's3-error';
-            d.textContent = 'Scene error: ' + String(msg);
+            d.textContent = ${JSON.stringify(words.broken).replace(/</g, '\\u003c')};
             stage.appendChild(d);
         }
     }

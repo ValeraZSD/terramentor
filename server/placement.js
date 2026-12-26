@@ -762,7 +762,7 @@ export async function generateProbeQuestions(probe, { emit, signal } = {}) {
     }
     if (questions.length === 0) {
         failProbe(probe.id, 'no question could be written soundly');
-        throw new KeyedError('No probe question could be written soundly — the model may be unreachable. You can start studying without a placement; the feed works the same way.');
+        throw new KeyedError("The model couldn't write a good enough question. Try again, or start studying without a placement.");
     }
     setProbeQuestions(probe.id, questions);
     emit?.({ phase: 'ready', written: questions.length, total: probe.targets.length });

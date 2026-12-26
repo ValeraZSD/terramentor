@@ -1,36 +1,32 @@
 import { useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { useDialogFocus } from '../hooks/useDialogFocus';
-import { useTapGuard } from '../hooks/useTapGuard';
-import { useNumberFormat } from '../hooks/useNumberFormat';
-import { AlertTriangle, X, Copy, Check, ChevronDown } from 'lucide-react';
-import type { AITaskFailure } from '../types';
+import { AlertTriangle, CirclePause, Copy, Check, ExternalLink } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { plainCause } from '../utils/failureCause';
-import { uiLocale } from '../utils/locale';
-import { failureMessage } from '../utils/serverText';
-import { originPlace, originSentence, taskTitle } from '../utils/taskPlace';
+import type { AITaskFailure } from '../types';
+import { useStore } from '../store';
+import { useNumberFormat } from '../hooks/useNumberFormat';
 import { useOriginTitle } from '../hooks/useOriginTitle';
-import { Button, IconButton } from './ui/Button';
-import { SHEET_OVERLAY, SHEET_PANEL } from './ui/Dialog';
+import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
+import { addCreditUrl, failureFix, failureIsCalm, failureReason, notDoneKey } from '../utils/failureCause';
+import { uiLocale } from '../utils/locale';
+import { originPlace, originSentence, taskTitle } from '../utils/taskPlace';
+import Modal from './Modal';
+import OwnLine from './ui/OwnLine';
+import { Button, ButtonLink } from './ui/Button';
+import { Explain } from './ui/Disclosure';
 
 /**
- * Why a background generation failed.
+ * Why a background job did not finish.
  *
- * A one-line dock failure ("Generation failed") says something went wrong and
- * nothing else. That is bad for the learner, who cannot tell a dead model from
- * a bad prompt from a network blip, and useless for a bug report from someone
- * else's machine, which is the case that starts mattering the day this ships.
+ * What a person reads is three things: what did not happen ("Your course was
+ * not created"), why, in one sentence (`failureReason`, the same one its row in
+ * the task bar says), and the one button that helps (`failureFix`). It once
+ * opened on "This generation failed", the reason twice, and a table of
+ * `create_project`, `writing_topics` and 437ms.
  *
- * So: two layers, and the order is the point. A plain sentence and the three or
- * four facts that usually explain it come first, because most failures are one
- * of a handful of ordinary things (nothing listening on the endpoint, the model
- * unloaded, a request that ran out of context). The full record is one click
- * further down, formatted to be copied into an issue verbatim.
- *
- * Nothing here is inferred. Every field is what the server actually recorded at
- * the moment of failure; a fact it did not have is simply absent rather than
- * guessed at, because a confident wrong diagnosis is worse than a gap.
+ * All of that is still here, for whoever wants it or is asked for it in a bug
+ * report, under a closed "Technical details" with the button that copies it.
+ * Nothing there is inferred: every line is what the server recorded, and a
+ * fact it did not have is absent.
  */
 
 const when = (iso: string | null) => {
@@ -41,33 +37,46 @@ const when = (iso: string | null) => {
 function Row({ label, value }: { label: string; value: string | number | null | undefined }) {
     if (value === null || value === undefined || value === '') return null;
     return (
-        <div className="flex gap-3 py-1.5 text-sm">
-            <dt className="w-32 shrink-0 text-slate-500 dark:text-slate-400">{label}</dt>
-            <dd className="min-w-0 break-words font-mono text-xs text-slate-700 dark:text-slate-200">{value}</dd>
+        <div className="flex gap-3 py-1.5">
+            <dt className="w-28 shrink-0 text-muted">{label}</dt>
+            <dd className="min-w-0 break-words text-normal">{value}</dd>
         </div>
     );
 }
 
-export default function TaskFailureModal({ failure, onClose, onOpenOrigin }: {
+/** What a program wrote, as it wrote it. */
+function Raw({ title, children, rawRef }: { title: string; children: string; rawRef?: React.Ref<HTMLPreElement> }) {
+    return (
+        <div className="mt-3">
+            <h3 className="mb-1 font-medium text-normal">{title}</h3>
+            <pre ref={rawRef} dir="ltr" tabIndex={0} className="max-h-48 select-text overflow-auto whitespace-pre-wrap break-words rounded-lg bg-inset p-3 text-start text-caption text-normal">{children}</pre>
+        </div>
+    );
+}
+
+export default function TaskFailureModal({ failure, onClose, onOpenOrigin, onRetry }: {
     failure: AITaskFailure;
     onClose: () => void;
     /** Go back to where the failed task was started, when the record says. */
     onOpenOrigin?: () => void;
+    /** Start the same job again, for one that can be (a course creation). */
+    onRetry?: () => void;
 }) {
     const { t } = useTranslation();
     const fmt = useNumberFormat();
+    // The store's, not the router's: the task bar is also mounted where no router is.
+    const navigate = useStore(s => s._navigate);
     // The number follows the interface language, the unit comes from the locale.
     const ran = (n: number | null) => (n == null ? null
         : n < 1000 ? t("{{ms}}ms", { ms: fmt(n) })
             : t("{{n}} s", { n: fmt(n / 1000, { decimals: 1 }) }));
-    const [showRaw, setShowRaw] = useState(false);
     const [copied, setCopied] = useState(false);
-    const cause = plainCause(failure);
-    // Where it came from, in words — and in the copied record as ids, which is
-    // what a bug report about "a widget that failed" was missing.
+    const record = useRef<HTMLPreElement>(null);
     const originTitle = useOriginTitle(failure.origin);
     const origin = originSentence(failure.origin, originTitle);
     const back = originPlace(failure.origin);
+    const here = usePlaceIsHere()(back);
+    const calm = failureIsCalm(failure);
 
     const copy = async () => {
         try {
@@ -76,167 +85,90 @@ export default function TaskFailureModal({ failure, onClose, onOpenOrigin }: {
             setTimeout(() => setCopied(false), 2000);
         } catch {
             // `navigator.clipboard` is undefined over plain http, which is how
-            // this app is reached from a phone. Select-and-copy still works.
-            setShowRaw(true);
+            // this app is reached from a phone: the record is selected instead,
+            // ready for the system's own Copy.
+            if (record.current) {
+                record.current.scrollIntoView({ block: 'nearest' });
+                window.getSelection()?.selectAllChildren(record.current);
+            }
         }
     };
 
-    // Escape closes it, like every other dialog here — the backdrop is the only
-    // other way out and on a phone most of it is behind the dialog. With it,
-    // `Modal`'s contract: focus in and back, Tab kept inside, topmost only.
-    const dialogRef = useRef<HTMLDivElement>(null);
-    useDialogFocus(true, dialogRef, { onEscape: () => onClose() });
-    // A backdrop TAP, not any click that lands there: this dialog exists to be
-    // copied from, and a selection dragged out of the record lifts over the
-    // backdrop (see `Modal`).
-    const backdrop = useTapGuard(onClose, true);
+    // One way on, the one that helps. With none (AI is paused, and time is the
+    // cure) there is only Close.
+    const fix = failureFix(failure);
+    const creditUrl = fix === 'credit' ? addCreditUrl(failure) : null;
+    const next = creditUrl ? (
+        <ButtonLink variant="primary" href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>
+            {t("Add credits")}
+        </ButtonLink>
+    ) : fix === 'settings' ? (
+        <Button variant="primary" onClick={() => { onClose(); navigate?.('/settings#ai'); }}>{t("Set up AI")}</Button>
+    ) : fix === 'again' && onRetry ? (
+        <Button variant="primary" onClick={onRetry}>{t("Try again")}</Button>
+    ) : fix === 'again' && back && onOpenOrigin && !here ? (
+        <Button variant="primary" onClick={onOpenOrigin}>{t(back.openKey)}</Button>
+    ) : null;
 
-    // PORTALLED TO document.body, and it has to be.
-    //
-    // The row that opens this lives inside the TaskDock, which on a wide window
-    // is a `fixed` card with a `transform` on it (it centres the card on the
-    // app column rather than the viewport). A transform
-    // makes that element the containing block for every `position: fixed`
-    // descendant, so rendered in place this dialog's `inset-0` resolved to the
-    // card itself instead of the screen: the backdrop dimmed nothing, `z-60`
-    // was capped inside the dock's z-40 stacking context, and all the reader got
-    // was the footer buttons at the bottom edge with the failure itself off
-    // screen — the one thing the dialog exists to show.
-    return createPortal(
-        <div
-            className={`fixed inset-0 z-[60] flex items-end justify-center bg-black/50 sm:items-center ${SHEET_OVERLAY}`}
-            {...backdrop}
-            role="presentation"
+    const produced = failure.produced;
+    return (
+        <Modal
+            isOpen
+            onClose={onClose}
+            layer="z-[60]"
+            maxWidth="max-w-lg"
+            title={t(notDoneKey(failure))}
+            note={<OwnLine>{taskTitle(failure, t)}</OwnLine>}
+            icon={calm
+                ? <CirclePause className="h-6 w-6 text-secondary" />
+                : <AlertTriangle className="h-6 w-6 text-warning" />}
+            footer={<>
+                {/* Paid, or put right in Settings, the reader tries again from here; its cross closes it. */}
+                {(creditUrl || fix === 'settings') && onRetry
+                    ? <Button variant="neutral" onClick={onRetry}>{t("Try again")}</Button>
+                    : <Button variant={next ? 'quiet' : 'neutral'} onClick={onClose}>{t("Close")}</Button>}
+                {next}
+            </>}
         >
-            <div
-                ref={dialogRef}
-                tabIndex={-1}
-                className={`flex modal-shell w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-xl outline-none dark:bg-slate-800 sm:rounded-2xl ${SHEET_PANEL}`}
-                onClick={e => e.stopPropagation()}
-                role="dialog"
-                aria-modal="true"
-                aria-label={t("Generation failure details")}
-            >
-                <div className="flex items-start gap-3 border-b border-slate-200 p-4 dark:border-slate-700">
-                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                        <h2 className="font-semibold text-slate-900 dark:text-white">{t("This generation failed")}</h2>
-                        <p className="truncate text-sm text-slate-500 dark:text-slate-400">{taskTitle(failure, t)}</p>
-                    </div>
-                    <IconButton size="sm" onClick={onClose} label={t("Close")} tooltip={false} icon={<X className="h-5 w-5" />} />
-                </div>
+            <p data-failure-reason className="text-body text-normal">{failureReason(failure, t)}</p>
 
-                <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                    {/* What happened, in words. */}
-                    <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-100">{failureMessage(failure)}</p>
-                    {cause && (
-                        <p className="mt-2 rounded-lg bg-slate-100 p-3 text-sm leading-relaxed text-slate-600 dark:bg-slate-700/50 dark:text-slate-300">
-                            {t(cause.messageKey, cause.params)}
-                        </p>
-                    )}
-                    {origin && (
-                        <p className="mt-3 text-sm text-slate-600 dark:text-slate-300" data-task-origin>
-                            {t(origin.key, origin.params)}
-                        </p>
-                    )}
-
-                    {/* The few facts that usually explain it. */}
-                    <dl className="mt-4 divide-y divide-slate-100 dark:divide-slate-700/60">
-                        <Row label={t("When")} value={when(failure.at)} />
-                        <Row label={t("Task")} value={failure.kind} />
-                        <Row label={t("Step")} value={failure.phase || failure.lastMessage} />
-                        <Row label={t("Model")} value={failure.model} />
-                        <Row label={t("Provider")} value={failure.provider} />
-                        <Row label={t("Endpoint")} value={failure.endpoint} />
-                        <Row label={t("HTTP status")} value={failure.httpStatus} />
-                        <Row label={t("Attempts")} value={failure.attempts} />
-                        <Row label={t("Error code")} value={failure.code} />
-                        <Row label={t("Ran for")} value={ran(failure.elapsedMs)} />
-                        {/* How far it got: the difference between "the model never
-                            answered" and "it answered for 40 seconds then broke". */}
-                        <Row
-                            label={t("Produced")}
-                            value={failure.produced.contentChars || failure.produced.thinkingChars
-                                ? t("{{content}} answer chars, {{thinking}} reasoning chars", { content: failure.produced.contentChars, thinking: failure.produced.thinkingChars })
-                                : t("nothing — it failed before the model replied")}
-                        />
-                    </dl>
-
-                    {failure.causes.length > 0 && (
-                        <div className="mt-4">
-                            <h3 className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                {t("Underlying causes")}
-                            </h3>
-                            <ul className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
-                                {failure.causes.map((c, i) => (
-                                    <li key={i} className="font-mono break-words">↳ {c}</li>
-                                ))}
-                            </ul>
-                        </div>
-                    )}
-
-                    {/* The technical record. Collapsed, because it is for a bug
-                        report rather than for reading. */}
-                    <button
-                        type="button"
-                        data-disclosure="technical-detail"
-                        onClick={() => setShowRaw(v => !v)}
-                        aria-expanded={showRaw}
-                        className="mt-4 flex w-full items-center justify-between rounded-lg bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-200 dark:bg-slate-700/50 dark:text-slate-200 dark:hover:bg-slate-700"
-                    >
-                        <span>{t("Technical detail")}</span>
-                        <ChevronDown className={`h-4 w-4 transition-transform ${showRaw ? 'rotate-180' : ''}`} aria-hidden="true" />
-                    </button>
-
-                    {showRaw && (
-                        <>
-                            {(failure.responseBody || failure.rawResponse) && (
-                                <div className="mt-3">
-                                    <h3 className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                        {t("What the endpoint actually returned")}
-                                    </h3>
-                                    <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">
-                                        {failure.responseBody || failure.rawResponse}
-                                    </pre>
-                                </div>
-                            )}
-                            <div className="mt-3">
-                                <h3 className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                    {t("Full record")}
-                                </h3>
-                                <pre className="max-h-64 select-text overflow-auto rounded-lg bg-slate-900 p-3 text-xs leading-relaxed text-slate-100">
-                                    {JSON.stringify(failure, null, 2)}
-                                </pre>
-                            </div>
-                            {failure.stack && (
-                                <div className="mt-3">
-                                    <h3 className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                        {t("Stack")}
-                                    </h3>
-                                    <pre className="max-h-48 overflow-auto rounded-lg bg-slate-900 p-3 text-2xs leading-relaxed text-slate-300">
-                                        {failure.stack}
-                                    </pre>
-                                </div>
-                            )}
-                        </>
-                    )}
-                </div>
-
-                <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-700">
-                    {back && onOpenOrigin && (
-                        <Button variant="neutral" className="me-auto" onClick={onOpenOrigin}>
-                            {t(back.openKey)}
-                        </Button>
-                    )}
-                    <Button onClick={onClose}>
-                        {t("Close")}
-                    </Button>
-                    <Button onClick={copy}>
-                        {copied ? t("Copied") : t("Copy report")}
-                    </Button>
-                </div>
-            </div>
-        </div>,
-        document.body,
+            <Explain className="mt-4" summary={t("Technical details")}>
+                {origin && <p data-task-origin>{t(origin.key, origin.params)}</p>}
+                <dl className="mt-1 divide-y divide-hairline">
+                    <Row label={t("When")} value={when(failure.at)} />
+                    <Row label={t("Message")} value={failure.message} />
+                    <Row label={t("Task")} value={failure.kind} />
+                    <Row label={t("Step")} value={failure.phase || failure.lastMessage} />
+                    <Row label={t("Model")} value={failure.model} />
+                    <Row label={t("Provider")} value={failure.provider} />
+                    <Row label={t("Endpoint")} value={failure.endpoint} />
+                    <Row label={t("HTTP status")} value={failure.httpStatus} />
+                    <Row label={t("Attempts")} value={failure.attempts} />
+                    <Row label={t("Error code")} value={failure.code} />
+                    <Row label={t("Ran for")} value={ran(failure.elapsedMs)} />
+                    {/* How far it got: the difference between "the model never
+                        answered" and "it answered for 40 seconds then broke". */}
+                    <Row
+                        label={t("Produced")}
+                        value={produced?.contentChars || produced?.thinkingChars
+                            ? t("{{content}} answer chars, {{thinking}} reasoning chars", { content: fmt(produced.contentChars), thinking: fmt(produced.thinkingChars) })
+                            : t("nothing — it failed before the model replied")}
+                    />
+                    <Row label={t("Underlying causes")} value={failure.causes?.join(' · ')} />
+                </dl>
+                {(failure.responseBody || failure.rawResponse) && (
+                    <Raw title={t("What the endpoint actually returned")}>{(failure.responseBody || failure.rawResponse)!}</Raw>
+                )}
+                <Raw title={t("Full record")} rawRef={record}>{JSON.stringify(failure, null, 2)}</Raw>
+                <Button
+                    size="sm"
+                    className="mt-3"
+                    onClick={copy}
+                    icon={copied ? <Check className="h-4 w-4" aria-hidden="true" /> : <Copy className="h-4 w-4" aria-hidden="true" />}
+                >
+                    {copied ? t("Copied") : t("Copy for a bug report")}
+                </Button>
+            </Explain>
+        </Modal>
     );
 }

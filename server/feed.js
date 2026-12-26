@@ -1520,7 +1520,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
     if (write || Object.keys(streamWrites).length) {
         // The page already says the lesson is being written, or why not.
     } else if (anyDegradedServed && !excluded('notice-ai') && aiEnabled && !aiModelChosen) {
-        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
+        if (scoped || projectScope) items.unshift({ key: 'notice-ai', kind: 'notice', message: 'New lessons need an AI model. Everything already here keeps working.' });
     } else if (anyDegradedServed && !excluded('notice-ai') && (openingPage || !homeStream)) {
         // On Today only at the top: a later page's head lands inside the
         // course block the reader is in and would cut it in two.
@@ -1565,7 +1565,7 @@ export function composeFeed({ limit = 15, excludeKeys = new Set(), gate = getGat
                     message: 'AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.',
                 });
             } else if (!aiModelChosen) {
-                items.push({ key: 'notice-ai', kind: 'notice', message: 'Choose a model in Settings → AI & Models.' });
+                items.push({ key: 'notice-ai', kind: 'notice', message: 'New lessons need an AI model. Everything already here keeps working.' });
             } else if (firstPage && !building) {
                 // While a course is written, Today's 'Start here' card already
                 // says the first lesson is coming; this would say it twice.

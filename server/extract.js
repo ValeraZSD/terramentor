@@ -64,13 +64,13 @@ const PPTX_PART_CAP = 32 * 1024 * 1024;
 export function assertZipSafe(zip, limits = OFFICE_ZIP_LIMITS) {
     const names = Object.keys(zip.files);
     if (names.length > limits.maxEntries) {
-        throw new KeyedError('Archive has too many entries ({{entries}} > {{max}}); refusing as a possible zip bomb.', { entries: names.length, max: limits.maxEntries });
+        throw new KeyedError('This file is too large to open safely. Split it, or add only the part you need.');
     }
     let total = 0;
     for (const name of names) {
         total += zip.files[name]?._data?.uncompressedSize || 0;
         if (total > limits.maxTotalBytes) {
-            throw new KeyedError('Archive expands too large (> {{mb}} MB uncompressed); refusing as a possible zip bomb.', { mb: Math.round(limits.maxTotalBytes / 1024 / 1024) });
+            throw new KeyedError('This file is too large to open safely. Split it, or add only the part you need.');
         }
     }
 }
@@ -461,7 +461,7 @@ export async function extractText(buffer, filename) {
         // Unknown extension: accept it iff it reads as text. A ZIP/archive or
         // any other binary is declined with a reason the user can see.
         if (isZip(buffer)) {
-            throw new KeyedError('Looks like a binary archive (ZIP/Office/jar). Only text-based files and PDF/DOCX/XLSX/PPTX are supported.');
+            throw new KeyedError("The app can't read this kind of file. Add a PDF, Word, PowerPoint, Excel or text file instead.");
         }
         const utf16 = decodeUtf16Bom(buffer);
         if (utf16 === null ? looksBinary(buffer) : garbledUtf16(utf16)) {
@@ -472,6 +472,6 @@ export async function extractText(buffer, filename) {
     }
 
     text = clamp(text.trim());
-    if (!text) throw new KeyedError('No extractable text found in file.');
+    if (!text) throw new KeyedError('This file has no text the app can read. If it is a scan, add its pages as pictures.');
     return { text, kind, meta };
 }

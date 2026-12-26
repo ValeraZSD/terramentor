@@ -163,7 +163,7 @@ export default function VaultPanel({
             if (d.recovery_status === 'recovered') {
                 addToast('success', tr("Math recovered"), tr("\"{{title}}\": {{count}} pages re-read via {{method}}.", { title: d.title, count: recovered, method: method === 'vision' ? tr("a vision model") : method === 'mixed' ? tr("a vision model and OCR") : 'OCR' }));
             } else if (d.recovery_status === 'failed') {
-                addToast('error', tr("Math recovery failed"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
+                addToast('error', tr("The maths in your PDF wasn't restored"), `"${d.title}": ${RECOVERY_FAIL_REASONS[reason] ? tr(RECOVERY_FAIL_REASONS[reason]) : tr("the pages could not be re-read.")}`);
             } else if (d.recovery_status === 'skipped') {
                 addToast('info', tr("No recovery needed"), tr("\"{{title}}\": the text layer looks clean — no dropped formulas detected.", { title: d.title }));
             }
@@ -181,7 +181,7 @@ export default function VaultPanel({
             toastManualRecoveryOutcomes(next);
             setDocs(next);
         } catch (e: any) {
-            if (!silent) addToast('error', tr("Failed to load vault"), e.message);
+            if (!silent) addToast('error', tr("Couldn't load your files"), e.message);
         } finally {
             if (!silent) setLoading(false);
         }
@@ -269,7 +269,7 @@ export default function VaultPanel({
             }
             await refresh();
         } catch (e: any) {
-            addToast('error', tr("Upload failed"), e.message);
+            addToast('error', tr("The upload didn't finish"), e.message);
             // The batches before the failed one were added.
             await refresh(true);
         } finally {
@@ -289,7 +289,7 @@ export default function VaultPanel({
         // the notice itself: which files, how full the library is and how to make room, not behind a press.
         const noRoom = failed.filter(f => f.reason === 'no_room');
         if (noRoom.length) {
-            const [message, names] = noRoomNotice(noRoom) ?? [tr("Upload failed")];
+            const [message, names] = noRoomNotice(noRoom) ?? [tr("The upload didn't finish")];
             addToast('error', message, names && `${tr("{{count}} files were not added", { count: noRoom.length })}\n${names}`);
         }
         failed.filter(f => f.reason !== 'no_room').forEach(f => addToast('error', tr("Couldn't read \"{{title}}\"", { title: f.title }), serverText(f) ?? f.error));
@@ -307,7 +307,7 @@ export default function VaultPanel({
             await api.deleteDocument(doc.id);
             setDocs(prev => prev.filter(d => d.id !== doc.id));
         } catch (e: any) {
-            addToast('error', tr("Failed to remove file"), e.message);
+            addToast('error', tr("The file wasn't removed"), e.message);
         }
     };
 

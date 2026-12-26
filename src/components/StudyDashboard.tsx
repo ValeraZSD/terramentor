@@ -21,7 +21,7 @@ import { DashboardSection, ToolGrid, ToolRow } from './dashboard/DashboardSectio
 import { CourseStanding } from './dashboard/CourseStanding';
 import { PhaseProgress } from './dashboard/PhaseProgress';
 import { ProjectStudyTimeSection } from './studyTime/StudyTime';
-import { todayStr } from '../utils/tree';
+import { isWrittenInPhases, todayStr } from '../utils/tree';
 import { topLevelWords } from '../utils/outlineWords';
 import { pretty } from '../utils/locale';
 import { useTranslation } from 'react-i18next';
@@ -93,7 +93,7 @@ export default function StudyDashboard() {
         void useStore.getState().loadPaceData(currentProjectId);
         const result = await useStore.getState().loadDashboard(currentProjectId);
         if (!result.success) {
-            addToast('error', tr("Failed to refresh dashboard"), result.error);
+            addToast('error', tr("Couldn't refresh this page"), result.error);
         }
     };
 
@@ -143,6 +143,9 @@ export default function StudyDashboard() {
     // A topic finished or a question set made: the course is being studied, and
     // finding where to start is no longer the page's question. The offer moves to Tools (`PlacementTool`).
     const underWay = stats.completedNodes > 0 || quizSummary.totalQuizzes > 0;
+    // Creating it stopped before its first topic: "Continue creating" is the
+    // one thing to do here, so nothing beside it asks for topics by hand.
+    const stoppedEmpty = stats.totalNodes === 0 && isWrittenInPhases(project) && !project.ai_generating;
 
     // Hero task — the most urgent learning item, and the page's ONE primary.
     const nextUp = (
@@ -328,7 +331,7 @@ export default function StudyDashboard() {
                 {/* A creation that stopped before it finished this course (the
                     app closed mid-run, a failure) is carried on from here. It
                     renders nothing for a course with nothing missing. */}
-                {currentProjectId && <ContinueCreationCard projectId={currentProjectId} />}
+                {currentProjectId && <ContinueCreationCard projectId={currentProjectId} primary={stoppedEmpty} />}
 
                 {/* Bands: the one thing to do; how it is going; the cards; the
                     phases, full width so every bar is one long row; and the time studied
@@ -340,7 +343,7 @@ export default function StudyDashboard() {
                     page's shape from one day to the next. */}
                 <DashboardBands bands={[
                     { key: 'next', minRem: 0, slots: [
-                        { key: 'next', node: nextUp },
+                        { key: 'next', node: stoppedEmpty ? null : nextUp },
                     ] },
                     { key: 'standing', minRem: 0, slots: [
                         {

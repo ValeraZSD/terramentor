@@ -2,6 +2,13 @@ import { FeedNoticeCard } from '../../types';
 import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { k } from '../../i18n';
+import { useAppNavigate } from '../../hooks/useAppNavigate';
+import { Button } from '../ui/Button';
+
+const AI_OFF = k("AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons.");
+const NO_MODEL = k("New lessons need an AI model. Everything already here keeps working.");
+/** The notices with one thing to do about them: the button does it. */
+const NEEDS_AI = new Set<string>([AI_OFF, NO_MODEL]);
 
 /**
  * The sentences `composeFeed` can send, mirrored so the extractor sees
@@ -18,10 +25,10 @@ export const NOTICE_MESSAGES = [
     k("Personalized lessons are being prepared in the background — meanwhile the feed serves each topic's overview and saved questions."),
     // Says "lessons already written" because the stream under it serves them:
     // "built from your notes" sat above a full AI lesson and read as a lie.
-    k("AI is off: the feed shows lessons already written, your notes, saved questions and reviews. Turn it on in Settings → AI & Models for new lessons."),
+    AI_OFF,
     k("You're all caught up — nothing scheduled, no reviews due. Open a course to get ahead."),
     k("You're all caught up in this course — every topic is finished and no review is due."),
-    k("Choose a model in Settings → AI & Models."),
+    NO_MODEL,
     k("This course has no topics yet — add some from its Outline tab."),
     k("None of your courses has any topics yet — open one and add some from its Outline tab."),
     k("That's today's cards done — more come back tomorrow."),
@@ -33,13 +40,19 @@ export const NOTICE_MESSAGES = [
 /** Quiet system card: AI-off notice, all-caught-up, catch-up explainer. */
 export default function NoticeCard({ card }: { card: FeedNoticeCard }) {
     const { t } = useTranslation();
+    const navigate = useAppNavigate();
     return (
         <section
             aria-label={t("Notice")}
-            className="flex items-start gap-3 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 canvas-card-notice scroll-mt-20"
+            className="flex flex-wrap items-center gap-3 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 canvas-card-notice scroll-mt-20"
         >
-            <Info className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0 mt-0.5" aria-hidden="true" />
-            <p className="text-sm text-slate-600 dark:text-slate-300">{t(card.message)}</p>
+            <div className="flex min-w-0 flex-1 basis-60 items-start gap-3">
+                <Info className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="text-sm text-secondary">{t(card.message)}</p>
+            </div>
+            {NEEDS_AI.has(card.message) && (
+                <Button size="sm" onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>
+            )}
         </section>
     );
 }

@@ -1,5 +1,6 @@
-import type { AITaskFailure, LessonWrite } from '../types';
+import type { AITaskFailure, AITaskSummary, LessonWrite } from '../types';
 import { k } from '../i18n';
+import { failureMessage } from './serverText';
 
 /** What a failure record must carry for a cause to be named: the message, and
  *  whichever of the record's facts the thrower knew. */
@@ -8,6 +9,8 @@ export type FailureFacts = Pick<AITaskFailure, 'message'> & Partial<AITaskFailur
 /** A request longer than the model's context. Read from the message, not the
  *  status: providers send it as a 400, a 413 or a 500, each in its own words. */
 const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )?too long|too many tokens|input token count/i;
+/** Not a 429: "too many tokens per minute" is a pace, and it lifts by itself. */
+export const tooLong = (f: FailureFacts): boolean => f.httpStatus !== 429 && TOO_LONG.test(f.message || '');
 
 /** A spending limit the learner set at the provider is used up. Each provider
  *  sends it with another status (OpenRouter 403 or 402, OpenAI 429, Anthropic
@@ -15,7 +18,9 @@ const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )
  *  server/spendLimit.js. Read from the record's body too: the message keeps
  *  only the body's first 300 characters, and OpenRouter's `source` comes last. */
 const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
-const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`);
+/** The app's own sentence for it (AI_LIMIT, server/clientError.js), passed on by a check that ran before the call. */
+const SAID_LIMIT = /spending limit you set at your AI provider/i;
+const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`) || SAID_LIMIT.test(f.message || '');
 
 /** The account at the provider has no credit left: OpenRouter's 402
  *  ("Insufficient credits", `openrouter_credits`), OpenAI's 429
@@ -26,9 +31,7 @@ const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message |
  *  Not OpenAI's wording "exceeded your current quota": Gemini's free-tier
  *  rate limit says it too, and that one lifts in a minute; OpenAI's own
  *  empty account carries `insufficient_quota` beside it. */
-const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
-/** The sentence for it: a card shows "Add credits" only under this one. */
-export const OUT_OF_CREDIT = k("Your account at the AI provider is out of credit. Add credit there, then try again.");
+const NO_CREDIT = /insufficient[_ ](credits?|quota|funds|(account )?balance)|openrouter_credits|requires more credits|credit balance is too low|exceeded_current_quota|no resource package|package has expired|arrearage/i;
 const outOfCredit = (f: FailureFacts): boolean => NO_CREDIT.test(`${f.message || ''} ${f.responseBody || ''}`);
 
 /** Where the learner adds credit, for the providers whose page is known: the
@@ -39,6 +42,19 @@ export function addCreditUrl(f: FailureFacts | null | undefined): string | null 
     let host = '';
     try { host = new URL(f.endpoint || '').hostname; } catch { return null; }
     return host === 'openrouter.ai' || host.endsWith('.openrouter.ai') ? 'https://openrouter.ai/settings/credits' : null;
+}
+
+/** Nothing answered at the model's address: the one thing to check, by where
+ *  it is. The words and the local names are server/ai.js `unreachable`'s. */
+function unreachable(endpoint: string | null | undefined): { messageKey: string; params?: Record<string, unknown> } {
+    let url: URL;
+    try { url = new URL(endpoint || ''); } catch {
+        return { messageKey: k("Can't reach your AI model. Check that it is running, or that you are online.") };
+    }
+    if (/^(localhost|127(\.\d+){3}|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/i.test(url.hostname)) {
+        return { messageKey: k("The AI model app on this computer isn't running. Open it, then try again.") };
+    }
+    return { messageKey: k("Can't reach {{who}}. Check its address and your connection."), params: { who: url.host } };
 }
 
 /** What the provider itself said, without the request line and the JSON
@@ -60,26 +76,6 @@ export function providerWords(f: FailureFacts): string {
     return fromBody(f.responseBody) ?? fromBody(tail) ?? message;
 }
 
-/** Would the same request, sent again unchanged, likely get through? Yes for a
- *  passing fault (a rate limit, a server error, a timeout, a model that looped
- *  or answered empty or out of shape); no for one that only a settings change
- *  fixes (a refused key, an unknown model, nothing listening, no model chosen),
- *  and no when the record says too little to tell. Decides which of "Try
- *  again" and "Set up AI" a creation that stopped before it made a project
- *  offers first. */
-export function retryMayHelp(f: FailureFacts | null): boolean {
-    if (!f) return false;
-    // A refusal that says it is final: sending it again changes nothing.
-    if (f.final) return false;
-    const msg = (f.message || '').toLowerCase();
-    if (f.looped || f.emptyReply || f.stalled || f.interrupted) return true;
-    if (TOO_LONG.test(msg)) return false;
-    if (spentLimit(f) || outOfCredit(f)) return false;
-    if (f.httpStatus != null) return f.httpStatus === 408 || f.httpStatus === 425 || f.httpStatus === 429 || f.httpStatus >= 500;
-    if (/econnrefused|failed to fetch|fetch failed|networkerror|no model selected/i.test(msg)) return false;
-    return /abort|timeout|timed out|did not answer in time|json|parse|unexpected token/i.test(msg);
-}
-
 /** The likeliest cause, in words, for the handful of failures that are
  *  recognisable from the record alone. Returns a messageKey plus params — the
  *  SAME shape the server's creation frames use, and callers render it
@@ -90,11 +86,9 @@ export function retryMayHelp(f: FailureFacts | null): boolean {
  *  inside a ternary is the shape i18n-source-gates' colon rule reads as an
  *  untranslated false branch.
  *
- *  Read by the failure dialog of a background task (TaskFailureModal) and by
- *  the screen of a course creation that stopped (CreationProgress), and by a
- *  topic's page whose lesson could not be written, which shows no raw reply
- *  (`rawShown: false`). */
-export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: boolean } = {}): { messageKey: string; params?: Record<string, unknown> } | null {
+ *  No sentence points at the raw reply or names the model's id: where those
+ *  are kept, they wait under a closed "Technical details". */
+export function plainCause(f: FailureFacts): { messageKey: string; params?: Record<string, unknown> } | null {
     const msg = (f.message || '').toLowerCase();
     // A final refusal names its own cause (server/tasks.js finalSentence).
     if (f.final && f.messageKey) {
@@ -112,7 +106,9 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k("The provider refused the request because a spending limit set there is used up. Raise the limit on the provider's site to go on.") };
     }
     if (outOfCredit(f)) {
-        return { messageKey: OUT_OF_CREDIT };
+        // Named where the page to pay on is known: the button beside it goes there.
+        if (addCreditUrl(f)) return { messageKey: k("Your {{who}} account is out of credit. Add credit there, then try again."), params: { who: 'OpenRouter' } };
+        return { messageKey: k("Your account at the AI provider is out of credit. Add credit there, then try again.") };
     }
     if (f.looped) {
         return { messageKey: k('The model went round in circles, saying the same thing over and over, and was stopped. Try again, or pick another model in Settings → AI & Models.') };
@@ -127,18 +123,15 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         return { messageKey: k('The model sent back an empty reply. Try again; if it keeps happening, pick another model in Settings → AI & Models.') };
     }
     if (f.httpStatus === 401 || f.httpStatus === 403) {
-        return { messageKey: k('The provider did not accept the API key. Check the key in Settings → AI & Models.') };
+        return { messageKey: k("The AI provider didn't accept your key. Check it in Settings → AI & Models.") };
     }
     if (f.httpStatus === 402) {
-        return { messageKey: k('The provider refused the request for billing reasons — the account is out of credit or the model is not on your plan.') };
+        return { messageKey: k("Your account at the AI provider has no credit left, or this model isn't on your plan. Check it on the provider's site.") };
     }
     if (f.httpStatus === 404) {
-        if (f.model) {
-            return { messageKey: k('The model "{{model}}" was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.'), params: { model: f.model } };
-        }
-        return { messageKey: k('The model was not found. It may have been renamed or removed, or was never installed. Pick another in Settings → AI & Models.') };
+        return { messageKey: k("The AI model wasn't found. Pick another one in Settings → AI & Models.") };
     }
-    if (TOO_LONG.test(msg)) {
+    if (tooLong(f)) {
         return { messageKey: k('What was sent was longer than the model can read at once. Send less (fewer or shorter files, a shorter conversation), or pick a model that can read more in Settings → AI & Models.') };
     }
     if (f.httpStatus === 429) {
@@ -146,49 +139,125 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
         // in server/ai.js), so saying "retrying usually works" after several
         // attempts is advice that has already been taken and failed.
         if ((f.attempts ?? 1) > 1) {
-            return { messageKey: k('The provider is limiting requests and still refused after {{attempts}} tries. Wait a while, or pick another model in Settings → AI & Models.'), params: { attempts: f.attempts } };
+            return { messageKey: k('The AI provider is limiting requests right now. Wait a few minutes and try again, or pick another model in Settings → AI & Models.') };
         }
         return { messageKey: k('The provider is limiting requests right now. Wait a moment and try again.') };
     }
     if (f.httpStatus != null && f.httpStatus >= 500) {
-        return { messageKey: k('The model failed on its side. Try again in a moment. If it runs on this computer, it may need more video memory than is free.') };
+        return { messageKey: k("The AI model had a problem on its side. Try again in a moment.") };
     }
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
-        return { messageKey: k('The model could not be reached. If it runs on this computer, check that it is started.') };
+        return unreachable(f.endpoint);
     }
-    if (/abort|timeout|timed out|did not answer in time/i.test(msg)) {
+    // Only where no status came back: a refusal that has one said why itself.
+    if (f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(msg)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
         // opposite: a model that talked the whole time without answering. The
         // record distinguishes them, so let it.
         if ((f.produced?.thinkingChars ?? 0) > 0 && !f.produced?.contentChars) {
             return { messageKey: k('The time ran out while the model was still thinking, before it began the answer. Pick another model in Settings → AI & Models, or choose less thinking there if the model offers it.') };
         }
-        return { messageKey: k('The request took too long and was given up on.') };
+        return { messageKey: k("The AI model took too long to answer. Try again.") };
     }
     if (/no model selected/i.test(msg)) {
-        return { messageKey: k('No model is configured. Pick one in Settings → AI & Models.') };
+        return { messageKey: k("No AI model is chosen yet. Pick one in Settings → AI & Models.") };
     }
-    if (/json|parse|unexpected token/i.test(msg)) {
-        if (!rawShown) {
-            return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often.') };
-        }
-        return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often; the reply is below.') };
+    if (f.httpStatus == null && /json|parse|unexpected token/i.test(msg)) {
+        return { messageKey: k("The AI's answer could not be used. Try again; if it keeps happening, pick another model in Settings → AI & Models.") };
     }
     return null;
 }
 
+/** What did not happen, as the learner would say it: the heading of a failure
+ *  dialog. The job's own title (the topic, the course) stands under it. */
+const NOT_DONE: Record<AITaskSummary['kind'], string> = {
+    today_chat: k("Your question wasn't answered"),
+    quiz: k("Your quiz wasn't made"),
+    mastery_check: k("Your mastery check wasn't made"),
+    flashcards: k("Your flashcards weren't made"),
+    create_project: k("Your course wasn't created"),
+    short_course: k("Your short course wasn't created"),
+    widget: k("The visual wasn't made"),
+    visual: k("The visual wasn't made"),
+    feed: k("The next lessons weren't written"),
+    embed: k("Search wasn't updated"),
+    bulk: k("The study material wasn't finished"),
+    recover: k("The maths in your PDF wasn't restored"),
+    placement: k("Your placement wasn't prepared"),
+    atlas: k("The names on your atlas weren't written"),
+    media_describe: k("Your pictures weren't described"),
+    srs_optimize: k("Your review times weren't adjusted"),
+    search_words: k("The search words weren't written"),
+    instruments: k("Your practice wasn't made"),
+    find_photos: k("The photos weren't added"),
+};
+export function notDoneKey(f: Pick<AITaskFailure, 'kind' | 'projectId'>): string {
+    // A course that has its row keeps what was written: it is unfinished, not gone.
+    if (f.kind === 'create_project' && f.projectId != null) return k("Your course isn't finished yet");
+    return NOT_DONE[f.kind as AITaskSummary['kind']] ?? k("This wasn't finished");
+}
+
+/**
+ * Why it failed, in one sentence a person can use, already translated. The
+ * dialog and the task bar both say this one: a cause the app recognises, else
+ * the app's own sentence, else a plain line. What the provider or the program
+ * wrote ("Chat request to https://… failed (402): {…") is never it; that stays
+ * under the dialog's details.
+ */
+export function failureReason(f: FailureFacts, t: (key: string, params?: Record<string, unknown>) => string): string {
+    const cause = plainCause(f);
+    if (cause) return t(cause.messageKey, cause.params);
+    return (f.messageKey ? failureMessage(f) : undefined)
+        ?? t("Something unexpected stopped it. Trying again usually helps.");
+}
+
+/** AI is held back on purpose (a site's or an account's pause), said in a
+ *  sentence of its own. Not every final refusal is one: no model connected is
+ *  for the learner to put right, and one without a sentence only ended the run. */
+export const isPause = (f: FailureFacts): boolean => !!f.final && !f.noModel && !!f.messageKey;
+
+/** The app's own refusals that only Settings can lift: no model chosen, one
+ *  that is not installed, a job's connection removed, a wrong address, a ChatGPT sign-in that ended. */
+const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose another under settings|check the address and the key|sign in (again )?under settings/i;
+
+/**
+ * What the reader can do about it, for the one button that matters:
+ * - `credit`: pay at the provider (its page is known, `addCreditUrl`);
+ * - `settings`: a key, a model or a connection to put right;
+ *   after either of them the reader comes back, so "Try again" stands beside it;
+ * - `wait`: nothing to press here, it passes by itself or was said to be final;
+ * - `again`: start it once more. So is a model out of reach: the reason says
+ *   what to check, and trying is what comes after it.
+ */
+export type FailureFix = 'credit' | 'settings' | 'wait' | 'again';
+export function failureFix(f: FailureFacts): FailureFix {
+    if (f.interrupted) return 'again';
+    if (f.noModel) return 'settings';
+    if (isPause(f)) return 'wait';
+    if (!spentLimit(f) && addCreditUrl(f)) return 'credit';
+    if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || tooLong(f)) return 'settings';
+    if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
+    return 'again';
+}
+
+/** Nothing broke: the app was closed, or the site or the account has AI paused.
+ *  Said without the red mark of a fault. */
+export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || isPause(f);
+
 /** A topic's failed lesson write (`LessonWrite`, from feedGen's record of the
- *  burst that failed) as the facts `plainCause` and `retryMayHelp` read. */
+ *  burst that failed) as the facts `plainCause` and `failureFix` read. */
 export function lessonFailureFacts(write: LessonWrite): FailureFacts {
     return {
         message: write.reason || '',
         httpStatus: write.httpStatus ?? null,
         model: write.model ?? null,
+        endpoint: write.endpoint ?? null,
         attempts: write.attempts ?? null,
         looped: write.looped ?? null,
         emptyReply: write.emptyReply ?? null,
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
+        noModel: write.noModel ?? null,
         messageKey: write.messageKey ?? null,
         params: write.params ?? null,
         // Only an empty reply says what it spent; nothing else is claimed.

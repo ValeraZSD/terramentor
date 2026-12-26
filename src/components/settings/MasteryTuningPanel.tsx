@@ -31,7 +31,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
             setLast(r);
             addToast('success', r.accepted ? tr("Topic progress tuned") : tr("Defaults kept"), r.accepted
                 ? tr("Learning rate {{p_T}}, slip {{p_S}} — fitted to your own attempts.", { p_T: num(r.params.p_T, { decimals: 2 }), p_S: num(r.params.p_S, { decimals: 2 }) })
-                : (r.reason || ''));
+                : tr("Your current settings already fit best, so nothing changed."));
             await load();
         } catch (e: any) {
             addToast('error', tr("Could not update topic progress"), e.message);
@@ -77,7 +77,7 @@ export default function MasteryTuningPanel({ active }: { active: boolean }) {
                 <p data-testid="bkt-last-result">
                     {last.accepted
                         ? tr("Accepted: held-out loss {{fmt}} → {{fmt2}} over {{valAttempts}} attempts.", { count: last.stats.valAttempts, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted), valAttempts: last.stats.valAttempts })
-                        : tr("Not applied: {{reason}} (held-out loss {{fmt}} vs {{fmt2}}).", { reason: last.reason, fmt: fmt(last.stats.valDefault), fmt2: fmt(last.stats.valFitted) })}
+                        : tr("Your current settings already fit best, so nothing changed.")}
                 </p>
             )}
         >

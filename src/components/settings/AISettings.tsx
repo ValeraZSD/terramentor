@@ -459,7 +459,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
         const next = !aiEnabledRef.current;
         aiEnabledSaver(next, on => { aiEnabledRef.current = on; setAiEnabled(on); }, () => writeSetting('ai_enabled', String(next)))
             .then(() => { announceAI(); void refreshTalk(); })
-            .catch((e: any) => addToast('error', tr("Failed to save"), e?.message));
+            .catch((e: any) => addToast('error', tr("That wasn't saved"), e?.message));
     };
 
     // The models list doubles as the picker for both providers; each provider
@@ -489,7 +489,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             for await (const progress of api.pullModel(modelToInstall)) {
                 setInstallProgress(progress);
                 if (progress.error) {
-                    setInstallError(serverText(progress) ?? progress.error);
+                    setInstallError(failureText(new Error(serverText(progress) ?? progress.error), tr("That did not go through. Try again.")));
                     break;
                 }
                 if (progress.done) {
@@ -514,8 +514,8 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 }
             }
         } catch (e: any) {
-            setInstallError(e.message);
-            addToast('error', tr("Failed to install model"), e.message);
+            setInstallError(failureText(e, tr("That did not go through. Try again.")));
+            addToast('error', tr("The model wasn't installed"), e.message);
         } finally {
             setInstalling(false);
             setInstallingModelId(null);
@@ -546,7 +546,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             }
             await loadModels();
         } catch (e: any) {
-            addToast('error', tr("Failed to delete model"), e.message);
+            addToast('error', tr("The model wasn't removed"), e.message);
         }
     };
 
@@ -770,7 +770,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         </div>
                                     )}
                                     {installError && !installingModelId && (
-                                        <p className="mt-2 px-3 py-2 rounded-lg bg-danger-soft border border-danger-line text-sm text-danger">
+                                        <p className="mt-2 px-3 py-2 rounded-lg bg-warning-soft border border-warning-line text-sm text-warning">
                                             {installError}
                                         </p>
                                     )}

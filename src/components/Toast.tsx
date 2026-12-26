@@ -1,15 +1,28 @@
 import { useState, useEffect, useRef } from 'react';
 import { useStore } from '../store';
-import { CheckCircle, XCircle, Info, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Info, X } from 'lucide-react';
 import type { Toast } from '../types';
 import Modal from './Modal';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
+import { isSentence, plainReason } from '../utils/failureText';
+
+/** A reason this short is said on the toast itself. Longer, or a list of
+ *  lines, it waits behind a press. */
+const REASON_MAX = 180;
+
+/** What a toast says under its line, and whether there is more behind a press. */
+function secondLine(toast: Toast): { reason: string | null; more: boolean } {
+    if (!toast.details?.trim()) return { reason: null, more: false };
+    const plain = plainReason(toast.details);
+    if (plain && plain.length <= REASON_MAX && !plain.includes('\n')) return { reason: plain, more: false };
+    return { reason: null, more: true };
+}
 
 const getIcon = (type: string) => {
     switch (type) {
         case 'success': return <CheckCircle className="w-5 h-5 shrink-0 text-green-500" />;
-        case 'error': return <XCircle className="w-5 h-5 shrink-0 text-red-500" />;
+        case 'error': return <AlertTriangle className="w-5 h-5 shrink-0 text-warning" />;
         default: return <Info className="w-5 h-5 shrink-0 text-blue-500" />;
     }
 };
@@ -17,7 +30,7 @@ const getIcon = (type: string) => {
 const getBgColor = (type: string) => {
     switch (type) {
         case 'success': return 'bg-green-50 dark:bg-green-900/30 border-green-200 dark:border-green-800';
-        case 'error': return 'bg-red-50 dark:bg-red-900/30 border-red-200 dark:border-red-800';
+        case 'error': return 'bg-warning-soft border-warning-line';
         default: return 'bg-blue-50 dark:bg-blue-900/30 border-blue-200 dark:border-blue-800';
     }
 };
@@ -31,6 +44,10 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
     onRelease: (id: string) => void;
 }) {
     const { t: tr } = useTranslation();
+    const { reason, more } = secondLine(toast);
+    // It came with a reason nobody could read: the way on is said instead,
+    // unless the title is a whole sentence, which says it already.
+    const unread = toast.type === 'error' && more && !plainReason(toast.details) && !isSentence(toast.message);
     const hover = useRef(false);
     const focus = useRef(false);
     const sync = () => (hover.current || focus.current ? onHold : onRelease)(toast.id);
@@ -65,7 +82,7 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                 className={`flex items-start gap-3 p-4 rounded-xl border shadow-lg transition-all ${blip ? 'animate-toast-blip' : ''} ${getBgColor(toast.type)}`}
             >
                 {getIcon(toast.type)}
-                {toast.details ? (
+                {more ? (
                     <button
                         type="button"
                         data-toast-body
@@ -73,13 +90,15 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
                         className="flex-1 min-w-0 text-start cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-accent"
                     >
                         <span className="block break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</span>
-                        <span className="block text-sm text-slate-500 dark:text-slate-400 mt-1 truncate">
-                            {tr("Click for details")}
+                        {unread && <span className="block text-sm text-normal mt-0.5">{tr("Try again in a moment.")}</span>}
+                        <span className="block text-sm text-muted mt-1 underline underline-offset-2">
+                            {tr("Details")}
                         </span>
                     </button>
                 ) : (
                     <div className="flex-1 min-w-0">
                         <p className="break-words text-sm font-medium text-slate-900 dark:text-white">{toast.message}</p>
+                        {reason && <p className="mt-0.5 break-words text-sm text-normal">{reason}</p>}
                     </div>
                 )}
                 {toast.action && (
@@ -160,7 +179,7 @@ export default function ToastContainer() {
             <Modal
                 isOpen={!!detailToast}
                 onClose={() => setDetailToast(null)}
-                title={detailToast?.type === 'error' ? tr("Error Details") : tr("Details")}
+                title={tr("Details")}
                 footer={(
                     <Button onClick={() => setDetailToast(null)}>
                         {tr("Close")}

@@ -834,7 +834,7 @@ section('Model jobs: a refused save puts the control back and says so');
         await press(radio('ocr'));
         check('a refused mode change goes back to the stored mode', radio('auto').checked && !radio('ocr').checked,
             ['auto', 'ocr', 'vision', 'off'].filter((v) => radio(v).checked).join(','));
-        check('…and a "Failed to save" toast is shown', toasts.includes('error:Failed to save'), toasts.join(' | '));
+        check('…and a toast says it was not saved', toasts.includes("error:That wasn't saved"), toasts.join(' | '));
 
         // Half written: the on/off half is stored, the vision half refused.
         // What is stored is "off", which is neither the old mode nor a guess.
@@ -871,7 +871,7 @@ section('Model jobs: a refused save puts the control back and says so');
         const sw = sw0();
         if (!sw) { check('the semantic search switch is found', false); return; }
         await press(sw);
-        check('a refused semantic-search switch says "Failed to save"', toasts.includes('error:Failed to save'), toasts.join(' | ') || 'no toast');
+        check('a refused semantic-search switch says it was not saved', toasts.includes("error:That wasn't saved"), toasts.join(' | ') || 'no toast');
     });
     globalThis.__api = undefined;
 }

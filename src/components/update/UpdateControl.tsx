@@ -100,7 +100,7 @@ export default function UpdateControl({ noButton = false, iconOnly = false }: {
                 variant: 'subtle' as const,
             }
             : view.kind === 'failed'
-                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("Update failed"), variant: 'subtle' as const }
+                ? { icon: <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />, label: t("The update didn't finish"), variant: 'subtle' as const }
                 // A down arrow: pressing it downloads. A release's number names
                 // it; a nightly's is a date stamp too long for a header, so that
                 // one just says an update is there.

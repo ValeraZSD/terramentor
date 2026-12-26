@@ -26,7 +26,7 @@
  */
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertCircle, CheckCircle2, Circle, CircleDashed, ListTree, Loader2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Circle, CircleDashed, CirclePause, ExternalLink, ListTree, Loader2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useAccentVars } from '../../hooks/useAccentVars';
@@ -38,14 +38,13 @@ import { useStudyClock } from '../../hooks/useStudyClock';
 import { isDarkTheme, useStore } from '../../store';
 import { motionReduced } from '../../utils/accessibility';
 import { isRtl } from '../../utils/direction';
-import { plainCause, retryMayHelp } from '../../utils/failureCause';
-import { storedError } from '../../utils/serverText';
-import { Button, IconButton } from '../ui/Button';
+import { addCreditUrl, failureFix, tooLong, failureIsCalm } from '../../utils/failureCause';
+import { Button, ButtonLink, IconButton } from '../ui/Button';
 import OwnLine from '../ui/OwnLine';
 import ProgressBar from '../ui/ProgressBar';
 import { cx } from '../ui/vocabulary';
 import CreationScene, { type SceneFrame } from './CreationScene';
-import { useRunProgress } from './CreationProgress';
+import { stoppedWords, useRunProgress } from './CreationProgress';
 import RunDetails from './RunDetails';
 import { type IslandsEnv, type IslandWords, seaInk } from './islands/islandsScene.js';
 import { foldScene, openingOf, type PhaseStand, phaseStands, type SceneMemory } from './sceneState';
@@ -368,13 +367,11 @@ function RunScreen({ run }: { run: CreationRun }) {
         bar = building ? progress.track?.share ?? null : null;
         busy = bar === null && current !== 'queued';
     } else {
-        // A failure in words, from the server's record of it (CreationProgress
-        // says why an error made here must not pass for the model's own). The
-        // raw message is in the Outline, for anyone who has to report it.
-        const cause = run.status === 'error' && run.failure ? plainCause(run.failure) : null;
-        now = run.status === 'cancelled' ? t("Creation stopped")
-            : run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
-        const wrong = run.status === 'error' && run.error && !run.failure?.noModel ? (cause ? t(cause.messageKey, cause.params) : storedError(run)) : null;
+        // What did not happen, and why in one sentence; the raw message is in
+        // the task bar's technical details, for anyone who has to report it.
+        const stopped = run.status === 'error' ? stoppedWords(run, t) : null;
+        now = stopped ? stopped.title : t("Creation stopped");
+        const wrong = stopped?.why ?? null;
         const saved = (n: number) => run.projectId == null || !m.tree.length ? null : n > 0
             ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: n, n: fmt(n) })
             : t("What was written before it stopped is saved.");
@@ -393,7 +390,6 @@ function RunScreen({ run }: { run: CreationRun }) {
 
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
-    const retryFirst = retryMayHelp(run.failure);
     // Stop, Continue and Try again go when they are pressed. Under the Outline the keyboard is the Outline's.
     useEffect(() => { if (open && !details) keepFocus(); }, [open, details, run.status, foot]);
     // Its key keeps it the same button when Go to Course comes up beside it.
@@ -401,6 +397,30 @@ function RunScreen({ run }: { run: CreationRun }) {
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
     const hover = dark ? 'can-hover:hover:brightness-150 active:brightness-200' : 'can-hover:hover:brightness-90 active:brightness-75';
     const plain = { size: 'lg', className: cx(ACTION, hover), style: { background: sea.chip, color: sea.ink } } as const;
+    // A failed run's one button that helps (`failureFix`). None while AI is
+    // paused: sending it again changes nothing.
+    const fix = run.failure ? failureFix(run.failure) : 'again';
+    const creditUrl = fix === 'credit' ? addCreditUrl(run.failure) : null;
+    /** Failed with not one part written: there is no half course to open. */
+    const nothingMade = run.status === 'error' && !m.tree.length;
+    const again = (how: 'primary' | 'plain') => {
+        const look = how === 'primary' ? { variant: 'primary', size: 'lg', className: ACTION } as const : plain;
+        return foot === 'continue' ? (
+            <Button {...look} onClick={() => continueCreationRun(run.key)}>{nothingMade ? t("Try again") : t("Continue creating")}</Button>
+        ) : retry ? (
+            <Button {...look} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
+        ) : null;
+    };
+    const helps = creditUrl ? (
+        <ButtonLink variant="primary" size="lg" className={ACTION} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="h-4 w-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>
+    ) : fix === 'settings' ? (
+        <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
+    ) : fix === 'wait' ? null : again('primary');
+    // Paid or set up, the reader comes back to this screen and goes on from it.
+    // With nothing made yet, no model at all or too much material goes Back to
+    // the form instead, still holding what was typed and the files to thin out.
+    const toForm = foot === 'setup' && !!run.failure && (!!run.failure.noModel || tooLong(run.failure));
+    const thenAgain = creditUrl || (fix === 'settings' && !toForm) ? again('plain') : null;
     const chip = { variant: 'neutral', size: 'lg', className: hover, style: { background: sea.chip, color: sea.ink } } as const;
 
     const press = open && 'pointer-events-auto';
@@ -476,7 +496,9 @@ function RunScreen({ run }: { run: CreationRun }) {
                             {ended ? (
                                 <div className="mt-1 flex w-full flex-1 flex-col">
                                     <p className="flex items-center justify-center gap-1.5 text-body font-semibold">
-                                        {run.status === 'error' && <AlertCircle className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />}
+                                        {run.status === 'error' && (run.failure && failureIsCalm(run.failure)
+                                            ? <CirclePause className="h-5 w-5 shrink-0" aria-hidden="true" />
+                                            : <AlertCircle className="h-5 w-5 shrink-0 text-warning" aria-hidden="true" />)}
                                         {now}
                                     </p>
                                     {ended.map(s => <p key={s} className="text-balance break-words text-body">{s}</p>)}
@@ -498,7 +520,12 @@ function RunScreen({ run }: { run: CreationRun }) {
                                 </>
                             )}
                             <div className={cx('flex max-w-full flex-wrap items-stretch justify-center gap-2', tight ? 'mt-2.5' : 'mt-3.5')}>
-                                {landing ? foot === 'finished-study' && study : foot === 'live-study' ? (
+                                {landing ? foot === 'finished-study' && study : creditUrl || thenAgain ? (
+                                    <>
+                                        {thenAgain}
+                                        {helps}
+                                    </>
+                                ) : foot === 'live-study' ? (
                                     // The first lesson is written: studying is the way
                                     // on, and leaving for it stops nothing.
                                     study
@@ -506,8 +533,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                                     // Stopped with a course half written: finishing it is
                                     // the way on, and what is there can be opened as it is.
                                     <>
-                                        <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>
-                                        <Button variant="primary" size="lg" className={ACTION} onClick={() => continueCreationRun(run.key)}>{t("Continue creating")}</Button>
+                                        {!nothingMade && <Button {...plain} onClick={() => goToProject(run.projectId!)}>{t("Open Partial Course")}</Button>}
+                                        {helps}
                                     </>
                                 ) : foot === 'finished' ? (
                                     <Button key="course" variant="primary" size="lg" className={ACTION} onClick={() => goToProject(run.projectId!)}>{t("Go to Course")}</Button>
@@ -518,23 +545,12 @@ function RunScreen({ run }: { run: CreationRun }) {
                                         {study}
                                     </>
                                 ) : foot === 'setup' ? (
-                                    // A run that stopped before it made a project: send it
-                                    // again, fix what stopped it, or go back to the form,
-                                    // still holding what was typed. Whichever the failure
-                                    // points at goes last (`retryMayHelp`).
+                                    // A run that stopped before it made a project: the one
+                                    // thing that helps, or back to the form, still holding
+                                    // what was typed.
                                     <>
                                         <Button {...plain} onClick={() => { reopenFormFrom(run.key); navigate('/projects', { state: { create: true } }); }}>{t("Back")}</Button>
-                                        {retry && retryFirst ? (
-                                            <>
-                                                <Button {...plain} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                                <Button variant="primary" size="lg" className={ACTION} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>
-                                            </>
-                                        ) : (
-                                            <>
-                                                {retry && <Button {...plain} onClick={() => retryCreationRun(run.key)}>{t("Try again")}</Button>}
-                                                <Button variant="primary" size="lg" className={ACTION} onClick={setUpAI}>{t("Set up AI")}</Button>
-                                            </>
-                                        )}
+                                        {helps}
                                     </>
                                 ) : null}
                             </div>

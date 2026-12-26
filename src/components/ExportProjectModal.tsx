@@ -41,7 +41,7 @@ export default function ExportProjectModal({ isOpen, onClose, initialProjectId }
             await exportProjectToFile(selected, { format, includeNotes, includeResources, includeProgress });
             onClose();
         } catch (e: any) {
-            addToast('error', t("Export failed"), e.message);
+            addToast('error', t("The file wasn't saved"), e.message);
         } finally {
             setExporting(false);
         }

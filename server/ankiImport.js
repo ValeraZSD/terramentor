@@ -51,6 +51,12 @@ export {
     SKIP_REASONS, cardLinks, templateLinkLines, linksOfCard, stripAnkiHtml, clozeOrdinals, expandCloze,
 } from './ankiNotes.js';
 
+/** A file that will not open, for whichever reason; the reason itself is for the log. */
+function damaged(err) {
+    console.warn('[anki] the collection could not be read:', err?.message);
+    return Object.assign(new KeyedError('This deck file is damaged. Export it from Anki again and add the new file.'), { cause: err });
+}
+
 // Collection candidates, newest first. Order is load-bearing — see trap 2.
 const COLLECTION_CANDIDATES = [
     { name: 'collection.anki21b', zstd: true },
@@ -90,7 +96,7 @@ async function loadCollectionDb(zip, workDir, limits) {
             } catch (err) {
                 // A size refusal already explains itself; only a read failure is wrapped.
                 if (err?.tooLarge) throw err;
-                throw new Error(`This deck's collection is compressed in a way we could not read (${err.message}).`);
+                throw damaged(err);
             }
         }
         const path = join(workDir, `col-${cand.name}.sqlite`);
@@ -102,9 +108,11 @@ async function loadCollectionDb(zip, workDir, limits) {
             // SQLite somebody else wrote (`server/ankiCollection.js`).
             collection = await readCollectionIsolated(path, limits);
         } catch (err) {
-            const refusal = new Error(`This file's collection could not be opened (${err.message}).`);
-            if (err?.tooLarge) refusal.tooLarge = true;
-            throw refusal;
+            // The reader never started (the server is busy): no word on the file.
+            if (err?.notStarted) throw err;
+            // Its limits are said in half sentences, for the log.
+            if (err?.tooLarge) throw Object.assign(new KeyedError('This file is too large to open safely. Split it, or add only the part you need.'), { cause: err, tooLarge: true });
+            throw damaged(err);
         }
         // Trap 2: an empty collection is accepted only after every candidate.
         if (collection.noteCount === 0) { lastEmpty = { collection, cand }; continue; }

@@ -52,7 +52,7 @@ console.log('\n--- clientError ---');
     const enoent = Object.assign(new Error("ENOENT: no such file or directory, open '/home/ana/.local/share/Terramentor/vault/blobs/ab/abc'"), { code: 'ENOENT', errno: -2, syscall: 'open' });
     const a = run(enoent, 500);
     ok('a file-system error says no path', !!a && !a.includes('/home/ana') && !a.includes('ENOENT'), a);
-    const ref = (a || '').match(/ref ([0-9a-f]{8})/)?.[1];
+    const ref = (a || '').match(/code: ([0-9a-f]{8})/)?.[1];
     ok('…it carries a reference', !!ref, a);
     ok('…and the server log has the whole error under it', !!ref && logged.some(l => l.includes(ref) && l.includes('/home/ana')), logged.join(' | '));
 
@@ -70,11 +70,12 @@ console.log('\n--- clientError ---');
     ok('a file path inside a learner-facing message is replaced', !!e && !e.includes('ana') && e.startsWith('Could not read'), e);
     ok('the default status is 500', !!clientError && !run(new Error('secret detail')).includes('secret detail'));
 
-    // A model endpoint's refusal keeps what the learner can act on — the
-    // status and what to change — and loses the address and the body.
+    // A model endpoint's refusal keeps what the learner can act on, what to
+    // change, and loses the status, the address and the body.
     const refused = Object.assign(new Error('Chat request to http://10.0.0.5:8080/v1 failed (401): {"error":"key sk-abc invalid"}'), { httpStatus: 401, endpoint: 'http://10.0.0.5:8080/v1', responseBody: '{"error":"key sk-abc invalid"}' });
     const f = run(refused, 500);
-    ok('a model endpoint\'s refusal says its status and what to check', !!f && f.includes('401') && /API key/.test(f), f);
+    ok('a model endpoint\'s refusal says what to check, and no error number', !!f && !f.includes('401') && /didn't accept your key/.test(f), f);
+    ok('…and the server log has the whole of it', logged.some(l => l.includes('failed (401)')), logged.at(-1));
     ok('…without the endpoint\'s address or what it answered', !!f && !f.includes('10.0.0.5') && !f.includes('sk-abc'), f);
     let learnerError = null;
     try { ({ learnerError } = await import(B + 'clientError.js')); } catch { /* reported above */ }
@@ -87,22 +88,22 @@ console.log('\n--- clientError ---');
     const parse = Object.assign(new SyntaxError('Unexpected token b in JSON at position 1'), { type: 'entity.parse.failed', expose: true, status: 400, statusCode: 400, body: '{bad' });
     const before = logged.length;
     const h = run(parse, 400);
-    ok('malformed JSON is answered as the client\'s fault, with no reference', !!h && !/ref [0-9a-f]{8}|went wrong/.test(h), h);
+    ok('malformed JSON is answered as the client\'s fault, with no reference', !!h && !/[0-9a-f]{8}/.test(h), h);
     ok('…and leaves nothing in the server log', logged.length === before, logged.slice(before).join(' | '));
 
     // The owner's own endpoint (a model server, SearXNG, a search key): the
-    // reason is built from the timeout, the network code or the HTTP status,
-    // never from the message, which can name a socket path or quote a body.
+    // reason is picked by the timeout, the network code or the HTTP status,
+    // never read from the message, which can name a socket path or quote a body.
     let endpointError = null;
     try { ({ endpointError } = await import(B + 'clientError.js')); } catch { /* reported above */ }
     const said = (who, err) => { try { return endpointError ? endpointError(who, err) : null; } catch (x) { return `threw: ${x.message}`; } };
     const refusedSock = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED /home/ana/.run/llama.sock'), { code: 'ECONNREFUSED', syscall: 'connect', errno: -111 }) });
     const r1 = said('SearXNG', refusedSock);
-    ok('an endpoint that refused the connection says so by its code', r1 === 'SearXNG could not connect (ECONNREFUSED)', r1);
+    ok('an endpoint that refused the connection cannot be reached, and says what to check', r1 === "Can't reach SearXNG. Check its address and your connection.", r1);
     const r2 = said('Tavily', Object.assign(new Error('Tavily declined with 401: {"detail":"key sk-abc"}'), { httpStatus: 401 }));
-    ok('…a status by its number, without the body', !!r2 && r2.startsWith('Tavily answered HTTP 401') && !r2.includes('sk-abc'), r2);
+    ok('…a refused key as a refused key, without the number or the body', r2 === "Tavily didn't accept the key. Paste it again.", r2);
     const r3 = said('OpenRouter', Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }));
-    ok('…a timeout as a timeout', r3 === 'OpenRouter timed out', r3);
+    ok('…a timeout as a timeout', r3 === 'OpenRouter took too long to answer. Try again.', r3);
     const r4 = said('The endpoint', Object.assign(new Error('No such connection'), { status: 404 }));
     ok('…and a refusal this server wrote keeps its words', r4 === 'No such connection', r4);
     console.error = realError;

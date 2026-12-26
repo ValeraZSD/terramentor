@@ -599,6 +599,7 @@ console.log('\n--- the grader can say "unsure" ---');
     okc(`every notice is mirrored in NoticeCard (${notices.length})`, missing.length === 0, missing[0]);
     const unlisted = notices.filter((n) => !(n in en));
     okc('and every one of them is a key in en.json', unlisted.length === 0, unlisted[0]);
+    okc('a notice about the AI carries the button that sets it up', /NEEDS_AI = new Set<string>\(\[AI_OFF, NO_MODEL\]\)/.test(clientSrc) && /NEEDS_AI\.has\(card\.message\)/.test(clientSrc) && /navigate\('\/settings#ai'\)/.test(clientSrc));
     okc('NoticeCard renders the message through a translator', /\{t\(card\.message\)\}/.test(clientSrc));
 }
 
@@ -700,8 +701,8 @@ console.log('\n--- the grader can say "unsure" ---');
     const open = mkProject('Open course');
     mkNode(open, 'Topic one');
     r = noticeOf(open);
-    okc('open topics with nothing to serve and no model say to choose a model',
-        r.message === 'Choose a model in Settings → AI & Models.', r.message);
+    okc('open topics with nothing to serve and no model say that lessons need a model',
+        r.message === 'New lessons need an AI model. Everything already here keeps working.', r.message);
     setSetting('ai_enabled', 'false');
     r = noticeOf(open);
     okc('…and with AI off, that the feed is built from notes and reviews',

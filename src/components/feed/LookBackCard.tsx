@@ -8,6 +8,7 @@ import type { FeedLookBackCard } from '../../types';
 import { Button } from '../ui/Button';
 import FeedCardShell from './FeedCardShell';
 import StreamRoundHeader from './StreamRoundHeader';
+import { failureText } from '../../utils/failureText';
 
 /**
  * The look back the stream offers at its head now and then
@@ -40,7 +41,7 @@ export default function LookBackCard({ card, done, onDone, onOpen }: {
             const { sitting } = await api.startLookBack(card.projectId);
             onOpen(sitting.id, card.projectId);
         } catch (e) {
-            addToast('error', e instanceof Error ? e.message : String(e));
+            addToast('error', failureText(e, t("The look back didn't start. Try again.")));
         } finally {
             setBusy(null);
         }
@@ -52,7 +53,7 @@ export default function LookBackCard({ card, done, onDone, onOpen }: {
             await api.skipLookBack(card.projectId);
             onDone(card.key);
         } catch (e) {
-            addToast('error', e instanceof Error ? e.message : String(e));
+            addToast('error', failureText(e, t("It wasn't skipped. Try again.")));
             setBusy(null);
         }
     };
