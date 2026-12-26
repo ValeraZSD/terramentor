@@ -59,7 +59,7 @@ section('What every build carries');
     check('the font licence is the SIL Open Font License 1.1 with its copyright line', /SIL OPEN FONT LICENSE Version 1\.1/i.test(ofl) && /Copyright 2022 The Noto Project Authors/.test(ofl));
     const notices = readFileSync(join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
     check('THIRD_PARTY_NOTICES.md names Noto Sans, its licence and where it ships', /Noto Sans/.test(notices) && /Open Font License/.test(notices) && /server\/instruments\/fonts/.test(notices));
-    const security = readFileSync(join(root, 'SECURITY.md'), 'utf8');
+    const security = readFileSync(join(root, 'docs', 'SECURITY.md'), 'utf8');
     check('SECURITY.md describes the instrument runner (QuickJS, child process, SVG allowlist)', /instrument/i.test(security) && /QuickJS/.test(security) && /allowlist/i.test(security));
     const runner = security.slice(security.indexOf('**Instruments run on the server'), security.indexOf('one such process runs at a time'));
     check('SECURITY.md says the 64 MB engine memory is shared by the calls in one child, and each call gets a fresh context',

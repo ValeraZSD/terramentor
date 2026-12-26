@@ -48,7 +48,7 @@
     "test:quick": "node tools/run-gates.mjs --quick",
     "i18n:audit": "node tools/i18n-audit.mjs",
     "i18n:extract": "node tools/i18n-extract.mjs",
-    "check": "tsc --noEmit && tsc -p tsconfig.server.json"
+    "check": "tsc --noEmit && node tools/check-server-types.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -118,6 +118,9 @@
   "devDependencies": {
     "@babel/parser": "^8.1.5",
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
     "@types/node": "^24.19.4",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

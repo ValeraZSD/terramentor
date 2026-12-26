@@ -28,7 +28,7 @@ body:
 
         This is a public tracker. Please leave out anything private, such as your
         name, a health condition you would rather not share, or what you study.
-        A security problem goes to SECURITY.md instead, not here.
+        A security problem goes to .github/SECURITY.md instead, not here.
 
   - type: textarea
     id: task

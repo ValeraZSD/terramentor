@@ -2,8 +2,8 @@
 
 Terramentor serves a web app, so anything with a browser can use it, including
 the phone in your pocket, with the same library, the same review queue and the
-same schedule. Nothing is uploaded anywhere: your phone talks to *your computer*,
-directly.
+same schedule. Your phone talks to *your computer*, directly, and nothing is uploaded
+for it.
 
 The app binds to `127.0.0.1` on purpose, which means nothing outside the machine
 can reach it until you decide otherwise. This page is about deciding otherwise,

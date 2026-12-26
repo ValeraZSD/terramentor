@@ -19,7 +19,7 @@
  * The pack is where the reading starts, not its end: each area is handed to
  * its own reviewer (a person, or a model with the area's files and the pack),
  * every finding is checked against the code, and the record says what was
- * read and what was fixed. CONTRIBUTING.md "Releasing" has the order.
+ * read and what was fixed. docs/RELEASING.md has the order.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
