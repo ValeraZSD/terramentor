@@ -801,6 +801,11 @@ const openExport = async (buffer) => {
         same('…when the picture is another one', byTopic([part(1, 1, b), part(2, 2, b), part(3, 1, { ...b, node: 'n2' })]), [['n1', set], ['n2', second]]);
         same('…when it is replaced after the lowest part is deleted', byTopic([part(2, 2, b), part(4, 2, { ...b, node: 'n2' })], [lost(1), lost(1, 'n2')]), [['n1', set], ['n2', second]]);
         same('…and when it hides one part instead of all', byTopic([part(1, 1, { hide: 'one' }), part(3, 1, { hide: 'one', node: 'n2' })]), [['n1', set], ['n2', second]]);
+        // A course update that has the topic, or one card of it, made anew elsewhere takes the old cards back: no copy.
+        const taken = (n, node) => ({ ...lost(n, node), withdrawn: true });
+        same('a topic the course made anew keeps its note, whichever of the two ids is lower', ['n0', 'n2'].map(old => byTopic([part(1, 1), part(2, 2)], [taken(1, old), taken(2, old)])), [[['n1', set]], [['n1', set]]]);
+        same('…and a card it made anew in another topic stays on it', names([part(1, 1), part(3, 3), part(4, 2, { node: 'n2' })], [taken(2)]), { '1,2,3': set });
+        same('…while a real copy keeps its own name beside it', byTopic(both.slice(2), [lost(1), lost(2), taken(1, 'n0')]), [['n2', second]]);
         const two = [part(1, 1), part(2, 2), part(3, 2, { node: 'n2' })];
         same('…two topics too', names(two.map((c, i) => ({ ...c, id: 9 - i, node_id: 9 - i })).reverse()), names(two));
     }
@@ -871,6 +876,13 @@ const openExport = async (buffer) => {
     const { c: apart } = await openExport((await out(project)).buffer);
     same('…and each note holds the cards of one topic', apart.prepare('SELECT COUNT(*) AS cards, COUNT(DISTINCT did) AS decks FROM cards GROUP BY nid ORDER BY cards').all(), [{ cards: 1, decks: 1 }, { cards: 2, decks: 1 }]);
     apart.close();
+    // A course update takes the first topic back: its cards are no copy, not even those the learner had deleted before.
+    const { softDelete } = await import(`${B}softDelete.js`);
+    db.prepare("UPDATE nodes SET uuid = '00000000-0000-4000-8000-000000000001' WHERE id = ?").run(node);
+    softDelete('nodes', node, { by: 'app' });
+    const { c: anew } = await openExport((await out(project)).buffer);
+    same('…and one made anew by the course has the name of the set', anew.prepare('SELECT guid FROM notes').pluck().all(), [made.set]);
+    anew.close();
 }
 
 // ---------------------------------------------------------------------------

@@ -56,7 +56,7 @@ const iso = (ms) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 // The exporter reads through the live_* views (server/database.js), so a
 // hand-made schema carries the soft-delete column and the views too.
 const LIVE = ['projects', 'nodes', 'flashcards'].map(t =>
-    `ALTER TABLE ${t} ADD COLUMN deleted_at TEXT; CREATE VIEW live_${t} AS SELECT * FROM ${t} WHERE deleted_at IS NULL;`).join('\n');
+    `ALTER TABLE ${t} ADD COLUMN deleted_at TEXT; ALTER TABLE ${t} ADD COLUMN deleted_by TEXT; CREATE VIEW live_${t} AS SELECT * FROM ${t} WHERE deleted_at IS NULL;`).join('\n');
 
 // ---------------------------------------------------------------------------
 // 1. Text conversion — the plain-text/HTML boundary

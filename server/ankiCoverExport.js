@@ -136,7 +136,8 @@ function mostSaid(texts) {
  *
  *   html     a card's text as Anki's HTML
  *   nameFor  a media entry's name in the package
- *   gone     a set -> its deleted parts, `[{ n, hash, node }]`: number, picture, topic's uuid
+ *   gone     a set -> its deleted parts, `[{ n, hash, node, withdrawn }]`: number, picture, topic's uuid,
+ *            and whether a course update took the card back
  */
 export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const groups = new Map();
@@ -146,11 +147,13 @@ export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     const nodeOf = (card) => String(card.node_uuid ?? card.node_id ?? '');
     const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     // Every part a set ever had. A number in two topics is a copied topic, also once one of the two is deleted.
-    const parts = new Map([...gone].map(([set, lost]) => [set, lost.map(g => ({ n: g.n, hash: g.hash, node: String(g.node ?? '') }))]));
+    // One that a course update took back is no copy: the author made the topic, or the card, anew elsewhere.
+    const parts = new Map([...gone].map(([set, lost]) => [set, lost.map(g => ({ n: g.n, hash: g.hash, node: String(g.node ?? ''), withdrawn: !!g.withdrawn }))]));
     for (const { card, covers, picture } of covered) parts.set(card.cover_set, [...parts.get(card.cover_set) ?? [], { n: covers.ask, hash: picture.hash, node: nodeOf(card) }]);
     const twice = new Set(), topicOf = new Map();
     for (const [set, all] of parts) {
         for (const p of all) {
+            if (p.withdrawn) continue;
             const key = `${set} ${p.n}`;
             if ((topicOf.get(key) ?? p.node) !== p.node) twice.add(set);
             topicOf.set(key, p.node);
@@ -176,7 +179,8 @@ export function coverNotes(cards, { html, nameFor, gone = new Map() }) {
     // when one is left it has the name, for a replaced picture looks the same.
     const names = new Map(), all = [...groups.values()].flat();
     for (const own of Map.groupBy(all, g => JSON.stringify([g.set, g.topic])).values()) {
-        const { set, topic } = own[0], ever = parts.get(set).sort((a, b) => a.n - b.n || order(a.node, b.node) || order(String(a.hash), String(b.hash)));
+        const { set, topic } = own[0], every = parts.get(set), topics = new Set(every.filter(p => !p.withdrawn).map(p => p.node));
+        const ever = every.filter(p => topics.has(p.node)).sort((a, b) => a.n - b.n || order(a.node, b.node) || order(String(a.hash), String(b.hash)));
         const name = topic === null || topic === ever[0].node ? set : derivedUuid(['anki-note', set, topic]);
         const pictures = new Set(own.map(g => g.picture.hash));
         const first = pictures.size > 1 ? ever.find(p => topic === null || p.node === topic).hash : own[0].picture.hash;

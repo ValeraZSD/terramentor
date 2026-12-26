@@ -643,13 +643,18 @@ export async function buildProjectApkg(deps, projectId, { progress = true } = {}
     const crtSec = day ? Math.floor(day.startMs / 1000) : collectionCreationSec();
     const mediaName = exportMediaNamer();
     const gone = new Map();
+    // Withdrawn: a course update took the card back, or the topic it was in, whoever had deleted the card.
     for (const row of db.prepare(`
-        SELECT f.cover_set, f.covers, f.media, n.uuid AS node_uuid
+        WITH RECURSIVE taken(id) AS (
+            SELECT id FROM nodes /* with deleted */ WHERE project_id = ? AND deleted_by = 'app'
+            UNION SELECT c.id FROM nodes c /* with deleted */ JOIN taken ON c.parent_id = taken.id WHERE c.deleted_at IS NOT NULL)
+        SELECT f.cover_set, f.covers, f.media, n.uuid AS node_uuid,
+               f.deleted_by IS 'app' OR f.node_id IN (SELECT id FROM taken) AS withdrawn
         FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
         WHERE n.project_id = ? AND f.cover_set IS NOT NULL AND f.id NOT IN (SELECT id FROM live_flashcards)
-    `).all(projectId)) {
+    `).all(projectId, projectId)) {
         const n = parseCovers(row.covers)?.ask;
-        if (n) gone.set(row.cover_set, [...gone.get(row.cover_set) ?? [], { n, hash: coveredCard(row)?.picture.hash, node: row.node_uuid }]);
+        if (n) gone.set(row.cover_set, [...gone.get(row.cover_set) ?? [], { n, hash: coveredCard(row)?.picture.hash, node: row.node_uuid, withdrawn: !!row.withdrawn }]);
     }
     const rows = buildNoteRows(cards, {
         gone,
