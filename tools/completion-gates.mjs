@@ -969,8 +969,24 @@ section('the film of any course');
     }
 
     check('one of these courses has long hops to mark', arrowed > 0);
+    {
+        // Frames of a length, the film's step for each, and the frames a skip then takes.
+        const frames = (ms, step) => { let at = 0, count = 0; while (at <= globe.SKIPPING && count < 1000) { at += globe.skipStep(step, ms); count++; } return count; };
+        eq('a skip at one frame a second is over with its first frame', frames(1000, 0.1), 1);
+        eq('…and at four a second within a second', frames(250, 0.1), 4);
+        eq('on an ordinary screen it moves with the film', globe.skipStep(1 / 60, 1000 / 60), 1 / 60);
+        eq('…and a dropped frame does not make it leap', globe.skipStep(1.6 / 60, 50), 1.6 / 60);
+    }
     const old = JSON.parse(JSON.stringify(course(3)).replaceAll('"2026-', '"2001-'));
-    const tale = globe.taleOf(projectCompletion(mkProject('of an earlier year')), old, globe.buildGlobe({ ...globe.walkOf(old), regions: null, brief: false }), said);
+    const earlier = projectCompletion(mkProject('of an earlier year'));
+    const RealDate = globalThis.Date;
+    globalThis.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : ['2026-06-15T12:00:00Z'])); }
+        static now() { return RealDate.parse('2026-06-15T12:00:00Z'); }
+    };
+    let tale;
+    try { tale = globe.taleOf(earlier, old, globe.buildGlobe({ ...globe.walkOf(old), regions: null, brief: false }), said); }
+    finally { globalThis.Date = RealDate; }
     check('a course of an earlier year has the year at both ends of its ring', /2001/.test(tale.from) && /2001/.test(tale.to), `${tale.from} to ${tale.to}`);
 
     const counted = (scene) => {

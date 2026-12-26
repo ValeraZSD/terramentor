@@ -46,6 +46,11 @@ export interface Film {
 
 /** Seconds a skip takes to settle. */
 export const SKIPPING = 0.75;
+/**
+ * How far a frame takes a skip: as far as the film, which slows down where a frame is
+ * dropped. A frame of over a tenth of a second counts whole, as the buttons wait for the end.
+ */
+export const skipStep = (filmStep: number, frameMs: number): number => (frameMs > 100 ? frameMs / 1000 : filmStep);
 
 /** Nothing moves any more. A skip still running has the last word: its end gives the buttons back. */
 export const atRest = (film: Pick<Film, 'over'>, t: number, skip: number): boolean => skip < 0 && t >= film.over;

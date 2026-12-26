@@ -19,7 +19,7 @@ import { cx } from '../../ui/vocabulary';
 import type { SummaryText } from '../summary';
 import { direct, type Home, type Stage } from './camera';
 import type { GlobeData } from './data';
-import { atRest, captionAt, countShown, filmOf, hintShown, SKIPPING, type Film } from './film';
+import { atRest, captionAt, countShown, filmOf, hintShown, SKIPPING, skipStep, type Film } from './film';
 import { paintGlobe, type Painter } from './paint';
 import { scenePalette, type ScenePalette } from './palette';
 import { poster } from './poster';
@@ -314,7 +314,7 @@ export default function FinishedGlobe({
             const dt = Math.min(0.1, ms / 1000, usual * 1.6);
             if (ms) usual += (Math.min(0.1, ms / 1000) - usual) * 0.12;
             c.t += dt;
-            if (c.skip >= 0) c.skip += dt;
+            if (c.skip >= 0) c.skip += skipStep(dt, ms);
             if (!straightToEnd && seen < FRAMES_JUDGED && ms) {
                 seen++;
                 spent += ms;
