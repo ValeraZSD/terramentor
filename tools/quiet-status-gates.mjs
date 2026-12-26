@@ -587,6 +587,18 @@ section('a job started from Settings is watched there, so no notice says it star
         await act(async () => { await handle.loadEmbStatus({ force: true }); });
         await flush(80);
         check('a refusal that arrives after a newer answer is not shown', !/No embedding model reachable/.test(el.textContent), el.textContent.slice(-300));
+        // The provider is changed while the first read still waits for the old one.
+        const of = (model) => ({ ...status(), config: { ...status().config, model } });
+        let older;
+        globalThis.__api.getEmbeddingStatus = () => new Promise((r) => { older = () => r(of('before')); });
+        await act(async () => { void handle.loadEmbStatus(); });
+        globalThis.__api.getEmbeddingStatus = async () => of('after');
+        await act(async () => { await handle.loadEmbStatus({ force: true }); });
+        await act(async () => { older(); });
+        check('a read from before the change leaves the settings chosen since', handle.embStatus.config.model === 'after' && handle.embModelInput === 'after', `${handle.embStatus.config.model} / ${handle.embModelInput}`);
+        globalThis.__api.getEmbeddingStatus = async () => { throw new Error('offline'); };
+        await act(async () => { await handle.loadEmbStatus({ force: true }); });
+        check('a question nobody answered leaves no older "connected" on screen', !/connected/.test(el.textContent), el.textContent.slice(-300));
     });
 }
 
