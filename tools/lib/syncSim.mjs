@@ -668,6 +668,12 @@ export async function runSeed(template, seed, { steps = 150, pageRows = 7, watch
             for (const f of namedFiles(master.db).values()) {
                 if (!live.has(keyOfFile(f)) && !held(f)) sim.lostFiles.set(keyOfFile(f), f);
             }
+            // The same for a stretch the backup has shorter: where every copy deleted the longer one
+            // for good since, the longest length still held is all there is to bring back.
+            for (const uuid of master.db.prepare('SELECT uuid FROM study_time').pluck().all()) {
+                const longest = Math.max(...copies.map(c => c.db.prepare('SELECT active_ms FROM study_time WHERE uuid = ?').pluck().get(uuid) ?? 0));
+                if (longest < sim.studied.get(uuid)) sim.studied.set(uuid, longest);
+            }
         } else if (roll < 0.28) {
             // A delete racing a new card: one copy deletes a topic another adds to.
             const [a, b] = [rng.pick(copies), rng.pick(copies)];
