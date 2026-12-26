@@ -735,9 +735,10 @@ export default function TaskDock() {
                 // fixed element has no other way to learn that the page it
                 // belongs to no longer fills the screen. The panel docks at the
                 // line's end, the left in right to left, so the column's centre
-                // moves the other way there (`--inline-sign`, index.css).
+                // moves the other way there (`--inline-sign`, index.css). Over a map
+                // it is the map's own middle (`--task-dock-x`, MapOverlay).
                 style={phone ? undefined : {
-                    transform: 'translateX(calc(-50% - var(--assistant-w, 0px) / 2 * var(--inline-sign, 1)))',
+                    transform: 'translateX(calc(-50% + var(--task-dock-x, var(--assistant-w, 0px) / -2 * var(--inline-sign, 1))))',
                     bottom: 'calc(0.75rem + var(--safe-bottom))',
                     // The last row takes the card with it, not an empty frame. And a
                     // course just asked for is shown by its own screen: the card
