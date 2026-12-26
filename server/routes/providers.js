@@ -124,14 +124,20 @@ app.put('/api/ai/key', (req, res) => {
         if (activeKeyOrigin() === origin) reconcile();
         return res.json({ success: true, hasApiKey: true, apiKeyOrigin: origin });
     }
+    // The address on screen may be another saved connection's, put there a
+    // moment ago. That connection goes in use first; taken up afterwards, it
+    // would keep the key that is removed here (`reconcile`).
+    const own = !baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl);
+    if (own) reconcile();
     clearActiveKey();
     // The same guard for a clear that names the address on screen: one for an
     // address not saved yet leaves the connection in use its key. A clear
     // that names no address (and the DELETE) means the connection in use.
-    if (!baseUrl || activeKeyOrigin() === apiKeyOriginOf(process.env.AI_BASE_URL || baseUrl)) reconcile();
+    if (own) reconcile();
     res.json({ success: true, hasApiKey: false });
 });
 app.delete('/api/ai/key', (req, res) => {
+    reconcile();
     clearActiveKey();
     reconcile();
     res.json({ success: true, hasApiKey: false });

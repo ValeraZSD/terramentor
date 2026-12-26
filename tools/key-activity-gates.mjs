@@ -210,6 +210,14 @@ console.log('\n--- the key in use: PUT and DELETE /api/ai/key ---');
     const now = moved.json?.activeId;
     check('the address made a connection of its own', Number.isInteger(now) && now !== id, JSON.stringify(moved.json));
     expectRows('once it lands, one key.added for that connection', [`ai key.added connection=${now} kind=custom`]);
+
+    // The address of the first connection again, and its key removed before
+    // anything has read the list: it is that key which goes.
+    put('ai_openai_base_url', STUB);
+    okStatus('DELETE the key at the address typed last', await api('/api/ai/key', 'DELETE'));
+    expectRows('...removes the key of the connection at that address, and no other', [`ai key.removed connection=${id} kind=custom`]);
+    const left = (await api('/api/ai/connections')).json;
+    check('...which stays without one, and the other keeps its own', left?.activeId === id && left.connections.find(c => c.id === id)?.hasKey === false && left.connections.find(c => c.id === now)?.hasKey === true, JSON.stringify(left));
 }
 
 // ── the key "Connect OpenRouter" brings back ───────────────────────────────

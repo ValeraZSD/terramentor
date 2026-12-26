@@ -180,7 +180,7 @@ const del = (...ks) => db.prepare(`DELETE FROM settings WHERE key IN (${ks.map((
 const row = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
 // Keys and sign-ins are kept in the credentials file beside the library
 // (server/secrets.js), so the gate reads and writes them there.
-const { getSecret, connectionSecret } = await import('../server/secrets.js');
+const { getSecret, connectionSecret, deleteSecrets } = await import('../server/secrets.js');
 const connKey = (row) => (row?.secret_ref ? getSecret(connectionSecret(row.secret_ref, 'api_key')) : '');
 const creds = (id) => conns.credentialsOf(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id));
 const ANTH_BASE = `http://127.0.0.1:${ANTH_PORT}/v1`;
@@ -1016,6 +1016,58 @@ check('a lab saved earlier as "Another server" becomes its lab\'s connection, no
 db.prepare('DELETE FROM ai_connections').run();
 del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection');
 ai.clearActiveKey();
+
+// The address of another saved connection is typed in. The page writes the
+// address first and the key after it, and anything may read in between.
+{
+    const DS = 'https://api.deepseek.com/v1', DS_ORIGIN = 'https://api.deepseek.com';
+    const saved = (id) => connKey(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(id));
+    const start = (orKey = 'or-key') => {
+        db.prepare('DELETE FROM ai_connections').run();
+        ai.clearActiveKey();
+        del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_api_format', 'ai_active_connection');
+        const ds = conns.addConnection({ kind: 'deepseek', apiKey: 'ds-key', model: 'm' });
+        const or = conns.addConnection({ kind: 'openrouter', apiKey: 'or-key', model: 'm' });
+        conns.useConnection(or, { keepCurrent: false });
+        if (!orKey) { ai.clearActiveKey(); conns.reconcile(); }
+        return { ds, or };
+    };
+    for (const [why, orKey] of [['with a key', 'or-key'], ['without one', '']]) {
+        const { ds, or } = start(orKey);
+        put('ai_openai_base_url', DS);
+        const read = conns.listConnections();
+        check(`the address of a saved connection, typed over one ${why}: it keeps its own key`, read.activeId === ds && saved(ds) === 'ds-key', saved(ds));
+        check('...which is then the key in use, for its own address', ai.activeKey().key === 'ds-key' && ai.activeKey().origin === DS_ORIGIN, JSON.stringify(ai.activeKey().origin));
+        check('...and the connection it left keeps what it had', saved(or) === orKey, saved(or));
+        ai.saveActiveKey('ds-new', DS_ORIGIN); conns.reconcile();
+        check('...until the new key comes, which it takes', saved(ds) === 'ds-new', saved(ds));
+    }
+    {
+        const { ds, or } = start();
+        ai.saveActiveKey('ds-new', DS_ORIGIN);
+        conns.listConnections();
+        check('a key that comes before its address takes none from the connection in use', saved(or) === 'or-key', saved(or));
+        put('ai_openai_base_url', DS); conns.listConnections();
+        check('...and is the other one\'s once the address is there', saved(ds) === 'ds-new' && saved(or) === 'or-key', JSON.stringify([saved(ds), saved(or)]));
+    }
+    {
+        const { ds, or } = start();
+        ai.clearActiveKey(); conns.reconcile();
+        check('a key removed from the connection in use is gone from it, and only from it', saved(or) === '' && saved(ds) === 'ds-key', JSON.stringify([saved(or), saved(ds)]));
+    }
+    {
+        // the file beside the library was lost: the connection goes on asking for its key
+        const { ds } = start();
+        const { secret_ref } = db.prepare('SELECT secret_ref FROM ai_connections WHERE id = ?').get(ds);
+        deleteSecrets(connectionSecret(secret_ref, 'api_key'));
+        put('ai_openai_base_url', DS);
+        const row = conns.listConnections().connections.find((c) => c.id === ds);
+        check('a connection whose key was lost still asks for it when its address is typed', row.keyMissing === true && row.active, JSON.stringify(row));
+    }
+    db.prepare('DELETE FROM ai_connections').run();
+    ai.clearActiveKey();
+    del('ai_provider', 'ai_openai_base_url', 'ai_openai_model', 'ai_active_connection');
+}
 
 // Thinking: each lab its own field, or none.
 const route = (name, op, effort = '') => ai.aiRouting(labSet(name, { reasoningEffort: effort, model: 'x' }), { operation: op });

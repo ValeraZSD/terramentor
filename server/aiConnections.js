@@ -271,14 +271,18 @@ export function reconcile() {
     const model = ident.kind === 'ollama' ? (rows.ai_model || '') : (rows.ai_openai_model || '');
     if (model !== row.model) db.prepare('UPDATE ai_connections SET model = ? WHERE id = ?').run(model, row.id);
     if (CONNECTION_KINDS[row.kind]?.key !== 'none') {
-        // Only a key the active rows can vouch for, or none, is news. A key the
-        // credentials file lacks is MISSING, not cleared: copying that over
-        // would stop the connection asking for it.
-        const active = activeKey();
-        if (!active.missing && (active.key || !active.stored)) {
-            const key = active.key && active.origin === apiKeyOriginOf(row.base_url) ? active.key : '';
-            const origin = key ? active.origin : '';
-            if (key !== keyOf(row).key || origin !== row.key_origin) storeKey(row, key, origin);
+        const active = activeKey(), own = keyOf(row).key;
+        if (active.key && active.origin === apiKeyOriginOf(row.base_url)) {
+            if (active.key !== own || active.origin !== row.key_origin) storeKey(row, active.key, active.origin);
+        } else if (savedId !== row.id) {
+            // Another connection's address, and no key for it yet: the row
+            // keeps the key it has, and that is the one in use now.
+            if (row.key_origin) saveActiveKey(own, row.key_origin);
+        } else if (!active.origin && !active.stored) {
+            // Removed from the connection in use. A key the credentials file
+            // lacks is MISSING, not removed, and one bound to another address
+            // is on its way there: neither is news about this row.
+            if (own || row.key_origin) storeKey(row, '', '');
         }
     }
     if (savedId !== row.id) writeSetting('ai_active_connection', String(row.id));
@@ -288,8 +292,7 @@ export function reconcile() {
 /**
  * The saved connection the active rows describe, as `reconcile()` would find
  * it, or null. Writes nothing: for a read that is polled. Between the writes
- * of a new address and its key the rows describe no whole connection, and
- * filing them then costs the connection at that address the key it has.
+ * of a new address and its key the rows describe no whole connection yet.
  */
 export function connectionInUse() {
     const rows = activeRows();
