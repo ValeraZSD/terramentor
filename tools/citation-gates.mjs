@@ -233,8 +233,9 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['- Boiling point [[src:1 "acts as a precursor for glutathione"]] (table 2)', '- Boiling point (table 2)'],
         ['- Het doel [[src:1 "acts as a precursor for glutathione"]]\n- Het middel', '- Het doel\n- Het middel'],
         ['- Das Ziel [[src:1 "acts as a precursor for glutathione"]]', '- Das Ziel'],
-        ['1. Il cuore [[src:1 "acts as a precursor for glutathione"]]', '1. Il cuore'],
+        ['1. Il corpo [[src:1 "acts as a precursor for glutathione"]]', '1. Il corpo'],
         ['- IT security [[src:1 "acts as a precursor for glutathione"]]', '- IT security'],
+        [`- Boiling point [[src:1 "acts as a precursor for glutathione"]] [[src:1 "${'never found '.repeat(40)}"]]`, '- Boiling point'],
         ['- To do [[src:1 "acts as a precursor for glutathione"]]', '- To do'],
         ['The doses are: [[src:1 "at the low end of the range"]]\n\n| Age | Dose |\n|---|---|\n| 5 | 2 |', 'The doses are:\n\n| Age | Dose |\n|---|---|\n| 5 | 2 |'],
     );
@@ -249,12 +250,18 @@ check('...and they return to the sentence they stood after', back[0].quote === '
         ['- Het bevat [[src:1 "smooth and often ropey"]]', '- Het bevat \u201Csmooth and often ropey\u201D'],
         ['- Das enth\u00E4lt [[src:1 "smooth and often ropey"]]', '- Das enth\u00E4lt \u201Csmooth and often ropey\u201D'],
         ['- Il contient [[src:1 "smooth and often ropey"]]', '- Il contient \u201Csmooth and often ropey\u201D'],
+        ['- Il provoque [[src:1 "smooth and often ropey"]]', '- Il provoque \u201Csmooth and often ropey\u201D'],
+        ['- Het kan [[src:1 "smooth and often ropey"]]', '- Het kan \u201Csmooth and often ropey\u201D'],
+        ['- _It contains [[src:1 "smooth and often ropey"]]_', '- _It contains \u201Csmooth and often ropey\u201D_'],
+        ['- Dose is low. It contains [[src:1 "smooth and often ropey"]] (see table)', '- Dose is low. It contains \u201Csmooth and often ropey\u201D (see table)'],
+        ['- [ ] It contains [[src:1 "smooth and often ropey"]] (see table)', '- [ ] It contains \u201Csmooth and often ropey\u201D (see table)'],
+        [`- Lava becomes [[src:1 "smooth and often ropey"]] (${'a long remark '.repeat(80)}) when it cools.`, `- Lava becomes \u201Csmooth and often ropey\u201D (${'a long remark '.repeat(80)}) when it cools.`],
         ['- **It contains [[src:1 "smooth and often ropey"]]**', '- **It contains \u201Csmooth and often ropey\u201D**'],
         ['- Boiling point: [[src:1 "acts as a precursor for glutathione"]]', '- Boiling point: \u201Cacts as a precursor for glutathione\u201D'],
         ['The label says: [[src:1 "NAC acts as a precursor"]]\n\nIt is sold widely.', 'The label says: \u201CNAC acts as a precursor\u201D\n\nIt is sold widely.'],
     );
-    for (const [md, want] of whole.slice(-16)) check(`a label or a lead-in keeps to itself: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
-    for (const [md, want] of holes.slice(-13)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
+    for (const [md, want] of whole.slice(-17)) check(`a label or a lead-in keeps to itself: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
+    for (const [md, want] of holes.slice(-19)) check(`...and a hole beside them is filled: ${JSON.stringify(want)}`, read(md) === want, JSON.stringify(read(md)));
     // A chat answer has no lifting step: its markers are resolved with the words in them.
     const chat = (md) => resolveCitations(md, SAYS, TEXT).text.split('\n\n---\n')[0];
     for (const [md, want] of [...holes, ...whole]) check(`...and in a chat answer: ${want}`, chat(md) === want, chat(md));
