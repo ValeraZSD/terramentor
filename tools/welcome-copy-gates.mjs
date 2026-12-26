@@ -709,6 +709,13 @@ const wayIn = async ({ status = () => FIXED, reduced = false, frameMs = 1, list 
             }
         },
         key: (key) => { const e = new w.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }); act(() => { doc.activeElement.dispatchEvent(e); }); return e; },
+        /** Enter on what has the focus, as a browser does it: a press unless it is stopped. */
+        enter: (repeat) => act(async () => {
+            const at = doc.activeElement;
+            if (at.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true }))) at.click();
+            await settle();
+        }),
+        up: () => act(() => { doc.activeElement.dispatchEvent(new w.KeyboardEvent('keyup', { key: 'Enter', bubbles: true })); }),
         asks: () => drawn.some(m => m.said >= 0), last: () => drawn[drawn.length - 1],
         seen: () => home() && home().style.opacity !== '0',
         close: () => { act(() => r.unmount()); w.close(); },
@@ -757,6 +764,20 @@ for (const [why, how, leaves] of [
     await p.act(async () => { await settle(); });
     check('...with the focus on New course, and Today never drawn on the way', p.w.document.activeElement === p.home() && p.seen() && !p.w.__today);
     check('...and the button asks for itself whether a course can be started', p.asked() === 3, String(p.asked()));
+    p.close();
+}
+for (const [why, how, until] of [['through the water', {}, COVERED + .2], ['with motion switched off', { reduced: true }, 0]]) {
+    const p = await wayIn(how);
+    let pressed = 0;
+    await p.press();
+    await p.to(until);
+    p.home().addEventListener('click', () => pressed++);
+    await p.enter(true); await p.enter(true);
+    check(`Enter held down on the last button, ${why}: it presses nothing on Courses`, pressed === 0 && p.w.document.activeElement === p.home() && !!p.over() === !how.reduced, JSON.stringify([pressed, !!p.over()]));
+    p.up();
+    if (p.over()) await p.to(COVERED + TIMES.read + LANDS + .5);
+    await p.enter(false);
+    check('...and let go, the next Enter presses New course', pressed === 1, String(pressed));
     p.close();
 }
 {

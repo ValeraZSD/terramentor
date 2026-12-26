@@ -138,9 +138,22 @@ export function entryHome(home: Home): { coming: boolean; gone: () => void } {
     return { coming: film !== null, gone: () => film?.home(null) };
 }
 
+/** Enter still down from the press goes on pressing whatever has the focus, and
+ *  that is New course by then: nothing, until the key is let go. */
+function keepHeldEnter(): void {
+    const over = () => { window.removeEventListener('keydown', held, true); window.removeEventListener('keyup', over, true); };
+    const held = (e: KeyboardEvent) => {
+        if (!e.repeat) over();
+        else if (e.key === 'Enter') e.preventDefault();
+    };
+    window.addEventListener('keydown', held, true);
+    window.addEventListener('keyup', over, true);
+}
+
 /** Leave the welcome by `button`; `open` shows the Courses page. */
 export function enterThroughWater(button: HTMLElement | null, open: () => void): void {
     focusUntil = performance.now() + FOCUS_MS;
+    keepHeldEnter();
     const ready = made;
     // Made for a window of another width: the line was set for that one.
     if (film || !button || !ready?.able || ready.page.w !== window.innerWidth || !ready.water.ready() || stillOnly() || document.visibilityState !== 'visible' || openedCourseLink() !== null) {
