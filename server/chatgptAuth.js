@@ -478,6 +478,12 @@ export function openAfterRemoval(connectionId) {
 
 const UNUSABLE_REFRESH = new Set(['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused']);
 
+/** A sign-in's access token, when it may spend the plan. */
+function planToken(creds) {
+    if (!creds.scopes?.includes(PLAN_SCOPE)) throw new KeyedError('This ChatGPT sign-in did not allow plan usage. Sign in again and allow it.');
+    return creds.access_token;
+}
+
 /** A current access token for a ChatGPT connection, refreshed when it is about to lapse. */
 export async function accessTokenFor(connectionId) {
     const row = connectionId ? db.prepare("SELECT * FROM ai_connections WHERE id = ? AND kind = 'chatgpt'").get(connectionId) : null;
@@ -492,15 +498,24 @@ export async function accessTokenFor(connectionId) {
         if (creds !== pending) unsaved.delete(row.id);
         else { try { saveCredentials(row.id, creds); unsaved.delete(row.id); } catch { /* still kept in memory */ } }
     }
-    if (!creds.scopes?.includes(PLAN_SCOPE)) throw new KeyedError('This ChatGPT sign-in did not allow plan usage. Sign in again and allow it.');
-    if (creds.access_token && creds.expires_at - Date.now() > REFRESH_MARGIN_MS) return creds.access_token;
+    const token = planToken(creds);
+    if (token && creds.expires_at - Date.now() > REFRESH_MARGIN_MS) return token;
     if (!creds.refresh_token) throw new KeyedError('The ChatGPT sign-in has ended. Sign in again under Settings → AI & Models.');
     if (refreshing.has(row.id)) return refreshing.get(row.id);
+    // A sign-in saved while the renewal is out (here or by another process) is
+    // the newer one: neither answer to the old token may write over it. The
+    // record being renewed, saved meanwhile by another caller, is not one.
+    const newer = () => {
+        const c = credentialsOf(db.prepare('SELECT * FROM ai_connections WHERE id = ?').get(row.id));
+        return c?.refresh_token && c.refresh_token !== creds.refresh_token && String(c.saved_at || '') > String(creds.saved_at || '') ? c : null;
+    };
     const run = (async () => {
         try {
             const tokens = await tokenRequest({
                 grant_type: 'refresh_token', client_id: creds.client_id, refresh_token: creds.refresh_token, resource: API_RESOURCE,
             });
+            const replaced = newer();
+            if (replaced) return planToken(replaced);
             const scopes = String(tokens.scope || '').split(/\s+/).filter(Boolean);
             const next = credentialRecord({ claims: null, tokens, scopes, clientId: creds.client_id }, creds);
             try {
@@ -512,6 +527,8 @@ export async function accessTokenFor(connectionId) {
             return next.access_token;
         } catch (err) {
             if (UNUSABLE_REFRESH.has(err?.code)) {
+                const replaced = newer();
+                if (replaced) return planToken(replaced);
                 // Signed out on OpenAI's side: stop using the tokens, keep the
                 // account and client id for the next sign-in.
                 const kept = { ...creds, access_token: '', refresh_token: '', expires_at: 0 };
