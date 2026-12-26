@@ -38,7 +38,10 @@ import {
 } from './lib/answerPage.mjs';
 
 /** The page imports these. `run-gates --changed` finds a suite for them only where the suite names them itself. */
-export const SOURCES = ['src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/offline/answerSender.ts'];
+export const SOURCES = [
+    'src/store.ts', 'src/utils/freshness.ts', 'src/utils/serverReach.ts', 'src/utils/itemReportStore.ts', 'src/utils/scrollWithin.ts',
+    'src/offline/answerSender.ts', 'src/components/ui/Popover.tsx',
+];
 
 // ---------------------------------------------------------------------------
 console.log('--- a feed question answered while the computer is gone ---');
