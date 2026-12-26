@@ -385,8 +385,8 @@ export function prepareChange(name, args, around) {
 }
 
 const WAITS = 'It stands on their screen with a button. In a talk nothing changes until they press it: a spoken yes does not do it, and you do not see whether they pressed.';
-/** What the tutor is told of a change that now waits. @param {Prepared} change */
-export const preparedNote = (change) => `NOT CHANGED YET: ${change.say}. ${WAITS} Say in one short sentence what you prepared and that they confirm it on the screen. Never say it is done.`;
+/** What the tutor is told of a change that now waits, or stands under one that does more. @param {Prepared} change @param {boolean} [less] */
+export const preparedNote = (change, less = false) => `NOT CHANGED YET: ${change.say}. ${WAITS} Say in one short sentence what you prepared and that they confirm it on the screen${less ? ', in the last box: an earlier box there does more than this' : ''}. Never say it is done.`;
 /** @param {Prepared} change */
 export const preparedAlready = (change) => `ALREADY PREPARED: ${change.say}. ${WAITS} Do not prepare it again.`;
 /** Of what waits, in the talk so far. @param {string[]} says */

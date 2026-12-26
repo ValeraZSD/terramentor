@@ -273,8 +273,9 @@ export function createTalkSession({
     /** Changes not stored with an answer yet. @type {Prepared[]} */
     let prepared = [];
     let preparedAt = 0;
-    /** The changes prepared lately, stored or not. @type {{ made: Prepared, at: number }[]} */
+    /** The changes prepared lately, stored or not, and how often the learner had spoken by then. @type {{ made: Prepared, at: number, spoke: number }[]} */
     let lately = [];
+    let spoke = 0;
     /** How many stand in stored answers: a page that missed one learns of it by the next number it hears. */
     let preparedKept = 0;
     /** Where the learner is, and what the engine was last told of it. */
@@ -337,7 +338,7 @@ export function createTalkSession({
         });
     };
     /** The learner is heard: what the tutor may look up and prepare in one go is counted anew. */
-    const heardThem = () => { filesInARow = 0; inARow = 0; changesInARow = 0; reach?.fresh(); };
+    const heardThem = () => { filesInARow = 0; inARow = 0; changesInARow = 0; spoke++; reach?.fresh(); };
     const isPassage = (/** @type {number} */ n) => passages.some(p => p.n === n);
     // A pause to think comes written at both of its ends ("I think... ...the oxygen"): one is enough.
     const tidy = (/** @type {string} */ s) => s.replace(/(?:\.{3}|…)(?:\s*(?:\.{3}|…))+/g, '…').replace(/\s+/g, ' ').trim();
@@ -675,7 +676,7 @@ export function createTalkSession({
             const made = reach.prepare(name, args, [...turns.filter(t => t.role === 'user').map(t => t.text), asked, ...passages.map(p => `${p.url ?? ''} ${p.content}`)].join('\n'));
             if ('error' in made) return refuse(`NOT PREPARED, and nothing is on the screen: ${made.error}`);
             const added = addPrepared(made);
-            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box) });
+            return 'not' in added ? refuse(added.not) : reply({ result: added.again ? preparedAlready(made) : preparedNote(added.box, added.less) });
         }
         if (name === 'look_at_page' && reach) {
             if (++inARow > LOOKUPS_IN_A_ROW) return refuse(ENOUGH, inARow > LOOKUPS_IN_A_ROW + 1 ? 'SILENT' : 'WHEN_IDLE');
@@ -746,18 +747,21 @@ export function createTalkSession({
         });
     }
 
-    /** Puts a change with the answer being given: the box it stands in, whether it stood there already, or why the page would not show it.
-     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean } | { not: string }} */
+    /** Puts a change with the answer being given: the box it stands in, whether it stood there already or an earlier box does more, or why the page would not show it.
+     *  @param {Prepared} made @returns {{ box: Prepared, again?: boolean, less?: boolean } | { not: string }} */
     function addPrepared(made) {
         const same = (/** @type {Prepared} */ a, /** @type {Prepared} */ b) => a.kind === b.kind && JSON.stringify(a.text ?? a.row?.change) === JSON.stringify(b.text ?? b.row?.change);
         lately = lately.filter(l => now() - l.at < SAME_CHANGE_MS);
         const old = prepared.find(p => sameThing(p, made));
-        const box = old ? together(old, made) : made;
+        const before = lately.findLast(l => sameThing(l.made, made)), newest = before?.made;
         // The newest box about it, stored or not, holds all of this already.
-        const newest = lately.findLast(l => sameThing(l.made, made))?.made;
         const both = newest && together(newest, made);
+        const holds = !!both && !('error' in both) && same(both, newest);
+        // Asked for less than it holds, in words said since: a box that still does the rest is not the answer.
+        const less = holds && !same(made, newest) && before?.spoke !== spoke;
+        const box = old && !less ? together(old, made) : made;
         if ('error' in box) return { not: `NOT PREPARED, and what you prepared just before still stands alone: ${box.error}` };
-        if (both && !('error' in both) && same(both, newest)) return { box, again: true };
+        if (holds && !less) return { box, again: true };
         if (old) {
             prepared = prepared.filter(p => p !== old);
             lately = lately.filter(l => l.made !== old);
@@ -766,9 +770,10 @@ export function createTalkSession({
         }
         prepared.push(box);
         preparedAt = now();
-        lately.push({ made: box, at: now() });
+        lately.push({ made: box, at: now(), spoke });
         counts.prepared++;
-        return { box };
+        // Not stored yet, the earlier one was just taken out.
+        return { box, less: less && !old };
     }
 
     /** What the engine sends, as it comes: voice is billed from here on, let out or not. @param {any} e */

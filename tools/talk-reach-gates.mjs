@@ -377,6 +377,24 @@ try {
     await uses('prepare_course_change', { colour: 'Slate' }); await uses('prepare_course_change', { colour: 'Sage' });
     says('There.');
     ok('...and going back to the first of two is a change again', boxes().projects.length === 1 && last().content.includes('colour: Sage'), last()?.content);
+    // Asked for less than what waits: a box that would still do the rest is not the answer.
+    heard('Call it Fern, in blue.');
+    await uses('prepare_course_change', { name: 'Fern', colour: 'Slate' });
+    says('It is there.');
+    const retold = await uses('prepare_course_change', { name: 'Fern' });
+    ok('a part of it called again before they spoke is still the box that waits', /ALREADY PREPARED/.test(retold?.response?.result ?? ''), retold);
+    heard('Only the name, keep the colour.');
+    a = await uses('prepare_course_change', { name: 'Fern' });
+    says('Only the name.');
+    ok('asked for less, the learner gets a box with only that', waits(a) && !/ALREADY/.test(a.response.result) && boxes().projects[0]?.changes.name === 'Fern' && !boxes().projects[0].changes.color, [a, last()?.content]);
+    ok('...and the tutor says which box does more', /earlier box/.test(a?.response?.result ?? ''), a);
+    heard('Add Roots and Stems.');
+    await uses('prepare_outline', add('Roots', 'Stems'));
+    says('There.');
+    heard('Only Roots.');
+    await uses('prepare_outline', add('Roots'));
+    says('There.');
+    ok('...also with the steps of an outline', titles() === 'Roots', last()?.content);
     heard('The first of July off, and the first of August.');
     await uses('prepare_days_off', { from: `${year}-07-01`, to: `${year}-07-01` });
     a = await uses('prepare_days_off', { from: `${year}-08-01`, to: `${year}-08-01` });
