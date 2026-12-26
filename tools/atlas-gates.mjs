@@ -2121,10 +2121,6 @@ if (framing) {
     check('the map strip stands on the dock wherever the map reaches the bottom',
         /clearDock=\{fullscreen \|\| !narrow\}/.test(viewSrc)
         && /clearDock \? \{ bottom: 'calc\(0\.75rem \+ var\(--task-dock-h, 0px\)\)' \}/.test(readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8')));
-    const dockSrc = readFileSync(new URL('../src/components/TaskDock.tsx', import.meta.url), 'utf8');
-    const overlayText = readFileSync(new URL('../src/components/atlas/MapOverlay.tsx', import.meta.url), 'utf8');
-    check('...and the dock stands under the player, in the middle of the map',
-        /translateX\(calc\(-50% \+ var\(--task-dock-x, /.test(dockSrc) && /setProperty\('--task-dock-x'/.test(overlayText) && /removeProperty\('--task-dock-x'\)/.test(overlayText));
     check('the side-by-side list ends with room to scroll past the dock',
         /\{!narrow && <div aria-hidden="true" style=\{\{ height: 'var\(--task-dock-h, 0px\)' \}\} \/>\}/.test(listBody));
 

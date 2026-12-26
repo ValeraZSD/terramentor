@@ -80,8 +80,9 @@ import TalkWay from './talk/TalkWay';
  * is keyed on the library's progress as well as its vectors.
  */
 let lastAtlas: AtlasData | null = null;
-/** How often the map was asked to be drawn again: an answer asked for before the last one is the old map. */
-let redraws = 0;
+/** Which wish to have the map drawn again is the newest, and how many of them have come true: an answer asked
+ *  for before the last one did may still be the old map. */
+let redrawAsked = 0, redrawn = 0;
 /** Which request is the newest, counted across visits like the map it fills: an older one that answers late is dropped. */
 let lastAsked = 0;
 
@@ -298,6 +299,8 @@ export default function AtlasView() {
     useEffect(() => { if (sheetOpen) setSheetLow(false); }, [sheetOpen]);
     /** The reader has pressed something here: the map is theirs, and does not turn by itself. */
     const touched = useRef(false);
+    /** How often they have taken hold of it: a press anywhere here, the wheel or a key on the map. */
+    const taken = useRef(0);
     /** Whether the viewer's own settings are open — see `AtlasSettingsModal`. */
     const [settingsOpen, setSettingsOpen] = useState(false);
     /** The index's scroller — the one thing a pick on the map may move. */
@@ -318,10 +321,12 @@ export default function AtlasView() {
         const turn = ++lastAsked;
         setLoading(true);
         setError(null);
-        const asked = redraws;
+        const before = redrawn;
         try {
             const next = await api.getAtlas({ refresh });
-            if (turn !== lastAsked || asked !== redraws) return;
+            if (turn !== lastAsked) return;
+            // Asked again rather than dropped: a link may be waiting for the answer.
+            if (before !== redrawn) return void load();
             lastAtlas = next;
             setData(next);
             setAnsweredFor(linked);
@@ -423,9 +428,11 @@ export default function AtlasView() {
     const framing = useRef({ traceId, arrivedId, playing, data });
     framing.current = { traceId, arrivedId, playing, data };
     /** Go to the traced course two frames on, when the map has the size it is about to get, unless
-     *  the reader has let the course go or started its replay by then. */
+     *  the reader has let the course go, started its replay or moved the map by then. */
     const frameSoon = useCallback((id: number) => {
+        const before = taken.current;
         requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (before !== taken.current) return;
             const { traceId: traced, arrivedId: arrived, playing: replayed, data: now } = framing.current;
             if (traced !== id || replayed || !now?.available) return;
             const next = traceCourse(now.regions, id);
@@ -682,14 +689,15 @@ export default function AtlasView() {
         });
         if (!ok) return;
         setRedrawing(true);
-        const mine = ++redraws;
+        const mine = ++redrawAsked;
         try {
             const next = await api.redrawAtlas();
-            if (mine !== redraws) return;
+            if (mine !== redrawAsked) return;
+            redrawn++;
             lastAtlas = next;
             setData(next);
         } catch (e: any) {
-            if (mine === redraws) addToast('error', tr("Could not redraw the map"), failureText(e, ''));
+            if (mine === redrawAsked) addToast('error', tr("Could not redraw the map"), failureText(e, ''));
         } finally {
             setRedrawing(false);
         }
@@ -1189,6 +1197,9 @@ export default function AtlasView() {
             // its strip of the screen (`--assistant-w`, 0px with none docked).
             className={fullscreen ? 'fixed inset-0 z-30 flex flex-col safe-pt-0 safe-px-0 bg-slate-50 dark:bg-slate-900' : `relative flex flex-1 flex-col min-w-0 ${narrow ? 'min-h-[9rem]' : 'min-h-0'}`}
             style={fullscreen ? { paddingBottom: 'var(--safe-bottom)', insetInlineEnd: 'var(--assistant-w, 0px)' } : undefined}
+            // Not the list's own wheel: it may still be rolling when a course is picked in it.
+            onWheelCapture={() => { taken.current++; }}
+            onKeyDownCapture={() => { taken.current++; }}
         >
             {/* Full screen covers the header and its line. */}
             {fullscreen && <TalkLineOverPage />}
@@ -1236,7 +1247,7 @@ export default function AtlasView() {
         <div
             ref={rootRef}
             className="h-full"
-            onPointerDownCapture={() => { touched.current = true; }}
+            onPointerDownCapture={() => { touched.current = true; taken.current++; }}
             onWheelCapture={() => { touched.current = true; }}
             onKeyDownCapture={() => { touched.current = true; }}
         >

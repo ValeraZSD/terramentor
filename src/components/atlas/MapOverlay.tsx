@@ -97,7 +97,10 @@ export default function MapOverlay({ top, player, controls, above, onInset, clea
         const watch = new ResizeObserver(place);
         watch.observe(stage);
         window.addEventListener('resize', place);
-        return () => { watch.disconnect(); window.removeEventListener('resize', place); root.style.removeProperty('--task-dock-x'); };
+        // A language that reads the other way puts the map on the other side at the same size.
+        const turned = new MutationObserver(place);
+        turned.observe(root, { attributes: true, attributeFilter: ['dir'] });
+        return () => { watch.disconnect(); turned.disconnect(); window.removeEventListener('resize', place); root.style.removeProperty('--task-dock-x'); };
     }, [clearDock]);
     return (
         <>

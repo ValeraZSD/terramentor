@@ -2784,13 +2784,20 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             // would show under it. A course that was wider than that has the whole world's to go.
             const R = radius(), fills = flatUnit(w, h);
             const floor = held.R > fills * 1.001 ? fills : fills * flatMinK(w, h);
-            held.left = liftLeft(held.left, R0, R, held.R, floor);
-            liftRef.current = held.lift * held.left;
+            const { maxK } = surfaceRef.current;
+            const left = liftLeft(held.left, R0, R, held.R, floor);
+            const kAt = (lift: number) => R / flatUnit(w, Math.max(1, h - 2 * lift));
+            // As close as the zoom goes, what a smaller lift takes off the scale cannot be made up
+            // for: the lift stays, or zooming in would draw the land smaller.
+            if (kAt(held.lift * left) <= maxK) {
+                held.left = left;
+                liftRef.current = held.lift * left;
+            }
             // Out there, or where it leaves a band beside a sheet that could fill the frame, what is
             // left is eased away like any other lift.
             const spare = FLAT_HALF_H * R - h / 2;
             if (!held.left || R <= floor * 1.001 || (R >= fills && Math.abs(liftRef.current) > spare)) heldRef.current = null;
-            cam.k = clamp(R / flatUnit(w, Math.max(1, h - 2 * liftRef.current)), surfaceRef.current.minK, surfaceRef.current.maxK);
+            cam.k = clamp(kAt(liftRef.current), surfaceRef.current.minK, maxK);
         }
         if (!at) return;
         const grow = radius() / R0;
