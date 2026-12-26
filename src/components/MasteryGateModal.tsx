@@ -621,7 +621,7 @@ export default function MasteryGateModal({
         // sent), all sent.
         const scored = (i: number) => !!results[i] && !results[i].unmarked && !results[i].helped;
         const places = questions.flatMap((q, i) => (scored(i) && askedEntry(q, false).quizId != null ? [i] : []));
-        const counted = outcome.counted?.length === outcome.proven_total ? new Set(outcome.counted?.map(k => places[k])) : null;
+        const counted = outcome.counted && outcome.counted.length === outcome.proven_total ? new Set(outcome.counted.map(k => places[k])) : null;
         setAnswerResults(counted
             ? Object.fromEntries(Object.entries(results).map(([i, r]) => [i, !scored(Number(i)) || counted.has(Number(i)) ? r : { ...r, uncounted: true }]))
             : results);
