@@ -288,9 +288,9 @@ export function parseCreationJson(text) {
     return parseJsonWithRepair(escapeLatexBackslashes(s.slice(start), { mathSpans: true }));
 }
 
-/** `parseObjectResponse(resp, { key })`, or null when it throws. */
-export function parseObjectOrNull(resp, key) {
-    try { return parseObjectResponse(resp, { key }); } catch { return null; }
+/** `parseObjectResponse(resp, { key, ...how })`, or null when it throws. */
+export function parseObjectOrNull(resp, key, how = {}) {
+    try { return parseObjectResponse(resp, { ...how, key }); } catch { return null; }
 }
 
 /**
