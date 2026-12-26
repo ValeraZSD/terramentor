@@ -387,6 +387,10 @@ function RunScreen({ run }: { run: CreationRun }) {
     const foot = runFoot(run, firstLesson);
     const retry = canRetry(run);
     const retryFirst = retryMayHelp(run.failure);
+    // Stop, Continue and Try again go when they are pressed: the keyboard stays on this screen.
+    useEffect(() => {
+        if (open && (document.activeElement ?? document.body) === document.body) root.current?.focus({ preventScroll: true });
+    }, [open, run.status, foot]);
     // Its key keeps it the same button when Go to Course comes up beside it.
     const study = <Button key="study" variant="primary" size="lg" className={ACTION} onClick={() => startStudying(run.projectId!)}>{t("Start Studying")}</Button>;
     // The chips wear the sea's colours, so the pointer shows on them as light, not as another fill.
@@ -442,8 +446,8 @@ function RunScreen({ run }: { run: CreationRun }) {
                     (pictured || !open) && 'pointer-events-none')}
                 style={pictured ? { color: sea.ink } : undefined}
             >
-                {/* What a stop or a failure says for itself further down. */}
-                <p role="status" className="sr-only">{run.status === 'complete' && !landing ? now : null}</p>
+                {/* There before its words are: a status that arrives with them is often not read out. */}
+                <p role="status" className="sr-only">{ended ? [now, ...ended].join(' ') : run.status === 'complete' && !landing ? now : null}</p>
                 <div className="flex shrink-0 items-start justify-between gap-2">
                     <div ref={starts} className={cx('flex', press)}>
                         {narrow
@@ -465,7 +469,7 @@ function RunScreen({ run }: { run: CreationRun }) {
                         <div ref={words} className={cx(press, 'flex w-full flex-col items-center text-center', phone ? 'max-w-md' : 'max-w-xl', tight ? 'min-h-[11.5rem]' : 'min-h-[12.25rem]')}>
                             <CourseName id={titleId} name={run.name} />
                             {ended ? (
-                                <div role="status" className="mt-1 flex w-full flex-1 flex-col">
+                                <div className="mt-1 flex w-full flex-1 flex-col">
                                     <p className="flex items-center justify-center gap-1.5 text-body font-semibold">
                                         {run.status === 'error' && <AlertCircle className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />}
                                         {now}

@@ -529,7 +529,7 @@ if (!HEAD) {
         useStudyClock: 'export const useStudyClock = () => {};',
         'islandsScene.js': `const g = globalThis; g.__scene = { landed: 0, made: 0, draws: 0 };
             export const ENTER_S = 1, LEAVE_S = 1, prepareIslands = () => {}, islandsReady = () => !g.__slow, seaInk = () => ({ ink: '#000', chip: '#fff', water: '#88f' });
-            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw new Error('no picture'); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
+            export const createIslands = (canvas, env) => { g.__scene.made++; g.__scene.canvas = canvas; g.__scene.seed = env.seed; g.__scene.still = env.still; return { draw(moment) { if (g.__throws) throw Object.assign(new Error('no picture'), g.__throws); g.__scene.draws++; g.__scene.moment = moment; }, landed: () => g.__scene.landed, at: () => g.__at ?? null, boat: () => null, dispose() { env.gl.getExtension().loseContext(); } }; };`,
     };
     const screenOut = join(scratch, 'screen.cjs');
     await esbuild.build({
@@ -877,13 +877,39 @@ if (!HEAD) {
     const ofScene = console.warn;
     console.warn = () => { };
     await show(finished, { landed: 4 });
-    globalThis.__throws = true;
+    globalThis.__throws = {};
     await elapse(200);
     check('a picture that breaks gives way to the list, and its context is given back', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
     await show(finished, { landed: 4 });
     check('...also one that never drew at all', !!rows() && !rows().classList.contains('sr-only') && !dialog().querySelector('canvas') && contexts === 0, `${contexts} context(s)`);
-    globalThis.__throws = false;
     console.warn = ofScene;
+    globalThis.__throws = { noRoom: true };
+    await show({ tree: course(3) }, { landed: 3 });
+    await elapse(200);
+    const crowded = !rows().classList.contains('sr-only') && !dialog().querySelector('canvas');
+    globalThis.__throws = false;
+    globalThis.__width = 1100;
+    await act(async () => window.dispatchEvent(new window.Event('resize')));
+    await elapse(400);
+    check('more islands than the page holds: the list, and the picture again on a page that holds them', crowded && !!dialog().querySelector('canvas'), `${crowded}, ${!!dialog().querySelector('canvas')}`);
+    globalThis.__width = 1000;
+
+    section('a stop, a failure and carrying on, by keyboard and by ear');
+    const heard = () => dialog().querySelector('p[role="status"]').textContent;
+    await show({ tree: course(2) }, { landed: 2 });
+    button('Stop creating').focus();
+    const quiet = heard();
+    await patchRun({ status: 'cancelled', tree: course(2, 'cancelled') });
+    await elapse(40);
+    check('stopped: said in the line that was there before, with what is saved', quiet === '' && heard().startsWith('Creation stopped') && heard().includes('2 topics were written'), JSON.stringify([quiet, heard()]));
+    check('...and the keyboard is still on this screen when Stop is gone', doc.activeElement === dialog(), doc.activeElement?.outerHTML.slice(0, 80));
+    button('Continue creating').focus();
+    await patchRun({ status: 'starting' });
+    await elapse(40);
+    check('...and when Continue is', doc.activeElement === dialog() && !button('Continue creating'), doc.activeElement?.outerHTML.slice(0, 80));
+    await show({ tree: course(4), track: { ...track(4, true), topicsDone: 2 } }, { landed: 4 });
+    await click(button('Outline'));
+    check('topics that only wait for their links are written in the Outline as on the page', !doc.body.textContent.includes('Topics: 2 of 4') && doc.body.textContent.split('Topics: 4 of 4').length === 3, doc.body.textContent.slice(0, 400));
 
     section('what it says of itself');
     const turning = () => !!dialog().querySelector('.animate-spin:not(ol *)');

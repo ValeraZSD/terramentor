@@ -27,6 +27,7 @@ import type { CreationTrack } from '../../api';
 import { lateAt, leftAt, LOW_MS, noteAt } from '../../../server/timeLeft.js';
 import { plainCause } from '../../utils/failureCause';
 import { storedError } from '../../utils/serverText';
+import { topicsWritten } from './liveTree';
 import ProgressBar from '../ui/ProgressBar';
 import { type CreationRun, isRunLive } from './creationRuns';
 import { shapeLine as sizeLine } from './creationLog';
@@ -58,6 +59,8 @@ export function useRunProgress(run: CreationRun) {
         return t(d.key, d.params);
     };
 
+    // A topic that is saved and still waits for its links counts as written, as in the outline.
+    const written = Math.max(track?.topicsDone ?? 0, topicsWritten(run.tree));
     const queued = run.queuePosition != null || !!track?.stageTimes?.queued;
     // A short course (server/courseShape.js) is written in one call: no
     // project to set up first and no phases to plan.
@@ -101,7 +104,7 @@ export function useRunProgress(run: CreationRun) {
         if (!track) return null;
         const about = track.topicsAbout;
         if (about) {
-            const count = { n: fmt(track.topicsDone), total: fmt(about.n) };
+            const count = { n: fmt(written), total: fmt(about.n) };
             return about.exact ? t("Topics: {{n}} of {{total}}", count) : t("Topics: {{n}} of about {{total}}", count);
         }
         return track.phases && track.phaseIndex != null
@@ -125,7 +128,7 @@ export function useRunProgress(run: CreationRun) {
     // What the run made of the input, said once it has judged it.
     const shapeLine = sizeLine(run.shape, run.shapeBy, run.sizeChoice);
 
-    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, buildCount, took, timeLeft, why, serverNow, short, shapeLine };
+    return { t, fmt, live, track, span, stages, current, failed, label, topicInHand, written, buildCount, took, timeLeft, why, serverNow, short, shapeLine };
 }
 
 /**
@@ -136,7 +139,7 @@ export function useRunProgress(run: CreationRun) {
  * a line less of the list.
  */
 export function RunStatus({ run }: { run: CreationRun }) {
-    const { t, fmt, track, current, label, topicInHand, buildCount, took, timeLeft, why, short, shapeLine } = useRunProgress(run);
+    const { t, fmt, track, current, label, topicInHand, written, buildCount, took, timeLeft, why, short, shapeLine } = useRunProgress(run);
 
     const building = isRunLive(run) && current === 'build' && !short;
     let headline: string;
@@ -158,9 +161,9 @@ export function RunStatus({ run }: { run: CreationRun }) {
     } else if (run.status === 'complete') {
         headline = t("Course fully created!");
         right = took;
-        if (track && track.topicsDone > 0) {
+        if (written > 0) {
             detail = [
-                t("{{n}} topics written", { count: track.topicsDone, n: fmt(track.topicsDone) }),
+                t("{{n}} topics written", { count: written, n: fmt(written) }),
                 ...(run.totalResources > 0 ? [t("{{count}} links found", { count: run.totalResources })] : []),
             ].join(' · ');
         }
@@ -169,8 +172,8 @@ export function RunStatus({ run }: { run: CreationRun }) {
         // How much of the course exists and that it is kept, in one sentence,
         // as after an error: "partial content saved" over "47 topics written"
         // read as a list, and "saved" alone left the reader counting ticks.
-        detail = run.projectId == null ? null : track && track.topicsDone > 0
-            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: track.topicsDone, n: fmt(track.topicsDone) })
+        detail = run.projectId == null ? null : written > 0
+            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: written, n: fmt(written) })
             : t("What was written before it stopped is saved.");
     } else if (run.status === 'error') {
         headline = run.failure?.noModel ? t("No AI model connected") : t("An error occurred");
@@ -230,10 +233,10 @@ export function RunStatus({ run }: { run: CreationRun }) {
                         <p className="mt-1 break-words text-sm text-red-700 dark:text-red-300">{storedError(run)}</p>
                     ))}
                     {run.status === 'error' && run.projectId != null && (
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{track && track.topicsDone > 0
+                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{written > 0
                             // One sentence that says how much and that it is kept;
                             // two ("…is saved. 19 topics written.") read as a list.
-                            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: track.topicsDone, n: fmt(track.topicsDone) })
+                            ? t("{{n}} topics were written before it stopped, and all of them are saved.", { count: written, n: fmt(written) })
                             : t("What was written before it stopped is saved.")}</p>
                     )}
                 </div>

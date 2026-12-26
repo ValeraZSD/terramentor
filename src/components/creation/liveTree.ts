@@ -229,6 +229,10 @@ export function countNodes(tree: LiveNode[]): { created: number; total: number }
     return { created, total };
 }
 
+/** Topics written, as the outline ticks them. */
+export const topicsWritten = (tree: LiveNode[]): number =>
+    tree.reduce((n, node) => n + (node.depth === 2 ? Number(node.status === 'created') : topicsWritten(node.children)), 0);
+
 /** The deepest node being written: the topic, not the phase that holds it. */
 export function activeLeaf(nodes: LiveNode[]): LiveNode | null {
     for (const node of nodes) {
