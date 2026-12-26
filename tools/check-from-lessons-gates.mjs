@@ -369,6 +369,11 @@ check('...nor when a course file installed it', !dueCheck(undated('Series circui
     const { uuid } = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(t.quizId).questions)[0];
     db.prepare("INSERT INTO course_base (project_id, kind, uuid, field, base_hash) VALUES (?, 'question', ?, 'content', 'x')").run(activePid, uuid);
 })));
+check('...nor once a copy of its question was answered on another topic', !dueCheck(undated('Series circuits (undated bank, a copy answered)', (t) => {
+    const { uuid } = JSON.parse(db.prepare('SELECT questions FROM quizzes WHERE id = ?').get(t.quizId).questions)[0];
+    db.prepare("INSERT INTO question_log (quiz_id, question_index, question_uuid, node_id, surface, correct, asked_at) VALUES (?, 0, ?, ?, 'quiz', 1, '2026-10-01T10:00:00.000Z')")
+        .run(answered.quizId, uuid, answered.id);
+})));
 check('cards rated on the topic do not keep it: they answer no question of the bank',
     dueCheck(undated('Series circuits (undated bank, cards rated)', evidence('flashcard'))));
 

@@ -456,6 +456,17 @@ onUnverifiedHeldBack((nodeId) => {
 // Topics whose mastery check was failed or is being taken again (questionLog.js
 // `noteRetake`), with an expiry: the burst writes them questions not asked yet.
 const retakes = new Map();
+// A topic whose write failed, or added too little, is left alone this long:
+// opening its check again must not pay for the same failure again.
+const RETAKE_REST_MS = 3 * 60 * 60 * 1000;
+const RETAKE_TRIES = 4; // passing faults in a row, a step's own retry included
+const retakeRests = new Map(); // nodeId -> until
+const retakeFaults = new Map(); // nodeId -> passing faults in a row
+function restRetake(nodeId) {
+    retakes.delete(nodeId);
+    retakeFaults.delete(nodeId);
+    retakeRests.set(nodeId, Date.now() + RETAKE_REST_MS);
+}
 onRetake((nodeId) => {
     if (!needsFreshCheck(nodeId)) return;
     retakes.set(nodeId, Date.now() + REQUEST_TTL_MS);
@@ -466,14 +477,16 @@ onRetake((nodeId) => {
  * Would this topic's next mastery check mostly repeat an earlier one? True when
  * fewer than half of the questions it draws from the topic's own bank were
  * never asked. A bank of MAX_CHECK_BANK gets no more: its least recently asked
- * ones are long ago by then. Not for a topic with no bank (its check writes
- * one), nor with the look-ahead's check switched off.
+ * ones are long ago by then. Not for a topic with too few questions for a check
+ * (opening it writes more), nor with the look-ahead's check switched off, nor
+ * while an attempt that failed is left to rest (`restRetake`).
  */
 export function needsFreshCheck(nodeId) {
     if (!Number.isInteger(nodeId) || nodeId <= 0 || !aiConfigured()) return false;
     if (!getFeedSettings().prepareCheck || !nodeIsTeachable(nodeId)) return false;
+    if (retakeRests.get(nodeId) > Date.now()) return false;
     const owned = ownedQuestions(nodeId);
-    if (!owned || owned >= MAX_CHECK_BANK) return false;
+    if (owned < MIN_GATE_QUESTIONS || owned >= MAX_CHECK_BANK) return false;
     const drawn = Math.ceil(getGateConfig().checkSize / checkNodeIds(nodeId).length);
     return neverAsked(nodeId) * 2 < drawn;
 }
@@ -576,7 +589,7 @@ async function reverifyOne(f, entry, signal) {
     // is then not sent the lesson a second time inside the material (vetQuiz).
     const taught = entry.where === 'bank' ? bankLessons(entry.quizId) : '';
     const source = entry.where === 'feed' && !practice ? feedQuestionSource(entry.feedItemId) : questionSource(entry.nodeId ?? f.nodeId, { lessons: !taught });
-    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught });
+    const verdict = await verifyQuestion(f.title, practice ? paperAuditQuestion(stored) : stored, { signal, source, taught, locale: getNodeLanguage(entry.nodeId ?? f.nodeId)?.code });
     const outcome = applyVerdict(entry, verdict);
     console.log(`[FeedGen] Re-verified a ${practice ? 'paper exercise' : `${entry.where} question`} on "${f.title}": ${outcome}${verdict.available ? '' : ` (${verdict.reason})`}`);
     // A bank from the lessons written while the verifier was away takes over
@@ -893,7 +906,7 @@ export function lessonChecksSource(nodeId, grounding, priorParts = []) {
     const lessons = priorParts.map(p => `PART: ${p.title}\n${p.content}`).join('\n\n');
     return {
         audit: { source: sourceFor(nodeId, { passages }).text, language },
-        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language },
+        drills: { source: sourceFor(nodeId, { lessons, passages }).text, language, locale: getNodeLanguage(nodeId)?.code },
     };
 }
 
@@ -1525,13 +1538,14 @@ async function authorQuestion({ nodeId, title, label, plan, prompt, callId, mani
         // confidently wrong answer key, which no prompting reliably prevents. It
         // also reports how many options could be discarded without knowing the
         // subject.
-        let check = await verifyQuestion(title, candidate, { signal, source });
+        const locale = getNodeLanguage(nodeId)?.code;
+        let check = await verifyQuestion(title, candidate, { signal, source, locale });
         // No verdict is not a pass. One more ask; after that the question is
         // served stamped unverified on its content (questionTrust.js):
         // practice, never proof, until the re-verification tier confirms it.
         // Re-authoring would only give another question the same verifier
         // cannot answer.
-        if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source });
+        if (check.available === false) check = await verifyQuestion(title, candidate, { signal, source, locale });
         if (strict && check.available === false) return { question: null, undecided: check.reason, away: check.away === true };
         if (!check.ok) {
             veto = check.reason;
@@ -1668,10 +1682,16 @@ async function generateOne(f, missing, signal, scope = scopeOf(f.nodeId)) {
         try {
             const { count } = await generateMaterial(f.nodeId, 'mastery_check', { questionCount: MATERIAL_QUESTIONS, retake: true, signal });
             retakes.delete(f.nodeId);
+            retakeFaults.delete(f.nodeId);
+            if (needsFreshCheck(f.nodeId)) restRetake(f.nodeId);
             console.log(`[FeedGen] Wrote ${count} new questions for the next check of "${f.title}"`);
         } catch (err) {
             // Kept only for a passing fault: the burst backs off and asks again.
-            if (!isTransient(err, signal)) retakes.delete(f.nodeId);
+            if (!signal?.aborted) {
+                const faults = (retakeFaults.get(f.nodeId) ?? 0) + 1;
+                retakeFaults.set(f.nodeId, faults);
+                if (!isTransient(err, signal) || faults >= RETAKE_TRIES) restRetake(f.nodeId);
+            }
             if (signal?.aborted || err?.final === true || isTransient(err, signal)) throw err;
             console.warn(`[FeedGen] No new questions for the next check of "${f.title}": ${err.message}`);
         }

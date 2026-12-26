@@ -13,11 +13,12 @@
  * one side leaves out, another symbol's value or another rounding than the
  * question asked for is a different answer.
  */
+import { getLanguage } from './language.js';
 import { defaultTolerance, numericWindow, parseNumber, statedTolerance } from './answerFormats.js';
 
 /**
  * One number as it was written. `decimals` is null where none were counted (a
- * fraction), `grouped` the other reading of "1,234".
+ * fraction), `grouped` the other reading of "1,234" until `oneReading` settles it.
  * @typedef {{ value: number, decimals: number | null, grouped?: number }} Digits
  * @typedef {Digits & { notation: string, written: string, unit: string }} Value
  * @typedef {{ label: string, values: Value[] }} Quantity
@@ -70,6 +71,8 @@ export function canonicalUnit(raw) {
         .replace(/[().]+$/, '').trim();
     if (!u) return '';
     const powers = new Map();
+    // After a bracket, or with a slash inside one under a slash, what is above the line is not certain.
+    if (/\)\s*[^\s)/]|\/\s*\([^)]*\//.test(u)) return null;
     let sign = 1;
     let rest = u.replace(/\*/g, '·');
     while (rest) {
@@ -166,12 +169,13 @@ function readNumberWithUnit(text) {
     } else if (m[5] !== undefined) {
         const top = readDigits(m[5]);
         const bottom = readDigits(m[6]);
-        if (!top || !bottom?.value) return null;
+        if (!top || !bottom?.value || top.grouped || bottom.grouped) return null;
         read = { value: top.value / bottom.value, decimals: null, notation: 'fraction', written: `${top.value}/${bottom.value}` };
     } else {
         const n = readDigits(m[7]);
         if (!n) return null;
         const power = m[8] ?? m[9];
+        if (power !== undefined && n.grouped) return null;
         read = power === undefined
             ? { ...n, notation: 'decimal', written: m[7] }
             // Its precision is the mantissa's, moved by the power.
@@ -201,7 +205,7 @@ const NEGATED = /(?<!\p{L})(?:not|never|cannot|niet|nooit|geen|nicht|nie|kein\p{
 /** Where the reason starts: after a colon, a semicolon, a sentence, or "because". */
 const REASON = /[:;]\s|\.\s+(?=\D)|\n|,?\s+(?=(?:because|since|omdat|want|weil|denn|car|parce|porque|потому|так как|бо|оскільки)\s)|\s+(?=\((?:rounded|afgerond|gerundet|exactly|approx))/giu;
 /** The reason takes the answer back or adds a second one. */
-const SECOND_THOUGHT = /^(?:or|and|also|of|en|oder|und|ou|et|o|y|или|и|або|і|та)\s|^\p{L}\s*=|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
+const SECOND_THOUGHT = /^(?:or|and|also|but|of|en|maar|oder|und|aber|ou|et|mais|o|y|pero|или|и|но|або|і|та|але)\s|^(?:the\s+)?(?:second|other)\s|^\p{L}\s*=|(?:^|\s)(?:wait|actually|correction|alternatively|instead|no,)(?=\s|,|$)/iu;
 /** What follows is the answer, and what came before it the working. */
 const CONCLUSION = /(?:^|[\s,;(])(?:so|thus|hence|therefore|i\.e\.|(?:which )?rounds to|rounded to|dus|oftewel|afgerond op|daher|somit|gerundet auf|donc|soit|значит|то есть|итак|поэтому|следовательно|отже|тобто)[\s,:]+/giu;
 const LETTER_LABEL = /(?:^|\s)(\p{L}(?:_?\{?[\p{L}\d]{1,3}\}?|\([^()]*\)|['′])?)$/u;
@@ -214,6 +218,8 @@ const bareNumber = (t) => readNumberWithUnit(t.trim().replace(ABOUT, '').replace
  * @param {string} text @returns {Quantity | null}
  */
 function readStatement(text) {
+    // "5!" is 120.
+    if (/\d\s*!/.test(text)) return null;
     const s = text.trim().replace(/[.,!;)]+$/, (end) => (end.includes(')') && text.includes('(') ? end.replace(/[.,!;]+$/, '') : '')).trim();
     const parts = s.split(/\s*[=≈]\s*/);
     let label = '';
@@ -224,8 +230,9 @@ function readStatement(text) {
         if (whole) values = [whole];
         else {
             const m = GIVES.exec(s);
-            // A label that states a number itself says two things.
+            // A label that states a number itself says two things, and "2:3" or "5:30" is no label.
             const subject = m?.[1] ?? m?.[2] ?? '';
+            if (m?.[2] && (/\d$/.test(subject) || !/\p{L}/u.test(subject))) return null;
             if (!m || NEGATED.test(subject) || GIVES.test(subject) && /\d/.test(subject)) return null;
             const value = bareNumber(m[3]);
             if (!value) return null;
@@ -273,7 +280,8 @@ export function readQuantity(raw) {
         const before = s.slice(0, m.index);
         if (!/\d/.test(before)) continue;
         const after = s.slice(m.index + m[0].length).trim();
-        if (after && SECOND_THOUGHT.test(after)) return null;
+        // "5; 6" gives two values.
+        if (after && (SECOND_THOUGHT.test(after) || bareNumber(after.split(/[;,.](?:\s|$)/)[0]))) return null;
         // "2. Boil" is an item of a list.
         if (/^\d{1,2}$/.test(before.trim()) && m[0].startsWith('.') && after) return null;
         const first = readStatement(before);
@@ -284,6 +292,26 @@ export function readQuantity(raw) {
     return readStatement(s);
 }
 
+/** Whether numbers around this text are written with a decimal comma: the course language says, or the question's own numbers do. */
+function decimalComma(/** @type {string} */ language, /** @type {unknown} */ stem) {
+    if (/(?<![\d.,])\d+,(?:\d{1,2}|\d{4,})(?![\d,])/.test(cleaned(stem))) return true;
+    const code = getLanguage(language)?.code;
+    return !!code && new Intl.NumberFormat(code).formatToParts(1.5).some(p => p.type === 'decimal' && p.value === ',');
+}
+
+/**
+ * `readQuantity` with "1,250" settled to one value: in a decimal-point language
+ * a comma groups and a dot does not. With a decimal comma either may be meant (a
+ * solver often keeps the dot), a factor of a thousand apart, so it is null.
+ * @param {unknown} raw @param {boolean} comma @returns {Quantity | null}
+ */
+function oneReading(raw, comma) {
+    const q = readQuantity(raw);
+    if (!q || !q.values.some(v => v.grouped !== undefined)) return q;
+    if (comma) return null;
+    return { ...q, values: q.values.map(({ grouped, ...v }) => (grouped !== undefined && v.written.includes(',') ? { ...v, value: grouped, decimals: 0 } : v)) };
+}
+
 // ---- what the question asks for ------------------------------------------------
 
 const COUNTS = [
@@ -291,6 +319,8 @@ const COUNTS = [
     ['3', 'three|drie|drei|trois|tres|три|тр[её]х|трьох'], ['4', 'four|vier|quatre|cuatro|четыре|четыр[её]х|чотири|чотирьох'],
 ];
 const COUNT = String.raw`(\d|${COUNTS.map(([, names]) => names).join('|')})`;
+/** The question holds a number to work with, in digits or in words. */
+const COUNTED = new RegExp(String.raw`\p{Nd}|(?<!\p{L})(?:${COUNTS.slice(2).map(([, names]) => names).join('|')}|five|six|seven|eight|nine|ten|half|thirds?|quarters?)(?!\p{L})`, 'iu');
 const DECIMALS = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:decimals?(?:\s+places?)?|d\.?\s?p\b|places?\s+after|decimalen|cijfers?\s+achter|nachkommastellen?|stellen?\s+nach|décimales?|chiffres?\s+après|decimales|cifras\s+decimales|десятичн|десятков|знак\S*\s+(?:после|після)|цифр\S*\s+(?:после|після))`, 'iu');
 const FIGURES = new RegExp(String.raw`(?<![\p{L}\d.,])${COUNT}[\s-]+(?:significant|s\.?\s?f\b|significante|signifikante|chiffres?\s+significatifs?|cifras\s+significativas|значащ|значущ)`, 'iu');
 /** @type {[RegExp, number][]} */
@@ -366,10 +396,12 @@ function otherSymbol(label, stem) {
  * question never speaks of rounding and gives no wider tolerance, a key may
  * still be rounded as its digits say, by a fortieth of itself at most: 14 for
  * 14.29, never 2 for 2.4.
+ * `language` is the course language's code (`oneReading`).
  * @param {unknown} answer @param {{ question?: string, correct_answer?: string, unit?: string | null, tolerance?: unknown }} question
+ * @param {{ language?: string }} [course]
  */
-export function numberKeyAgrees(answer, question) {
-    const said = readQuantity(answer);
+export function numberKeyAgrees(answer, question, { language = '' } = {}) {
+    const said = oneReading(answer, decimalComma(language, question?.question));
     const key = parseNumber(question?.correct_answer);
     if (!said || key === null || otherSymbol(said.label, question.question)) return null;
     const boxUnit = canonicalUnit(question.unit ?? '');
@@ -380,16 +412,15 @@ export function numberKeyAgrees(answer, question) {
     const stated = statedTolerance(question.tolerance);
     const tolerance = Number.isFinite(stated) && stated >= 0 ? stated : written;
     const widened = tolerance > numericWindow(written);
-    const candidates = [v.value, ...(v.grouped !== undefined ? [v.grouped] : [])];
-    if (candidates.some(x => near(x, key))) return true;
+    if (near(v.value, key)) return true;
     if (asked && !asked.some) {
         const places = asked.decimals ?? (asked.figures ?? 0) - 1 - Math.floor(Math.log10(Math.abs(key) || 1));
         const unit = 10 ** -places;
         if (!near(Math.round(key / unit) * unit, key)) return false;
-        return candidates.some(x => Math.abs(x - key) <= numericWindow(widened ? tolerance : 0.5 * unit));
+        return Math.abs(v.value - key) <= numericWindow(widened ? tolerance : 0.5 * unit);
     }
     const slack = !asked && !widened ? Math.min(tolerance, Math.abs(key) / 40) : tolerance;
-    return candidates.some(x => Math.abs(x - key) <= numericWindow(slack));
+    return Math.abs(v.value - key) <= numericWindow(slack);
 }
 
 // Where two ways to write one value are two answers: a version, a chapter, a
@@ -405,7 +436,7 @@ function stemValues(stem) {
     const out = [];
     for (const m of s.matchAll(new RegExp(String.raw`(?<![\p{L}\d.,/])[+-]?(?:\d+\s+\d+\s*/\s*\d+|${DIGITS}\s*/\s*${DIGITS}|${DIGITS}(?:\s*[×x*·]\s*10\s*\^\s*[+-]?\d+)?)`, 'gu'))) {
         const n = NUMBER.exec(m[0]) && readNumberWithUnit(m[0]);
-        if (n) out.push(n.value);
+        if (n) out.push(n.value, ...(n.grouped !== undefined ? [n.grouped] : []));
     }
     return out;
 }
@@ -419,12 +450,14 @@ function stemValues(stem) {
  * other symbol's. A value written another way ("0.5" for "1/2", "3.430" for
  * "3.43") is the same answer unless the question is about how it is written: it
  * states that value itself, asks for a rounding, or numbers something. For a
- * choice, `options` must not hold another option that fits as well.
- * @param {unknown} answer @param {unknown} key @param {{ stem?: string, options?: string[] | null }} [asked]
+ * choice, `options` must not hold another option that fits as well. `language`
+ * is the course language's code (`oneReading`).
+ * @param {unknown} answer @param {unknown} key @param {{ stem?: string, options?: string[] | null, language?: string }} [asked]
  */
-export function sameQuantity(answer, key, { stem = '', options = null } = {}) {
-    const said = readQuantity(answer);
-    const kept = readQuantity(key);
+export function sameQuantity(answer, key, { stem = '', options = null, language = '' } = {}) {
+    const comma = decimalComma(language, stem);
+    const said = oneReading(answer, comma);
+    const kept = oneReading(key, comma);
     if (!said || !kept) return null;
     if (said.label && (kept.label ? said.label !== kept.label : otherSymbol(said.label, stem))) return null;
     const k = lastOf(kept);
@@ -434,22 +467,24 @@ export function sameQuantity(answer, key, { stem = '', options = null } = {}) {
         return twins && isKnownUnit(units.unit) && isKnownUnit(k.unit) ? false : null;
     }
     /** @param {Value} v */
-    const equal = (v) => v.unit === k.unit && (near(v.value, k.value)
-        || (v.grouped !== undefined && near(v.grouped, k.value)) || (k.grouped !== undefined && near(v.value, k.grouped)));
+    const equal = (v) => v.unit === k.unit && near(v.value, k.value);
     const match = said.values.filter(equal);
-    if (!match.length) return null;
     /** @param {Value} v */
     const plain = (v) => String(v.written).replace(',', '.').replace(/[ '’]/g, '');
+    // "1,250" and "1.250" are one text and two values.
+    if (!match.length) return plain(units) === plain(k) ? false : null;
     if (!match.some(v => plain(v) === plain(k))) {
         // 3/4 and 6/8 are two answers (a time signature, a fraction to simplify).
         if (k.notation === 'fraction' && match.every(v => v.notation === 'fraction')) return null;
+        // "3.10" for "3.1" in a question with no number in it is a name (a version, a section).
+        if (!k.unit && stem && !COUNTED.test(stem) && match.every(v => v.notation === 'decimal') && k.notation === 'decimal') return null;
         if (askedRounding(stem) || WRITTEN_FORM.test(stem) || stemValues(stem).some(x => near(x, k.value))) return null;
     }
     // "24/7 ≈ 3.43" is no agreement with 3.43 where the exact value is asked.
     if (EXACT.test(stem) && said.values.some(v => !near(v.value, k.value))) return null;
     if (Array.isArray(options)) {
         const fits = options.filter(o => {
-            const other = readQuantity(o)?.values.at(-1);
+            const other = oneReading(o, comma)?.values.at(-1);
             return other && said.values.some(v => v.unit === other.unit && near(v.value, other.value));
         });
         if (fits.length > 1) return null;

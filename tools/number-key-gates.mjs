@@ -75,6 +75,8 @@ const num = (question, key, unit, said, tolerance) => ({ said, q: { question, ty
 const fill = (question, key, said) => ({ said, q: { question, type: 'fill_in', correct_answer: key, explanation: 'Worked out.' } });
 const choice = (question, options, said) => ({ said, q: { question, type: 'multiple_choice', options, correct_answer: options[0], explanation: 'Worked out.' } });
 
+const inDutch = (row) => ({ ...row, locale: 'nl' });
+
 const SLOPE = 'A line goes through (0, 1) and (4, 4). What is its slope?';
 const SPEED = 'A cart covers 24 m in 7 s. What is its average speed, to two decimals?';
 const TRIANGLE = 'The short sides of a right triangle are 5 cm and 12 cm. How long is the longest side?';
@@ -103,6 +105,10 @@ const RIGHT_KEYS = [
     ['a decimal for a fraction', num(SLOPE, '3/4', '', '0.75')],
     ['a mixed number', num('What is 5 divided by 2?', '2.5', '', '2 1/2')],
     ['a decimal comma', num(SPEED, '3.43', 'm/s', '3,43')],
+    ['grouped thousands with a unit', num('How many metres are 2.5 km?', '2500', 'm', '2,500 m')],
+    ['Dutch: thousands with no separator', inDutch(num('Hoeveel meter is 1,25 km?', '1250', 'm', '1250 m'))],
+    ['Dutch: a decimal comma', inDutch(num('Hoeveel is 5 gedeeld door 2?', '2.5', '', '2,5'))],
+    ['a sum after a colon', num(TRIANGLE, '13', 'cm', '13 cm: 25 + 144 = 169')],
     ['grouped thousands', num('What is 25 times 50?', '1250', '', '1,250')],
     ['thousands grouped by a space', num('What is 25 times 50000?', '1250000', '', '1 250 000')],
     ['a power of ten', num('How many metres are there in 3 km?', '3000', 'm', '3 × 10^3 m')],
@@ -204,15 +210,34 @@ const WRONG_KEYS = [
     ['a dot that groups thousands, read as a decimal', num('What are twelve payments of 200 euros together?', '2.4', '€', 'Together that is € 2.400.')],
     ['the other unknown', num('Given x + y = 7 and x - y = 1, what is x?', '3', '', 'x = 4, y = 3, so y = 3.')],
     ['a fraction where the decimal is asked', fill('Write three eighths as a decimal: ___.', '0.375', '3/8')],
+    ['two answers after a semicolon', num('Solve x^2 = 9.', '3', '', '3; -3')],
+    ['two lengths after a semicolon', num('How long are the two parts, in m?', '3', 'm', '3 m; 4 m')],
+    ['two roots in a sentence', num('Solve x^2 - 8x + 15 = 0.', '3', '', 'The roots are 3; 5')],
+    ['a value taken back', num('How many vowels are there?', '5', '', '5; but really 6')],
+    ['the first of two sentences', num('What are the two values?', '3', '', 'The first is 3. The second is 4.')],
+    ['the end of a ratio', num('What is the ratio of boys to girls?', '4', '', '3:4')],
+    ['the end of a ratio with its name', num('What is the ratio of boys to girls?', '4', '', 'ratio 3:4')],
+    ['the end of a time', num('At what time does the train arrive?', '30', '', '5:30')],
+    ['a gap: the end of a ratio', fill('A wide screen is ___.', '9', '16:9')],
+    ['a factorial', num('In how many orders can five books stand?', '5', '', '5!')],
+    ['a comma that groups thousands, for one', num('How many metres are in a kilometre?', '1', '', '1,000')],
+    ['...with its unit', num('How far is a kilometre and a half, in m?', '1.5', 'm', '1,500 m')],
+    ['a decimal point, for thousands', num('What is the ratio of the two lengths?', '1234', '', '1.234')],
+    ['a gap: a comma that groups against a decimal point', fill('Together that is ___ m.', '1.250', '1,250')],
+    ['Dutch: a dot that groups thousands, for one', inDutch(num('Hoeveel meter is anderhalve kilometer?', '1.5', 'm', '1.500 m'))],
+    ['Dutch: a decimal comma, for thousands', inDutch(num('Wat is de verhouding?', '1250', '', '1,250'))],
+    ['a decimal comma in the question, no course language', num('Hoeveel meter is 1,25 km?', '1.25', 'm', '1.250 m')],
+    ['a gap: a unit below the line', fill('The unit is written 5 ___.', '5 J/(s·m)', '5 (J/s)·m')],
+    ['a gap: two versions, the word not said', fill('Structural pattern matching came to Python in ___.', '3.1', '3.10')],
     ['the number the solver rules out', num('How many edges does a cube have?', '8', '', 'It is not 8, it is 12.')],
     ['a bound from the working', num('What is 7 × 6?', '40', '', 'Between 40 and 45, so 42.')],
 ];
 
-const kept = async ({ said, q }) => {
+const kept = async ({ said, q, locale }) => {
     says = JSON.stringify({ verdict: 'ok', answer: said, eliminable: 0, reason: 'worked out' });
     // As a writer's question reaches the check: through its format's own rules.
     const shaped = q.type === 'numeric' ? { ...normalizeQuestionFormat(q, {}), question: q.question, type: q.type } : q;
-    const v = await verifyQuestion('Numbers', shaped, {});
+    const v = await verifyQuestion('Numbers', shaped, { locale });
     if (v.available === false) throw new Error(`the stub was not heard: ${v.reason}`);
     return v.ok;
 };

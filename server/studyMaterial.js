@@ -24,7 +24,7 @@ import {
 } from './questionTrust.js';
 import { KeyedError } from './clientError.js';
 import { rejected as turnedDown } from './failureFacts.js';
-import { getLanguage } from './language.js';
+import { getLanguage, getNodeLanguage } from './language.js';
 import { normalizeSpeechMarks, speechMarksColumn, scriptsOf } from './speechMarks.js';
 import { lessonCardSource, lessonCardRoom, courseCardKeys, cardKey, knownTerms, LESSON_CARDS_MAX } from './lessonCards.js';
 import { parseJsonOrNull } from './jsonRepair.js';
@@ -84,7 +84,8 @@ const BANKS_NAME_THEIR_MODEL_SINCE = '2026-09-14';
 /**
  * The app's banks of a topic that were written before it had lessons to write
  * from (`origin` NULL, `generated_by` set) and that no learner has answered:
- * no question of theirs in `question_log`, no `quiz_attempts` row. Once the
+ * no question of theirs in `question_log` (a copy asked elsewhere has the same
+ * uuid), no `quiz_attempts` row. Once the
  * topic is taught, a bank written from its lessons replaces them
  * (`generateMaterial`). A bank with an answer stays, and so does a person's
  * bank (no `generated_by`).
@@ -104,6 +105,9 @@ export function unansweredOutlineBanks(nodeId) {
                   JOIN course_base b ON b.kind = 'question' AND b.uuid = json_extract(je.value, '$.uuid'))
           ))
           AND NOT EXISTS (SELECT 1 FROM question_log l WHERE l.quiz_id = q.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM json_each(CASE WHEN json_valid(q.questions) THEN q.questions ELSE '[]' END) je
+              JOIN question_log l ON l.question_uuid = json_extract(je.value, '$.uuid'))
           AND NOT EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id)
         ORDER BY q.id
     `).pluck().all(nodeId);
@@ -216,7 +220,7 @@ export function buildFlashcardPrompt(nodeId, count, call = 'material.cards') {
  * language line (promptContext.js).
  */
 export function cardCheckSource(nodeId, { lessons = true } = {}) {
-    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text };
+    return { source: sourceFor(nodeId, { lessons }).text, language: languagePiece(nodeId).text, locale: getNodeLanguage(nodeId)?.code };
 }
 
 /**
@@ -428,13 +432,14 @@ const VERIFY_CONCURRENCY = 2;
 export function questionChecker(nodeId, { taught = '', signal } = {}) {
     const title = db.prepare('SELECT title FROM live_nodes nodes WHERE id = ?').get(nodeId)?.title || 'this topic';
     const material = questionSource(nodeId, { lessons: !taught });
+    const locale = getNodeLanguage(nodeId)?.code;
     return async (stored) => {
         // Asked about the question, never about its stamp.
         const { unverified: _stamp, ...question } = stored;
-        const verdict = await verifyQuestion(title, question, { signal, source: material, taught });
+        const verdict = await verifyQuestion(title, question, { signal, source: material, taught, locale });
         // No verdict is not a pass: ask once more before keeping the
         // question on the strength of nothing.
-        return verdict?.available === false ? verifyQuestion(title, question, { signal, source: material, taught }) : verdict;
+        return verdict?.available === false ? verifyQuestion(title, question, { signal, source: material, taught, locale }) : verdict;
     };
 }
 

@@ -63,7 +63,7 @@ const NEW = FACTS.slice(10).map(question);
 const REWORDED = { ...OLD[0], question: 'At room temperature, which metal is liquid?' };
 
 // ---- the stub model ---------------------------------------------------------
-let writer = 'new';        // 'new' | 'bad'
+let writer = 'new';        // 'new' | 'bad' | 'same'
 let verifierAway = false;
 const asks = [];
 const stub = createServer((req, res) => {
@@ -75,7 +75,7 @@ const stub = createServer((req, res) => {
         let content = null;
         if (/You are a quiz generator/.test(all)) {
             asks.push(all);
-            content = writer === 'bad' ? 'I cannot write these questions.' : JSON.stringify([REWORDED, ...NEW]);
+            content = writer === 'bad' ? 'I cannot write these questions.' : JSON.stringify(writer === 'same' ? OLD : [REWORDED, ...NEW]);
         } else if (/checking a question before it is shown/.test(all)) {
             const hit = FACTS.find(([stem]) => all.includes(stem)) || FACTS[0];
             content = verifierAway ? 'no answer today' : JSON.stringify({ verdict: 'ok', answer: KEY.get(hit[0]), reason: 'sound', eliminable: 0 });
@@ -220,7 +220,14 @@ await waitFor(() => asksFor(unlucky) > 0);
 await settle();
 check('a reply with no questions is not asked for over and over', asksFor(unlucky) === 1, String(asksFor(unlucky)));
 check('...and the saved bank is still asked', draw(unlucky).questions.length === 10);
-await settle();
+for (let i = 0; i < 3; i++) { draw(unlucky); await settle(); }
+check('...nor paid for again each time the check is opened', asksFor(unlucky) === 1, String(asksFor(unlucky)));
+writer = 'same';
+const repeats = topic('Writer repeats itself');
+sit(repeats, draw(repeats), 3);
+await waitFor(() => asksFor(repeats) > 0);
+for (let i = 0; i < 3; i++) { draw(repeats); await settle(); }
+check('a reply that only repeats the bank is not paid for again either', asksFor(repeats) === 1 && ownOf(repeats).length === 10, `${asksFor(repeats)} asks, ${ownOf(repeats).length} questions`);
 writer = 'new';
 verifierAway = true;
 const unjudged = topic('Verifier away');

@@ -758,11 +758,11 @@ function unwrapped(s) {
     return [unpacked, withoutGloss(t), unpacked === null ? null : withoutGloss(unpacked)].filter(x => x !== null);
 }
 
-export function sameAnswer(a, b, { stem = '', options = null } = {}) {
+export function sameAnswer(a, b, { stem = '', options = null, language = '' } = {}) {
     // Two numbers with their units are compared by value (numberAnswers.js):
     // "m = 0.75" is 0.75, "13 m" is not "13 cm". `stem` and `options` say
-    // where the way it is written is the answer.
-    const number = sameQuantity(a, b, { stem, options });
+    // where the way it is written is the answer, `language` how "1,250" reads.
+    const number = sameQuantity(a, b, { stem, options, language });
     if (number !== null) return number;
     if (sameUpToFiller(a, b)) return true;
     return unwrapped(a).some(x => sameUpToFiller(x, b)) || unwrapped(b).some(x => sameUpToFiller(a, x));
@@ -806,8 +806,11 @@ function withoutListNumber(answer, items) {
  * `taught` is the lessons a mastery check bank was written from (studyMaterial.js
  * `bankLessons`): a question they do not teach is 'broken', its reason starting
  * 'Not taught:'.
+ *
+ * `locale` is the course language's code: it settles whether "1,250" is a
+ * thousand or one and a quarter (numberAnswers.js).
  */
-export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '' } = {}) {
+export async function verifyQuestion(nodeTitle, question, { signal, source = '', taught = '', locale = '' } = {}) {
     try {
         const { system, user } = AI_PROMPTS.feed_question_verify(nodeTitle, question, { source, taught });
         const resp = await generateResponse(user, system, [], { temperature: 0.1, signal, operation: 'verify', callId: 'verify.question' });
@@ -873,8 +876,8 @@ export async function verifyQuestion(nodeTitle, question, { signal, source = '',
         // 'False', and containment would let 'it is not true' agree.
         const agrees = question.type === 'true_false'
             ? String(parsed.answer ?? '').trim().toLowerCase() === String(question.correct_answer).trim().toLowerCase()
-            : (question.type === 'numeric' ? numberKeyAgrees(parsed.answer, question) : null)
-                ?? sameAnswer(parsed.answer, question.correct_answer, { stem: question.question, options: question.options });
+            : (question.type === 'numeric' ? numberKeyAgrees(parsed.answer, question, { language: locale }) : null)
+                ?? sameAnswer(parsed.answer, question.correct_answer, { stem: question.question, options: question.options, language: locale });
         if (!agrees) {
             return { ok: false, available: true, reason: `answer key disputed (verifier chose "${String(parsed.answer).slice(0, 80)}")`, eliminable };
         }
@@ -1025,7 +1028,7 @@ export function isShortKey(key) {
     return s.length > 0 && s.length <= 32 && s.split(/\s+/).length <= 4;
 }
 
-export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false, source = '', language = '' } = {}) {
+export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit = false, alone = false, source = '', language = '', locale = '' } = {}) {
     const items = set.items;
     const askFit = fit && Boolean(set.promptLabel);
     const gone = new Map(drillDefects(items).map(d => [d.i, d.reason]));
@@ -1072,7 +1075,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
             if (!verdicts.has(i)) return;
             const theirs = verdicts.get(i);
             if (askFit && /^["'«\s]*misfit["'».!\s]*$/i.test(theirs)) { misfitVotes.set(i, (misfitVotes.get(i) || 0) + 1); return; }
-            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer, { stem: it.prompt }));
+            const agrees = sameOption(theirs, it.answer) || (!exact && sameAnswer(theirs, it.answer, { stem: it.prompt, language: locale }));
             const echo = !agrees && (sameOption(theirs, it.prompt) || partners(it.answer).some(p => sameOption(p, theirs)));
             if (echo) { echoed.add(i); return; }
             // A free answer says nothing about a long key, nor about whether
@@ -1145,7 +1148,7 @@ export async function checkItemKeys(nodeTitle, set, { signal, exact = false, fit
  * the whole drill (drillCheck.js). A verifier that cannot be asked keeps the
  * drill, unchecked and reported.
  */
-export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '' } = {}) {
+export async function vetLessonDrills(markdown, nodeTitle, { signal, source = '', language = '', locale = '' } = {}) {
     let text = String(markdown || '');
     const removed = [];
     const unchecked = [];
@@ -1153,7 +1156,7 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal, source = ''
         const parsed = parseDrillBody(drill.body);
         // The player cannot read it either and serves nothing: no key to check.
         if (!parsed || parsed.items.length < 2) continue;
-        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source, language });
+        let { gone, misfit, unchecked: why } = await checkItemKeys(nodeTitle, parsed, { signal, fit: true, source, language, locale });
         let target = parsed;
         let fence = drill;
         if (misfit.size > parsed.items.length / 2 && parsed.items.every((_, i) => misfit.has(i) || gone.has(i))) {
@@ -1166,7 +1169,7 @@ export async function vetLessonDrills(markdown, nodeTitle, { signal, source = ''
             target = { ...parsed, obj, promptLabel: '' };
             fence = { ...drill, block: `\`\`\`${drill.lang}\n${JSON.stringify(obj)}\n\`\`\`` };
             removed.push({ drill: parsed.title, label: parsed.promptLabel.slice(0, 120), reason: 'no item asks the drill\'s question, so the question was taken off and the items checked again without it' });
-            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source, language }));
+            ({ gone, unchecked: why } = await checkItemKeys(nodeTitle, target, { signal, source, language, locale }));
         } else {
             // A few items do not ask a question the rest answer: those ITEMS
             // are the wrong half, and go like a wrong key.
