@@ -535,7 +535,12 @@ function RunScreen({ run }: { run: CreationRun }) {
                             onNoRoom: now ? () => setNoRoom(envKey) : nothing,
                         };
                         return (
-                            <div key={p.turn} className={cx('absolute inset-0 transition-opacity duration-300', !now && 'pointer-events-none', before && now === before.under && 'z-10', p.goes && !p.under && 'opacity-0')}>
+                            <div
+                                key={p.turn}
+                                className={cx('absolute inset-0 transition-opacity duration-300', !now && 'pointer-events-none', before && now === before.under && 'z-10', p.goes && !p.under && 'opacity-0')}
+                                // The globe goes out behind the words: without a ground of its own the islands stood there at once.
+                                style={before && p.globe ? { background: inkOf(true).water } : undefined}
+                            >
                                 {p.globe ? (
                                     <Suspense fallback={null}>
                                         <CreationGlobe

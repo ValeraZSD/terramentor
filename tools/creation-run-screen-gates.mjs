@@ -639,7 +639,13 @@ if (!HEAD) {
     check('a choice that could not be saved for the next time still holds on this screen', !sea() && word('Globe').getAttribute('aria-checked') === 'true');
     globalThis.__globe = null; scene.made = 0; scene.landed = 0;
     const faded = globalThis.__faded;
+    globalThis.__slow = true;
     await choose('Islands');
+    const grounds = () => [...dialog().querySelectorAll('.duration-300.absolute.inset-0')].map(d => `${d.classList.contains('z-10') ? 'over' : 'under'} ${d.style.background ? 'ground' : 'none'}`).sort().join();
+    check('a globe that still stands over the islands has a ground of its own, so they do not show through its foot', grounds() === 'over ground,under none', grounds());
+    globalThis.__slow = false;
+    await elapse(400);
+    check('...and islands alone have none', grounds() === 'under none', grounds());
     check('islands drawn under a globe that goes come in by its going, not by a fade of their own', scene.made === 1 && globalThis.__faded === faded, `${globalThis.__faded - faded} of their own`);
     check('what was counted as written is not taken back by the other picture', has('Topics: 2 of about 6'), dialog().textContent);
     globalThis.__globe = null;
