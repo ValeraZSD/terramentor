@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { CircleAlert } from 'lucide-react';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { useHeld } from '../../offline/downloads';
-import { isStudied, useAutomatic } from '../../offline/keepAll';
+import { isWanted, useAutomatic } from '../../offline/keepAll';
 import ActionLine, { ACTION_LINE_TEXT } from '../ui/ActionLine';
 import { Button } from '../ui/Button';
 import { cx } from '../ui/vocabulary';
@@ -18,7 +18,7 @@ export function NoRoomLine({ courses, className }: { courses: Project[]; classNa
     const navigate = useAppNavigate();
     const full = useAutomatic() === 'room';
     const held = useHeld();
-    const short = full && courses.some(c => isStudied(c) && !held.some(h => h.id === c.id));
+    const short = full && courses.some(c => isWanted(c) && !held.some(h => h.id === c.id));
     return (
         // The live region is there first, so a sentence that comes while the page is open is read out.
         <div data-no-room={short} className={short ? cx('flex flex-wrap items-center gap-x-4 gap-y-2', className) : undefined}>
