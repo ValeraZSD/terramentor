@@ -36,10 +36,15 @@ const LAND_MS = 900;
  *  Its longest turn, half the planet round, is within a pixel of its end in eight seconds. */
 const REST_MS = 9000;
 const REST_PX = 1;
+/** This near its end a turn is ended at a quicker pace: its last pixels take as long as all the others, and nobody sees them. */
+const NEAR_PX = 48;
+const STOP_OMEGA = 3.2;
 /** The cities are waited for, never longer than this. */
 const CITIES_MS = 4000;
 /** A part that has no place yet is asked for again after this. */
 const AGAIN_MS = 1500;
+/** A course that is on the map already is waited for this long before the planet comes in without it. */
+const PATIENCE_MS = 1200;
 /** The planet's lower edge goes out over this many pixels. */
 const FADE_PX = 72;
 /** A light this near the edge of its picture is cut by it. */
@@ -110,6 +115,10 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const veiled = useRef(false);
     const taken = useRef(false);
     const began = useRef<number | null>(null);
+    /** The planet's first frame is drawn before its entrance starts: until then nobody sees it. */
+    const [entered, setEntered] = useState(false);
+    /** It comes in facing what is on it, without a turn. */
+    const opening = useRef(false);
     const still = useRef(false);
 
     // ---- the page as it is now
@@ -156,6 +165,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         let gone = false;
         /** The still of the old land, while it is on the page. */
         let old: HTMLCanvasElement | null = null;
+        /** Which change of land is the newest: only that one lets the planet go again. */
+        let shows = 0;
         const until = (ok: () => boolean, most: number) => new Promise<void>(done => {
             const from = performance.now();
             const look = () => { if (gone || ok() || performance.now() - from > most) done(); else requestAnimationFrame(look); };
@@ -166,6 +177,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
         /** New land comes in through a still of the old one. */
         const show = async (next: AtlasArrivals) => {
+            const mine = ++shows;
             const known = new Set(nodes.current.map(n => n.id));
             const canvas = globe.current?.canvas();
             const first = began.current === null || !canvas;
@@ -175,7 +187,11 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 if (gone) return;
                 setDrift(false);
                 holding.current = true;
-                await until(() => taken.current || !!globe.current?.atRest(REST_PX), REST_MS);
+                const by = performance.now() + REST_MS;
+                await until(() => taken.current || !!globe.current?.atRest(NEAR_PX), REST_MS);
+                if (gone) return;
+                if (looked.current && !taken.current && globe.current?.atRest(NEAR_PX)) globe.current.face(looked.current.middle, looked.current.k, { omega: STOP_OMEGA, instant: still.current });
+                await until(() => taken.current || !!globe.current?.atRest(REST_PX), by - performance.now());
                 if (gone) return;
                 old = veil = document.createElement('canvas');
                 veil.width = canvas.width;
@@ -195,7 +211,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             changedAt.current = performance.now();
             readPlaces(!first || next.nodes.some(n => !known.has(n.id)));
             veiled.current = false;
-            const free = () => { if (gone) return; holding.current = false; if (!taken.current) setDrift(true); };
+            const free = () => { if (gone || mine !== shows) return; holding.current = false; if (!taken.current) setDrift(true); };
             if (veil) {
                 const ends = () => { veil.remove(); free(); };
                 veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
@@ -204,6 +220,17 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
         const run = async () => {
             const course = projectId;
+            // Opened over a course that is on the map: the planet comes in with it, not without it and then turning.
+            let early: Promise<AtlasArrivals> | null = null;
+            if (course != null && regionsRef.current === null && memory.current?.tree.some(p => p.sections.some(s => s.topics.some(t => t.doneAt !== null)))) {
+                early = api.mapArrivals(course);
+                const first = await Promise.race([
+                    early.then(got => got.ready && !got.atlas.off ? got : null, () => null),
+                    new Promise<null>(done => { window.setTimeout(done, PATIENCE_MS, null); }),
+                ]);
+                if (gone) return;
+                if (first) { nodes.current = first.nodes; setRegions(regionsRef.current = first.atlas.regions ?? NONE); }
+            }
             if (regionsRef.current === null) {
                 try {
                     const atlas = await api.getAtlas({ names: false }); // The writer has the model.
@@ -221,7 +248,10 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 const missing = wanted.filter(id => !has(id)), end = m && m.end !== null ? `${m.end}|${m.endedAt}|${wanted.length}` : '';
                 if (askDue(wanted, has, end, asked)) {
                     try {
-                        const got = await api.mapArrivals(course);
+                        // One that is on its way already is not asked for a second time.
+                        const ask = early ?? api.mapArrivals(course);
+                        early = null;
+                        const got = await ask;
                         if (gone) return;
                         if (!got.ready || got.atlas.off) {
                             if (++failed > 2) { live.current.onNone(); return; }
@@ -271,7 +301,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         }, same ? looked.current : null);
         if (!next) return;
         looked.current = next;
-        globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still });
+        globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still || opening.current });
     }, [env]);
 
     // ---- frames
@@ -324,12 +354,17 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             if (began.current === null) {
                 began.current = performance.now();
                 if (!resumed) openedAt.current = began.current;
+                readPlaces(false);
+                opening.current = places.current.size > 0;
+                setEntered(true);
                 const el = host.current;
                 if (el) el.animate(still.current ? [{ opacity: 0 }, { opacity: 1 }]
                     : [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: still.current ? 220 : ENTER_MS, easing: 'cubic-bezier(.2,.7,.2,1)' });
             }
             const moment = sceneAt(m, now());
             if (!holding.current) faceNow.current(m);
+            // The planet draws itself in its new place a frame later: the lights wait for it.
+            if (opening.current) { opening.current = false; return; }
             if (m !== shown) { shown = m; shownAt = t; }
             const quiet = m.end !== null && t - Math.max(shownAt, changedAt.current) > QUIET_MS;
             if (quiet) setDrift(false);
@@ -341,13 +376,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         };
         frame = requestAnimationFrame(tick);
         return () => cancelAnimationFrame(frame);
-    }, [standing, memory, now, openedAt, resumed]);
+    }, [standing, memory, now, openedAt, resumed, readPlaces]);
 
     // ---- leaving: the planet comes a little nearer and lets the page through
     useEffect(() => {
         if (!leaving) return;
         const el = host.current;
-        if (!el) { live.current.onLeft(); return; }
+        if (!el || began.current === null) { live.current.onLeft(); return; }
         let gone = false;
         const done = () => { if (!gone) live.current.onLeft(); };
         const out = el.animate(still.current ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.06)' }],
@@ -383,7 +418,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
 
     if (!env || !box || regions === null) return null;
     return (
-        <div ref={host} data-creation-globe className="absolute inset-0 isolate" aria-hidden="true">
+        <div ref={host} data-creation-globe className="absolute inset-0 isolate" style={entered ? undefined : { opacity: 0 }} aria-hidden="true">
             {/* The page's words stand on the planet's lower part: it goes out there by itself. A sheet of the page's
                 colour laid over it left faint lines across the page. */}
             <div className="absolute inset-y-0" style={env.beside ? box : { ...box, maskImage: `linear-gradient(to top, transparent ${Math.round(inset * 0.78)}px, #000 ${Math.round(inset) + FADE_PX}px)` }}>

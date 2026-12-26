@@ -3225,7 +3225,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // introduction again.
         setSpinning(false);
         requestDraw();
-    }, [requestDraw]);
+    }, [requestDraw, takeCamera]);
 
     /**
      * Put a whole course in front of the reader.

@@ -283,7 +283,7 @@ console.log('\n--- the lights ---');
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
     check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',
-        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.includes('holding.current = true') && src.indexOf('holding.current = true') < src.indexOf('globe.current?.atRest(REST_PX), REST_MS')
+        /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.includes('holding.current = true') && src.indexOf('holding.current = true') < src.indexOf('globe.current?.atRest(REST_PX), by - performance.now()')
         && /const ends = \(\) => \{ veil\.remove\(\); free\(\); \};/.test(src));
     check('...nor before its longest turn is over', Number(/const REST_MS = (\d+)/.exec(src)?.[1]) >= 8000);
     check('a run continued on this screen gets its new places: the asking does not end with the run',
@@ -292,6 +292,11 @@ console.log('\n--- the lights ---');
     check('new land has no names while the still lies over it, and has them as the still goes',
         /veiled\.current = !!veil;\r?\n\s*nodes\.current = next\.nodes;\r?\n\s*setRegions/.test(src) && src.indexOf('veiled.current = false;') < src.indexOf('veil.animate(') && /veiled: \(\) => veiled\.current/.test(src));
     check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = veiled\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
+    check('the planet is not seen before its entrance: its first frame is drawn before that starts',
+        /style=\{entered \? undefined : \{ opacity: 0 \}\}/.test(src) && src.indexOf('setEntered(true)') > src.indexOf('if (began.current === null) {') && src.indexOf('setEntered(true)') < src.indexOf('if (el) el.animate(still.current'));
+    check('opened over a course that is on the map, it comes in facing it: the places are read first, and it does not turn',
+        /const first = await Promise\.race\(\[\s*early\.then\(/.test(src) && /setRegions\(regionsRef\.current = first\.atlas\.regions/.test(src) && /const ask = early \?\? api\.mapArrivals\(course\);\s*early = null;/.test(src) && src.indexOf('readPlaces(false);') < src.indexOf('opening.current = places.current.size > 0')
+        && /instant: env\.still \|\| opening\.current/.test(src) && /if \(opening\.current\) \{ opening\.current = false; return; \}/.test(src));
     // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
     check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
         /canvas\.after\(veil\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
