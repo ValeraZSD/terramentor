@@ -2280,15 +2280,23 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
-        // An open course's own land, and where on the screen to look for it.
-        const courseLand = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops.map(l => {
+        // An open course's own land, and whether a box on the screen is anywhere near it. On the sheet
+        // that is asked by angle: a pixel there is never more than 1/R of arc (`flatScale` is 1 or more
+        // both ways), also over the sheet's cut and along its top, where one box on the screen misses.
+        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops);
+        const courseBoxes = flat ? [] : courseLoops.map(l => {
             const c = capOnScreen(turn(l.centre), Math.min(l.reach, Math.PI / 2), cx, cy, R, flat), reach = Math.max(c.rx, c.ry) * 1.2;
             return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach, y1: c.y + reach };
-        }));
+        });
+        const nearCourse = (x0: number, y0: number, x1: number, y1: number) => {
+            if (!flat) return courseBoxes.some(c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1);
+            const mid = worldAt((x0 + x1) / 2, (y0 + y1) / 2), half = Math.hypot(x1 - x0, y1 - y0) / 2 / R;
+            return !mid || courseLoops.some(l => angleBetween(mid, l.centre) < l.reach + half);
+        };
         /** Whether a name's lines, `air` px wider all round, reach onto the open course's land. */
         const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => {
             const x0 = r.x0 - air, x1 = r.x1 + air, y0 = r.y0 - air, y1 = r.y1 + air;
-            if (!courseLand.some(c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1)) return false;
+            if (!nearCourse(x0, y0, x1, y1)) return false;
             const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
             for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
                 const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
@@ -2346,8 +2354,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
                 && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
-                // A faded country's name stays off the land of the course that faded it.
-                && (!tracedIn || tracedIn.has(id) || !onCourseLand(rows, name.on ? 0 : NAME_LAND_STEP / 2));
+                // A faded country's name stays off the land of the course that faded it. One that comes
+                // in is looked at both ways: the wider look has other points, and can miss what the next
+                // frame's finds, and the name would come and go for ever.
+                && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;

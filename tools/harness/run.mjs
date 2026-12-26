@@ -1864,7 +1864,7 @@ console.log('\n--- a faded country\'s name stays off the open course ---');
         topics: model.topics.slice(0, n).map((t, i) => ({ ...t, id: id * 100 + i, projectId: course, projectName: `Course ${course}` })),
     });
     const round = (away, turn) => { const u = [Math.cos(away), Math.sin(away) * Math.cos(turn), Math.sin(away) * Math.sin(turn)], n = Math.hypot(...u); return u.map(v => v / n); };
-    const regions = [land(1, 'The Roman Republic', [1, 0, 0], 0.2, 1, 12), ...names.map((name, i) => land(i + 2, name, round(0.33, i / names.length * 2 * Math.PI), 0.09, 2, 4))];
+    const regions = [land(1, 'The Roman Republic', [1, 0, 0], 0.364, 1, 12), ...names.map((name, i) => land(i + 2, name, round(0.549, i / names.length * 2 * Math.PI + 5.086), 0.079, 2, 4))];
     const picked = globalThis.__coursePaths.traceCourse(regions, 1);
     const faded = (snap) => snap.texts.filter(t => t.weight >= 700 && t.a > 0.1 && t.a < 0.35 && t.t.length > 3 && names.some(l => l.includes(t.t)));
     for (const flat of [true, false]) {
@@ -1876,7 +1876,7 @@ console.log('\n--- a faded country\'s name stays off the open course ---');
         for (let i = 0; i < 400 && !g.ref.current.citiesSettled(); i++) { await new Promise(r => setTimeout(r, 25)); flush(1); }
         const s = { ref: () => g.ref.current, show: (p) => globalThis.__act(() => g.root.render(globalThis.__globeElement({ ...props, ref: g.ref, ...p }))), on: el7.querySelector('canvas') };
         const across = [];
-        let seen = 0, back = 0;
+        let seen = 0, back = 0, overEdge = 0;
         {
             s.show({ trace: picked, journeyStep: null });
             globalThis.__act(() => s.ref().frameOnCourse(picked, { instant: true }));
@@ -1885,10 +1885,26 @@ console.log('\n--- a faded country\'s name stays off the open course ---');
                 Object.assign(e, { deltaY: -Math.log(by) / 0.0015, deltaMode: 0, clientX: 450, clientY: 300 });
                 globalThis.__act(() => s.on.dispatchEvent(e));
             };
-            for (const zoom of [1, 0.75, 0.75, 0.75, 0.75]) {
+            const drag = (dx) => {
+                for (const [type, x] of [['pointerdown', 450], ['pointermove', 450 + dx / 2], ['pointermove', 450 + dx], ['pointerup', 450 + dx]]) {
+                    const e = new window.Event(type, { bubbles: true, cancelable: true });
+                    Object.assign(e, { clientX: x, clientY: 300, pointerId: 41, button: 0, buttons: type === 'pointerup' ? 0 : 1, pointerType: 'mouse', isPrimary: true });
+                    globalThis.__act(() => s.on.dispatchEvent(e));
+                    flush(3);
+                }
+            };
+            // As the course opened, further out, and then sideways until its land has gone over the
+            // Map's edge and come back at the other.
+            for (const [zoom, dx] of [[1, 0], [0.75, 0], [0.75, 0], [0.75, 0], [0.75, 0], ...Array.from({ length: 24 }, () => [1, flat ? 40 : 14])]) {
                 if (zoom !== 1) zoomBy(zoom);
+                if (dx) drag(dx);
+                // Until it rests: between two moves of a hand a fade waits on the map's own timer, which
+                // runs on the real clock.
+                do { flush(60); await new Promise(r => setTimeout(r, 70)); } while (rafQueue.length);
                 // A map at rest draws nothing: the smallest step of the wheel asks it for one frame.
-                flush(120); reset(); zoomBy(1.00001); flush(1);
+                reset(); zoomBy(1.00001); flush(1);
+                const edge = landColours(snapshot());
+                if (flat && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x < 5)) && edge.some(f => f.a > 0.9 && f.pts.some(p => p.x > 895))) overEdge++;
                 const snap = snapshot(), land = landColours(snap), most = Math.max(...land.map(f => f.a));
                 const bright = land.filter(f => f.a > most - 0.01);
                 for (const t of faded(snap)) {
@@ -1901,10 +1917,11 @@ console.log('\n--- a faded country\'s name stays off the open course ---');
             s.show({ trace: null, journeyStep: null });
             globalThis.__act(() => s.ref().reset());
             flush(120); reset(); zoomBy(1.00001); flush(1);
-            back += rec.texts.filter(t => t.weight >= 700 && t.a > 0.9).length;
+            back = names.filter(l => rec.texts.some(t => t.weight >= 700 && t.a > 0.9 && t.t.length > 3 && l.startsWith(t.t))).length;
         }
         check(`${where}: no faded country's name lies on the course's own land`, seen > 10 && !across.length, `${across.length} of ${seen}: ${[...new Set(across)].slice(0, 6).join(', ')}`);
-        check(`${where}: …and the names are back once the course is closed`, back > 5, `${back} seen`);
+        if (flat) check('…and it was looked at with that land on both edges of the Map', overEdge > 0, `${overEdge} times`);
+        check(`${where}: …and the names are back once the course is closed`, back > 2, `${back} of ${names.length} seen`);
         globalThis.__act(() => g.root.unmount());
         el7.remove();
     }
