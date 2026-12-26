@@ -507,7 +507,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
             if (/\/atlas\/redraw$/.test(String(url))) {
                 const limit = limits.at(-1);
                 drawnAnew.asked = (drawnAnew.asked ?? 0) + 1;
-                (drawnAnew.again ??= []).push(JSON.parse(init.body).again);
+                (drawnAnew.presses ??= []).push(JSON.parse(init.body).press);
                 drawnAnew.patience = limit.ms; drawnAnew.giveUp = limit.fn;
                 const over = new Promise((_, no) => init.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError'))));
                 const map = await Promise.race([drawnAnew.answer, over]);
@@ -533,10 +533,11 @@ console.log('--- the Atlas line opens the map on the topic ---');
                 let open; drawnAnew = { answer: new Promise(r => { open = r; }) };
                 await w.__gate.act(async () => { w.__gate.useStore.setState({ showConfirm: async () => true }); });
                 await w.__gate.act(async () => { [...w.document.querySelectorAll('button')].find(b => /Redraw the map/.test(b.textContent)).click(); });
-                return async (next) => { open(next); await flush(); };
+                const mine = drawnAnew;
+                return Object.assign(async (next) => { open(next); await flush(); }, { giveUp: async () => { await w.__gate.act(async () => { mine.giveUp(); }); await flush(); } });
             },
             askedAnew: () => drawnAnew.asked,
-            againSaid: () => drawnAnew.again.join(),
+            presses: () => drawnAnew.presses,
             /** The redraw's time is over before the server is done with it. */
             giveUp: async () => { await w.__gate.act(async () => { drawnAnew.giveUp(); }); await flush(); return drawnAnew.patience; },
             go: async (to, opts) => { await w.__gate.act(async () => { w.__go(to, opts); }); await flush(); },
@@ -652,7 +653,7 @@ console.log('--- the Atlas line opens the map on the topic ---');
         check('a redraw longer than the page waits is not called failed: the page asks for it again and stays at it', patience >= 120_000 && failed() === 0 && button.getAttribute('aria-busy') === 'true', `${patience} ms, ${failed()} error(s), ${button.outerHTML.slice(0, 160)}`);
         await p.giveUp();
         await drawn(DRAWN);
-        check('...saying that it is the same one', p.againSaid() === 'false,true,true', p.againSaid());
+        check('...saying that it is the same one', p.presses().length === 3 && !!p.presses()[0] && new Set(p.presses()).size === 1, p.presses().join());
         check('...and shows it when it comes', /Region 6/.test(p.text()) && !/Region 0/.test(p.text()) && failed() === 0, p.text().slice(0, 200));
         const refuse = await p.redraw();
         await p.giveUp(); await refuse('refused');
@@ -660,6 +661,15 @@ console.log('--- the Atlas line opens the map on the topic ---');
         p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
         await (await p.redraw())('refused');
         check('...and one it refuses at once, which is not asked again', failed() === 1 && p.askedAnew() === 1, `${failed()} error(s), asked ${p.askedAnew()} time(s)`);
+        // The page is left and opened again, and the button pressed once more.
+        p.w.__gate.act(() => p.w.__gate.useStore.setState({ toasts: [] }));
+        const old = await p.redraw();
+        await p.again(['/atlas'], MAP);
+        const other = await p.redraw();
+        await old.giveUp();
+        const asked = p.askedAnew();
+        await other(DRAWN);
+        check('a press after it is the one that counts: the first is not asked for again', asked === 1 && failed() === 0 && /Region 6/.test(p.text()), `asked ${asked} time(s), ${failed()} error(s)`);
         p.close();
     }
     {

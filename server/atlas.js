@@ -1227,6 +1227,8 @@ async function drawApart(topics, threshold) {
  */
 const inflight = new Map();
 const redrawKey = (/** @type {boolean | undefined} */ archived) => `redraw|${!!archived}`;
+/** The press the map was last drawn again for. */
+let lastDrawn = '';
 
 export function buildAtlas(opts = {}) {
     // Read once per request. Synchronous, so it holds the event loop while it
@@ -1396,11 +1398,14 @@ async function buildAtlasNow({
 /**
  * Lay the whole map out again, on the learner's word: every region and topic may move. Names stay.
  *
- * `again` is the page asking after a redraw it could not wait for: done meanwhile, its map is the
- * answer, not a second redraw.
+ * `press` names the press it is for. A page that could not wait for the answer asks again with the
+ * same name: one that is done is answered with its map, and only one that is not is drawn.
  */
-export function redrawAtlas({ includeArchived = false, again = false } = {}) {
-    return buildAtlas({ includeArchived, redraw: !again || inflight.has(redrawKey(includeArchived)) });
+export async function redrawAtlas({ includeArchived = false, press = '' } = {}) {
+    if (press && press === lastDrawn && !inflight.has(redrawKey(includeArchived))) return buildAtlas({ includeArchived });
+    const map = await buildAtlas({ includeArchived, redraw: true });
+    lastDrawn = press;
+    return map;
 }
 
 /** Drop the cached atlas (used by the reindex endpoints). */

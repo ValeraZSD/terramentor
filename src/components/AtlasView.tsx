@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api } from '../api';
+import { api, newAttemptId } from '../api';
 import { useStore, isDarkTheme } from '../store';
 import { AtlasColorMode, AtlasData, AtlasRegion, AtlasSurface, AtlasTopic } from '../types';
 import GlobeMap from './atlas/GlobeMap';
@@ -691,9 +691,10 @@ export default function AtlasView() {
         setRedrawing(true);
         const mine = ++redrawAsked;
         try {
-            // Longer than one request can wait: it goes on there, and asked again it is the same one.
-            const drawn = (more: number, again = false): Promise<AtlasData> => api.redrawAtlas(again).catch(e => {
-                if (e?.timedOut && more && mine === redrawAsked) return drawn(more - 1, true);
+            // Longer than one request can wait: it goes on there, and asked again by its name it is the same one.
+            const press = newAttemptId();
+            const drawn = (more: number): Promise<AtlasData> => api.redrawAtlas(press).catch(e => {
+                if (e?.timedOut && more && mine === redrawAsked) return drawn(more - 1);
                 throw e;
             });
             const next = await drawn(4);
