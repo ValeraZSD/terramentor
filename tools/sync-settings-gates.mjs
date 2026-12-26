@@ -1522,9 +1522,11 @@ if (bundle) {
         for (const what of ['courses', 'atlas']) {
             const s = await open(what, early('offline', { offline: 'offline' }), { 'GET /api/atlas': { available: false, empty: true, reason: 'no_topics' } });
             await s.w.__gate.act(async () => { s.w.__gate.useStore.setState({ projects: [], projectsLoaded: true }); });
-            check(`${what}, account not asked yet: no New course button`, !s.button('New course') && s.text().includes(what === 'courses' ? 'Your courses are on their way' : 'Nothing to map yet') && !s.text().includes('No courses yet'), s.text());
+            check(`${what}, account not asked yet: no New course button`, !s.button('New course') && s.text().includes('Your courses are on their way') && !/No courses yet|Nothing to map yet/.test(s.text()), s.text());
+            const asked = s.sent('GET', '/api/atlas').length;
             await s.now(on({ awaiting: false }));
             check(`${what}, account asked and empty: New course is there`, !!s.button('New course'), s.text());
+            if (what === 'atlas') check('…and the atlas is read again: the courses may be here', s.sent('GET', '/api/atlas').length === asked + 1, `${asked}`);
             s.close();
         }
         {
@@ -1544,6 +1546,17 @@ if (bundle) {
                 await s.now(early(again));
                 check(`the welcome, ${phase}, asked again (${again}): it stays as it was`, s.h1() === title && !!s.button(way), `${s.h1()} ${s.text()}`);
             }
+            if (way === 'Try again') {
+                const idle = s.button(way).getAttribute('aria-busy');
+                await s.press(s.button(way));
+                await s.now(early('checking'));
+                check('…Try again, pressed: busy until the account answers', idle !== 'true' && s.button(way)?.getAttribute('aria-busy') === 'true', s.text());
+                await s.now(early(phase, more));
+                check('…and free again after the same answer', s.button(way)?.getAttribute('aria-busy') !== 'true', s.text());
+            }
+            await s.now({ ...base });
+            await s.now(early('checking'));
+            check('…not over a new sign-in', s.text().includes('Checking your account') && s.h1() !== title, `${s.h1()} ${s.text()}`);
             await s.now(on({ awaiting: false }));
             check('…until the answer', s.h1() === 'This account has no courses yet', s.h1());
             s.close();
@@ -1612,7 +1625,7 @@ if (bundle) {
         await s.press(s.button('Open the sign-in page'));
         await s.type(s.q('input[type="url"]')[0], 'https://two.example.org');
         const told = s.q('[role="status"]').map(e => e.textContent).join(' ');
-        check('the refusal names the server that was tried', told.includes('one.example.org') && !told.includes('two.example.org'), told);
+        check('the refusal names the server that was tried', (told.match(/\w+(?=\.example\.org)/g) ?? []).join() === 'one', told);
         s.button('Open the sign-in page').focus();
         await s.now({ ...base, phase: 'waiting', handover: { host: HOST, page: `${MASTER}/connect?x=1` } });
         check('its button gone, the focus is on the heading', s.w.document.activeElement?.tagName === 'H1', s.w.document.activeElement?.tagName);

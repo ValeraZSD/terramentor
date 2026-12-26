@@ -61,14 +61,19 @@ export function ArrivalProgress({ state, arrival }: { state: SyncState; arrival:
 export function ArrivalAction({ state, onSettings }: { state: SyncState; onSettings: () => void }) {
     const { t } = useTranslation();
     const [busy, setBusy] = useState(false);
+    const [pressed, setPressed] = useState(false);
+    // `state` may be the one from before the press, held on screen: the live one says whether the answer is still out.
+    const phase = useSyncState()?.phase;
+    const asking = pressed && (phase === 'checking' || phase === 'syncing');
     if (state.phase !== 'paused' || state.paused?.refused === 'update_needed') return <Button variant="primary" onClick={onSettings}>{t("Open Settings")}</Button>;
     const again = async () => {
         setBusy(true);
+        setPressed(true);
         try { await api.syncNow(); } catch { /* the state read next says how it stands */ }
         await refreshSyncState(true);
         setBusy(false);
     };
-    return <Button variant="primary" busy={busy} onClick={() => void again()}>{t("Try again")}</Button>;
+    return <Button variant="primary" busy={busy || asking} onClick={() => void again()}>{t("Try again")}</Button>;
 }
 
 /** An empty Today while the account's first courses come down; `children` once nothing is on its way. */
