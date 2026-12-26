@@ -7,7 +7,6 @@ import { useStudyClock } from '../hooks/useStudyClock';
 import { ArrowLeft, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { IconButton } from './ui/Button';
-import { CONTROL_SIZE_ICON } from './ui/vocabulary';
 import { DIALOG_BODY, DIALOG_SHELL, DialogFooter } from './ui/Dialog';
 
 interface Props {
@@ -40,10 +39,6 @@ interface Props {
      *  installed): no ✕, and Escape and the backdrop do nothing, rather than a
      *  close button that closes nothing. */
     closable?: boolean;
-    /** False while the dialog's own foot holds a Close button that says more
-     *  (a creation run: "Close — creation carries on"): no ✕ beside it, but
-     *  Escape and the backdrop still close. */
-    closeButton?: boolean;
     /** The stacking class. `z-50` sits under the drill (`z-[60]`) and the
      *  mastery check (`z-[55]`); a dialog opened from inside one of those
      *  passes a layer above it. */
@@ -54,7 +49,7 @@ interface Props {
     onBack?: () => void;
 }
 
-export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, closeButton = true, layer = 'z-50', onBack }: Props) {
+export default function Modal({ isOpen, onClose, title, icon, note, children, maxWidth = 'max-w-3xl', className = '', fill = false, footer, closable = true, layer = 'z-50', onBack }: Props) {
     const { t } = useTranslation();
     // The dialog's name, focus, Tab containment, Escape (topmost only), the
     // counted scroll lock and the focus hand-back: `useDialogFocus`, shared with
@@ -124,7 +119,7 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
                                 {icon && <span aria-hidden="true" className="me-1 shrink-0">{icon}</span>}
                                 {note ? <div className="min-w-0">{heading}<p className="text-help text-muted">{note}</p></div> : heading}
                             </div>
-                            {closable && closeButton && (
+                            {closable && (
                                 <IconButton
                                     size="sm"
                                     onClick={onClose}
@@ -134,10 +129,6 @@ export default function Modal({ isOpen, onClose, title, icon, note, children, ma
                                     className="-me-1.5"
                                 />
                             )}
-                            {/* The ✕'s box without it (the same size class and
-                                margin), so neither the head's height nor the
-                                title's width changes when the ✕ comes and goes. */}
-                            {closable && !closeButton && <span aria-hidden="true" className={`${CONTROL_SIZE_ICON.sm} -me-1.5 shrink-0`} />}
                         </div>
                         <div className={fill ? 'flex min-h-0 flex-1 flex-col' : `${DIALOG_BODY} px-6 py-4`}>
                             {children}
