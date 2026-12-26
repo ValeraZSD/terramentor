@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { announce } from '../utils/a11y';
 import { copyText } from '../utils/clipboard';
+import { listFormat } from '../utils/locale';
 import { usePointerVerb } from '../utils/platform';
 import { TextInput, Select } from './ui/Field';
 import { Button } from './ui/Button';
@@ -472,7 +473,7 @@ export function MaterialPassPanel({ projectId }: { projectId: number }) {
             // What was left out is heard too: it is the part that needs something.
             announce([
                 tr("Added {{added}} readings to {{topics}} topics.", { count: r.added, added: r.added, topics: r.topics.length }),
-                r.unmatched.length > 0 && `${tr("Not added ({{length}}):", { length: r.unmatched.length })} ${r.unmatched.map(u => u.title).join(', ')}`,
+                r.unmatched.length > 0 && `${tr("Not added ({{length}}):", { length: r.unmatched.length })} ${listFormat(r.unmatched.map(u => u.title))}`,
             ].filter(Boolean).join(' '));
             loadPhases();
             setMerged(n => n + 1);

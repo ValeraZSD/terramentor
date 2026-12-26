@@ -639,6 +639,14 @@ section('a job started from Settings is watched there, so no notice says it star
         await act(async () => { await handle.loadEmbStatus({ force: true, only: 'probe' }); });
         await act(async () => { held.shift()(); });
         check('…and the field names the model chosen, though the count was read in between', handle.embModelInput === 'chosen', handle.embModelInput);
+        // The settings change while a count is being read, and that count answers first.
+        globalThis.__api.getEmbeddingStatus = () => later({ ...of('older'), probe: null });
+        await act(async () => { void handle.loadEmbStatus({ probe: false }); });
+        globalThis.__api.getEmbeddingStatus = () => later(of('chosen'));
+        await act(async () => { void handle.loadEmbStatus({ force: true }); });
+        await act(async () => { held.shift()(); });
+        check('settings read before a change are not shown while the change is being read', handle.embStatus.config.model === 'chosen', handle.embStatus.config.model);
+        await act(async () => { held.shift()(); });
         // Two polls answered in the wrong order.
         const count = (pending) => ({ ...of('chosen'), probe: null, stats: { ...status().stats, pending } });
         globalThis.__api.getEmbeddingStatus = () => later(count(0));
