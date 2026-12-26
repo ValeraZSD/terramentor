@@ -73,7 +73,7 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
         void refreshTalk();
     };
     const close = () => { setAsking(false); setPaid(false); };
-    const notSaved = <p role="alert" className="px-gutter py-row text-help text-danger">{t("That was not saved. Try again.")}</p>;
+    const notSaved = <p role="alert" className="text-help text-danger">{t("That was not saved. Try again.")}</p>;
 
     return (
         <>
@@ -82,8 +82,8 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                 label={t("Talk with the tutor")}
                 hint={<span id={hintId}><span className="block">{t("Talk about a topic out loud. The tutor asks, listens and uses your files; what is said is kept as text. Start from the sound wave beside a topic's title or in the assistant.")}</span><span className="block">{t("It runs on Google Gemini with your own paid key.")}</span></span>}
                 control={<Switch checked={on} disabled={!snapshot?.ok} onChange={next => { if (next) setAsking(true); else void writeOn(false); }} label={t("Talk with the tutor")} describedBy={hintId} />}
+                more={failed === 'switch' ? notSaved : null}
             />
-            {failed === 'switch' && notSaved}
             {on && (
                 <SettingRow
                     id={settingTargetId('labs-talk-limit')}
@@ -94,9 +94,9 @@ export default function TalkLabs({ snapshot }: { snapshot: SettingsSnapshot | nu
                             {LIMITS.map(v => <option key={v} value={v}>{usd(Number(v))}</option>)}
                         </Select>
                     )}
+                    more={failed === 'limit' ? notSaved : null}
                 />
             )}
-            {failed === 'limit' && notSaved}
 
             <Modal
                 isOpen={asking}
