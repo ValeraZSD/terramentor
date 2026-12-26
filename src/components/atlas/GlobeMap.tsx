@@ -23,7 +23,7 @@ import {
 } from './journeyStyle';
 import AtlasCard, { AtlasFocus } from './AtlasCard';
 import MapOverlay from './MapOverlay';
-import { discView, liftAt, liftLeft, viewAbove } from './framing';
+import { discView, liftAt, liftLeft, seatOf, viewAbove, type SwitchBox } from './framing';
 import { regionNamesShown } from './atlasSettings';
 import { GlobeKeyAction, HeldHit, globeKeyAction, pressesMap, resolveHeld, wheelPixels } from './globeInput';
 import {
@@ -313,6 +313,8 @@ const NAME_CORNER = 4;
 /** …and has to have had it this long, seconds: a gap that opens between two names
  *  for a few frames of a drag is not a place. */
 const NAME_WAIT = 0.2;
+/** How closely the ground under a faded country's name is looked at for the open course's land, px. */
+const NAME_LAND_STEP = 6;
 /** Names this faint make way: the other kind starts to come in, so the map is
  *  never long without a name one can read. */
 const NAME_GONE = 0.25;
@@ -537,6 +539,10 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  disc is lifted for it right now (`framing.ts`). */
     const insetRef = useRef(0);
     const liftRef = useRef(0);
+    /** Where the surface switch is, and how far below the middle of its box the course of this
+     *  project stands to be clear of it (`seatOf`). */
+    const switchRef = useRef<SwitchBox | null>(null);
+    const seatRef = useRef<{ course: number | null; dy: number }>({ course: null, dy: 0 });
     /** The sheet as it stood when a traced course was let go. Its middle keeps its height on
      *  screen, so nothing on it moves; turning the camera to a new middle instead would bend all
      *  the land away from that middle. `most` is the tallest the frame has
@@ -859,6 +865,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         requestDraw();
     }, [requestDraw]);
 
+    const onSwitch = useCallback((box: SwitchBox | null) => { switchRef.current = box; }, []);
+
     /** Stop whatever the camera was doing by itself. Any real input wins —
      *  including a hand taken to the planet mid-replay, which hands the camera
      *  back and leaves the replay running where the reader left it. */
@@ -1001,6 +1009,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // in the frame's height (`liftAt`), so all of the land stands still. The middle goes back
         // to the frame's own only with a move the reader asks for: the zoom takes the lift back as
         // it goes (`zoomTo`), a flight or a new course eases it away below.
+        if (wasTracingRef.current && !tracing) seatRef.current = { course: null, dy: 0 };
         if (flatRef.current && wasTracingRef.current && !tracing) {
             heldRef.current = { ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1, regions: tracedInRef.current };
             // The flight to the course ends with it; one asked for since is the reader's.
@@ -1243,7 +1252,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // While a course is traced the disc rises into the box above the
         // player's strip (`framing.ts`), eased so the planet slides up as the
         // player arrives instead of jumping.
-        const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift : heldRef.current ? liftRef.current : 0;
+        const seated = flatRef.current && seatRef.current.course === tracing?.projectId ? seatRef.current.dy : 0;
+        const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift - seated : heldRef.current ? liftRef.current : 0;
         if (liftRef.current !== liftGoal) {
             const e = reduceMotion ? 1 : 1 - Math.exp(-LIFT_OMEGA * dt);
             const R = radius();
@@ -2270,6 +2280,30 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
             const v = turn(t.u);
             if (flat || v[2] > 0) lookedFor.push(project(v, cx, cy, R));
         }
+        // An open course's own land, and whether a box on the screen is anywhere near it. On the sheet
+        // that is asked by angle: a pixel there is never more than 1/R of arc (`flatScale` is 1 or more
+        // both ways), also over the sheet's cut and along its top, where one box on the screen misses.
+        const courseLoops = !tracedIn ? [] : terrain.territories.filter(t => tracedIn.has(t.id)).flatMap(t => t.loops);
+        const courseBoxes = flat ? [] : courseLoops.map(l => {
+            const c = capOnScreen(turn(l.centre), Math.min(l.reach, Math.PI / 2), cx, cy, R, flat), reach = Math.max(c.rx, c.ry) * 1.2;
+            return { x0: c.x - reach, y0: c.y - reach, x1: c.x + reach, y1: c.y + reach };
+        });
+        const nearCourse = (x0: number, y0: number, x1: number, y1: number) => {
+            if (!flat) return courseBoxes.some(c => c.x1 > x0 && c.x0 < x1 && c.y1 > y0 && c.y0 < y1);
+            const mid = worldAt((x0 + x1) / 2, (y0 + y1) / 2), half = Math.hypot(x1 - x0, y1 - y0) / 2 / R;
+            return !mid || courseLoops.some(l => angleBetween(mid, l.centre) < l.reach + half);
+        };
+        /** Whether a name's lines, `air` px wider all round, reach onto the open course's land. */
+        const onCourseLand = (rows: readonly Box[], air: number) => rows.some(r => {
+            const x0 = r.x0 - air, x1 = r.x1 + air, y0 = r.y0 - air, y1 = r.y1 + air;
+            if (!nearCourse(x0, y0, x1, y1)) return false;
+            const across = Math.ceil((x1 - x0) / NAME_LAND_STEP), down = Math.ceil((y1 - y0) / NAME_LAND_STEP);
+            for (let j = 0; j <= down; j++) for (let i = 0; i <= across; i++) {
+                const at = worldAt(x0 + (x1 - x0) * i / across, y0 + (y1 - y0) * j / down);
+                if (at && tracedIn!.has(terrain.ownerNear(at, NAME_GROUND_PX / R))) return true;
+            }
+            return false;
+        });
         const namingFrom = performance.now(), frame = nameFrame.current;
         for (const { p, v } of holding ? [] : named) {
             const id = p.region.id, isSelected = id === selected;
@@ -2319,7 +2353,11 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 && (isSelected || on > MIN_NAMED_RADIUS * (name.on ? 0.92 : 1))
                 && roomy.x0 >= 0 && roomy.x1 <= w && roomy.y0 >= 0 && roomy.y1 <= h && rows.every(r => labeller.free({ x0: r.x0 - more + NAME_CLOSER, y0: r.y0 - more, x1: r.x1 + more - NAME_CLOSER, y1: r.y1 + more }, NAME_CORNER))
                 && !lookedFor.some(c => c.x > box.x0 - circleR && c.x < box.x1 + circleR && c.y > box.y0 - circleR && c.y < box.y1 + circleR)
-                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)));
+                && (name.on || !comingIn.some(b => rows.some(r => b.x0 < r.x1 && b.x1 > r.x0 && b.y0 < r.y1 + stackGap && b.y1 + stackGap > r.y0)))
+                // A faded country's name stays off the land of the course that faded it. One that comes
+                // in is looked at both ways: the wider look has other points, and can miss what the next
+                // frame's finds, and the name would come and go for ever.
+                && (!tracedIn || tracedIn.has(id) || isSelected || !(onCourseLand(rows, 0) || (!name.on && onCourseLand(rows, NAME_LAND_STEP / 2))));
             name.room = fits ? name.room || now : 0;
             const next = arrive(firstNames ? undefined : name.at, name.on, fits && (name.on || firstNames || (!citiesStillNamed && now - name.room >= NAME_WAIT * 1000)) ? 1 : 0, step);
             name.at = next.at; name.on = next.on;
@@ -3106,7 +3144,8 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      * things that ARE available: turn the middle of the course to face the
      * reader, and pick the zoom at which its furthest topic from that middle is
      * still comfortably on the disc (`reachK`). On the sheet the same: its
-     * middle is where nothing is bent, so the course goes there.
+     * middle is where nothing is bent, so the course goes there, and then the
+     * land it is on is moved clear of what floats over the map (`seatOf`).
      */
     const takeInCourse = useCallback((
         course: CourseTrace, ease?: { omega: number; kOmega: number }, instant = false,
@@ -3127,19 +3166,53 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // The sheet's middle stands above the player, so its lower edge can end just short of the
         // map's: a course that leaves only a thin band there comes that much closer instead.
         const { w, h } = sizeRef.current;
+        let to = middle;
+        seatRef.current = { course: course.projectId, dy: 0 };
         if (flatRef.current && w && h) {
             if (w < h) fit *= UPRIGHT_CLOSER;
-            const above = viewAbove(w, h, insetRef.current);
-            const covers = (h / 2 + above.lift) / (FLAT_HALF_H * flatUnit(w, above.h));
+            const above = viewAbove(w, h, insetRef.current), unit = flatUnit(w, above.h);
+            const covers = (h / 2 + above.lift) / (FLAT_HALF_H * unit);
             if (fit < covers && fit * COVER_STRETCH >= covers) fit = covers;
+            fit = clamp(fit, S.minK, S.followK);
+            const on = new Set<number>();
+            for (const id of course.points.keys()) { const p = places.get(id); if (p) on.add(p.regionId); }
+            // The course's own land, where that holds most of it: a small one says little about the rest.
+            const own = new Set<number>();
+            let ownTopics = 0;
+            for (const p of live.current.placed) {
+                const its = on.has(p.region.id) ? p.topics.filter(t => places.has(t.topic.id)).length : 0;
+                if (its * 2 > p.topics.length) { own.add(p.region.id); ownTopics += its; }
+            }
+            if (ownTopics * 2 < places.size) own.clear();
+            // The land keeps its size: a lift that changes takes the zoom with it.
+            const R = unit * fit, face = faceOn(middle);
+            let { yaw } = face, pitch = 0;
+            // The sheet bends as it turns, so where it stands is asked again after each move.
+            for (let i = 0; i < 3; i++) {
+                pitch = pitchAt(face.pitch, fit);
+                const main: { x: number; y: number }[] = [], rest: { x: number; y: number }[] = [];
+                for (const land of live.current.terrain.territories) {
+                    if (!on.has(land.id)) continue;
+                    const into = own.has(land.id) ? main : rest;
+                    for (const { pts } of land.loops) for (let j = 0; j < pts.length; j += 3) {
+                        const [x, y] = rotate([pts[j], pts[j + 1], pts[j + 2]], yaw, pitch, true);
+                        into.push({ x: w / 2 + x * R, y: h / 2 - above.lift - y * R });
+                    }
+                }
+                const { dx, dy } = seatOf(main, rest, w, h - 2 * above.lift, switchRef.current);
+                yaw -= dx / (R * FLAT_DX_DLON * Math.max(0.2, Math.cos(pitch)));
+                seatRef.current = { course: course.projectId, dy };
+                fit = R / flatUnit(w, Math.max(1, above.h + 2 * dy));
+            }
+            to = unrotate([0, 0, 1], yaw, pitch);
         }
         // The replay lets go of the camera: while it follows, a target is
         // ignored, and the ending (`endJourney`) stood still on the last step.
         followRef.current = false;
         followKRef.current = null;
-        turnTo(middle, clamp(fit, S.minK, S.followK), ease, instant);
+        turnTo(to, clamp(fit, S.minK, S.followK), ease, instant);
         if (targetRef.current) targetRef.current.course = true;
-    }, [turnTo, reachK]);
+    }, [turnTo, reachK, pitchAt]);
 
     const frameOnCourse = useCallback((course: CourseTrace, opts?: { instant?: boolean }) => {
         takeInCourse(course, undefined, !!opts?.instant);
@@ -3165,6 +3238,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // the connection between the planet the reader was looking at and the
         // one they are now in.
         followRef.current = true;
+        seatRef.current = { course: null, dy: 0 };
         placedCamRef.current = true;
         // The held shot starts from what the journey asks for, so resuming
         // rides in from wherever the reader left the planet rather than from a
@@ -3260,7 +3334,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
                 style={{ cursor: 'grab' }}
             />
 
-            <MapOverlay top={children} player={player} above={above} onInset={onInset} clearDock={clearDock} controls={controls ? [
+            <MapOverlay top={children} player={player} above={above} onInset={onInset} onSwitch={onSwitch} clearDock={clearDock} controls={controls ? [
                 { icon: Plus, name: tr("Zoom in"), act: () => zoomBy(1.4) },
                 { icon: Minus, name: tr("Zoom out"), act: () => zoomBy(1 / 1.4) },
                 flat
