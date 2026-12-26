@@ -86,7 +86,7 @@ export default function ImageDescriptionsDialog({ open, onClose, onChanged }: { 
                     {t("A screen reader reads these out instead of the pictures. Fix any that are wrong: what you write is kept and never replaced.")}
                 </p>
                 {failed ? (
-                    <p className="text-sm text-danger">{t("The pictures could not be loaded.")}</p>
+                    <p className="text-sm text-warning">{t("The pictures could not be loaded.")}</p>
                 ) : rows === null ? (
                     <p className="text-sm text-muted">{t("Loading…")}</p>
                 ) : rows.length === 0 ? (
@@ -181,7 +181,7 @@ function DescriptionRow({ row, draft, onDraft, onSaved }: {
                 />
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                     <p id={`${fieldId}-source`} role="status" className={`text-xs ${row.described_by === 'vision' ? 'text-warning' : 'text-muted'}`}>
-                        {error ? <span className="text-danger">{error}</span> : justSaved ? t("Saved") : source}
+                        {error ? <span className="text-warning">{error}</span> : justSaved ? t("Saved") : source}
                     </p>
                     {changed && (
                         <Button size="sm" variant="neutral" busy={saving} onClick={() => void save()}>

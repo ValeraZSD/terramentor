@@ -5,7 +5,7 @@ import type { Toast } from '../types';
 import Modal from './Modal';
 import { useTranslation } from 'react-i18next';
 import { Button, IconButton } from './ui/Button';
-import { plainReason } from '../utils/failureText';
+import { isSentence, plainReason } from '../utils/failureText';
 
 /** A reason this short is said on the toast itself. Longer, or a list of
  *  lines, it waits behind a press. */
@@ -45,8 +45,9 @@ function ToastItem({ toast, onShowDetails, onDismiss, onHold, onRelease }: {
 }) {
     const { t: tr } = useTranslation();
     const { reason, more } = secondLine(toast);
-    // It came with a reason nobody could read: the way on is said instead.
-    const unread = toast.type === 'error' && more && !plainReason(toast.details);
+    // It came with a reason nobody could read: the way on is said instead,
+    // unless the title is a whole sentence, which says it already.
+    const unread = toast.type === 'error' && more && !plainReason(toast.details) && !isSentence(toast.message);
     const hover = useRef(false);
     const focus = useRef(false);
     const sync = () => (hover.current || focus.current ? onHold : onRelease)(toast.id);

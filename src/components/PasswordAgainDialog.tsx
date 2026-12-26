@@ -104,7 +104,7 @@ export default function PasswordAgainDialog() {
                 setLockedUntil(until);
                 setError(t("Too many tries. Try again at {{time}}.", { time }));
             } else {
-                setError(failureText(err, t("Password is incorrect")));
+                setError(failureText(err, t("That did not go through. Try again.")));
             }
             // A wrong answer is retyped, not edited: the field is emptied and focused.
             setPassword('');

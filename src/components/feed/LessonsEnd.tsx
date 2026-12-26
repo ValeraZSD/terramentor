@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, CirclePause, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { CourseNext } from '../../types';
-import { lessonFailureFacts, failureReason } from '../../utils/failureCause';
+import { failureIsCalm, failureReason, lessonFailureFacts } from '../../utils/failureCause';
 import { todayStr } from '../../utils/tree';
 import { oneStop, shortDay } from '../plan/verdict';
 import { Button } from '../ui/Button';
@@ -46,13 +46,15 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
             ? t("Next: {{topic}}, part {{part}}. Until it's ready, practise with your flashcards.", { topic: next.title, part: next.part })
             : t("Next: {{topic}}. Until it's ready, practise with your flashcards.", { topic: next.title });
     } else if (next?.state === 'failed') {
-        mark = <AlertCircle className={icon} aria-hidden="true" />;
+        const facts = lessonFailureFacts(next);
+        const Mark = failureIsCalm(facts) ? CirclePause : AlertCircle;
+        mark = <Mark className={icon} aria-hidden="true" />;
         title = t("Your next lesson couldn't be written");
         detail = later
             ? t("Next: {{topic}}, part {{part}}.", { topic: next.title, part: next.part })
             : t("Next: {{topic}}.", { topic: next.title });
         // Why, in plain words where the cause is known (as `LessonWriteFailed`).
-        why = next.reason ? failureReason(lessonFailureFacts(next), t) : null;
+        why = next.reason ? failureReason(facts, t) : null;
         actions = <LessonFailureActions write={next} onRetry={onRetry} filled={false} />;
     } else {
         mark = <CheckCircle2 className={icon} aria-hidden="true" />;
@@ -76,7 +78,7 @@ export default function LessonsEnd({ next, onRetry, onStart }: {
             </Heading>
             {detail && <p className="mt-1 px-2 text-sm text-slate-600 dark:text-slate-400 break-words">{detail}</p>}
             {why && <p className="mt-1 px-2 text-sm text-slate-600 dark:text-slate-400 break-words">{why}</p>}
-            {actions && <div className="mt-3 flex flex-wrap justify-center gap-2">{actions}</div>}
+            {actions && <div className="mt-3 flex flex-wrap justify-center gap-2 empty:hidden">{actions}</div>}
         </div>
     );
 }

@@ -638,9 +638,9 @@ export function openCreationRunForTask(task: AITaskSummary): boolean {
 function runForTask(task: AITaskSummary): CreationRun | undefined {
     const { runs, order } = useCreationRuns.getState();
     const list = order.map(k => runs[k]).filter(Boolean);
-    return (task.projectId != null && list.find(r => r.projectId === task.projectId))
-        || list.find(r => r.name === task.label && isRunLive(r))
-        || list.find(r => r.name === task.label);
+    // By name only while one side has no course yet: two courses can share a name.
+    const named = list.filter(r => r.name === task.label && (task.projectId == null || r.projectId == null));
+    return (task.projectId != null && list.find(r => r.projectId === task.projectId)) || named.find(isRunLive) || named[0];
 }
 
 /** What sends a failed creation again from its failure dialog, on its own

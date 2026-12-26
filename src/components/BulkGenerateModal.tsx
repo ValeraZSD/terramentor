@@ -6,7 +6,7 @@ import type { BulkCandidate, BulkJobStatus, BulkKind } from '../types';
 import { todayStr } from '../utils/tree';
 import { durationParts } from '../utils/taskPlace';
 import { serverText } from '../utils/serverText';
-import { plainReason } from '../utils/failureText';
+import { failureText, plainReason } from '../utils/failureText';
 import { useTapGuard } from '../hooks/useTapGuard';
 import {
     AlertTriangle, CheckCircle2, ChevronDown, Layers, Loader2, Pause, Search,
@@ -126,7 +126,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                     setSelected(prev => new Set([...prev].filter(id => missing.has(id))));
                 }
             })
-            .catch(e => { if (alive) setLoadError(e.message); });
+            .catch(e => { if (alive) setLoadError(failureText(e, t("That did not go through. Try again."))); });
         return () => { alive = false; };
     }, [projectId, reload]);
 
@@ -365,7 +365,7 @@ export default function BulkGenerateModal({ projectId, onClose }: { projectId: n
                     <div className="px-3 pb-2">
                         {loadError && (
                             <div role="alert" className="p-4 flex flex-wrap items-center gap-3">
-                                <p className="text-sm text-red-500">{loadError}</p>
+                                <p className="text-sm text-warning">{loadError}</p>
                                 <Button size="sm" onClick={() => { setLoadError(null); setReload(n => n + 1); }}>{t("Try again")}</Button>
                             </div>
                         )}

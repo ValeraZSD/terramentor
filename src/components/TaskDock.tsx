@@ -16,7 +16,7 @@ import { usePlaceIsHere } from '../hooks/usePlaceIsHere';
 import { motionReduced } from '../utils/accessibility';
 import { uiLocale } from '../utils/locale';
 import { progressLine, progressWord, storedError } from '../utils/serverText';
-import { failureIsCalm, failureReason } from '../utils/failureCause';
+import { failureIsCalm, failureReason, isPause } from '../utils/failureCause';
 import { retryForTask } from './creation/creationRuns';
 import { announce } from '../utils/a11y';
 import { Button, IconButton } from './ui/Button';
@@ -47,7 +47,9 @@ function useTaskAccent(projectColor: string | null | undefined) {
 /**
  * How long a FINISHED task stays before it clears itself. Every terminal state
  * clears, a FAILURE included; it just gets longer, because it is the one a
- * reader has to decide something about. Neither is a place things live: what
+ * reader has to decide something about. Two wait for their ✕ instead (the
+ * sweep below): a course that was not finished, and what the app's last run
+ * left unfinished. Neither is a place things live: what
  * ran, how long it took and what went wrong is in the activity log
  * (`ai.failed` / `ai.stream_failed` carry the message), so nothing is lost
  * when the row goes.
@@ -137,11 +139,11 @@ function sortTasks(tasks: AITaskSummary[]): AITaskSummary[] {
     });
 }
 
-/** AI is paused, and this is the app's own work or a chat turn: nobody waits for
+/** AI is paused or no model is connected, and this is the app's own work or a chat turn: nobody waits for
  *  the first, and the chat says it under the question. A row here would only
  *  repeat the pause the page already states, each time the app looks. */
 const saidElsewhere = (t: AITaskSummary): boolean =>
-    t.status === 'error' && !!t.failure?.final && (t.origin?.surface === 'app' || t.origin?.surface === 'assistant');
+    t.status === 'error' && !!t.failure && (isPause(t.failure) || !!t.failure.noModel) && (t.origin?.surface === 'app' || t.origin?.surface === 'assistant');
 
 /** The one that is being worked on; a course being written before all else, it
  *  is what the learner is waiting for. */
@@ -229,7 +231,7 @@ function StateIcon({ task }: { task: AITaskSummary }) {
     if (task.status === 'queued') return <Hourglass className={`${shape} text-secondary`} aria-hidden="true" />;
     if (task.status === 'done') return <Check className={`${shape} text-success`} aria-hidden="true" />;
     if (task.status === 'error' && !isCalm(task)) return <AlertTriangle className={`${shape} text-warning`} aria-hidden="true" />;
-    const Ended = task.failure?.final ? CirclePause : CircleStop;
+    const Ended = task.failure && isPause(task.failure) ? CirclePause : CircleStop;
     return <Ended className={`${shape} text-secondary`} aria-hidden="true" />;
 }
 
@@ -512,6 +514,8 @@ export default function TaskDock() {
                 // its `finishedAt` is when the app stopped, so the countdown
                 // would take it away the second the bar is first seen.
                 if (task.failure?.interrupted) continue;
+                // So does a course that was not finished: no pop-up says it.
+                if (task.status === 'error' && task.kind === 'create_project') continue;
                 if (heldRef.current.has(task.id) || busyRef.current.includes(task.id) || askedRef.current.has(task.id)) continue;
                 const since = Date.parse(task.finishedAt);
                 if (Number.isFinite(since) && now - since >= autoDismissMs(task.status)) beginExit(task.id);

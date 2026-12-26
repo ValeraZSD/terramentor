@@ -1649,9 +1649,18 @@ function onThisComputer(url) {
 }
 
 /** Nothing answered at the model's address: the one thing to check, by where it is. */
-const unreachable = (url) => (onThisComputer(url)
-    ? keyed("The AI model app on this computer isn't running. Open it, then try again.")
-    : keyed("Can't reach your AI provider. Check your internet connection, then try again."));
+function unreachable(url) {
+    if (onThisComputer(url)) return keyed("The AI model app on this computer isn't running. Open it, then try again.");
+    let who = String(url || '');
+    try { who = new URL(url).host || who; } catch { /* named as it was typed */ }
+    return keyed("Can't reach {{who}}. Check its address and your connection.", { who });
+}
+
+/** Something answered there, but not as a model provider does: the address is wrong, or the reply is no model list. */
+const ANSWERED_WRONG = k('The provider answered with an error. Check the address and the key, or try again in a minute.');
+const answeredWrong = (err) => (err?.httpStatus == null
+    ? err?.name === 'SyntaxError'
+    : [400, 404, 405].includes(err.httpStatus) && !SPEND_LIMIT_RE.test(String(err.responseBody ?? '')));
 
 /** Can `settings`' endpoint be reached, and which models does it list? The
  *  connection in use unless a caller names the one it will ask (a job's first
@@ -1671,6 +1680,7 @@ export async function checkOllamaHealth(settings = getAISettings()) {
             const code = error?.cause?.code;
             let body;
             if (error?.name === 'TimeoutError' || error?.name === 'AbortError') body = keyed('The AI model took too long to answer. Try again.');
+            else if (error?.final !== true && answeredWrong(error)) body = keyed(ANSWERED_WRONG);
             else if (code === 'ECONNREFUSED' || error?.message === 'fetch failed') {
                 // undici reports every transport failure as the bare "fetch failed"
                 // and hides the reason in `cause`. What to do differs by where the
@@ -1703,6 +1713,7 @@ export async function checkOllamaHealth(settings = getAISettings()) {
         // what a person can act on.
         const body = error.name === 'AbortError'
             ? keyed('The AI model took too long to answer. Try again.')
+            : error.status_code ? keyed(ANSWERED_WRONG)
             : onThisComputer(settings.ollamaUrl || DEFAULT_OLLAMA_URL)
                 ? keyed("Ollama isn't running. Open it, then try again.")
                 : keyed("Can't reach Ollama at {{url}}. Check that it is running there.", { url: settings.ollamaUrl });

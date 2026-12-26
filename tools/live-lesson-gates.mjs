@@ -322,6 +322,12 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const badShape = { nodeId: 1, state: 'failed', reason: 'Unexpected token } in JSON at position 4' };
     check('an unknown model leads with Set up AI, and names the model', failureFix(lessonFailureFacts(unknownModel)) === 'settings'
         && plainCause(lessonFailureFacts(unknownModel), { rawShown: false })?.params?.model === 'x');
+    const noCredit = { nodeId: 1, state: 'failed', reason: 'Chat request failed (402): {"error":{"message":"Insufficient credits"}}', httpStatus: 402, endpoint: 'https://openrouter.ai/api/v1' };
+    check('an empty account leads with Add credits, and no model chosen with Set up AI', failureFix(lessonFailureFacts(noCredit)) === 'credit'
+        && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'x', final: true, noModel: true })) === 'settings');
+    check('a pause has nothing to press, and a final refusal without a sentence can be tried again',
+        failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'AI is paused.', final: true, messageKey: 'AI is paused.' })) === 'wait'
+        && failureFix(lessonFailureFacts({ nodeId: 1, state: 'failed', reason: 'The model this work must run on is not on the list now.', final: true })) === 'again');
     check('an empty reply leads with Try again and is said in words', failureFix(lessonFailureFacts(emptyReply)) === 'again'
         && /empty reply/.test(plainCause(lessonFailureFacts(emptyReply), { rawShown: false })?.messageKey || ''));
     check('a reply out of shape points at no raw reply the page does not show',
@@ -352,8 +358,8 @@ console.log('\n--- while its lesson is written (or failed to be) the page shows 
     const pageSrc = readFileSync(fileURLToPath(new URL('../src/components/feed/LessonPending.tsx', import.meta.url)), 'utf8');
     check('the failed page reads those facts, and fills the one button they point at',
         /const facts = lessonFailureFacts\(write\)/.test(pageSrc) && /failureReason\(facts, t\)/.test(pageSrc)
-        && /const fix = failureFix\(lessonFailureFacts\(write\)\)/.test(pageSrc)
-        && /filled && fix === 'again' \? 'primary' : 'neutral'/.test(pageSrc) && /\{toSettings && <Button/.test(pageSrc));
+        && /const fix = failureFix\(facts\)/.test(pageSrc) && /if \(fix === 'wait'\) return null/.test(pageSrc)
+        && /filled && fix === 'again' \? 'primary' : 'neutral'/.test(pageSrc) && /\{creditUrl && <ButtonLink/.test(pageSrc) && /\{fix === 'settings' && <Button/.test(pageSrc));
     const storeSrc = readFileSync(fileURLToPath(new URL('../src/store.ts', import.meta.url)), 'utf8');
     check('the pull replaces the stand-in only when the page was showing "Writing the lesson"',
         /const saved = placeSaved\(state\.feedCards, fresh\);\s*const \{ slots, replace \} = pullSlots\(saved\.cards, state\.feedLessonWrite, state\.feedLessonWrites, state\.feedReplacedKeys\);\s*const placed = placeCheckpoints\(saved\.cards, saved\.rest, slots, replace\)/.test(storeSrc)

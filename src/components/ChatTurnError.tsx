@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { AlertTriangle, CirclePause, ExternalLink, RotateCcw, WifiOff, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button, ButtonLink, IconButton } from './ui/Button';
-import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
+import { addCreditUrl, isPause, OUT_OF_CREDIT, plainCause, providerWords, type FailureFacts } from '../utils/failureCause';
 
 /**
  * A chat turn that failed, said where the learner is looking.
@@ -33,7 +33,7 @@ import { addCreditUrl, OUT_OF_CREDIT, plainCause, providerWords, type FailureFac
  * text did go back gets no card at all, since the connection line says why and
  * Send stays greyed out until the computer answers.
  *
- * A refusal that is final (`failure.final`: AI is paused) is the same calm
+ * A pause (`isPause`: AI is held back on purpose) is the same calm
  * strip with a pause mark and no retry: sending again changes nothing.
  *
  * `action` takes the retry's place when sending again cannot work yet: with no
@@ -70,7 +70,7 @@ export default function ChatTurnError({ message, failure, onRetry, onDismiss, re
     const heading = cause ? t(cause.messageKey, cause.params ?? {})
         : unknown ? t("The AI provider answered with an error ({{status}}).", { status: failure.httpStatus })
             : message;
-    const paused = !unreached && !!failure?.final;
+    const paused = !unreached && !!failure && isPause(failure);
     const calm = unreached || paused;
     const creditUrl = cause?.messageKey === OUT_OF_CREDIT ? addCreditUrl(failure) : null;
     const retry = (

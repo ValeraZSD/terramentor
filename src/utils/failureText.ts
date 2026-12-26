@@ -60,15 +60,20 @@ const REQUEST_BREAK = /fetch|network|load failed|abort|time ?out|timed out|offli
 
 /** Written for a program or its log, not for the person reading the screen: a
  *  request line with its status, a JSON or HTML body, an error code, an
- *  exception's wording. Each alternative is a shape no sentence of ours has. */
+ *  exception's wording. Our own sentences come through: a removed path is
+ *  written `<path>`, and "That is not valid JSON" quotes no text. */
 const TECHNICAL = [
     /\b(GET|POST|PUT|PATCH|DELETE) https?:\/\/|https?:\/\/\S+ (failed|returned|responded)/,
     /failed \(\d{3}\)|\bHTTP \d{3}\b|\bstatus (code )?\d{3}\b|^\w+ \d{3}: /i,
-    /\{\s*"|"\s*:\s*[{"[]|\[object \w+\]|<\/?[a-z][^>]*>/i,
+    /\{\s*"|"\s*:\s*[{"[]|\[object \w+\]|<(?!path>)\/?[a-z][^>]*>/i,
     /\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|EAI_AGAIN|EACCES|EPERM|ENOENT|ENOSPC|EBUSY|EPIPE|ERR_[A-Z_]+|SQLITE_[A-Z]+)\b/,
-    /\b(\w*Error|Exception): |\bis not (a function|defined|iterable|valid JSON|an object)\b|cannot read propert|constraint failed|unexpected (token|end of)|\bundefined\b|\[native code\]/i,
+    /\b(\w*Error|Exception): |\bis not (a function|defined|iterable|an object)\b|cannot read propert|constraint failed|unexpected (token|end of)|" is not valid JSON|\[native code\]/i,
+    /\bundefined\b/,
 ];
 export const isTechnicalText = (text: string): boolean => TECHNICAL.some(r => r.test(text));
+
+/** Whether a text ends as a sentence does, in any of the app's languages. */
+export const isSentence = (text: string | null | undefined): boolean => /[.!?…。！？।؟]\s*$/.test(text ?? '');
 
 /**
  * The reason a notice may say aloud, or null when what it was handed is not

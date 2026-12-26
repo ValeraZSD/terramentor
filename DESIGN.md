@@ -194,7 +194,8 @@ Each file's header says why it looks the way it does.
 - Do say a failure in three parts: what did not happen ("Your course isn't
   finished yet"), why in one plain sentence, and the one button that helps
   (`failureReason` and `failureFix` in `src/utils/failureCause.ts`). A failure
-  is amber; red is for deleting. Paused, closed or offline is not a failure
+  is amber; red is for deleting, and for the small dot of a connection that
+  does not answer. Paused, closed or offline is not a failure
   and raises no alarm.
 - Don't put a status code, an address, a model's raw reply or `e.message` on a
   screen (`failureText`): they wait under a closed "Technical details".

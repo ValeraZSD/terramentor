@@ -16,7 +16,9 @@ const TOO_LONG = /context[_ -]?(length|size|window)|maximum context|prompt (is )
  *  server/spendLimit.js. Read from the record's body too: the message keeps
  *  only the body's first 300 characters, and OpenRouter's `source` comes last. */
 const SPEND_LIMIT = /openrouter_(key_limit|guardrail_budget|workspace_budget)|(project|organization)_spend_limit_exceeded|specified workspace api usage limits/i;
-const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`);
+/** The app's own sentence for it (AI_LIMIT, server/clientError.js), passed on by a check that ran before the call. */
+const SAID_LIMIT = /spending limit you set at your AI provider/i;
+const spentLimit = (f: FailureFacts): boolean => SPEND_LIMIT.test(`${f.message || ''} ${f.responseBody || ''}`) || SAID_LIMIT.test(f.message || '');
 
 /** The account at the provider has no credit left: OpenRouter's 402
  *  ("Insufficient credits", `openrouter_credits`), OpenAI's 429
@@ -137,7 +139,8 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     if (/econnrefused|failed to fetch|fetch failed|networkerror/i.test(msg)) {
         return { messageKey: k("Can't reach your AI model. Check that it is running, or that you are online.") };
     }
-    if (/abort|timeout|timed out|did not answer in time/i.test(msg)) {
+    // Only where no status came back: a refusal that has one said why itself.
+    if (f.httpStatus == null && /abort|timeout|timed out|did not answer in time/i.test(msg)) {
         // A timeout reads as a dead endpoint, and the commonest one here is the
         // opposite: a model that talked the whole time without answering. The
         // record distinguishes them, so let it.
@@ -149,7 +152,7 @@ export function plainCause(f: FailureFacts, { rawShown = true }: { rawShown?: bo
     if (/no model selected/i.test(msg)) {
         return { messageKey: k("No AI model is chosen yet. Pick one in Settings → AI & Models.") };
     }
-    if (/json|parse|unexpected token/i.test(msg)) {
+    if (f.httpStatus == null && /json|parse|unexpected token/i.test(msg)) {
         if (!rawShown) {
             return { messageKey: k('The model replied, but its reply could not be used. Smaller models do this more often.') };
         }
@@ -201,6 +204,15 @@ export function failureReason(f: FailureFacts, t: (key: string, params?: Record<
         ?? t("Something unexpected stopped it. Trying again usually helps.");
 }
 
+/** AI is held back on purpose (a site's or an account's pause), said in a
+ *  sentence of its own. Not every final refusal is one: no model connected is
+ *  for the learner to put right, and one without a sentence only ended the run. */
+export const isPause = (f: FailureFacts): boolean => !!f.final && !f.noModel && !!f.messageKey;
+
+/** The app's own refusals that only Settings can lift: no model chosen, one
+ *  that is not installed, a job's connection removed, a wrong address. */
+const NEEDS_SETTINGS = /no model selected|^model ".*" is not installed|choose another under settings|check the address and the key/i;
+
 /**
  * What the reader can do about it, for the one button that matters:
  * - `credit`: pay at the provider (its page is known, `addCreditUrl`);
@@ -213,16 +225,16 @@ export type FailureFix = 'credit' | 'settings' | 'wait' | 'again';
 export function failureFix(f: FailureFacts): FailureFix {
     if (f.interrupted) return 'again';
     if (f.noModel) return 'settings';
-    if (f.final) return 'wait';
+    if (isPause(f)) return 'wait';
     if (outOfCredit(f) && addCreditUrl(f)) return 'credit';
     if (outOfCredit(f) || spentLimit(f) || f.httpStatus === 402 || f.httpStatus === 401 || f.httpStatus === 403 || f.httpStatus === 404 || TOO_LONG.test(f.message || '')) return 'settings';
-    if (/no model selected/i.test(f.message || '')) return 'settings';
+    if (NEEDS_SETTINGS.test(f.message || '')) return 'settings';
     return 'again';
 }
 
 /** Nothing broke: the app was closed, or the site or the account has AI paused.
  *  Said without the red mark of a fault. */
-export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || !!f.final;
+export const failureIsCalm = (f: FailureFacts): boolean => !!f.interrupted || isPause(f);
 
 /** A topic's failed lesson write (`LessonWrite`, from feedGen's record of the
  *  burst that failed) as the facts `plainCause` and `failureFix` read. */
@@ -231,11 +243,13 @@ export function lessonFailureFacts(write: LessonWrite): FailureFacts {
         message: write.reason || '',
         httpStatus: write.httpStatus ?? null,
         model: write.model ?? null,
+        endpoint: write.endpoint ?? null,
         attempts: write.attempts ?? null,
         looped: write.looped ?? null,
         emptyReply: write.emptyReply ?? null,
         reasoningTokens: write.reasoningTokens ?? null,
         final: write.final ?? null,
+        noModel: write.noModel ?? null,
         messageKey: write.messageKey ?? null,
         params: write.params ?? null,
         // Only an empty reply says what it spent; nothing else is claimed.

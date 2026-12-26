@@ -641,6 +641,13 @@ ok('a context-length 400 is named in words, not left raw', /longer than the mode
 ok('…and a 500 in other words is the same cause', /longer than the model can read/.test(plainCause({ message: 'the request exceeds the available context size', httpStatus: 500 })?.messageKey || ''));
 ok('…and leads with Set up AI: the same request again fails the same way', failureFix(tooLong) === 'settings' && failureFix({ message: 'prompt is too long', httpStatus: 500 }) === 'settings');
 ok('a 503 while the model loads still leads with Try again', failureFix({ message: 'model server is loading', httpStatus: 503 }) === 'again');
+ok('what only Settings can lift leads there', [
+    'Model "llama3" is not installed. Available: qwen3', 'No model selected — choose or install one in Settings → AI & Models',
+    'The connection chosen for this job was removed. Choose another under Settings → AI & Models → Which model does each job.',
+    'The provider answered with an error. Check the address and the key, or try again in a minute.',
+].every((message) => failureFix({ message }) === 'settings'));
+ok('a refusal with a status is never renamed a timeout or a bad reply by a word in it', plainCause({ message: 'failed (400): cannot parse timeout', httpStatus: 400 }) === null);
+ok("the app's own word on a spent limit stays a spent limit", /spending limit/.test(plainCause({ message: "The spending limit you set at your AI provider is used up. Raise it on the provider's site to go on.", httpStatus: 429 })?.messageKey || ''));
 ok('an unrelated 400 is left to its raw text', plainCause({ message: 'failed (400): invalid temperature', httpStatus: 400 }) === null);
 
 // ---- 12. a course reopened long after its run stopped ---------------------------

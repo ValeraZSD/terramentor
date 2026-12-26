@@ -6,6 +6,7 @@ import { api } from '../../api';
 import { Button, IconButton } from '../ui/Button';
 import { useNumberFormat } from '../../hooks/useNumberFormat';
 import type { ComposerFile, Refusal } from '../../hooks/useComposerAttachments';
+import { isSentence } from '../../utils/failureText';
 import { ATTACH_MAX_BYTES, ATTACH_MAX_FILES, shortName, sizeLabel } from '../../utils/attachments';
 
 /** The icon a file's card carries, by what its bytes turned out to be (or its name, before then). */
@@ -170,10 +171,10 @@ export default function AttachmentChips({ files, refusals, unseen, onRemove, onR
                 </div>
             )}
             {failed.length > 0 && (
-                <ul className="space-y-1 rounded-lg bg-red-50 dark:bg-red-950/40 px-2.5 py-1.5 text-xs leading-5 text-red-800 dark:text-red-100" role="alert">
+                <ul className="space-y-1 rounded-lg bg-warning-soft px-2.5 py-1.5 text-xs leading-5 text-warning" role="alert">
                     {failed.map(f => (
                         <li key={f.key} className="break-words">
-                            <strong className="font-semibold">{f.name}</strong>: {f.error || t("The upload didn't finish")} {f.file ? t("Try again, or remove it to send without it.") : t("Remove it to send without it.")}
+                            <strong className="font-semibold">{f.name}</strong>: {f.error || t("The upload didn't finish")}{isSentence(f.error) ? '' : '.'} {f.file ? t("Try again, or remove it to send without it.") : t("Remove it to send without it.")}
                         </li>
                     ))}
                 </ul>

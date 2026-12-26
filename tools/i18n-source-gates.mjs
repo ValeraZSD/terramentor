@@ -670,6 +670,9 @@ console.log('--- what a screen says when something failed ---');
             ["the database's own words", new Error('SQLITE_BUSY: database is locked'), 'FALLBACK'],
             ['a system error code', new Error('connect ECONNREFUSED 127.0.0.1:11434'), 'FALLBACK'],
             ['a request that timed out (TimeoutError)', named('TimeoutError', 'The operation timed out.'), 'FALLBACK'],
+            ['a refusal of ours with its path removed, kept', new Error('The folder <path> could not be read.'), 'The folder <path> could not be read.'],
+            ['our own word on a pasted reply, kept', new Error('That is not valid JSON. Paste the whole reply.'), 'That is not valid JSON. Paste the whole reply.'],
+            ["the engine's word on a reply, replaced", new Error('"oops" is not valid JSON'), 'FALLBACK'],
             ["a server's reason, kept as it came", new Error('Incorrect password'), 'Incorrect password'],
             ["a server's reason with a number in it, kept", new Error('Too many attempts. Try again in 30s.'), 'Too many attempts. Try again in 30s.'],
         ];
@@ -717,14 +720,12 @@ console.log('\n--- plain words: what a learner reads while something is made ---
     // What a person may TYPE to find a setting (the `words` lists only): one of
     // these phrases is shown only under a result it was typed for.
     const typed = new Set(SETTINGS_INDEX.map((e) => e.words).filter(Boolean));
-    // A connection test's answer, shown in Settings under the address it tried.
-    const connectionTest = (key) => /^The endpoint (?:timed out|answered HTTP|could not (?:connect|be reached))/.test(key);
     const name = (f) => relative(root, f).replace(/\\/g, '/');
     const worded = [];
     let read = 0;
     for (const [key, { files: users }] of collectAppKeys(root)) {
         const seen = [...users].map(name).filter(f => !TECHNICAL.some(re => re.test(f)));
-        if (!seen.length || KEPT.has(key) || typed.has(key) || connectionTest(key)) continue;
+        if (!seen.length || KEPT.has(key) || typed.has(key)) continue;
         read++;
         const word = key.replace(/\{\{[^}]*\}\}/g, '').match(WORKINGS)?.[0];
         if (word) worded.push(`${seen[0]}  "${word}" in ${JSON.stringify(key.slice(0, 90))}`);

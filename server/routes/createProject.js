@@ -85,7 +85,7 @@ const savePendingStmt = db.prepare('UPDATE projects SET creation_pending_links =
 const projectExistsStmt = db.prepare('SELECT id FROM live_projects projects WHERE id = ?');
 const refreshNoticeStmt = db.prepare(`
     UPDATE nodes
-    SET description = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+    SET title = ?, description = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ? AND COALESCE(notes, '') = COALESCE(description, '')
 `);
 const nextTopPositionStmt = db.prepare(`
@@ -118,7 +118,7 @@ function upsertUnfinishedNotice(projectId, reason) {
     if (existing) {
         // A notice the learner wrote in is theirs: a later failure does not
         // overwrite it (the same test removeUnfinishedNotice keeps it by).
-        refreshNoticeStmt.run(body, body, existing.id);
+        refreshNoticeStmt.run(title, body, body, existing.id);
         return;
     }
     const maxPos = nextTopPositionStmt.get(projectId);
@@ -566,12 +566,13 @@ async function checkModel(send) {
     }
     if (!healthCheck.available) {
         // The status rides along, so the failure record can tell a server
-        // still loading its model (503: try again) from a wrong address. The
+        // still loading its model (503: try again) from a refused key. Not a
+        // 404: here no model was asked for, so it is the address. The
         // check's own sentence is the cause, with its key when it has one.
         const cause = healthCheck.messageKey
             ? new KeyedError(healthCheck.messageKey, healthCheck.params)
             : new KeyedError('AI provider is not available: {{reason}}', { reason: healthCheck.error });
-        throw Object.assign(cause, healthCheck.httpStatus ? { httpStatus: healthCheck.httpStatus } : {});
+        throw Object.assign(cause, healthCheck.httpStatus && healthCheck.httpStatus !== 404 ? { httpStatus: healthCheck.httpStatus } : {});
     }
 
     const availableModels = healthCheck.models.map(m => m.name);

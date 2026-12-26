@@ -59,7 +59,7 @@ export default function CourseUpdateModal() {
             const taken = Object.fromEntries(Object.entries(choices).filter(([, v]) => v === 'file'));
             await api.commitCourseUpdate(file, match.projectId, taken);
         } catch (e: any) {
-            setError(failureText(e, t("The course wasn't updated. Nothing was changed. Try again.")));
+            setError(failureText(e, t("That did not go through. Try again.")));
             setPhase('preview');
             return;
         }

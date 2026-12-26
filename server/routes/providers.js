@@ -19,7 +19,7 @@ import { firstChoice, heldBack, jobOpen, jobReady } from '../aiJobs.js';
 import { modelFixed } from '../extension.js';
 import { wrap } from './request.js';
 import { routeTable } from './routeTable.js';
-import { apiError, endpointBody, errorFields, keyed, publicBody, publicMessage } from '../clientError.js';
+import { apiError, endpointBody, errorFields, keyed, publicBody } from '../clientError.js';
 
 const app = routeTable('providers');
 
@@ -99,7 +99,7 @@ app.get('/api/ai/status', wrap(async (req, res) => {
         // A deployment that sets the model: the first-run screens skip a setup it would refuse.
         modelFixed: modelFixed(), ...health,
         // Every model held back for now: said here, before the learner starts something it would refuse.
-        ...(held ? { available: false, paused: true, ...held } : {}),
+        ...(held ? { available: false, paused: true, messageKey: undefined, params: undefined, ...held } : {}),
     });
 }));
 

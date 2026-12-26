@@ -368,7 +368,7 @@ const VisualBlock = memo(({ kind, language, code, live = false, autoRepair = fal
      * this model, the last build failed (and how), or a saved widget build does
      * not run. See `UndrawnReason` in resolveBrief.ts.
      */
-        const [undrawn, setUndrawn] = useState<{ reason: UndrawnReason; lastError: string }>({ reason: 'consent', lastError: '' });
+    const [undrawn, setUndrawn] = useState<{ reason: UndrawnReason; lastError: string }>({ reason: 'consent', lastError: '' });
     /**
      * "Draw it" was pressed: for THIS source, an expensive build is consented
      * to, whatever the host's autoBuild says. Reset when the source changes.

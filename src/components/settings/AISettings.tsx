@@ -489,7 +489,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
             for await (const progress of api.pullModel(modelToInstall)) {
                 setInstallProgress(progress);
                 if (progress.error) {
-                    setInstallError(serverText(progress) ?? progress.error);
+                    setInstallError(failureText(new Error(serverText(progress) ?? progress.error), tr("That did not go through. Try again.")));
                     break;
                 }
                 if (progress.done) {
@@ -514,7 +514,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                 }
             }
         } catch (e: any) {
-            setInstallError(e.message);
+            setInstallError(failureText(e, tr("That did not go through. Try again.")));
             addToast('error', tr("The model wasn't installed"), e.message);
         } finally {
             setInstalling(false);
@@ -770,7 +770,7 @@ export default function AISettings({ active, snapshot }: { active: boolean; snap
                                         </div>
                                     )}
                                     {installError && !installingModelId && (
-                                        <p className="mt-2 px-3 py-2 rounded-lg bg-danger-soft border border-danger-line text-sm text-danger">
+                                        <p className="mt-2 px-3 py-2 rounded-lg bg-warning-soft border border-warning-line text-sm text-warning">
                                             {installError}
                                         </p>
                                     )}

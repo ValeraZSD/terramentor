@@ -2100,6 +2100,8 @@ export interface LessonWrite {
     /** What `plainCause` and `failureFix` read to say it in plain words. */
     httpStatus?: number | null;
     model?: string | null;
+    /** Sent with a 402 only: whose credits page to link. */
+    endpoint?: string | null;
     attempts?: number | null;
     looped?: boolean | null;
     emptyReply?: boolean | null;

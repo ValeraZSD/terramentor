@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { AlertCircle, CirclePause, Loader2 } from 'lucide-react';
+import { AlertCircle, CirclePause, ExternalLink, Loader2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAppNavigate } from '../../hooks/useAppNavigate';
 import { LessonWrite } from '../../types';
-import { failureFix, failureIsCalm, failureReason, lessonFailureFacts } from '../../utils/failureCause';
-import { Button } from '../ui/Button';
+import { addCreditUrl, failureFix, failureIsCalm, failureReason, lessonFailureFacts } from '../../utils/failureCause';
+import { Button, ButtonLink } from '../ui/Button';
 
 /**
  * A topic's page while its first lesson is being written (`lessonPending`,
@@ -28,24 +28,29 @@ export function LessonBeingWritten({ title }: { title?: string }) {
 
 /**
  * What helps after a lesson that was not written: Try again, and beside it
- * Set up AI when the cause is a key, a model or a connection. That one is then
- * the primary; `filled` false draws both outlined, for a line in the stream.
+ * Add credits when the account is empty, or Set up AI when the cause is a key,
+ * a model or a connection. That one is then the primary; `filled` false draws
+ * both outlined, for a line in the stream. Nothing while AI is paused: a press
+ * changes nothing, and the writer goes on by itself.
  */
 export function LessonFailureActions({ write, onRetry, filled = true }: { write: LessonWrite; onRetry: () => Promise<void>; filled?: boolean }) {
     const { t } = useTranslation();
     const navigate = useAppNavigate();
     const [busy, setBusy] = useState(false);
-    const fix = failureFix(lessonFailureFacts(write));
-    const toSettings = fix === 'settings' || fix === 'credit';
+    const facts = lessonFailureFacts(write);
+    const fix = failureFix(facts);
+    const creditUrl = fix === 'credit' ? addCreditUrl(facts) : null;
     const size = filled ? undefined : 'sm';
     const retry = async () => {
         setBusy(true);
         try { await onRetry(); } finally { setBusy(false); }
     };
+    if (fix === 'wait') return null;
     return (
         <>
             <Button size={size} variant={filled && fix === 'again' ? 'primary' : 'neutral'} onClick={retry} busy={busy}>{t("Try again")}</Button>
-            {toSettings && <Button size={size} variant={filled ? 'primary' : 'neutral'} onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>}
+            {creditUrl && <ButtonLink size={size} variant={filled ? 'primary' : 'neutral'} href={creditUrl} target="_blank" rel="noopener noreferrer" trailing={<ExternalLink className="w-4 h-4" aria-hidden="true" />}>{t("Add credits")}</ButtonLink>}
+            {fix === 'settings' && <Button size={size} variant={filled ? 'primary' : 'neutral'} onClick={() => navigate('/settings#ai')}>{t("Set up AI")}</Button>}
         </>
     );
 }
@@ -71,7 +76,7 @@ export function LessonWriteFailed({ write, title, onRetry }: { write: LessonWrit
                     {title && <p className="mt-1 text-sm text-slate-500 dark:text-slate-400 break-words">{title}</p>}
                     {why && <p className="mt-4 text-sm text-slate-600 dark:text-slate-300 break-words">{why}</p>}
                 </div>
-                <div className="mt-6 flex flex-wrap justify-center gap-2">
+                <div className="mt-6 flex flex-wrap justify-center gap-2 empty:hidden">
                     <LessonFailureActions write={write} onRetry={onRetry} />
                 </div>
             </div>

@@ -108,7 +108,10 @@ async function loadCollectionDb(zip, workDir, limits) {
             // SQLite somebody else wrote (`server/ankiCollection.js`).
             collection = await readCollectionIsolated(path, limits);
         } catch (err) {
-            if (err?.tooLarge) throw err;
+            // The reader never started (the server is busy): no word on the file.
+            if (err?.notStarted) throw err;
+            // Its limits are said in half sentences, for the log.
+            if (err?.tooLarge) throw Object.assign(new KeyedError('This file is too large to open safely. Split it, or add only the part you need.'), { cause: err, tooLarge: true });
             throw damaged(err);
         }
         // Trap 2: an empty collection is accepted only after every candidate.
