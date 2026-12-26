@@ -11,8 +11,8 @@
  * What is new on it is drawn over it: `globe/globeLights.ts`.
  *
  * The planet turns slowly while there is nothing to show, then keeps what is written in view,
- * with the topic in work (`globe/globeAim.ts`), and takes in the whole course at the end. Once the learner has turned it by hand
- * it is theirs, and nothing moves it any more.
+ * with the topic in work (`globe/globeAim.ts`), and takes in the whole course at the end. Once the
+ * learner has turned it by hand it is theirs, and nothing moves it any more.
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../api';
@@ -23,6 +23,7 @@ import { courseHues } from '../atlas/atlasColors';
 import GlobeMap, { type GlobeMapHandle } from '../atlas/GlobeMap';
 import type { SceneFrame } from './CreationScene';
 import { aimAt, type Look, lookFor } from './globe/globeAim';
+import { answered, askDue, NOT_ASKED } from './globe/globeAsk';
 import { createLights, landedAt, type Place, placeAt } from './globe/globeLights';
 import { type SceneMemory, sceneAt } from './sceneState';
 
@@ -144,52 +145,55 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const was = places.current.get(key);
             if (!was) places.current.set(key, { u, from: u, movedAt: -1, at: fresh ? t : 0 });
             else if (was.u[0] !== u[0] || was.u[1] !== u[1] || was.u[2] !== u[2]) {
-                places.current.set(key, { ...was, from: placeAt(was, t), u, movedAt: t });
+                places.current.set(key, { ...was, from: still.current ? u : placeAt(was, t), u, movedAt: t });
             }
         }
     }, [memory, now]);
 
     useEffect(() => {
         let gone = false;
+        /** The still of the old land, while it is on the page. */
+        let old: HTMLCanvasElement | null = null;
         const until = (ok: () => boolean, most: number) => new Promise<void>(done => {
             const from = performance.now();
             const look = () => { if (gone || ok() || performance.now() - from > most) done(); else requestAnimationFrame(look); };
             requestAnimationFrame(look);
         });
-        const pause = (ms: number) => until(() => false, ms);
+        // The frame after it: a page nobody sees asks for nothing.
+        const pause = (ms: number) => new Promise<void>(done => { window.setTimeout(done, ms); }).then(() => until(() => true, 0));
 
         /** New land comes in through a still of the old one. */
         const show = async (next: AtlasArrivals) => {
             const known = new Set(nodes.current.map(n => n.id));
             const canvas = globe.current?.canvas();
             const first = began.current === null || !canvas;
-            let old: HTMLCanvasElement | null = null;
+            let veil: HTMLCanvasElement | null = null;
             if (!first) {
                 await pause(Math.max(0, changedAt.current + APART_MS - performance.now()));
                 setDrift(false);
                 holding.current = true;
                 await until(() => taken.current || !!globe.current?.atRest(REST_PX), REST_MS);
                 if (gone) return;
-                old = document.createElement('canvas');
-                old.width = canvas.width;
-                old.height = canvas.height;
-                old.getContext('2d')?.drawImage(canvas, 0, 0);
-                old.className = 'pointer-events-none absolute inset-0 h-full w-full';
-                canvas.after(old);
+                old = veil = document.createElement('canvas');
+                veil.width = canvas.width;
+                veil.height = canvas.height;
+                veil.getContext('2d')?.drawImage(canvas, 0, 0);
+                veil.className = 'pointer-events-none absolute inset-0 h-full w-full';
+                canvas.after(veil);
             }
             nodes.current = next.nodes;
             setRegions(next.atlas.regions ?? NONE);
             // Two frames for the page to have it, then the cities: the still of the old land goes when
             // nothing under it is still coming. The names lie over both, each in the place it had.
             let frames = 0;
-            await until(() => ++frames > 2 && (old && taken.current || !!(old ? globe.current?.atRest(REST_PX) : globe.current?.citiesSettled())), CITIES_MS);
+            await until(() => ++frames > 2 && (veil && taken.current || !!(veil ? globe.current?.atRest(REST_PX) : globe.current?.citiesSettled())), CITIES_MS);
             if (gone) return;
             changedAt.current = performance.now();
             readPlaces(!first || next.nodes.some(n => !known.has(n.id)));
-            const free = () => { holding.current = false; if (!gone) setDrift(true); };
-            if (old) {
-                const ends = () => { old.remove(); free(); };
-                old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
+            const free = () => { if (gone) return; holding.current = false; if (!taken.current) setDrift(true); };
+            if (veil) {
+                const ends = () => { veil.remove(); free(); };
+                veil.animate([{ opacity: 1 }, { opacity: 0 }], { duration: taken.current ? 160 : LAND_MS, easing: 'ease-in-out', fill: 'forwards' }).finished.then(ends, ends);
             } else free();
         };
 
@@ -204,14 +208,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                 } catch { if (!gone) live.current.onNone(); return; }
             }
             if (course == null) return;
-            let failed = 0, asked = '';
+            const has = (id: string) => places.current.has(id);
+            let failed = 0, asked = NOT_ASKED;
             while (!gone) {
                 const m = memory.current;
                 const wanted = m ? m.tree.flatMap(p => [...(p.plain ? [] : [p.id]), ...p.sections.flatMap(s => s.topics.map(t => t.id))]) : [];
-                const missing = wanted.filter(id => !places.current.has(id));
-                // One more look at the end: what the run wrote last is in it.
-                const last = m?.end ? `end${wanted.length}` : '';
-                if ((missing.length && missing.join() !== asked) || (last && last !== asked)) {
+                const missing = wanted.filter(id => !has(id)), ended = m != null && m.end !== null;
+                if (askDue(wanted, has, ended, asked)) {
                     try {
                         const got = await api.mapArrivals(course);
                         if (gone) return;
@@ -220,8 +223,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
                         } else {
                             failed = 0;
                             await show(got);
-                            const left = wanted.filter(id => !places.current.has(id));
-                            asked = last || (left.length === missing.length ? missing.join() : '');
+                            asked = answered(wanted, has, ended, missing.length);
                         }
                     } catch { if (gone) return; if (++failed > 2) { live.current.onNone(); return; } }
                 }
@@ -230,7 +232,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             }
         };
         void run();
-        return () => { gone = true; holding.current = false; };
+        return () => { gone = true; holding.current = false; old?.remove(); };
     }, [projectId, memory, readPlaces]);
     const regionsRef = useRef(regions);
     regionsRef.current = regions;
@@ -239,22 +241,29 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const faced = useRef('');
     /** Where the planet was last turned to. */
     const looked = useRef<Look | null>(null);
+    /** The window that look was for, and the planet's radius in it at zoom 1. */
+    const shape = useRef({ window: '', one: 0 });
     const face = useCallback((m: SceneMemory) => {
         if (taken.current || !globe.current || !env) return;
         const aim = aimAt(m, places.current);
-        // A window that changed its shape has other room, and is thought over again.
-        const key = `${aim?.key}|${env.w}x${env.h}`;
-        if (!aim || key === faced.current) return;
         const view = globe.current.view();
-        if (!view) return;
+        if (!aim || !view) return;
+        // The planet takes a frame or two to follow a window that changed its shape: its own middle and size
+        // are in the key. So is the land, which can have moved a place.
+        const one = view.R / view.k, size = `${env.w}x${env.h}`;
+        const key = [aim.key, readings.current, size, Math.round(view.cx), Math.round(view.cy), Math.round(one)].join('|');
+        if (key === faced.current) return;
         faced.current = key;
         setAimed(true);
+        // Another window has other room, and is thought over again; a line more of words is not another window.
+        const same = shape.current.window === size && Math.abs(one / shape.current.one - 1) < 0.05;
+        if (!same) shape.current = { window: size, one };
         // The room between the page's buttons and its words, where a light can be seen whole.
-        const one = view.R / view.k, foot = env.beside ? env.h - EDGE_PX : env.quiet.y - FADE_PX / 2;
+        const foot = env.beside ? env.h - EDGE_PX : env.quiet.y - FADE_PX / 2;
         const next = lookFor(aim, {
             left: (view.cx - EDGE_PX) / one, right: (view.cx - EDGE_PX) / one,
             up: (view.cy - env.buttons) / one, down: (foot - view.cy) / one,
-        }, looked.current);
+        }, same ? looked.current : null);
         if (!next) return;
         looked.current = next;
         globe.current.face(next.middle, next.k, { omega: m.end !== null ? 1.1 : 1.3, instant: env.still });
@@ -294,12 +303,17 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
     const faceNow = useRef(face);
     faceNow.current = face;
 
+    /** The frame we are in, and the last one the planet drew itself in, with the lights over it. */
+    const turn = useRef({ frame: 0, painted: -1 });
+
     const standing = regions !== null && env !== null;
     useEffect(() => {
         if (!standing) return;
         let frame = 0, drawnAt = 0, shown: SceneMemory | null = null, shownAt = 0;
         const tick = (t: number) => {
             frame = requestAnimationFrame(tick);
+            // A planet that moves draws the lights with itself, once a frame.
+            const moves = turn.current.painted === turn.current.frame++;
             const m = memory.current, g = globe.current;
             if (!m || !g?.view()) return;
             if (began.current === null) {
@@ -315,7 +329,7 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
             const quiet = m.end !== null && t - Math.max(shownAt, changedAt.current) > QUIET_MS;
             if (quiet) setDrift(false);
             // With reduced motion nothing moves by itself: a few pictures a second are enough for a fade.
-            else if (!still.current || t - drawnAt > 50) { drawnAt = t; painter.current(); }
+            else if (!moves && (!still.current || t - drawnAt > 50)) { drawnAt = t; painter.current(); }
             const said = { landed: landedAt(moment), said: moment.said, begun: true, covers: true };
             const key = Object.values(said).join();
             if (key !== told.current) { told.current = key; live.current.onFrame(said); }
@@ -329,9 +343,13 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         if (!leaving) return;
         const el = host.current;
         if (!el) { live.current.onLeft(); return; }
-        const done = () => live.current.onLeft();
-        el.animate(still.current ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.06)' }],
-            { duration: still.current ? 200 : LEAVE_MS, easing: 'ease-in', fill: 'forwards' }).finished.then(done, done);
+        let gone = false;
+        const done = () => { if (!gone) live.current.onLeft(); };
+        const out = el.animate(still.current ? [{ opacity: 1 }, { opacity: 0 }] : [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(1.06)' }],
+            { duration: still.current ? 200 : LEAVE_MS, easing: 'ease-in', fill: 'forwards' });
+        out.finished.then(done, done);
+        // Closed meanwhile: a page opened since is not this one's to close.
+        return () => { gone = true; out.cancel(); };
     }, [leaving]);
 
     const hues = useMemo(() => courseHues((regions ?? NONE).flatMap(r => r.projects.map(p => ({ id: p.id, color: p.color })))), [regions]);
@@ -352,8 +370,8 @@ export default function CreationGlobe({ memory, openedAt, projectId, look, envKe
         covered: () => { const t = titled.current?.title(); return t ? [...covered, t] : covered; },
         names: () => names.current,
         lights: () => [...places.current.values()].map(p => p.u),
-        onPaint: () => painter.current(),
-        onTake: () => { taken.current = true; },
+        onPaint: () => { turn.current.painted = turn.current.frame; painter.current(); },
+        onTake: () => { taken.current = true; setDrift(false); },
     }), [inset, drift, aimed, leaving, covered]);
     const nothing = useCallback(() => {}, []);
 

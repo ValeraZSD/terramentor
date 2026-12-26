@@ -26,6 +26,8 @@ const HELD_MAIN = 0.8;
 const INNER = 0.65;
 /** Nearer the rim than this (the cosine of the angle from the middle) a place is seen from the side. */
 const RIM = 0.36;
+/** The least room a side is taken to have: a window can be too low to leave any. */
+const LEAST = 0.05;
 
 export interface Aim {
     /** What the look was last thought over for: again only when this changes. */
@@ -67,17 +69,18 @@ export function aimAt(m: SceneMemory, places: Map<string, Place>): Aim | null {
     return { key: `${lead.id}|${rest.length}`, places: [main, ...rest], main };
 }
 
-/** How much of the room the place furthest out takes, seen from over `middle` at zoom 1. Infinite round the back. */
+/** How much of the room the place furthest out takes, seen from over `middle` at zoom 1. Far too much round the back. */
 function taken(places: Vec3[], middle: Vec3, room: Room): { most: number; at: Vec3 } {
-    // The planet keeps north up.
-    const across = cross3([0, 0, 1], middle);
+    // The planet keeps north up, as `rotate` draws it.
+    const across = cross3(middle, [0, 0, 1]);
     const east = Math.hypot(...across) > 1e-6 ? unit3(across) : [1, 0, 0] as Vec3;
-    const north = cross3(middle, east);
+    const north = cross3(east, middle);
+    const share = (v: number, more: number, less: number) => Math.abs(v) / Math.max(LEAST, v > 0 ? more : less);
     let most = 0, at = places[0];
     for (const u of places) {
         const x = dot3(u, east), y = dot3(u, north);
         const t = dot3(u, middle) < RIM ? 10 + angleBetween(u, middle)
-            : Math.max(x > 0 ? x / room.right : -x / room.left, y > 0 ? y / room.up : -y / room.down);
+            : Math.max(share(x, room.right, room.left), share(y, room.up, room.down));
         if (t > most) { most = t; at = u; }
     }
     return { most, at };
@@ -100,6 +103,7 @@ function around(places: Vec3[], room: Room): { middle: Vec3; most: number } {
 
 /** Where to look from, or null when `now` still holds what has to be in view. */
 export function lookFor({ places, main }: Aim, room: Room, now: Look | null): Look | null {
+    if (!places.length) return null;
     const closest = main ? CLOSEST : CLOSEST_END, furthest = main ? FURTHEST : 1;
     const fits = (most: number) => most * furthest <= HELD;
     let view = around(places, room);

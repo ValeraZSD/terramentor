@@ -163,7 +163,7 @@ console.log('\n--- the lights ---');
     mkdirSync(join(root, 'node_modules', '.cache'), { recursive: true });
     const dir = mkdtempSync(join(root, 'node_modules', '.cache', 'creation-globe-'));
     await esbuild.build({
-        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { aimAt, lookFor } from './src/components/creation/globe/globeAim';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
+        stdin: { contents: "export * from './src/components/creation/globe/globeLights';\nexport { aimAt, lookFor } from './src/components/creation/globe/globeAim';\nexport { answered, askDue, NOT_ASKED } from './src/components/creation/globe/globeAsk';\nexport { rotate } from './src/components/atlas/globeProjection';\nexport { foldScene, sceneAt } from './src/components/creation/sceneState';\n", resolveDir: root, loader: 'ts' },
         bundle: true, format: 'esm', platform: 'node', outfile: join(dir, 'lights.mjs'), logLevel: 'silent',
     });
     const L = await import(pathToFileURL(join(dir, 'lights.mjs')).href);
@@ -246,18 +246,43 @@ console.log('\n--- the lights ---');
         check('at the end it is looked at from as far as the whole planet', over.k >= 1 && over.k <= 1.35 && path.filter(u => inside(u, over)).length > kept, path.filter(u => inside(u, over)).length);
         // Every place planned so far, seen from afar, has the first topic in it too.
         const planned = L.lookFor(aim([on(0), on(20, 30), on(60, 20)], null), room, null), near = L.lookFor(aim([on(20, 30)]), room, planned);
+        // A room with more space on one side, held against how the planet itself is drawn (`rotate`), the poles too.
+        const drawn = (u, l) => L.rotate(u, Math.atan2(l.middle[0], l.middle[1]), Math.asin(Math.max(-1, Math.min(1, l.middle[2]))));
+        const uneven = { left: 0.45, right: 1.3, up: 0.5, down: 1.2 };
+        const out = [[on(0), on(30), on(12, 18)], [on(170, 50), on(200, 61), on(140, 58)], [on(0, 90), on(40, 66), on(220, 80)], [on(0, -90), on(100, -70), on(190, -78)]]
+            .filter(us => { const l = L.lookFor(aim(us), uneven, null); return !us.every(u => { const [x, y] = drawn(u, l).map(v => v * l.k); return x < uneven.right && -x < uneven.left && y < uneven.up && -y < uneven.down; }); });
+        check('in a room with more space on one side the places lie in that room, at the poles as well', out.length === 0, JSON.stringify(out));
+        check('nothing to look at is no look', L.lookFor({ key: '', places: [], main: null }, room, null) === null);
+        const low = [on(0, -20), on(30, 25), on(10, 40)], none = L.lookFor(aim(low), { left: 1, right: 1, up: -0.4, down: 1.2 }, null);
+        check('in a window with no room above the middle the places lie under it', none.k >= 1.14 && none.middle.every(Number.isFinite) && low.every(u => drawn(u, none)[1] * none.k < 0.06), JSON.stringify([none, low.map(u => drawn(u, none)[1])]));
         check('from the look over the whole course, before the first topic or after the end, a topic in work is come near to', planned.k <= 1.35 && near?.k === 1.9, JSON.stringify(near));
+    }
+    // When the places are asked for.
+    {
+        const wanted = ['p0', 'p0s0t0', 'p0s0t1'], here = new Set(), has = (id) => here.has(id);
+        let asked = L.NOT_ASKED;
+        check('parts without a place are asked for', L.askDue(wanted, has, false, asked) && !L.askDue([], has, false, asked));
+        here.add('p0'); asked = L.answered(wanted, has, false, 3);
+        check('...again while answers bring some of them', L.askDue(wanted, has, false, asked));
+        asked = L.answered(wanted, has, false, 2);
+        check('...and not again for the same ones after an answer that brought none', !L.askDue(wanted, has, false, asked) && L.askDue([...wanted, 'p1'], has, false, asked));
+        check('at the end they are asked for once more', L.askDue(wanted, has, true, asked));
+        asked = L.answered(wanted, has, true, 2);
+        check('a run that is over with a part that never gets a place is not asked about for ever', !L.askDue(wanted, has, true, asked));
+        check('...and continued, what it writes then is', L.askDue([...wanted, 'p1'], has, false, asked) && L.askDue([...wanted, 'p1'], has, true, asked));
     }
     const src = readFileSync(join(root, 'src/components/creation/CreationGlobe.tsx'), 'utf8');
     check('the planet is not turned while a still of the old land lies on it: its coasts would be seen twice',
         /if \(!holding\.current\) faceNow\.current\(m\);/.test(src) && src.includes('holding.current = true') && src.indexOf('holding.current = true') < src.indexOf('globe.current?.atRest(REST_PX), REST_MS')
-        && /const ends = \(\) => \{ old\.remove\(\); free\(\); \};/.test(src));
+        && /const ends = \(\) => \{ veil\.remove\(\); free\(\); \};/.test(src));
     check('...nor before its longest turn is over', Number(/const REST_MS = (\d+)/.exec(src)?.[1]) >= 8000);
     check('a run continued on this screen gets its new places: the asking does not end with the run',
         /while \(!gone\) \{[\s\S]*?await pause\(missing\.length \? AGAIN_MS : 400\);\n\s*\}/.test(src.replace(/\r/g, '')) && !/m\?\.end[^\n]*\) return;/.test(src));
+    check('a planet the learner takes does not start to turn again', /onTake: \(\) => \{ taken\.current = true; setDrift\(false\); \}/.test(src) && /if \(!taken\.current\) setDrift\(true\)/.test(src) && src.match(/setDrift\(true\)/g).length === 1);
+    check('a picture that is closed takes its still with it, and closes no page opened since', /return \(\) => \{ gone = true; holding\.current = false; old\?\.remove\(\); \};/.test(src) && /return \(\) => \{ gone = true; out\.cancel\(\); \};/.test(src));
     // The still lies between the land and the names: a name is on the page once, whatever is laid under it.
     check('the countries\' names lie over the still, on a canvas of their own, and the lights over them',
-        /canvas\.after\(old\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
+        /canvas\.after\(veil\)/.test(src) && /names: \(\) => names\.current/.test(src) && src.indexOf('<canvas ref={names}') > src.indexOf('<GlobeMap') && src.indexOf('<canvas ref={names}') < src.indexOf('<canvas ref={over}'));
 
     const glide = { u: [1, 0, 0], from: [0, 1, 0], movedAt: 5, at: 0 };
     const mid = L.placeAt(glide, 5.35);
