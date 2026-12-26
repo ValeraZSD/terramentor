@@ -244,7 +244,6 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
     // A cover taken away, or the last step undone, takes the focused control with it: the
     // dialog has focus then, or Ctrl+Z would go nowhere.
     useEffect(() => {
-        if (!past.length && !shapes.length) return;
         const at = document.activeElement;
         if (!at || at === document.body || (at as HTMLButtonElement).disabled) dialogRef.current?.focus({ preventScroll: true });
     }, [past, shapes]);
@@ -287,7 +286,8 @@ export default function CoverEditor({ nodeId, topicTitle = '', card, onClose, on
             const data = { shapes, hide: hideOthers ? 'all' as const : 'one' as const, heading, note, revision: set?.revision };
             const now = set ? await api.updateCoverSet(set.cardId, data) : await api.createCoverSet(nodeId!, picture!, { ...data, attempt: attempt.current });
             const ids = new Set(now.cards.map(c => c.id));
-            const gone = set ? set.cards.filter(c => !ids.has(c.id)).map(c => c.id) : [];
+            // A part can have two cards, and the page lists one.
+            const gone = set ? [...new Set([...set.cards.map(c => c.id), ...(now.removedIds ?? [])])].filter(id => !ids.has(id)) : [];
             onSaved(now.rows);
             if (gone.length) onDeleted?.(gone);
             addToast('success', set ? t("Cards saved") : t("{{count}} cards added", { count: parts.length }));

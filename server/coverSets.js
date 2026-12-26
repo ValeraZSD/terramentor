@@ -33,6 +33,34 @@ export const numbersOf = (set, projectId) => stmt(`SELECT f.covers FROM flashcar
     WHERE f.cover_set = ? AND n.project_id = ?`).all(set, projectId)
     .map(r => parseCovers(r.covers)?.ask ?? 0);
 
+/** The parts of pictures these cards ask for, by set: read before the cards go for good. */
+export function partsAsked(rows) {
+    const parts = new Map();
+    for (const r of rows) {
+        const ask = r.cover_set ? parseCovers(r.covers)?.ask : null;
+        if (ask != null) parts.set(r.cover_set, new Set(parts.get(r.cover_set)).add(ask));
+    }
+    return parts;
+}
+
+/**
+ * Those cards are gone for good: the deleted cards of the picture lose their parts too. Nothing would
+ * tell a part of a card that is no more from a cover that never had one when they are restored.
+ */
+export function forgetParts(parts, projectId) {
+    for (const [set, asked] of parts) {
+        const left = new Set(numbersOf(set, projectId));
+        const gone = [...asked].filter(n => !left.has(n));
+        if (!gone.length) continue;
+        for (const c of stmt(`SELECT f.id, f.covers FROM flashcards f /* with deleted */ JOIN nodes n /* with deleted */ ON n.id = f.node_id
+            WHERE f.cover_set = ? AND n.project_id = ? AND f.deleted_at IS NOT NULL`).all(set, projectId)) {
+            const covers = parseCovers(c.covers);
+            const shapes = covers?.shapes.filter(s => !gone.includes(s.n));
+            if (shapes?.length && shapes.length < covers.shapes.length) stmt('UPDATE flashcards SET covers = ? WHERE id = ?').run(coversColumn({ ...covers, shapes }), c.id);
+        }
+    }
+}
+
 /**
  * The shapes a card asks for, called what its answer says: an imported deck, a
  * connected app and a version put back from sync write there and not on the drawing.

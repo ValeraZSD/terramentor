@@ -20,7 +20,7 @@ import { sweepOrphanMedia } from './ankiImport.js';
 import { importsInTurn } from './storageRoom.js';
 import { stampUnstampedLessons } from './topicSource.js';
 import { statementCache } from './statements.js';
-import { settleCoverSet, settleCoverSets } from './coverSets.js';
+import { forgetParts, partsAsked, settleCoverSet, settleCoverSets } from './coverSets.js';
 
 export { CONTENT_TABLES };
 
@@ -247,7 +247,12 @@ export function purge(table, id, { listed = false } = {}) {
         // A deleted part is told from one that never had a card by its row: it leaves the other cards' drawing first.
         if (table === 'flashcards' && row.cover_set) settleCoverSet(row.cover_set, projectIdOf(table, row));
         else if (table === 'nodes') settleCoverSets(row.project_id);
-        for (const r of deletedTogether(table, row)) prep(`DELETE FROM ${table} WHERE id = ?`).run(r.id);
+        const together = deletedTogether(table, row);
+        const parts = partsAsked(table === 'flashcards' ? together : table === 'nodes'
+            ? prep(`${SUBTREE} SELECT cover_set, covers FROM flashcards /* with deleted */ WHERE cover_set IS NOT NULL AND node_id IN (SELECT id FROM sub)`).all(id) : []);
+        const projectId = parts.size ? projectIdOf(table, row) : null;
+        for (const r of together) prep(`DELETE FROM ${table} WHERE id = ?`).run(r.id);
+        forgetParts(parts, projectId);
     })();
     freeDocumentAssets(docs, chunkIds);
     // In turn: an import under way has written pictures its rows do not name yet.

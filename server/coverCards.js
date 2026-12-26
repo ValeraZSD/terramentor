@@ -96,7 +96,8 @@ export function readCoverSet(cardId) {
     const rows = cardsOfSet(card.cover_set, card.project_id);
     for (const c of rows) {
         const own = parseCovers(c.covers);
-        if (!own || cards.some(x => x.n === own.ask)) continue;
+        // Two cards of one part: the opened one stands for it.
+        if (!own || (c.id !== card.id && own.ask === covers.ask) || cards.some(x => x.n === own.ask)) continue;
         cards.push({ id: c.id, n: own.ask, name: c.back, reviews: c.review_count ?? 0 });
         shapes.push(...ownShapes(c, own));
     }
@@ -235,7 +236,8 @@ export function updateCoverSet(cardId, body) {
         throw statusError(409, 'These cards were changed in another window or on another device. Close this and open it again.');
     }
     const { set, projectId, nodeId, picture } = before;
-    let added = 0, removed = 0;
+    let added = 0;
+    const removedIds = [];
     db.transaction(() => {
         // Two cards of one part: an update brought it back, and then the learner restored their own.
         const byNumber = () => Map.groupBy(cardsOfSet(set, projectId), c => parseCovers(c.covers)?.ask);
@@ -313,11 +315,11 @@ export function updateCoverSet(cardId, body) {
             live.delete(n);
         }
         const at = deleteTime(set);
-        for (const card of [...live.values()].flat()) removed += softDelete('flashcards', card.id, { at }) ? 1 : 0;
+        for (const card of [...live.values()].flat()) if (softDelete('flashcards', card.id, { at })) removedIds.push(card.id);
     })();
     const saved = readCoverSet(cardsOfSet(set, projectId)[0].id);
     // The rows of the topic it was edited in: the picture's first card can be in another.
-    return { ...saved, rows: rowsOf(before), added, removed };
+    return { ...saved, rows: rowsOf(before), added, removed: removedIds.length, removedIds };
 }
 
 /**
@@ -362,8 +364,7 @@ export function deleteCoverSet(cardId) {
     if (!found) throw statusError(404, 'Flashcard not found');
     return db.transaction(() => {
         const at = deleteTime(found.set);
-        let removed = 0;
-        for (const c of cardsOfSet(found.set, found.projectId)) removed += softDelete('flashcards', c.id, { at }) ? 1 : 0;
-        return { removed, ids: found.cards.map(c => c.id) };
+        const ids = cardsOfSet(found.set, found.projectId).filter(c => softDelete('flashcards', c.id, { at })).map(c => c.id);
+        return { removed: ids.length, ids };
     })();
 }

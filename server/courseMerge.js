@@ -194,16 +194,28 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             || !!l.held && !!u.source?.covers && onOtherPicture(u.source.covers, l.held));
     /** The parts of a picture whose cards the learner deleted, by set: the file's drawing holds them still. */
     const partsLeftOut = new Map();
+    /**
+     * The set here of a picture of the file: the one of its cards that are here. A file can name another,
+     * or none (written by hand): its cards of one drawing on one picture are one set then.
+     */
+    const fileSet = (u) => {
+        const covers = u.kind === 'card' ? u.source?.covers : null;
+        return covers && (covers.set ?? JSON.stringify([covers.picture, u.fields.media, covers.shapes?.map(({ n, at }) => [n, at])]));
+    };
+    const setsHere = new Map();
+    for (const [ref, l] of matched) {
+        const set = fileSet(upByRef.get(ref));
+        if (set && l.held?.set && !setsHere.has(set)) setsHere.set(set, l.held.set);
+    }
+    const setHere = (u) => setsHere.get(fileSet(u)) ?? null;
     const leaveOut = (u) => {
-        const { set, ask } = u.source?.covers ?? {};
+        const { set: named, ask } = u.source?.covers ?? {}, set = setHere(u) ?? named;
         if (set) partsLeftOut.set(set, [...(partsLeftOut.get(set) ?? []), ask]);
     };
 
     const ops = [];
     const conflicts = [];
     const newBase = [];
-    /** Pictures (by set) the file replaces while the learner keeps a drawing of their own on the one here. */
-    const picturesKept = new Set();
     /** A base row whose parent is a topic this update inserts names it as
      *  `newParent`: its uuid exists only once the insert ran, and the parent's
      *  hash is taken from that uuid then (applyCourseUpdate). */
@@ -223,17 +235,47 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         return 'conflict';
     };
 
-    // One drawing is on every card of a picture, so all of them stay on that picture:
-    // half on the new one, each would show the others' parts at places of the other picture.
+    /** The base a field is compared with. Covers of an item without any base are the learner's own drawing, not a field that came later. */
+    const baseOf = (b, f) => b?.fields?.[f] ?? (LATER_FIELDS.has(f) && (b || f !== 'covers') ? { hash: fieldHash(null), edited: 0 } : undefined);
+
+    // Under a topic that could not be matched, nothing is known to be gone.
+    const localNodes = new Map(local.entities.filter(e => e.kind === 'node').map(e => [e.uuid, e]));
+    const protectedTopics = new Set([...protectedLocal].filter(l => l.kind === 'node').map(l => l.uuid));
+    const underProtected = (e) => {
+        for (let p = e.parentUuid ?? null, steps = localNodes.size; p != null && steps > 0; p = localNodes.get(p)?.parentUuid ?? null, steps--) {
+            if (protectedTopics.has(p)) return true;
+        }
+        return false;
+    };
+    /** A field of it the learner edited: their text, not the author's to delete. */
+    const learnerEdited = (l) => Object.values(baseEntities.get(key(l.kind, l.uuid))?.fields ?? {}).some(f => f?.edited);
+    /** What the file no longer has, and had. */
+    const gone = local.entities.filter(l => !claimed.has(l) && !protectedLocal.has(l) && baseEntities.has(key(l.kind, l.uuid)) && !underProtected(l));
+    /** A card of those that goes, if the topic it is in is not kept for something else. */
+    const goes = (l) => !l.hasState && !learnerEdited(l);
+
+    // One drawing is on every card of a picture, so all of them stay on one picture: half on the new one, each
+    // would show the others' parts at places of the other picture. A picture the file replaces is therefore kept
+    // while any card of it here stays on it: one the learner drew or changed, or one the file dropped that they studied.
+    const replaced = new Set(), staying = new Set();
     for (const u of ups) {
         const l = matched.get(u.ref);
-        const covers = u.kind === 'card' && l?.held && l.fields.covers && u.fields.covers ? u.source?.covers : null;
-        if (!covers?.set || !onOtherPicture(covers, l.held)) continue;
-        const prev = baseEntities.get(key(u.kind, l.uuid))?.fields?.covers;
-        const verdict = decide(u.fields.covers, l.fields.covers, prev);
-        if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) picturesKept.add(covers.set);
+        const covers = u.kind === 'card' && l?.held?.set && u.fields.covers && u.fields.media !== undefined ? u.source?.covers : null;
+        if (!covers || !onOtherPicture(covers, l.held)) continue;
+        replaced.add(l.held.set);
+        const prev = baseOf(baseEntities.get(key('card', l.uuid)), 'covers');
+        const verdict = decide(u.fields.covers, l.fields.covers ?? null, prev);
+        if (verdict === 'conflict' ? !chosen(`card:${l.uuid}:covers`) : verdict === 'keep' && prev.edited) staying.add(l.held.set);
     }
-    const pictureKept = (u) => u.kind === 'card' && picturesKept.has(u.source?.covers?.set);
+    const goneCards = new Set(gone.filter(l => l.kind === 'card' && goes(l)));
+    const topicsHere = new Set([...claimed].filter(l => l.kind === 'node').map(l => l.uuid));
+    for (const l of local.entities) {
+        if (l.held?.set && !claimed.has(l) && !(goneCards.has(l) && topicsHere.has(l.parentUuid))) staying.add(l.held.set);
+    }
+    const picturesKept = new Set([...replaced].filter(set => staying.has(set)));
+    const pictureKept = (u) => u.kind === 'card' && !!u.source?.covers && picturesKept.has(matched.get(u.ref)?.held?.set ?? setHere(u));
+    /** Cards that stay on the picture here without a question about it: the preview says so. */
+    const keptOnPicture = new Map();
 
     for (const u of ups) {
         const l = matched.get(u.ref);
@@ -252,22 +294,26 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         for (const f of ENTITY_FIELDS[u.kind]) {
             if (waits && f !== 'parent') { if (b.fields?.[f]) baseFields[f] = b.fields[f]; continue; }
             if (!(f in upFields) || upFields[f] === undefined && f === 'media') continue;
-            // Covers of an item without any base are the learner's own drawing, not a field that came later.
-            const prev = b?.fields?.[f] ?? (LATER_FIELDS.has(f) && (b || f !== 'covers') ? { hash: fieldHash(null), edited: 0 } : undefined);
+            const prev = baseOf(b, f);
             if (f === 'parent' && !placed) { if (prev) baseFields[f] = prev; continue; }
             const verdict = decide(upFields[f], localFields[f] ?? null, prev);
             const ck = `${u.kind}:${l.uuid}:${f}`;
-            // Asked about again at the next update, as the picture is.
-            if (pictureKept(u) && (f === 'covers' || f === 'media') && (verdict !== 'conflict' || chosen(ck))) { if (prev) baseFields[f] = prev; continue; }
+            // Asked about again at the next update, as the picture is; a choice for the file's cannot hold for one card of it.
+            const stays = pictureKept(u) && (f === 'covers' || f === 'media');
+            if (stays && verdict !== 'same' && (verdict !== 'conflict' || chosen(ck))) {
+                if (prev) baseFields[f] = prev;
+                if (verdict === 'take') keptOnPicture.set(l.held.set, l);
+                if (verdict !== 'conflict') continue;
+            }
             let edited = prev?.edited ? 1 : 0;
-            if (verdict === 'take' || (verdict === 'conflict' && chosen(ck))) { take[f] = upFields[f]; edited = 0; }
+            if (verdict === 'take' || (verdict === 'conflict' && chosen(ck) && !stays)) { take[f] = upFields[f]; edited = 0; }
             else if (verdict === 'same') edited = 0;
             else if (verdict === 'conflict') {
                 edited = 1;
                 conflicts.push({ key: ck, kind: u.kind, uuid: l.uuid, id: l.id, field: f, label: l.label ?? u.label, where: l.where ?? u.where,
                     mine: localFields[f] ?? null, file: upFields[f], unknownBase: !prev });
             }
-            baseFields[f] = { hash: fieldHash(upFields[f]), edited };
+            if (!(stays && verdict === 'conflict' && chosen(ck))) baseFields[f] = { hash: fieldHash(upFields[f]), edited };
         }
         // A drawing is only true of the picture it was made on: while the learner keeps theirs, that picture stays,
         // and is asked about again at the next update.
@@ -290,7 +336,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (Object.keys(take).length) {
             // Named as the learner's course shows it now, as a conflict is: the
             // file's title may be one they renamed and would not recognise.
-            const op = { op: 'update', kind: u.kind, id: l.id, uuid: l.uuid, fields: take, source: u.source, label: l.label ?? u.label, where: l.where ?? u.where,
+            const op = { op: 'update', kind: u.kind, id: l.id, uuid: l.uuid, fields: take, source: u.source, set: setHere(u), label: l.label ?? u.label, where: l.where ?? u.where,
                 // What each taken field reads now, for the preview's before/after.
                 before: Object.fromEntries(Object.keys(take).map(f => [f, localFields[f] ?? null])) };
             // A rewritten question is a different question to the learner: its
@@ -335,7 +381,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             }
         }
         ops.push({ op: 'insert', kind: u.kind, ref: u.ref, uuid: u.uuid ?? null, parent: parent ?? null, position: u.position ?? 0,
-            fields: u.fields, source: u.source, label: u.label, where: u.where, baseFields });
+            fields: u.fields, source: u.source, set: setHere(u), label: u.label, where: u.where, baseFields });
         if (ORDERED.has(u.kind)) touchedParents.add(`${u.kind}|${parent ?? null}`);
     }
 
@@ -344,7 +390,6 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
     // a tree, both together are not. The learner's arrangement stands; the
     // file's move is not taken, and is remembered as theirs to keep.
     const ownerAfter = (e) => (finalParent.has(e) ? finalParent.get(e) : (e.parentUuid ?? null));
-    const localNodes = new Map(local.entities.filter(e => e.kind === 'node').map(e => [e.uuid, e]));
     const insertedParent = new Map(ops.filter(o => o.op === 'insert' && o.kind === 'node').map(o => [`new:${o.ref}`, o.parent ?? null]));
     const parentAfter = (id) => (localNodes.has(id) ? ownerAfter(localNodes.get(id)) : insertedParent.get(id) ?? null);
     for (const o of ops.filter(x => x.op === 'update' && x.kind === 'node' && 'parent' in x.fields)) {
@@ -360,21 +405,10 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         if (nb?.fields.parent) nb.fields.parent.edited = 1;
     }
 
-    // Under a topic that could not be matched, nothing is known to be gone.
-    const protectedTopics = new Set([...protectedLocal].filter(l => l.kind === 'node').map(l => l.uuid));
-    const underProtected = (e) => {
-        for (let p = e.parentUuid ?? null, steps = localNodes.size; p != null && steps > 0; p = localNodes.get(p)?.parentUuid ?? null, steps--) {
-            if (protectedTopics.has(p)) return true;
-        }
-        return false;
-    };
-    /** A field of it the learner edited: their text, not the author's to delete. */
-    const learnerEdited = (l) => Object.values(baseEntities.get(key(l.kind, l.uuid))?.fields ?? {}).some(f => f?.edited);
-    const gone = local.entities.filter(l => !claimed.has(l) && !protectedLocal.has(l) && baseEntities.has(key(l.kind, l.uuid)) && !underProtected(l));
     const deleting = new Set();
     for (const l of gone) {
         if (learnerEdited(l)) continue;
-        if (l.kind === 'question' || ((l.kind === 'card' || l.kind === 'resource') && !l.hasState)) deleting.add(l);
+        if (l.kind === 'question' || ((l.kind === 'card' || l.kind === 'resource') && goes(l))) deleting.add(l);
     }
     // A topic goes only when nothing of the learner's is on it and everything
     // that will still be under it goes too. Children first, until nothing moves.
@@ -471,7 +505,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         }),
         added: ops.filter(o => o.op === 'insert').map(labelled),
         removed: ops.filter(o => o.op === 'delete' && !o.withTopic).map(labelled),
-        keptRemoved: ops.filter(o => o.op === 'keepRemoved' && !o.withTopic).map(labelled),
+        keptRemoved: [...ops.filter(o => o.op === 'keepRemoved' && !o.withTopic), ...keptOnPicture.values()].map(labelled),
         reviewedCardsChanged: updates.filter(o => o.reviewedTextChanged).map(labelled),
         ambiguous: [...ambiguous].map(ref => labelled(upByRef.get(ref))),
         project: Object.keys(projectTake),
@@ -490,7 +524,7 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
         /** Groups of siblings already here whose order the file changes. */
         reordered: reorderedGroups,
     };
-    summary.nothing = !ops.length && !conflicts.length && !items.project.length && !items.ambiguous.length && !reorderedGroups;
+    summary.nothing = !ops.length && !conflicts.length && !items.project.length && !items.ambiguous.length && !reorderedGroups && !keptOnPicture.size;
 
     return {
         refused: null,

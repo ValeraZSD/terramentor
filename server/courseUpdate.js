@@ -123,7 +123,7 @@ export function readInstalledCourse(projectId) {
                 kind: 'card', uuid: c.uuid, id: c.id, parentUuid: node.uuid,
                 fields: { front: c.front, back: c.back, extra: text(c.extra), extra_front: text(c.extra_front), media: mediaNames(c.media), say: sayField(c.say), covers: coversField(c.covers) },
                 // What its drawing was made on: names in `media` cannot tell two pictures apart.
-                held: c.media ? { media: c.media, covers: c.covers } : null,
+                held: c.media ? { media: c.media, covers: c.covers, set: c.cover_set } : null,
                 hasState: (c.review_count || 0) > 0 || !!c.last_reviewed || reviewed.has(c.id),
                 label: c.front || c.back, where: node.title,
             });
@@ -568,7 +568,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
                     sets.push('media = ?'); vals.push(stored); continue;
                 }
                 // The set goes with the drawing: without it the card is in no picture's editor.
-                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? setInFile(projectId, covered, picture ? JSON.stringify(picture) : row?.media) : null); }
+                if (f === 'covers') { sets.push('cover_set = ?'); vals.push(v ? row?.cover_set ?? o.set ?? setInFile(projectId, covered, picture ? JSON.stringify(picture) : row?.media) : null); }
                 sets.push(`${f} = ?`); vals.push(v);
             }
             const stamp = restamp('flashcards', o.id, ['front', 'back', 'extra', 'extra_front'], o.fields, o.source?.generated_by);
@@ -600,7 +600,7 @@ export function applyCourseUpdate(projectId, plan, { mediaByName = null } = {}) 
             const id = prep(`INSERT INTO flashcards (node_id, front, back, extra, extra_front, media, generated_by, uuid, say, covers, cover_set)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(nodeId, c.front, c.back, c.extra ?? null, c.extra_front ?? null,
                 media, declaredBy(c.generated_by), claimUuid('flashcards', o.uuid), speechMarksColumn(c.say),
-                c.covers ? coversColumn(c.covers) : null, c.covers ? setInFile(projectId, c.covers, media) : null).lastInsertRowid;
+                c.covers ? coversColumn(c.covers) : null, c.covers ? o.set ?? setInFile(projectId, c.covers, media) : null).lastInsertRowid;
             const uuid = prep('SELECT uuid FROM live_flashcards flashcards WHERE id = ?').get(id).uuid;
             writeBase('card', uuid, { ...o.baseFields, parent: { hash: fieldHash(uuidOfNode(nodeId)), edited: 0 } });
         }
