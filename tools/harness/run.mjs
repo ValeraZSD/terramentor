@@ -1686,7 +1686,7 @@ console.log('\n--- a course let go leaves the land where it is ---');
         const xs = a.grid.flat().map(p => p.x), world = Math.max(...xs) - Math.min(...xs);
         const measure = (was, now) => was.forEach((p, j) => {
             const q = now[j];
-            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h || Math.abs(q.x - p.x) > world * 0.8) return;
+            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h || Math.abs(q.x - p.x) > world / 2) return;
             const near = [['left', p.x / w], ['right', 1 - p.x / w], ['top', p.y / h], ['bottom', 1 - p.y / h]].filter(e => e[1] < 0.25);
             for (const [edge] of near.length ? near : [['middle']]) by[edge].push(Math.hypot(q.x - p.x, q.y - p.y));
         });
@@ -1744,6 +1744,57 @@ console.log('\n--- a course let go leaves the land where it is ---');
         home();
     }
     resizeTo(900, 600);
+    // Let go on the way there, it stops there.
+    const wide = (l) => { const xs = l.grid.flat().map(p => p.x); return Math.max(...xs) - Math.min(...xs); };
+    const middle = (l) => { const ys = l.grid.flat().map(p => p.y); return (Math.min(...ys) + Math.max(...ys)) / 2; };
+    /** The most any land moves in one frame of the next `n`. */
+    const quickest = (n, w, h) => { let last = lands(), most = 0; for (let i = 0; i < n; i++) { const now = lands(); most = Math.max(most, moved(last, now, w, h).worst); last = now; } return most; };
+    home();
+    renderWith({ trace, journeyStep: null, player });
+    globalThis.__act(() => handle.ref.current.frameOnCourse(trace));
+    flush(12);
+    const under = lands(), going = moved(under, lands(), 900, 600).worst;
+    const last = lands();
+    letGo();
+    let stopped = 0;
+    for (let i = 0; i < 40; i++) stopped = Math.max(stopped, moved(last, lands(), 900, 600).worst);
+    check('a course let go on the way there stops the map there', going > 2 && stopped <= 2, `${going.toFixed(1)} px a frame before, ${stopped.toFixed(1)} px after`);
+
+    // Already as far out as it goes, one more step out still brings the middle back.
+    for (const [w, h] of [[900, 600], [390, 564]]) {
+        resizeTo(w, h);
+        home(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        const least = lands();
+        pick(); wheelTo(0.1, w / 2, h / 2); flush(60);
+        letGo(); lands();
+        const off = Math.abs(middle(lands()) - middle(least));
+        wheel(200, w / 2, h / 2);
+        const soft = quickest(4, w, h);
+        flush(120);
+        const left = Math.abs(middle(lands()) - middle(least));
+        check(`zoomed out as far as it goes at ${w}x${h}, a step out still brings the middle back`, off > 20 && left < 0.5 && soft < 30, `${off.toFixed(1)} px off, ${left.toFixed(1)} after, ${soft.toFixed(1)} px in a frame`);
+        home();
+    }
+
+    // The list was open over the map when the course went, and folds: a taller map than it left.
+    resizeTo(390, 385);
+    pick(); letGo(); flush(40);
+    const mids = [lands()];
+    resizeTo(390, 564);
+    for (let i = 0; i < 120; i++) mids.push(lands());
+    const hops = mids.slice(1).map((l, i) => Math.abs(middle(l) - middle(mids[i])));
+    check('a map made taller than the course left it eases to its middle, never at once', Math.max(...hops) < 40 && Math.abs(middle(mids.at(-1)) - 282) < 0.5,
+        `${Math.max(...hops).toFixed(1)} px in a frame at most, its middle at ${middle(mids.at(-1)).toFixed(1)} of 564`);
+
+    // A country picked next is never further off than the reader stands.
+    home(); resizeTo(390, 564); pick(); letGo(); resizeTo(390, 300); lands(); wheelTo(cam().k * 1.4, 195, 150); flush(2);
+    const stands = wide(lands());
+    const broad = atlas.regions.reduce((a, b) => (b.topics.length > a.topics.length ? b : a));
+    globalThis.__act(() => handle.ref.current.flyTo(broad.id)); flush(200);
+    const flew = wide(lands());
+    check('a country picked after it never backs the map out', flew >= stands * 0.999, `the world ${stands.toFixed(0)} px wide, then ${flew.toFixed(0)}`);
+    renderWith({ trace: null, journeyStep: null }); resizeTo(900, 600); home();
+
     // Home asked for in the very frame a course goes is not lost with it.
     pick(); letGo();
     const back = home() && cam();

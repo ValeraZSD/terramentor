@@ -372,9 +372,6 @@ const FOLLOW_OMEGA = 3.2;
 /** How briskly the disc rises above the course player as it appears, and
  *  settles back when the course is put away. */
 const LIFT_OMEGA = 6;
-/** How long after a course is let go the ground is held through a change of the map's size: the
- *  phone's list grows back under it in the same press. */
-const HOLD_MS = 400;
 /** A course is brought this much closer at most to spare the sheet a band under its edge. */
 const COVER_STRETCH = 1.12;
 /** …and on a map taller than it is wide this much closer: the names are as large there as on a
@@ -545,7 +542,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
      *  the land away from that middle. `most` is the tallest the frame has
      *  been since; `lift` at scale `R` is what the zoom takes back, and `left` how much of it
      *  still stands (`liftLeft`). `regions` are the course's own: their names keep their places. */
-    const heldRef = useRef<{ at: number; w: number; h: number; most: number; lift: number; R: number; left: number; regions: Set<number> | null } | null>(null);
+    const heldRef = useRef<{ w: number; h: number; most: number; lift: number; R: number; left: number; regions: Set<number> | null } | null>(null);
     const wasTracingRef = useRef(false);
     const tracedInRef = useRef<Set<number> | null>(null);
     /** The size the last frame was drawn at: a course can go in the same breath as the frame changes. */
@@ -1005,7 +1002,7 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // to the frame's own only with a move the reader asks for: the zoom takes the lift back as
         // it goes (`zoomTo`), a flight or a new course eases it away below.
         if (flatRef.current && wasTracingRef.current && !tracing) {
-            heldRef.current = { at: now, ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1, regions: tracedInRef.current };
+            heldRef.current = { ...drawnSizeRef.current, most: drawnSizeRef.current.h, lift: liftRef.current, R: radius(), left: 1, regions: tracedInRef.current };
             // The flight to the course ends with it; one asked for since is the reader's.
             if (targetRef.current?.course) targetRef.current = null;
             spinRef.current = 0;
@@ -1016,15 +1013,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const stood = heldRef.current;
         if (stood && (tracing || targetRef.current || !flatRef.current)) heldRef.current = null;
         else if (stood && (stood.w !== w || stood.h !== h)) {
-            // Another width, or a map taller than the course left it, is a frame of its own to
-            // fill. The list opening and closing under a map of the same width moves nothing.
-            const settling = now - stood.at <= HOLD_MS;
-            if (stood.w !== w || (h > stood.most && !settling)) {
+            // Another width is a frame of its own to fill. The list opening and closing under a map
+            // of the same width moves nothing, unless the map is now taller than the course left it
+            // and the sheet ends above its foot: then the middle is eased back.
+            if (stood.w !== w) {
                 heldRef.current = null;
                 liftRef.current = 0;
             } else {
-                liftRef.current = liftAt(h, discView(w, stood.h, liftRef.current).cy);
-                heldRef.current = { ...stood, h, most: Math.max(stood.most, h), lift: liftRef.current, R: radius(), left: 1 };
+                const { cy } = discView(w, stood.h, liftRef.current);
+                liftRef.current = liftAt(h, cy);
+                const R = radius(), bare = h > stood.most && cy + FLAT_HALF_H * R < h - 1;
+                heldRef.current = bare ? null : { ...stood, h, most: Math.max(stood.most, h), lift: liftRef.current, R, left: 1 };
             }
         }
         drawnSizeRef.current = { w, h };
@@ -1247,9 +1246,16 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const liftGoal = tracing ? viewAbove(w, h, insetRef.current).lift : heldRef.current ? liftRef.current : 0;
         if (liftRef.current !== liftGoal) {
             const e = reduceMotion ? 1 : 1 - Math.exp(-LIFT_OMEGA * dt);
+            const R = radius();
             liftRef.current += (liftGoal - liftRef.current) * e;
             if (Math.abs(liftGoal - liftRef.current) < 0.5) liftRef.current = liftGoal;
             else moving = true;
+            // A lift going with no move of the camera keeps the land its size: a zoom is a share of
+            // the box the lift leaves, and that box grows.
+            if (flatRef.current && !tracing && !targetRef.current) {
+                cam.k = clamp(R / flatUnit(w, Math.max(1, h - 2 * liftRef.current)), surfaceRef.current.minK, surfaceRef.current.maxK);
+                cam.pitch = pitchAt(cam.pitch, cam.k);
+            }
         }
         // The sheet's floor follows the frame (`flatMinK`), lift included, so
         // it is read after the lift moved: a phone turned on its side, or the
@@ -2766,8 +2772,13 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         const k0 = cam.k, R0 = radius();
         const { cx, cy } = discView(w, h, liftRef.current);
         cam.k = clamp(k, surfaceRef.current.minK, surfaceRef.current.maxK);
-        if (!flatRef.current || cam.k === k0 || !w || !h) return;
+        if (!flatRef.current || !w || !h) return;
         const held = heldRef.current;
+        if (cam.k === k0) {
+            // No further out to go, and asked to: what is left of the lift is eased away.
+            if (held && k < k0) heldRef.current = null;
+            return;
+        }
         if (held) {
             // Gone by the scale at which the sheet just fills the frame: any later, and a band
             // would show under it. A course that was wider than that has the whole world's to go.
@@ -3048,14 +3059,17 @@ const GlobeMap = forwardRef<GlobeMapHandle, Props>(function GlobeMap({
         // The whole sheet shows every country a few per cent of the frame wide,
         // so on the sheet a fly-to also comes close enough to see the country,
         // stopping short of a small one filling the frame, and never back out.
+        // A held lift goes on the way, so the scale stood at is told in the frame without it.
+        const { w, h } = sizeRef.current;
+        const stands = heldRef.current ? radius() / flatUnit(w, h) : camRef.current.k;
         const k = flatRef.current
-            ? Math.max(camRef.current.k, Math.min(reachK(p.cap * 1.6), FLY_TO_K))
+            ? Math.max(stands, Math.min(reachK(p.cap * 1.6), FLY_TO_K))
             : undefined;
         targetRef.current = { yaw: wrapped, pitch: pitchAt(pitch, k ?? camRef.current.k), k };
         spinRef.current = 0;
         setSpinning(false);
         requestDraw();
-    }, [requestDraw, pitchAt, reachK]);
+    }, [requestDraw, pitchAt, reachK, radius]);
 
     const reset = useCallback(() => {
         // The opening view is a place on the planet, not a number of turns
