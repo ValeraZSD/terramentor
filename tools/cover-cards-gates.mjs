@@ -750,8 +750,29 @@ section('a course file');
         const otherPicture = await course();
         db.prepare("UPDATE flashcards SET review_count = 3 WHERE cover_set = ? AND node_id IN (SELECT id FROM nodes WHERE project_id = ?)").run(otherPicture.cards()[0].cover_set, otherPicture.id);
         const wasNamed = otherPicture.cards().map(c => c.back);
-        otherPicture.renewed({ change: (theirs) => { for (const c of theirs) { delete c.uuid; c.back = `Bone ${c.covers.ask}`; c.covers.shapes = c.covers.shapes.map(s => ({ ...s, name: `Bone ${s.n}` })); } } });
+        otherPicture.renewed({ sets: false, change: (theirs) => { for (const c of theirs) { delete c.uuid; c.back = `Bone ${c.covers.ask}`; c.covers.shapes = c.covers.shapes.map(s => ({ ...s, name: `Bone ${s.n}` })); } } });
         same('…while another picture with the same numbers does not take their reviews', [wasNamed.every(name => otherPicture.cards().some(c => c.back === name && c.review_count === 3)), otherPicture.cards().some(c => /^Bone/.test(c.back) && c.review_count)], [true, false]);
+        // The same file again, or with a part renamed, for cards without ids: each is still the card it was.
+        for (const sets of [true, false]) {
+            const says = `in a file that names ${sets ? 'its' : 'no'} sets`;
+            const again = async (mine, theirs) => {
+                const c = await course(), [first] = c.cards(), was = c.cards().length;
+                db.prepare('UPDATE flashcards SET review_count = 3 WHERE id = ?').run(first.id);
+                if (mine) await call('PUT', `/api/ai/flashcards/${first.id}`, { back: mine });
+                const e = structuredClone(c.had);
+                for (const f of cardsIn(e.nodes).filter(x => x.front === 'Whole')) {
+                    delete f.uuid;
+                    if (!sets) delete f.covers.set;
+                    if (theirs && f.covers.ask === parseCovers(first.covers).ask) f.back = theirs;
+                    if (theirs) f.covers.shapes = f.covers.shapes.map(s => (s.n === parseCovers(first.covers).ask ? { ...s, name: theirs } : s));
+                }
+                applyCourseUpdate(c.id, planCourseUpdate({ upstream: readFileCourse(installed.project.fields, tree(e).nodes, { withMedia: false }), local: readInstalledCourse(c.id), base: readBase(c.id) }));
+                const now = c.cards().find(x => x.id === first.id);
+                return [c.cards().length - was, now?.review_count, now?.back];
+            };
+            same(`a part whose name the learner lengthened is not added again, ${says}`, await again('P, the long one', null), [0, 3, 'P, the long one']);
+            same(`…and one the file renames keeps its reviews, ${says}`, await again(null, 'P put right'), [0, 3, 'P put right']);
+        }
         const ownDrawing = await course();
         for (const c of ownDrawing.cards()) db.prepare("DELETE FROM course_base WHERE project_id = ? AND kind = 'card' AND uuid = ?").run(ownDrawing.id, c.uuid);
         const drawnHere = ownDrawing.cards().map(c => [c.id, JSON.parse(c.media).front[0].hash]);

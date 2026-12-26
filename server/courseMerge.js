@@ -154,6 +154,20 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             const exact = candidates.find(l => !claimed.has(l) && sameOwner(u, l) && contentHash(l) === contentHash(u));
             if (exact) { matched.set(u.ref, exact); claimed.add(exact); }
         }
+        const samePlace = (a, b) => (localParentOf(a.parentRef) ?? null) === (localParentOf(b.parentRef) ?? null);
+        /** Cards of covered pictures that `fits` finds one for one. */
+        const pairParts = (fits) => {
+            const open = left.filter(u => u.kind === 'card' && u.source?.covers && !matched.has(u.ref) && !ambiguous.has(u.ref));
+            const here = candidates.filter(l => !claimed.has(l) && l.held?.set && l.fields.covers);
+            const pairs = open.map(u => [u, here.filter(l => sameOwner(u, l) && u.source.covers.ask === partOf(l.fields.covers) && fits(u, l))]);
+            for (const [u, pool] of pairs) {
+                if (pool.length !== 1 || pairs.some(([o, theirs]) => o !== u && theirs.includes(pool[0]))) continue;
+                matched.set(u.ref, pool[0]);
+                claimed.add(pool[0]);
+            }
+        };
+        // A part keeps its number in its picture, whatever it is called now.
+        if (kind === 'card') pairParts((u, l) => u.source.covers.set === l.held.set);
         for (const u of left) {
             if (matched.has(u.ref)) continue;
             const k = fallbackKey(u);
@@ -162,11 +176,21 @@ export function planCourseUpdate({ upstream, local, base, choices = {} }) {
             const pool = candidates.filter(l => !claimed.has(l) && sameOwner(u, l) && fallbackKey(l) === k
                 && (!l.fields.covers || baseEntities.has(key(kind, l.uuid))));
             if (!pool.length) continue;
-            const peers = left.filter(o => !matched.has(o.ref) && fallbackKey(o) === k
-                && (localParentOf(o.parentRef) ?? null) === (localParentOf(u.parentRef) ?? null));
+            const peers = left.filter(o => !matched.has(o.ref) && fallbackKey(o) === k && samePlace(o, u));
             if (pool.length === 1 && peers.length === 1) { matched.set(u.ref, pool[0]); claimed.add(pool[0]); continue; }
             ambiguous.add(u.ref);
             pool.forEach(l => protectedLocal.add(l));
+        }
+        // A part renamed here or in the file, in a file that names no sets: by its number, where the
+        // picture is the same one, or the name here is the file's as it was. Another picture has the same numbers.
+        if (kind === 'card') {
+            pairParts((u, l) => {
+                const b = baseEntities.get(key('card', l.uuid));
+                if (!b || matchText(u.fields.front) !== matchText(l.fields.front)) return false;
+                const { picture } = u.source.covers;
+                return !!picture && (!onOtherPicture(u.source.covers, l.held)
+                    || !!matchText(u.fields.back) && b.fields?.back?.hash === fieldHash(u.fields.back));
+            });
         }
     }
 
