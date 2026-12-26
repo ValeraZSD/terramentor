@@ -129,6 +129,23 @@ section('the topic whose links are looked for is the one in hand');
     check('a written topic is not taken back', statusOf(twice, 'Wavelength') === 'created');
 }
 
+section('a continued run looking for the links of a written topic says where it is');
+for (const [as, settled] of [['cancelled', client.markStoppedAsCancelled], ['error', client.markStoppedAsFailed]]) {
+    const rows = [
+        { id: 1, parent_id: null, title: 'Waves' }, { id: 2, parent_id: 1, title: 'Waves basics' }, { id: 3, parent_id: 2, title: 'Wavelength' }, { id: 4, parent_id: 2, title: 'Frequency' },
+        { id: 5, parent_id: null, title: 'Optics' }, { id: 6, parent_id: 5, title: 'Lenses' },
+    ];
+    const hunt = client.markSubElementGenerating(client.resumeTreeFromDB(rows), 0, 0, 1);
+    const shown = (tree) => allNodes(tree).map(n => [n.title, n.status]);
+    check(`${as}: its phase and section are in work, the topic stays written`,
+        statusOf(hunt, 'Waves') === 'generating' && statusOf(hunt, 'Waves basics') === 'generating' && statusOf(hunt, 'Frequency') === 'created', JSON.stringify(shown(hunt)));
+    const reloaded = client.stoppedTreeFromDB(rows, { currentCategoryIndex: 0, currentElementIndex: 0, currentSubElementIndex: 1 }, as);
+    check(`${as}: stopped there, it says the same as after a reload`,
+        JSON.stringify(shown(settled(hunt))) === JSON.stringify(shown(reloaded)) && client.stoppedLeaf(settled(hunt))?.title === 'Waves basics', JSON.stringify([shown(settled(hunt)), shown(reloaded)]));
+    const found = client.markSubElementDone(hunt, 0, 0, 1, 2);
+    check(`${as}: with the links found, the phase is written again`, statusOf(found, 'Waves') === 'created' && statusOf(found, 'Waves basics') === 'created');
+}
+
 section('a run that failed opens the outline on the topic it failed on');
 {
     const run = await play([...written, { phase: 'error', runId: 'r1', error: 'The model stopped answering' }]);
