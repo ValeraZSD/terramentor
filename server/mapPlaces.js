@@ -106,9 +106,8 @@ function courseOf(members) {
     return null;
 }
 
-/** Whose land each region is: the course of more than half its topics, where its guests are nobody's. */
-const ownersOf = (regions) => new Map(regions.map(r =>
-    [r, courseOf(r.members.map(m => (r.loose.has(m.id) ? { project_id: null } : m)))]));
+/** Whose land each region is: the course of more than half its topics. Guests have no say, however many wait there. */
+const ownersOf = (regions) => new Map(regions.map(r => [r, courseOf(r.members.filter(m => !r.loose.has(m.id)))]));
 
 /**
  * The lands a course already has, of those about as like `vec` as the likeliest region.
@@ -204,7 +203,6 @@ function findSpot(regions, made) {
     for (const p of SPOTS) {
         let cost = 0;
         for (const { item, w } of pull) cost += (w / pull[0].w) * angleBetween(p, item.u);
-        if (own.length) cost += APART * Math.max(0, Math.min(...own.map(r => angleBetween(p, r.u) - r.cap - made.cap)));
         cost += Math.max(0, shortOfPole(Math.asin(p[2]), made.cap)) * 12;
         // Far north and south the flat map stretches land and the globe turns it away from the
         // reader. The fourth power, as the whole layout weighs it (`poleLoad`): nothing at the middle.
@@ -213,6 +211,11 @@ function findSpot(regions, made) {
             if (cost >= least) break;
             const over = (r.cap + made.cap) * CAP_GAP + 0.02 - angleBetween(p, r.u);
             if (over > 0) cost += over * 12;
+        }
+        if (own.length && cost < least) {
+            let gap = Infinity;
+            for (const r of own) gap = Math.min(gap, angleBetween(p, r.u) - r.cap - made.cap);
+            cost += APART * Math.max(0, gap);
         }
         if (cost < least) { least = cost; best = p; }
     }

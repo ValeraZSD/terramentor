@@ -533,6 +533,16 @@ console.log('\n--- a course keeps together ---');
     const guest = mix([core, 0.85], [known[2], 0.75], [S[7], 0.9]);
     const visited = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1510, guest, 2, 1));
     check('a topic no land is about waits with its own course', ofCourse(visited, 2).includes(homeIn(visited, 1510)) && homeIn(visited, 1510).loose.has(1510));
+    // As many of its topics wait on a land as it has of its own; then comes a part with land of its own.
+    let crowded = await grow(library(), section(1500, sectionOf(0), 2));
+    const first = homeIn(crowded, 1500);
+    for (const [i, s] of S.slice(8, 12).entries()) {
+        const topic = section(1530 + i, mix([core, 0.75], [s, 1]), 2, 1)[0];
+        first.members.push(topic); first.loose.add(topic.id); first.off.set(topic.id, [0, i / 10]); first.size++;
+    }
+    crowded = await grow(crowded, section(1550, sectionOf(1), 2));
+    check('a land stays its course\'s while many of its topics wait there', homeIn(crowded, 1500).loose.size === 4 && placesOfCourse(crowded, 2) === 1 && gap(homeIn(crowded, 1500), homeIn(crowded, 1550)) < 8,
+        `${homeIn(crowded, 1500).loose.size} wait, the next land ${gap(homeIn(crowded, 1500), homeIn(crowded, 1550)).toFixed(1)}° away`);
     const stranger = await grow(await grow(library(), section(1500, sectionOf(0), 2)), section(1520, mix([known[2], 1], [S[7], 1.1]), 2, 1));
     check('...but goes where it is much more like the topics', homeIn(stranger, 1520).id === 3);
     seed = drawn;
